@@ -7,6 +7,8 @@ type ModalType =
   | "quick-create-issue"
   | "create-project"
   | "create-squad"
+  | "export-squad"
+  | "import-squad"
   | "feedback"
   | "issue-set-parent"
   | "issue-mark-duplicate"
@@ -18,8 +20,10 @@ type ModalType =
   | "issue-rename"
   | "issue-delete-confirm"
   | "issue-run-confirm"
+  | "inbox-snooze"
   | "issue-workflow-handoff"
   | "keyboard-shortcuts"
+  | "theme-store"
   | null;
 
 // Each reason is a Cloud-enforced limit whose recovery dialog offers billing

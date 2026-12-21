@@ -25,6 +25,12 @@ describe("ChatPendingTaskSchema", () => {
       },
     ]);
   });
+
+  it("parses additive can_supplement capability and ignores malformed values", () => {
+    expect(ChatPendingTaskSchema.parse({ can_supplement: true }).can_supplement).toBe(true);
+    expect(ChatPendingTaskSchema.parse({ can_supplement: false }).can_supplement).toBe(false);
+    expect(ChatPendingTaskSchema.parse({ can_supplement: "yes" }).can_supplement).toBeUndefined();
+  });
 });
 
 describe("SendChatMessageResponseSchema", () => {

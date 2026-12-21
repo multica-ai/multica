@@ -9,5 +9,6 @@ export * from "./trial-notice-store";
 export * from "./member-limit";
 export * from "./guest-limit";
 export * from "./storage-limit";
+export * from "./storage-cleanup";
 export * from "./app-call-limit";
 export * from "./analytics";

@@ -4,9 +4,11 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, ChevronRight, TriangleAlert } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isIssueStatusEntryParked } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { workflowHandoffPreviewOptions } from "@multica/core/issue-workflows";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { resolveStatusCategory } from "../issues/actions/run-confirm-gate";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
@@ -64,8 +66,10 @@ export function WorkflowHandoffConfirmDialog({
   issue,
   toStatus,
   toProject,
+  allowSuppressRun = false,
   onCancel,
   onConfirm,
+  onNoHandoff,
   onOpenChangeComplete,
 }: {
   /** Override open state while keeping issue data mounted for exit animation. */
@@ -75,11 +79,25 @@ export function WorkflowHandoffConfirmDialog({
   /** The status being moved to; ignored with `toProject`. */
   toStatus: string;
   toProject?: { id: string; title: string } | null;
+  /**
+   * Offer a "Don't start yet" secondary action when the handoff would start an
+   * agent or squad run, so the user can still apply the status change without
+   * waking the handler while keeping `stopPreviousRuns` independent.
+   */
+  allowSuppressRun?: boolean;
   onCancel: () => void;
-  onConfirm: (options: { stopPreviousRuns: boolean }) => void;
+  onConfirm: (options: { stopPreviousRuns: boolean; suppressRun?: boolean }) => void;
+  /**
+   * Called instead of `onConfirm` when the server preview reports no handoff
+   * (`preview.handoff === false`). Lets callers distinguish an already-confirmed
+   * handoff from an ordinary status change that still needs normal run-confirm
+   * gating.
+   */
+  onNoHandoff?: () => void;
   onOpenChangeComplete?: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
+  const { t: tModals } = useT("modals");
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
@@ -103,7 +121,10 @@ export function WorkflowHandoffConfirmDialog({
 
   // Nothing to confirm: apply as an ordinary status change.
   useEffect(() => {
-    if (open && preview && !preview.handoff) onConfirm({ stopPreviousRuns: false });
+    if (open && preview && !preview.handoff) {
+      if (onNoHandoff) onNoHandoff();
+      else onConfirm({ stopPreviousRuns: false });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, preview]);
 
@@ -141,6 +162,20 @@ export function WorkflowHandoffConfirmDialog({
     null,
   );
   const prevName = prevType && prevId ? getActorName(prevType, prevId) : "";
+  const targetEntry = target ? catalog.entryOf(target) : undefined;
+  const targetKnownParked =
+    targetEntry !== undefined && isIssueStatusEntryParked(target, targetEntry);
+  const targetCategory = target ? resolveStatusCategory(target, undefined, catalog) : null;
+  const targetStartsAgent =
+    !targetKnownParked &&
+    (targetCategory === null || (targetCategory !== "done" && targetCategory !== "closed"));
+  const canSuppressRun = Boolean(
+    allowSuppressRun &&
+      preview?.handoff &&
+      (handlerType === "agent" || handlerType === "squad") &&
+      targetStartsAgent,
+  );
+  const stopPreviousRuns = stop && runs.length > 0 && !sameHandler;
 
   let sentence: ReactNode = null;
   if (preview?.handoff && handlerType && handlerId) {
@@ -235,13 +270,22 @@ export function WorkflowHandoffConfirmDialog({
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="sm:flex-wrap">
           <Button variant="outline" onClick={onCancel}>
             {t(($) => $.workflows.confirm.cancel)}
           </Button>
+          {canSuppressRun && (
+            <Button
+              variant="outline"
+              disabled={isPending || isError}
+              onClick={() => onConfirm({ stopPreviousRuns, suppressRun: true })}
+            >
+              {tModals(($) => $.run_confirm.dont_start)}
+            </Button>
+          )}
           <Button
             disabled={isPending || isError}
-            onClick={() => onConfirm({ stopPreviousRuns: stop && runs.length > 0 && !sameHandler })}
+            onClick={() => onConfirm({ stopPreviousRuns })}
           >
             {toProject
               ? t(($) => $.workflows.confirm.project_confirm, { project: toProject.title })

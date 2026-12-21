@@ -46,7 +46,12 @@
     "change_project_context": "프로젝트 컨텍스트 변경",
     "remove_project_context": "프로젝트 컨텍스트 제거",
     "no_projects": "아직 프로젝트가 없습니다",
-    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다"
+    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다",
+    "steer": "끼어들기",
+    "queue": "대기열",
+    "queue_send_tooltip": "대기열에 추가",
+    "run_mode_queue_reason_skill": "명시적 스킬이 포함된 메시지는 현재 실행이 끝난 뒤 새 턴으로 실행됩니다.",
+    "run_mode_queue_reason_unsupported": "지금은 끼어들 수 없습니다. 현재 실행이 끝나면 메시지가 시작됩니다."
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
@@ -59,7 +64,9 @@
     "remove": "대기열에서 삭제",
     "more": "추가 대기열 작업",
     "fallback": "대기 중인 메시지",
-    "action_failed_toast": "대기 중인 메시지를 업데이트하지 못했습니다"
+    "action_failed_toast": "대기 중인 메시지를 업데이트하지 못했습니다",
+    "finish_draft": "대기 중인 메시지를 편집하기 전에 초안을 보내거나 지우세요.",
+    "edit_waiting": "현재 초안을 보내거나 지우면 대기 중인 메시지가 입력창에 다시 표시됩니다."
   },
   "message_list": {
     "jump_to_latest": "최신으로 이동",
@@ -103,9 +110,7 @@
     "quick_actions_heading": "후속 질문",
     "quick_actions_aria": "추천 후속 질문",
     "quick_actions_regenerate": "제안 다시 생성",
-    "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요.",
-    "quick_actions_edit": "수정",
-    "quick_actions_send": "보내기"
+    "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요."
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -260,6 +265,11 @@
     "unarchive": "채팅 보관 해제"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 준비됨",
+    "waiting": "{{name}} 대기 중",
+    "due": "{{time}} 마감",
+    "wake": "지금 깨우기",
+    "wake_failed": "에이전트를 깨울 수 없습니다",
     "panel_title": "웨이크업",
     "panel_empty": "이 대화에는 웨이크업이 없습니다",
     "panel_ended": "최근 종료됨",
@@ -304,6 +314,7 @@
       "check": "주기적 확인"
     },
     "divider": {
+      "manual": "보고하러 돌아옴 · 수동으로 깨움",
       "condition": "보고하러 돌아옴 · 조건 충족",
       "at": "보고하러 돌아옴 · 알림",
       "check": "보고하러 돌아옴 · 확인",

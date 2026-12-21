@@ -14,9 +14,15 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
 
+**Se aparecer um alerta de segredo**, escolha **Ocultar** para esconder o trecho detectado ou **Não é um segredo** em caso de falso positivo. Nos espaços de trabalho com detecção de segredos, o padrão é avisar o autor e os administradores e manter o comentário visível na íntegra. Os administradores podem escolher **Ocultar automaticamente** em **Configurações → Segurança** para ocultar os trechos detectados antes de salvar. Uma chave oculta continua válida. Revogue ou substitua as chaves expostas no serviço que as emitiu.
+
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
+Em telas largas, arquivos Markdown e PDF abrem ao lado da discussão. Pressione `Esc` para voltar da tela cheia à visualização dividida. Clique em uma imagem para ampliá-la. **Responder** mostra o rascunho do comentário abaixo da imagem sem anexá-la. Pressione `Esc` para voltar à tarefa sem perder o rascunho.
+
 Na web e no aplicativo para computador, abra um anexo para ler documentos do Word (`.docx`), alternar entre planilhas do Excel (`.xlsx`, `.xls`) ou explorar arquivos dentro de pacotes `.zip`, `.tar`, `.tar.gz` e `.tgz`. O visualizador também mostra as alterações em arquivos `.diff` e `.patch`, diagramas Mermaid (`.mmd`, `.mermaid`) e notebooks Jupyter (`.ipynb`) com as saídas salvas. Se o arquivo for grande demais para a pré-visualização, baixe-o e abra-o no computador.
+
+A prévia do Word preserva o alinhamento, os recuos e os espaços sublinhados para preenchimento. Em telas estreitas, cada página é reduzida para caber na largura da tela. A paginação pode diferir da do Word se o arquivo não tiver as quebras de página salvas. Baixe os arquivos antigos `.doc` para abri-los no seu dispositivo.
 
 Responder a um comentário inicia um tópico. As respostas podem ser aninhadas ainda mais, mas todas permanecem sob o mesmo tópico principal.
 
@@ -24,7 +30,15 @@ Clique no ícone **Abrir log completo** no cabeçalho de um comentário do agent
 
 Comentários publicados por um cliente externo via [Multica MCP](/multica-mcp) exibem um selo `via MCP` (ou `via MCP · <client>`) na linha do tempo. Todos os leitores veem o selo e a dica de origem; o próprio autor do comentário (exceto convidados) também pode clicar nele para abrir a entrada correspondente em **Configurações → Multica MCP → Logs**.
 
-Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
+Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta visível (repasses internos de squad recolhidos omitem traços extras e aparecem como uma linha resumida expansível no índice). Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
+
+## Recolher repasses internos de squad
+
+Os repasses intermediários entre agentes ficam recolhidos em barras de resumo por padrão. A primeira discussão da tarefa e o primeiro comentário dos tópicos com respostas continuam visíveis. Isso também vale para comentários de pessoas, menções a pessoas, perguntas, comentários fixados ou resolvidos, execuções em andamento, com falha ou canceladas e respostas finais.
+
+Clique em uma barra para expandir o grupo. Na web e no Desktop, use **Mostrar processo** acima da linha do tempo para ver todos os repasses e **Recolher processo** para recolhê-los. Links diretos, citações de respostas, links de execuções e a busca na página expandem o grupo correspondente. No celular, toque em **Show process** ou **Fold process** no topo da linha do tempo.
+
+Para mudar o padrão, abra **Configurações → Preferências → Comentários e chat → Recolher repasses internos da equipe** na web ou no Desktop. No celular, abra **More**, toque no seu perfil no topo do menu e procure **Fold internal squad handoffs** em **Preferences**. Recolher comentários não altera as [notificações da caixa de entrada](/inbox).
 
 ## Ler comentários longos
 
@@ -128,7 +142,7 @@ Digite `@` e escolha um destino na lista:
 | **Projeto** | Insere um link para um projeto — sem notificação e sem acionar agentes. |
 | **@all** | Notifica todos os membros do espaço de trabalho; a menção em si não inicia nenhum agente. O comentário de um agente executor continua retornando ao líder do squad atribuído, ou ao líder do squad convidado no tópico de delegação, a menos que um agente ou squad seja explicitamente mencionado. |
 
-Ao digitar apenas `@`, **Recentes** mostra até três agentes, squads ou membros que você selecionou por último neste espaço de trabalho e neste dispositivo. Os squads ficam em **Agentes**, não em **Membros**. Ao digitar um termo, os grupos são ordenados por relevância.
+Ao digitar apenas `@`, a lista mostra primeiro até três agentes, squads ou membros que você selecionou por último neste espaço de trabalho e neste dispositivo, seguidos por agentes e squads acima de uma linha divisória e membros abaixo. Ao digitar um termo, resultados de membros, agentes, squads, documentos, projetos e tarefas são ordenados por relevância em uma lista única.
 
 Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Você também pode digitar `#` para buscar e vincular uma tarefa rapidamente, e digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
 
@@ -138,7 +152,7 @@ Digitar `@nome` em texto simples não cria uma menção; selecione o item na lis
 
 ## Responder à pergunta de um agente [#answer-an-agents-question]
 
-Quando um agente precisa de uma decisão que só uma pessoa pode tomar, ele para e pergunta em vez de adivinhar. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança.
+Quando o resultado depende de uma escolha que cabe a você, como escopo, comportamento ou texto, o agente pergunta em vez de adivinhar: ele termina primeiro o que não depende da resposta e depois para e pergunta. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança.
 
 O Multica publica sua resposta abaixo da pergunta e inicia uma nova execução para o agente continuar com a informação recebida. Vale a primeira resposta: depois que alguém responde, o cartão se recolhe mostrando o que foi escolhido. Uma resposta comum na discussão faz parte da conversa: não responde ao cartão nem inicia o agente. Só quem pode iniciar o agente pode responder, e excluir a resposta reabre a pergunta.
 
@@ -154,7 +168,9 @@ Adicione uma reação de emoji a um comentário para indicar que leu, concordou 
 
 ## Editar e excluir
 
-Autores podem editar ou excluir os próprios comentários; `owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho também podem editar e excluir os comentários de qualquer pessoa. Em comentários publicados por agentes, a interface oferece apenas excluir, e não editar.
+Só o autor de um comentário pode editá-lo. Autores podem excluir os próprios comentários, e `owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho também podem excluir os comentários de qualquer pessoa, inclusive os publicados por agentes.
+
+Se a opção **Editar** ainda aparecer no comentário de outra pessoa, atualize a página ou o aplicativo para desktop. Para sugerir uma correção, responda ao comentário.
 
 Depois que um comentário é editado, o Multica recalcula os gatilhos com base no novo conteúdo. @-menções adicionadas durante a edição também criam execuções; a pré-visualização de gatilhos aparece abaixo do campo antes de você salvar.
 

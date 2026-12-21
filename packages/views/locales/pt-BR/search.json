@@ -17,6 +17,7 @@
     "chats": "Chats",
     "skills": "Skills",
     "docs": "Documentos",
+    "settings": "Configurações",
     "cancelled": "Cancelada",
     "recent": "Recentes",
     "workspaces": "Espaços de trabalho",
@@ -118,7 +119,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Escuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar loja de temas..."
   },
   "toast": {
     "link_copied": "Link copiado",

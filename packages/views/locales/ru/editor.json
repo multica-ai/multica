@@ -58,6 +58,14 @@
     "zoom_actual": "Реальный размер"
   },
   "attachment": {
+    "properties_and_files": "Свойства и результаты",
+    "back_to": "Назад к {{name}}",
+    "write_reply": "Написать ответ",
+    "hide_reply": "Скрыть поле ответа",
+    "comment_on": "Комментарий к {{name}}",
+    "message_to": "Сообщение для {{name}}",
+    "back_to_split": "Вернуться к разделённому виду",
+    "resize_preview": "Изменить ширину предпросмотра",
     "download_failed": "Не удалось получить ссылку для скачивания. Повторите попытку через некоторое время.",
     "preparing_download": "Подготовка файла…",
     "download_ready": "Файл {{filename}} готов",
@@ -117,7 +125,7 @@
     "view_notebook": "Блокнот",
     "spreadsheet_sheets": "Листы",
     "spreadsheet_truncated": "Показаны первые {{max}} строк",
-    "docx_empty": "Этот документ пуст.",
+    "docx_frame_title": "Предпросмотр документа Word",
     "archive_empty": "Этот архив пуст.",
     "archive_filter": "Фильтр файлов...",
     "archive_no_matches": "Нет подходящих файлов",
@@ -160,7 +168,10 @@
     "group_cancelled": "Отменено",
     "tab_all": "Все",
     "tab_people": "Участники",
-    "tab_objects": "Задачи и доки"
+    "tab_objects": "Задачи и доки",
+    "doc_badge": "Док",
+    "project_badge": "Проект",
+    "search_objects_hint": "Введите для поиска задач, проектов и документов"
   },
   "slash_command": {
     "no_skills_configured": "Навыки не настроены",
@@ -189,6 +200,8 @@
     "copy_source": "Скопировать исходный код",
     "show_all": "Показать всё",
     "rendering": "Отрисовка...",
+    "generating_html": "Создание HTML-предпросмотра...",
+    "generating_mermaid": "Создание диаграммы Mermaid...",
     "error_html": "В предпросмотре произошла ошибка скрипта",
     "error_mermaid": "Не удалось построить диаграмму",
     "error_at_line": "{{message}} (строка {{line}})",

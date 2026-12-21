@@ -262,7 +262,7 @@ func TestOnboardingKickoffSurvivesCancelAndReanchor(t *testing.T) {
 	// Cancelling that turn must give back what the member typed — never the
 	// product's internal prompt — and must return the kickoff to unowned so the
 	// next send re-adopts it.
-	deleted, err := deleteUserChatInput(ctx, q, util.MustParseUUID(taskID))
+	deleted, _, err := deleteUserChatInput(ctx, q, util.MustParseUUID(taskID))
 	if err != nil {
 		t.Fatalf("deleteUserChatInput: %v", err)
 	}

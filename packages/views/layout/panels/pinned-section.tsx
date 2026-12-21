@@ -31,7 +31,15 @@ import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
-import { PANEL_ROW_CLASS, PanelList, PanelSection, isPathWithin, panelRowAnchor, panelRowStateClass } from "../panel-nav";
+import {
+  PANEL_ROW_CLASS,
+  PanelList,
+  PanelSection,
+  PanelStickyCollapse,
+  isPathWithin,
+  panelRowAnchor,
+  panelRowStateClass,
+} from "../panel-nav";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { PinnedSectionSettings, SECTION_SETTINGS_REVEAL_CLASS } from "./sidebar-settings";
 import {
@@ -185,16 +193,18 @@ export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string })
         </SortableContext>
       </DndContext>
       {visible.length > limit && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded
-            ? t(($) => $.sidebar.show_fewer_pins)
-            : t(($) => $.sidebar.show_more_pins, { count: visible.length - limit })}
-        </button>
+        <PanelStickyCollapse active={expanded}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? t(($) => $.sidebar.show_fewer_pins)
+              : t(($) => $.sidebar.show_more_pins, { count: visible.length - limit })}
+          </button>
+        </PanelStickyCollapse>
       )}
     </PanelSection>
   );

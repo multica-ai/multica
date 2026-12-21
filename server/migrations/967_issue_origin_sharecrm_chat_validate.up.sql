@@ -1,5 +1,5 @@
--- Validate the check migration 858 left behind.
--- 843_issue_origin_sharecrm_chat / 844_issue_origin_sharecrm_chat_validate
+-- Validate the check migration 966 left behind.
+-- 951_issue_origin_sharecrm_chat / 952_issue_origin_sharecrm_chat_validate
 -- are the previous filenames for this pair. They stay recorded and are not
 -- on disk.
 --
@@ -31,7 +31,9 @@
 -- 824_issue_origin_sharecrm_chat, or
 -- 833_issue_origin_sharecrm_chat,
 -- 839_issue_origin_sharecrm_chat, or
--- 843_issue_origin_sharecrm_chat)
+-- 843_issue_origin_sharecrm_chat, or
+-- 858_issue_origin_sharecrm_chat, or
+-- 951_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -58,12 +60,14 @@
 -- 825_issue_origin_sharecrm_chat_validate, or
 -- 834_issue_origin_sharecrm_chat_validate,
 -- 840_issue_origin_sharecrm_chat_validate, or
--- 844_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 858 did not invalidate it and this statement
+-- 844_issue_origin_sharecrm_chat_validate, or
+-- 859_issue_origin_sharecrm_chat_validate, or
+-- 952_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 966 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 858 still NOT VALID (upstream 667/668 never
+-- A database that reaches 966 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 858's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 966's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -126,11 +130,22 @@
 -- 838_task_usage_task_covering_idx,
 -- 839_comment_agent_question,
 -- 840_comment_delegated_failure_unsettled_task_idx,
--- 841_skill_visibility, and
--- 842_issue_status_parks_agent are unrelated upstream files.
+-- 841_skill_visibility,
+-- 842_issue_status_parks_agent, 848-857 comment delivery and related
+-- indexes, 858_secret_scan, 859_secret_finding_comment_fingerprint_idx,
+-- 860_secret_finding_workspace_status_idx, 861_secret_finding_issue_idx,
+-- 862_drop_redundant_task_usage_task_id_index, 868-873 attachment, trigram,
+-- and inbox indexes, 885-905 unused-index drops and workspace indexes,
+-- 906_drop_autopilot_trigger_foreign_keys,
+-- 907_task_usage_hourly_rollup_batched, and 908-950 foreign-key drops
+-- are unrelated upstream files.
 -- They are not this pair, and they must not be replaced by the retired
 -- ShareCRM filenames. A database that already recorded
 -- 839_issue_origin_sharecrm_chat /
--- 840_issue_origin_sharecrm_chat_validate still runs those upstream files:
+-- 840_issue_origin_sharecrm_chat_validate, or
+-- 858_issue_origin_sharecrm_chat /
+-- 859_issue_origin_sharecrm_chat_validate, or
+-- 951_issue_origin_sharecrm_chat /
+-- 952_issue_origin_sharecrm_chat_validate, still runs those upstream files:
 -- the ledger key is the whole filename, not the numeric prefix.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

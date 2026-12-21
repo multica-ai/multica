@@ -48,7 +48,12 @@
     "change_project_context": "Cambiar contexto del proyecto",
     "remove_project_context": "Quitar contexto del proyecto",
     "no_projects": "Aún no hay proyectos",
-    "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización"
+    "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización",
+    "steer": "Intervenir",
+    "queue": "En cola",
+    "queue_send_tooltip": "Poner en cola",
+    "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
+    "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución."
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",
@@ -62,7 +67,9 @@
     "remove": "Quitar mensaje en cola",
     "more": "Más acciones de la cola",
     "fallback": "Mensaje en cola",
-    "action_failed_toast": "No se ha podido actualizar el mensaje en cola"
+    "action_failed_toast": "No se ha podido actualizar el mensaje en cola",
+    "finish_draft": "Envía o borra tu borrador antes de editar el mensaje en cola.",
+    "edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador."
   },
   "message_list": {
     "jump_to_latest": "Ir a lo más reciente",
@@ -108,9 +115,7 @@
     "quick_actions_heading": "Preguntas de seguimiento",
     "quick_actions_aria": "Seguimientos sugeridos",
     "quick_actions_regenerate": "Regenerar sugerencias",
-    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
-    "quick_actions_edit": "Editar",
-    "quick_actions_send": "Enviar"
+    "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo."
   },
   "session_history": {
     "untitled": "Sin título",
@@ -265,6 +270,11 @@
     "agent_settings": "Ajustes del agente"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} listos",
+    "waiting": "Falta {{name}}",
+    "due": "Límite {{time}}",
+    "wake": "Activar ahora",
+    "wake_failed": "No se pudo activar al agente",
     "panel_title": "Recordatorios",
     "panel_empty": "No hay recordatorios en esta conversación",
     "panel_ended": "Terminados recientemente",
@@ -309,6 +319,7 @@
       "check": "Revisión periódica"
     },
     "divider": {
+      "manual": "De vuelta para informar · activación manual",
       "condition": "De vuelta para informar · ocurrió",
       "at": "De vuelta para informar · aviso",
       "check": "De vuelta para informar · revisión",

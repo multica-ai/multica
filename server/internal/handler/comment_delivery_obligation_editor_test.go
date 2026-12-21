@@ -19,7 +19,7 @@ func TestCommentDeliveryObligationReplaysAcceptedEditor(t *testing.T) {
 			issueID := dbfx.Issue(t, "editor obligation issue")
 			seedDupRacePR(t, issueID, 9995988)
 			root := dbfx.Comment(t, issueID, "Old-head instruction")
-			commentID := dbfx.Comment(t, issueID, "Original author text", testutil.Cols{"parent_id": root})
+			commentID := dbfx.Comment(t, issueID, "Original author text", testutil.Cols{"parent_id": root, "author_id": editor})
 			blocker := dbfx.Task(t, agentID, testutil.Cols{
 				"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": root,
 				"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
@@ -46,7 +46,7 @@ func TestCommentDeliveryObligationReplaysAcceptedEditor(t *testing.T) {
 			}
 			active := commentCoveredByAnyActiveTask(t, issueID, agentID, commentID)
 			if active != (access == "retained") {
-				t.Fatalf("accepted editor access=%s, active=%v; original author's authority must not substitute for the editor", access, active)
+				t.Fatalf("accepted editor access=%s, active=%v; delivery must replay the editor's current access", access, active)
 			}
 			if active {
 				var originator, accountable string

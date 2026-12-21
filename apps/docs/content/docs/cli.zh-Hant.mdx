@@ -348,6 +348,8 @@ multica runtime profile create --display-name "內部 Claude 封裝" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[重新啟動 CLI 背景程式](/daemon-runtimes#restarting-cli)可重新讀取本機設定並檢查註冊結果。
+
 `daemon autostart` 為當前 profile 登記開機自啟，平臺差異見[開機自啟](/daemon-runtimes#autostart)。`runtime usage` 預設統計 90 天，`--days` 最多 365。`runtime update` 讓那臺電腦上的守護程序把 CLI 更新到指定版本。與在**執行時**頁面點選**更新**（忙碌時會[排隊等待閒置](/daemon-runtimes#updating-cli)）不同，這項請求不會排隊：如果機器正在執行任務，這次更新會直接失敗，而不會等待。`--wait` 等待更新結束；更新失敗、更新逾時或等待本身逾時時，命令會以非零狀態退出。`runtime profile create` 用 `--runtime-type` 指定相容的工具（舊的 `--protocol-family` 仍可用）。`--command-name` 只填可執行檔；固定引數用 `--fixed-args` 設定，值是 JSON 字串陣列，寫法同 `--custom-args`。`update` 時兩個參數各改各的：只改 `--command-name` 會保留原有固定引數，`--fixed-args '[]'` 會清空固定引數。 `runtime profile create` 預設綁定目前機器；使用 `--daemon-id <id>` 可以選擇另一臺已登記的本機。 舊配置可以透過 `multica runtime profile update <profile-id> --daemon-id <id>` 綁定機器。
 
 預設無法刪除仍繫結活躍 AI 代理的執行時。`multica runtime delete <id> --cascade` 會解綁這些 AI 代理、保留其配置與歷史記錄，並取消它們的活動執行。
@@ -388,6 +390,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` 接受成員或 AI 代理的名稱。`--default-branch-hint` 只告訴 AI 代理倉庫的預設分支，不會切換分支。
 - 工作區的 `--context` 會提供給工作區裡的每個 AI 代理。`--slug` 建立後不能修改；`--issue-prefix` 會轉成大寫，修改它會給所有現有任務重新編號，外部引用裡的舊編號隨之失效。
 - `--issue-title-template` 只替換 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 會被拒絕。定時觸發器的 `--timezone` 預設 UTC。
+- 用 `autopilot trigger-update <autopilot-id> <trigger-id>` 搭配 `--cron` 或 `--timezone` 修改[時間表](/autopilots)，也可以用 `--enabled=false` 單獨停用這個觸發器。未指定的欄位保留原值。
 
 ### Webhook 事件過濾 [#webhook-event-filters]
 
@@ -509,6 +512,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 從舊 CSV 解析方式遷移：要新增兩個檔案，將 `--attachment a,b` 改為 `--attachment a --attachment b`。前一種寫法現在只選擇名為 `a,b` 的單個檔案。舊用法 `--attachment '"report,final.csv"'` 中額外的 CSV 雙引號也須移除，改用 `--attachment 'report,final.csv'`；只有檔名本身包含雙引號時才保留。
 
+`multica attachment download <attachment-id> -o ./attachments` 會在需要時建立目錄。省略 `-o`（`--output-dir`）會儲存到目前目錄。下載成功會覆寫同名檔案。遇到 HTTP 部分回應、下載超過 100 MiB 或位元組數與傳回的 `size_bytes` 不符時，CLI 會在寫入前報錯。
+
 ### Core
 
 | 命令 | 子命令 | 用途 | 關鍵 flag |
@@ -531,7 +536,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置頂或取消置頂任務評論 |
 | | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--idempotency-key` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
-| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
+| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理訂閱者 | `--user`、`--user-id`（預設為當前使用者） |
 | | `label list/add/remove <issue-id>` | 管理任務上的標籤 | |
 | | `metadata list/get/set/delete <issue-id>` | 管理任務級鍵值後設資料 | |
@@ -564,7 +569,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 檢視 AI 代理的執行 | |
 | | `avatar <id>` | 上傳頭像 | |
@@ -578,25 +583,26 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `workspace` | `list/get/create/update/switch` | 管理工作區；`switch` 設定當前 profile 的預設工作區；AI 代理執行時 `list` 只回傳所在工作區 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同類欄位 |
 | | `mcp list/add/update/remove` | 管理工作區的 MCP 服務庫 | 寫操作需要 owner/admin。這裡新增的服務不會分配給任何 agent——用 `multica agent mcp add` 分配給某個 agent。`list` 只列出名稱與 transport；儲存的條目是只寫的，任何角色都讀不回。`--server-config-file` / `--server-config-stdin` 避免 token 進入 shell 歷史 |
 | | `member list/invite <email>` | 檢視成員、發出邀請 | `invite`：`--role`（member 或 admin，預設 member） |
-| `repo` | `list/add/remove/checkout` | 管理工作區倉庫並檢出到本機 | `--url`（可重複）；`add`：`--sparse-paths`、`--clear-sparse-paths`；`checkout`：`--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | 管理工作區儲存庫。`checkout <url>` 僅在 AI 代理執行期間可用 | `add` / `remove` 可重複指定 `--url`。單一 URL 的 `add` 還支援 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支援 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
-| | `import` | 從 URL 或本地檔案匯入 skill | `--url` / `--file`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，預設 `fail`） |
+| | `import` | 從 URL、本地檔案或資料夾匯入 skill | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，預設 `fail`） |
 | | `search <query>` | 搜尋 skill | |
 | | `files list/upsert/delete <skill-id>` | 管理 skill 內的檔案 | `list`：`--with-content`；`upsert` / `delete`：`--base-revision`（內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `label list/add/remove <skill-id>` | 管理 skill 上的標籤 | `add` / `remove`：`<label-id>` 可使用完整 UUID 或短字首 |
-| `squad` | `list/get/create/update/delete` | 管理小隊（`delete` 為歸檔） | `update`：`--name`、`--description`、`--instructions`、`--leader`、`--avatar-url`、`--handoff-mode`（`leader` 或 `direct`，見[協作方式](/squads#協作方式)） |
+| `squad` | `list/get/create/update/delete` | 管理小隊（`delete` 為歸檔） | `create` / `update`：`--name`、`--description`、`--instructions` / `--instructions-file`、`--leader`、`--avatar-url`、`--handoff-mode`（`leader` 或 `direct`，見[協作方式](/squads#協作方式)） |
+| | `export <squad>` | 匯出小隊為可攜式 `.squad` ZIP 套件或解包資料夾（`SQUAD.md` 標準格式）。系統自動排除受管設定（環境變數、MCP、執行環境）與成員電子郵件；分享前請自行檢查指令、skill 檔案與來源連結，必要時透過排除參數過濾 | `--out`（預設 `<slug>.squad`）、`--dir`（匯出至資料夾）、`--exclude-member`（可重複）、`--exclude-skill`（可重複） |
 | | `briefs <squad>` | 查看每個 AI 代理成員實際收到的小隊內容；需要有管理該小隊的權限 | `--agent`（名稱或 ID） |
 | | `member list/add/set-role/remove` | 管理小隊成員 | |
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
 | `chat` | `history`、`thread [id]` | 讀取 AI 代理當前正在處理的外部聊天會話 | `--limit`、`--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
+| `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |
 | | `read [<id>...]` | 將通知標為已讀（作用於所在任務的全部通知）；或一個任務上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |
 | | `unread <id>...` | 將通知標為未讀 | |
 | | `archive [<id>...]` | 封存通知（作用於所在任務的全部通知）；或批次封存 | `--all`、`--read`、`--completed`（皆需 `--yes`） |
 | | `unarchive <id>...` | 還原已封存的通知 | |
-| | `snooze [<id>...]` | 延後通知所在任務，或用 `--issue` 直接延後任意可見任務直到指定時間 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`）、`--issue` |
+| | `snooze [<id>...]` | 延後通知所在任務，或用 `--issue` 直接延後任意可見任務直到指定時間 | `--until`（RFC 3339、`30m`、`3h`、`1d`、`1w`、`tomorrow`、`monday`、`"fri 3pm"`、`YYYY-MM-DD`）、`--issue` |
 | | `unsnooze [<id>...]` | 讓延後的任務立即回到收件箱，或加 `--discard` 取消純延後提醒 | `--issue`、`--discard` |
 
 ### Runtime
@@ -623,7 +629,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
 | `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
 | `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
-| `attachment` | `download <attachment-id>`、`upload <path>` | 下載或上傳附件 | `download`：`--output-dir`；`upload`：`--task` |
+| `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
 | `version` | — | 檢視版本資訊 | `--output`（`text` 或 `json`） |

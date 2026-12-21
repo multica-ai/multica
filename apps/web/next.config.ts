@@ -40,6 +40,12 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
 
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
+  // Opt-in for CI jobs where `turbo typecheck` (TypeScript 7) already checks
+  // @multica/web after `next typegen`, avoiding a duplicate TypeScript 6 pass
+  // inside `next build`. Local and release builds keep typechecking enabled.
+  ...(process.env.NEXT_SKIP_TYPECHECK === "1"
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
   agentRules: false,

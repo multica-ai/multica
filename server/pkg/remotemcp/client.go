@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/publicip"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
@@ -56,17 +57,12 @@ func ValidatePublicHTTPSEndpoint(ctx context.Context, raw string, allowedHosts [
 	if len(allowedHosts) > 0 && !hostAllowed(host, allowedHosts) {
 		return nil, errors.New("endpoint host is outside the Plugin endpoint policy")
 	}
-	if resolver == nil {
-		resolver = net.DefaultResolver
+	_, err = publicip.Lookup(ctx, resolver, host)
+	if errors.Is(err, publicip.ErrNonPublic) {
+		return nil, fmt.Errorf("endpoint host resolves to %w", err)
 	}
-	addresses, err := resolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(addresses) == 0 {
+	if err != nil {
 		return nil, fmt.Errorf("resolve endpoint host: %w", err)
-	}
-	for _, address := range addresses {
-		if !isPublicAddress(address.Unmap()) {
-			return nil, fmt.Errorf("endpoint host resolves to non-public address %s", address)
-		}
 	}
 	return endpoint, nil
 }
@@ -85,32 +81,6 @@ func hostAllowed(host string, policies []string) bool {
 		}
 	}
 	return false
-}
-
-func isPublicAddress(address netip.Addr) bool {
-	if !address.IsValid() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() {
-		return false
-	}
-	// IANA special-purpose and metadata ranges not covered by netip's helpers.
-	blocked := []netip.Prefix{
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("198.51.100.0/24"),
-		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("224.0.0.0/4"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("2001:db8::/32"),
-		netip.MustParsePrefix("fc00::/7"),
-		netip.MustParsePrefix("fe80::/10"),
-	}
-	for _, prefix := range blocked {
-		if prefix.Contains(address) {
-			return false
-		}
-	}
-	return address.IsGlobalUnicast()
 }
 
 func NewSecureHTTPClient(endpoint *url.URL) *http.Client {
@@ -137,19 +107,21 @@ func NewSecureHTTPClient(endpoint *url.URL) *http.Client {
 		if !strings.EqualFold(strings.TrimSuffix(host, "."), strings.TrimSuffix(endpoint.Hostname(), ".")) {
 			return nil, errors.New("remote MCP redirect changed endpoint host")
 		}
-		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil || len(addresses) == 0 {
+		var addresses []netip.Addr
+		if devOrigin {
+			// The host pin above still applies to the operator's dev origin.
+			addresses, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		} else {
+			addresses, err = publicip.Lookup(ctx, net.DefaultResolver, host)
+			if errors.Is(err, publicip.ErrNonPublic) {
+				return nil, errors.New("remote MCP endpoint resolved to a non-public address")
+			}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("resolve endpoint host: %w", err)
 		}
 		for _, candidate := range addresses {
-			candidate = candidate.Unmap()
-			// The host pin above still holds for a dev origin, so a redirect
-			// pointing somewhere else is refused either way. What this skips is
-			// only "the address must be on the public internet".
-			if !devOrigin && !isPublicAddress(candidate) {
-				return nil, errors.New("remote MCP endpoint resolved to a non-public address")
-			}
-			connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.String(), port))
+			connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.Unmap().String(), port))
 			if dialErr == nil {
 				return connection, nil
 			}

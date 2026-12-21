@@ -50,6 +50,12 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
+import {
+  partitionThreadHandoffRows,
+  resolveHandoffDisplayUnits,
+  type HandoffTaskRef,
+  type SquadHandoffMeta,
+} from "@multica/core/issues/agent-handoff-fold";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import { useConfigStore } from "@multica/core/config";
 import {
@@ -62,6 +68,7 @@ import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
+import { HandoffCollapseBar, HandoffFoldBar, HandoffMotionRegion } from "./handoff-fold-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
@@ -75,6 +82,23 @@ import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { getSecretScanningExtension } from "../../extensions";
+
+function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
+  const Notice = getSecretScanningExtension()?.CommentNotice;
+  if (!Notice) return null;
+  return (
+    <div className={className}>
+      <Notice issueId={issueId} commentId={commentId} />
+    </div>
+  );
+}
+
+function SecretBadge({ issueId, commentId }: { issueId: string; commentId: string }) {
+  const Badge = getSecretScanningExtension()?.CommentBadge;
+  if (!Badge) return null;
+  return <Badge issueId={issueId} commentId={commentId} />;
+}
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -149,10 +173,10 @@ interface CommentCardProps {
   currentUserId?: string;
   /**
    * True when the current user is a workspace owner/admin and can therefore
-   * moderate comments authored by anyone — restoring the admin override that
-   * the backend already grants at `comment.go:507-512`. Computed once in
-   * `issue-detail.tsx` and threaded down so neither this component nor
-   * `CommentRow` has to rerun the rule per row.
+   * delete comments authored by anyone. Editing stays with the author: an
+   * edit keeps the author's name and re-runs its mentions (MUL-11708).
+   * Computed once in `issue-detail.tsx` and threaded down so neither this
+   * component nor `CommentRow` has to rerun the rule per row.
    */
   canModerate?: boolean;
   onReply: (
@@ -192,6 +216,15 @@ interface CommentCardProps {
    */
   expandedResolvedIds?: ReadonlySet<string>;
   onResolvedExpandChange?: (rootId: string, expand: boolean) => void;
+  /** Indexed `squad_handoff` activity metadata keyed by comment ID (MUL-11552). */
+  handoffsByComment?: ReadonlyMap<string, SquadHandoffMeta>;
+  /** Issue tasks for real routing verification when server flag is absent. */
+  handoffTasks?: readonly HandoffTaskRef[];
+  /** Shared handoff exempt comment IDs (e.g. draft annotations / editing). */
+  handoffExemptIds?: ReadonlySet<string>;
+  /** Per-session expanded agent-handoff comment IDs on this issue. */
+  expandedHandoffIds?: ReadonlySet<string>;
+  onHandoffExpandChange?: (commentIds: readonly string[], expand: boolean) => void;
   /** ID of the comment to highlight (flash animation). */
   highlightedCommentId?: string | null;
   /** ID of the latest comment in this issue (only passed when inside this thread). */
@@ -956,8 +989,7 @@ function CommentRow({
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
   // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
-    && (isOwn || (canModerate && entry.actor_type === "member"));
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Right-click on the comment opens its ⋯ menu at the cursor; links, images
@@ -1050,6 +1082,7 @@ function CommentRow({
           </Tooltip>
         )}
         <PinnedMarker entry={entry} />
+        <SecretBadge issueId={issueId} commentId={entry.id} />
 
         <SteerBadge issueId={issueId} entry={entry} />
         {runHeader}
@@ -1229,6 +1262,7 @@ function CommentRow({
             </div>
           </CollapsibleCommentBody>
           <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <SecretNotice issueId={issueId} commentId={entry.id} className={REPLY_BODY_INSET} />
           <div className={REPLY_BODY_INSET}>
             <SteerReceipts issueId={issueId} entry={entry} />
             {entry.actor_type === "agent" && entry.source_task_id && (
@@ -1400,6 +1434,11 @@ function CommentCardImpl({
   onCollapseResolved,
   expandedResolvedIds,
   onResolvedExpandChange,
+  handoffsByComment,
+  handoffTasks,
+  handoffExemptIds: externalHandoffExemptIds,
+  expandedHandoffIds,
+  onHandoffExpandChange,
   highlightedCommentId,
   latestCommentId,
   deepLinkTargetId,
@@ -1424,6 +1463,7 @@ function CommentCardImpl({
   const threadAnnotations = useCommentDraftStore((s) => s.getAnnotations(threadDraftKey));
   const [isRootFoldableBody, setIsRootFoldableBody] = useState(false);
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const autoFoldAgentHandoffs = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
   const isRootBodyExpanded = useCommentBodyFoldStore((s) => s.expandedIds.has(entry.id));
   const isRootBodyManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(entry.id));
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
@@ -1472,8 +1512,7 @@ function CommentCardImpl({
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
   // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
-    && (isOwn || (canModerate && entry.actor_type === "member"));
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rowMenu = useRowMenu();
@@ -1636,6 +1675,37 @@ function CommentCardImpl({
   // resolution stays visible along with any run that has not replied yet.
   const threadRows = orderVisibleThreadRows(entry, allNestedReplies, runs, replyFolded ? replyResolutionId : null);
 
+  // Partition middle intermediate agent-to-agent handoffs into A1 inset fold
+  // bars (MUL-11552). Root comment always stays visible; reply-resolution
+  // folding takes precedence when active. Deep-link targets are NOT put in
+  // `exemptIds` — deep-linking expands the enclosing group cleanly instead of
+  // splitting it into two collapse bars.
+  const handoffExemptIds = (() => {
+    const ids = new Set<string>(externalHandoffExemptIds);
+    for (const a of threadAnnotations) ids.add(a.sourceCommentId);
+    return ids;
+  })();
+  const handoffDisplayUnits = !replyFolded
+    ? resolveHandoffDisplayUnits(
+        partitionThreadHandoffRows(
+          threadRows,
+          (row) => ("run" in row ? { entry: row.reply, task: row.run.task } : { entry: row }),
+          {
+            enabled: autoFoldAgentHandoffs,
+            handoffsByComment,
+            exemptIds: handoffExemptIds,
+            tasks: handoffTasks,
+          },
+        ),
+        expandedHandoffIds,
+        handoffsByComment,
+      )
+    : threadRows.map((row) => ({ kind: "row" as const, row }));
+
+  // Per-group height snapshot for user-triggered expand/collapse motion.
+  const handoffMotionRef = useRef<Map<string, { fromHeight: number; mode: "expand" | "collapse" }>>(new Map());
+  const handoffGroupElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
   // Long threads mount replies on demand: many rows, or few rows carrying a
   // lot of Markdown (MUL-9409). Short threads render inline, but through the
   // same wrapper, so crossing the threshold never remounts a row (an open
@@ -1643,7 +1713,7 @@ function CommentCardImpl({
   const virtualizeRows = !!replyScrollParent && shouldVirtualizeThreadRows(
     threadRows.map((row) => ("run" in row ? row.reply?.content : row.content)?.length ?? 0),
   );
-  const renderRows = () => threadRows.map((row) => {
+  const renderSingleRow = (row: TimelineEntry | ThreadRunSlot) => {
     if (!replyScrollParent) return renderThreadRow(row);
     if (!("run" in row) && isDeletedComment(row)) return null;
     const anchorId = "run" in row
@@ -1659,7 +1729,70 @@ function CommentCardImpl({
       engaged={rowEngaged} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
       {() => renderThreadRow(row, virtualizeRows)}
     </VirtualThreadRow>;
-  });
+  };
+  const renderRows = () =>
+    handoffDisplayUnits.map((unit) => {
+      if (unit.kind === "row") return renderSingleRow(unit.row);
+      const motionKey = unit.commentIds[0]!;
+      const pendingMotion = handoffMotionRef.current.get(motionKey);
+      if (unit.kind === "handoff-folded") {
+        const collapseFromHeight = pendingMotion?.mode === "collapse" ? pendingMotion.fromHeight : null;
+        return (
+          <HandoffMotionRegion
+            key={unit.id}
+            mode="collapse"
+            fromHeight={collapseFromHeight}
+            onSettled={() => {
+              if (handoffMotionRef.current.get(motionKey)?.mode === "collapse") {
+                handoffMotionRef.current.delete(motionKey);
+              }
+            }}
+          >
+            <HandoffFoldBar
+              summary={unit.summary}
+              onExpand={(barHeight) => {
+                if (typeof barHeight === "number" && barHeight > 0) {
+                  handoffMotionRef.current.set(motionKey, { fromHeight: barHeight, mode: "expand" });
+                }
+                onHandoffExpandChange?.(unit.commentIds, true);
+              }}
+            />
+          </HandoffMotionRegion>
+        );
+      }
+      const expandFromHeight = pendingMotion?.mode === "expand" ? pendingMotion.fromHeight : null;
+      return (
+        <HandoffMotionRegion
+          key={unit.id}
+          mode="expand"
+          fromHeight={expandFromHeight}
+          onSettled={() => {
+            if (handoffMotionRef.current.get(motionKey)?.mode === "expand") {
+              handoffMotionRef.current.delete(motionKey);
+            }
+          }}
+        >
+          <div
+            ref={(el) => {
+              if (el) handoffGroupElRefs.current.set(motionKey, el);
+              else handoffGroupElRefs.current.delete(motionKey);
+            }}
+          >
+            <HandoffCollapseBar
+              summary={unit.summary}
+              onCollapse={() => {
+                const currentHeight = handoffGroupElRefs.current.get(motionKey)?.getBoundingClientRect().height;
+                if (typeof currentHeight === "number" && currentHeight > 0) {
+                  handoffMotionRef.current.set(motionKey, { fromHeight: currentHeight, mode: "collapse" });
+                }
+                onHandoffExpandChange?.(unit.commentIds, false);
+              }}
+            />
+            {unit.rows.map((row) => renderSingleRow(row))}
+          </div>
+        </HandoffMotionRegion>
+      );
+    });
 
   // Pin the root comment's header to the timeline's scroll parent while the
   // thread is open, so a LONG root comment keeps its author + actions visible
@@ -1775,6 +1908,7 @@ function CommentCardImpl({
                     </Tooltip>
                   )}
                   <PinnedMarker entry={entry} />
+                  <SecretBadge issueId={issueId} commentId={entry.id} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRunHeader(entry.id)}
@@ -1987,6 +2121,7 @@ function CommentCardImpl({
                   </div>
                 </CollapsibleCommentBody>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <SecretNotice issueId={issueId} commentId={entry.id} className={ROOT_BODY_INDENT} />
                 <div className={ROOT_BODY_INDENT}>
                   <SteerReceipts issueId={issueId} entry={entry} />
                   {entry.actor_type === "agent" && entry.source_task_id && (

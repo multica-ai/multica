@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   enqueuePendingChatTask,
+  hasOrderedFollowUps,
   hideQueuedChatMessages,
   prioritizePendingChatTask,
   promotePendingChatTask,
@@ -16,6 +17,18 @@ const task = (task_id: string, created_at: string) => ({
 });
 
 describe("pending chat queue", () => {
+  it("keeps automatic follow-ups together only until removal or promotion", () => {
+    const current = task("head", "2026-01-01T00:00:00Z");
+    const first = { ...task("first", "2026-01-01T00:00:01Z"), queue_after_task_id: "head" };
+    const second = { ...first, task_id: "second" };
+    const batch = enqueuePendingChatTask(enqueuePendingChatTask(current, first), second);
+    expect(hasOrderedFollowUps(batch)).toBe(true);
+    const remaining = removePendingChatTask(batch, "first");
+    expect(hasOrderedFollowUps(remaining)).toBe(true);
+    expect(hasOrderedFollowUps(removePendingChatTask(remaining, "second"))).toBe(false);
+    expect(hasOrderedFollowUps(promotePendingChatTask(batch, "first", "running"))).toBe(false);
+  });
+
   it("keeps the active task at the head and follow-ups in FIFO order", () => {
     const active = { ...task("active", "2026-01-01T00:00:00Z"), status: "running" };
     const withLater = enqueuePendingChatTask(active, task("later", "2026-01-01T00:00:02Z"));

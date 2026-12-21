@@ -401,7 +401,7 @@ var issueCommentAddCmd = &cobra.Command{
 var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
-	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
+	Long: "Update a comment you authored. Only the author can edit a comment.\n\n" +
 		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
 		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
 		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
@@ -2969,6 +2969,14 @@ func floatVal(m map[string]any, key string) float64 {
 	return 0
 }
 
+func issueTableTime(raw string) string {
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return t.Format("2006-01-02T15:04Z07:00")
+}
+
 // Comment commands
 
 func runIssueCommentList(cmd *cobra.Command, args []string) error {
@@ -3121,10 +3129,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 			runes := []rune(content)
 			content = string(runes[:77]) + "..."
 		}
-		created := strVal(c, "created_at")
-		if len(created) >= 16 {
-			created = created[:16]
-		}
+		created := issueTableTime(strVal(c, "created_at"))
 		parentID := strVal(c, "parent_id")
 		if parentID == "" {
 			parentID = "—"
@@ -3575,10 +3580,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 		headers := []string{"RUN", "ISSUE", "AGENT", "STATUS", "STARTED"}
 		rows := make([][]string, 0, len(runs))
 		for _, r := range runs {
-			started := strVal(r, "started_at")
-			if len(started) >= 16 {
-				started = started[:16]
-			}
+			started := issueTableTime(strVal(r, "started_at"))
 			rows = append(rows, []string{
 				displayID(strVal(r, "task_id"), fullID),
 				strVal(r, "issue_identifier"),
@@ -3594,14 +3596,8 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	headers := []string{"ID", "AGENT", "STATUS", "STARTED", "COMPLETED", "ERROR"}
 	rows := make([][]string, 0, len(runs))
 	for _, r := range runs {
-		started := strVal(r, "started_at")
-		if len(started) >= 16 {
-			started = started[:16]
-		}
-		completed := strVal(r, "completed_at")
-		if len(completed) >= 16 {
-			completed = completed[:16]
-		}
+		started := issueTableTime(strVal(r, "started_at"))
+		completed := issueTableTime(strVal(r, "completed_at"))
 		errMsg := strVal(r, "error")
 		if utf8.RuneCountInString(errMsg) > 50 {
 			runes := []rune(errMsg)
@@ -3963,10 +3959,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	headers := []string{"USER", "REASON", "CREATED"}
 	rows := make([][]string, 0, len(subscribers))
 	for _, s := range subscribers {
-		created := strVal(s, "created_at")
-		if len(created) >= 16 {
-			created = created[:16]
-		}
+		created := issueTableTime(strVal(s, "created_at"))
 		rows = append(rows, []string{
 			actors.actor(strVal(s, "user_type"), strVal(s, "user_id")),
 			strVal(s, "reason"),

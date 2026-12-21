@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_THEMES } from "./built-in-themes";
+import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 import { checkThemeFiles, checkThemePackage } from "./theme-check";
 import { basePaletteFromTokens, contrastRatio, parseColor, resolveColor } from "./theme-contrast";
 import { exportTheme, themeCopyTarget } from "./theme-export";
@@ -17,7 +18,7 @@ const errors = (css: string, extra?: Record<string, unknown>) =>
     .map((issue) => issue.message);
 
 describe("theme check", () => {
-  it.each(BUILT_IN_THEMES.map((theme) => [theme.name, theme] as const))(
+  it.each([...BUILT_IN_THEMES, ...LEGACY_BUILT_IN_THEMES].map((theme) => [theme.name, theme] as const))(
     "passes %s, duplicated as a theme folder",
     (_name, theme) => {
       const report = checkThemeFiles(exportTheme(theme, themeCopyTarget(theme, [])), base);

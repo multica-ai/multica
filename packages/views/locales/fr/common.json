@@ -159,5 +159,9 @@
   },
   "navigation": {
     "open_in_new_tab": "Ouvrir dans un nouvel onglet"
+  },
+  "date_input": {
+    "placeholder": "Essayez fri, in 2 weeks, dec 25...",
+    "invalid": "Indiquez une date comme fri, in 2 weeks ou dec 25."
   }
 }

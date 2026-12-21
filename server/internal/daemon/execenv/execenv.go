@@ -137,9 +137,10 @@ type PrepareParams struct {
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
-	IssueID          string
-	TriggerCommentID string // comment that triggered this task (empty for on_assign)
-	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
+	IsProjectMainChat bool
+	IssueID           string
+	TriggerCommentID  string // comment that triggered this task (empty for on_assign)
+	TriggerThreadID   string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
 	// spanning MORE THAN ONE root thread (MUL-4348). When it has >=2 entries the
 	// workflow's reply step fans out — one reply per thread — instead of the
@@ -662,6 +663,11 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		}()
 	}
 
+	if classifyTask(params.Task) == kindQuickCreate {
+		params.Task.AgentSkills = nil
+		params.Task.ProjectResources = nil
+	}
+
 	preparedSkillNames, err := writeContextFilesTracked(workDir, params.Provider, params.Task, manifest, env.SkillDirectories)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: write context files: %w", err)
@@ -696,19 +702,29 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 	}
 
 	// For Codex, set up a per-task CODEX_HOME seeded from ~/.codex/ with skills.
+	// Quick-create skips personal skills, personal MCP servers, and user hooks
+	// so issue creation stays isolated while normal execution keeps inheriting
+	// them (MUL-11485).
 	if params.Provider == "codex" {
+		isQuickCreate := classifyTask(params.Task) == kindQuickCreate
 		codexHome := filepath.Join(envRoot, codexHomeDirName)
 		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
 			CodexVersion:     params.CodexVersion,
-			InheritUserHooks: params.CodexInheritUserHooks,
+			InheritUserHooks: !isQuickCreate && params.CodexInheritUserHooks,
 			HooksFallback:    &env.CodexHooksFallback,
 			IsLocalDirectory: params.LocalWorkDir != "" || params.LocalWorktree != nil,
 			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
 			CodexCustomArgs:  params.CodexCustomArgs,
+			SkipUserMCP:      isQuickCreate,
 		}, logger); err != nil {
 			return nil, fmt.Errorf("execenv: prepare codex-home: %w", err)
 		}
-		if env.PreparedSkillNames, err = hydrateCodexSkillsTracked(codexHome, params.Task.AgentSkills, params.Task.DisabledRuntimeSkills, logger, env.SkillDirectories); err != nil {
+		if isQuickCreate {
+			if err := os.RemoveAll(filepath.Join(codexHome, "skills")); err != nil {
+				return nil, fmt.Errorf("execenv: clear quick-create codex skills: %w", err)
+			}
+			env.PreparedSkillNames = nil
+		} else if env.PreparedSkillNames, err = hydrateCodexSkillsTracked(codexHome, params.Task.AgentSkills, params.Task.DisabledRuntimeSkills, logger, env.SkillDirectories); err != nil {
 			return nil, fmt.Errorf("execenv: hydrate codex skills: %w", err)
 		}
 		env.CodexHome = codexHome
@@ -948,26 +964,12 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	// the standard providers in line with the Codex path, where
 	// hydrateCodexSkills already wipes its skills dir before re-hydrating.
 	//
-	// Two steps, in order:
-	//   1. removeReusedManagedSkillDirs reclaims the platform's own skill
-	//      directories even when a prior-run agent left a file inside one.
-	//      CleanupSidecars alone can't do this — it preserves any recorded dir
-	//      the agent populated (correct on the local_directory teardown path),
-	//      which would otherwise keep the canonical slug occupied and push the
-	//      refresh back to issue-review-multica.
-	//   2. CleanupSidecars rolls back the remaining sidecar files (project
-	//      resources today, plus any issue_context.md recorded by a manifest
-	//      an older build wrote — legacy upgrade cleanup, not a live writer)
-	//      and the manifest itself.
-	//
-	// No-op when RootDir is empty (legacy local_directory reuse, which the
-	// daemon skips anyway) or when no prior manifest exists (older build).
+	// A prior manifest may include paths outside the environment. Reclaim
+	// only managed entries, falling back to fresh preparation on uncertainty.
 	if env.RootDir != "" {
-		if err := removeReusedManagedSkillDirs(env.RootDir, skillsDirPath(params.WorkDir, params.Provider)); err != nil {
-			logger.Warn("execenv: reclaim managed skill dirs on reuse failed", "error", err)
-		}
-		if err := CleanupSidecars(env.RootDir); err != nil {
-			logger.Warn("execenv: roll back prior sidecars on reuse failed", "error", err)
+		if err := cleanupSidecars(env.RootDir, skillsDirPath(params.WorkDir, params.Provider), params.WorkspacesRoot); err != nil {
+			logger.Warn("execenv: cannot safely clean prior sidecars; forcing fresh prepare", "error", err)
+			return nil
 		}
 	}
 
@@ -1009,15 +1011,17 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	// lives alongside the workdir. Re-run prepareCodexHomeWithOpts to ensure
 	// config (especially sandbox/network access) is up to date.
 	if params.Provider == "codex" {
+		isQuickCreate := classifyTask(params.Task) == kindQuickCreate
 		codexHome := filepath.Join(env.RootDir, codexHomeDirName)
 		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
 			CodexVersion:     params.CodexVersion,
-			InheritUserHooks: params.CodexInheritUserHooks,
+			InheritUserHooks: !isQuickCreate && params.CodexInheritUserHooks,
 			HooksFallback:    &env.CodexHooksFallback,
 			ResumeSessionID:  params.ResumeSessionID,
 			IsLocalDirectory: params.LocalDirectory,
 			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
 			CodexCustomArgs:  params.CodexCustomArgs,
+			SkipUserMCP:      isQuickCreate,
 		}, logger); err != nil {
 			// Leaving env.CodexHome empty does not launch Codex against an
 			// ambient home: configureCodexTaskShellEnvironment rejects the empty
@@ -1030,19 +1034,27 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 			return nil
 		}
 		env.CodexHome = codexHome
-		preparedSkillNames, err := hydrateCodexSkillsTracked(codexHome, params.Task.AgentSkills, params.Task.DisabledRuntimeSkills, logger, env.SkillDirectories)
-		if err != nil && preparedSkillNames == nil {
-			logger.Warn("execenv: refresh codex skills failed before materialization completed; forcing fresh prepare", "error", err)
-			if cleanupErr := os.RemoveAll(filepath.Join(codexHome, "skills")); cleanupErr != nil {
-				logger.Warn("execenv: remove incomplete reused codex skills failed", "error", cleanupErr)
+		if isQuickCreate {
+			if err := os.RemoveAll(filepath.Join(codexHome, "skills")); err != nil {
+				logger.Warn("execenv: clear quick-create reused codex skills failed; forcing fresh prepare", "error", err)
+				return nil
 			}
-			rollbackRefreshedSidecars()
-			return nil
+			env.PreparedSkillNames = nil
+		} else {
+			preparedSkillNames, err := hydrateCodexSkillsTracked(codexHome, params.Task.AgentSkills, params.Task.DisabledRuntimeSkills, logger, env.SkillDirectories)
+			if err != nil && preparedSkillNames == nil {
+				logger.Warn("execenv: refresh codex skills failed before materialization completed; forcing fresh prepare", "error", err)
+				if cleanupErr := os.RemoveAll(filepath.Join(codexHome, "skills")); cleanupErr != nil {
+					logger.Warn("execenv: remove incomplete reused codex skills failed", "error", cleanupErr)
+				}
+				rollbackRefreshedSidecars()
+				return nil
+			}
+			if err != nil {
+				logger.Warn("execenv: refresh codex skill policy failed (non-fatal)", "error", err)
+			}
+			env.PreparedSkillNames = preparedSkillNames
 		}
-		if err != nil {
-			logger.Warn("execenv: refresh codex skill policy failed (non-fatal)", "error", err)
-		}
-		env.PreparedSkillNames = preparedSkillNames
 	}
 
 	if params.Provider == "claude" && env.RootDir != "" {

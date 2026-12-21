@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} verificação silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} verificações silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "Retomada de {{name}}",
+    "wakeup_chip_manual": "{{name}} despertou agora · {{condition}}",
     "wakeup_chip_system": "Regra do sistema",
     "environment_stopped": "parou o ambiente {{name}}",
     "environment_restarted": "reiniciou o ambiente {{name}}",
@@ -962,6 +963,26 @@
       "tooltip_title": "Publicado via MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver log MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 repasse interno · {{from}} atribuiu a {{to}}",
+      "single_leader": "1 repasse interno · {{from}} devolveu a {{to}}",
+      "single_to": "1 repasse interno · {{from}} passou para {{to}}",
+      "single_generic": "1 repasse interno · {{from}}",
+      "group_rounds_one": "{{count}} repasse interno · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_rounds_other": "{{count}} repasses internos · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_pair_one": "{{count}} repasse interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} repasses internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} repasse interno",
+      "group_generic_other": "{{count}} repasses internos",
+      "collapse_bar": "Recolher · {{summary}}",
+      "show_all_one": "Mostrar processo ({{count}})",
+      "show_all_other": "Mostrar processo ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Recolher processo",
+      "minimap_folded_one": "{{count}} repasse interno (recolhido)",
+      "minimap_folded_other": "{{count}} repasses internos (recolhidos)"
     }
   },
   "reply": {
@@ -1674,6 +1695,7 @@
       "property": "Aguardando {{property}} = {{value}}",
       "children_all": "Aguardando subtarefas",
       "children_stage": "Aguardando etapa {{stage}}",
+      "blockers_done": "Aguardando bloqueios",
       "pr_checks": "Aguardando CI",
       "pr_merged": "Aguardando o merge do PR",
       "pr_conflicts": "Monitorando conflitos de merge",
@@ -1723,7 +1745,9 @@
       "hourly": "A cada hora",
       "every_hours": "A cada {{hours}} horas",
       "every_seconds": "A cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Tente monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Escolher no calendário"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1746,7 +1770,7 @@
     "source_auto": "Vinculado automaticamente",
     "unlink": "Remover da tarefa",
     "unlinked": "{{pr}} removido",
-    "unlinked_moved": "{{pr}} removido. Todos os PRs restantes foram mesclados, então a tarefa passou para {{status}}.",
+    "unlinked_moved": "{{pr}} removido · movido para {{status}}",
     "unlink_failed": "Não foi possível remover o pull request.",
     "undo": "Desfazer",
     "disable": "Manter status quando os PRs forem mesclados",

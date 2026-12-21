@@ -25,6 +25,8 @@ An issue is Multica's basic unit for organizing work: a feature, a bug, an inves
 
 Issue descriptions use the same block editor as [Workspace docs](/workspace-docs): type `/` to insert headings, lists, callouts, toggles, code blocks (with a searchable language picker), Mermaid diagrams, tables, or files, use block handles on the issue page or `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to reorder blocks, drag image edges to resize and add captions, and type `#` to link another issue. The `/` block menu also works in the manual create dialog.
 
+On Web and Desktop, open a start date, due date, or custom date field and type `fri` above the calendar. Check the preview and press `Enter` to save the day. The **Set due date** command in the command palette accepts the same input. These fields store a calendar day. To wake an agent at a specific time, use an [issue wakeup](/issue-wakeups#create).
+
 ![Issue detail: description, discussion, properties on the right, and the execution log](/images/docs/quickstart-run-result.webp)
 
 ## Create an issue
@@ -39,7 +41,7 @@ Describe the work, pick an agent or squad under **Created by**, and click **Crea
 
 <IssueDraftDemo />
 
-- The agent restates your request faithfully and does not add requirements or acceptance criteria you did not give.
+- The agent preserves your original request verbatim by default and does not fetch external links or add requirements or acceptance criteria you did not give.
 - If the request names an assignee ("give this to Lei Li"), the agent assigns them. Otherwise the assignee is whoever you picked under **Created by**: the agent itself, or the squad if you picked one. New issues start in `todo`, so when the assignee is an agent, it starts working on the issue as soon as it exists.
 - The project, priority, and due date you set in the dialog are used as-is; the agent does not infer different ones from the text. Project shows by default, and priority and due date are under the **⋯** menu. Choose which fields always show in **Settings → Preferences → Fields shown when creating issues**.
 - With **Create another** on, the dialog stays open after each submission so you can write the next one.
@@ -136,6 +138,8 @@ Activity entries and completed top-level runs that leave no comment (and no `res
 Files that members and agents upload in comments are collected in the **Deliverables** section of the issue sidebar. It lists the latest 3 images and 4 other files; **View all** opens every deliverable grouped by the comment that posted it, with filters for images, documents, videos, and other files. `G` in the file viewer opens the same page. Attachments on the issue description are inputs, so they do not count.
 
 Uploading a file again with the same name and type adds a new version of the same deliverable. The section lists it once with its version (for example `v2`), and each file card in the comments shows which version it is. In the viewer, click the version number to switch to an older one, and **Show in comments** to jump to the comment that uploaded it.
+
+Open a Markdown file or PDF from the description, a comment or **Deliverables** to temporarily use the right sidebar for reading. You can still change the status and assignee in the header. Drag the divider to resize the preview. The sidebar button or `Cmd/Ctrl + /` hides and restores the entire sidebar. Use the back arrow to restore the previous layout, or **×** if the sidebar was closed. Narrow windows open documents full screen.
 
 <DeliverablesDemo />
 

@@ -1,26 +1,29 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { forwardRef, useImperativeHandle, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useDocDraftStore } from "@multica/core/docs";
+import { getShortcutPlatform, isReservedShortcut } from "@multica/core/shortcuts";
 import type { Doc } from "@multica/core/types";
 import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
 import {
   ScrollRestorationProvider,
   type ScrollRestorationAdapter,
 } from "../../platform/scroll-restoration";
-import { DocPage } from "./doc-page";
+import { DOC_COMMENT_SHORTCUT, DocPage } from "./doc-page";
 import enDocs from "../../locales/en/docs.json";
 import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live, collabState, editorProps, toastError } = vi.hoisted(() => ({
+const { apiMock, live, collabState, editorProps, toastError, composerFocusCalls } = vi.hoisted(() => ({
   editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
   toastError: vi.fn(),
+  composerFocusCalls: [] as string[],
   apiMock: {
     getDoc: vi.fn(), listDocTree: vi.fn(),
-    listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
+    listDocComments: vi.fn(), createDocComment: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
   },
   live: { answer: undefined as unknown },
   collabState: { value: { mode: "checking" } as Record<string, unknown> },
@@ -53,21 +56,44 @@ vi.mock("../../navigation", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock("../../editor", () => ({
-  ContentEditor: ({ value, onUpdate, selectionAction }: {
-    value: string;
-    onUpdate: (value: string) => void;
+  ContentEditor: forwardRef<unknown, {
+    value?: string;
+    defaultValue?: string;
+    placeholder?: string;
+    onUpdate?: (value: string) => void;
     selectionAction?: { onSelect: () => boolean | void };
-  }) => {
-    editorProps.selectionAction = selectionAction;
+  }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction }, ref) {
+    const [text, setText] = useState(value ?? defaultValue);
+    const current = value !== undefined ? value : text;
+    useImperativeHandle(ref, () => ({
+      getMarkdown: () => current,
+      clearContent: () => setText(""),
+      focus: () => composerFocusCalls.push(placeholder ?? ""),
+    }));
+    if (selectionAction) {
+      editorProps.selectionAction = selectionAction;
+      return (
+        <>
+          <textarea aria-label="Body" value={current} onChange={(event) => onUpdate?.(event.target.value)} />
+          <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
+            {current.split("\n\n").map((para, idx) => (
+              <p key={idx}>{para}</p>
+            ))}
+          </div>
+        </>
+      );
+    }
     return (
-      <>
-        <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
-        <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
-          <p>{value}</p>
-        </div>
-      </>
+      <textarea
+        aria-label={placeholder ?? "Editor"}
+        value={current}
+        onChange={(e) => {
+          setText(e.target.value);
+          onUpdate?.(e.target.value);
+        }}
+      />
     );
-  },
+  }),
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
@@ -105,12 +131,14 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
+  composerFocusCalls.length = 0;
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
   collabState.value = { mode: "checking" };
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
   apiMock.listDocComments.mockResolvedValue([]);
+  apiMock.listDocTaskRuns.mockResolvedValue([]);
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
@@ -309,4 +337,201 @@ it("shows Saved and data-doc-mode=solo when editing solo", async () => {
   const { container } = mount(doc.content);
   expect(await screen.findByText("Saved")).toBeTruthy();
   expect(container.querySelector('[data-doc-mode="solo"]')).not.toBeNull();
+});
+
+it("auto-focuses the docked composer when opening an empty comments panel and leaves focus alone when open comments exist", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  mount(doc.content);
+  await screen.findByTestId("prose");
+
+  fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+  await screen.findByRole("complementary", { name: "Comments" });
+  expect(composerFocusCalls).toContain("Comment on this doc, or @ someone...");
+
+  cleanup();
+  composerFocusCalls.length = 0;
+  apiMock.listDocComments.mockResolvedValue([
+    {
+      id: "c-doc",
+      docId: doc.id,
+      parentId: null,
+      authorType: "member",
+      authorId: "reviewer",
+      content: "Whole doc feedback",
+      anchorQuote: "",
+      anchorPrefix: "",
+      anchorSuffix: "",
+      resolvedAt: null,
+      resolvedByType: null,
+      resolvedById: null,
+      createdAt: "2026-11-18T00:00:00Z",
+      updatedAt: "2026-11-18T00:00:00Z",
+    },
+  ]);
+
+  mount(doc.content);
+  await screen.findByRole("button", { name: /Comments/ });
+  await waitFor(() => expect(screen.getByRole("button", { name: /Comments/ }).textContent).toContain("1"));
+
+  fireEvent.click(screen.getByRole("button", { name: /Comments/ }));
+  const card = await screen.findByRole("group", { name: "Document comment" });
+  expect(card.textContent).toContain("Whole doc feedback");
+  expect(screen.queryByText("Text changed")).toBeNull();
+  expect(composerFocusCalls).toHaveLength(0);
+});
+
+it("uses a shortcut chord that is unreserved across all platforms and runtimes", () => {
+  for (const platform of ["macos", "windows", "linux"] as const) {
+    for (const runtime of ["web", "desktop"] as const) {
+      expect(isReservedShortcut(DOC_COMMENT_SHORTCUT, platform, runtime)).toBe(false);
+    }
+  }
+});
+
+it("handles Mod+Shift+M to open the doc-level composer, attach a selection, and clear a stale quote when pressed with no selection", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  mount("Alpha details for Q2");
+  const paragraph = (await screen.findByTestId("prose")).querySelector("p")!;
+  window.getSelection()!.removeAllRanges();
+  const primaryMod = getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+
+  // Without selection: opens panel and focuses document-level composer.
+  fireEvent.keyDown(window, { key: "m", code: "KeyM", ...primaryMod, shiftKey: true });
+  await screen.findByRole("complementary", { name: "Comments" });
+  expect(screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." })).toBeTruthy();
+  expect(composerFocusCalls.at(-1)).toBe("Comment on this doc, or @ someone...");
+
+  // With selection inside the doc body: attaches Alpha to the same bottom composer.
+  const range = document.createRange();
+  range.setStart(paragraph.firstChild!, 0);
+  range.setEnd(paragraph.firstChild!, "Alpha".length);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+
+  fireEvent.keyDown(window, { key: "m", code: "KeyM", ...primaryMod, shiftKey: true });
+  await waitFor(() => expect(screen.getByText("Alpha")).toBeTruthy());
+  const quotedBox = screen.getByRole("textbox", { name: "Add a comment, or @ someone..." });
+  fireEvent.change(quotedBox, { target: { value: "Keep this draft text" } });
+
+  // Clearing the selection and pressing Mod+Shift+M again clears the stale Alpha quote while keeping draft text.
+  window.getSelection()!.removeAllRanges();
+  fireEvent.keyDown(window, { key: "m", code: "KeyM", ...primaryMod, shiftKey: true });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Remove quote" })).toBeNull());
+  const docBox = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
+  expect((docBox as HTMLTextAreaElement).value).toBe("Keep this draft text");
+});
+
+it("keeps a newer Beta selection quote when an earlier comment request finishes in flight", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+  let finishFirst!: (value: unknown) => void;
+  apiMock.createDocComment
+    .mockReturnValueOnce(new Promise((resolve) => { finishFirst = resolve; }))
+    .mockResolvedValueOnce({
+      id: "c-beta", docId: doc.id, parentId: null, authorType: "member", authorId: "reviewer",
+      content: "Second on Beta", anchorQuote: "Beta", anchorPrefix: "", anchorSuffix: "",
+      resolvedAt: null, resolvedByType: null, resolvedById: null,
+      createdAt: "2026-11-18T00:01:00Z", updatedAt: "2026-11-18T00:01:00Z",
+    });
+
+  mount("Alpha paragraph\n\nBeta paragraph");
+  const paragraphs = (await screen.findByTestId("prose")).querySelectorAll("p");
+  const selectWord = (p: Element, word: string) => {
+    const range = document.createRange();
+    range.setStart(p.firstChild!, 0);
+    range.setEnd(p.firstChild!, word.length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    act(() => {
+      editorProps.selectionAction!.onSelect();
+    });
+  };
+
+  // Start submitting a comment anchored to Alpha.
+  selectWord(paragraphs[0]!, "Alpha");
+  const box = await screen.findByRole("textbox", { name: "Add a comment, or @ someone..." });
+  fireEvent.change(box, { target: { value: "First on Alpha" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  await waitFor(() => expect(apiMock.createDocComment).toHaveBeenCalledTimes(1));
+
+  // While the first request is still pending, user edits draft text and selects Beta.
+  fireEvent.change(box, { target: { value: "Second on Beta" } });
+  selectWord(paragraphs[1]!, "Beta");
+  await waitFor(() => expect(screen.getByText("Beta")).toBeTruthy());
+
+  // When the first request resolves, Beta and the second draft must survive intact.
+  await act(async () => {
+    finishFirst({
+      id: "c-alpha", docId: doc.id, parentId: null, authorType: "member", authorId: "reviewer",
+      content: "First on Alpha", anchorQuote: "Alpha", anchorPrefix: "", anchorSuffix: "",
+      resolvedAt: null, resolvedByType: null, resolvedById: null,
+      createdAt: "2026-11-18T00:00:00Z", updatedAt: "2026-11-18T00:00:00Z",
+    });
+  });
+
+  expect(screen.getByText("Beta")).toBeTruthy();
+  expect((box as HTMLTextAreaElement).value).toBe("Second on Beta");
+
+  // Sending the second comment posts it anchored to Beta, not as a doc-level comment.
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  await waitFor(() =>
+    expect(apiMock.createDocComment).toHaveBeenNthCalledWith(
+      2,
+      doc.id,
+      expect.objectContaining({ content: "Second on Beta", anchorQuote: "Beta" }),
+    ),
+  );
+});
+
+it("repaints the draft highlight when moving selection between identical words in different paragraphs", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  // Stub CSS Custom Highlight API in jsdom to inspect the active draft range directly.
+  const highlightsMap = new Map<string, { ranges: Range[] }>();
+  const origHighlight = globalThis.Highlight;
+  const origCss = globalThis.CSS;
+  class FakeHighlight {
+    ranges: Range[];
+    constructor(...ranges: Range[]) { this.ranges = ranges; }
+  }
+  Object.defineProperty(globalThis, "Highlight", { value: FakeHighlight, configurable: true });
+  Object.defineProperty(globalThis, "CSS", { value: { highlights: highlightsMap }, configurable: true });
+
+  try {
+    mount("First Apple here\n\nSecond Apple here");
+    const paragraphs = (await screen.findByTestId("prose")).querySelectorAll("p");
+    const selectAppleIn = (p: Element) => {
+      const text = p.firstChild!;
+      const idx = (text.textContent ?? "").indexOf("Apple");
+      const range = document.createRange();
+      range.setStart(text, idx);
+      range.setEnd(text, idx + "Apple".length);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      act(() => {
+        editorProps.selectionAction!.onSelect();
+      });
+    };
+
+    selectAppleIn(paragraphs[0]!);
+    await waitFor(() => {
+      const active = highlightsMap.get("doc-comment-active");
+      expect(active?.ranges[0]?.startContainer).toBe(paragraphs[0]!.firstChild);
+    });
+
+    // Moving the draft selection to "Apple" in paragraph 2 must repaint immediately.
+    selectAppleIn(paragraphs[1]!);
+    await waitFor(() => {
+      const active = highlightsMap.get("doc-comment-active");
+      expect(active?.ranges[0]?.startContainer).toBe(paragraphs[1]!.firstChild);
+    });
+  } finally {
+    Object.defineProperty(globalThis, "Highlight", { value: origHighlight, configurable: true });
+    Object.defineProperty(globalThis, "CSS", { value: origCss, configurable: true });
+  }
 });

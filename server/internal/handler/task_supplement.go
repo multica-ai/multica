@@ -13,11 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -370,9 +372,15 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The steering message is an ordinary comment: it is scanned like one
+	// before it is stored, broadcast, or handed to the running turn.
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	created, err := h.Queries.CreateTaskSupplement(r.Context(), db.CreateTaskSupplementParams{
 		TaskID: task.ID, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		AuthorID: authorID, Content: req.Content, ClientRequestID: requestID,
+		AuthorID: authorID, Content: scanned.Content, ClientRequestID: requestID,
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {
@@ -405,6 +413,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		ViaPluginID: created.ViaPluginID, ActorSource: created.ActorSource,
 		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
+	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
 	}
 	resp := commentToResponse(comment, nil, nil)
 	resp.IssueRevision = created.IssueRevision
@@ -639,6 +650,16 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
+	if state.ChatSessionIsProjectMain {
+		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
+			WorkspaceID: workspaceID,
+		})
+		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
+			writeJSON(w, http.StatusOK, map[string]any{})
+			return
+		}
+	}
 	if !state.HasClaimable {
 		// Only a running task's empty queue is worth remembering. Before the
 		// run starts nothing can be claimed yet, and after it ends the daemon
@@ -772,11 +793,18 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, "chat turn has ended")
 		return
 	}
-	var queued []db.AgentTaskQueue
+	// Reload the task under its row lock so sticky flags written concurrently
+	// (such as project_lead_cleared from clearing Lead Agent) are always seen.
+	freshTask, err := q.GetAgentTask(r.Context(), task.ID)
+	if err != nil {
+		writeError(w, http.StatusConflict, "chat turn has ended")
+		return
+	}
+	var settlement service.ChatSupplementSettlement
 	if delivered {
-		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: task.ID, MessageID: messageID})
+		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: freshTask.ID, MessageID: messageID})
 	} else {
-		queued, err = service.RequeueChatTaskSupplements(r.Context(), q, task, messageID)
+		settlement, err = h.TaskService.RequeueChatTaskSupplementsTx(r.Context(), q, freshTask, messageID)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -790,10 +818,7 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to acknowledge chat guidance")
 		return
 	}
-	for _, next := range queued {
-		h.TaskService.BroadcastTaskQueued(r.Context(), next)
-		h.TaskService.NotifyTaskEnqueued(r.Context(), next)
-	}
+	h.TaskService.PublishChatSupplementSettlement(r.Context(), settlement)
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 

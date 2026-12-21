@@ -366,6 +366,8 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
   --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
 ```
 
+[Restart the CLI daemon](/daemon-runtimes#restarting-cli) to reload local configuration and check registration.
+
 `daemon autostart` registers the current profile to start at login; see [Start at login](/daemon-runtimes#autostart) for platform details. `runtime usage` covers 90 days by default, and `--days` goes up to 365. `runtime update` asks the daemon on that computer to update its CLI to the given version. Unlike clicking **Update** on the **Runtimes** page (which [queues while busy](/daemon-runtimes#updating-cli)), this request is not queued: if the machine is running tasks, the update fails instead of waiting. `--wait` waits for completion and exits non-zero if the update fails or times out, or if the wait itself times out. `runtime profile create` takes the compatible tool through `--runtime-type` (the older `--protocol-family` still works). `--command-name` is the executable only; set fixed arguments with `--fixed-args`, a JSON array of strings like `--custom-args`. On `update`, each flag changes only its own field: changing `--command-name` keeps the existing fixed arguments, and `--fixed-args '[]'` clears them. `runtime profile create` binds the profile to this machine by default; use `--daemon-id <id>` to select another registered local machine. Bind an older, unscoped profile with `multica runtime profile update <profile-id> --daemon-id <id>`.
 
 Deleting a runtime that still has active agents bound to it is refused by default. `multica runtime delete <id> --cascade` unbinds those agents, preserves their configuration and history, and cancels their active runs.
@@ -406,6 +408,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.
 - A workspace's `--context` is provided to every agent in the workspace. `--slug` cannot be changed after creation. `--issue-prefix` is uppercased; changing it renumbers every existing issue, and old identifiers in external references stop resolving.
 - `--issue-title-template` interpolates only `{{date}}` (UTC, `YYYY-MM-DD`) and rejects any other `{{...}}` token. A schedule trigger's `--timezone` defaults to UTC.
+- Use `autopilot trigger-update <autopilot-id> <trigger-id>` with `--cron` or `--timezone` to edit a [schedule](/autopilots), or `--enabled=false` to disable just that trigger. Omitted fields keep their values.
 
 ### Webhook event filters [#webhook-event-filters]
 
@@ -535,6 +538,8 @@ For `issue create`, `issue update`, and `issue comment add`, each `--attachment`
 
 Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --attachment b` to attach two files. The former now selects a single file named `a,b`. Remove extra CSV quotes from the old workaround `--attachment '"report,final.csv"'`; use `--attachment 'report,final.csv'` unless the filename itself contains those double quotes.
 
+`multica attachment download <attachment-id> -o ./attachments` creates the directory if needed. Without `-o` (`--output-dir`), the CLI writes to the current directory. A successful download replaces any file with the same name. The CLI rejects partial HTTP responses, downloads over 100 MiB and mismatches with a reported `size_bytes` before writing.
+
 ### Core
 
 | Command | Subcommand | Purpose | Key flags |
@@ -557,7 +562,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
 | | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
-| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
+| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Manage subscribers | `--user`, `--user-id` (defaults to the current user) |
 | | `label list/add/remove <issue-id>` | Manage labels on an issue | |
 | | `metadata list/get/set/delete <issue-id>` | Manage issue-level key-value metadata | |
@@ -590,7 +595,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `history/restore <doc-id>` | List versions or show one; restore an earlier version as a new version | `history`: `--version`; `restore`: `--version`, `--base-revision` (both required) |
 | | `comment list/add <doc-id>` | Read a doc's discussions and reply in one. Starting, resolving, and deleting discussions are left to people | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (required), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Manage doc folders; `update` renames | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` or `private`); `update`: `--title`; `move`: `--parent` (folder ID or `root`), `--visibility` (`workspace` or `private`, human-only) |
-| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copy into a new agent; the original is untouched | `--name` (defaults to the original name plus ` (copy)`), `--runtime-id` (copying to another runtime also requires `--model`), `--no-skills`; secret configuration such as `custom_env`, `mcp_config`, and `runtime_config` is not copied — re-provide it with the same flags as `create` |
 | | `tasks <id>` | View an agent's runs | |
 | | `avatar <id>` | Upload an avatar | |
@@ -604,25 +609,26 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `workspace` | `list/get/create/update/switch` | Manage workspaces; `switch` sets the current profile's default workspace; in an agent run, `list` shows only its own workspace | `create`: `--name`, `--slug` (both required), `--issue-prefix`, `--description`, `--context` / `--context-stdin`; `update` changes the same fields except the slug |
 | | `mcp list/add/update/remove` | Manage the workspace's MCP server library | Writes are owner/admin. A server added here is assigned to no agent — give it to one with `multica agent mcp add`. `list` shows names and transports only; the stored entry is write-only and never returned. `--server-config-file` / `--server-config-stdin` keep tokens out of shell history |
 | | `member list/invite <email>` | View members, send invites | `invite`: `--role` (member or admin, default member) |
-| `repo` | `list/add/remove/checkout` | Manage workspace repositories and check them out locally | `--url` (repeatable); `add`: `--sparse-paths`, `--clear-sparse-paths`; `checkout`: `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
+| `repo` | `list/add/remove/checkout` | Manage workspace repositories. `checkout <url>` runs inside an agent task | `add` / `remove` accept repeated `--url`. For one URL, `add` also accepts `--description` and `--sparse-paths` or `--clear-sparse-paths`. `checkout` accepts `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | Manage skills | `get`: `--with-content` (returns metadata and `revision` by default); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
-| | `import` | Import a skill from a URL or local file | `--url` / `--file`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
+| | `import` | Import a skill from a URL, local file, or directory | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
 | | `search <query>` | Search skills | |
 | | `files list/upsert/delete <skill-id>` | Manage the files inside a skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejects stale overwrites with HTTP 409) |
 | | `label list/add/remove <skill-id>` | Manage labels on a skill | `add` / `remove`: `<label-id>` accepts a full UUID or short prefix |
-| `squad` | `list/get/create/update/delete` | Manage squads (`delete` archives) | `update`: `--name`, `--description`, `--instructions`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` or `direct`; see [Collaboration mode](/squads#collaboration-mode)) |
+| `squad` | `list/get/create/update/delete` | Manage squads (`delete` archives) | `create` / `update`: `--name`, `--description`, `--instructions` / `--instructions-file`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` or `direct`; see [Collaboration mode](/squads#collaboration-mode)) |
+| | `export <squad>` | Export a squad into a portable `.squad` ZIP archive or unpacked directory (`SQUAD.md` format). Automatically excludes managed configs (env vars, MCP, runtimes) and member emails; review prompts, skill files, and source URLs before sharing | `--out` (default `<slug>.squad`), `--dir` (extract to directory), `--exclude-member` (repeatable), `--exclude-skill` (repeatable) |
 | | `briefs <squad>` | Show the squad context each agent member receives; requires permission to manage the squad | `--agent` (name or ID) |
 | | `member list/add/set-role/remove` | Manage squad members | |
 | | `activity <issue-id> <outcome>` | Record a leader evaluation | |
 | `chat` | `history`, `thread [id]` | Read the external chat session an agent is currently handling | `--limit`, `--before` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
-| `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |
+| `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |
 | | `count` | Unread count in this workspace and in each of your workspaces; an agent run sees only its own workspace | `--output` |
 | | `read [<id>...]` | Mark notifications read, the whole issue for each; or every notification on one issue, or all | `--issue`, `--all` (needs `--yes`) |
 | | `unread <id>...` | Mark notifications unread | |
 | | `archive [<id>...]` | Archive notifications, the whole issue for each; or in bulk | `--all`, `--read`, `--completed` (each needs `--yes`) |
 | | `unarchive <id>...` | Restore archived notifications | |
-| | `snooze [<id>...]` | Snooze each notification's issue, or any visible issue via `--issue`, until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`), `--issue` |
+| | `snooze [<id>...]` | Snooze each notification's issue, or any visible issue via `--issue`, until a time | `--until` (RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`, `monday`, `"fri 3pm"`, `YYYY-MM-DD`), `--issue` |
 | | `unsnooze [<id>...]` | Bring snoozed issues back now, or cancel standalone snooze reminders with `--discard` | `--issue`, `--discard` |
 
 ### Runtime
@@ -649,7 +655,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `user` | `profile get/update` | View or update the current user's profile | |
 | `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
 | `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
-| `attachment` | `download <attachment-id>`, `upload <path>` | Download or upload attachments | `download`: `--output-dir`; `upload`: `--task` |
+| `attachment` | `download <attachment-id>`, `upload <path>` | Download a file or attach a local file to a chat reply | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |
 | `version` | — | Print version information | `--output` (`text` or `json`) |

@@ -2,6 +2,7 @@ import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { useCommentComposerStore } from "@multica/core/issues/stores";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import enCommon from "../../locales/en/common.json";
@@ -382,6 +383,7 @@ beforeEach(() => {
   });
   mockApiUploadFile.mockReset();
   mockToastInfo.mockClear();
+  useCommentComposerStore.setState({ runningAgentReply: "steer" });
   mockApiUploadFile.mockImplementation(async () =>
     makeUpload({ id: "att-1", link: "https://cdn.example/att-1.png", filename: "img.png" }),
   );
@@ -670,6 +672,7 @@ describe("ChatInput conversation starter send", () => {
       undefined,
       expect.any(Function),
       [],
+      { queue: false, preserveOrder: true },
     );
   });
 
@@ -1018,7 +1021,7 @@ describe("ChatInput project context", () => {
   it("offers a single Send action while replying and restores Stop after sending", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const onStop = vi.fn();
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend, onStop });
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend, onStop });
 
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
@@ -1028,41 +1031,219 @@ describe("ChatInput project context", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Steer" })).not.toBeDisabled();
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith("follow-up", undefined, expect.any(Function), []);
+    expect(onSend).toHaveBeenCalledWith("follow-up", undefined, expect.any(Function), [], { queue: false, preserveOrder: true });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
   });
 
-  it("sends guidance by default during a reply without forcing the queue", async () => {
+  it("sends guidance by default during a confirmed steerable reply without forcing the queue", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, onSend });
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
     fireEvent.change(screen.getByTestId("editor"), { target: { value: "use the new location" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), []);
+    expect(onSend).toHaveBeenCalledWith("use the new location", undefined, expect.any(Function), [], { queue: false, preserveOrder: true });
   });
 
-  it("shows whether a draft will join the current run", () => {
+  it("keeps the queue preference when the running turn has not reached the composer yet", async () => {
+    useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ onSend });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "rapid follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("rapid follow-up", undefined, expect.any(Function), [], { queue: true, preserveOrder: false }),
+    );
+  });
+
+  it.each(["steer", "after_run"] as const)("locks %s to Queue until steering is confirmed", async (mode) => {
+    useCommentComposerStore.setState({ runningAgentReply: mode });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: undefined, onSend };
+    const { rerender } = renderInput(props);
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "second rapid message" } });
+    expect(editorProps.last?.onAlternateSubmit).toBeUndefined();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Queue message" }));
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "second rapid message",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true, preserveOrder: mode === "steer" },
+    );
+
+    // Once steering capability is confirmed, the user's default applies and
+    // the other mode becomes reachable.
+    rerender(element({ ...props, canSteerWhileRunning: true }));
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "next" } });
+    expect(screen.getByRole("button", { name: mode === "steer" ? "Steer" : "Queue message" })).toBeInTheDocument();
+    expect(editorProps.last?.onAlternateSubmit).toBeTypeOf("function");
+  });
+
+  it("labels the single send action with the effective mode", () => {
     const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
     const { rerender } = renderInput(props);
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByTestId("editor"), { target: { value: "also check this" } });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up" } });
+    expect(screen.getByRole("button", { name: "Steer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Queue message" })).not.toBeInTheDocument();
+
     rerender(element({ ...props, canSteerWhileRunning: false }));
-    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
-    rerender(element({ ...props, canSteerWhileRunning: undefined }));
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
   });
 
-  it("shows queuing for a selected skill and restores steering when it is removed", async () => {
+  it("keeps leftAdornment above its avatar floor during a run", () => {
+    renderInput({
+      isRunning: true,
+      allowSubmitWhileRunning: true,
+      canSteerWhileRunning: true,
+      leftAdornment: <button type="button">Fixture Agent</button>,
+    });
+
+    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
+    const leftAdornmentSlot = agentTrigger.parentElement!;
+    expect(leftAdornmentSlot).toHaveClass(
+      "min-w-12",
+      "max-w-max",
+      "basis-12",
+      "grow",
+      "shrink-0",
+      "overflow-hidden",
+    );
+  });
+
+  it("queues one message from the send button's context menu, then returns to steering", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    // Nothing to send yet: the slot is Stop and has no menu.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+
+    const editor = screen.getByTestId("editor");
+    fireEvent.change(editor, { target: { value: "after you finish, update the docs" } });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Steer" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Start after this run/ }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "after you finish, update the docs",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true, preserveOrder: false },
+    );
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("steer");
+
+    fireEvent.change(editor, { target: { value: "also check the tests" } });
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenLastCalledWith("also check the tests", undefined, expect.any(Function), [], { queue: false, preserveOrder: true });
+  });
+
+  it("follows the startup batch after confirmation but allows a one-shot steer", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend };
+    const { rerender } = renderInput({ ...props, hasOrderedFollowUps: true });
+    const editor = screen.getByTestId("editor");
+    fireEvent.change(editor, { target: { value: "keep order" } });
+    const send = screen.getByRole("button", { name: "Queue message" });
+    expect(send).toHaveTextContent("Queue");
+    fireEvent.click(send);
+    await waitFor(() => expect(onSend.mock.calls[0]?.[4]).toEqual({ queue: true, preserveOrder: true }));
+
+    fireEvent.change(editor, { target: { value: "urgent" } });
+    const onAlternateSubmit = editorProps.last?.onAlternateSubmit as (() => void) | undefined;
+    await act(async () => { onAlternateSubmit?.(); });
+    expect(onSend.mock.calls[1]?.[4]).toEqual({ queue: false, preserveOrder: false });
+    fireEvent.change(editor, { target: { value: "continue" } });
+    expect(screen.getByRole("button", { name: "Queue message" })).toHaveTextContent("Queue");
+    rerender(element(props));
+    expect(screen.getByRole("button", { name: "Steer" })).toHaveTextContent("Steer");
+  });
+
+  it("opens the same menu on a touch long-press of Send", async () => {
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "queue this from a tablet" } });
+    const send = screen.getByRole("button", { name: "Steer" });
+    fireEvent.touchStart(send, { touches: [{ clientX: 10, clientY: 10 }] });
+    expect(await screen.findByRole("menuitem", { name: /Start after this run/ }, { timeout: 2000 })).toBeInTheDocument();
+    fireEvent.touchEnd(send);
+  });
+
+  it("honors the runningAgentReply preference and steers one message from the context menu", async () => {
+    useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    const editor = screen.getByTestId("editor");
+    fireEvent.change(editor, { target: { value: "queued by default" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "queued by default",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true, preserveOrder: false },
+    );
+
+    fireEvent.change(editor, { target: { value: "urgent correction" } });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Queue message" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Add to current run/ }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "urgent correction",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: false, preserveOrder: false },
+    );
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+    fireEvent.change(editor, { target: { value: "next one queues again" } });
+    expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+  });
+
+  it("sends the opposite mode via onAlternateSubmit without mutating the preference", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "one-shot queue via shortcut" } });
+    const onAlternateSubmit = editorProps.last?.onAlternateSubmit as (() => void) | undefined;
+    expect(onAlternateSubmit).toBeTypeOf("function");
+
+    await act(async () => {
+      onAlternateSubmit?.();
+    });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      "one-shot queue via shortcut",
+      undefined,
+      expect.any(Function),
+      [],
+      { queue: true, preserveOrder: false },
+    );
+    expect(useCommentComposerStore.getState().runningAgentReply).toBe("steer");
+  });
+
+  it("queues a draft with a selected skill and restores steering when it is removed", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     const props = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend };
     const { rerender } = renderInput(props);
@@ -1070,14 +1251,16 @@ describe("ChatInput project context", () => {
     const content = "[/release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000) Write release notes";
 
     fireEvent.change(editor, { target: { value: content } });
-    expect(screen.getByRole("status")).toHaveTextContent("Start after this run");
-    expect(screen.queryByText("Add to current run")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), []));
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Queue message" }));
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), [], { queue: true, preserveOrder: false }),
+    );
 
     fireEvent.change(editor, { target: { value: "Write release notes" } });
     rerender(element(props));
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("button", { name: "Steer" })).toBeInTheDocument();
   });
 
   it("keeps steering when a skill link is only inside a blockquote or inline code", () => {
@@ -1088,13 +1271,12 @@ describe("ChatInput project context", () => {
     fireEvent.change(editor, {
       target: { value: "> [$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)\n\nPlease ignore the quote" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
-    expect(screen.queryByText("Start after this run")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Steer" })).toBeInTheDocument();
 
     fireEvent.change(editor, {
       target: { value: "Mentioned `[$release-notes](slash://skill/550e8400-e29b-41d4-a716-446655440000)` in code" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("button", { name: "Steer" })).toBeInTheDocument();
   });
 
   it("keeps Stop available while content is uploading", async () => {
@@ -1108,8 +1290,7 @@ describe("ChatInput project context", () => {
     fireEvent.change(screen.getByTestId("editor"), {
       target: { value: "follow-up with attachment" },
     });
-    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
+    expect(screen.getByRole("button", { name: "Steer" })).not.toBeDisabled();
 
     await act(async () => {
       dropHandlers.onDrop?.([
@@ -1134,29 +1315,31 @@ describe("ChatInput project context", () => {
       await Promise.resolve();
     });
 
-    expect(await screen.findByRole("button", { name: "Send" })).not.toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Steer" })).not.toBeDisabled();
   });
 
-  // Attachments no longer force the queue — a running turn takes
-  // them (the server inlines the references), so the draft keeps the steer
-  // hint and the send carries the attachment ids.
-  it("keeps steering a running turn when the draft carries attachments", async () => {
+  // Attachment binding is independent of the chosen reply mode.
+  it.each([
+    { mode: "steer", running: true, button: "Steer", queue: false },
+    { mode: "after_run", running: false, button: "Send", queue: true },
+    { mode: "after_run", running: true, button: "Queue message", queue: true },
+  ] as const)("sends attachments with $mode when running=$running", async ({ mode, running, button, queue }) => {
+    useCommentComposerStore.setState({ runningAgentReply: mode });
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
-    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+    renderInput({ isRunning: running, allowSubmitWhileRunning: running, canSteerWhileRunning: running, onSend });
 
     await act(async () => {
       dropHandlers.onDrop?.([new File(["x"], "run.png", { type: "image/png" })]);
       await Promise.resolve();
     });
-    await screen.findByRole("button", { name: "Send" });
+    await screen.findByRole("button", { name: button });
     fireEvent.change(screen.getByTestId("editor"), {
       target: { value: "check ![shot](/api/attachments/att-1/download)" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Add to current run");
-
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    const [content, ids] = onSend.mock.calls[0]!;
+    const [content, ids, , , options] = onSend.mock.calls[0]!;
+    expect(options?.queue).toBe(queue);
     expect(ids).toEqual(["att-1"]);
     expect(String(content)).toContain("/api/attachments/att-1/download");
   });
@@ -1645,6 +1828,7 @@ describe("ChatInput async send", () => {
       undefined,
       expect.any(Function),
       [],
+      { queue: false, preserveOrder: true },
     );
     expect(useChatStore.getState().clearInputDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(sendButton!).toBeDisabled());
@@ -1710,7 +1894,7 @@ describe("ChatInput async send", () => {
       await Promise.resolve();
     });
 
-    expect(onSend).toHaveBeenCalledWith("retry me", undefined, expect.any(Function), []);
+    expect(onSend).toHaveBeenCalledWith("retry me", undefined, expect.any(Function), [], { queue: false, preserveOrder: true });
     expect(useChatStore.getState().clearInputDraft).not.toHaveBeenCalled();
   });
 
@@ -1757,6 +1941,7 @@ describe("ChatInput async send", () => {
       ["att-persisted"],
       expect.any(Function),
       [attachment],
+      { queue: false, preserveOrder: true },
     );
   });
 });

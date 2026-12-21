@@ -1398,6 +1398,15 @@ func (h *Handler) PublishRuntimeTeardown(ctx context.Context, res service.Runtim
 		// no longer resolvable from the task row. It is this workspace.
 		h.TaskService.BroadcastCancelledTasks(ctx, wsID, res.CancelledTasks)
 	}
+	// The system agents' conversations were deleted with them through the
+	// same cleanup as a chat delete, so finish it the same way.
+	if chats := res.DeletedChats; len(chats.Cancelled) > 0 && h.TaskService != nil {
+		h.TaskService.BroadcastCancelledTasks(ctx, wsID, chats.Cancelled, chats.ReactionTargets)
+	}
+	if h.ConnectedApps != nil && len(res.DeletedChats.CancelledAppRequests) > 0 {
+		h.ConnectedApps.RequestsCancelled(ctx, res.DeletedChats.CancelledAppRequests...)
+	}
+	h.deleteS3Objects(ctx, res.DeletedChats.AttachmentURLs)
 	for _, a := range res.UnboundAgents {
 		// agent:status is the generic "this agent changed" broadcast the agent
 		// update path already uses; subscribers refresh the row and see
@@ -1615,7 +1624,8 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := qtx.DeleteAgentRuntime(r.Context(), rt.ID); err != nil {
+	if err := service.DeleteAgentRuntime(r.Context(), qtx, rt.ID); err != nil {
+		slog.Error("runtime delete failed", "runtime_id", uuidToString(rt.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}
@@ -1824,7 +1834,8 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 
 	// Finally delete the runtime row itself.
-	if err := qtx.DeleteAgentRuntime(r.Context(), rt.ID); err != nil {
+	if err := service.DeleteAgentRuntime(r.Context(), qtx, rt.ID); err != nil {
+		slog.Error("runtime delete failed", "runtime_id", uuidToString(rt.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}

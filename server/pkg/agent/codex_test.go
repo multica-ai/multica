@@ -3054,6 +3054,16 @@ func TestCodexTurnInput(t *testing.T) {
 	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
 	}
+
+	// When a fresh fallback baseline is provided, resume fallback switches to
+	// the full baseline prompt while a successful resume keeps the slim prompt.
+	const fullBaseline = "do the task\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, false, chatNotice)); got != chatNotice+fullBaseline {
+		t.Errorf("codexTurnInputWithFallback on fallback = %q, want %q", got, chatNotice+fullBaseline)
+	}
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, true, chatNotice)); got != prompt {
+		t.Errorf("codexTurnInputWithFallback on resumed = %q, want %q", got, prompt)
+	}
 }
 
 // TestCodexTurnInputNoticeMatchesWhatTheSurfaceLost is the MUL-5722 half of the
@@ -7592,5 +7602,39 @@ func TestCodexSleepExpiryWithoutSleep(t *testing.T) {
 	remaining, waited, sleeping := newCodexSleep(nil).expiry(time.Hour)
 	if remaining != 0 || waited != 0 || sleeping {
 		t.Fatalf("no sleep: remaining %v waited %v sleeping %v", remaining, waited, sleeping)
+	}
+}
+
+func TestCodexUnfinishedBackgroundWork(t *testing.T) {
+	c := &codexClient{}
+	reset := func() { c.attachTurnHooks(codexTurnHooks{}) }
+
+	// Legacy codex/event commands pair begin/end by call_id.
+	c.handleEvent(map[string]any{"type": "exec_command_begin", "call_id": "a"})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("legacy command without exec_command_end must block parking")
+	}
+	c.handleEvent(map[string]any{"type": "exec_command_end", "call_id": "a"})
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("finished legacy command should not block parking")
+	}
+
+	for _, ev := range []string{"collab_agent_spawn_begin", "collab_waiting_end", "sub_agent_activity"} {
+		reset()
+		c.handleEvent(map[string]any{"type": ev})
+		if !c.hasUnfinishedBackgroundWork() {
+			t.Fatalf("legacy %s must block parking", ev)
+		}
+	}
+
+	reset()
+	if c.hasUnfinishedBackgroundWork() {
+		t.Fatal("attachTurnHooks must reset per-turn background work")
+	}
+	c.handleItemNotification("item/completed", map[string]any{"item": map[string]any{
+		"type": "subAgentActivity", "id": "x", "kind": "completed", "agentThreadId": "sub",
+	}})
+	if !c.hasUnfinishedBackgroundWork() {
+		t.Fatal("a completed subagent turn does not prove its commands exited")
 	}
 }

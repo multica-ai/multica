@@ -23,7 +23,7 @@ Une même tâche peut être confiée successivement à différents agents, ou re
 
 ## Sources de déclenchement
 
-Chacun des éléments suivants déclenche une exécution :
+Les actions et événements suivants peuvent lancer une exécution.
 
 - Assigner une tâche à un agent ou à un squad.
 - Mentionner un agent dans un commentaire.
@@ -31,7 +31,9 @@ Chacun des éléments suivants déclenche une exécution :
 - Une automatisation qui se déclenche selon une planification ou à partir d'un événement externe.
 - Un [réveil de tâche](/issue-wakeups) dont l'événement, l'heure ou la condition arrive.
 
-Selon le point d'entrée, l'agent reçoit un contexte différent, mais l'exécution fonctionne de la même façon : Multica crée une exécution, un runtime la prend en charge, et le runtime invoque l'outil de codage IA configuré pour l'agent.
+Si l'agent travaille déjà, un [commentaire](/mentioning-agents) ou un [message](/chat) peut rejoindre l'exécution en cours. Dans la discussion, **Guider** ajoute vos instructions à cette exécution. **File** réserve le message pour une nouvelle exécution après la réponse en cours.
+
+Chaque nouvelle exécution reçoit le contexte de son déclencheur. Un runtime la prend en charge et lance l'outil de codage IA configuré pour l'agent.
 
 ## Cycle de vie d'une exécution
 

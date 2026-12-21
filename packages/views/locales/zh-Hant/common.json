@@ -159,5 +159,9 @@
   },
   "navigation": {
     "open_in_new_tab": "在新標籤頁開啟"
+  },
+  "date_input": {
+    "placeholder": "試試 fri、下週五、12月25日...",
+    "invalid": "請輸入有效日期，例如 fri、下週五或 12月25日。"
   }
 }

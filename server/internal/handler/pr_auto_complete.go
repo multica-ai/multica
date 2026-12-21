@@ -512,15 +512,20 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to link pull request")
 		return
 	}
-	if !found {
-		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
-		return
-	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	linkedBy := pgtype.UUID{}
 	if parsed, err := util.ParseUUID(actorID); err == nil {
 		linkedBy = parsed
+	}
+	if !found && strings.TrimSpace(req.URL) != "" {
+		if hydrated, ok := h.hydrateExternalGitHubPRForLink(r.Context(), issue.WorkspaceID, linkedBy, req.URL); ok {
+			pr, found = hydrated, true
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
+		return
 	}
 	var rows int64
 	if pr.github {

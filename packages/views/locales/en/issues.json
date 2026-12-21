@@ -763,6 +763,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} silent check · latest: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} silent checks · latest: {{note}}",
     "wakeup_chip_created_by": "{{name}}'s wakeup",
+    "wakeup_chip_manual": "{{name}} woke now · {{condition}}",
     "wakeup_chip_system": "System rule",
     "environment_stopped": "stopped the environment {{name}}",
     "environment_restarted": "restarted the environment {{name}}",
@@ -962,6 +963,26 @@
       "tooltip_title": "Posted via external MCP",
       "tooltip_client": "Client: {{client}}",
       "tooltip_view_log": "View MCP log"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 internal handoff · {{from}} dispatched to {{to}}",
+      "single_leader": "1 internal handoff · {{from}} handed back to {{to}}",
+      "single_to": "1 internal handoff · {{from}} handed off to {{to}}",
+      "single_generic": "1 internal handoff · {{from}}",
+      "group_rounds_one": "{{count}} internal handoff · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_rounds_other": "{{count}} internal handoffs · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_pair_one": "{{count}} internal handoff · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} internal handoffs · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} internal handoff",
+      "group_generic_other": "{{count}} internal handoffs",
+      "collapse_bar": "Collapse · {{summary}}",
+      "show_all_one": "Show process ({{count}})",
+      "show_all_other": "Show process ({{count}})",
+      "show_remaining_one": "Show remaining ({{count}})",
+      "show_remaining_other": "Show remaining ({{count}})",
+      "hide_all": "Fold process",
+      "minimap_folded_one": "{{count}} internal handoff (folded)",
+      "minimap_folded_other": "{{count}} internal handoffs (folded)"
     }
   },
   "reply": {
@@ -1674,6 +1695,7 @@
       "property": "Waiting for {{property}} = {{value}}",
       "children_all": "Waiting for sub-issues",
       "children_stage": "Waiting for stage {{stage}}",
+      "blockers_done": "Waiting for blockers",
       "pr_checks": "Waiting for CI",
       "pr_merged": "Waiting for the PR to merge",
       "pr_conflicts": "Watching for merge conflicts",
@@ -1723,7 +1745,9 @@
       "hourly": "Every hour",
       "every_hours": "Every {{hours}} hours",
       "every_seconds": "Every {{seconds}} seconds"
-    }
+    },
+    "custom_time_placeholder": "Try monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Pick from calendar"
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",
@@ -1746,7 +1770,7 @@
     "source_auto": "Linked automatically",
     "unlink": "Remove from issue",
     "unlinked": "Removed {{pr}}",
-    "unlinked_moved": "Removed {{pr}}. Every remaining PR is merged, so the issue moved to {{status}}.",
+    "unlinked_moved": "Removed {{pr}} · moved to {{status}}",
     "unlink_failed": "Couldn’t remove the pull request.",
     "undo": "Undo",
     "disable": "Keep status when PRs merge",

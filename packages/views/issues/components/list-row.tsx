@@ -23,6 +23,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useQuery } from "@tanstack/react-query";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useActorName } from "@multica/core/workspace/hooks";
 import { propertyListOptions } from "@multica/core/properties";
 import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import {
@@ -96,6 +97,7 @@ function ListRowContent({
   childProgress,
   project,
   hideProjectSlot = false,
+  compact = false,
   isDragging,
   containerRef,
   containerStyle,
@@ -107,6 +109,7 @@ function ListRowContent({
   childProgress?: ChildProgress;
   project?: Project;
   hideProjectSlot?: boolean;
+  compact?: boolean;
   isDragging?: boolean;
   containerRef?: Ref<HTMLDivElement>;
   containerStyle?: React.CSSProperties;
@@ -125,6 +128,7 @@ function ListRowContent({
   const storeProperties = useViewStore((s) => s.cardProperties);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
   const rowWsId = useWorkspaceId();
+  const { getActorName } = useActorName();
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(rowWsId));
   const surfaceActions = useIssueSurfaceActionsOptional();
   const statusCatalog = useIssueStatuses(rowWsId);
@@ -132,8 +136,10 @@ function ListRowContent({
   const openModal = useModalStore((s) => s.open);
 
   const handleUpdate = useCallback(
-    (updates: Partial<UpdateIssueRequest>) => {
-      const intent = runConfirmIntent(issue, updates, { entryOf: statusCatalog.entryOf });
+    (updates: Partial<UpdateIssueRequest>, options?: { skipRunConfirm?: boolean }) => {
+      const intent = options?.skipRunConfirm
+        ? null
+        : runConfirmIntent(issue, updates, { entryOf: statusCatalog.entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;
@@ -171,6 +177,10 @@ function ListRowContent({
   const assigneeLabel = hasAssignee
     ? t(($) => $.detail.prop_assignee)
     : t(($) => $.pickers.assignee.trigger_unassigned);
+  const assigneeName =
+    hasAssignee && issue.assignee_type && issue.assignee_id
+      ? getActorName(issue.assignee_type, issue.assignee_id)
+      : null;
 
   const statusIconNode = (
     <StatusIcon
@@ -215,6 +225,198 @@ function ListRowContent({
       }`}
     />
   );
+
+  if (compact) {
+    const statusControl = (
+      <div data-slot="issue-row-status" className="flex w-[22px] shrink-0 items-center justify-center">
+        {canEdit ? (
+          <DeferredPopup
+            trigger={statusIconNode}
+            triggerRender={statusTriggerButton}
+            tooltip={statusLabel}
+          >
+            {(open, onOpenChange) => (
+              <StatusPicker
+                status={issue.status}
+                onUpdate={handleUpdate}
+                projectId={issue.project_id}
+                issue={issue}
+                align="start"
+                open={open}
+                onOpenChange={onOpenChange}
+                tooltip={statusLabel}
+                trigger={statusIconNode}
+                triggerRender={statusTriggerButton}
+              />
+            )}
+          </DeferredPopup>
+        ) : (
+          <span aria-label={statusLabel} className="inline-flex size-[22px] items-center justify-center">
+            {statusIconNode}
+          </span>
+        )}
+      </div>
+    );
+
+    const assigneeControl = (
+      <div
+        data-slot="issue-row-assignee"
+        className="flex shrink-0 items-center justify-end"
+      >
+        {canEdit ? (
+          <AssigneePicker
+            assigneeType={issue.assignee_type}
+            assigneeId={issue.assignee_id}
+            onUpdate={handleUpdate}
+            align="end"
+            tooltip={hasAssignee ? undefined : assigneeLabel}
+            triggerRender={
+              <button
+                type="button"
+                aria-label={assigneeName ?? assigneeLabel}
+                {...stopPointerProps}
+                className="relative z-10 inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm px-1 transition-[background-color,border-color] duration-100 motion-reduce:transition-none outline-none hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-surface-selected"
+              >
+                {hasAssignee ? (
+                  <>
+                    <ActorAvatar
+                      actorType={issue.assignee_type!}
+                      actorId={issue.assignee_id!}
+                      size="sm"
+                      enableHoverCard
+                      profileLink={false}
+                    />
+                    {assigneeName && (
+                      <span className="hidden max-w-[96px] truncate text-caption text-muted-foreground @[560px]/workbench-list:inline">
+                        {assigneeName}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span
+                    aria-hidden
+                    className="size-5 rounded-full border border-dashed border-muted-foreground/30 transition-colors duration-100 motion-reduce:transition-none group-hover/row:border-muted-foreground/55"
+                  />
+                )}
+              </button>
+            }
+          />
+        ) : hasAssignee ? (
+          <span className="relative z-10 inline-flex shrink-0 items-center gap-1.5 px-1">
+            <ActorAvatar
+              actorType={issue.assignee_type!}
+              actorId={issue.assignee_id!}
+              size="sm"
+              enableHoverCard
+            />
+            {assigneeName && (
+              <span className="hidden max-w-[96px] truncate text-caption text-muted-foreground @[560px]/workbench-list:inline">
+                {assigneeName}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span
+            aria-hidden
+            className="mx-1 size-5 rounded-full border border-dashed border-muted-foreground/30"
+          />
+        )}
+      </div>
+    );
+
+    const activityIndicator = (
+      <IssueAgentActivityIndicator
+        issueId={issue.id}
+        dedupeActorId={issue.assignee_id}
+        className="relative z-10 shrink-0"
+      />
+    );
+
+    return (
+      <IssueActionsContextMenu issue={issue}>
+        <div
+          ref={containerRef}
+          data-slot="issue-list-row"
+          data-mc="issue-row"
+          data-compact="true"
+          data-status={issue.status}
+          data-priority={issue.priority}
+          data-assignee-type={issue.assignee_type ?? "none"}
+          data-parity={parity}
+          data-selected={selected ? "true" : "false"}
+          {...{ [PEEK_TARGET_ATTR]: issue.id }}
+          data-peeked={peeked ? "" : undefined}
+          data-cursor={cursor ? "" : undefined}
+          style={containerStyle}
+          {...containerProps}
+          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 px-4 py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
+            selected
+              ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
+              : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
+          } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
+        >
+          {/* Top / primary line */}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {/* Selection checkbox */}
+            <div
+              className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
+              {...checkboxProps}
+            >
+              <Checkbox
+                checked={selected}
+                onCheckedChange={() => toggle(issue.id)}
+                aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
+                className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
+                  selected
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/row:opacity-100 group-data-[cursor]/row:opacity-100 focus-visible:opacity-100"
+                }`}
+              />
+            </div>
+
+            {/* Wide layout: identifier before status */}
+            <span className="hidden min-w-[6.5ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier @[440px]/workbench-list:inline">
+              {issue.identifier}
+            </span>
+
+            {statusControl}
+
+            <AppLink
+              href={p.issueDetail(issueRouteRef(issue))}
+              newTabTitle={issue.identifier}
+              title={issue.title}
+              className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
+              {...peekLinkProps}
+            >
+              <span className="truncate">{issue.title}</span>
+              <IssueBlockedMarker issue={issue} className="relative z-10" />
+              <IssueParkedMarker issue={issue} className="relative z-10" />
+              <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
+            </AppLink>
+
+            {/* Wide layout: trailing execution indicator + assignee */}
+            <div className="hidden shrink-0 items-center gap-2 @[440px]/workbench-list:flex">
+              {activityIndicator}
+              {assigneeControl}
+            </div>
+
+            {/* Narrow layout: assignee avatar stays on line 1 */}
+            <div className="flex shrink-0 items-center @[440px]/workbench-list:hidden">
+              {assigneeControl}
+            </div>
+          </div>
+
+          {/* Narrow layout (<440px) second line: identifier + live execution badge */}
+          <div className="flex items-center gap-2 pl-[50px] @[440px]/workbench-list:hidden">
+            <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-issue-row-identifier">
+              {issue.identifier}
+            </span>
+            {activityIndicator}
+          </div>
+        </div>
+      </IssueActionsContextMenu>
+    );
+  }
 
   return (
     <IssueActionsContextMenu issue={issue}>
@@ -576,12 +778,14 @@ export const ListRow = memo(function ListRow({
   childProgress,
   project,
   hideProjectSlot,
+  compact,
 }: {
   issue: Issue;
   parity: RowParity;
   childProgress?: ChildProgress;
   project?: Project;
   hideProjectSlot?: boolean;
+  compact?: boolean;
 }) {
   return (
     <ListRowContent
@@ -590,6 +794,7 @@ export const ListRow = memo(function ListRow({
       childProgress={childProgress}
       project={project}
       hideProjectSlot={hideProjectSlot}
+      compact={compact}
     />
   );
 });
@@ -606,6 +811,7 @@ export const DraggableListRow = memo(function DraggableListRow({
   childProgress,
   project,
   hideProjectSlot,
+  compact,
   disableSorting,
 }: {
   issue: Issue;
@@ -613,6 +819,7 @@ export const DraggableListRow = memo(function DraggableListRow({
   childProgress?: ChildProgress;
   project?: Project;
   hideProjectSlot?: boolean;
+  compact?: boolean;
   disableSorting?: boolean;
 }) {
   const {
@@ -641,6 +848,7 @@ export const DraggableListRow = memo(function DraggableListRow({
       childProgress={childProgress}
       project={project}
       hideProjectSlot={hideProjectSlot}
+      compact={compact}
       isDragging={isDragging}
       containerRef={setNodeRef}
       containerStyle={style}

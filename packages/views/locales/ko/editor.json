@@ -58,6 +58,14 @@
     "zoom_actual": "실제 크기"
   },
   "attachment": {
+    "properties_and_files": "속성 및 결과물",
+    "back_to": "{{name}}(으)로 돌아가기",
+    "write_reply": "답장 작성",
+    "hide_reply": "입력창 접기",
+    "comment_on": "{{name}}에 댓글 작성",
+    "message_to": "{{name}}에게 메시지 보내기",
+    "back_to_split": "분할 보기로 돌아가기",
+    "resize_preview": "미리보기 너비 조절",
     "download_failed": "다운로드 링크를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
     "preparing_download": "파일 준비 중...",
     "download_ready": "{{filename}} 준비 완료",
@@ -105,7 +113,7 @@
     "view_notebook": "노트북",
     "spreadsheet_sheets": "시트",
     "spreadsheet_truncated": "처음 {{max}}행만 표시",
-    "docx_empty": "문서가 비어 있습니다.",
+    "docx_frame_title": "Word 문서 미리보기",
     "archive_empty": "압축 파일이 비어 있습니다.",
     "archive_filter": "파일 필터...",
     "archive_no_matches": "일치하는 파일이 없습니다",
@@ -139,7 +147,10 @@
     "group_cancelled": "취소됨",
     "tab_all": "전체",
     "tab_people": "협업자",
-    "tab_objects": "이슈·문서"
+    "tab_objects": "이슈·문서",
+    "doc_badge": "문서",
+    "project_badge": "프로젝트",
+    "search_objects_hint": "입력하여 태스크, 프로젝트, 문서 검색"
   },
   "code_block": {
     "html_preview": "HTML 미리보기",
@@ -159,6 +170,8 @@
     "copy_source": "소스 복사",
     "show_all": "모두 보기",
     "rendering": "렌더링 중...",
+    "generating_html": "HTML 미리보기 생성 중...",
+    "generating_mermaid": "Mermaid 다이어그램 생성 중...",
     "error_html": "미리보기에서 스크립트 오류가 발생했습니다",
     "error_mermaid": "이 다이어그램을 그릴 수 없습니다",
     "error_at_line": "{{message}} ({{line}}행)",

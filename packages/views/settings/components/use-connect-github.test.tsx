@@ -94,3 +94,33 @@ it("retains completion received while Code settings is unmounted and consumes it
   const reopened = renderHook(() => useConnectGitHub("ws-1"));
   expect(reopened.result.current.connectedInstallationID).toBe("");
 });
+
+it("connectExisting requests mode=existing and opens the OAuth URL", async () => {
+  mocks.connect.mockResolvedValueOnce({
+    configured: true,
+    url: "https://github.com/login/oauth/authorize?client_id=Iv1&state=bind-existing:ws-1",
+    connection_id: "conn-existing",
+  });
+  const { result } = renderHook(() => useConnectGitHub("ws-1"));
+  await act(() => result.current.connectExisting());
+  expect(mocks.connect).toHaveBeenCalledWith("ws-1", { desktop: false, mode: "existing" });
+  expect(mocks.open).toHaveBeenCalledWith(
+    "https://github.com/login/oauth/authorize?client_id=Iv1&state=bind-existing:ws-1",
+    { webTarget: "same-tab" },
+  );
+});
+
+it("connectNewInstall requests mode=install and opens the GitHub App install URL", async () => {
+  mocks.connect.mockResolvedValueOnce({
+    configured: true,
+    url: "https://github.com/apps/test/installations/new?state=ws-1.nonce.sig",
+    connection_id: "nonce",
+  });
+  const { result } = renderHook(() => useConnectGitHub("ws-1"));
+  await act(() => result.current.connectNewInstall());
+  expect(mocks.connect).toHaveBeenCalledWith("ws-1", { desktop: false, mode: "install" });
+  expect(mocks.open).toHaveBeenCalledWith(
+    "https://github.com/apps/test/installations/new?state=ws-1.nonce.sig",
+    { webTarget: "same-tab" },
+  );
+});

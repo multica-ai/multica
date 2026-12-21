@@ -128,16 +128,25 @@ To keep existing work owned, issues, automations, and workflow steps currently a
 Archiving cannot be undone.
 </Callout>
 
+## Exporting and importing squads
+
+You can export any squad you can access into a portable `.squad` package (a standard ZIP archive built around a `SQUAD.md` manifest, `agents/<handle>.md` prompts, and bundled or URL-referenced `skills/`). Multica automatically excludes managed configs (environment variables, MCP configs, runtime bindings) and member profile data (such as emails), and rewrites internal mentions to portable handles. Prompts, skill files, and source URLs are exported as written — review them before sharing and uncheck any sensitive members or skills if needed.
+
+- **Export from the app**: open **Export squad** from a squad's row menu or detail page to select which members and linked skills to include, download a `.squad` archive, or use **Copy to workspace** to hand the package straight into another workspace's import flow.
+- **Import with an agent**: click **+** on the Squads page and choose **Import squad**. Upload a `.squad`/`.zip` archive, select a local folder containing `SQUAD.md`, or paste a public GitHub URL, pick an agent in this workspace, and add optional customization notes. Multica creates an issue assigned to that agent, which reads the package, asks about workspace-specific mappings (runtimes, member slots, skill conflicts) if needed, and reconstructs the skills, agents, and squad.
+
 ## Using the CLI
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
   --member-id <agent-or-member-id> \
   --type agent \
   --role "Owns frontend implementation"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 Full commands in [Using the CLI](/cli).

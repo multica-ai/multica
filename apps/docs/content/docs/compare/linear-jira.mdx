@@ -41,7 +41,7 @@ Statements about Linear and Jira on this page come from their public documentati
 ## When Multica is the better fit
 
 - **You already pay for coding CLIs.** Multica drives the Claude Code, Codex, Cursor Agent, Copilot CLI, Kimi, or other subscriptions your developers have, instead of a separate agent service per vendor.
-- **Code and credentials should stay on your machines.** Agents run on runtimes you connect; with a self-hosted Multica, the workspace data stays on your servers too. See [Security model](/security-model).
+- **You choose where agents run.** Local runtimes use the tools and logins on computers you connect. With self-hosting, you also control the server that stores execution logs and other workspace data. See the [security model](/security-model).
 - **Several developers share the same agents.** Agents, runtimes, and skills belong to the workspace, Access decides who can run each agent, and the board shows which agent is working on what. See [Share an agent pool across a team](/team-agent-pool).
 - **You want to see exactly what an agent did.** Each run's tool calls and commands stay on the issue, and you can [steer a run](/mentioning-agents#steer-a-running-agent) while it works.
 - **Review is a step, not an afterthought.** Agents deliver to `in_review`; a [workflow](/workflows) can hand the result to a review agent or a teammate and send it back when rejected.

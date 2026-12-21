@@ -128,16 +128,25 @@ import { SquadDemo } from "@/components/demos/squad-demo";
 アーカイブは取り消せません。
 </Callout>
 
+## スクワッドのエクスポートとインポート
+
+アクセス権のあるスクワッドは、移植可能な `.squad` パッケージ（`SQUAD.md` マニフェスト、`agents/<handle>.md` プロンプト、同梱または URL 参照の `skills/` から成る標準 ZIP）としてエクスポートできます。システム管理下の設定（環境変数、MCP 設定、ランタイム紐付け）とメンバー情報（メールアドレスなど）は自動で除外され、内部メンションは移植可能な `@handle` に変換されます。プロンプト本文、スキルファイル、ソース URL は記述のまま出力されるため、共有前に確認し、必要に応じて機密情報を含むメンバーやスキルのチェックを外してください。
+
+- **アプリからエクスポート**: スクワッド一覧の行メニューまたは詳細ページから **スクワッドをエクスポート** を開き、含めるメンバーとスキルを選んで `.squad` をダウンロードするか、**ワークスペースへコピー** で別ワークスペースのインポート画面へそのまま渡せます。
+- **エージェントによるインポート**: スクワッドページの **+** から **スクワッドをインポート** を選び、`.squad`/`.zip` パッケージ、`SQUAD.md` を含むローカルフォルダ、または公開 GitHub URL を指定し、担当エージェントと任意のカスタマイズ指示を入力します。Multica がそのエージェント宛てのタスクを作成し、必要に応じてランタイムやメンバー対応を確認しながらスキル・エージェント・スクワッドを再構築します。
+
 ## CLI の利用
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
   --member-id <agent-or-member-id> \
   --type agent \
   --role "フロントエンド実装を担当"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 完全なコマンドは [CLI コマンドリファレンス](/cli)を参照してください。

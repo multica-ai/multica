@@ -2,39 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
-import {
-  Bell,
-  Blocks,
-  CreditCard,
-  FolderGit2,
-  Keyboard,
-  KeyRound,
-  ListPlus,
-  Lock,
-  MessagesSquare,
-  Mic,
-  Palette,
-  Plug,
-  Search,
-  Server,
-  Settings,
-  SlidersHorizontal,
-  Tags,
-  User,
-  Users,
-  X,
-  Workflow,
-  Zap,
-} from "@multica/ui/icons";
+import { Lock, Search, X } from "@multica/ui/icons";
 import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useFeatureEnabled } from "@multica/core/config";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
-import {
-  BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
-  PLUGINS_V1_FLAG,
-} from "@multica/core/feature-flags";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
@@ -55,7 +27,6 @@ import { WorkflowsTab } from "../../workflows/workflows-tab";
 import { PropertiesTab } from "./properties-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
-import { localVoiceAPI } from "../../platform/local-voice";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
@@ -69,12 +40,17 @@ import {
 import { searchSettings } from "./settings-search";
 import { HighlightText } from "../../search/highlight-text";
 import { useSettingsSearchIndex } from "./use-settings-search-index";
+import {
+  useVisibleSettingsTabs,
+  type SettingsTabMeta,
+} from "./use-settings-tabs";
 import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
 import { useListColumnCollapsed } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
 import { useT } from "../../i18n";
+import { getSecretScanningExtension } from "../../extensions";
 
 export interface ExtraSettingsTab {
   value: string;
@@ -86,26 +62,6 @@ export interface ExtraSettingsTab {
 interface SettingsPageProps {
   /** Device settings supplied by the desktop platform. */
   extraDeviceTabs?: ExtraSettingsTab[];
-}
-
-type SettingsEntry = ExtraSettingsTab & {
-  wide?: boolean;
-  /** Owners and admins manage it; members see a read-only page. */
-  adminOnly?: boolean;
-};
-
-interface SettingsSubgroup {
-  key: string;
-  label?: string;
-  entries: SettingsEntry[];
-}
-
-interface SettingsScopeGroup {
-  key: "personal" | "workspace" | "device";
-  label: string;
-  /** Nav heading of the unlabeled first subgroup, when it differs from `label`. */
-  navLabel?: string;
-  subgroups: SettingsSubgroup[];
 }
 
 /**
@@ -129,11 +85,67 @@ const SETTINGS_HEADER_RAIL = cn(
 const FLASH_MS = 1600;
 const ANCHOR_WAIT_MS = 1500;
 
-export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
+const EMPTY_EXTRA_DEVICE_TABS: ExtraSettingsTab[] = [];
+
+function renderTabContent(
+  tabValue: string,
+  extraDeviceTabs: readonly ExtraSettingsTab[],
+): React.ReactNode {
+  switch (tabValue) {
+    case "profile":
+      return <AccountTab />;
+    case "preferences":
+      return <PreferencesTab />;
+    case "appearance":
+      return <AppearanceTab />;
+    case "notifications":
+      return <NotificationsTab />;
+    case "shortcuts":
+      return <KeyboardShortcutsTab />;
+    case "voice-input":
+      return <VoiceInputTab />;
+    case "tokens":
+      return <TokensTab />;
+    case "workspace":
+      return <WorkspaceTab />;
+    case "members":
+      return <MembersTab />;
+    case "billing":
+      return <BillingTab />;
+    case "workflows":
+      return <WorkflowsTab />;
+    case "labels":
+      return <LabelsTab />;
+    case "properties":
+      return <PropertiesTab />;
+    case "quick-actions":
+      return <QuickActionsTab />;
+    case "code":
+      return <CodeTab />;
+    case "channels":
+      return <ChannelsTab />;
+    case "mcp":
+      return <McpTab />;
+    case "multica-mcp":
+      return <MulticaMcpTab />;
+    case "plugins":
+      return <PluginsTab />;
+    default: {
+      const secretScanning = getSecretScanningExtension()?.settings;
+      if (secretScanning && tabValue === secretScanning.value) {
+        return <secretScanning.Content />;
+      }
+      return extraDeviceTabs.find((tab) => tab.value === tabValue)?.content ?? null;
+    }
+  }
+}
+
+export function SettingsPage({
+  extraDeviceTabs = EMPTY_EXTRA_DEVICE_TABS,
+}: SettingsPageProps = {}) {
   const { t } = useT("settings");
   const reduceMotion = useReducedMotion();
   const workspace = useCurrentWorkspace();
-  const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
   const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
   const isMember = role === "member";
   // A guest (MUL-9420) has personal settings only.
@@ -141,164 +153,10 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const listCollapsed = useListColumnCollapsed();
-  const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-  const billingEnabled = useFeatureEnabled(
-    BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
-    false,
-  );
-  const voiceInputAvailable = localVoiceAPI() !== undefined;
-  const entry = (
-    value: string,
-    label: string,
-    icon: ExtraSettingsTab["icon"],
-    content: React.ReactNode,
-    options: { wide?: boolean; adminOnly?: boolean } = {},
-  ): SettingsEntry => ({ value, label, icon, content, ...options });
-
-  const scopeGroups: SettingsScopeGroup[] = [
-    {
-      key: "personal",
-      label: t(($) => $.page.groups.personal),
-      subgroups: [
-        {
-          key: "personal",
-          entries: [
-            entry("profile", t(($) => $.page.tabs.profile), User, <AccountTab />),
-            entry(
-              "preferences",
-              t(($) => $.page.tabs.preferences),
-              SlidersHorizontal,
-              <PreferencesTab />,
-            ),
-            entry(
-              "appearance",
-              t(($) => $.page.tabs.appearance),
-              Palette,
-              <AppearanceTab />,
-            ),
-            entry(
-              "notifications",
-              t(($) => $.page.tabs.notifications),
-              Bell,
-              <NotificationsTab />,
-            ),
-            entry(
-              "shortcuts",
-              t(($) => $.page.tabs.shortcuts),
-              Keyboard,
-              <KeyboardShortcutsTab />,
-            ),
-            ...(voiceInputAvailable
-              ? [entry("voice-input", t(($) => $.page.tabs.voice_input), Mic, <VoiceInputTab />)]
-              : []),
-            entry("tokens", t(($) => $.page.tabs.tokens), KeyRound, <TokensTab />),
-          ],
-        },
-      ],
-    },
-    {
-      key: "workspace",
-      label: workspaceName,
-      navLabel: t(($) => $.page.groups.workspace),
-      subgroups: [
-        {
-          key: "workspace",
-          entries: [
-            entry("workspace", t(($) => $.page.tabs.general), Settings, <WorkspaceTab />, {
-              adminOnly: true,
-            }),
-            entry("members", t(($) => $.page.tabs.members), Users, <MembersTab />, {
-              adminOnly: true,
-            }),
-            ...(billingEnabled
-              ? [
-                  entry(
-                    "billing",
-                    t(($) => $.page.tabs.billing),
-                    CreditCard,
-                    <BillingTab />,
-                  ),
-                ]
-              : []),
-          ],
-        },
-        {
-          key: "issues",
-          label: t(($) => $.page.groups.issues),
-          entries: [
-            entry("workflows", t(($) => $.page.tabs.workflows), Workflow, <WorkflowsTab />, {
-              wide: true,
-            }),
-            entry("labels", t(($) => $.page.tabs.labels), Tags, <LabelsTab />, {
-              wide: true,
-            }),
-            entry(
-              "properties",
-              t(($) => $.page.tabs.properties),
-              ListPlus,
-              <PropertiesTab />,
-              { wide: true, adminOnly: true },
-            ),
-            entry(
-              "quick-actions",
-              t(($) => $.page.tabs.quick_actions),
-              Zap,
-              <QuickActionsTab />,
-              { wide: true },
-            ),
-          ],
-        },
-        {
-          key: "connections",
-          label: t(($) => $.page.groups.connections),
-          entries: [
-            entry("code", t(($) => $.page.tabs.code), FolderGit2, <CodeTab />, {
-              adminOnly: true,
-            }),
-            entry(
-              "channels",
-              t(($) => $.page.tabs.channels),
-              MessagesSquare,
-              <ChannelsTab />,
-            ),
-            entry("mcp", t(($) => $.page.tabs.mcp), Server, <McpTab />, {
-              adminOnly: true,
-            }),
-            entry(
-              "multica-mcp",
-              t(($) => $.page.tabs.multica_mcp),
-              Plug,
-              <MulticaMcpTab />,
-            ),
-            ...(pluginsEnabled
-              ? [
-                  entry("plugins", t(($) => $.page.tabs.plugins), Blocks, <PluginsTab />, {
-                    adminOnly: true,
-                  }),
-                ]
-              : []),
-          ],
-        },
-      ],
-    },
-    ...(extraDeviceTabs.length
-      ? [
-          {
-            key: "device" as const,
-            label: t(($) => $.page.groups.device),
-            subgroups: [{ key: "device", entries: extraDeviceTabs as SettingsEntry[] }],
-          },
-        ]
-      : []),
-  ];
-  // Workspace pages wait for the role below: until it is known a guest would
-  // mount them and read data the server refuses guests.
-  const groups = isGuest
-    ? scopeGroups.filter((group) => group.key !== "workspace")
-    : scopeGroups;
-  const allEntries = groups.flatMap((group) =>
-    group.subgroups.flatMap((subgroup) => subgroup.entries),
-  );
+  const { groups, tabs, tabByValue } = useVisibleSettingsTabs({
+    isGuest,
+    extraDeviceTabs,
+  });
   const location = resolveSettingsLocation(navigation.searchParams);
   // Wakeup defaults moved to the issue wakeups list; old links land there.
   const wakeupsMoved = location.tab === "wakeups";
@@ -312,18 +170,12 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     else if (appsMoved) replace(appsTarget);
   }, [wakeupsMoved, wakeupsTarget, appsMoved, appsTarget, replace]);
   const candidate =
-    location.tab === "billing" && !billingEnabled ? "workspace" : location.tab;
-  const active =
-    allEntries.find((item) => item.value === candidate) ?? allEntries[0]!;
+    location.tab === "billing" && !tabByValue.has("billing")
+      ? "workspace"
+      : location.tab;
+  const active = tabByValue.get(candidate) ?? tabs[0]!;
   const href = (value: string) =>
     settingsHref(navigation.pathname, navigation.searchParams, value);
-
-  const scopeOf = (value: string) =>
-    groups.find((group) =>
-      group.subgroups.some((subgroup) =>
-        subgroup.entries.some((item) => item.value === value),
-      ),
-    );
 
   // --- header ---------------------------------------------------------------
   const [headerTrail, setHeaderTrail] = useState<HTMLElement | null>(null);
@@ -344,13 +196,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
   // --- search ---------------------------------------------------------------
   const [query, setQuery] = useState("");
   const [activeResult, setActiveResult] = useState(0);
-  const searchPages = useMemo(
-    () => allEntries.map((item) => ({ value: item.value, label: item.label })),
-    // Labels are derived from i18n and flags; the value list is the identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allEntries.map((item) => `${item.value}:${item.label}`).join("|")],
-  );
-  const index = useSettingsSearchIndex(searchPages);
+  const index = useSettingsSearchIndex(tabs, { role });
   const results = useMemo(() => searchSettings(index, query), [index, query]);
   const openResult = (position: number) => {
     const result = results[position];
@@ -410,7 +256,7 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
     };
   }, [active.value, location.section]);
 
-  const navItem = (item: SettingsEntry) => (
+  const navItem = (item: SettingsTabMeta) => (
     <li key={item.value}>
       <AppLink
         href={href(item.value)}
@@ -443,9 +289,8 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
       </p>
       <ul id="settings-search-results" role="listbox" aria-label={t(($) => $.page.search)}>
         {results.map((result, position) => {
-          const page = allEntries.find((item) => item.value === result.tab);
-          const scope = scopeOf(result.tab);
-          const path = [scope?.label, result.anchor || result.integration ? page?.label : null]
+          const page = tabByValue.get(result.tab);
+          const path = [page?.scopeLabel, result.anchor || result.integration ? page?.label : null]
             .filter(Boolean)
             .join(" › ");
           return (
@@ -648,9 +493,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               }
               className="mx-auto w-full max-w-(--settings-column) px-4 py-6 sm:px-6 md:px-10 md:py-8"
             >
-              {roleLoading && scopeOf(active.value)?.key === "workspace"
+              {roleLoading && active.scopeKey === "workspace"
                 ? null
-                : active.content}
+                : renderTabContent(active.value, extraDeviceTabs)}
             </motion.div>
           </div>
         </SettingsHeaderContext.Provider>

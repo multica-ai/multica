@@ -741,6 +741,7 @@
     "wakeup_checkin": "静默检查：{{note}}",
     "wakeup_checkin_coalesced_other": "静默检查 {{count}} 次 · 最近一次：{{note}}",
     "wakeup_chip_created_by": "{{name}} 创建",
+    "wakeup_chip_manual": "{{name}} 立即唤醒 · {{condition}}",
     "wakeup_chip_system": "系统规则",
     "environment_stopped": "停止了环境 {{name}}",
     "environment_restarted": "重启了环境 {{name}}",
@@ -934,6 +935,20 @@
       "tooltip_title": "通过外部 MCP 写入",
       "tooltip_client": "客户端：{{client}}",
       "tooltip_view_log": "查看对应 MCP 日志"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 条内部交接 · {{from}} 派发给 {{to}}",
+      "single_leader": "1 条内部交接 · {{from}} 交回 {{to}}",
+      "single_to": "1 条内部交接 · {{from}} 交给 {{to}}",
+      "single_generic": "1 条内部交接 · {{from}}",
+      "group_rounds_other": "{{count}} 条内部交接 · {{first}} ⇄ {{second}}（{{rounds}} 轮互审）",
+      "group_pair_other": "{{count}} 条内部交接 · {{first}}、{{second}}",
+      "group_generic_other": "{{count}} 条小队内部交接",
+      "collapse_bar": "收起 · {{summary}}",
+      "show_all_other": "展开全部过程 ({{count}})",
+      "show_remaining_other": "展开剩余过程 ({{count}})",
+      "hide_all": "折叠过程",
+      "minimap_folded_other": "{{count}} 条内部交接（已折叠）"
     }
   },
   "reply": {
@@ -1612,6 +1627,7 @@
       "property": "等 {{property}} 变为 {{value}}",
       "children_all": "等子任务完成",
       "children_stage": "等第 {{stage}} 阶段完成",
+      "blockers_done": "等阻塞任务完成",
       "pr_checks": "等 CI 结束",
       "pr_merged": "等 PR 合并",
       "pr_conflicts": "监视合并冲突",
@@ -1659,7 +1675,9 @@
       "hourly": "每小时",
       "every_hours": "每 {{hours}} 小时",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "custom_time_placeholder": "试试 monday 9am、下周三下午3点、2小时后...",
+    "pick_date_time": "从日历选择"
   },
   "duplicates": {
     "banner_prefix": "重复于",
@@ -1682,7 +1700,7 @@
     "source_auto": "自动关联",
     "unlink": "移除关联",
     "unlinked": "已移除 {{pr}}",
-    "unlinked_moved": "已移除 {{pr}}。其余 PR 均已合并，任务已改为 {{status}}。",
+    "unlinked_moved": "已移除 {{pr}}，已改为 {{status}}",
     "unlink_failed": "移除关联失败。",
     "undo": "撤销",
     "disable": "此任务合并后不改状态",

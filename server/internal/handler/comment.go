@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -2103,13 +2104,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if authorType == "member" {
 		suppressAgentIDs = suppressOpenQuestionAsker(parentComment, req.Content, false, suppressAgentIDs)
 	}
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		Question: questionJSON,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
 		IssueID:          issue.ID,
 		WorkspaceID:      issue.WorkspaceID,
 		AuthorType:       authorType,
 		AuthorID:         parseUUID(authorID),
-		Content:          req.Content,
+		Content:          scanned.Content,
 		Type:             req.Type,
 		ParentID:         parentID,
 		SourceTaskID:     sourceTaskID,
@@ -2118,7 +2124,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// The author's "don't start" choices outlive this call: completion
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
-		Question:           questionJSON,
+		Question:           scanned.Question,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -2198,7 +2204,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The issue was deleted, possibly while this waited for its row lock.
+		// The issue was deleted, possibly while this waited for its row lock,
+		// or the comment replied to was (CreateComment then writes nothing).
+		if parentID.Valid {
+			if _, getErr := h.Queries.GetComment(r.Context(), parentID); errors.Is(getErr, pgx.ErrNoRows) {
+				if _, issueErr := h.Queries.GetIssue(r.Context(), issue.ID); issueErr == nil {
+					writeError(w, http.StatusBadRequest, "invalid parent comment")
+					return
+				}
+			}
+		}
 		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
@@ -2208,6 +2223,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := created.Comment()
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
@@ -3834,11 +3852,19 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the author may edit (MUL-11708). The edited text stays under the
+	// author's name and re-runs its mentions, so an edit by anyone else would
+	// put words in the author's mouth and dispatch agents on them. Owners and
+	// admins moderate by deleting instead.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	isAuthor := existing.AuthorType == actorType && uuidToString(existing.AuthorID) == actorID
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	if !isAuthor && !isAdmin {
-		writeError(w, http.StatusForbidden, "only comment author or admin can edit")
+	if existing.AuthorType != actorType || uuidToString(existing.AuthorID) != actorID {
+		msg := "only the comment author can edit"
+		// Older clients show Edit to moderators on other members' comments
+		// and display the error text verbatim when the save fails.
+		if actorType == "member" && existing.AuthorType == "member" && roleAllowed(member.Role, "owner", "admin") {
+			msg = "Only the author can edit this comment. You can still delete it. Refresh the page or update the app to see the current menu."
+		}
+		writeErrorCode(w, http.StatusForbidden, "comment_author_required", msg)
 		return
 	}
 
@@ -3900,6 +3926,12 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
+	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: maxEditRunes,
+	}, true)
+	req.Content = scannedEdit.Content
 
 	oldContent := existing.Content
 	// Preserve the existing authority lineage by default — this path is taken only
@@ -3918,16 +3950,13 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		triggerIssue = &issue
 		// A content edit is a NEW action, so its delegation lineage must key on THIS
-		// edit. Only the AGENT author re-editing its OWN comment carries the lineage
+		// edit. An agent author re-editing its own comment carries the lineage
 		// forward (commentSourceTaskID re-stamps the current editing task) — so
 		// preview, save, and the deferred completion-reconcile all resolve the
-		// authority from this one action. Any OTHER editor — a workspace owner/admin
-		// editing an AGENT's comment, or a member editing their own — CLEARS the
-		// lineage so the deferred reconcile fails closed instead of resurrecting the
-		// original autopilot run's creator authority. An admin holds manage rights
-		// over the comment, not invoke rights over the author's private agents (Elon
-		// must-fix, round 3).
-		if actorType == "agent" && isAuthor {
+		// authority from this one action. A member editing their own comment
+		// CLEARS the lineage so the deferred reconcile fails closed instead of
+		// resurrecting an earlier run's authority.
+		if actorType == "agent" {
 			sourceTaskID = h.commentSourceTaskID(r)
 		} else {
 			sourceTaskID = pgtype.UUID{}
@@ -4089,6 +4118,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 	retriggerEditedComment := func() []CommentTriggerOutcome {
 		if oldContent == comment.Content {
 			return nil
@@ -4126,6 +4158,95 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	resp.TriggerOutcomes = retriggerEditedComment()
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
+	if h.commentScanner == nil {
+		return write, nil
+	}
+	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+}
+
+// RewriteComment replaces a comment's text and any structured question/answer
+// JSON using rewrite(text, maxRunes) on the actor's behalf and broadcasts the
+// edit. Unlike an edit through UpdateComment it neither cancels nor starts
+// agent runs: the text is being cleaned, not changed. It reports false when
+// rewrite left every field as is, and pgx.ErrNoRows when the comment is gone
+// or changed underneath it.
+func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string, actorType, actorID string) (db.Comment, bool, error) {
+	existing, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: commentID, WorkspaceID: workspaceID})
+	if err != nil {
+		return db.Comment{}, false, err
+	}
+	if existing.DeletedAt.Valid {
+		return db.Comment{}, false, pgx.ErrNoRows
+	}
+	maxRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
+	content := existing.Content
+	questionJSON := existing.Question
+	answerJSON := existing.QuestionAnswer
+	changed := false
+	switch {
+	case len(existing.Question) > 0:
+		var ok bool
+		content, questionJSON, changed, ok = agentquestion.RewriteQuestionComment(existing.Content, existing.Question, rewrite, maxRunes)
+		if !ok {
+			content = rewrite(existing.Content, maxRunes)
+			changed = content != existing.Content
+		}
+	case len(existing.QuestionAnswer) > 0:
+		var parentQuestion []byte
+		parentID := existing.ParentID
+		if !parentID.Valid {
+			var ap agentquestion.AnswerPayload
+			if json.Unmarshal(existing.QuestionAnswer, &ap) == nil && ap.QuestionCommentID != "" {
+				parentID = parseUUID(ap.QuestionCommentID)
+			}
+		}
+		if parentID.Valid {
+			if parent, getErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
+				ID:          parentID,
+				WorkspaceID: workspaceID,
+			}); getErr == nil && !parent.DeletedAt.Valid {
+				parentQuestion = parent.Question
+			}
+		}
+		var renderedOK bool
+		content, answerJSON, changed, renderedOK = agentquestion.RewriteAnswerComment(existing.Content, parentQuestion, existing.QuestionAnswer, rewrite, maxRunes)
+		if !renderedOK {
+			content = rewrite(existing.Content, maxRunes)
+			changed = changed || content != existing.Content
+		}
+	default:
+		content = rewrite(existing.Content, maxRunes)
+		changed = content != existing.Content
+	}
+	if !changed {
+		return existing, false, nil
+	}
+	updated, err := wakeupWrite(h, r, func(q *db.Queries) (db.RewriteCommentRow, error) {
+		return q.RewriteComment(r.Context(), db.RewriteCommentParams{
+			ID:               commentID,
+			Content:          content,
+			Question:         questionJSON,
+			QuestionAnswer:   answerJSON,
+			ExpectedRevision: existing.Revision,
+		})
+	})
+	if err != nil {
+		return db.Comment{}, false, err
+	}
+	comment := updated.Comment()
+	cid := uuidToString(comment.ID)
+	resp := commentToResponse(comment, h.groupReactions(r, []pgtype.UUID{comment.ID})[cid], h.groupAttachments(r, []pgtype.UUID{comment.ID})[cid])
+	resp.IssueRevision = updated.IssueRevision
+	payload := map[string]any{"comment": resp}
+	if updated.IssueRevision > 0 {
+		payload["issue_revision"] = updated.IssueRevision
+		service.AddCommentIssueTouch(payload, updated.IssueUpdatedAt, updated.IssueLastActivityAt)
+	}
+	h.publish(protocol.EventCommentUpdated, uuidToString(workspaceID), actorType, actorID, payload)
+	return comment, true, nil
 }
 
 func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
@@ -4356,7 +4477,9 @@ var errTaskSupplementInFlight = errors.New("additional message is still being de
 // replies becomes a tombstone — content, attachments, reactions and resolution
 // cleared, row kept — so each reply stays attached to its direct parent. A
 // comment without replies is removed, along with every tombstone ancestor
-// that is left without replies. Nothing here relies on the parent_id cascade.
+// that is left without replies. Nothing here relies on a foreign key action
+// (MUL-11572): the removed comments' attachments, reactions and task
+// references are cleared explicitly.
 //
 // Returns pgx.ErrNoRows when the comment is already gone or already deleted.
 // commentDeleteGuard runs inside the delete transaction right after the
@@ -4426,17 +4549,14 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	if err != nil {
 		return out, err
 	}
-	out.AttachmentURLs, err = qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
-		CommentID:   target.ID,
-		WorkspaceID: target.WorkspaceID,
-	})
+
+	// The target's files and reactions go whether it is removed or
+	// tombstoned (no foreign key cascades them any more, MUL-11572). Delete
+	// them before the row: while the keys remain, deleting the row first would
+	// cascade the files away before their URLs are read. The target is locked,
+	// so nothing can add one.
+	out.AttachmentURLs, err = deleteCommentChildren(ctx, qtx, target.WorkspaceID, []pgtype.UUID{target.ID})
 	if err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
-		CommentID:   target.ID,
-		WorkspaceID: target.WorkspaceID,
-	}); err != nil {
 		return out, err
 	}
 
@@ -4482,6 +4602,23 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		}
 	}
 
+	// A pruned tombstone has no files or reactions left: its own delete
+	// cleared them, and withLiveCommentLock keeps new ones off it. Clear them
+	// anyway, as its foreign keys did.
+	if len(out.RemovedIDs) > 1 {
+		urls, err := deleteCommentChildren(ctx, qtx, target.WorkspaceID, out.RemovedIDs[1:])
+		if err != nil {
+			return out, err
+		}
+		out.AttachmentURLs = append(out.AttachmentURLs, urls...)
+	}
+	// Runs that named a removed comment as their trigger stay as history.
+	if len(out.RemovedIDs) > 0 {
+		if err := qtx.DetachTasksFromComments(ctx, out.RemovedIDs); err != nil {
+			return out, err
+		}
+	}
+
 	// Deleting an agent question's accepted answer opens the question again,
 	// in this transaction: the answer's run is cancelled with it, and a
 	// question left closed would have nothing acting on it (MUL-7067).
@@ -4518,6 +4655,25 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		return out, err
 	}
 	return out, nil
+}
+
+// deleteCommentChildren deletes the files and reactions of comments the caller
+// has locked, returning the files' storage URLs for cleanup after commit.
+func deleteCommentChildren(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID, commentIDs []pgtype.UUID) ([]string, error) {
+	urls, err := qtx.DeleteCommentAttachments(ctx, db.DeleteCommentAttachmentsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := qtx.DeleteCommentReactions(ctx, db.DeleteCommentReactionsParams{
+		CommentIds:  commentIDs,
+		WorkspaceID: workspaceID,
+	}); err != nil {
+		return nil, err
+	}
+	return urls, nil
 }
 
 // retriggerCancelledTaskSurvivors repairs the surviving inputs from a

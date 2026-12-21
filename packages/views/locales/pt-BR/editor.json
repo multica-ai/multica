@@ -58,6 +58,14 @@
     "zoom_actual": "Tamanho real"
   },
   "attachment": {
+    "properties_and_files": "Propriedades e entregas",
+    "back_to": "Voltar para {{name}}",
+    "write_reply": "Responder",
+    "hide_reply": "Ocultar resposta",
+    "comment_on": "Comentar em {{name}}",
+    "message_to": "Enviar mensagem para {{name}}",
+    "back_to_split": "Voltar à visualização dividida",
+    "resize_preview": "Redimensionar prévia",
     "download_failed": "Não foi possível obter um link de download. Tente novamente em instantes.",
     "preparing_download": "Preparando arquivo...",
     "download_ready": "{{filename}} está pronto",
@@ -109,7 +117,7 @@
     "view_notebook": "Caderno",
     "spreadsheet_sheets": "Planilhas",
     "spreadsheet_truncated": "Mostrando as primeiras {{max}} linhas",
-    "docx_empty": "Este documento está vazio.",
+    "docx_frame_title": "Pré-visualização do documento do Word",
     "archive_empty": "Este arquivo compactado está vazio.",
     "archive_filter": "Filtrar arquivos...",
     "archive_no_matches": "Nenhum arquivo correspondente",
@@ -146,7 +154,10 @@
     "group_cancelled": "Cancelada",
     "tab_all": "Tudo",
     "tab_people": "Pessoas",
-    "tab_objects": "Tarefas e docs"
+    "tab_objects": "Tarefas e docs",
+    "doc_badge": "Doc",
+    "project_badge": "Projeto",
+    "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",
@@ -175,6 +186,8 @@
     "copy_source": "Copiar código-fonte",
     "show_all": "Mostrar tudo",
     "rendering": "Renderizando...",
+    "generating_html": "Gerando visualização HTML...",
+    "generating_mermaid": "Gerando diagrama Mermaid...",
     "error_html": "A visualização encontrou um erro de script",
     "error_mermaid": "Não foi possível desenhar este diagrama",
     "error_at_line": "{{message}} (linha {{line}})",

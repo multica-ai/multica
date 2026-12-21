@@ -741,6 +741,7 @@
     "wakeup_checkin": "조용한 확인: {{note}}",
     "wakeup_checkin_coalesced_other": "조용한 확인 {{count}}회 · 최근: {{note}}",
     "wakeup_chip_created_by": "{{name}} 생성",
+    "wakeup_chip_manual": "{{name}} 즉시 깨우기 · {{condition}}",
     "wakeup_chip_system": "시스템 규칙",
     "environment_stopped": "환경 {{name}}을(를) 중지했습니다",
     "environment_restarted": "환경 {{name}}을(를) 재시작했습니다",
@@ -934,6 +935,20 @@
       "tooltip_title": "외부 MCP를 통해 작성됨",
       "tooltip_client": "클라이언트: {{client}}",
       "tooltip_view_log": "MCP 로그 보기"
+    },
+    "handoff_fold": {
+      "single_dispatch": "내부 인계 1건 · {{from}}이(가) {{to}}에게 배정",
+      "single_leader": "내부 인계 1건 · {{from}}이(가) {{to}}에게 반환",
+      "single_to": "내부 인계 1건 · {{from}}이(가) {{to}}에게 전달",
+      "single_generic": "내부 인계 1건 · {{from}}",
+      "group_rounds_other": "내부 인계 {{count}}건 · {{first}} ⇄ {{second}} ({{rounds}}라운드)",
+      "group_pair_other": "내부 인계 {{count}}건 · {{first}}, {{second}}",
+      "group_generic_other": "내부 인계 {{count}}건",
+      "collapse_bar": "접기 · {{summary}}",
+      "show_all_other": "진행 과정 보기 ({{count}})",
+      "show_remaining_other": "남은 과정 보기 ({{count}})",
+      "hide_all": "과정 접기",
+      "minimap_folded_other": "내부 인계 {{count}}건 (접힘)"
     }
   },
   "reply": {
@@ -1612,6 +1627,7 @@
       "property": "{{property}} = {{value}} 대기",
       "children_all": "하위 태스크 대기",
       "children_stage": "{{stage}}단계 대기",
+      "blockers_done": "차단 이슈 대기",
       "pr_checks": "CI 대기",
       "pr_merged": "PR 병합 대기",
       "pr_conflicts": "병합 충돌 감시 중",
@@ -1659,7 +1675,9 @@
       "hourly": "매시간",
       "every_hours": "{{hours}}시간마다",
       "every_seconds": "{{seconds}}초마다"
-    }
+    },
+    "custom_time_placeholder": "예: monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "캘린더에서 선택"
   },
   "duplicates": {
     "banner_prefix": "중복 원본:",
@@ -1682,7 +1700,7 @@
     "source_auto": "자동으로 연결됨",
     "unlink": "태스크에서 제거",
     "unlinked": "{{pr}}을(를) 제거했습니다",
-    "unlinked_moved": "{{pr}}을(를) 제거했습니다. 남은 PR이 모두 병합되어 태스크를 {{status}}(으)로 변경했습니다.",
+    "unlinked_moved": "{{pr}} 제거 · {{status}}(으)로 이동됨",
     "unlink_failed": "PR을 제거하지 못했습니다.",
     "undo": "실행 취소",
     "disable": "PR 병합 후에도 상태 유지",

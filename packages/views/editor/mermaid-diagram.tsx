@@ -33,6 +33,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -382,6 +383,8 @@ export interface MermaidFrameBinding {
   viewerOpen: boolean;
   onViewerOpenChange: (open: boolean) => void;
   onErrorChange: (error: string | null) => void;
+  /** Signals once the rendered SVG has mounted and measured its inline height. */
+  onReadyChange?: (ready: boolean) => void;
   /** The frame's fullscreen button; focus returns there when the viewer closes. */
   finalFocusRef: RefObject<HTMLButtonElement | null>;
 }
@@ -389,9 +392,12 @@ export interface MermaidFrameBinding {
 export function MermaidDiagram({
   chart,
   frame,
+  skeletonHeightPx,
 }: {
   chart: string;
   frame?: MermaidFrameBinding;
+  /** Override loading skeleton height (e.g. hold generating height until SVG lands). */
+  skeletonHeightPx?: number;
 }) {
   const { t } = useT("editor");
   const reactId = useId();
@@ -418,6 +424,7 @@ export function MermaidDiagram({
   const viewerOpen = frame ? frame.viewerOpen : ownViewerOpen;
   const setViewerOpen = frame ? frame.onViewerOpenChange : setOwnViewerOpen;
   const onErrorChange = frame?.onErrorChange;
+  const onReadyChange = frame?.onReadyChange;
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -500,6 +507,9 @@ export function MermaidDiagram({
     scrollRef,
   });
   usePreviewReady(rendered !== null);
+  useLayoutEffect(() => {
+    onReadyChange?.(rendered !== null);
+  }, [rendered, onReadyChange]);
 
   // Record the fitted height once the column has been measured, so the next
   // mount of this chart reserves exactly the space it will take. `rendered`
@@ -562,7 +572,14 @@ export function MermaidDiagram({
   const cachedHeight = frame ? framedHeight : previewHeightOf;
   const containerStyle: CSSProperties | undefined = rendered
     ? undefined
-    : { minHeight: skeletonLayout ? cachedHeight(skeletonLayout) : MERMAID_SKELETON_HEIGHT_PX };
+    : {
+        minHeight:
+          skeletonHeightPx != null
+            ? skeletonHeightPx
+            : skeletonLayout
+              ? cachedHeight(skeletonLayout)
+              : MERMAID_SKELETON_HEIGHT_PX,
+      };
 
   return (
     <div

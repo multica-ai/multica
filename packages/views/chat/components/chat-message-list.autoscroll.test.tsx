@@ -881,6 +881,20 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.distanceFromBottom()).toBe(0);
   });
 
+  // #13195: a wheel step that crosses into the 120px follow zone is the
+  // reader's own movement; it must not be pinned to the bottom.
+  it("does not snap to the bottom when a wheel step enters the follow zone", () => {
+    const { scroll } = renderStreamingChat();
+
+    scroll.readerScrollsTo(240);
+    const pinsBefore = scroll.pinCalls().length;
+    scroll.readerScrollsTo(121);
+    scroll.readerScrollsTo(120);
+
+    expect(scroll.distanceFromBottom()).toBe(120);
+    expect(scroll.pinCalls().length).toBe(pinsBefore);
+  });
+
   // `followOutput` is `atBottom && isFollowing()`: a released follow must turn
   // it off even while Virtuoso still reports the reader at the bottom.
   it("turns followOutput off while released, even when Virtuoso reports atBottom", () => {

@@ -741,6 +741,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} comprobación silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} comprobaciones silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "activación de {{name}}",
+    "wakeup_chip_manual": "{{name}} activó ahora · {{condition}}",
     "wakeup_chip_system": "Regla del sistema",
     "wakeup_created_scheduled": "añadió una activación para {{agent}}: {{condition}}",
     "environment_stopped": "detuvo el entorno {{name}}",
@@ -941,6 +942,26 @@
       "tooltip_title": "Publicado mediante MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver registro MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 pase interno · {{from}} asignó a {{to}}",
+      "single_leader": "1 pase interno · {{from}} devolvió a {{to}}",
+      "single_to": "1 pase interno · {{from}} pasó a {{to}}",
+      "single_generic": "1 pase interno · {{from}}",
+      "group_rounds_one": "{{count}} pase interno · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_rounds_other": "{{count}} pases internos · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_pair_one": "{{count}} pase interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} pases internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} pase interno",
+      "group_generic_other": "{{count}} pases internos",
+      "collapse_bar": "Contraer · {{summary}}",
+      "show_all_one": "Mostrar proceso ({{count}})",
+      "show_all_other": "Mostrar proceso ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Contraer proceso",
+      "minimap_folded_one": "{{count}} pase interno (contraído)",
+      "minimap_folded_other": "{{count}} pases internos (contraídos)"
     }
   },
   "reply": {
@@ -1585,6 +1606,7 @@
       "property": "Esperando {{property}} = {{value}}",
       "children_all": "Esperando las subtareas",
       "children_stage": "Esperando la etapa {{stage}}",
+      "blockers_done": "Esperando los bloqueos",
       "pr_checks": "Esperando la CI",
       "pr_merged": "Esperando a que se fusione el PR",
       "other_done": "Esperando a {{issue}}",
@@ -1634,7 +1656,9 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Elegir en el calendario"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1667,7 +1691,7 @@
     "not_merged_action": "Quitar",
     "issue_disabled": "El auto-completado está desactivado para esta tarea",
     "issue_disabled_action": "Activar",
-    "unlinked_moved": "{{pr}} eliminado. Todos los PR restantes están fusionados, así que la tarea pasó a {{status}}.",
+    "unlinked_moved": "{{pr}} eliminado · pasó a {{status}}",
     "waiting_to_one": "Pasa a {{status}} cuando {{prs}} se fusione",
     "waiting_to_other": "Pasa a {{status}} cuando {{prs}} se fusionen",
     "all_merged_to": "Todos los PR fusionados. El próximo PR fusionado mueve esta tarea a {{status}}.",

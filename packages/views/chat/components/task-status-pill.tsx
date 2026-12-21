@@ -11,6 +11,13 @@ import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
 import { useT } from "../../i18n";
 
+export interface TaskStatusPillStageOverrides {
+  /** Override for queued / starting_up while waiting for a kickoff lead to pick up. */
+  waiting?: string;
+  /** Override for initial thinking stage before first output or tool call. */
+  thinking?: string;
+}
+
 interface Props {
   /** Server-authoritative pending-task snapshot (`created_at` anchors the timer). */
   pendingTask: ChatPendingTask;
@@ -18,6 +25,8 @@ interface Props {
   taskMessages: readonly TaskMessagePayload[];
   /** Resolved presence; pass `undefined` to suppress availability hints. */
   availability: AgentAvailability | undefined;
+  /** Optional stage label overrides (e.g. Project Lead kickoff copy). */
+  stageLabelOverrides?: TaskStatusPillStageOverrides;
 }
 
 interface Stage {
@@ -140,9 +149,10 @@ function useResolveStage(): (
   taskMessages: readonly TaskMessagePayload[],
   availability: AgentAvailability | undefined,
   waitReason?: string,
+  overrides?: TaskStatusPillStageOverrides,
 ) => Stage {
   const { t } = useT("chat");
-  return (status, taskMessages, availability, waitReason) => {
+  return (status, taskMessages, availability, waitReason, overrides) => {
     const decision = pickStageKeys(status, taskMessages, availability);
     if (decision.toolKey) {
       return {
@@ -162,6 +172,15 @@ function useResolveStage(): (
         static: decision.static,
       };
     }
+    if (
+      (decision.stageKey === "queued" || decision.stageKey === "starting_up") &&
+      overrides?.waiting
+    ) {
+      return { label: overrides.waiting, static: decision.static };
+    }
+    if (decision.stageKey === "thinking" && overrides?.thinking) {
+      return { label: overrides.thinking, static: decision.static };
+    }
     return {
       label: t(($) => $.status_pill.stages[decision.stageKey]),
       static: decision.static,
@@ -173,6 +192,7 @@ export function TaskStatusPill({
   pendingTask,
   taskMessages,
   availability,
+  stageLabelOverrides,
 }: Props) {
   const resolveStage = useResolveStage();
   const reduceMotion = useReducedMotion();
@@ -209,6 +229,7 @@ export function TaskStatusPill({
     taskMessages,
     availability,
     status === "waiting_local_directory" ? pendingTask.wait_reason : undefined,
+    stageLabelOverrides,
   );
 
   return (

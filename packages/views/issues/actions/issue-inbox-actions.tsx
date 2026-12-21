@@ -103,7 +103,6 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
       id: item.id,
       issueId,
       prevStatus: currentStatus,
-      label,
       returnHref: href,
     });
     leave(issueId, next, {
@@ -503,7 +502,6 @@ function SnoozedBar({
       <InboxSnoozeMenu
         open={open}
         onOpenChange={onOpenChange}
-        snoozed
         onSnooze={onSnooze}
         onUnsnooze={onUnsnooze}
         onCancel={onCancel}
