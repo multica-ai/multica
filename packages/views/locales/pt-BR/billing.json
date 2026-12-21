@@ -452,5 +452,27 @@
     "not_paid_description": "Nada foi cobrado e nenhuma execução foi adicionada.",
     "cancel_title": "Pagamento cancelado",
     "cancel_description": "Nada foi cobrado."
+  },
+  "storage_cleanup": {
+    "action": "Liberar espaço",
+    "title": "Liberar armazenamento de anexos",
+    "description": "Exclua anexos antigos de tarefas concluídas ou fechadas para liberar espaço.",
+    "description_usage": "Você está usando {{used}} de {{limit}}. Exclua anexos antigos de tarefas concluídas ou fechadas para liberar espaço.",
+    "options_label": "Excluir anexos enviados antes de",
+    "option_days": "Há {{days}} dias",
+    "estimate_label": "Espaço a liberar",
+    "attachments_count_one": "{{count}} anexo",
+    "attachments_count_other": "{{count}} anexos",
+    "issues_count_one": "de {{count}} tarefa concluída ou fechada",
+    "issues_count_other": "de {{count}} tarefas concluídas ou fechadas",
+    "empty": "Nada para excluir neste período.",
+    "unavailable": "Não foi possível calcular quanto espaço será liberado.",
+    "kept": "Tarefas em aberto, documentos, avatares e arquivos do chat são mantidos. Anexos excluídos não podem ser recuperados.",
+    "cancel": "Cancelar",
+    "confirm": "Liberar {{size}}",
+    "confirm_fallback": "Liberar espaço",
+    "success": "{{size}} liberados",
+    "partial": "{{size}} liberados. Ainda restam alguns anexos; execute a limpeza de novo para liberar o resto.",
+    "error": "Não foi possível liberar espaço. Tente novamente."
   }
 }

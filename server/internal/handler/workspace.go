@@ -1738,6 +1738,16 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			run:  func() error { return qtx.DeleteWorkspaceDashboardRangeViews(ctx, wsID) },
 		},
 		{
+			// Previews before their attachments: the order expiry
+			// (DeleteExpiredStorageCleanupPreviews) takes them in.
+			name: "delete storage cleanup previews",
+			run:  func() error { return qtx.DeleteWorkspaceStorageCleanupPreviews(ctx, wsID) },
+		},
+		{
+			name: "delete storage cleanup preview attachments",
+			run:  func() error { return qtx.DeleteWorkspaceStorageCleanupPreviewAttachments(ctx, wsID) },
+		},
+		{
 			name: "delete chat messages",
 			run:  func() error { return qtx.DeleteWorkspaceChatMessages(ctx, wsID) },
 		},

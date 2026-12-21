@@ -452,5 +452,27 @@
     "not_paid_description": "Rien n'a été débité et aucune exécution n'a été ajoutée.",
     "cancel_title": "Paiement annulé",
     "cancel_description": "Rien n'a été débité."
+  },
+  "storage_cleanup": {
+    "action": "Libérer de l'espace",
+    "title": "Libérer du stockage de pièces jointes",
+    "description": "Supprimez les anciennes pièces jointes des tickets terminés ou fermés pour libérer de l'espace.",
+    "description_usage": "Vous utilisez {{used}} sur {{limit}}. Supprimez les anciennes pièces jointes des tickets terminés ou fermés pour libérer de l'espace.",
+    "options_label": "Supprimer les pièces jointes ajoutées avant",
+    "option_days": "Il y a {{days}} jours",
+    "estimate_label": "Espace libéré",
+    "attachments_count_one": "{{count}} pièce jointe",
+    "attachments_count_other": "{{count}} pièces jointes",
+    "issues_count_one": "dans {{count}} ticket terminé ou fermé",
+    "issues_count_other": "dans {{count}} tickets terminés ou fermés",
+    "empty": "Rien à supprimer sur cette période.",
+    "unavailable": "Impossible de calculer l'espace libéré.",
+    "kept": "Les tickets ouverts, les documents, les avatars et les fichiers du chat sont conservés. Les pièces jointes supprimées ne peuvent pas être récupérées.",
+    "cancel": "Annuler",
+    "confirm": "Libérer {{size}}",
+    "confirm_fallback": "Libérer de l'espace",
+    "success": "{{size}} libérés",
+    "partial": "{{size}} libérés. Il reste des pièces jointes ; relancez le nettoyage pour libérer le reste.",
+    "error": "Impossible de libérer de l'espace. Réessayez."
   }
 }

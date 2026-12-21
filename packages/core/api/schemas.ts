@@ -43,6 +43,9 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupOption,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   WorkspaceSubscriptionSummary,
@@ -4646,6 +4649,56 @@ export const GuestLimitSchema = z
             guests: value.guests ?? 0,
             pendingInvitations: value.pending_invitations ?? 0,
           },
+  );
+
+// A preview that cannot be read has no cutoff, and the dialog will not run a
+// cleanup without one.
+const StorageCleanupOptionSchema = z
+  .object({
+    older_than_days: z.number().int().nonnegative().catch(0).default(0),
+    attachment_count: z.number().int().nonnegative().catch(0).default(0),
+    issue_count: z.number().int().nonnegative().catch(0).default(0),
+    total_bytes: z.number().int().nonnegative().catch(0).default(0),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupOption => ({
+      olderThanDays: value.older_than_days,
+      attachmentCount: value.attachment_count,
+      issueCount: value.issue_count,
+      totalBytes: value.total_bytes,
+    }),
+  );
+
+// A preview without an ID cannot be run.
+export const StorageCleanupPreviewSchema = z
+  .object({
+    preview_id: z.string().catch("").default(""),
+    options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupPreview => ({
+      previewId: value.preview_id,
+      options: value.options,
+    }),
+  );
+
+export const StorageCleanupResultSchema = z
+  .object({
+    deleted_count: z.number().int().nonnegative().catch(0).default(0),
+    freed_bytes: z.number().int().nonnegative().catch(0).default(0),
+    has_more: z.boolean().catch(false).default(false),
+    remaining_count: z.number().int().nonnegative().catch(0).default(0),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupResult => ({
+      deletedCount: value.deleted_count,
+      freedBytes: value.freed_bytes,
+      hasMore: value.has_more,
+      remainingCount: value.remaining_count,
+    }),
   );
 
 // Storage usage that cannot be read, or an action from a newer server, reads

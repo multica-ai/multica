@@ -14,6 +14,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   useQuery: (vi.fn() as Mock),
+  memberRole: "owner" as "owner" | "admin" | "member" | "guest",
   checkout: (vi.fn() as Mock),
   portal: (vi.fn() as Mock),
   previewSeats: (vi.fn() as Mock),
@@ -198,6 +199,15 @@ vi.mock("../billing/autopilot-addon-dialog", () => ({
     open ? <div role="dialog" aria-label="Buy more autopilot runs" /> : null,
 }));
 
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ userId: "user-1", role: mocks.memberRole, member: null, isLoading: false }),
+}));
+
+vi.mock("../billing/storage-cleanup-dialog", () => ({
+  StorageCleanupDialog: ({ open }: { open: boolean }) =>
+    open ? <div role="dialog" aria-label="Free up attachment storage" /> : null,
+}));
+
 vi.mock("../billing/autopilot-addon-return-notice", () => ({
   AutopilotAddonReturnNotice: ({ sessionId }: { sessionId: string | null }) => (
     <div role="status" aria-label="Add-on return">{sessionId}</div>
@@ -286,6 +296,7 @@ export function resetBillingTabTestState(): void {
   vi.clearAllMocks();
   navigationState.search = "tab=billing";
   mocks.workspaceId = "workspace-1";
+  mocks.memberRole = "owner";
   mocks.prices = {
     pro: {
       month: {

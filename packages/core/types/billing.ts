@@ -608,6 +608,41 @@ export interface StorageUsage {
 }
 
 /**
+ * What a storage cleanup would delete (MUL-11338): attachments uploaded
+ * before `createdBefore` to issues that are done or closed. The cleanup is
+ * run against this same `createdBefore`, so it deletes what was previewed.
+ */
+/** What a cleanup of attachments older than `olderThanDays` would delete. */
+export interface StorageCleanupOption {
+  olderThanDays: number;
+  attachmentCount: number;
+  /** How many done or closed issues those attachments belong to. */
+  issueCount: number;
+  totalBytes: number;
+}
+
+/**
+ * A storage cleanup preview. The server pins the attachments it counted under
+ * `previewId`; a cleanup run against it deletes only those.
+ */
+export interface StorageCleanupPreview {
+  previewId: string;
+  options: StorageCleanupOption[];
+}
+
+/**
+ * One cleanup request. `hasMore` means call again for the rest;
+ * `remainingCount` is what the previewed set still holds once the server is
+ * done, rows it skipped because someone else was writing them.
+ */
+export interface StorageCleanupResult {
+  deletedCount: number;
+  freedBytes: number;
+  hasMore: boolean;
+  remainingCount: number;
+}
+
+/**
  * The plan's monthly app call limit (MUL-10047): calls agents send to
  * connected apps, shared by the workspace. `off` means no limit applies,
  * which is also every self-hosted workspace; the figures are null then.

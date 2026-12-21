@@ -452,5 +452,27 @@
     "not_paid_description": "No se cobró nada ni se añadieron ejecuciones.",
     "cancel_title": "Pago cancelado",
     "cancel_description": "No se cobró nada."
+  },
+  "storage_cleanup": {
+    "action": "Liberar espacio",
+    "title": "Liberar almacenamiento de adjuntos",
+    "description": "Elimina adjuntos antiguos de incidencias completadas o cerradas para liberar espacio.",
+    "description_usage": "Estás usando {{used}} de {{limit}}. Elimina adjuntos antiguos de incidencias completadas o cerradas para liberar espacio.",
+    "options_label": "Eliminar adjuntos subidos antes de",
+    "option_days": "Hace {{days}} días",
+    "estimate_label": "Espacio a liberar",
+    "attachments_count_one": "{{count}} adjunto",
+    "attachments_count_other": "{{count}} adjuntos",
+    "issues_count_one": "de {{count}} incidencia completada o cerrada",
+    "issues_count_other": "de {{count}} incidencias completadas o cerradas",
+    "empty": "No hay nada que eliminar en este periodo.",
+    "unavailable": "No se pudo calcular cuánto espacio se libera.",
+    "kept": "Se conservan las incidencias abiertas, los documentos, los avatares y los archivos del chat. Los adjuntos eliminados no se pueden recuperar.",
+    "cancel": "Cancelar",
+    "confirm": "Liberar {{size}}",
+    "confirm_fallback": "Liberar espacio",
+    "success": "Se liberaron {{size}}",
+    "partial": "Se liberaron {{size}}. Quedan algunos adjuntos; vuelve a ejecutar la limpieza para liberar el resto.",
+    "error": "No se pudo liberar espacio. Inténtalo de nuevo."
   }
 }

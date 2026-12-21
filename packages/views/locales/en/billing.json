@@ -452,5 +452,27 @@
     "not_paid_description": "Nothing was charged and no runs were added.",
     "cancel_title": "Payment cancelled",
     "cancel_description": "Nothing was charged."
+  },
+  "storage_cleanup": {
+    "action": "Free up space",
+    "title": "Free up attachment storage",
+    "description": "Delete old attachments from issues that are done or closed to free space.",
+    "description_usage": "You're using {{used}} of {{limit}}. Delete old attachments from issues that are done or closed to free space.",
+    "options_label": "Delete attachments uploaded before",
+    "option_days": "{{days}} days ago",
+    "estimate_label": "Space to free",
+    "attachments_count_one": "{{count}} attachment",
+    "attachments_count_other": "{{count}} attachments",
+    "issues_count_one": "from {{count}} done or closed issue",
+    "issues_count_other": "from {{count}} done or closed issues",
+    "empty": "Nothing to delete in this range.",
+    "unavailable": "Couldn't work out how much space this frees.",
+    "kept": "Open issues, docs, avatars, and chat files are kept. Deleted attachments can't be recovered.",
+    "cancel": "Cancel",
+    "confirm": "Free {{size}}",
+    "confirm_fallback": "Free up space",
+    "success": "Freed {{size}}",
+    "partial": "Freed {{size}}. Some attachments are left; run the cleanup again to free the rest.",
+    "error": "Couldn't free up space. Try again."
   }
 }
