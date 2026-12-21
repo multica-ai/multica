@@ -273,7 +273,9 @@ describe("new attachment preview renderers (MUL-11302)", () => {
       const data = toArrayBuffer(zipSync({ "report.json": bytes }));
       render(wrapQuery(<ArchivePreview data={data} format="zip" onErrorFallback={() => <div>err</div>} />));
       fireEvent.click(await screen.findByRole("button", { name: /report\.json/ }));
-      expect(await screen.findByText('"build 🎉 完成"')).toBeTruthy();
+      // The parsed tree renders the field as a list row; the source-code
+      // fallback (used when JSON parsing fails) has no rows.
+      expect(await screen.findByRole("listitem")).toHaveTextContent('message:"build 🎉 完成"');
     },
   );
 
