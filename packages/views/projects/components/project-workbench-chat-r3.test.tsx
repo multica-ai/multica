@@ -298,7 +298,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     );
   });
 
-  it("Must-fix #1 (P0): forwards explicit Queue choice via button, primary shortcut, and alternate shortcut", async () => {
+  it("Must-fix #1 (P0): forwards the queue choice from the default, Alt+Send, and a queue default", async () => {
     const qc = makeQueryClient();
     const runningPending: ChatPendingTask = {
       task_id: "task-running-1",
@@ -312,52 +312,25 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     qc.setQueryData(chatKeys.pendingTask(SESSION_ID), runningPending);
 
     renderWorkbenchChat(qc);
+    const editor = screen.getByTestId("workbench-chat-editor");
 
-    // Wait for Steer | Queue mode selector to appear.
-    const queueRadio = await screen.findByRole("radio", { name: "Queue" });
-    const steerRadio = screen.getByRole("radio", { name: "Steer" });
-    expect(steerRadio).toHaveAttribute("aria-checked", "true");
-
-    // 1. Button click in Queue mode -> { queue: true }.
-    fireEvent.click(queueRadio);
-    expect(queueRadio).toHaveAttribute("aria-checked", "true");
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via button" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    // 1. Send follows the steer default -> queue is undefined (steers into the running turn).
+    fireEvent.change(editor, { target: { value: "Steer now" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
     await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
     expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
       SESSION_ID,
-      "Queue via button",
+      "Steer now",
       undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
+      { queue: undefined, workspace: { workspaceId: "ws-1" } },
     );
 
-    // 2. Primary keyboard shortcut in Queue mode -> { queue: true }.
-    fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via Enter" },
-    });
-    await act(async () => {
-      mocks.editorProps.last?.onSubmit?.();
-    });
-    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(2));
-    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
-      SESSION_ID,
-      "Queue via Enter",
-      undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
-    );
-
-    // 3. One-shot alternate shortcut while in Steer mode -> { queue: true }.
-    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via Alt+Enter" },
-    });
+    // 2. One-shot alternate shortcut (Alt+Send) while steering -> { queue: true }.
+    fireEvent.change(editor, { target: { value: "Queue via Alt+Enter" } });
     await act(async () => {
       mocks.editorProps.last?.onAlternateSubmit?.();
     });
-    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(2));
     expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
       SESSION_ID,
       "Queue via Alt+Enter",
@@ -365,17 +338,31 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       { queue: true, workspace: { workspaceId: "ws-1" } },
     );
 
-    // 4. Explicit Steer mode -> queue is undefined (steers into running turn).
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Steer now" },
+    // 3. With queue as the default, the button queues -> { queue: true }.
+    act(() => {
+      useCommentComposerStore.setState({ runningAgentReply: "after_run" });
     });
-    fireEvent.click(screen.getByRole("button", { name: /^Send/i }));
+    fireEvent.change(editor, { target: { value: "Queue via button" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(3));
+    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      "Queue via button",
+      undefined,
+      { queue: true, workspace: { workspaceId: "ws-1" } },
+    );
+
+    // 4. ...and so does the primary shortcut -> { queue: true }.
+    fireEvent.change(editor, { target: { value: "Queue via Enter" } });
+    await act(async () => {
+      mocks.editorProps.last?.onSubmit?.();
+    });
     await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(4));
     expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
       SESSION_ID,
-      "Steer now",
+      "Queue via Enter",
       undefined,
-      { queue: undefined, workspace: { workspaceId: "ws-1" } },
+      { queue: true, workspace: { workspaceId: "ws-1" } },
     );
   });
 

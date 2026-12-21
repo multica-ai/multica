@@ -2399,6 +2399,8 @@ type TaskUsageHourlyDirty struct {
 	Model       string             `json:"model"`
 	EnqueuedAt  pgtype.Timestamptz `json:"enqueued_at"`
 	SquadID     pgtype.UUID        `json:"squad_id"`
+	// When the row was inserted. Unlike enqueued_at, a later re-dirty of the same key does not move it. Rollup batches order queued hours by it so the longest-waiting hours keep getting recomputed.
+	FirstEnqueuedAt pgtype.Timestamptz `json:"first_enqueued_at"`
 }
 
 type TaskUsageHourlyRollupState struct {

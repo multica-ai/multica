@@ -576,7 +576,7 @@ func TestChatWakeup_PrivateProjectProgressAndClaimGuards(t *testing.T) {
 	}
 
 	// 3. Scheduler process MUST end the wakeup as failed (access_lost).
-	if err := wakeupSvc.process(ctx, util.MustParseUUID(wakeupID)); err != nil {
+	if _, err := wakeupSvc.process(ctx, util.MustParseUUID(wakeupID)); err != nil {
 		t.Fatalf("process (revoked): %v", err)
 	}
 	wAfter, err := q.GetChatWakeup(ctx, util.MustParseUUID(wakeupID))
@@ -839,7 +839,7 @@ func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *t
 	wkSvc := &ChatWakeupService{Tasks: taskSvc}
 
 	// 1. Due process() on project main wakeup -> defers without firing or enqueuing.
-	if err := wkSvc.process(ctx, util.MustParseUUID(projWakeupID)); err != nil {
+	if _, err := wkSvc.process(ctx, util.MustParseUUID(projWakeupID)); err != nil {
 		t.Fatalf("process(project wakeup, flag off): %v", err)
 	}
 	pw, err := q.GetChatWakeup(ctx, util.MustParseUUID(projWakeupID))
@@ -868,7 +868,7 @@ func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *t
 	}
 
 	// 4. Ordinary Agent Chat wakeup still fires AND passes CheckClaim with flag off.
-	if err := wkSvc.process(ctx, util.MustParseUUID(ordinaryWakeupID)); err != nil {
+	if _, err := wkSvc.process(ctx, util.MustParseUUID(ordinaryWakeupID)); err != nil {
 		t.Fatalf("process(ordinary wakeup, flag off): %v", err)
 	}
 	ow, err := q.GetChatWakeup(ctx, util.MustParseUUID(ordinaryWakeupID))
