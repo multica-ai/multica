@@ -345,7 +345,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     expect(mocks.getIssue).not.toHaveBeenCalled();
     hidden.unmount();
     renderWorkbenchChat(makeQueryClient());
-    expect(mocks.getIssue).toHaveBeenCalledWith("recent");
+    expect(mocks.getIssue).toHaveBeenCalledWith("recent", { workspace: { workspaceId: "ws-1" } });
     act(() => useRecentContextStore.setState({ byWorkspace: {} }));
   });
 

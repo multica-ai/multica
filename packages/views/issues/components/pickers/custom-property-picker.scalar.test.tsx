@@ -103,7 +103,7 @@ describe("scalar property editing sessions", () => {
 
     vi.mocked(api.getIssue).mockResolvedValue({ ...issue, revision: 4, properties });
     await act(async () => { await client.refetchQueries({ queryKey: key }); });
-    expect(api.getIssue).toHaveBeenCalledWith(issue.id);
+    expect(api.getIssue).toHaveBeenCalledWith(issue.id, { workspace: { workspaceId: "ws-1" } });
     expect(client.getQueryData<Issue>(key)).toMatchObject({ properties, revision: 4 });
     await waitFor(() => expect(screen.getByRole("button", { name: triggerName })).toBeInTheDocument());
     expect(input).toHaveDisplayValue(draft);

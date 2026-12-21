@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api/errors";
 import { createChatStore, registerChatStore, useChatStore, useRecentContextStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { issueDetailOptions } from "@multica/core/issues/queries";
+import { getCurrentWsId, setCurrentWorkspace } from "@multica/core/platform";
 import { defaultQueryRetry } from "@multica/core/query-client";
 import type { ChatSession } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -105,17 +108,29 @@ const session: ChatSession = {
   updated_at: "2026-11-01T00:00:00Z",
 };
 
-function renderWindow() {
+function renderWindow(extra?: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: defaultQueryRetry, retryDelay: 0 } } });
   qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [session]);
-  return render(
+  const tree = (children?: ReactNode) => (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <ChatWindow />
+        {children}
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree(extra));
+  return { ...view, rerenderWith: (children?: ReactNode) => view.rerender(tree(children)) };
 }
+
+// Stands in for an issue page observing the same detail query as the chat.
+const detailProbe = vi.hoisted(() => ({ data: undefined as { id: string } | undefined }));
+function IssueDetailProbe({ id }: { id: string }) {
+  detailProbe.data = useQuery(issueDetailOptions("ws-1", id)).data;
+  return null;
+}
+
+const issueIds = () => context.getIssue.mock.calls.map(([id]) => id);
 
 beforeEach(() => {
   resize.isAtMax = false;
@@ -129,6 +144,8 @@ describe("ChatWindow recent context", () => {
     context.getIssue.mockReset();
     context.getProject.mockReset();
     context.pathname = "/ws-1/docs";
+    detailProbe.data = undefined;
+    setCurrentWorkspace(null, null);
     useRecentContextStore.setState({ byWorkspace: {} });
   });
 
@@ -149,11 +166,11 @@ describe("ChatWindow recent context", () => {
       .toEqual(["MUL-2", "Roadmap", "MUL-1"]));
     fireEvent.click(screen.getByRole("button", { name: enChat.window.minimize_tooltip }));
     act(() => recordVisit("ws-1", { type: "issue", id: "later" }));
-    expect(context.getIssue).not.toHaveBeenCalledWith("later");
+    expect(issueIds()).not.toContain("later");
     expect(chatInputProps.last?.pageContext?.id).toBe("current");
   });
 
-  it("forgets missing mentions without retrying or pruning another workspace", async () => {
+  it("forgets missing mentions after the shared retry without pruning another workspace", async () => {
     const { recordVisit } = useRecentContextStore.getState();
     recordVisit("ws-1", { type: "issue", id: "gone", label: "Old" });
     recordVisit("ws-1", { type: "project", id: "removed" });
@@ -167,8 +184,63 @@ describe("ChatWindow recent context", () => {
     expect(chatInputProps.last?.contextItems).toEqual([]);
     act(() => useChatStore.setState({ isOpen: false }));
     act(() => useChatStore.setState({ isOpen: true }));
+    expect(context.getIssue).toHaveBeenCalledTimes(2);
+    expect(context.getProject).toHaveBeenCalledTimes(2);
+  });
+
+  // The chat and an issue page share one detail query, so neither may change
+  // how the other's request is retried, whichever of them starts it.
+  it.each([
+    ["the chat", true],
+    ["the issue page", false],
+  ])("lets a shared detail read recover from a first 404 when %s starts it", async (_, chatFirst) => {
+    useRecentContextStore.getState().recordVisit("ws-1", { type: "issue", id: "shared" });
+    const first = Promise.withResolvers<never>();
+    context.getIssue.mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ id: "shared", identifier: "MUL-7" });
+    useChatStore.setState({ isOpen: chatFirst });
+    const { rerenderWith } = renderWindow(chatFirst ? undefined : <IssueDetailProbe id="shared" />);
+    if (chatFirst) rerenderWith(<IssueDetailProbe id="shared" />);
+    else act(() => useChatStore.setState({ isOpen: true }));
     expect(context.getIssue).toHaveBeenCalledTimes(1);
-    expect(context.getProject).toHaveBeenCalledTimes(1);
+
+    first.reject(new ApiError("not yet", 404, "Not Found"));
+    await waitFor(() => expect(detailProbe.data?.id).toBe("shared"));
+    expect(context.getIssue).toHaveBeenCalledTimes(2);
+    expect(useRecentContextStore.getState().byWorkspace["ws-1"]?.map((item) => item.id)).toEqual(["shared"]);
+  });
+
+  // A composer left mounted for workspace A keeps asking A, even when its
+  // retry goes out after the user switched to B; returning to A reuses it.
+  it("keeps a workspace's mentions when a retry runs after switching away and back", async () => {
+    setCurrentWorkspace("workspace-a", "ws-1");
+    useRecentContextStore.getState().recordVisit("ws-1", { type: "issue", id: "kept" });
+    const first = Promise.withResolvers<never>();
+    // The server answers for the workspace the request names; the issue
+    // exists only in ws-1.
+    context.getIssue.mockReturnValueOnce(first.promise).mockImplementation(
+      async (id: string, options?: { workspace?: { workspaceId: string } }) => {
+        if ((options?.workspace?.workspaceId ?? getCurrentWsId()) !== "ws-1") {
+          throw new ApiError("not here", 404, "Not Found");
+        }
+        return { id, identifier: "MUL-9" };
+      },
+    );
+    renderWindow();
+    expect(context.getIssue).toHaveBeenLastCalledWith("kept", { workspace: { workspaceId: "ws-1" } });
+
+    setCurrentWorkspace("workspace-b", "ws-2");
+    first.reject(new ApiError("busy", 503, "Unavailable"));
+    await waitFor(() => expect(chatInputProps.last?.contextItems?.map((item) => item.label)).toEqual(["MUL-9"]));
+    expect(context.getIssue).toHaveBeenCalledTimes(2);
+    expect(context.getIssue).toHaveBeenLastCalledWith("kept", { workspace: { workspaceId: "ws-1" } });
+
+    setCurrentWorkspace("workspace-a", "ws-1");
+    act(() => useChatStore.setState({ isOpen: false }));
+    act(() => useChatStore.setState({ isOpen: true }));
+    expect(context.getIssue).toHaveBeenCalledTimes(2);
+    expect(useRecentContextStore.getState().byWorkspace["ws-1"]?.map((item) => item.id)).toEqual(["kept"]);
+    expect(chatInputProps.last?.contextItems?.map((item) => item.label)).toEqual(["MUL-9"]);
   });
 
   it("cleans up a late 404 after minimizing without fetching the next visit", async () => {
@@ -182,7 +254,8 @@ describe("ChatWindow recent context", () => {
     pending.reject(new ApiError("gone", 404, "Not Found"));
     await waitFor(() => expect(useRecentContextStore.getState().byWorkspace["ws-1"]?.map((item) => item.id))
       .toEqual(["new"]));
-    expect(context.getIssue).toHaveBeenCalledTimes(1);
+    // The in-flight read keeps its single retry; the new visit is not fetched.
+    expect(issueIds()).toEqual(["gone", "gone"]);
   });
 
   it("retries transient failures and retains rate-limited mentions", async () => {

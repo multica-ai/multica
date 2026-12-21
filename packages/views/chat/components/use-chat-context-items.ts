@@ -7,7 +7,6 @@ import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
-import { defaultQueryRetry } from "@multica/core/query-client";
 import type { Issue, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { useNavigation } from "../../navigation";
@@ -114,12 +113,12 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
       // without starting new reads or detaching the current page from a draft.
       enabled: loadRecent,
       staleTime: 30_000,
-      retry: (count: number, error: Error) => !isMissingContext(error) && defaultQueryRetry(count, error),
     })),
   });
 
   // A saved visit can outlive the issue or project, e.g. after deletion
-  // on another device. Only discard it after a definitive response.
+  // on another device. Only discard it once the shared retry policy has
+  // settled on a 404 for the read bound to this workspace.
   useEffect(() => {
     visibleRecentEntries.forEach((entry, index) => {
       const query = recentQueries[index];
