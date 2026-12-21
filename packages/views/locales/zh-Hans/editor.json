@@ -178,6 +178,7 @@
     "view": "视图",
     "copy_source": "复制源码",
     "show_all": "展开全部",
+    "show_less": "收起",
     "rendering": "正在渲染...",
     "generating_html": "正在生成 HTML 预览...",
     "generating_mermaid": "正在绘制 Mermaid 图表...",

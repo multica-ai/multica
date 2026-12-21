@@ -7,7 +7,7 @@ const html = `<style>html,body{margin:0;padding:0}</style>
 ${"<!-- long source -->\n".repeat(100)}`;
 const content = `${"Paragraph before the preview.\n\n".repeat(60)}\`\`\`html\n${html}\n\`\`\``;
 
-// Taller than the 480px collapse point, so the block sits collapsed behind
+// Taller than the 720px collapse point, so the block sits collapsed behind
 // "Show all" — enlarging it must not re-expand the inline layout.
 const tallHtml = `<style>html,body{margin:0;padding:0}</style>
 <div style="height:3000px"><input aria-label="Retained input" value="initial"></div>
@@ -206,11 +206,63 @@ test.describe("HTML preview fullscreen", () => {
     await expect(block.locator("iframe")).toHaveCSS("height", "160px");
   });
 
+  test("Tab and fragment navigation reveal the destination without scrolling the clip", async ({ page }) => {
+    const issue = await api.createIssue("Navigate a long preview");
+    const source = `<style>body{margin:0}</style>
+      <button id="first" style="position:absolute;top:440px;left:50%;transform:translateX(-50%)">Start</button>
+      <div style="height:1800px"></div>
+      <input id="last" aria-label="Notes"><section id="summary">Summary</section>
+      <a href="#summary" style="position:absolute;top:0;right:0">Jump</a>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    const preview = block.frameLocator("iframe");
+    const last = preview.locator("#last");
+    const less = block.getByRole("button", { name: "Show less" });
+    await expect(block.locator("[data-collapsed]")).toHaveCount(1);
+    await preview.locator("#first").click();
+    await expect(block.locator("[data-collapsed]")).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(last).toBeFocused();
+    await expect(less).toBeVisible();
+    await expect(last).toBeInViewport();
+    await last.fill("Keep me");
+    await less.click();
+    await expect(block).toHaveCSS("height", "754px");
+    await expect(block.locator("[data-dynamic-block-header]")).toBeInViewport();
+    await preview.getByText("Jump").click();
+    await expect(less).toBeVisible();
+    await expect(last).toBeInViewport();
+    await expect(preview.locator("#summary")).toBeInViewport();
+    await expect(last).toHaveValue("Keep me");
+  });
+
+  test("a live preview follows equal batches, stops viewport feedback and recovers", async ({ page }) => {
+    const issue = await api.createIssue("Changing report height");
+    const source = `<style>body{margin:0}</style><main style="height:220px"></main>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const iframe = page.locator(`[data-comment-content="${comment.id}"] iframe`);
+    const content = iframe.contentFrame().locator("main");
+    await expect(iframe).toHaveCSS("height", "220px");
+    for (const height of [320, 420, 520, 620, 720, 160]) {
+      await content.evaluate((el, h) => { el.style.height = h + "px"; }, height);
+      await expect(iframe).toHaveCSS("height", height + "px");
+    }
+    await content.evaluate((el) => { el.style.height = "calc(100vh + 40px)"; });
+    // After the feedback guard stops the loop, the document is one step
+    // taller than the frame. An independent change must still be accepted.
+    await expect(iframe).toHaveCSS("height", "280px");
+    await expect(content).toHaveCSS("height", "320px");
+    await content.evaluate((el) => { el.style.height = "200px"; });
+    await expect(iframe).toHaveCSS("height", "200px");
+  });
+
   test("hover keeps the reply in place before, during and after expansion", async ({ page }) => {
     const issue = await api.createIssue("Hovering a collapsible preview");
     const source = `<style>
       body { margin: 0 }
-      main { height: 440px }
+      main { height: 680px }
       footer { height: 72px }
       html:hover footer { display: none }
     </style>
@@ -223,7 +275,7 @@ test.describe("HTML preview fullscreen", () => {
     const iframe = block.locator("iframe");
     const footer = iframe.contentFrame().locator("footer");
     const next = reply.getByText("Next", { exact: true });
-    const expand = block.locator("[data-collapsed] button");
+    const expand = block.getByRole("button", { name: "Show all" });
     await expect(expand).toBeVisible();
     await block.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const start = (await next.boundingBox())!.y;
@@ -241,11 +293,11 @@ test.describe("HTML preview fullscreen", () => {
 
     await expand.click();
     await hover();
-    await expect.poll(async () => (await next.boundingBox())!.y).toBe(start + 32);
+    await expect.poll(async () => (await next.boundingBox())!.y).toBe(start + 80);
     await page.mouse.move(1, 1);
     await expect(footer).toBeVisible();
     await hover();
-    expect((await next.boundingBox())!.y).toBe(start + 32);
+    expect((await next.boundingBox())!.y).toBe(start + 80);
 
     await iframe.contentFrame().getByRole("button", { name: "Filter" }).click();
     await expect(iframe).toHaveCSS("height", "160px");
@@ -297,8 +349,8 @@ test.describe("HTML preview fullscreen", () => {
     await block.scrollIntoViewIfNeeded();
     const iframe = block.locator("iframe");
     await expect(iframe).toBeVisible();
-    // Collapsed, not expanded: the 480px clamp plus the 34px frame chrome (32px header + 2px borders).
-    await expect.poll(async () => (await block.boundingBox())?.height).toBe(514);
+    // 672px of content, a 48px disclosure, and 34px of frame chrome.
+    await expect.poll(async () => (await block.boundingBox())?.height).toBe(754);
     const blockHeight = (await block.boundingBox())!.height;
     const frameElement = await iframe.elementHandle();
     const frame = (await frameElement!.contentFrame())!;
@@ -392,7 +444,7 @@ test.describe("HTML preview fullscreen", () => {
       await resizeContent(action, height);
       await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
       await expect.poll(inlineHeight).toBe(`${height}px`);
-      await expect(block.getByRole("button", { name: "Show all", exact: true })).toHaveCount(height > 480 ? 1 : 0);
+      await expect(block.getByRole("button", { name: "Show all", exact: true })).toHaveCount(height > 720 ? 1 : 0);
       await expect(input).toHaveValue("Keep this document");
       expect(await frame.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     }
