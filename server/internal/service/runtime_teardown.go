@@ -52,6 +52,12 @@ type RuntimeTeardownOptions struct {
 	// agent draft with it; the creator later picks a runtime they can use.
 	// Explicit deletes of a whole runtime or profile keep their existing scope.
 	KeepBuilderConversations bool
+	// DeferAutopilotSettlement skips settling autopilot_run /
+	// autopilot_quota_period inside TeardownRuntime so callers tearing down
+	// multiple runtimes in one transaction can settle all cancelled tasks in a
+	// single batch right before commit without holding autopilot_quota_period
+	// across subsequent runtime/task locks.
+	DeferAutopilotSettlement bool
 }
 
 // RuntimeTeardownResult reports committed business-object changes so callers
@@ -159,7 +165,7 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 		if err := qtx.WithdrawChatTaskSupplementsByRuntime(ctx, runtimeID); err != nil {
 			return out, err
 		}
-		if err := SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+		if err := SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, cancelled...); err != nil {
 			return out, err
 		}
 		out.CancelledTasks = cancelled
@@ -236,6 +242,11 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	}
 	if err := deleteRuntimeSystemAgents(ctx, qtx, runtimeID, &out.DeletedChats); err != nil {
 		return out, fmt.Errorf("clean up system agents: %w", err)
+	}
+	if !opts.DeferAutopilotSettlement && len(out.CancelledTasks) > 0 {
+		if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, out.CancelledTasks...); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }

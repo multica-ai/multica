@@ -1622,9 +1622,39 @@ func TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask(t *testing.T)
 		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
 	})
 
-	var doneEvents atomic.Int64
-	fixture.service.Bus.Subscribe(protocol.EventAutopilotRunDone, func(events.Event) {
-		doneEvents.Add(1)
+	// Seed a recoverable orphan reservation in a completely unrelated workspace
+	// (older than this fixture's rows) to prove the test asserts per-run
+	// outcomes and workspace usage rather than brittle global database totals.
+	otherWorkspace := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 5)
+	otherOrphan, _, err := otherWorkspace.service.createAutopilotRunWithQuota(
+		ctx, otherWorkspace.workspaceID, "api", "other-ws-orphan", otherWorkspace.createRunArgs,
+	)
+	if err != nil {
+		t.Fatalf("admit other workspace orphan run: %v", err)
+	}
+	if _, err := otherWorkspace.pool.Exec(ctx, `DELETE FROM autopilot_run WHERE id = $1`, otherOrphan.ID); err != nil {
+		t.Fatalf("delete other workspace run to create orphan reservation: %v", err)
+	}
+	if _, err := otherWorkspace.pool.Exec(ctx, `
+		UPDATE autopilot_quota_reservation SET created_at = now() - interval '2 hours' WHERE id = $1
+	`, otherOrphan.QuotaReservationID); err != nil {
+		t.Fatalf("age other workspace orphan reservation: %v", err)
+	}
+
+	var doneMu sync.Mutex
+	doneByRun := make(map[string]int)
+	fixture.service.Bus.Subscribe(protocol.EventAutopilotRunDone, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		runID, _ := payload["run_id"].(string)
+		if runID == "" {
+			return
+		}
+		doneMu.Lock()
+		doneByRun[runID]++
+		doneMu.Unlock()
 	})
 
 	// 1. Schedule run stuck running, linked task cancelled 15m ago -> failed + released.
@@ -1705,6 +1735,8 @@ func TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask(t *testing.T)
 	}
 
 	// Run two reconciler replicas concurrently to confirm CAS idempotency.
+	// Use a generous batch limit so unrelated workspaces' recoverable rows in
+	// a shared DB cannot starve this fixture's runs.
 	now := time.Now()
 	type recOut struct {
 		settled int
@@ -1714,55 +1746,94 @@ func TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask(t *testing.T)
 	for i := 0; i < 2; i++ {
 		go func() {
 			n, rerr := fixture.service.ReconcileAutopilotQuotaReservations(
-				ctx, now.Add(-10*time.Minute), now.Add(-6*time.Hour), 20,
+				ctx, now.Add(-10*time.Minute), now.Add(-6*time.Hour), 100,
 			)
 			ch <- recOut{settled: n, err: rerr}
 		}()
 	}
-	totalSettled := 0
 	for i := 0; i < 2; i++ {
 		out := <-ch
 		if out.err != nil {
 			t.Fatalf("reconcile replica %d: %v", i, out.err)
 		}
-		totalSettled += out.settled
 	}
-	if totalSettled != 3 {
-		t.Fatalf("total settled across concurrent replicas = %d, want exactly 3", totalSettled)
+
+	reservationState := func(t *testing.T, id pgtype.UUID) string {
+		t.Helper()
+		var state string
+		if err := fixture.pool.QueryRow(ctx, `SELECT state FROM autopilot_quota_reservation WHERE id = $1`, id).Scan(&state); err != nil {
+			t.Fatalf("load reservation %s state: %v", util.UUIDToString(id), err)
+		}
+		return state
 	}
-	if doneEvents.Load() != 3 {
-		t.Fatalf("autopilot:run_done published = %d, want 3", doneEvents.Load())
+	doneCount := func(id pgtype.UUID) int {
+		doneMu.Lock()
+		defer doneMu.Unlock()
+		return doneByRun[util.UUIDToString(id)]
 	}
 
 	gotCancelled, err := fixture.queries.GetAutopilotRun(ctx, runCancelled.ID)
 	if err != nil || gotCancelled.Status != "failed" || gotCancelled.FailureReason.String != "task failed" {
 		t.Fatalf("reconciled cancelled run = %+v, %v; want failed", gotCancelled, err)
 	}
+	if state := reservationState(t, runCancelled.QuotaReservationID); state != "released" {
+		t.Fatalf("cancelled run reservation state = %q, want released", state)
+	}
+	if got := doneCount(runCancelled.ID); got != 1 {
+		t.Fatalf("cancelled run autopilot:run_done count = %d, want 1", got)
+	}
+
 	gotCompleted, err := fixture.queries.GetAutopilotRun(ctx, runCompleted.ID)
 	var recResult map[string]string
 	if err != nil || gotCompleted.Status != "completed" || json.Unmarshal(gotCompleted.Result, &recResult) != nil || recResult["output"] != "reconciled ok" {
 		t.Fatalf("reconciled completed run = %+v, %v; want completed with output='reconciled ok'", gotCompleted, err)
 	}
+	if state := reservationState(t, runCompleted.QuotaReservationID); state != "consumed" {
+		t.Fatalf("completed run reservation state = %q, want consumed", state)
+	}
+	if got := doneCount(runCompleted.ID); got != 1 {
+		t.Fatalf("completed run autopilot:run_done count = %d, want 1", got)
+	}
+
 	gotUnlinked, err := fixture.queries.GetAutopilotRun(ctx, runUnlinked.ID)
 	if err != nil || gotUnlinked.Status != "failed" || gotUnlinked.FailureReason.String != "runtime vanished" || gotUnlinked.TaskID != taskUnlinked.ID {
 		t.Fatalf("reconciled unlinked run = %+v, %v; want failed with linked task_id and error", gotUnlinked, err)
 	}
+	if state := reservationState(t, runUnlinked.QuotaReservationID); state != "released" {
+		t.Fatalf("unlinked run reservation state = %q, want released", state)
+	}
+	if got := doneCount(runUnlinked.ID); got != 1 {
+		t.Fatalf("unlinked run autopilot:run_done count = %d, want 1", got)
+	}
 
-	for name, id := range map[string]pgtype.UUID{
-		"recent cancelled": runRecent.ID,
-		"queued webhook":   runQueuedWebhook.ID,
+	for name, run := range map[string]db.AutopilotRun{
+		"recent cancelled": runRecent,
+		"queued webhook":   runQueuedWebhook,
 	} {
-		got, err := fixture.queries.GetAutopilotRun(ctx, id)
+		got, err := fixture.queries.GetAutopilotRun(ctx, run.ID)
 		if err != nil || got.Status != "running" {
 			t.Fatalf("%s run = %+v, %v; want running", name, got, err)
+		}
+		if state := reservationState(t, run.QuotaReservationID); state != "reserved" {
+			t.Fatalf("%s run reservation state = %q, want reserved", name, state)
+		}
+		if got := doneCount(run.ID); got != 0 {
+			t.Fatalf("%s run autopilot:run_done count = %d, want 0", name, got)
 		}
 	}
 	gotCreateIssue, err := fixture.queries.GetAutopilotRun(ctx, runCreateIssue.ID)
 	if err != nil || gotCreateIssue.Status != "issue_created" {
 		t.Fatalf("create_issue run = %+v, %v; want issue_created", gotCreateIssue, err)
 	}
+	if state := reservationState(t, runCreateIssue.QuotaReservationID); state != "reserved" {
+		t.Fatalf("create_issue run reservation state = %q, want reserved", state)
+	}
+	if got := doneCount(runCreateIssue.ID); got != 0 {
+		t.Fatalf("create_issue run autopilot:run_done count = %d, want 0", got)
+	}
 
-	// Out of 6 reservations: 1 consumed (taskCompleted), 2 released (taskCancelled + taskUnlinked), 3 still reserved.
+	// Out of 6 reservations in this workspace: 1 consumed (taskCompleted),
+	// 2 released (taskCancelled + taskUnlinked), 3 still reserved.
 	usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
 	if err != nil || *usage.Used != 1 || *usage.Reserved != 3 {
 		t.Fatalf("usage after reconcile = %+v, %v; want used=1 reserved=3", usage, err)

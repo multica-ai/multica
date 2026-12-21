@@ -3519,7 +3519,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return err
 			}
-			return settleAutopilotRunsForTerminalTasks(ctx, qtx, task)
+			return SettleAutopilotRunsForTerminalTasks(ctx, qtx, task)
 		})
 	} else {
 		// The status flip and the chat resume-pointer advance commit together. Split
@@ -7530,7 +7530,24 @@ const (
 // task-row -> dependent-row lock order without making task status writes depend
 // on database trigger behavior.
 func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
-	_, err := settleTerminalTaskStateWithService(ctx, nil, q, tasks...)
+	_, err := settleTerminalTaskStateWithService(ctx, nil, q, true, tasks...)
+	return err
+}
+
+// SettleTerminalTaskStateDeferredAutopilot settles per-task receipts and
+// supplements without locking autopilot_run / autopilot_quota_period.
+//
+// Composite transactions that cancel multiple batches of tasks (such as member
+// removal across own runtimes, departed-member assets, and shared runtimes, or
+// multi-runtime profile teardown) MUST use this variant for each intermediate
+// batch and call SettleAutopilotRunsForTerminalTasks ONCE with the union of
+// all cancelled tasks right before tx.Commit(). Locking the workspace-wide
+// autopilot_quota_period row before acquiring locks on subsequent task rows
+// would invert the canonical agent_task_queue -> autopilot_quota_period lock
+// order and deadlock (40P01) against concurrent task completions in the same
+// billing period.
+func SettleTerminalTaskStateDeferredAutopilot(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
+	_, err := settleTerminalTaskStateWithService(ctx, nil, q, false, tasks...)
 	return err
 }
 
@@ -7538,16 +7555,16 @@ func SettleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.Age
 // TaskService (such as Lead clear) that need to broadcast any restored chat
 // supplement drafts after committing.
 func SettleTerminalTaskStateWithSupplements(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, nil, q, tasks...)
+	return settleTerminalTaskStateWithService(ctx, nil, q, true, tasks...)
 }
 
 // Callers that can requeue or restore Chat guidance publish the returned
 // settlement only after their terminal transaction commits.
 func (s *TaskService) settleTerminalTaskState(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
-	return settleTerminalTaskStateWithService(ctx, s, q, tasks...)
+	return settleTerminalTaskStateWithService(ctx, s, q, true, tasks...)
 }
 
-func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *db.Queries, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
+func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *db.Queries, settleAutopilot bool, tasks ...db.AgentTaskQueue) (ChatSupplementSettlement, error) {
 	var out ChatSupplementSettlement
 	if len(tasks) == 0 {
 		return out, nil
@@ -7572,17 +7589,24 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	if err := SettleDeliveredDelegatedFailureRecoveries(ctx, q, tasks...); err != nil {
 		return out, err
 	}
+	if !settleAutopilot {
+		return out, nil
+	}
 	// Settle linked task-backed autopilot runs and their quota reservations
 	// last in the transaction so the workspace-level autopilot_quota_period
 	// row lock is held for the shortest possible window before commit.
-	return out, settleAutopilotRunsForTerminalTasks(ctx, q, tasks...)
+	return out, SettleAutopilotRunsForTerminalTasks(ctx, q, tasks...)
 }
 
-// settleAutopilotRunsForTerminalTasks atomically transitions task-backed
+// SettleAutopilotRunsForTerminalTasks atomically transitions task-backed
 // autopilot_run rows (run_only and chat_turn) to completed/failed and settles
 // their quota reservations in the caller's transaction. Tasks without an
 // autopilot_run_id (the common case) incur zero database queries.
-func settleAutopilotRunsForTerminalTasks(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
+//
+// Callers that used SettleTerminalTaskStateDeferredAutopilot across multiple
+// cancellation batches MUST call this once with all cancelled tasks after all
+// task locks have been acquired (right before tx.Commit()).
+func SettleAutopilotRunsForTerminalTasks(ctx context.Context, q *db.Queries, tasks ...db.AgentTaskQueue) error {
 	var autopilotTaskIDs []pgtype.UUID
 	for _, task := range tasks {
 		if !task.AutopilotRunID.Valid {

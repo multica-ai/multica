@@ -1329,7 +1329,7 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
-				if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+				if err := service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
 					writeError(w, http.StatusInternalServerError, "failed to settle project chat tasks")
 					return
 				}
@@ -1417,6 +1417,10 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project")
+		return
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, cancelledMainTasks...); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {

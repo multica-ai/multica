@@ -151,6 +151,14 @@ func lockRuntimeRevocationPlan(ctx context.Context, qtx *db.Queries, next db.Age
 }
 
 func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.AgentRuntime) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
+	return applyRuntimeAccessRevocationWithOpts(ctx, qtx, next, false)
+}
+
+func applyRuntimeAccessRevocationDeferredAutopilot(ctx context.Context, qtx *db.Queries, next db.AgentRuntime) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
+	return applyRuntimeAccessRevocationWithOpts(ctx, qtx, next, true)
+}
+
+func applyRuntimeAccessRevocationWithOpts(ctx context.Context, qtx *db.Queries, next db.AgentRuntime, deferAutopilot bool) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
 	var result service.RuntimeTeardownResult
 	updated, err := qtx.UpdateAgentRuntimeVisibility(ctx, db.UpdateAgentRuntimeVisibilityParams{
 		ID: next.ID, Visibility: next.Visibility, SharedWith: next.SharedWith,
@@ -165,7 +173,12 @@ func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.
 	if err != nil {
 		return updated, result, nil, err
 	}
-	readyChats, err := service.PrepareRuntimeAccessCancellation(ctx, qtx, result.CancelledTasks)
+	var readyChats []pgtype.UUID
+	if deferAutopilot {
+		readyChats, err = service.PrepareRuntimeAccessCancellationDeferredAutopilot(ctx, qtx, result.CancelledTasks)
+	} else {
+		readyChats, err = service.PrepareRuntimeAccessCancellation(ctx, qtx, result.CancelledTasks)
+	}
 	if err != nil {
 		return updated, result, nil, err
 	}
