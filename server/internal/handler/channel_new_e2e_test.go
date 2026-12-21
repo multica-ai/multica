@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	slackintegration "github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	slackapi "github.com/slack-go/slack"
@@ -807,7 +808,7 @@ func runChannelClearCommandE2E(t *testing.T, channelType channel.Type, text, com
 		t.Fatalf("seed channel chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE origin_type = 'test_e2e_chat' AND origin_id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`origin_type = 'test_e2e_chat' AND origin_id = $1`), sessionID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		UPDATE chat_session

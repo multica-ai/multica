@@ -84,10 +84,10 @@ func batchClaimFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (r
 
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id IN ($1,$2)`, agent1, agent2)
-		pool.Exec(c, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+		pool.Exec(c, testutil.DeleteTasksWhere(`agent_id IN ($1,$2)`), agent1, agent2)
+		pool.Exec(c, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
 		pool.Exec(c, testutil.DeleteAgentsWhere("id IN ($1,$2)"), agent1, agent2)
-		pool.Exec(c, `DELETE FROM agent_runtime WHERE id IN ($1,$2)`, rt1, rt2)
+		pool.Exec(c, testutil.DeleteRuntimesWhere(`id IN ($1,$2)`), rt1, rt2)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
 		pool.Exec(c, testutil.DeleteUserByID, userID)

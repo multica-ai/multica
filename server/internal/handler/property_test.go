@@ -76,7 +76,7 @@ func createPropertyTestIssue(t *testing.T, title string) string {
 		t.Fatalf("create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }

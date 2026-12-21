@@ -307,7 +307,7 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	`, testWorkspaceID, "fields list projection", strings.Repeat("desc ", 100), testUserID, number, projectID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	list := func(query string) map[string]json.RawMessage {
 		t.Helper()

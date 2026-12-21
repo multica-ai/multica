@@ -61,7 +61,7 @@ func newAutopilotAppsFixture(t *testing.T) *autopilotAppsFixture {
 		t.Fatalf("mark runtime online: %v", err)
 	}
 	// Remove the issue task seeded by newAppsFixture so ClaimTaskByRuntime claims our autopilot task.
-	if _, err := testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, lf.taskID); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteTaskByID, lf.taskID); err != nil {
 		t.Fatalf("clear seeded issue task: %v", err)
 	}
 
@@ -88,10 +88,10 @@ func (f *autopilotAppsFixture) createRunOnlyAutopilot(t *testing.T, title, creat
 	})
 	t.Cleanup(func() {
 		bg := context.Background()
-		testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+		testPool.Exec(bg, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), apID)
 		testPool.Exec(bg, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
 		testPool.Exec(bg, `DELETE FROM autopilot_trigger WHERE autopilot_id = $1`, apID)
-		testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, apID)
+		testPool.Exec(bg, testutil.DeleteAutopilotByID, apID)
 	})
 	ap, err := f.h.Queries.GetAutopilot(ctx, parseUUID(apID))
 	if err != nil {
@@ -733,9 +733,9 @@ func TestConnectedAppsInboxTitle_IsolatesPrivateProjectAutopilotFromOutsideAdmin
 	})
 	t.Cleanup(func() {
 		bg := context.Background()
-		testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+		testPool.Exec(bg, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), apID)
 		testPool.Exec(bg, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
-		testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, apID)
+		testPool.Exec(bg, testutil.DeleteAutopilotByID, apID)
 	})
 
 	// Confirm the outside admin truly cannot read this private-project autopilot.
@@ -843,9 +843,9 @@ func TestConnectedAppsInboxTitle_RevokingPrivateProjectAccessHidesTitleAcrossInb
 	})
 	t.Cleanup(func() {
 		bg := context.Background()
-		testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+		testPool.Exec(bg, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), apID)
 		testPool.Exec(bg, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
-		testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, apID)
+		testPool.Exec(bg, testutil.DeleteAutopilotByID, apID)
 	})
 
 	ap, err := f.h.Queries.GetAutopilot(ctx, parseUUID(apID))

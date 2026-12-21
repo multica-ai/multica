@@ -23,9 +23,10 @@ import (
 // The relationships an agent, runtime, run or legacy lark installation delete
 // used to leave to foreign keys (MUL-11575): 7 into agent, 3 into
 // agent_runtime, 5 into lark_installation, and the 6 into agent_task_queue
-// shared with the issue delete tests (taskForeignRefs). MUL-11577 drops them;
-// until then these tests drop them in a database of their own, so no cascade
-// can do the work the delete paths must do themselves.
+// shared with the issue delete tests (taskForeignRefs). Migrations 984-998 and
+// 1010-1017 dropped them (MUL-11577). These tests check that they are gone
+// from the shared database, so no cascade can do the work the delete paths
+// must do themselves.
 var (
 	agentSkillAgentRef  = testutil.Reference{Table: "agent_skill", Column: "agent_id", Parent: "agent"}
 	chatSessionAgentRef = testutil.Reference{Table: "chat_session", Column: "agent_id", Parent: "agent"}
@@ -53,31 +54,26 @@ var (
 	}
 )
 
-// newNoFKAgentEnv is a handler on a migrated database of its own, with the 21
-// foreign keys dropped and one workspace in it.
+// newNoFKAgentEnv is a handler and a workspace of the test's own on the shared
+// database, which no longer has the 21 foreign keys.
 func newNoFKAgentEnv(t *testing.T) *fkFreeEnv {
 	t.Helper()
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	pool := testutil.IsolatedDB(t, testPool.Config().ConnString())
-	seed := testutil.New(pool, "", "")
-	e := &fkFreeEnv{pool: pool}
-	e.userID = seed.User(t, "No FK Agent Owner", "nofk-agent-owner@multica.test")
-	e.wsID = seed.Workspace(t, "No FK Agents", "nofk-agents")
-	e.fx = testutil.New(pool, e.wsID, e.userID)
-	e.fx.Member(t, e.wsID, e.userID, "owner")
-
 	refs := slices.Concat(agentForeignRefs, runtimeForeignRefs, taskForeignRefs, larkInstallationForeignRefs)
 	if len(refs) != 21 {
 		t.Fatalf("%d references, want the 21 of MUL-11575", len(refs))
 	}
-	e.fx.DropForeignKeys(t, refs...)
-	for _, ref := range refs {
-		if name := e.fx.ForeignKey(t, ref); name != "" {
-			t.Fatalf("%s is still enforced by %s", ref, name)
-		}
-	}
+	requireNoForeignKeys(t, refs...)
+	pool := testPool
+	seed := testutil.New(pool, "", "")
+	e := &fkFreeEnv{pool: pool}
+	suffix := uuid.NewString()
+	e.userID = seed.User(t, "No FK Agent Owner", "nofk-agent-owner-"+suffix+"@multica.test")
+	e.wsID = seed.Workspace(t, "No FK Agents", "nofk-agents-"+suffix)
+	e.fx = testutil.New(pool, e.wsID, e.userID)
+	e.fx.Member(t, e.wsID, e.userID, "owner")
 
 	e.h = New(db.New(pool), pool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
 	member, err := e.h.Queries.GetMemberByUserAndWorkspace(t.Context(), db.GetMemberByUserAndWorkspaceParams{
@@ -236,8 +232,8 @@ func (e *fkFreeEnv) deleteRuntime(t *testing.T, runtimeID string) *httptest.Resp
 // TestAgentRuntimeDeletesWithoutForeignKeys runs every path that deletes an
 // agent, a runtime, a run or a legacy lark installation on a database without
 // the foreign keys that used to clean up after them, and the writes that used
-// to lean on those keys against those deletes. Its cases share that database:
-// creating it is most of their run time.
+// to lean on those keys against those deletes. Its cases share one
+// workspace.
 func TestAgentRuntimeDeletesWithoutForeignKeys(t *testing.T) {
 	e := newNoFKAgentEnv(t)
 	t.Run("builder chat delete", func(t *testing.T) { testBuilderChatDeleteCleansUp(t, e) })
@@ -353,7 +349,7 @@ func testRuntimeProfileDeleteCleansUp(t *testing.T, e *fkFreeEnv) {
 // deletes user agents, runtimes and lark installations; nothing that named
 // them is left.
 func testWorkspaceDeleteCleansUpAgents(t *testing.T, e *fkFreeEnv) {
-	ws := e.fx.Workspace(t, "Deleted with its agents", "nofk-agents-deleted")
+	ws := e.fx.Workspace(t, "Deleted with its agents", "nofk-agents-deleted-"+uuid.NewString())
 	fx := testutil.New(e.pool, ws, e.userID)
 	fx.Member(t, ws, e.userID, "owner")
 	runtime := fx.Runtime(t, "Workspace runtime")

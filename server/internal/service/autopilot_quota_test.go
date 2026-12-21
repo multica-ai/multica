@@ -563,7 +563,7 @@ func TestAutopilotQuotaInboxFailurePreservesQuotaRejection(t *testing.T) {
 func TestAutopilotQuotaNoticeSurvivesDeletedAutopilot(t *testing.T) {
 	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 1)
 	ctx := context.Background()
-	if _, err := fixture.pool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, fixture.autopilotID); err != nil {
+	if _, err := fixture.pool.Exec(ctx, testutil.DeleteAutopilotByID, fixture.autopilotID); err != nil {
 		t.Fatalf("delete autopilot before quota notice: %v", err)
 	}
 
@@ -1301,7 +1301,7 @@ func TestSettleTerminalTaskStateSettlesAutopilotRunsAndQuota(t *testing.T) {
 		t.Fatalf("load agent: %v", err)
 	}
 	t.Cleanup(func() {
-		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 	})
 
 	// Deliberately register zero autopilot listeners on this Bus.
@@ -1401,7 +1401,7 @@ func TestCancelTasksForAgentBulkDisconnectSettlesAllAutopilotRunsAndQuota(t *tes
 		t.Fatalf("load agent: %v", err)
 	}
 	t.Cleanup(func() {
-		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 	})
 
 	// Bulk-seed 1,200 reserved quota rows, running autopilot runs, and active tasks
@@ -1513,7 +1513,7 @@ func TestBulkCancellationPathsSettleAutopilotRunsAndQuota(t *testing.T) {
 			t.Fatalf("load agent: %v", err)
 		}
 		t.Cleanup(func() {
-			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+			fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 		})
 
 		run, _ := seedMeteredRunOnlyTask(t, fixture, "schedule", "archive-agent-run", fixture.agentID, agent.RuntimeID, true)
@@ -1541,7 +1541,7 @@ func TestBulkCancellationPathsSettleAutopilotRunsAndQuota(t *testing.T) {
 			t.Fatalf("load agent: %v", err)
 		}
 		t.Cleanup(func() {
-			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+			fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 		})
 
 		run, _ := seedMeteredRunOnlyTask(t, fixture, "webhook", "teardown-runtime-run", fixture.agentID, agent.RuntimeID, true)
@@ -1578,7 +1578,7 @@ func TestBulkCancellationPathsSettleAutopilotRunsAndQuota(t *testing.T) {
 			t.Fatalf("load agent: %v", err)
 		}
 		t.Cleanup(func() {
-			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+			fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 		})
 
 		run, _ := seedMeteredRunOnlyTask(t, fixture, "schedule", "retire-member-run", fixture.agentID, agent.RuntimeID, true)
@@ -1619,7 +1619,7 @@ func TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask(t *testing.T)
 		t.Fatalf("load agent: %v", err)
 	}
 	t.Cleanup(func() {
-		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		fixture.pool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), fixture.agentID)
 	})
 
 	// Seed a recoverable orphan reservation in a completely unrelated workspace
