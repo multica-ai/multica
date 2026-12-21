@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addStorageCleanupPreviewAttachments = `-- name: AddStorageCleanupPreviewAttachments :exec
+INSERT INTO storage_cleanup_preview_attachment (workspace_id, preview_id, attachment_id, issue_id, comment_id)
+SELECT $1, $2,
+       unnest($3::uuid[]),
+       unnest($4::uuid[]),
+       unnest($5::uuid[])
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+`
+
+type AddStorageCleanupPreviewAttachmentsParams struct {
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	PreviewID     pgtype.UUID   `json:"preview_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	IssueIds      []pgtype.UUID `json:"issue_ids"`
+	CommentIds    []pgtype.UUID `json:"comment_ids"`
+}
+
+// The three arrays are parallel: one entry per attachment, with the issue_id
+// and comment_id it has now (NULL for none).
+func (q *Queries) AddStorageCleanupPreviewAttachments(ctx context.Context, arg AddStorageCleanupPreviewAttachmentsParams) error {
+	_, err := q.db.Exec(ctx, addStorageCleanupPreviewAttachments,
+		arg.WorkspaceID,
+		arg.PreviewID,
+		arg.AttachmentIds,
+		arg.IssueIds,
+		arg.CommentIds,
+	)
+	return err
+}
+
 const bumpCommentRevisions = `-- name: BumpCommentRevisions :many
 UPDATE comment
 SET revision = revision + 1
@@ -113,15 +143,19 @@ func (q *Queries) BumpIssueRevisions(ctx context.Context, arg BumpIssueRevisions
 }
 
 const countStorageCleanupRemaining = `-- name: CountStorageCleanupRemaining :one
+WITH pinned AS (
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  FROM storage_cleanup_preview_attachment pa
+  WHERE pa.workspace_id = $1 AND pa.preview_id = $3
+)
 SELECT COUNT(*)::bigint
-FROM attachment a
+FROM pinned
+JOIN attachment a ON a.id = pinned.attachment_id
 LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
 WHERE a.workspace_id = $1
-  AND a.id = ANY((
-    SELECT p.attachment_ids FROM storage_cleanup_preview p
-    WHERE p.workspace_id = $1 AND p.id = $2
-  )::uuid[])
-  AND a.created_at < $3
+  AND a.issue_id IS NOT DISTINCT FROM pinned.issue_id
+  AND a.comment_id IS NOT DISTINCT FROM pinned.comment_id
+  AND a.created_at < $2
   AND a.source_context_id IS NULL
   AND a.chat_session_id IS NULL
   AND a.chat_message_id IS NULL
@@ -139,64 +173,79 @@ WHERE a.workspace_id = $1
 
 type CountStorageCleanupRemainingParams struct {
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	PreviewID     pgtype.UUID        `json:"preview_id"`
 	CreatedBefore pgtype.Timestamptz `json:"created_before"`
+	PreviewID     pgtype.UUID        `json:"preview_id"`
 }
 
 // What DeleteStorageCleanupBatch would still delete for the same arguments.
 func (q *Queries) CountStorageCleanupRemaining(ctx context.Context, arg CountStorageCleanupRemainingParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countStorageCleanupRemaining, arg.WorkspaceID, arg.PreviewID, arg.CreatedBefore)
+	row := q.db.QueryRow(ctx, countStorageCleanupRemaining, arg.WorkspaceID, arg.CreatedBefore, arg.PreviewID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
-const createStorageCleanupPreview = `-- name: CreateStorageCleanupPreview :exec
-INSERT INTO storage_cleanup_preview (workspace_id, id, created_by, created_at, attachment_ids)
-VALUES ($1, $2, $3, $4, $5::uuid[])
+const createStorageCleanupPreview = `-- name: CreateStorageCleanupPreview :execrows
+INSERT INTO storage_cleanup_preview (workspace_id, id, created_by, created_at)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 `
 
 type CreateStorageCleanupPreviewParams struct {
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	ID            pgtype.UUID        `json:"id"`
-	CreatedBy     pgtype.UUID        `json:"created_by"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	AttachmentIds []pgtype.UUID      `json:"attachment_ids"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ID          pgtype.UUID        `json:"id"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
-func (q *Queries) CreateStorageCleanupPreview(ctx context.Context, arg CreateStorageCleanupPreviewParams) error {
-	_, err := q.db.Exec(ctx, createStorageCleanupPreview,
+// Takes the workspace write fence (see LockWorkspaceForDelete): a preview
+// racing workspace deletion writes nothing, and the caller reports no
+// preview. Run in the transaction that then adds its attachments, so the
+// fence holds for those too.
+func (q *Queries) CreateStorageCleanupPreview(ctx context.Context, arg CreateStorageCleanupPreviewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createStorageCleanupPreview,
 		arg.WorkspaceID,
 		arg.ID,
 		arg.CreatedBy,
 		arg.CreatedAt,
-		arg.AttachmentIds,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteExpiredStorageCleanupPreviews = `-- name: DeleteExpiredStorageCleanupPreviews :exec
-DELETE FROM storage_cleanup_preview
-WHERE created_at < $1
+WITH expired AS (
+  DELETE FROM storage_cleanup_preview
+  WHERE created_at < $1
+  RETURNING workspace_id, id
+)
+DELETE FROM storage_cleanup_preview_attachment pa
+USING expired
+WHERE pa.workspace_id = expired.workspace_id AND pa.preview_id = expired.id
 `
 
-// The table only ever holds the previews of the last day, so this scan is
-// small.
+// storage_cleanup_preview only ever holds the previews of the last day, so
+// the scan for expired ones is small; their attachments go by primary key.
 func (q *Queries) DeleteExpiredStorageCleanupPreviews(ctx context.Context, expiredBefore pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, deleteExpiredStorageCleanupPreviews, expiredBefore)
 	return err
 }
 
 const deleteStorageCleanupBatch = `-- name: DeleteStorageCleanupBatch :many
-WITH picked AS (
+WITH pinned AS (
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  FROM storage_cleanup_preview_attachment pa
+  WHERE pa.workspace_id = $1 AND pa.preview_id = $2
+), picked AS (
   SELECT a.id
-  FROM attachment a
+  FROM pinned
+  JOIN attachment a ON a.id = pinned.attachment_id
   LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
   WHERE a.workspace_id = $1
-    AND a.id = ANY((
-      SELECT p.attachment_ids FROM storage_cleanup_preview p
-      WHERE p.workspace_id = $1 AND p.id = $2
-    )::uuid[])
+    AND a.issue_id IS NOT DISTINCT FROM pinned.issue_id
+    AND a.comment_id IS NOT DISTINCT FROM pinned.comment_id
     AND a.created_at < $3
     AND a.source_context_id IS NULL
     AND a.chat_session_id IS NULL
@@ -239,9 +288,10 @@ type DeleteStorageCleanupBatchRow struct {
 }
 
 // Deletes up to batch_size attachments of the preview's pinned set that were
-// uploaded before created_before and still qualify now: one whose issue was
-// reopened, or that moved to another owner, since the preview stays. Nothing
-// outside the pinned set is ever deleted.
+// uploaded before created_before, still have the issue_id and comment_id
+// pinned with them, and still qualify now: one whose issue was reopened, or
+// that moved to another owner (even another closed issue), since the preview
+// stays. Nothing outside the pinned set is ever deleted.
 //
 // It locks only attachment rows, never their issue or comment, and SKIP
 // LOCKED means it never waits on one either: a row another writer holds is
@@ -298,7 +348,7 @@ func (q *Queries) GetStorageCleanupPreviewTime(ctx context.Context, arg GetStora
 
 const listStorageCleanupCandidates = `-- name: ListStorageCleanupCandidates :many
 
-SELECT a.id, a.size_bytes, a.created_at,
+SELECT a.id, a.size_bytes, a.created_at, a.issue_id, a.comment_id,
        COALESCE(c.issue_id, a.issue_id)::uuid AS owner_issue_id
 FROM attachment a
 LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
@@ -328,6 +378,8 @@ type ListStorageCleanupCandidatesRow struct {
 	ID           pgtype.UUID        `json:"id"`
 	SizeBytes    int64              `json:"size_bytes"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	CommentID    pgtype.UUID        `json:"comment_id"`
 	OwnerIssueID pgtype.UUID        `json:"owner_issue_id"`
 }
 
@@ -342,7 +394,8 @@ type ListStorageCleanupCandidatesRow struct {
 //
 // ListStorageCleanupCandidates, DeleteStorageCleanupBatch and
 // CountStorageCleanupRemaining apply this same rule; keep them in step.
-// Everything that qualifies now, for a preview to pin and summarize.
+// Everything that qualifies now, for a preview to pin, with the owner columns
+// it pins, and summarize.
 func (q *Queries) ListStorageCleanupCandidates(ctx context.Context, arg ListStorageCleanupCandidatesParams) ([]ListStorageCleanupCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listStorageCleanupCandidates, arg.WorkspaceID, arg.CreatedBefore)
 	if err != nil {
@@ -356,6 +409,8 @@ func (q *Queries) ListStorageCleanupCandidates(ctx context.Context, arg ListStor
 			&i.ID,
 			&i.SizeBytes,
 			&i.CreatedAt,
+			&i.IssueID,
+			&i.CommentID,
 			&i.OwnerIssueID,
 		); err != nil {
 			return nil, err

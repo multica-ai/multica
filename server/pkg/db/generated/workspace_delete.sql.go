@@ -946,6 +946,16 @@ func (q *Queries) DeleteWorkspaceSquadsAndSkills(ctx context.Context, workspaceI
 	return err
 }
 
+const deleteWorkspaceStorageCleanupPreviewAttachments = `-- name: DeleteWorkspaceStorageCleanupPreviewAttachments :exec
+DELETE FROM storage_cleanup_preview_attachment
+WHERE storage_cleanup_preview_attachment.workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceStorageCleanupPreviewAttachments(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceStorageCleanupPreviewAttachments, workspaceID)
+	return err
+}
+
 const deleteWorkspaceStorageCleanupPreviews = `-- name: DeleteWorkspaceStorageCleanupPreviews :exec
 DELETE FROM storage_cleanup_preview
 WHERE storage_cleanup_preview.workspace_id = $1

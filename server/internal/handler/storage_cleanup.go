@@ -27,12 +27,13 @@ import (
 // storage_cleanup.sql for the exact rule).
 //
 // The preview pins what it shows. It lists every attachment that qualifies
-// for the youngest age asked about, stores their IDs, and reports per age
-// what that set holds. The cleanup deletes only attachments in the pinned
-// set, measured from the preview's own time, and re-checks each against the
-// current state. So it never deletes an attachment the admin was not shown:
-// an issue closed, or a draft linked to a closed issue, after the preview is
-// left alone, and one reopened meanwhile is skipped.
+// for the youngest age asked about, stores their IDs with the issue_id and
+// comment_id each has, and reports per age what that set holds. The cleanup
+// deletes only pinned attachments, measured from the preview's own time, that
+// still have their pinned owner and still qualify. So it never deletes an
+// attachment the admin was not shown: an issue closed, a draft linked, or an
+// attachment moved to another issue after the preview is left alone, and one
+// whose issue was reopened meanwhile is skipped.
 //
 // Private projects are included on purpose. Deleting one attachment checks
 // that the caller can see it; this bulk action is a workspace-wide storage
@@ -139,29 +140,25 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	ids := make([]pgtype.UUID, len(candidates))
-	for i, c := range candidates {
-		ids[i] = c.ID
-	}
-	previewID := uuid.Must(uuid.NewV7())
+	previewID := pgtype.UUID{Bytes: uuid.Must(uuid.NewV7()), Valid: true}
 	if err := h.Queries.DeleteExpiredStorageCleanupPreviews(r.Context(),
 		pgtype.Timestamptz{Time: asOf.Add(-storageCleanupPreviewTTL), Valid: true}); err != nil {
 		slog.WarnContext(r.Context(), "storage cleanup: deleting expired previews failed", "error", err)
 	}
-	if err := h.Queries.CreateStorageCleanupPreview(r.Context(), db.CreateStorageCleanupPreviewParams{
-		WorkspaceID:   workspaceID,
-		ID:            pgtype.UUID{Bytes: previewID, Valid: true},
-		CreatedBy:     member.UserID,
-		CreatedAt:     pgtype.Timestamptz{Time: asOf, Valid: true},
-		AttachmentIds: ids,
-	}); err != nil {
+	saved, err := h.saveStorageCleanupPreview(r.Context(), workspaceID, previewID, member.UserID, asOf, candidates)
+	if err != nil {
 		slog.ErrorContext(r.Context(), "storage cleanup: saving preview failed", "workspace_id", wsID, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to read storage cleanup preview")
 		return
 	}
+	if !saved {
+		// The workspace was deleted while this read: there is nothing to run.
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
 
 	out := StorageCleanupPreviewResponse{
-		PreviewID: previewID.String(),
+		PreviewID: uuidToString(previewID),
 		Options:   make([]StorageCleanupPreviewOption, len(req.OlderThanDays)),
 	}
 	for i, days := range req.OlderThanDays {
@@ -180,6 +177,47 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 		out.Options[i] = option
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// saveStorageCleanupPreview pins a preview's attachments, each with the
+// issue_id and comment_id it has now. Both inserts take the workspace write
+// fence in one transaction, so a preview racing workspace deletion either
+// commits first and is deleted with the workspace, or writes nothing and
+// reports false.
+func (h *Handler) saveStorageCleanupPreview(ctx context.Context, workspaceID, previewID, createdBy pgtype.UUID, asOf time.Time, candidates []db.ListStorageCleanupCandidatesRow) (bool, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	created, err := qtx.CreateStorageCleanupPreview(ctx, db.CreateStorageCleanupPreviewParams{
+		WorkspaceID: workspaceID,
+		ID:          previewID,
+		CreatedBy:   createdBy,
+		CreatedAt:   pgtype.Timestamptz{Time: asOf, Valid: true},
+	})
+	if err != nil || created == 0 {
+		return false, err
+	}
+	if len(candidates) > 0 {
+		pinned := db.AddStorageCleanupPreviewAttachmentsParams{
+			WorkspaceID:   workspaceID,
+			PreviewID:     previewID,
+			AttachmentIds: make([]pgtype.UUID, len(candidates)),
+			IssueIds:      make([]pgtype.UUID, len(candidates)),
+			CommentIds:    make([]pgtype.UUID, len(candidates)),
+		}
+		for i, c := range candidates {
+			pinned.AttachmentIds[i] = c.ID
+			pinned.IssueIds[i] = c.IssueID
+			pinned.CommentIds[i] = c.CommentID
+		}
+		if err := qtx.AddStorageCleanupPreviewAttachments(ctx, pinned); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit(ctx)
 }
 
 // RunStorageCleanup — POST /api/workspaces/{id}/storage-cleanup
@@ -227,7 +265,9 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorID := uuidToString(member.UserID)
-	createdBefore := pgtype.Timestamptz{Time: previewedAt.Time.AddDate(0, 0, -req.OlderThanDays), Valid: true}
+	// Measured in UTC, as the preview measured it: AddDate on a local time
+	// would move the cutoff by an hour across a daylight saving change.
+	createdBefore := pgtype.Timestamptz{Time: previewedAt.Time.UTC().AddDate(0, 0, -req.OlderThanDays), Valid: true}
 
 	// A batch that has committed must still have its files deleted when the
 	// client goes away, so the work runs detached from the request and the

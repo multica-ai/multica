@@ -763,6 +763,10 @@ WHERE dashboard_range_view.workspace_id = $1;
 DELETE FROM storage_cleanup_preview
 WHERE storage_cleanup_preview.workspace_id = $1;
 
+-- name: DeleteWorkspaceStorageCleanupPreviewAttachments :exec
+DELETE FROM storage_cleanup_preview_attachment
+WHERE storage_cleanup_preview_attachment.workspace_id = $1;
+
 -- name: DeleteWorkspaceAutopilotChildren :exec
 WITH
 deleted_triggers AS (

@@ -11,8 +11,9 @@
 -- CountStorageCleanupRemaining apply this same rule; keep them in step.
 
 -- name: ListStorageCleanupCandidates :many
--- Everything that qualifies now, for a preview to pin and summarize.
-SELECT a.id, a.size_bytes, a.created_at,
+-- Everything that qualifies now, for a preview to pin, with the owner columns
+-- it pins, and summarize.
+SELECT a.id, a.size_bytes, a.created_at, a.issue_id, a.comment_id,
        COALESCE(c.issue_id, a.issue_id)::uuid AS owner_issue_id
 FROM attachment a
 LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
@@ -32,15 +33,36 @@ WHERE a.workspace_id = sqlc.arg(workspace_id)
       AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
   );
 
--- name: CreateStorageCleanupPreview :exec
-INSERT INTO storage_cleanup_preview (workspace_id, id, created_by, created_at, attachment_ids)
-VALUES (sqlc.arg(workspace_id), sqlc.arg(id), sqlc.arg(created_by), sqlc.arg(created_at), sqlc.arg(attachment_ids)::uuid[]);
+-- name: CreateStorageCleanupPreview :execrows
+-- Takes the workspace write fence (see LockWorkspaceForDelete): a preview
+-- racing workspace deletion writes nothing, and the caller reports no
+-- preview. Run in the transaction that then adds its attachments, so the
+-- fence holds for those too.
+INSERT INTO storage_cleanup_preview (workspace_id, id, created_by, created_at)
+SELECT sqlc.arg(workspace_id), sqlc.arg(id), sqlc.arg(created_by), sqlc.arg(created_at)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id) FOR KEY SHARE);
+
+-- name: AddStorageCleanupPreviewAttachments :exec
+-- The three arrays are parallel: one entry per attachment, with the issue_id
+-- and comment_id it has now (NULL for none).
+INSERT INTO storage_cleanup_preview_attachment (workspace_id, preview_id, attachment_id, issue_id, comment_id)
+SELECT sqlc.arg(workspace_id), sqlc.arg(preview_id),
+       unnest(sqlc.arg(attachment_ids)::uuid[]),
+       unnest(sqlc.arg(issue_ids)::uuid[]),
+       unnest(sqlc.arg(comment_ids)::uuid[])
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id) FOR KEY SHARE);
 
 -- name: DeleteExpiredStorageCleanupPreviews :exec
--- The table only ever holds the previews of the last day, so this scan is
--- small.
-DELETE FROM storage_cleanup_preview
-WHERE created_at < sqlc.arg(expired_before);
+-- storage_cleanup_preview only ever holds the previews of the last day, so
+-- the scan for expired ones is small; their attachments go by primary key.
+WITH expired AS (
+  DELETE FROM storage_cleanup_preview
+  WHERE created_at < sqlc.arg(expired_before)
+  RETURNING workspace_id, id
+)
+DELETE FROM storage_cleanup_preview_attachment pa
+USING expired
+WHERE pa.workspace_id = expired.workspace_id AND pa.preview_id = expired.id;
 
 -- name: GetStorageCleanupPreviewTime :one
 SELECT created_at FROM storage_cleanup_preview
@@ -48,9 +70,10 @@ WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
 
 -- name: DeleteStorageCleanupBatch :many
 -- Deletes up to batch_size attachments of the preview's pinned set that were
--- uploaded before created_before and still qualify now: one whose issue was
--- reopened, or that moved to another owner, since the preview stays. Nothing
--- outside the pinned set is ever deleted.
+-- uploaded before created_before, still have the issue_id and comment_id
+-- pinned with them, and still qualify now: one whose issue was reopened, or
+-- that moved to another owner (even another closed issue), since the preview
+-- stays. Nothing outside the pinned set is ever deleted.
 --
 -- It locks only attachment rows, never their issue or comment, and SKIP
 -- LOCKED means it never waits on one either: a row another writer holds is
@@ -58,15 +81,18 @@ WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
 -- owner-first paths. CountStorageCleanupRemaining reports what it skipped.
 -- owner_issue_id is the issue the attachment belonged to, through its
 -- comment when it named no issue itself.
-WITH picked AS (
+WITH pinned AS (
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  FROM storage_cleanup_preview_attachment pa
+  WHERE pa.workspace_id = sqlc.arg(workspace_id) AND pa.preview_id = sqlc.arg(preview_id)
+), picked AS (
   SELECT a.id
-  FROM attachment a
+  FROM pinned
+  JOIN attachment a ON a.id = pinned.attachment_id
   LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
   WHERE a.workspace_id = sqlc.arg(workspace_id)
-    AND a.id = ANY((
-      SELECT p.attachment_ids FROM storage_cleanup_preview p
-      WHERE p.workspace_id = sqlc.arg(workspace_id) AND p.id = sqlc.arg(preview_id)
-    )::uuid[])
+    AND a.issue_id IS NOT DISTINCT FROM pinned.issue_id
+    AND a.comment_id IS NOT DISTINCT FROM pinned.comment_id
     AND a.created_at < sqlc.arg(created_before)
     AND a.source_context_id IS NULL
     AND a.chat_session_id IS NULL
@@ -95,14 +121,18 @@ RETURNING attachment.url, attachment.size_bytes, attachment.comment_id,
 
 -- name: CountStorageCleanupRemaining :one
 -- What DeleteStorageCleanupBatch would still delete for the same arguments.
+WITH pinned AS (
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  FROM storage_cleanup_preview_attachment pa
+  WHERE pa.workspace_id = sqlc.arg(workspace_id) AND pa.preview_id = sqlc.arg(preview_id)
+)
 SELECT COUNT(*)::bigint
-FROM attachment a
+FROM pinned
+JOIN attachment a ON a.id = pinned.attachment_id
 LEFT JOIN comment c ON c.id = a.comment_id AND c.workspace_id = a.workspace_id
 WHERE a.workspace_id = sqlc.arg(workspace_id)
-  AND a.id = ANY((
-    SELECT p.attachment_ids FROM storage_cleanup_preview p
-    WHERE p.workspace_id = sqlc.arg(workspace_id) AND p.id = sqlc.arg(preview_id)
-  )::uuid[])
+  AND a.issue_id IS NOT DISTINCT FROM pinned.issue_id
+  AND a.comment_id IS NOT DISTINCT FROM pinned.comment_id
   AND a.created_at < sqlc.arg(created_before)
   AND a.source_context_id IS NULL
   AND a.chat_session_id IS NULL

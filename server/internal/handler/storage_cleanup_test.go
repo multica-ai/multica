@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -59,6 +60,7 @@ func newCleanupFixture(t *testing.T) cleanupFixture {
 	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM issue_status WHERE workspace_id = $1`, workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM storage_cleanup_preview WHERE workspace_id = $1`, workspaceID)
+	dbfx.Cleanup(t, `DELETE FROM storage_cleanup_preview_attachment WHERE workspace_id = $1`, workspaceID)
 	fx := testutil.New(testPool, workspaceID, testUserID)
 
 	// Only a custom status gets a catalog row: the built-in keys must qualify
@@ -465,5 +467,90 @@ func TestStorageCleanupRefreshesTheIssueOfACommentOnlyAttachment(t *testing.T) {
 	defer mu.Unlock()
 	if len(changed) != 1 || changed[0] != f.doneIssue {
 		t.Fatalf("issue_attachments:changed = %v, want only %s", changed, f.doneIssue)
+	}
+}
+
+// A guest can detach a file from a comment and attach the same upload to a
+// comment on another closed issue. The preview pinned it under the first
+// owner, so the cleanup leaves it.
+func TestStorageCleanupKeepsAnAttachmentMovedToAnotherClosedIssue(t *testing.T) {
+	f := newCleanupFixture(t)
+	useMockStorage(t)
+	fx := testutil.New(testPool, f.workspaceID, testUserID)
+	user := fx.User(t, "Guest", uuid.NewString()+"@example.test")
+	fx.Member(t, f.workspaceID, user, "guest")
+	project := fx.Project(t, "Shared")
+	fx.InsertNoID(t, "project_member", testutil.Cols{"workspace_id": f.workspaceID, "project_id": project, "user_id": user}, "project_id=$1 AND user_id=$2", project, user)
+	other := fx.Issue(t, "Other", testutil.Cols{"status": "done", "project_id": project})
+	dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", f.doneIssue, project)
+	from := fx.Comment(t, f.doneIssue, "Original", testutil.Cols{"author_id": user})
+	to := fx.Comment(t, other, "New owner", testutil.Cols{"author_id": user})
+	file := f.deletable[1]
+	dbfx.Exec(t, "UPDATE attachment SET uploader_id=$2,comment_id=$3 WHERE id=$1", file, user, from)
+	id, summary := previewOne(t, f.workspaceID, 30)
+	edit := func(comment, text string, files []string) {
+		t.Helper()
+		req := withGuestCapability(asUser(newRequest(http.MethodPut, "/api/comments/"+comment, map[string]any{"content": text, "attachment_ids": files}), user))
+		req.Header.Set("X-Workspace-ID", f.workspaceID)
+		testutil.Call(t, testHandler.UpdateComment, withURLParam(req, "commentId", comment)).Want(http.StatusOK)
+	}
+	edit(from, "Original", []string{})
+	edit(to, "New owner", []string{file})
+	if dbfx.Count(t, "SELECT count(*) FROM attachment WHERE id=$1 AND issue_id=$2 AND comment_id=$3", file, other, to) != 1 {
+		t.Fatal("attachment not moved")
+	}
+	var result StorageCleanupResponse
+	runStorageCleanup(t, f.workspaceID, id, 30).Want(http.StatusOK).JSON(&result)
+	if dbfx.Count(t, "SELECT count(*) FROM attachment WHERE id=$1", file) != 1 {
+		t.Errorf("deleted file moved to another closed issue: preview=%+v result=%+v", summary, result)
+	}
+}
+
+// The run measures the age from the preview time in UTC, as the preview did.
+// Only meaningful where the local offset changed by an hour over the last 180
+// days (e.g. TZ=Australia/Sydney in December); skipped elsewhere.
+func TestStorageCleanupCutoffIgnoresDaylightSaving(t *testing.T) {
+	now := time.Now()
+	cutoff := now.UTC().AddDate(0, 0, -180)
+	if now.AddDate(0, 0, -180).Sub(cutoff) != time.Hour {
+		t.Skip("requires a DST transition across the selected age")
+	}
+	f := newCleanupFixture(t)
+	useMockStorage(t)
+	dbfx.Exec(t, "UPDATE attachment SET created_at=$2 WHERE id=$1", f.deletable[0], cutoff.Add(30*time.Minute))
+	dbfx.Exec(t, "UPDATE attachment SET created_at=$2 WHERE id=$1", f.deletable[1], cutoff.Add(-time.Hour))
+	var preview StorageCleanupPreviewResponse
+	previewStorageCleanup(t, f.workspaceID, 7, 30, 90, 180).Want(http.StatusOK).JSON(&preview)
+	if preview.Options[3].AttachmentCount != 1 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	var result StorageCleanupResponse
+	runStorageCleanup(t, f.workspaceID, preview.PreviewID, 180).Want(http.StatusOK).JSON(&result)
+	if result.DeletedCount != 1 || result.FreedBytes != preview.Options[3].TotalBytes {
+		t.Errorf("cutoff changed: preview=%+v result=%+v", preview.Options[3], result)
+	}
+}
+
+// A preview can finish reading candidates before teardown but reach its
+// insert after teardown commits. No new preview should survive that ordering.
+func TestStorageCleanupPreviewAfterWorkspaceDeletionWritesNothing(t *testing.T) {
+	ctx := t.Context()
+	wsID := memberLimitWorkspace(t, 0)
+	ws := parseUUID(wsID)
+	dbfx.Cleanup(t, "DELETE FROM storage_cleanup_preview WHERE workspace_id=$1", ws)
+	dbfx.Cleanup(t, "DELETE FROM storage_cleanup_preview_attachment WHERE workspace_id=$1", ws)
+	candidates := []db.ListStorageCleanupCandidatesRow{{ID: parseUUID(uuid.NewString())}}
+	if err := testHandler.deleteWorkspaceData(ctx, ws, testUserID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := testHandler.saveStorageCleanupPreview(ctx, ws, parseUUID(uuid.NewString()), parseUUID(testUserID), time.Now().UTC(), candidates)
+	if err != nil || saved {
+		t.Fatalf("save after teardown = %v, %v; want nothing saved", saved, err)
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM storage_cleanup_preview WHERE workspace_id=$1", ws) != 0 {
+		t.Error("preview inserted after workspace teardown")
+	}
+	if dbfx.Count(t, "SELECT count(*) FROM storage_cleanup_preview_attachment WHERE workspace_id=$1", ws) != 0 {
+		t.Error("preview attachments inserted after workspace teardown")
 	}
 }
