@@ -36,6 +36,7 @@ import {
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
+import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-visibility";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -320,13 +321,13 @@ function DesktopAppMenuBridge({
         workspacePaths: p,
         onOpenDaemonLogs: openLogs,
       } = depsRef.current;
-      const canUseFloatingChat = () => {
-        if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
-        const chatPath = p.chat();
-        return (
-          nav.pathname !== chatPath && !nav.pathname.startsWith(`${chatPath}/`)
+      const canUseFloatingChat = () =>
+        !isGuest &&
+        canUseFloatingChatSurface(
+          useChatStore.getState().floatingChatEnabled,
+          nav.pathname,
+          p.chat(),
         );
-      };
       switch (command) {
         case "new-tab": {
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;
