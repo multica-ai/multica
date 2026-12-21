@@ -1726,7 +1726,7 @@ func (q *Queries) CancelQueuedAgentTasksForSession(ctx context.Context, chatSess
 }
 
 const cancelQueuedIssueTaskForReassign = `-- name: CancelQueuedIssueTaskForReassign :one
-UPDATE agent_task_queue
+UPDATE agent_task_queue AS task
 SET status = 'cancelled',
     completed_at = now(),
     prepare_lease_expires_at = NULL,
@@ -1736,7 +1736,14 @@ SET status = 'cancelled',
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', $4::text,
-        'reassigned_to_agent_id', $5::text
+        'reassigned_to_agent_id', $5::text,
+        'cancelled_comment_revisions', COALESCE((
+            SELECT jsonb_object_agg(c.id::text, c.revision)
+            FROM comment c
+            JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+            WHERE i.id = task.issue_id
+              AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
+        ), '{}'::jsonb)
     )
 WHERE id = $6::uuid
   AND status = 'queued'
@@ -1755,6 +1762,8 @@ type CancelQueuedIssueTaskForReassignParams struct {
 // Cancels a still-queued task and records task-scoped reassignment provenance
 // in context JSONB so the inline comment timeline hides the superseded slot
 // while Execution Log retains an audit link to the replacement agent/task.
+// As in CancelAgentTaskByUser, acknowledge the source agent's planned
+// revisions so delivery retries cannot requeue the inputs just handed off.
 func (q *Queries) CancelQueuedIssueTaskForReassign(ctx context.Context, arg CancelQueuedIssueTaskForReassignParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, cancelQueuedIssueTaskForReassign,
 		arg.CancelledByType,
