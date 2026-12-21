@@ -4,7 +4,9 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 
 import { ListAnchorContext, useListAnchor } from "./list-anchor";
-import { memo, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { Fragment, memo, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { AnimatePresence } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronRight, Plus } from "@multica/ui/icons";
 import {
   Accordion,
@@ -34,6 +36,14 @@ import { ListRow, DraggableListRow, rowParity, type ChildProgress } from "./list
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
+import {
+  AnimatedListRow,
+  AnimatedStatusGroup,
+  listRowMotionKey,
+  selectPlainAnimatedStatuses,
+  useListLiveMotion,
+  type ListRowArrivalMark,
+} from "./list-motion";
 import { useT } from "../../i18n";
 import {
   type DragMoveUpdates,
@@ -89,6 +99,8 @@ function ListViewImpl({
   statusPagination,
   projectId,
   compact = false,
+  querySignature = "default",
+  isRefreshing = false,
   onMoveIssue,
   onCreateIssue,
 }: {
@@ -99,9 +111,12 @@ function ListViewImpl({
   statusPagination: IssueStatusPagination;
   projectId?: string;
   compact?: boolean;
+  querySignature?: string;
+  isRefreshing?: boolean;
   onMoveIssue?: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const listCollapsedStatuses = useViewStore(
     (s) => s.listCollapsedStatuses
   );
@@ -143,6 +158,7 @@ function ListViewImpl({
 
   // --- Drag state ---
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
+  const [isSettlingDrag, setIsSettlingDrag] = useState(false);
   const skipDropAnimationRef = useRef(false);
   const dropAnimation = useMemo(() => createIssueDropAnimation(skipDropAnimationRef), []);
   // Shared drag/settle primitive (see use-drag-settle) — same machine as
@@ -155,8 +171,17 @@ function ListViewImpl({
     isSettlingRef,
     recentlyMovedRef,
     settleVersion,
-    beginSettle,
+    beginSettle: rawBeginSettle,
   } = useDragSettle(() => buildColumns(issues, groups, "status"));
+
+  const beginSettle = useCallback(() => {
+    setIsSettlingDrag(true);
+    const done = rawBeginSettle();
+    return () => {
+      done();
+      setIsSettlingDrag(false);
+    };
+  }, [rawBeginSettle]);
 
   useEffect(() => {
     if (!isDraggingRef.current && !isSettlingRef.current) {
@@ -405,25 +430,98 @@ function ListViewImpl({
     [restoreScrollRef],
   );
 
+  const prevRenderedStatusesRef = useRef<Set<IssueStatus>>(new Set());
+
   const renderedStatuses = useMemo(
     () =>
       compact
         ? visibleStatuses.filter((status) => {
             const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
             const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
+            const isCollapsed = listCollapsedStatuses.includes(status);
+            // When a brand-new 0→1 expanded group's facet arrives a few ms
+            // before its row page, wait for the row instead of mounting an
+            // empty group header first.
+            const awaitingFirstRow =
+              !isCollapsed &&
+              ids.length === 0 &&
+              (page.isLoading || page.isFetching) &&
+              !page.isError &&
+              prevRenderedStatusesRef.current.size > 0 &&
+              !prevRenderedStatusesRef.current.has(status);
+            if (awaitingFirstRow) return false;
             // Collapsed list branches intentionally skip row fetches (`ids` is
             // empty), while server facets keep `page.total` authoritative.
             return page.total > 0 || ids.length > 0 || page.isLoading || page.isError;
           })
         : visibleStatuses,
-    [compact, visibleStatuses, columns, statusPagination],
+    [compact, visibleStatuses, columns, statusPagination, listCollapsedStatuses],
   );
+
+  useEffect(() => {
+    prevRenderedStatusesRef.current = new Set(renderedStatuses);
+  }, [renderedStatuses]);
 
   const expandedRenderedStatuses = useMemo(
     () =>
       renderedStatuses.filter((s) => !listCollapsedStatuses.includes(s)),
     [renderedStatuses, listCollapsedStatuses],
   );
+
+  const plainAnimatedStatuses = useMemo(
+    () =>
+      selectPlainAnimatedStatuses(
+        renderedStatuses,
+        expandedRenderedStatuses,
+        columns,
+        statusPagination,
+      ),
+    [renderedStatuses, expandedRenderedStatuses, columns, statusPagination],
+  );
+
+  const motionState = useListLiveMotion({
+    querySignature,
+    isRefreshing,
+    renderedStatuses,
+    expandedStatuses: expandedRenderedStatuses,
+    columns,
+    statusPagination,
+    dragSuppress: activeIssue !== null || isSettlingDrag,
+    reducedMotion,
+  });
+
+  const allowGroupExitRef = useRef(false);
+  allowGroupExitRef.current = motionState.allowExit;
+
+  const renderGroupItem = (status: IssueStatus) => {
+    const isExpanded = expandedRenderedStatuses.includes(status);
+    const usePlainRows = plainAnimatedStatuses.has(status);
+    const allowRowExit =
+      motionState.allowExit && !motionState.suppressedRowExitStatuses.has(status);
+    return (
+      <StatusAccordionItem
+        status={status}
+        issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
+        issueMap={issueMapRef.current}
+        childProgressMap={childProgressMap}
+        projectMap={projectMap}
+        page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
+        projectId={projectId}
+        compact={compact}
+        onCreateIssue={onCreateIssue}
+        dragEnabled={dragEnabled}
+        isExpanded={isExpanded}
+        disableSorting={disableSorting}
+        scrollParent={scrollEl}
+        rowHeight={rowHeight}
+        usePlainRows={usePlainRows}
+        reducedMotion={reducedMotion}
+        allowRowExit={allowRowExit}
+        enterRowKeys={motionState.enterRowKeys}
+        arrivalMarks={motionState.arrivalMarks}
+      />
+    );
+  };
 
   const content = (
     <>
@@ -442,28 +540,23 @@ function ListViewImpl({
           }
         }}
       >
-        {renderedStatuses.map((status) => {
-            const isExpanded = expandedRenderedStatuses.includes(status);
-            return (
-              <StatusAccordionItem
+        {reducedMotion ? (
+          renderedStatuses.map((status) => (
+            <Fragment key={status}>{renderGroupItem(status)}</Fragment>
+          ))
+        ) : (
+          <AnimatePresence initial={false}>
+            {renderedStatuses.map((status) => (
+              <AnimatedStatusGroup
                 key={status}
-                status={status}
-                issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
-                issueMap={issueMapRef.current}
-                childProgressMap={childProgressMap}
-                projectMap={projectMap}
-                page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
-                projectId={projectId}
-                compact={compact}
-                onCreateIssue={onCreateIssue}
-                dragEnabled={dragEnabled}
-                isExpanded={isExpanded}
-                disableSorting={disableSorting}
-                scrollParent={scrollEl}
-                rowHeight={rowHeight}
-              />
-            );
-          })}
+                enterAnimated={motionState.enterGroupKeys.has(status)}
+                allowExitRef={allowGroupExitRef}
+              >
+                {renderGroupItem(status)}
+              </AnimatedStatusGroup>
+            ))}
+          </AnimatePresence>
+        )}
       </Accordion>
     </>
   );
@@ -528,6 +621,11 @@ function StatusAccordionItem({
   disableSorting,
   scrollParent,
   rowHeight,
+  usePlainRows,
+  reducedMotion,
+  allowRowExit,
+  enterRowKeys,
+  arrivalMarks,
 }: {
   status: IssueStatus;
   issueIds: string[];
@@ -543,6 +641,11 @@ function StatusAccordionItem({
   disableSorting: boolean;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
+  usePlainRows: boolean;
+  reducedMotion: boolean;
+  allowRowExit: boolean;
+  enterRowKeys: ReadonlySet<string>;
+  arrivalMarks: ReadonlyMap<string, ListRowArrivalMark>;
 }) {
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -594,8 +697,10 @@ function StatusAccordionItem({
   );
 
   const computeItemKey = (_index: number, issue: Issue) => issue.id;
-  const itemContent = (index: number, issue: Issue) =>
-    dragEnabled ? (
+  const itemContent = (index: number, issue: Issue) => {
+    const arrival = arrivalMarks.get(listRowMotionKey(status, issue.id));
+    const revealOnArrival = !usePlainRows && !!arrival;
+    return dragEnabled ? (
       <DraggableListRow
         issue={issue}
         parity={rowParity(index)}
@@ -608,6 +713,8 @@ function StatusAccordionItem({
         hideProjectSlot={!!projectId}
         compact={compact}
         disableSorting={disableSorting}
+        arrival={arrival}
+        revealOnArrival={revealOnArrival}
       />
     ) : (
       <ListRow
@@ -621,21 +728,54 @@ function StatusAccordionItem({
         }
         hideProjectSlot={!!projectId}
         compact={compact}
+        arrival={arrival}
+        revealOnArrival={revealOnArrival}
       />
     );
+  };
 
-  // Rows virtualize into the page's shared scroll parent. Only render when the
-  // section is expanded and non-empty — a Virtuoso in a collapsed (0-height /
-  // hidden) panel has no viewport to measure. While the shared scroll parent
-  // is still null (callback ref not settled after a route-return remount),
-  // seed a bounded slice of real rows so the first painted frame isn't blank;
-  // once it's set, mount the Virtuoso with a matching `initialItemCount` so the
-  // measurement frame keeps those rows instead of flashing empty (MUL-4750).
-  // The droppable, SortableContext, sticky header, and collapse are unchanged;
-  // virtualization only decides whether an off-screen row is in the DOM.
+  // Small/medium non-paginated groups render plain animated DOM rows so live
+  // inserts and removals smoothly expand/collapse height without fighting
+  // Virtuoso's ResizeObserver. Large or paginated groups stay virtualized
+  // inside the page's shared scroll parent (same hybrid split as BoardColumn).
+  const footer = (
+    <ListLoadMoreFooter
+      hasMore={page.hasMore}
+      isLoading={page.isLoading || page.isFetching}
+      total={page.total}
+      onLoadMore={page.loadMore}
+      isError={page.isError}
+      onRetry={page.retry}
+    />
+  );
+
+  const allowRowExitRef = useRef(allowRowExit);
+  allowRowExitRef.current = allowRowExit;
+
   const rows =
     isExpanded && issues.length > 0 ? (
-      scrollParent ? (
+      usePlainRows ? (
+        <>
+          {reducedMotion ? (
+            issues.map((issue, index) => (
+              <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
+            ))
+          ) : (
+            <AnimatePresence initial={false}>
+              {issues.map((issue, index) => (
+                <AnimatedListRow
+                  key={issue.id}
+                  enterAnimated={enterRowKeys.has(listRowMotionKey(status, issue.id))}
+                  allowExitRef={allowRowExitRef}
+                >
+                  {itemContent(index, issue)}
+                </AnimatedListRow>
+              ))}
+            </AnimatePresence>
+          )}
+          {footer}
+        </>
+      ) : scrollParent ? (
         <Virtuoso
           customScrollParent={scrollParent}
           data={issues}
@@ -740,7 +880,7 @@ function StatusAccordionItem({
             onRetry={page.retry}
             errorLabel={t(($) => $.detail.section_load_failed_retry)}
           />
-        ) : (
+        ) : page.total > 0 && (page.isLoading || page.isFetching) ? null : (
           <p className="py-6 text-center text-caption text-muted-foreground">
             {t(($) => $.list.empty_status)}
           </p>
