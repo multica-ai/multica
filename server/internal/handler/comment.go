@@ -79,7 +79,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -112,7 +112,8 @@ type CommentResponse struct {
 	// was blocked (no invoke permission, target unavailable, runtime offline) now
 	// reports that here instead of silently dropping the trigger, so the client
 	// can show "comment posted, but N targets were not triggered".
-	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
+	DispatchUnconfirmed bool                    `json:"dispatch_unconfirmed,omitempty"`
+	TriggerOutcomes     []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
 	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
 	// says nothing about delivery (including on an idempotent replay).
 	NoAgentRoute bool `json:"no_agent_route,omitempty"`
@@ -132,6 +133,7 @@ type CommentResponse struct {
 // mention it rendered without the server echoing a private target's name/owner.
 // reason_code is the stable, enumeration-safe admission reason.
 type CommentTriggerOutcome struct {
+	TaskID     string             `json:"task_id,omitempty"`
 	TargetType string             `json:"target_type"` // "agent" | "squad"
 	TargetID   string             `json:"target_id"`
 	Status     DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
@@ -146,33 +148,33 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		attachments = []AttachmentResponse{}
 	}
 	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:     uuidToPtr(c.SourceTaskID),
-		DeletedAt:        timestampToPtr(c.DeletedAt),
-		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ID:                      uuidToString(c.ID),
+		IssueID:                 uuidToString(c.IssueID),
+		AuthorType:              c.AuthorType,
+		AuthorID:                uuidToString(c.AuthorID),
+		Content:                 c.Content,
+		Type:                    c.Type,
+		ParentID:                uuidToPtr(c.ParentID),
+		CreatedAt:               timestampToString(c.CreatedAt),
+		UpdatedAt:               timestampToString(c.UpdatedAt),
+		Revision:                c.Revision,
+		ResolvedAt:              timestampToPtr(c.ResolvedAt),
+		ResolvedByType:          textToPtr(c.ResolvedByType),
+		ResolvedByID:            uuidToPtr(c.ResolvedByID),
+		PinnedAt:                timestampToPtr(c.PinnedAt),
+		PinnedByType:            textToPtr(c.PinnedByType),
+		PinnedByID:              uuidToPtr(c.PinnedByID),
+		SourceTaskID:            uuidToPtr(c.SourceTaskID),
+		DeletedAt:               timestampToPtr(c.DeletedAt),
+		QuickActionID:           uuidToPtr(c.QuickActionID),
 		Question:                jsonOrNil(c.Question),
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
-		ActorSource:      textToPtr(c.ActorSource),
-		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
-		Reactions:        reactions,
-		Attachments:    attachments,
+		ActorSource:             textToPtr(c.ActorSource),
+		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		Reactions:               reactions,
+		Attachments:             attachments,
 	}
 }
 
@@ -858,22 +860,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -958,22 +960,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1052,22 +1054,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1644,10 +1646,12 @@ const (
 )
 
 type commentAgentTrigger struct {
-	Agent          db.Agent
-	Source         commentAgentTriggerSource
-	Squad          *db.Squad
-	AlreadyPending bool
+	// Set only for synchronous dispatch so a receipt can name the exact task.
+	dispatchedTaskID *string
+	Agent            db.Agent
+	Source           commentAgentTriggerSource
+	Squad            *db.Squad
+	AlreadyPending   bool
 	// NonLeaderAgentReply marks an agent comment routed back to a squad leader
 	// from worker context. The worker need not be a squad member. Completion may
 	// replay it only if creation recorded it as a planned input.
@@ -2007,7 +2011,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// keep that check next to their own rule instead: the reply-parent /
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
-	var sourceTaskID, delegatedFromTaskID pgtype.UUID
+	var sourceTaskID, delegatedFromTaskID, squadLeaderReplyTaskID pgtype.UUID
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -2028,6 +2032,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				// hand back through status, recovery or the wakeup itself.
 				if task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) {
 					delegatedFromTaskID = task.DelegatedFromTaskID
+				}
+				if task.IsLeaderTask && task.TriggerCommentID.Valid && parentID.Valid {
+					squadLeaderReplyTaskID = task.ID
 				}
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
@@ -2089,7 +2096,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.replayIdempotentComment(w, r, idem) {
+	if h.replayIdempotentComment(w, r, idem, issue, squadLeaderReplyTaskID) {
 		return
 	}
 
@@ -2198,7 +2205,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errCommentIdempotencyClaimed) {
 		// A concurrent request with the same key committed first. Its
 		// transaction has finished, so its receipt is readable now.
-		if !h.replayIdempotentComment(w, r, idem) {
+		if !h.replayIdempotentComment(w, r, idem, issue, squadLeaderReplyTaskID) {
 			writeError(w, http.StatusConflict, "a request with this Idempotency-Key is still being processed; retry")
 		}
 		return
@@ -2255,6 +2262,29 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	if squadLeaderReplyTaskID.Valid {
+		h.noteSquadReplyDispatchBlocked(r.Context(), issue, comment, resp.TriggerOutcomes)
+	}
+	if idem != nil {
+		outcomes := resp.TriggerOutcomes
+		if outcomes == nil {
+			outcomes = []CommentTriggerOutcome{}
+		}
+		raw, err := json.Marshal(outcomes)
+		if err == nil {
+			_, err = h.Queries.SaveCommentDispatchResult(r.Context(), db.SaveCommentDispatchResultParams{
+				WorkspaceID: issue.WorkspaceID, ActorType: authorType, ActorID: idem.key.ActorID,
+				IdempotencyKey: idem.key.IdempotencyKey, CommentID: comment.ID, TriggerOutcomes: raw,
+			})
+		}
+		if err != nil {
+			slog.Warn("save comment dispatch receipt failed", "comment_id", uuidToString(comment.ID), "error", err)
+			if squadLeaderReplyTaskID.Valid && len(outcomes) > 0 {
+				resp.DispatchUnconfirmed = true
+				h.noteSquadReplyDispatchUnconfirmed(r.Context(), issue, comment)
+			}
+		}
+	}
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.
@@ -2427,6 +2457,7 @@ func filterSuppressedCommentAgentTriggers(triggers []commentAgentTrigger, suppre
 // leader can be reported honestly as coalesced rather than as if its own leader
 // context ran.
 type commentEnqueueResult struct {
+	taskID      string
 	status      DispatchStatus
 	reason      DispatchReasonCode
 	execSquadID string
@@ -2445,9 +2476,10 @@ func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issu
 		if trigger.Squad != nil {
 			execSquadID = uuidToString(trigger.Squad.ID)
 		}
-		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID}
+		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID, taskID: *trigger.dispatchedTaskID}
 	}
 	for _, trigger := range triggers {
+		trigger.dispatchedTaskID = new(string)
 		status, reason := h.resolveCommentTriggerEnqueue(ctx, issue, trigger, source)
 		record(trigger, status, reason)
 	}
@@ -2631,7 +2663,7 @@ func commentTriggerOutcomes(targets []commentMentionTarget, enqueued map[string]
 			if t.TargetType == "squad" && res.execSquadID != "" && res.execSquadID != t.TargetID && status == DispatchQueued {
 				status, reason = DispatchCoalesced, ReasonCoalesced
 			}
-			outcomes = append(outcomes, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: status, ReasonCode: reason})
+			outcomes = append(outcomes, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: status, ReasonCode: reason, TaskID: res.taskID})
 			continue
 		}
 		outcomes = append(outcomes, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: t.Status, ReasonCode: t.ReasonCode})
@@ -2906,6 +2938,9 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 	// The run's status is unchanged, so no lifecycle event tells clients that it
 	// now answers this comment.
 	h.TaskService.BroadcastTaskCoalesced(ctx, row)
+	if trigger.dispatchedTaskID != nil {
+		*trigger.dispatchedTaskID = uuidToString(row.ID)
+	}
 	return commentMergeSucceeded
 }
 
@@ -2973,9 +3008,11 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	if trigger.Squad != nil {
 		squadID = trigger.Squad.ID
 	}
-	_, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
+	task, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
 	if err != nil {
 		logCommentEnqueueFailure("enqueue accepted comment failed", err, "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "source", trigger.Source)
+	} else if trigger.dispatchedTaskID != nil {
+		*trigger.dispatchedTaskID = uuidToString(task.ID)
 	}
 	return err
 }
@@ -3377,6 +3414,9 @@ func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue 
 				return commentAgentTrigger{}, true, false
 			}
 			trigger, ok := h.routeConversationContinuationToAgent(ctx, issue, agentID, pgtype.UUID{}, memberID, opts)
+			if ok {
+				trigger.Squad = h.assignedSquadLedBy(ctx, issue, agentID)
+			}
 			return trigger, true, ok
 		case "squad":
 			squadID, err := util.ParseUUID(mention.ID)
@@ -3469,7 +3509,7 @@ func (h *Handler) assignedSquadLedBy(ctx context.Context, issue db.Issue, agentI
 		ID:          issue.AssigneeID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || squad.LeaderID != agentID {
+	if err != nil || squad.ArchivedAt.Valid || squad.LeaderID != agentID {
 		return nil
 	}
 	return &squad

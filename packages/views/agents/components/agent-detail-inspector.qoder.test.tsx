@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, screen } from "@testing-library/react";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import zhHans from "../../locales/zh-Hans/agents.json";
 
 const picker = vi.hoisted(() => ({
   props: null as null | { runtimes: AgentRuntime[]; canEdit?: boolean },
@@ -35,7 +36,7 @@ function runtime(id: string, provider: string): AgentRuntime {
     workspace_id: "workspace-1",
     daemon_id: null,
     name: id,
-    runtime_mode: provider === "qoder_cloud" ? "cloud" : "local",
+    runtime_mode: provider === "claude" ? "local" : "cloud",
     provider,
     launch_header: "",
     status: "online",
@@ -51,8 +52,9 @@ function runtime(id: string, provider: string): AgentRuntime {
 
 const claude = runtime("rt-claude", "claude");
 const qoder = runtime("rt-qoder", "qoder_cloud");
+const contextDB = runtime("rt-contextdb", "agents_api");
 
-function renderInspector(bound: AgentRuntime) {
+function renderInspector(bound: AgentRuntime, locale: "en" | "zh-Hans" = "en") {
   const agent = {
     id: "agent-1",
     workspace_id: "workspace-1",
@@ -69,17 +71,18 @@ function renderInspector(bound: AgentRuntime) {
       <AgentDetailInspector
         agent={agent}
         runtime={bound}
-        runtimes={[claude, qoder]}
+        runtimes={[claude, qoder, contextDB]}
         members={[]}
         currentUserId="user-1"
         canEdit
         onUpdate={vi.fn(async () => {})}
       />
     </QueryClientProvider>,
+    { locale },
   );
 }
 
-describe("AgentDetailInspector and the Qoder runtime", () => {
+describe("AgentDetailInspector managed runtime settings", () => {
   beforeEach(() => {
     picker.props = null;
     mockInitiateListModels.mockReset();
@@ -97,7 +100,17 @@ describe("AgentDetailInspector and the Qoder runtime", () => {
     expect(mockInitiateListModels).not.toHaveBeenCalled();
   });
 
-  it("does not offer the Qoder runtime to other agents", () => {
+  it.each([
+    { bound: contextDB, locale: "en", note: "Configure the model and remote tools on the bound agent in ContextDB Agents API. Bind workspace skills in Multica for self-hosted workers." },
+    { bound: contextDB, locale: "zh-Hans", note: zhHans.inspector.agents_api_execution_note },
+    { bound: qoder, locale: "zh-Hans", note: zhHans.inspector.qoder_execution_note },
+  ] as const)("shows the execution note for $bound.provider in $locale", ({ bound, locale, note }) => {
+    renderInspector(bound, locale);
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.queryByText(bound === contextDB ? /Qoder Cloud Agents/ : /ContextDB Agents API/)).toBeNull();
+  });
+
+  it("does not offer managed runtimes to other agents", () => {
     renderInspector(claude);
     expect(picker.props?.canEdit).toBe(true);
     expect(picker.props?.runtimes.map((r) => r.id)).toEqual(["rt-claude"]);

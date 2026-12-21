@@ -9,7 +9,7 @@ import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines
 import { buildRuntimeChoiceGroups } from "./runtime-choice";
 import {
   RuntimeChoiceList,
-  qoderChoiceState,
+  managedChoiceState,
   type RuntimeChoiceListProps,
 } from "./runtime-choice-list";
 
@@ -97,7 +97,7 @@ function mount(overrides: Partial<RuntimeChoiceListProps> = {}) {
     hiddenRemoteCount: 0,
     cloud: [],
     qoder: unconnectedQoder,
-    qoderState: qoderChoiceState(unconnectedQoder, false),
+    qoderState: managedChoiceState(unconnectedQoder, false),
     qoderSelected: false,
     selectedRuntimeId: null,
     query: "",
@@ -171,12 +171,12 @@ describe("RuntimeChoiceList", () => {
 
   it("keeps Qoder discoverable but unselectable without server encryption setup", () => {
     const qoder = { ...unconnectedQoder, available: false };
-    const props = mount({ qoder, qoderState: qoderChoiceState(qoder, false) });
+    const props = mount({ qoder, qoderState: managedChoiceState(qoder, false) });
     expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(props.onConnectQoder).toHaveBeenCalledOnce();
     expect(props.onSelectQoder).not.toHaveBeenCalled();
-    expect(qoderChoiceState({ ...qoder, configured: true, enabled: true, status: "online" }, true))
+    expect(managedChoiceState({ ...qoder, configured: true, enabled: true, status: "online" }, true))
       .toBe("not_configured");
   });
 

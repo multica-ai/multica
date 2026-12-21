@@ -35,6 +35,12 @@
     "cost_squad_hint": "{{name}} 整体（含委派成员）",
     "cost_squad_share_hint": "其中 Squad 触发 {{cost}}（{{pct}}%）"
   },
+  "credit": {
+    "label": "Credit",
+    "trend_title_daily": "每日 Credit",
+    "trend_title_weekly": "每周 Credit",
+    "total_label": "Credit · {{days}} 天"
+  },
   "dim": {
     "label": "时间粒度",
     "daily": "按天",

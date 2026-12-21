@@ -11,6 +11,7 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import type { RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
 import type { RuntimeMachine } from "./runtime-machines";
+import { formatCreditMicros } from "../utils";
 import { useT } from "../../i18n";
 
 export function machineIcon(
@@ -172,10 +173,12 @@ export function KpiCard({
   value,
   hint,
   accent,
+  unavailable = false,
 }: {
   label: string;
   value: React.ReactNode;
   hint?: React.ReactNode;
+  unavailable?: boolean;
   accent?: "brand" | "success" | "default";
 }) {
   const valueClass =
@@ -190,11 +193,22 @@ export function KpiCard({
         {label}
       </div>
       <div className={`text-display font-semibold leading-none tabular-nums ${valueClass}`}>
-        {value}
+        {unavailable ? "—" : value}
       </div>
-      {hint != null && (
+      {!unavailable && hint != null && (
         <div className="text-caption text-muted-foreground">{hint}</div>
       )}
     </div>
+  );
+}
+
+export function CreditKpiValue({ micros, locale }: { micros: number | null; locale?: string }) {
+  const total = formatCreditMicros(micros, locale);
+  return (
+    <span className="block [container-type:inline-size]" title={total}>
+      <span className="block truncate" style={{ fontSize: `min(1em, ${150 / total.length}cqi)` }}>
+        {total}
+      </span>
+    </span>
   );
 }

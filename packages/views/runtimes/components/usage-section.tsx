@@ -27,6 +27,9 @@ import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import {
   cacheHitRatePercent,
   formatTokens,
+  formatCreditMicros,
+  sumCreditsMicros,
+  includesTokenOrCostMetrics,
   formatUsd,
   estimateCost,
   estimateCacheSavings,
@@ -39,7 +42,8 @@ import {
   sliceWindow,
   type CostByKey,
 } from "../utils";
-import { KpiCard } from "./shared";
+import { CreditChart } from "./charts/credit-chart";
+import { CreditKpiValue, KpiCard } from "./shared";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   DailyCostChart,
@@ -49,7 +53,7 @@ import {
   ActivityHeatmap,
 } from "./charts";
 import { CustomPricingDialog } from "./custom-pricing-dialog";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
   Segmented,
@@ -91,6 +95,8 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
   const { data: usage = [], isLoading: loading } = useQuery(
     runtimeUsageOptions(runtimeId, 180, tz),
   );
+  const [selectedMetric, setChartMetric] = useState<DailyMetric | null>(null);
+
   const [days, setDays] = useState<TimeRange>(30);
   // Subscribe so the KPI cards (which call estimateCost at render-time, not
   // through a memo) re-evaluate when the user saves a custom rate. The
@@ -108,6 +114,11 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
   // boundary the backend used when bucketing rows.
   const { filtered, prevFiltered } = sliceWindow(usage, days, tz);
 
+  const showCredits = usage.some((row) => row.credits_micros != null);
+  const creditOnly = showCredits && !filtered.some(includesTokenOrCostMetrics);
+  const defaultMetric = creditOnly ? "credits" : "cost";
+  const chartMetric = selectedMetric === "credits" && !showCredits ? defaultMetric : selectedMetric ?? defaultMetric;
+  const creditRows = filtered.filter((row) => row.credits_micros != null);
   const totals = computeTotals(filtered);
   const prevTotals = computeTotals(prevFiltered);
 
@@ -145,7 +156,7 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
           the chart would render normally and the unmapped tokens would silently
           contribute $0 to totals. Stays reachable once every model is priced
           if the user has saved overrides, so those rates remain editable. */}
-      <CustomPricingBar usage={filtered} />
+      {!creditOnly && <CustomPricingBar usage={filtered} />}
 
       {/* Stacks below `sm`, matching the Analytics tabs' KPI rows. Three
           fixed columns leave ~70px of content width inside `KpiCard`'s p-5 at
@@ -154,8 +165,12 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
           instead of wrapping, because a number is one unbreakable token
           (#7836). `divide-y` carries the separator through the stacked
           orientation so the row still reads as one grouped card. */}
-      <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <div className={cn(
+        "grid grid-cols-1 divide-y rounded-lg border bg-card sm:divide-x sm:divide-y-0",
+        showCredits ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3",
+      )}>
         <KpiCard
+          unavailable={creditOnly}
           label={t(($) => $.usage.kpi_cost_label, { days })}
           value={
             <CurrencyNumberFlow
@@ -184,6 +199,7 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
           }
         />
         <KpiCard
+          unavailable={creditOnly}
           label={t(($) => $.usage.kpi_cache_label, { days })}
           value={
             <CurrencyNumberFlow
@@ -205,6 +221,7 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
           }
         />
         <KpiCard
+          unavailable={creditOnly}
           label={t(($) => $.usage.kpi_tokens_label, { days })}
           value={
             <CompactNumberFlow
@@ -222,18 +239,24 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
             </span>
           }
         />
+        {showCredits && (
+          <KpiCard
+            label={t(($) => $.usage.kpi_credit, { days })}
+            value={<CreditKpiValue micros={sumCreditsMicros(creditRows)} locale={locales} />}
+          />
+        )}
       </div>
 
       {/* Layer 2 — WHEN chart. */}
-      <WhenChart usage={usage} filtered={filtered} days={days} tz={tz} />
+      <WhenChart creditRows={creditRows} showCredits={showCredits} chartMetric={chartMetric} setChartMetric={setChartMetric} usage={usage} filtered={filtered} days={days} tz={tz} />
 
       {/* Layer 3 — WHO/WHAT burned the spend. */}
-      <CostByBlock runtimeId={runtimeId} days={days} usage={filtered} tz={tz} />
+      <CostByBlock rankByCredit={showCredits && chartMetric === "credits"} runtimeId={runtimeId} days={days} usage={filtered} tz={tz} />
 
       {/* Layer 4 — Folded raw view. The Heatmap used to live here too; it
           was promoted into the WHEN chart's toggle, leaving only the
           breakdown table behind. */}
-      <FoldedRow usage={filtered} />
+      <FoldedRow usage={chartMetric === "credits" ? creditRows : filtered.filter(includesTokenOrCostMetrics)} credit={chartMetric === "credits"} />
     </div>
   );
 }
@@ -243,14 +266,19 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
 // so it never changes the period (MUL-5759). Heatmap is an independent view
 // toggled inside this card; it ignores both, always showing 26 weeks.
 
-type DailyMetric = "cost" | "tokens";
+type DailyMetric = "cost" | "tokens" | "credits";
 
 function WhenChart({
+  showCredits, creditRows, chartMetric, setChartMetric,
   usage,
   filtered,
   days,
   tz,
 }: {
+  showCredits: boolean;
+  creditRows: RuntimeUsage[];
+  chartMetric: DailyMetric;
+  setChartMetric: (metric: DailyMetric) => void;
   usage: RuntimeUsage[];
   filtered: RuntimeUsage[];
   days: TimeRange;
@@ -263,9 +291,11 @@ function WhenChart({
   // Derived, never written back: 7d and 180d each draw the one grain they
   // allow, and widening back to 30d / 90d restores the reader's choice.
   const effectiveDim: Dim = allowedDims.includes(dim) ? dim : allowedDims[0]!;
-  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [heatmapSelected, setShowHeatmap] = useState(false);
+  const canShowHeatmap = !showCredits || usage.some(includesTokenOrCostMetrics);
+  const showHeatmap = canShowHeatmap && heatmapSelected;
   // Daily and Weekly share a Cost-vs-Tokens metric toggle.
-  const [chartMetric, setChartMetric] = useState<DailyMetric>("cost");
+
   // Memo dep — the aggregates below run `estimateCost`, which now consults
   // the user override store. Without listing pricings here the memos cache
   // pre-override totals when query data hasn't changed.
@@ -307,8 +337,9 @@ function WhenChart({
                 onChange={setChartMetric}
                 options={
                   [
-                    { label: t(($) => $.usage.daily_metric_cost), value: "cost" },
-                    { label: t(($) => $.usage.daily_metric_tokens), value: "tokens" },
+                    { label: t(($) => $.usage.daily_metric_cost), value: "cost" as const },
+                    { label: t(($) => $.usage.daily_metric_tokens), value: "tokens" as const },
+                    ...(showCredits ? [{ label: tUsage(($) => $.credit.label), value: "credits" as const }] : []),
                   ] as const
                 }
               />
@@ -321,7 +352,7 @@ function WhenChart({
           )}
           {/* "On" puts the card into a fixed 26-week long-view that ignores
               the period selector. */}
-          <button
+          {canShowHeatmap && <button
             type="button"
             onClick={() => setShowHeatmap((v) => !v)}
             className={`rounded-md border px-2.5 py-1 text-caption font-medium transition-colors ${
@@ -332,9 +363,9 @@ function WhenChart({
             aria-pressed={showHeatmap}
           >
             {t(($) => $.usage.when_tab_heatmap)}
-          </button>
+          </button>}
         </div>
-        {!showHeatmap && (
+        {!showHeatmap && chartMetric !== "credits" && (
           <ChartLegend includeCacheRead={legendIncludesCacheRead} />
         )}
       </div>
@@ -348,6 +379,8 @@ function WhenChart({
       <div className="min-h-[260px]">
         {showHeatmap ? (
           <ActivityHeatmap usage={usage} tz={tz} />
+        ) : showCredits && chartMetric === "credits" ? (
+          <CreditChart rows={creditRows} weekly={effectiveDim === "weekly"} />
         ) : effectiveDim === "daily" ? (
           <DailyTab
             metric={chartMetric}
@@ -433,7 +466,10 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
       u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens >
       0,
   );
-  const unmapped = collectUnmappedModels(usage);
+  const unmapped = collectUnmappedModels(usage.filter((row) =>
+    row.credits_micros == null ||
+    row.input_tokens + row.output_tokens + row.cache_read_tokens + row.cache_write_tokens > 0,
+  ));
 
   return (
     <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
@@ -486,7 +522,10 @@ function CustomPricingBar({ usage }: { usage: RuntimeUsage[] }) {
   const hasOverrides = useCustomPricingStore(
     (s) => Object.keys(s.pricings).length > 0,
   );
-  const unmapped = collectUnmappedModels(usage);
+  const unmapped = collectUnmappedModels(usage.filter((row) =>
+    row.credits_micros == null ||
+    row.input_tokens + row.output_tokens + row.cache_read_tokens + row.cache_write_tokens > 0,
+  ));
   if (unmapped.length === 0 && !hasOverrides) return null;
 
   const hasGap = unmapped.length > 0;
@@ -568,11 +607,13 @@ function ChartLegend({ includeCacheRead = false }: { includeCacheRead?: boolean 
 // Cost-by block: two-tab attribution view (by agent / by model).
 
 function CostByBlock({
+  rankByCredit,
   runtimeId,
   days,
   usage,
   tz,
 }: {
+  rankByCredit: boolean;
   runtimeId: string;
   days: number;
   usage: RuntimeUsage[];
@@ -595,12 +636,12 @@ function CostByBlock({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
 
   const byAgent = useMemo(
-    () => aggregateCostByAgent(byAgentRows),
-    [byAgentRows, pricings],
+    () => aggregateCostByAgent(rankByCredit ? byAgentRows.filter((row) => row.credits_micros != null) : byAgentRows.filter(includesTokenOrCostMetrics)),
+    [byAgentRows, pricings, rankByCredit],
   );
   const byModel = useMemo(
-    () => aggregateCostByModel(usage),
-    [usage, pricings],
+    () => aggregateCostByModel(rankByCredit ? usage.filter((row) => row.credits_micros != null) : usage.filter(includesTokenOrCostMetrics)),
+    [usage, pricings, rankByCredit],
   );
 
   const caption =
@@ -614,8 +655,8 @@ function CostByBlock({
         <div className="flex items-center gap-3">
           <h4 className="text-body font-semibold">
             {tab === "agent"
-              ? t(($) => $.usage.cost_by_title_agent)
-              : t(($) => $.usage.cost_by_title_model)}
+              ? t(($) => rankByCredit ? $.usage.credit_by_agent : $.usage.cost_by_title_agent)
+              : t(($) => rankByCredit ? $.usage.credit_by_model : $.usage.cost_by_title_model)}
           </h4>
           <Segmented
             label={t(($) => $.usage.cost_by_label)}
@@ -634,6 +675,7 @@ function CostByBlock({
       <div className="pt-4">
         {tab === "agent" && (
           <CostByList
+            rankByCredit={rankByCredit}
             rows={byAgent}
             renderKey={(key) => {
               const agent = agents.find((a) => a.id === key);
@@ -650,6 +692,7 @@ function CostByBlock({
         )}
         {tab === "model" && (
           <CostByList
+            rankByCredit={rankByCredit}
             rows={byModel}
             renderKey={(key) => (
               <span className="block truncate font-mono text-caption text-foreground">
@@ -667,15 +710,18 @@ function CostByBlock({
 // its bar relative to the heaviest row in the set, so the visual ranking
 // is always 0..max and the biggest spender visually fills the column.
 function CostByList({
+  rankByCredit,
   rows,
   renderKey,
   emptyHint,
 }: {
+  rankByCredit: boolean;
   rows: CostByKey[];
   renderKey: (key: string) => React.ReactNode;
   emptyHint?: string;
 }) {
   const { t } = useT("runtimes");
+  const locale = useLocale();
   if (rows.length === 0) {
     return (
       <p className="py-4 text-center text-caption text-muted-foreground">
@@ -683,11 +729,15 @@ function CostByList({
       </p>
     );
   }
-  const maxCost = rows.reduce((m, r) => Math.max(m, r.cost), 0);
+  const ranked = rankByCredit
+    ? rows.toSorted((a, b) => (b.creditMicros ?? -1) - (a.creditMicros ?? -1))
+    : rows;
+  const amount = (row: CostByKey) => rankByCredit ? row.creditMicros ?? 0 : row.cost;
+  const maximum = amount(ranked[0]!);
   return (
     <div className="space-y-2">
-      {rows.map((row) => {
-        const pct = maxCost > 0 ? (row.cost / maxCost) * 100 : 0;
+      {ranked.map((row) => {
+        const pct = maximum > 0 ? (amount(row) / maximum) * 100 : 0;
         return (
           <div
             key={row.key}
@@ -701,10 +751,12 @@ function CostByList({
               />
             </div>
             <div className="text-right text-caption tabular-nums text-muted-foreground">
-              {formatTokens(row.tokens)}
+              {rankByCredit ? "Credit" : formatTokens(row.tokens)}
             </div>
             <div className="text-right text-body font-medium tabular-nums">
-              ${row.cost.toFixed(2)}
+              {rankByCredit
+                ? formatCreditMicros(row.creditMicros, locale)
+                : `$${row.cost.toFixed(2)}`}
             </div>
           </div>
         );
@@ -717,7 +769,7 @@ function CostByList({
 // table. The Activity heatmap used to live here too; it was promoted to a
 // WhenChart toggle, leaving only the breakdown table behind.
 
-function FoldedRow({ usage }: { usage: RuntimeUsage[] }) {
+function FoldedRow({ usage, credit }: { usage: RuntimeUsage[]; credit: boolean }) {
   const { t } = useT("runtimes");
   const [open, setOpen] = useState(false);
   return (
@@ -734,15 +786,18 @@ function FoldedRow({ usage }: { usage: RuntimeUsage[] }) {
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="mt-3 rounded-md border p-4">
-          <DailyBreakdownTable usage={usage} />
+          <DailyBreakdownTable usage={usage} credit={credit} />
         </div>
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-function DailyBreakdownTable({ usage }: { usage: RuntimeUsage[] }) {
+function DailyBreakdownTable({ usage, credit }: { usage: RuntimeUsage[]; credit: boolean }) {
   const { t } = useT("runtimes");
+  const { t: tUsage } = useT("usage");
+  const locale = useLocale();
+  const columns = credit ? "grid-cols-[100px_1fr_auto]" : "grid-cols-[100px_1fr_80px_80px_80px_80px]";
   const byDate = new Map<string, RuntimeUsage[]>();
   for (const u of usage) {
     const existing = byDate.get(u.date) ?? [];
@@ -751,35 +806,39 @@ function DailyBreakdownTable({ usage }: { usage: RuntimeUsage[] }) {
   }
   return (
     <div className="rounded-lg border">
-      <div className="grid grid-cols-[100px_1fr_80px_80px_80px_80px] gap-2 border-b px-3 py-2 text-caption font-medium text-muted-foreground">
+      <div className={cn("grid gap-2 border-b px-3 py-2 text-caption font-medium text-muted-foreground", columns)}>
         <div>{t(($) => $.usage.table_date)}</div>
         <div>{t(($) => $.usage.table_model)}</div>
-        <div className="text-right">{t(($) => $.usage.table_input)}</div>
-        <div className="text-right">{t(($) => $.usage.table_output)}</div>
-        <div className="text-right">{t(($) => $.usage.table_cache_r)}</div>
-        <div className="text-right">{t(($) => $.usage.table_cache_w)}</div>
+        {credit ? <div className="text-right">{tUsage(($) => $.credit.label)}</div> : <>
+          <div className="text-right">{t(($) => $.usage.table_input)}</div>
+          <div className="text-right">{t(($) => $.usage.table_output)}</div>
+          <div className="text-right">{t(($) => $.usage.table_cache_r)}</div>
+          <div className="text-right">{t(($) => $.usage.table_cache_w)}</div>
+        </>}
       </div>
       <div className="max-h-64 overflow-y-auto divide-y">
         {[...byDate.entries()].map(([date, rows]) =>
           rows.map((row, i) => (
             <div
               key={`${date}-${row.model}-${i}`}
-              className="grid grid-cols-[100px_1fr_80px_80px_80px_80px] gap-2 px-3 py-1.5 text-caption"
+              className={cn("grid gap-2 px-3 py-1.5 text-caption", columns)}
             >
               <div className="text-muted-foreground">{date}</div>
               <div className="truncate font-mono">{row.model}</div>
-              <div className="text-right tabular-nums">
-                {formatTokens(row.input_tokens)}
-              </div>
-              <div className="text-right tabular-nums">
-                {formatTokens(row.output_tokens)}
-              </div>
-              <div className="text-right tabular-nums">
-                {formatTokens(row.cache_read_tokens)}
-              </div>
-              <div className="text-right tabular-nums">
-                {formatTokens(row.cache_write_tokens)}
-              </div>
+              {credit ? <div className="text-right tabular-nums">{formatCreditMicros(row.credits_micros, locale)}</div> : <>
+                <div className="text-right tabular-nums">
+                  {formatTokens(row.input_tokens)}
+                </div>
+                <div className="text-right tabular-nums">
+                  {formatTokens(row.output_tokens)}
+                </div>
+                <div className="text-right tabular-nums">
+                  {formatTokens(row.cache_read_tokens)}
+                </div>
+                <div className="text-right tabular-nums">
+                  {formatTokens(row.cache_write_tokens)}
+                </div>
+              </>}
             </div>
           )),
         )}

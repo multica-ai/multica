@@ -1,20 +1,15 @@
 "use client";
-
-import { useEffect, useState, type ReactNode } from "react";
+import { useConnectionEnvironment } from "./use-connection-environment";
+import { ConnectionForm } from "./connection-form";
+import { validLimits } from "./connection-limits";
+import { ConnectionDisclosure } from "./connection-disclosure";
+import { useState } from "react";
 import {
-  CheckCircle2,
-  ChevronRight,
   CircleAlert,
   FolderGit2,
-  Loader2,
-  Plug,
-  Settings2,
-  ShieldCheck,
 } from "@multica/ui/icons";
 import {
-  MAX_CONCURRENCY,
-  MAX_RUN_TIMEOUT,
-  MIN_RUN_TIMEOUT,
+  LIMIT_BOUNDS,
   QODER_REGIONS,
   useQoderEnvironments,
   useSaveQoder,
@@ -23,13 +18,6 @@ import {
 } from "@multica/core/runtimes/qoder";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@multica/ui/components/ui/select";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 
@@ -104,16 +92,13 @@ export function QoderConnectForm({
   const { t } = useT("runtimes");
   const save = useSaveQoder(wsId);
   const environments = useQoderEnvironments(wsId);
-  const { mutate: loadEnvironments, reset: resetEnvironments } = environments;
 
   const [region, setRegion] = useState<QoderRegion>(() =>
     regionOf(connection.baseUrl),
   );
   const [token, setToken] = useState("");
-  const [environmentId, setEnvironmentId] = useState("");
   const [showRepos, setShowRepos] = useState(false);
   const [repos, setRepos] = useState<{ url: string; token: string }[]>([]);
-  const [showExecution, setShowExecution] = useState(false);
   const [maxConcurrency, setMaxConcurrency] = useState(
     connection.maxConcurrency,
   );
@@ -124,39 +109,14 @@ export function QoderConnectForm({
   const baseUrl = QODER_REGIONS[region];
   const trimmedToken = token.trim();
 
-  useEffect(() => {
-    resetEnvironments();
-    setEnvironmentId("");
-    if (!trimmedToken) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      loadEnvironments(
-        { token: trimmedToken, baseUrl, signal: controller.signal },
-        {
-          onSuccess: (items) => {
-            if (controller.signal.aborted) return;
-            if (items.length === 1) setEnvironmentId(items[0]!.id);
-          },
-        },
-      );
-    }, 600);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [trimmedToken, baseUrl, loadEnvironments, resetEnvironments]);
-
-  const environmentValid =
-    !!environmentId &&
-    environments.data?.some((item) => item.id === environmentId) === true;
+  const { environmentId, setEnvironmentId, environmentValid } = useConnectionEnvironment(
+    environments, { baseUrl, token: trimmedToken, canLoad: !!trimmedToken },
+  );
   const reposValid = repos.every(
     (row) => row.url.trim().length > 0 && row.token.trim().length > 0,
   );
-  const limitsValid =
-    maxConcurrency >= 1 &&
-    maxConcurrency <= MAX_CONCURRENCY &&
-    runTimeoutMinutes >= MIN_RUN_TIMEOUT &&
-    runTimeoutMinutes <= MAX_RUN_TIMEOUT;
+  const limits = { maxConcurrency, runTimeoutMinutes };
+  const limitsValid = validLimits(limits, LIMIT_BOUNDS);
   const canSubmit =
     environmentValid && reposValid && limitsValid && !save.isPending;
   const otherRegion: QoderRegion = region === "cn" ? "global" : "cn";
@@ -183,130 +143,14 @@ export function QoderConnectForm({
   };
 
   return (
-    <form
-      className="flex min-h-0 flex-1 flex-col gap-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <div className="space-y-2">
-        <p id="qoder-connect-region" className="text-caption font-medium">
-          {t(($) => $.qoder.region)}
-        </p>
-        <RegionToggle
-          value={region}
-          onChange={setRegion}
-          disabled={save.isPending}
-          labelledBy="qoder-connect-region"
-        />
-        <p className="text-caption text-muted-foreground">
-          {t(($) => $.qoder.region_hint)}
-        </p>
-      </div>
-
-      <label className="block space-y-2">
-        <span className="block text-caption font-medium">
-          {t(($) => $.qoder.connect.token)}
-        </span>
-        <Input
-          type="password"
-          autoComplete="new-password"
-          value={token}
-          // eslint-disable-next-line no-restricted-syntax -- Qoder token prefix
-          placeholder="pt-…"
-          aria-invalid={environments.isError}
-          disabled={save.isPending}
-          className="font-mono"
-          onChange={(event) => setToken(event.target.value)}
-        />
-      </label>
-      {environments.isError ? (
-        <div className="-mt-3 space-y-2">
-          <p
-            role="alert"
-            className="flex items-start gap-1.5 text-caption text-destructive"
-          >
-            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 break-words">
-              {t(($) => $.qoder.connect.token_rejected, {
-                region:
-                  region === "global"
-                    ? t(($) => $.qoder.region_global)
-                    : t(($) => $.qoder.region_cn),
-              })}
-            </span>
-          </p>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => setRegion(otherRegion)}
-          >
-            {otherRegion === "cn"
-              ? t(($) => $.qoder.connect.retry_cn)
-              : t(($) => $.qoder.connect.retry_global)}
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="space-y-2">
-        <p id="qoder-connect-environment" className="text-caption font-medium">
-          {t(($) => $.qoder.environment)}
-        </p>
-        {environments.isPending ? (
-          <div
-            role="status"
-            className="flex h-9 items-center gap-2 rounded-lg border bg-muted/30 px-3 text-caption text-muted-foreground"
-          >
-            <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-            {t(($) => $.qoder.connect.verifying)}
-          </div>
-        ) : environments.isSuccess && environments.data.length > 1 ? (
-          <Select
-            items={environments.data.map((item) => ({
-              value: item.id,
-              label: item.name,
-            }))}
-            value={environmentId || null}
-            onValueChange={(value) => setEnvironmentId(value ?? "")}
-            disabled={save.isPending}
-          >
-            <SelectTrigger
-              className="w-full"
-              aria-labelledby="qoder-connect-environment"
-            >
-              <SelectValue placeholder={t(($) => $.qoder.select_environment)} />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              {environments.data.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : environments.isSuccess && environments.data.length === 1 ? (
-          <div className="flex h-9 items-center gap-2 rounded-lg border px-3 text-body">
-            <span className="min-w-0 flex-1 truncate">
-              {environments.data[0]!.name}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-caption text-success">
-              <CheckCircle2 aria-hidden="true" className="size-3.5" />
-              {t(($) => $.qoder.connect.verified)}
-            </span>
-          </div>
-        ) : (
-          <div className="flex h-9 items-center rounded-lg border bg-muted/30 px-3 text-caption text-muted-foreground">
-            {environments.isSuccess
-              ? t(($) => $.qoder.no_environments)
-              : t(($) => $.qoder.connect.environment_waiting)}
-          </div>
-        )}
-      </div>
-
-      <div className="divide-y rounded-lg border">
-        <Disclosure
+    <ConnectionForm emptyCatalogLabel={t(($) => $.qoder.no_environments)} disclosure={t(($) => $.qoder.data_disclosure)}
+      items={environments.data} loading={environments.isPending} succeeded={environments.isSuccess}
+      environmentId={environmentId} setEnvironmentId={setEnvironmentId}
+      limits={limits} bounds={LIMIT_BOUNDS}
+      setMaxConcurrency={setMaxConcurrency} setRunTimeoutMinutes={setRunTimeoutMinutes}
+      canSubmit={canSubmit} pending={save.isPending} error={save.error} submit={submit} submitLabel={submitLabel}
+      extraOptions={
+        <ConnectionDisclosure
           icon={FolderGit2}
           title={t(($) => $.qoder.repositories)}
           summary={
@@ -373,116 +217,68 @@ export function QoderConnectForm({
           >
             {t(($) => $.qoder.add_repository)}
           </Button>
-        </Disclosure>
-        <Disclosure
-          icon={Settings2}
-          title={t(($) => $.qoder.execution)}
-          summary={t(($) => $.qoder.connect.execution_summary, {
-            concurrency: maxConcurrency,
-            timeout: runTimeoutMinutes,
-          })}
-          open={showExecution}
-          onToggle={() => setShowExecution((open) => !open)}
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1 text-caption">
-              {t(($) => $.qoder.concurrency)}
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                max={MAX_CONCURRENCY}
-                value={maxConcurrency}
-                disabled={save.isPending}
-                onChange={(event) =>
-                  setMaxConcurrency(event.target.valueAsNumber || 0)
-                }
-              />
-            </label>
-            <label className="block space-y-1 text-caption">
-              {t(($) => $.qoder.run_timeout)}
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={MIN_RUN_TIMEOUT}
-                max={MAX_RUN_TIMEOUT}
-                step={5}
-                value={runTimeoutMinutes}
-                disabled={save.isPending}
-                onChange={(event) =>
-                  setRunTimeoutMinutes(event.target.valueAsNumber || 0)
-                }
-              />
-            </label>
-          </div>
-        </Disclosure>
-      </div>
-
-      <div className="flex items-start gap-2 rounded-lg bg-muted/50 p-3 text-caption text-muted-foreground">
-        <ShieldCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        <p className="leading-relaxed">
-          {t(($) => $.qoder.data_disclosure)}{" "}
-          {t(($) => $.qoder.shared_credentials_hint)}
+        </ConnectionDisclosure>
+      }
+    >
+      <div className="space-y-2">
+        <p id="qoder-connect-region" className="text-caption font-medium">
+          {t(($) => $.qoder.region)}
         </p>
-      </div>
-
-      {save.error ? (
-        <p role="alert" className="text-caption text-destructive">
-          {save.error.message}
-        </p>
-      ) : null}
-
-      <div className="mt-auto space-y-2">
-        <Button type="submit" className="w-full" disabled={!canSubmit}>
-          {save.isPending ? (
-            <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-          ) : (
-            <Plug aria-hidden="true" className="size-4" />
-          )}
-          {save.isPending ? t(($) => $.qoder.working) : submitLabel}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function Disclosure({
-  icon: Icon,
-  title,
-  summary,
-  open,
-  onToggle,
-  children,
-}: {
-  icon: typeof Settings2;
-  title: string;
-  summary: string;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-        <span className="flex-1 text-label font-medium">{title}</span>
-        <span className="truncate text-caption tabular-nums text-muted-foreground">
-          {summary}
-        </span>
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform",
-            open && "rotate-90",
-          )}
+        <RegionToggle
+          value={region}
+          onChange={setRegion}
+          disabled={save.isPending}
+          labelledBy="qoder-connect-region"
         />
-      </button>
-      {open ? <div className="space-y-3 px-3 pb-3">{children}</div> : null}
-    </div>
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.qoder.region_hint)}
+        </p>
+      </div>
+
+      <label className="block space-y-2">
+        <span className="block text-caption font-medium">
+          {t(($) => $.managed_connection.connect.token)}
+        </span>
+        <Input
+          type="password"
+          autoComplete="new-password"
+          value={token}
+          // eslint-disable-next-line no-restricted-syntax -- Qoder token prefix
+          placeholder="pt-…"
+          aria-invalid={environments.isError}
+          disabled={save.isPending}
+          className="font-mono"
+          onChange={(event) => setToken(event.target.value)}
+        />
+      </label>
+      {environments.isError ? (
+        <div className="-mt-3 space-y-2">
+          <p
+            role="alert"
+            className="flex items-start gap-1.5 text-caption text-destructive"
+          >
+            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {t(($) => $.qoder.connect.token_rejected, {
+                region:
+                  region === "global"
+                    ? t(($) => $.qoder.region_global)
+                    : t(($) => $.qoder.region_cn),
+              })}
+            </span>
+          </p>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => setRegion(otherRegion)}
+          >
+            {otherRegion === "cn"
+              ? t(($) => $.qoder.connect.retry_cn)
+              : t(($) => $.qoder.connect.retry_global)}
+          </Button>
+        </div>
+      ) : null}
+    </ConnectionForm>
   );
 }

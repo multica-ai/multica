@@ -26,6 +26,14 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 
+// The composer serializes uploads as !file[name](url) or ![name](url).
+function queuePreview(content: string | undefined, attachmentLabel: string) {
+  return content?.replace(
+    /!(?:file)?\[((?:\\.|[^\]\\\n])*)\]\([^\n)]+\)/g,
+    (_, label: string) => label.replace(/\\([[\]\\()])/g, "$1").trim() || attachmentLabel,
+  ).trim();
+}
+
 interface ChatQueueProps {
   tasks: ChatQueuedTask[];
   /** Names the wakeup behind a queued wakeup turn. */
@@ -33,6 +41,7 @@ interface ChatQueueProps {
   headStatus: string | undefined;
   /** Keep the preview visible and inert during a durable draft transfer. */
   restoring?: boolean;
+  nativeSteer?: boolean;
   onSendNow: (taskId: string) => Promise<void> | void;
   /** Blocks "send now" independently of the head task's status — used when the
    *  caller may no longer invoke the agent, since steering a queued task
@@ -85,6 +94,7 @@ export function ChatQueue({
   tasks,
   wakeups,
   headStatus,
+  nativeSteer = false,
   onSendNow,
   sendNowDisabled = false,
   restoring = false,
@@ -98,17 +108,15 @@ export function ChatQueue({
   const dispatchableHead =
     headStatus === "dispatched" ||
     headStatus === "running" ||
+    headStatus === "waiting_remote_turn" ||
     headStatus === "waiting_local_directory";
   const canSendNow = !sendNowDisabled && dispatchableHead;
   // The two blocked states need different copy: "wait for the reply to start"
   // is actionable, "you cannot run this agent" is not — telling a user to wait
   // for something waiting cannot fix is the bug (MUL-6380).
-  const sendNowLabel = t(($) =>
-    canSendNow
-      ? $.queue.steer
-      : sendNowDisabled
-        ? $.queue.steer_no_permission
-        : $.queue.steer_unavailable,
+  const steerLabel = t(($) => nativeSteer ? $.queue.native_steer : $.queue.steer);
+  const sendNowLabel = canSendNow ? steerLabel : t(($) =>
+    sendNowDisabled ? $.queue.steer_no_permission : $.queue.steer_unavailable,
   );
 
   const queuedLabel = (task: ChatQueuedTask) => {
@@ -118,7 +126,7 @@ export function ChatQueue({
         ? t(($) => $.wakeup.queue_label, { title })
         : t(($) => $.wakeup.queue_fallback);
     }
-    return task.content?.trim() || t(($) => $.queue.fallback);
+    return queuePreview(task.content, t(($) => $.queue.attachment)) || t(($) => $.queue.fallback);
   };
 
   const run = async (key: string, action: () => Promise<void> | void) => {
@@ -171,6 +179,9 @@ export function ChatQueue({
                     const editKey = `edit:${task.task_id}`;
                     const removeKey = `remove:${task.task_id}`;
                     const clearKey = `clear:${task.task_id}`;
+                    const buttonLabel = busyAction === sendNowKey && headStatus === "waiting_remote_turn"
+                      ? t(($) => $.queue.waiting_to_steer)
+                      : sendNowLabel;
                     return (
                       <ChatQueueRow
                         key={task.task_id}
@@ -187,14 +198,14 @@ export function ChatQueue({
                         <div className="flex shrink-0 items-center gap-0.5">
                           <span
                             className="shrink-0"
-                            title={sendNowLabel}
+                            title={buttonLabel}
                           >
                             <Button
                               variant="ghost"
                               size="xs"
                               className="px-1.5 font-normal text-muted-foreground"
                               disabled={busyAction !== null || !canSendNow}
-                              aria-label={sendNowLabel}
+                              aria-label={buttonLabel}
                               onClick={() => void run(sendNowKey, () => onSendNow(task.task_id))}
                             >
                               {busyAction === sendNowKey ? (
@@ -202,7 +213,7 @@ export function ChatQueue({
                               ) : (
                                 <CornerDownRight aria-hidden="true" />
                               )}
-                              {t(($) => $.queue.steer)}
+                              {busyAction === sendNowKey ? buttonLabel : steerLabel}
                             </Button>
                           </span>
                           <IconButton

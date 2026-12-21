@@ -22,12 +22,13 @@ Alternar para a aba Erros adiciona `?tab=errors` ao endereço, para que um link 
 
 ## Aba Uso
 
-Quatro indicadores ficam no topo:
+O resumo de uso fica no topo.
 
 | Cartão | O que mostra |
 | --- | --- |
 | **Custo** | Custo estimado em USD; veja [Como o custo é calculado](#how-cost-is-calculated). Em **Todas as atribuições**, informa a parcela acionada por squads quando há uso de squads; quando filtrado para um squad, informa que membros delegados estão incluídos |
 | **Tokens** | Tokens de entrada, saída, leitura de cache e escrita de cache combinados, com entrada e saída detalhados abaixo |
+| **Credit** | Soma dos créditos informados pelos runtimes para o período, o projeto e a atribuição selecionados. Abra um runtime para ver seu total. |
 | **Tempo de execução** | Tempo total de execução das execuções finalizadas, desde o início até o término de cada uma |
 | **Execuções** | Execuções finalizadas no período e quantas delas falharam |
 
@@ -35,7 +36,7 @@ Tempo de execução e Execuções contam apenas execuções que efetivamente com
 
 O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
 
-O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido entre os quatro. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
+O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido na página. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
 
 - Em **Agentes**, duas linhas agregadas mantêm a lista reconciliada com os totais acima:
   - **Agentes excluídos**: uso de agentes que foram excluídos desde então, reunido em uma única linha.
@@ -90,6 +91,7 @@ Quando o daemon confirma que o provedor recusou a primeira solicitação do Code
 
 Abra **Runtimes** e acesse a página de detalhes de um runtime para ver o uso dele. O uso de um runtime privado é visível apenas para o proprietário; o uso de um runtime público é visível para todos os membros.
 
+- Quando o período contém apenas créditos, os resumos do espaço de trabalho e do runtime exibem um traço (—) para tokens e custo. As duas métricas continuam disponíveis no gráfico.
 - No topo aparecem **Custo**, **Economia de cache** e **Tokens**. O custo é comparado com o período anterior de mesma duração. A economia de cache estima quanto a mais as leituras de cache teriam custado na tarifa cheia de entrada, com a taxa de acerto de cache abaixo.
 - **Quando este runtime gastou**: custo ou tokens por dia ou por semana. A visualização **Mapa de calor** colore um quadrado para cada dia das últimas 26 semanas conforme o custo, independentemente do período selecionado acima.
 - **Custo por agente** e **Custo por modelo**: para quais agentes e quais modelos foi o custo do período.

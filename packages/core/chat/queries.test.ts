@@ -80,6 +80,20 @@ describe("unionTaskMessagesBySeq", () => {
 });
 
 describe("mergeTaskMessagesBySeq", () => {
+  it("keeps separate failures with the same reason and collapses replays within a batch", () => {
+    const error = { ...msg(2), type: "error" as const, content: "Model service is overloaded." };
+    const replay = { ...error };
+    const next = { ...error, seq: 3 };
+    const incoming = [next, error, replay];
+    const live = mergeTaskMessagesBySeq([msg(1)], incoming);
+    expect(live).toEqual([msg(1), error, next]);
+    expect(live[1]).toBe(error);
+    expect(mergeTaskMessagesBySeq(live, incoming)).toBe(live);
+    const backfill = unionTaskMessagesBySeq(undefined, incoming);
+    expect(backfill).toEqual([replay, next]);
+    expect(backfill[0]).toBe(replay);
+  });
+
   it("backfills missing seqs and keeps the list seq-ordered", () => {
     const existing = [msg(1), msg(3)];
     const merged = mergeTaskMessagesBySeq(existing, [msg(2), msg(4)]);

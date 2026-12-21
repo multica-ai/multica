@@ -173,6 +173,7 @@ export function computeDailyTotals(usage: DashboardUsageDaily[]): DashboardToken
 }
 
 export interface AgentCostRow {
+  creditMicros?: number;
   agentId: string;
   tokens: number;
   cost: number;
@@ -194,6 +195,9 @@ export function aggregateAgentTokens(rows: DashboardUsageByAgent[]): AgentCostRo
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     entry.cost += estimateCost(r);
+    if (r.credits_micros != null) {
+      entry.creditMicros = (entry.creditMicros ?? 0) + r.credits_micros;
+    }
     entry.taskCount += r.task_count;
     map.set(r.agent_id, entry);
   }
@@ -201,6 +205,7 @@ export function aggregateAgentTokens(rows: DashboardUsageByAgent[]): AgentCostRo
 }
 
 export interface AgentDashboardRow {
+  creditMicros?: number;
   agentId: string;
   tokens: number;
   cost: number;
@@ -243,6 +248,7 @@ export function mergeAgentDashboardRows(
     merged.set(r.agentId, {
       agentId: r.agentId,
       tokens: r.tokens,
+      creditMicros: r.creditMicros,
       cost: r.cost,
       seconds: rt?.total_seconds ?? 0,
       taskCount,
@@ -344,6 +350,7 @@ export function bucketUnknownAgentRows(
       continue;
     }
     hasDeleted = true;
+    if (r.creditMicros != null) bucket.creditMicros = (bucket.creditMicros ?? 0) + r.creditMicros;
     bucket.tokens += r.tokens;
     bucket.cost += r.cost;
     bucket.unreportedTaskCount += r.unreportedTaskCount;
@@ -849,6 +856,7 @@ export function isSyntheticSquadRow(squadId: string): boolean {
 }
 
 export interface SquadDashboardRow {
+  creditMicros?: number;
   squadId: string;
   tokens: number;
   cost: number;
@@ -939,6 +947,7 @@ export function aggregateSquadDashboardRows(
     const mergedMembers = mergeAgentDashboardRows(tokenRows, rtRows);
     const members = bucketUnknownAgentRows(mergedMembers, knownAgentIds);
 
+    let creditMicros: number | undefined;
     let tokens = 0;
     let cost = 0;
     let seconds = 0;
@@ -947,6 +956,7 @@ export function aggregateSquadDashboardRows(
     let hasReportedUsage = false;
     let hasUsageTotals = false;
     for (const m of members) {
+      if (m.creditMicros != null) creditMicros = (creditMicros ?? 0) + m.creditMicros;
       tokens += m.tokens;
       cost += m.cost;
       seconds += m.seconds;
@@ -958,6 +968,7 @@ export function aggregateSquadDashboardRows(
 
     rows.push({
       squadId,
+      creditMicros,
       tokens,
       cost,
       seconds,

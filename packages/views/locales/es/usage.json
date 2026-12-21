@@ -35,6 +35,12 @@
     "cost_squad_hint": "{{name}} total (incl. miembros delegados)",
     "cost_squad_share_hint": "Activado por Squad {{cost}} ({{pct}}%)"
   },
+  "credit": {
+    "label": "Credit",
+    "trend_title_daily": "Crédito diario",
+    "trend_title_weekly": "Crédito semanal",
+    "total_label": "Credit · {{days}}d"
+  },
   "dim": {
     "label": "Intervalo",
     "daily": "Diario",

@@ -35,6 +35,12 @@
     "cost_squad_hint": "{{name}} 전체(위임 멤버 포함)",
     "cost_squad_share_hint": "Squad 트리거 {{cost}}({{pct}}%)"
   },
+  "credit": {
+    "label": "Credit",
+    "trend_title_daily": "일별 크레딧",
+    "trend_title_weekly": "주별 크레딧",
+    "total_label": "Credit · {{days}}일"
+  },
   "dim": {
     "label": "간격",
     "daily": "일별",

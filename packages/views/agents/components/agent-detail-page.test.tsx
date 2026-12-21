@@ -140,7 +140,7 @@ const membersRef = vi.hoisted(() => ({ current: [] as unknown[] }));
 // window in which the DM decision is undetermined.
 const membersPendingRef = vi.hoisted(() => ({ current: false }));
 const presenceRef = vi.hoisted(() => ({ current: new Map<string, unknown>() }));
-const runtimesRef = vi.hoisted(() => ({ current: [] as unknown[] }));
+const runtimesRef = vi.hoisted(() => ({ current: [] as unknown[] | Promise<unknown[]> }));
 const currentUserRef = vi.hoisted(() => ({
   current: { id: "user-1" } as { id: string } | null,
 }));
@@ -585,6 +585,47 @@ describe("AgentDetailPage layout", () => {
     const skills = screen.getByRole("button", { name: "manage skills" });
     expect(instructions.compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(apps.compareDocumentPosition(skills) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each(["qoder_cloud", "agents_api", "claude"])(
+    "waits for the bound runtime before mounting provider controls for %s",
+    async (provider) => {
+      configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+      let finish!: (rows: unknown[]) => void;
+      runtimesRef.current = new Promise<unknown[]>((resolve) => { finish = resolve; });
+      renderPage("view=general");
+
+      await screen.findByText("instructions-section");
+      expect(screen.queryByRole("button", { name: "update model" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "manage apps" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "manage skills" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("advanced-settings")).not.toBeInTheDocument();
+
+      await act(async () => finish([{ id: baseAgent.runtime_id, provider }]));
+      await screen.findByTestId("advanced-settings");
+      expect(screen.getByRole("button", { name: "all settings" })).toBeInTheDocument();
+      expect(!!screen.queryByRole("button", { name: "manage apps" })).toBe(provider === "claude");
+      expect(!!screen.queryByRole("button", { name: "manage skills" })).toBe(provider !== "qoder_cloud");
+    },
+  );
+
+  it("keeps provider controls closed after a failed catalog read and retries it", async () => {
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    let fail!: (error: Error) => void;
+    runtimesRef.current = new Promise<unknown[]>((_, reject) => { fail = reject; });
+    renderPage("view=general");
+    await screen.findByText("instructions-section");
+    await act(async () => fail(new Error("Runtime list unavailable")));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Runtime list unavailable");
+    expect(screen.queryByTestId("advanced-settings")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "manage apps" })).not.toBeInTheDocument();
+
+    runtimesRef.current = [{ id: baseAgent.runtime_id, provider: "qoder_cloud" }];
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await screen.findByTestId("advanced-settings");
+    expect(screen.queryByRole("button", { name: "manage apps" })).not.toBeInTheDocument();
   });
 
   it("hides Apps on a Qoder Cloud Agents runtime", async () => {

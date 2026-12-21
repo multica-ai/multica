@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/managedbridge"
 )
 
 const Provider = "qoder_cloud"
@@ -147,7 +149,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		if err = os.MkdirAll(b.cfg.StateDir, 0700); err != nil {
 			return err
 		}
-		lock, err := lockState(filepath.Join(b.cfg.StateDir, "bridge.lock"))
+		lock, err := managedbridge.LockState(filepath.Join(b.cfg.StateDir, "bridge.lock"))
 		if err != nil {
 			return err
 		}

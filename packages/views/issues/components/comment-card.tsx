@@ -2,6 +2,7 @@
 
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { useRetryChoice } from "./retry-run-button";
 import { revealElement } from "./use-run-comment-motion";
 import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -397,11 +398,12 @@ function TaskCommentRetryButton({
   const { t } = useT("issues");
   const [retrying, setRetrying] = useState(false);
 
-  const handleRetry = async () => {
+  const handleRetry = async (fresh: boolean) => {
     if (retrying) return;
     setRetrying(true);
     try {
-      await api.rerunIssue(issueId, taskId);
+      if (fresh) await api.rerunIssue(issueId, taskId, true);
+      else await api.rerunIssue(issueId, taskId);
     } catch (e) {
       // Rerun re-checks the operator's invoke permission (MUL-4525); a
       // structured 403 is a permission block, not a transient failure.
@@ -417,13 +419,15 @@ function TaskCommentRetryButton({
     }
   };
 
+  const choice = useRetryChoice(handleRetry);
   return (
     <div className={cn("flex", className)}>
+      {choice.dialog}
       <Button
         type="button"
         size="sm"
         variant="outline"
-        onClick={handleRetry}
+        onClick={choice.show}
         disabled={retrying}
         aria-label={t(($) => $.execution_log.retry_task_aria)}
       >

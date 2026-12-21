@@ -22,12 +22,13 @@ Switching to the Errors tab adds `?tab=errors` to the address, so a link you sen
 
 ## Usage tab
 
-Four figures sit at the top:
+The usage summary includes
 
 | Card | What it shows |
 | --- | --- |
 | **Cost** | Estimated cost in USD; see [How cost is calculated](#how-cost-is-calculated). Under **All attribution**, notes the squad-triggered share when squads have usage; when filtered to a squad, notes that delegated members are included |
 | **Tokens** | Input, output, cache-read and cache-write tokens combined, with input and output broken out underneath |
+| **Credit** | Total Credit reported across runtimes in the selected period, project and attribution. Open a runtime to see its own total. |
 | **Run time** | Total execution time of finished runs, from when each started to when it ended |
 | **Runs** | Runs that finished in the range, and how many of them failed |
 
@@ -35,7 +36,7 @@ Run time and Runs count only runs that actually started executing (completed, fa
 
 The trend card plots Tokens, Cost, Time, or Runs on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday, and the current, unfinished week is drawn lighter; hovering it marks the bar as partial and says how many of its 7 days have passed.
 
-The **Leaderboard** lists tokens, cost, run time, and runs, ranked by whichever of the four you pick. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:
+The **Leaderboard** lists tokens, cost, run time, and runs, ranked by the selected metric. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:
 
 - Under **Agents**, two aggregate rows keep the list reconciled with the totals above:
   - **Deleted agents**: usage of agents that have since been deleted, merged into one row.
@@ -90,6 +91,7 @@ When the daemon confirms that a provider rejected the first Codex or Antigravity
 
 Open **Runtimes** and go into a runtime's detail page to see that runtime's usage. A private runtime's usage is visible only to its owner; a public runtime's usage is visible to every member.
 
+- When a period contains only Credit, the workspace and runtime summaries show a dash (—) for tokens and cost. Both metrics remain available in the chart.
 - At the top are **Cost**, **Cache savings**, and **Tokens**. Cost is compared with the previous period of the same length. Cache savings estimates how much more the cache reads would have cost at the full input rate, with the cache hit rate underneath.
 - **When this runtime spent**: cost or tokens per day or per week. The **Heatmap** view shades a square for each day of the last 26 weeks by its cost, regardless of the time range above.
 - **Cost by agent** and **Cost by model**: which agents and which models the period's cost went to.

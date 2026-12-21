@@ -18,6 +18,9 @@ export interface BootstrapMikaInput {
   runtimeId: string;
   /** Runtime model for Mika. Empty falls back to the runtime's own default. */
   model?: string;
+  /** Remote Agent selected for an Agents API runtime. */
+  agentId?: string;
+  environmentId?: string;
   /** Localized title for the opening conversation. */
   title: string;
   language: MikaOnboardingLanguage;
@@ -50,6 +53,7 @@ export async function bootstrapMika(
       runtime_id: input.runtimeId,
       language: input.language,
       model: input.model,
+      ...(input.agentId ? { agent_id: input.agentId, environment_id: input.environmentId } : {}),
       session_title: input.title,
     },
     input.workspaceSlug,

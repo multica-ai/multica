@@ -3352,6 +3352,7 @@ type CancelledChatMessageResult struct {
 type CancelTaskResult struct {
 	Task                 db.AgentTaskQueue
 	CancelledChatMessage *CancelledChatMessageResult
+	Transitioned         bool
 }
 
 var ErrTaskNoLongerQueued = errors.New("task is no longer queued")
@@ -3395,7 +3396,9 @@ type CancelTaskOptions struct {
 	// server repairs. An explicit user cancellation terminally acknowledges any
 	// delegated-failure recovery signal planned into the task; automatic
 	// cancellations must leave that signal replayable.
-	UserInitiated bool
+	UserInitiated        bool
+	requestAgentsAPIStop bool
+	agentsAPIStopReport  *protocol.AgentsAPIStopReport
 }
 
 // CancelTask cancels a single task by ID for an automatic server path. It does
@@ -3488,6 +3491,8 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 		cancelledChatMessage *CancelledChatMessageResult
 		chatSupplements      ChatSupplementSettlement
 		err                  error
+		stopHandled          bool
+		stopChanged          bool
 	)
 	if opts.QueuedOnly {
 		if opts.QueueAction != "edit" && opts.QueueAction != "remove" {
@@ -3524,6 +3529,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			}
 			if err := lockClaimGeneration(ctx, qtx, taskID, opts.ClaimGeneration); err != nil {
 				return err
+			}
+			if opts.requestAgentsAPIStop || opts.agentsAPIStopReport != nil {
+				task, stopHandled, stopChanged, err = prepareAgentsAPIStop(ctx, qtx, taskID, &opts)
+				if err != nil || stopHandled {
+					return err
+				}
 			}
 			var (
 				cancelled db.AgentTaskQueue
@@ -3580,6 +3591,12 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	if err != nil {
 		return nil, fmt.Errorf("cancel task: %w", err)
 	}
+	if stopHandled {
+		if stopChanged {
+			s.broadcastTaskEvent(ctx, protocol.EventTaskStopChanged, task)
+		}
+		return &CancelTaskResult{Task: task}, nil
+	}
 
 	slog.Info("task cancelled", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCancelled(ctx, task)
@@ -3598,6 +3615,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	return &CancelTaskResult{
 		Task:                 task,
 		CancelledChatMessage: cancelledChatMessage,
+		Transitioned:         true,
 	}, nil
 }
 

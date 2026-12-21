@@ -1,9 +1,7 @@
 "use client";
-
+import { ConnectionConfiguration } from "./connection-configuration";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "@multica/core/auth";
-import { memberListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
 import { QoderConnectForm } from "./qoder-connect-form";
@@ -22,31 +20,17 @@ export function QoderConfiguration({
   const wsId = useWorkspaceId();
   const query = useQuery(qoderOptions(wsId));
   const { t } = useT("runtimes");
-  const user = useAuthStore((s) => s.user);
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const member = members.find((m) => m.user_id === user?.id);
-  const canManage = member?.role === "owner" || member?.role === "admin";
-  if (query.isPending) return <p role="status">{t(($) => $.qoder.loading)}</p>;
-  if (query.isError) return <p role="alert">{query.error.message}</p>;
-  if (query.data?.available !== true)
-    return <p>{t(($) => $.qoder.unavailable)}</p>;
-  if (query.data.configured)
-    return <p role="status">{t(($) => $.qoder.connect.connected)}</p>;
-  if (!canManage)
-    return (
-      <p className="text-caption text-muted-foreground">
-        {t(($) => $.qoder.page.not_connected_hint)}
-      </p>
-    );
+  const connected = t(($) => $.qoder.connect.connected);
   return (
-    <QoderConnectForm
-      wsId={wsId}
-      connection={query.data}
-      submitLabel={t(($) => $.qoder.connect.submit)}
-      onConnected={() => {
-        toast.success(t(($) => $.qoder.connect.connected));
-        onConnected?.();
-      }}
-    />
+    <ConnectionConfiguration wsId={wsId} query={query} labels={{
+      loading: t(($) => $.managed_connection.loading), unavailable: t(($) => $.qoder.unavailable),
+      connected, adminHint: t(($) => $.qoder.page.not_connected_hint),
+    }}>
+      {(connection) => (
+        <QoderConnectForm wsId={wsId} connection={connection}
+          submitLabel={t(($) => $.managed_connection.connect.submit)}
+          onConnected={() => { toast.success(connected); onConnected?.(); }} />
+      )}
+    </ConnectionConfiguration>
   );
 }

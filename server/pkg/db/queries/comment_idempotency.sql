@@ -1,5 +1,5 @@
 -- name: GetCommentIdempotencyReceipt :one
-SELECT issue_id, comment_id, request_fingerprint FROM comment_idempotency_receipt
+SELECT issue_id, comment_id, request_fingerprint, trigger_outcomes FROM comment_idempotency_receipt
 WHERE workspace_id = $1 AND actor_type = $2 AND actor_id = $3 AND idempotency_key = $4;
 
 -- name: ClaimCommentIdempotencyReceipt :execrows
@@ -22,3 +22,7 @@ WHERE ctid = ANY(ARRAY(
     ORDER BY r.created_at
     LIMIT sqlc.arg(batch_size)::int
 ));
+
+-- name: SaveCommentDispatchResult :execrows
+UPDATE comment_idempotency_receipt SET trigger_outcomes = sqlc.arg(trigger_outcomes)::jsonb
+WHERE workspace_id = $1 AND actor_type = $2 AND actor_id = $3 AND idempotency_key = $4 AND comment_id = $5;

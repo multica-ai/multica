@@ -188,6 +188,45 @@ Do not add a project resource just because `repo checkout` failed. First
 determine whether the user asked for durable project context or just a task
 checkout.
 
+## ContextDB Agents API
+
+On web or desktop, open **Runtimes → Add → Cloud services → ContextDB Agents API**.
+A workspace owner or admin configures the ContextDB Agents API base URL, token and environment.
+Execution settings allow 1–1000 concurrent runs (default 3) and a run timeout
+of 5–1440 minutes (default 60). Runs beyond the configured concurrency wait in the queue.
+Use the workspace-scoped connection at `/api/workspaces/{workspace_id}/agents-api`:
+
+| Operation | Method and path relative to the connection |
+| --- | --- |
+| Read connection status / save configuration | `GET` / `PUT` on the connection itself |
+| List environments for setup | `POST /environments` |
+| List remote Agents for binding | `GET /agents` |
+| Test settings / pause / resume | `POST /check`, `POST /stop`, `POST /resume` |
+| Disconnect | `DELETE` on the connection itself |
+
+Select the registered `agents_api` runtime and a remote Agent from that connection.
+For example, the binding fields of a Multica agent are:
+
+```json
+{
+  "runtime_id": "<multica_runtime_uuid>",
+  "runtime_config": { "agent_id": "agent_example" }
+}
+```
+
+Use the remote Agent ID returned by the catalog. Workspace Skill downloads during a run
+require the Multica task token option and an environment with the Multica CLI.
+
+For **Create sub-issue from comment**, select a live comment on an issue. The bridge
+receives the new instruction followed by a read-only snapshot of the issue and the
+selected thread through that comment. Earlier replies are included. Deleted comments
+retained as parents have empty bodies. Replies posted after the selected comment are excluded.
+The platform rejects captures over 256 comments, 100 attachments or 500 MiB of attachment
+data. In agent mode the serialized snapshot must fit in 64 KiB, and the snapshot plus the
+new instruction must fit in 72 KiB. Oversized captures are rejected in full.
+The snapshot contains historical attachment references. Remove files added to the new
+drafting instruction or choose a runtime that accepts them.
+
 ## Qoder Cloud Agents bridge (PoC)
 
 A server-hosted `qoder-runtime` service can register the `qoder_cloud` provider.
@@ -233,7 +272,7 @@ credential plaintext is returned. Blank secrets retain saved values; an empty
 `active_runs` and `queued_runs`.
 
 
-Managed runtimes store a Qoder personal access token (PAT) and the selected environment. Entering a PAT loads
+Managed Qoder runtimes store a Qoder personal access token (PAT) and the selected environment. Entering a PAT loads
 available environments automatically; a single environment is selected by default.
 `POST .../qoder/environments` lists environments using an entered or saved PAT
 (admin-only). `GET .../qoder/agents` lists names and IDs using the saved PAT for

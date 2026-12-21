@@ -233,6 +233,8 @@ SELECT
     SUM(tu.cache_read_tokens)::bigint AS cache_read_tokens,
     SUM(tu.cache_write_tokens)::bigint AS cache_write_tokens,
     COALESCE(SUM(tu.cost_usd_ticks), 0)::bigint AS cost_usd_ticks,
+    COALESCE(SUM(tu.credits_micros), 0)::bigint AS credits_micros,
+    COUNT(tu.credits_micros)::bigint AS credits_reported,
     COALESCE(SUM(tu.input_tokens)       FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_input_tokens,
     COALESCE(SUM(tu.output_tokens)      FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_output_tokens,
     COALESCE(SUM(tu.cache_read_tokens)  FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_cache_read_tokens,
@@ -260,6 +262,8 @@ type ListRuntimeUsageByAgentRow struct {
 	CacheReadTokens          int64       `json:"cache_read_tokens"`
 	CacheWriteTokens         int64       `json:"cache_write_tokens"`
 	CostUsdTicks             int64       `json:"cost_usd_ticks"`
+	CreditsMicros            int64       `json:"credits_micros"`
+	CreditsReported          int64       `json:"credits_reported"`
 	UncostedInputTokens      int64       `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
@@ -296,11 +300,66 @@ func (q *Queries) ListRuntimeUsageByAgent(ctx context.Context, arg ListRuntimeUs
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostUsdTicks,
+			&i.CreditsMicros,
+			&i.CreditsReported,
 			&i.UncostedInputTokens,
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
 			&i.UncostedCacheWriteTokens,
 			&i.TaskCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeUsageCredits = `-- name: ListRuntimeUsageCredits :many
+SELECT
+    DATE(tu.created_at AT TIME ZONE $2::text) AS date,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+WHERE atq.runtime_id = $1
+  AND tu.created_at >= $3::timestamptz
+  AND tu.credits_micros IS NOT NULL
+GROUP BY DATE(tu.created_at AT TIME ZONE $2::text), LOWER(tu.provider), tu.model
+ORDER BY DATE(tu.created_at AT TIME ZONE $2::text) DESC, LOWER(tu.provider), tu.model
+`
+
+type ListRuntimeUsageCreditsParams struct {
+	RuntimeID pgtype.UUID        `json:"runtime_id"`
+	Tz        string             `json:"tz"`
+	Since     pgtype.Timestamptz `json:"since"`
+}
+
+type ListRuntimeUsageCreditsRow struct {
+	Date          pgtype.Date `json:"date"`
+	Provider      string      `json:"provider"`
+	Model         string      `json:"model"`
+	CreditsMicros int64       `json:"credits_micros"`
+}
+
+func (q *Queries) ListRuntimeUsageCredits(ctx context.Context, arg ListRuntimeUsageCreditsParams) ([]ListRuntimeUsageCreditsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeUsageCredits, arg.RuntimeID, arg.Tz, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeUsageCreditsRow{}
+	for rows.Next() {
+		var i ListRuntimeUsageCreditsRow
+		if err := rows.Scan(
+			&i.Date,
+			&i.Provider,
+			&i.Model,
+			&i.CreditsMicros,
 		); err != nil {
 			return nil, err
 		}

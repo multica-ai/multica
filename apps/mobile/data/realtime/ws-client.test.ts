@@ -163,6 +163,19 @@ describe("WSClient frame validation", () => {
     vi.unstubAllGlobals();
   });
 
+  it("delivers legacy Agents API previews with their canonical transcript types", () => {
+    const { client, socket } = connectAuthenticatedClient();
+    const onMessage = vi.fn();
+    client.on("task:message", onMessage);
+    const payload = {
+      task_id: "task-1", issue_id: "issue-1", seq: 1,
+      type: "agent.thinking", content: "Considering the result",
+    };
+    socket.receive({ type: "task:message", payload });
+    expect(onMessage).toHaveBeenCalledExactlyOnceWith({ ...payload, type: "thinking" }, undefined);
+    client.disconnect();
+  });
+
   it.each([
     null,
     false,

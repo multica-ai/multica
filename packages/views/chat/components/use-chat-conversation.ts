@@ -423,11 +423,13 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
   const {
     cancelChatTask,
+    nativeSteer,
+    displayPendingTask,
     handleEditQueuedTask: rawEditQueuedTask,
     handleRemoveQueuedTask,
     handleClearQueuedTasks: rawClearQueuedTasks,
     handleSendQueuedTaskNow,
-  } = useChatTaskActions(sessionId, enqueueLocalRestore);
+  } = useChatTaskActions(sessionId, pendingTask, agent?.runtime_id, enqueueLocalRestore);
 
   // Composer imperative/one-shot request signals.
   const [focusInputRequest, setFocusInputRequest] = useState(0);
@@ -843,7 +845,8 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     inputNoAgent,
     uploadEnabled,
     // Pending task & wakeups
-    pendingTask,
+    nativeSteer,
+    pendingTask: displayPendingTask,
     pendingTaskLoading,
     pendingTaskId,
     isRunning: Boolean(pendingTaskId),

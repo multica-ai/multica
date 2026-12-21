@@ -26,7 +26,7 @@ import (
 // the second case posts the comment twice and re-fires its mentions. With a
 // key, the server records a receipt in the comment's own transaction, and a
 // retry with the same key from the same author gets the saved comment back
-// (200, Idempotent-Replayed: true) with no new row and no new side effects.
+// (200, Idempotent-Replayed: true) without re-running its triggers.
 const (
 	commentIdempotencyKeyHeader      = "Idempotency-Key"
 	commentIdempotencyReplayedHeader = "Idempotent-Replayed"
@@ -113,7 +113,7 @@ func (c *commentIdempotency) claim(ctx context.Context, q *db.Queries, commentID
 // replayIdempotentComment answers a request whose key already has a receipt.
 // It reports false when no receipt exists and the caller should create the
 // comment. Every other outcome has been written to w.
-func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request, c *commentIdempotency) bool {
+func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request, c *commentIdempotency, issue db.Issue, squadLeaderReplyTaskID pgtype.UUID) bool {
 	if c == nil {
 		return false
 	}
@@ -145,6 +145,20 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 	grouped := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, grouped[uuidToString(comment.ID)])
 	resp.IssueRevision = c.issueRevision
+	squadLeaderReply := squadLeaderReplyTaskID.Valid && squadLeaderReplyTaskID == comment.SourceTaskID
+	if len(receipt.TriggerOutcomes) == 0 {
+		resp.DispatchUnconfirmed = true
+	} else if err := json.Unmarshal(receipt.TriggerOutcomes, &resp.TriggerOutcomes); err != nil {
+		if !squadLeaderReply {
+			writeError(w, http.StatusInternalServerError, "invalid comment dispatch receipt")
+			return true
+		}
+		resp.TriggerOutcomes = nil
+		resp.DispatchUnconfirmed = true
+	}
+	if squadLeaderReply && resp.DispatchUnconfirmed {
+		h.noteSquadReplyDispatchUnconfirmed(r.Context(), issue, comment)
+	}
 	slog.Info("comment create replayed", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", uuidToString(comment.IssueID))...)
 	w.Header().Set(commentIdempotencyReplayedHeader, "true")
 	writeJSON(w, http.StatusOK, resp)
@@ -153,8 +167,7 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 
 // LookupIdempotentComment answers GET /api/issues/{id}/comments/idempotent:
 // "did a comment with this Idempotency-Key already land?". It is read-only and
-// returns exactly what a replayed POST would (200 with the saved comment, 422,
-// 409), or 404 when no comment has the key yet.
+// returns the saved comment and dispatch receipt (200) or the lookup error.
 //
 // The CLI asks before it uploads attachments for a keyed comment. A rerun
 // would otherwise upload every file again only for the POST to replay, leaving
@@ -187,7 +200,7 @@ func (h *Handler) LookupIdempotentComment(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !h.replayIdempotentComment(w, r, idem) {
+	if !h.replayIdempotentComment(w, r, idem, issue, pgtype.UUID{}) {
 		writeError(w, http.StatusNotFound, "no comment has been posted with this Idempotency-Key")
 	}
 }

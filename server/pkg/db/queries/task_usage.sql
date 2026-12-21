@@ -466,3 +466,70 @@ WHERE a.workspace_id = $1
   )
 GROUP BY COALESCE(atq.usage_squad_id, atq.squad_id), atq.agent_id, 3
 ORDER BY 1 NULLS LAST, atq.agent_id, 3;
+
+-- name: ListDashboardUsageCreditsDaily :many
+SELECT
+    DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text) AS date,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= sqlc.arg('since')::timestamptz
+  AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (
+      sqlc.arg('squad_scope')::text = ''
+      OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR (sqlc.arg('squad_scope')::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = sqlc.narg('squad_id')::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text), LOWER(tu.provider), tu.model
+ORDER BY DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(tu.provider), tu.model;
+
+-- name: ListDashboardUsageCreditsByAgent :many
+SELECT
+    atq.agent_id,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= sqlc.arg('since')::timestamptz
+  AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (
+      sqlc.arg('squad_scope')::text = ''
+      OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR (sqlc.arg('squad_scope')::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = sqlc.narg('squad_id')::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY atq.agent_id, LOWER(tu.provider), tu.model
+ORDER BY atq.agent_id, LOWER(tu.provider), tu.model;
+
+-- name: ListDashboardUsageCreditsBySquad :many
+SELECT
+    COALESCE(atq.usage_squad_id, atq.squad_id) AS squad_id,
+    atq.agent_id,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= sqlc.arg('since')::timestamptz
+  AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (
+      sqlc.arg('squad_scope')::text = ''
+      OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR (sqlc.arg('squad_scope')::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = sqlc.narg('squad_id')::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY COALESCE(atq.usage_squad_id, atq.squad_id), atq.agent_id, LOWER(tu.provider), tu.model
+ORDER BY 1 NULLS LAST, atq.agent_id, LOWER(tu.provider), tu.model;

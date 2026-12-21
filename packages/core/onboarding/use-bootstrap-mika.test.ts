@@ -83,6 +83,20 @@ describe("bootstrapMika", () => {
     expect(result.chatSession).toBe(session);
   });
 
+  it("forwards the remote Agents API Agent binding", async () => {
+    await bootstrapMika({ ...input, agentId: "agent_remote" });
+
+    expect(mocks.createMikaAgent).toHaveBeenCalledWith(
+      {
+        runtime_id: "runtime-1",
+        language: "en",
+        agent_id: "agent_remote",
+        session_title: "Getting started with Mika",
+      },
+      "venus",
+    );
+  });
+
   it("never builds an agent payload of its own", async () => {
     await bootstrapMika(input);
 

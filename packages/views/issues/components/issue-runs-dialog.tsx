@@ -643,7 +643,7 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
   const partLabel = useCostPartLabel();
   const { getActorName } = useActorName();
   const trigger = useTriggerText(run.task);
-  const status = useStatusLabel(run.task.status);
+  const status = useStatusLabel(run.task.status, run.task.agents_api_stop);
   const locale = useLocale();
   const when = new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -888,7 +888,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   const { getActorName } = useActorName();
   const [expanded, setExpanded] = useState(false);
   const trigger = useTriggerText(run.task);
-  const statusLabel = useStatusLabel(run.task.status);
+  const statusLabel = useStatusLabel(run.task.status, run.task.agents_api_stop);
   const reason = useStatusReason(run.task);
   const task = run.task;
   const time = new Intl.DateTimeFormat(locale, {
@@ -1056,7 +1056,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
   const locale = useLocale();
   const partLabel = useCostPartLabel();
   const percent = usePercent();
-  const statusLabel = useStatusLabel(run.task.status);
+  const statusLabel = useStatusLabel(run.task.status, run.task.agents_api_stop);
   const usage = run.usage;
   const breakdown = run.breakdown;
   const hit = usage ? cacheHitRate(usage) : null;

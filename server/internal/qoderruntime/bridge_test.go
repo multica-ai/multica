@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/managedbridge"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -873,16 +874,16 @@ func TestLocalDirectoryFailsBeforeExecution(t *testing.T) {
 }
 func TestStateLockAndBinding(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lock")
-	f, err := lockState(path)
+	f, err := managedbridge.LockState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := lockState(path); err == nil {
+	if second, err := managedbridge.LockState(path); err == nil {
 		second.Close()
 		t.Fatal("second process acquired lock")
 	}
 	f.Close()
-	f, err = lockState(path)
+	f, err = managedbridge.LockState(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,7 +29,10 @@ function renderSupport(agent: { runtime_id?: string | null } | null) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useChatProjectContextSupport(WS_ID, agent), { wrapper });
+  return renderHook((activeAgent) => useChatProjectContextSupport(WS_ID, activeAgent), {
+    wrapper,
+    initialProps: agent,
+  });
 }
 
 describe("useChatProjectContextSupport", () => {
@@ -43,6 +46,18 @@ describe("useChatProjectContextSupport", () => {
     const { result } = renderSupport({ runtime_id: "runtime-1" });
 
     await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it.each([undefined, "v0.4.9"])("supports Agents API with CLI version %s and rechecks on agent switch", async (version) => {
+    vi.mocked(api.listRuntimes).mockResolvedValue([
+      { ...runtimeRow(version), id: "bridge", provider: "agents_api" },
+      runtimeRow("v0.4.9"),
+    ] as never);
+
+    const { result, rerender } = renderSupport({ runtime_id: "bridge" });
+    await waitFor(() => expect(result.current).toBe(true));
+    rerender({ runtime_id: "runtime-1" });
+    expect(result.current).toBe(false);
   });
 
   it("returns true for a new-enough release and for dev-describe builds", async () => {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/managedbridge"
 )
 
 // One journal belongs to exactly one bridge configuration and holds every
@@ -87,7 +89,7 @@ func save(path string, j *journal) error {
 	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	return syncStateDir(filepath.Dir(path))
+	return managedbridge.SyncStateDir(filepath.Dir(path))
 }
 func readJournal(path, binding string) (*journal, error) {
 	b, err := os.ReadFile(path)

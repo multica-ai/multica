@@ -135,5 +135,11 @@
   },
   "duration": {
     "less_than_minute": "<1m"
+  },
+  "credit": {
+    "label": "Crédito",
+    "trend_title_daily": "Crédito diário",
+    "trend_title_weekly": "Crédito semanal",
+    "total_label": "Crédito · {{days}}d"
   }
 }

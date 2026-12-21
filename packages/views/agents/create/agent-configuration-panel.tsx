@@ -1,5 +1,6 @@
 "use client";
 
+import { isManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
 import { useEffect, useRef, type ReactNode } from "react";
 import {useQuery} from "@tanstack/react-query";
 import {runtimeModelsOptions} from "@multica/core/runtimes";
@@ -8,6 +9,7 @@ import {
   AGENT_DESCRIPTION_MAX_LENGTH,
   agentDescriptionLength,
   applyDraftModelChange,
+  getDraftRemoteAgentId,
   applyDraftRuntimeChange,
   type AgentDraft,
   type AgentPermissionScope,
@@ -33,6 +35,7 @@ import { ServiceTierSettingField } from "../components/inspector/service-tier-se
 import { ThinkingSettingField } from "../components/inspector/thinking-prop-row";
 import { ModelDropdown } from "../components/model-dropdown";
 import { QoderAgentSelect } from "../components/qoder-agent-select";
+import { AgentsApiAgentSelect } from "../components/agents-api-agent-select";
 import { RuntimePicker } from "../components/runtime-picker";
 import { SkillMultiSelect } from "../components/skill-multi-select";
 import { ConversationStartersEditor } from "../components/conversation-starters-editor";
@@ -104,7 +107,8 @@ export function AgentConfigurationPanel({
   const canAddMembers = invocationMembers.canAdd;
   // The Qoder bridge refuses tasks from agents with skills or per-agent
   // config, so the fields that would produce them are not offered.
-  const qoderRuntime = selectedRuntime?.provider === "qoder_cloud";
+  const ManagedAgentEditor = selectedRuntime?.provider === "agents_api" ? AgentsApiAgentSelect : QoderAgentSelect;
+  const managedRuntime = isManagedCloudProvider(selectedRuntime?.provider);
   const handleRuntimeSelect = (id: string) => {
     if (id === draft.runtimeId) return;
     if (onRuntimeSelect) {
@@ -212,7 +216,7 @@ export function AgentConfigurationPanel({
               className="min-h-44 resize-y font-mono text-label leading-6"
             />
           </DraftFieldRow>
-          {qoderRuntime ? (
+          {selectedRuntime?.provider === "qoder_cloud" ? (
             <p className="px-4 py-3 text-caption text-muted-foreground">
               {t(($) => $.creation_studio.cloud_fields_note)}
             </p>
@@ -257,10 +261,16 @@ export function AgentConfigurationPanel({
                 </p>
               )}
             </div>
-            {qoderRuntime ? (
-              <QoderAgentSelect
-                value={draft.qoderAgentId}
-                onChange={(value) => set("qoderAgentId", value)}
+            {managedRuntime ? (
+              <ManagedAgentEditor
+                environmentId={draft.environmentId ?? ""}
+                onEnvironmentChange={(id: string) => onChange({ ...draft, environmentId: id })}
+                value={getDraftRemoteAgentId(draft, selectedRuntime?.provider)}
+                onChange={(value) => onChange({
+                  ...draft,
+                  remoteAgentId: selectedRuntime?.provider === "agents_api" ? value : "",
+                  qoderAgentId: selectedRuntime?.provider === "qoder_cloud" ? value : undefined,
+                })}
                 disabled={runtimeLocked}
               />
             ) : (

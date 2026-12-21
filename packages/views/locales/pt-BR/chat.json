@@ -69,7 +69,12 @@
     "fallback": "Mensagem na fila",
     "action_failed_toast": "Não foi possível atualizar a mensagem na fila",
     "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
-    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho."
+    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho.",
+    "attachment": "Anexo",
+    "native_steer": "Orientar execução",
+    "waiting_to_steer": "Aguardando envio da orientação...",
+    "steer_unconfirmed": "Não foi possível confirmar a orientação. Atualize esta conversa antes de reenviar.",
+    "steer_still_queued": "O turno está indisponível. Sua mensagem continua na fila."
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",
@@ -115,7 +120,17 @@
     "quick_actions_heading": "Perguntas de acompanhamento",
     "quick_actions_aria": "Perguntas sugeridas",
     "quick_actions_regenerate": "Gerar novas sugestões",
-    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente."
+    "quick_actions_regenerate_failed": "Não foi possível atualizar as sugestões. Tente novamente.",
+    "quick_actions_edit": "Editar",
+    "quick_actions_send": "Enviar",
+    "steer_receipt": {
+      "waiting": "Aguardando o início do turno original.",
+      "submitted": "Enviada. Aguardando confirmação do ContextDB Agents API.",
+      "accepted": "Aceita. Aguardando o agente usar esta mensagem.",
+      "applied": "Aplicada à execução atual.",
+      "rejected": "A orientação foi recusada. A mensagem original está salva. Confira a resposta atual antes de enviar outra mensagem.",
+      "unknown": "A entrega ainda não foi confirmada. Atualize esta conversa antes de reenviar."
+    }
   },
   "session_history": {
     "untitled": "Sem título",
@@ -233,7 +248,8 @@
       "waiting_local_directory_reason": "Aguardando {{reason}}",
       "starting_up": "Iniciando",
       "thinking": "Pensando",
-      "typing": "Digitando"
+      "typing": "Digitando",
+      "waiting_remote_turn": "Aguardando o início da execução no ContextDB Agents API"
     },
     "tools": {
       "running_command": "Executando um comando",

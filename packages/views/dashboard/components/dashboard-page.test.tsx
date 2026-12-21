@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider } from "../../navigation";
@@ -160,6 +160,17 @@ vi.mock("@tanstack/react-query", async () => {
         if (bulkRows) {
           return { data: bulkRows, isLoading: false, isSuccess: true };
         }
+        if (creditUsageRef.current && (kind === "daily" || kind === "by-agent")) {
+          const rows = [
+            { provider: "agents_api", credits_micros: 2_500_000 },
+            { provider: "qoder_cloud", credits_micros: 280_000 },
+          ].map((meter) => ({
+            ...meter, model: "gpt-5", input_tokens: 0, output_tokens: 0,
+            cache_read_tokens: 0, cache_write_tokens: 0, task_count: 1,
+            ...(kind === "daily" ? { date: todayIso() } : { agent_id: "agent-1" }),
+          }));
+          return { data: rows, isLoading: false, isSuccess: true };
+        }
         const data =
           kind === "daily"
             ? [
@@ -241,6 +252,7 @@ vi.mock("@tanstack/react-query", async () => {
   };
 });
 
+const creditUsageRef = vi.hoisted(() => ({ current: false }));
 const billingEnabledRef = vi.hoisted(() => ({ current: true }));
 const yearRangeEnabledRef = vi.hoisted(() => ({ current: true }));
 vi.mock("@multica/core/config", () => ({
@@ -1054,5 +1066,52 @@ describe("DashboardPage — plan history limit (MUL-9490)", () => {
     historyLimitRef.current = null;
     view.rerender(<DashboardHarness />);
     expect(screen.getByRole("button", { name: "Period" })).toHaveTextContent("90d");
+  });
+});
+
+describe("DashboardPage — workspace credits", () => {
+  beforeEach(() => {
+    queryKeys.length = 0;
+    dashboardDataRef.current = true;
+    manyAgentsRef.current = false;
+    restrictedBucketRef.current = false;
+    runtimeMeteredCountRef.current = undefined;
+    historyLimitRef.current = null;
+    planLimitsRef.current = null;
+    tzRef.current = "UTC";
+    creditUsageRef.current = false;
+    cleanup();
+  });
+
+  afterEach(() => {
+    creditUsageRef.current = false;
+  });
+
+  it("totals credits across providers in the workspace KPI and agent ranking", () => {
+    creditUsageRef.current = true;
+    renderDashboard();
+
+    expect(screen.getByText("Credit · 30D").nextElementSibling).toHaveTextContent("2.78");
+    expect(screen.getByText("Cost · 30D").nextElementSibling).toHaveTextContent("—");
+    expect(screen.getByText("Tokens · 30D").nextElementSibling).toHaveTextContent("—");
+    expect(screen.queryByRole("combobox", { name: "Credit" })).not.toBeInTheDocument();
+    const toggles = screen.getAllByRole("button", { name: "Credit" });
+    expect(toggles).toHaveLength(2);
+    const [trend, ranking] = screen.getAllByRole("button", { name: "Tokens" });
+    for (const option of [trend!, ranking!]) {
+      fireEvent.click(option);
+      expect(option).toHaveAttribute("aria-pressed", "true");
+    }
+    fireEvent.click(toggles[1]!);
+    expect(screen.getAllByText("2.78").length).toBeGreaterThan(1);
+  });
+
+  it("shows the original metrics for a workspace without credits", () => {
+    renderDashboard();
+
+    expect(screen.queryByText(/Credit ·/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Credit" })).not.toBeInTheDocument();
+    // The original metrics are untouched.
+    expect(screen.getByText(/Cost · 30D/)).toBeInTheDocument();
   });
 });

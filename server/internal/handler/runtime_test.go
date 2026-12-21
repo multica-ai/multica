@@ -434,7 +434,7 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 		t.Fatalf("seed hourly rows: %v", err)
 	}
 
-	resp, err := testHandler.listRuntimeUsage(ctx, parseUUID(runtimeID), "Asia/Shanghai", pgtype.Timestamptz{
+	resp, err := testHandler.listRuntimeUsage(ctx, db.AgentRuntime{ID: parseUUID(runtimeID)}, "Asia/Shanghai", pgtype.Timestamptz{
 		Time:  cutoff,
 		Valid: true,
 	})

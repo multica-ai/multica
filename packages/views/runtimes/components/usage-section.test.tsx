@@ -127,6 +127,7 @@ vi.mock("./custom-pricing-dialog", () => ({
   CustomPricingDialog: () => null,
 }));
 
+import { creditSeries } from "./charts/credit-chart";
 import { UsageSection } from "./usage-section";
 
 const RUNTIME: AgentRuntime = {
@@ -447,4 +448,61 @@ describe("UsageSection — cost-by-model label truncation", () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
+});
+
+describe("Runtime credits", () => {
+  const row = {
+    date: new Date().toISOString().slice(0, 10),
+    provider: "agents_api", model: "claude-sonnet-4-6",
+    input_tokens: 12, output_tokens: 20, cache_read_tokens: 0, cache_write_tokens: 0,
+  };
+
+  it("keeps token and cost metrics selectable for a credit-only runtime", () => {
+    usageOverride.rows = [{ ...row, input_tokens: 0, output_tokens: 0, credits_micros: 2_500_000 }];
+    try {
+      render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+      expect(screen.getByText("Credit · 30D").nextElementSibling).toHaveTextContent("2.5");
+      for (const label of ["Tokens", "Cost"]) {
+        expect(screen.getByText(label + " · 30D").nextElementSibling).toHaveTextContent("—");
+        const option = screen.getByRole("button", { name: label });
+        fireEvent.click(option);
+        expect(option).toHaveAttribute("aria-pressed", "true");
+      }
+    } finally {
+      usageOverride.rows = null;
+    }
+  });
+
+  it.each([[0, 0, "0"], [1_234_567, 280_000, "1.514567"]] as const)(
+    "combines %i and %i micros reported within this runtime",
+    (micros, otherMicros, expected) => {
+      usageOverride.rows = [
+        { ...row, credits_micros: micros },
+        { ...row, provider: "qoder_cloud", credits_micros: otherMicros },
+      ];
+      try {
+        render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+        const kpi = screen.getByText("Credit · 30D");
+        expect(kpi.nextElementSibling).toHaveTextContent(expected);
+        expect(document.querySelectorAll("number-flow-react")).toHaveLength(3);
+        expect(screen.queryByRole("combobox", { name: "Credit" })).not.toBeInTheDocument();
+      } finally {
+        usageOverride.rows = null;
+      }
+    },
+  );
+});
+
+it("sums daily and weekly credits in integer millionths before formatting", () => {
+  const rows = [
+    { date: "2026-10-05", provider: "agents_api", credits_micros: 100_000 },
+    { date: "2026-10-06", provider: "qoder_cloud", credits_micros: 200_000 },
+    { date: "2026-10-07", provider: "agents_api" },
+    { date: "2026-10-12", provider: "agents_api", credits_micros: 0 },
+  ];
+  expect(creditSeries(rows, false).map((bucket) => bucket.credits)).toEqual([0.1, 0.2, 0]);
+  expect(creditSeries(rows, true)).toEqual([
+    { date: "2026-10-05", credits: 0.3 },
+    { date: "2026-10-12", credits: 0 },
+  ]);
 });

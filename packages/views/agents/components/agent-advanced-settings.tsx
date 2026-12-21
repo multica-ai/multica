@@ -1,5 +1,7 @@
 "use client";
 
+import { isManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
+import { CONTEXTDB_AGENTS_API_NAME } from "@multica/core/runtimes";
 import { useMemo, useState } from "react";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { providerSupportsMcpConfig } from "@multica/core/agents";
@@ -29,6 +31,7 @@ import { CustomArgsTab } from "./tabs/custom-args-tab";
 import { McpConfigTab } from "./tabs/mcp-config-tab";
 import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
+import { AgentsApiAgentTab } from "./tabs/agents-api-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
 import { AgentDetailInspector } from "./agent-detail-inspector";
@@ -123,12 +126,18 @@ export function AgentAdvancedSettings({
     undefined,
   );
 
-  const qoderRuntime = runtime?.provider === "qoder_cloud";
+  const ManagedAgentEditor = runtime?.provider === "agents_api" ? AgentsApiAgentTab : QoderAgentTab;
+  const managedRuntime = isManagedCloudProvider(runtime?.provider);
+  // Use the current provider's name in this shared settings panel.
+  const runtimeConfigLabel =
+    runtime?.provider === "agents_api"
+      ? CONTEXTDB_AGENTS_API_NAME
+      : t(($) => $.tabs.qoder_agent);
 
   const settingsSections = useMemo(
     () =>
       SETTINGS_SECTIONS.filter((item) => {
-        if (qoderRuntime) return item.id !== "env" && item.id !== "custom_args";
+        if (managedRuntime) return item.id !== "env" && item.id !== "custom_args";
         // Env is the only section backed by a secret-bearing endpoint.
         // GET/PUT /api/agents/{id}/env admits the agent owner or a workspace
         // owner/admin (MUL-5438) — the same rule `canEdit` encodes — so
@@ -138,15 +147,15 @@ export function AgentAdvancedSettings({
         if (item.id === "runtime_config") return runtime?.provider === "openclaw";
         return true;
       }).map((item) =>
-        qoderRuntime && item.id === "runtime_config"
+        managedRuntime && item.id === "runtime_config"
           ? { ...item, labelKey: "qoder_agent" as const }
           : item,
       ),
-    [canEdit, qoderRuntime, runtime?.provider],
+    [canEdit, managedRuntime, runtime?.provider],
   );
 
   const capabilitySections = useMemo(() => {
-    if (qoderRuntime) return [];
+    if (managedRuntime) return CAPABILITY_SECTIONS.filter((item) => item.id === "skills" && runtime?.provider === "agents_api");
     const showMcp = runtime ? providerSupportsMcpConfig(runtime.provider) : true;
     const showComposioMcp = composioMCPAppsEnabled && canEdit;
     return CAPABILITY_SECTIONS.filter((item) => {
@@ -157,7 +166,7 @@ export function AgentAdvancedSettings({
   }, [
     canEdit,
     composioMCPAppsEnabled,
-    qoderRuntime,
+    managedRuntime,
     runtime,
   ]);
 
@@ -238,7 +247,9 @@ export function AgentAdvancedSettings({
                               : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                           )}
                         >
-                          {t(($) => $.tabs[item.labelKey])}
+                          {item.labelKey === "qoder_agent" && managedRuntime
+                            ? runtimeConfigLabel
+                            : t(($) => $.tabs[item.labelKey])}
                         </button>
                       );
                     })}
@@ -257,7 +268,9 @@ export function AgentAdvancedSettings({
                 )}
               >
                 <h2 className="text-title-sm font-medium text-balance">
-                  {t(($) => $.tabs[active.labelKey])}
+                  {active.labelKey === "qoder_agent" && managedRuntime
+                    ? runtimeConfigLabel
+                    : t(($) => $.tabs[active.labelKey])}
                 </h2>
                 <div className="mt-6">
                   {active.id === "general" && (
@@ -305,8 +318,8 @@ export function AgentAdvancedSettings({
                     />
                   )}
                   {active.id === "runtime_config" &&
-                    (qoderRuntime ? (
-                      <QoderAgentTab
+                    (managedRuntime ? (
+                      <ManagedAgentEditor
                         canEdit={canEdit}
                         key={agent.id}
                         agent={agent}

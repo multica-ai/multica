@@ -21,6 +21,7 @@ import {
   ReassignTaskResponseSchema,
   AgentActivityBucketListSchema,
   TaskMessageListSchema,
+  TaskToolApprovalsSchema,
   AutopilotQuotaUsageSchema,
   AutopilotRunSchema,
   FALLBACK_AUTOPILOT_RUN,
@@ -32,6 +33,8 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
+  ChatMessageListSchema,
+  ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
@@ -982,6 +985,13 @@ describe("ChatDraftRestoresResponseSchema", () => {
 describe("ChatPendingTaskSchema", () => {
   const ENDPOINT = { endpoint: "GET /api/chat/sessions/:id/pending-task" };
 
+  it("fails closed on malformed native turn IDs without losing the head", () => {
+    expect(ChatPendingTaskSchema.parse({ task_id: "head", steer_turn_id: 3 })).toEqual({
+      task_id: "head", steer_turn_id: "",
+    });
+    expect(ChatPendingTaskSchema.parse({}).steer_turn_id).toBeUndefined();
+  });
+
   it("keeps legacy responses compatible when queued_tasks is absent", () => {
     const parsed = parseWithFallback(
       {
@@ -1097,6 +1107,26 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
       task_id: "task-queued",
       active_task_id: "task-active",
     });
+  });
+
+  it.each([
+    ["submitted", "submitted"], ["accepted", "accepted"], ["applied", "applied"], ["rejected", "rejected"], ["unknown", "unknown"],
+    ["future-status", "unknown"], [null, "unknown"], [undefined, undefined],
+  ])("decodes %s consistently in prioritize and both message histories", (raw, expected) => {
+    const receipt = raw === undefined ? {} : { steer_status: raw };
+    const result = PrioritizeQueuedChatTaskResponseSchema.parse({
+      task_id: "queued", active_task_id: "active", ...receipt,
+    });
+    expect(result.steer_status).toBe(expected);
+    const original = { id: "message", chat_session_id: "session", role: "user", content: "Keep this text" };
+    const messages = [{ ...original, ...receipt }];
+    for (const [message] of [
+      ChatMessageListSchema.parse(messages),
+      ChatMessagesPageSchema.parse({ messages }).messages,
+    ]) {
+      expect(message).toMatchObject(original);
+      expect(message?.steer_status).toBe(expected);
+    }
   });
 
   it("falls back when task_id is malformed", () => {
@@ -2783,7 +2813,31 @@ describe("issue status catalog schemas", () => {
   });
 });
 
+describe("TaskToolApprovalsSchema", () => {
+  it("requires a call list and disables decisions for malformed permissions", () => {
+    expect(TaskToolApprovalsSchema.safeParse({ pending: [null], can_decide: true }).success).toBe(false);
+    expect(TaskToolApprovalsSchema.parse({ pending: ["call"], can_decide: "true" })).toEqual({
+      pending: ["call"], can_decide: false,
+    });
+  });
+});
+
 describe("TaskMessageListSchema", () => {
+  it("reads legacy Agents API previews as thinking and text without changing tool results or errors", () => {
+    const messages = [
+      { seq: 1, type: "agent.thinking", content: "Considering the error output" },
+      { seq: 2, type: "agent.message", content: "The command succeeded" },
+      { seq: 3, type: "tool_result", call_id: "success", output: "0 errors" },
+      { seq: 4, type: "tool_result", call_id: "failure", output: "Tool failed\npermission denied" },
+      { seq: 5, type: "error", content: "Session unavailable" },
+    ];
+    expect(TaskMessageListSchema.parse(messages)).toMatchObject([
+      { ...messages[0], type: "thinking" },
+      { ...messages[1], type: "text" },
+      ...messages.slice(2),
+    ]);
+  });
+
   it("preserves call IDs and tolerates old or malformed optional identity", () => {
     const base = { task_id: "task-1", seq: 1, type: "tool_result", output: "ok" };
     const parsed = parseWithFallback<{ call_id?: string; output?: string }[]>(
@@ -2892,6 +2946,16 @@ describe("AgentActivityBucketListSchema duration", () => {
   });
 });
 
+describe("Agents API stop state", () => {
+  it("preserves stop progress and ignores absent or malformed values", () => {
+    for (const state of ["stopping", "unconfirmed", "confirmed"]) {
+      expect(AgentTaskSchema.parse({ id: "run", agents_api_stop: state }).agents_api_stop).toBe(state);
+    }
+    expect(AgentTaskSchema.parse({ id: "run" }).agents_api_stop).toBeUndefined();
+    expect(AgentTaskSchema.parse({ id: "run", agents_api_stop: "unknown" }).agents_api_stop).toBeUndefined();
+  });
+});
+
 describe("task usage credits", () => {
   const slice = {
     provider: "qoder_cloud",
@@ -2911,10 +2975,10 @@ describe("task usage credits", () => {
     expect(parsed.usage?.[1]?.credits_micros).toBeUndefined();
   });
 
-  it("drops malformed credits without losing the usage row", () => {
+  it.each(["lots", -1, 0.5, Number.MAX_SAFE_INTEGER + 1])("drops invalid credits %s without losing the usage row", (credits_micros) => {
     const parsed = AgentTaskSchema.parse({
       id: "run",
-      usage: [{ ...slice, credits_micros: "lots" }],
+      usage: [{ ...slice, credits_micros }],
     });
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
@@ -2929,6 +2993,13 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
   });
+});
+
+it("preserves reported credit precision and treats an invalid reading as missing", () => {
+  const rows = [1_234_567, 0, null, -1, "bad"].map((credits_micros) => ({ credits_micros }));
+  for (const schema of [RuntimeUsageListSchema, DashboardUsageDailyListSchema]) {
+    expect(schema.parse(rows).map((row) => row.credits_micros)).toEqual([1_234_567, 0, undefined, undefined, undefined]);
+  }
 });
 
 describe("GitHubInstallationSchema permission health compatibility", () => {

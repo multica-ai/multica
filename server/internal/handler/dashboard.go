@@ -204,12 +204,16 @@ type DashboardUsageDailyResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks int64 `json:"cost_usd_ticks"`
+	// CreditsMicros is the provider's own credit charge (millionths) summed
+	// over the bucket. Absent means no run behind the bucket reported
+	// credits; a reported zero survives as 0. Never derived from tokens.
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
+	TaskCount                int32  `json:"task_count"`
 }
 
 // GetDashboardUsageDaily returns per-(date, model) token rows for the
@@ -263,10 +267,23 @@ func (h *Handler) listDashboardUsageDaily(
 	if err != nil {
 		return nil, err
 	}
+	creditsRows, err := h.Queries.ListDashboardUsageCreditsDaily(ctx, db.ListDashboardUsageCreditsDailyParams{
+		WorkspaceID: workspaceID,
+		Tz:          tz,
+		Since:       since,
+		ProjectID:   projectID,
+		SquadScope:  squadScope,
+		SquadID:     squadID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	positions := make(map[dailyCreditsKey]int, len(rows))
 	resp := make([]DashboardUsageDailyResponse, len(rows))
 	for i, row := range rows {
+		date := row.Date.Time.Format("2006-01-02")
 		resp[i] = DashboardUsageDailyResponse{
-			Date:                     row.Date.Time.Format("2006-01-02"),
+			Date:                     date,
 			Provider:                 row.Provider,
 			Model:                    row.Model,
 			InputTokens:              row.InputTokens,
@@ -280,8 +297,44 @@ func (h *Handler) listDashboardUsageDaily(
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
 			TaskCount:                row.TaskCount,
 		}
+		positions[dailyCreditsKey{resp[i].Date, resp[i].Provider, resp[i].Model}] = i
+	}
+	for _, c := range creditsRows {
+		key := dailyCreditsKey{c.Date.Time.Format("2006-01-02"), c.Provider, c.Model}
+		if i, ok := positions[key]; ok {
+			resp[i].CreditsMicros = &c.CreditsMicros
+		} else {
+			resp = append(resp, DashboardUsageDailyResponse{Date: c.Date.Time.Format("2006-01-02"), Provider: c.Provider, Model: c.Model, CreditsMicros: &c.CreditsMicros})
+		}
 	}
 	return resp, nil
+}
+
+// dailyCreditsKey matches a credits detail row to its token rollup row: both
+// side group by calendar day (in the viewer tz), LOWER(provider) and model.
+type dailyCreditsKey struct{ date, provider, model string }
+
+// agentCreditsKey matches credits to a per-agent rollup row.
+type agentCreditsKey struct{ agentID, provider, model string }
+
+// squadCreditsKey matches credits to a per-squad rollup row. squadID is "" for
+// standalone runs, matching uuidToString(nil).
+type squadCreditsKey struct{ squadID, agentID, provider, model string }
+
+// addCreditsPtr folds two optional credit totals. nil means "not reported";
+// a nil plus a reported figure keeps the reported figure, and two reported
+// figures add. This preserves "missing = —" vs a real 0 across restricted
+// bucket folding.
+func addCreditsPtr(dst, src *int64) *int64 {
+	if src == nil {
+		return dst
+	}
+	if dst == nil {
+		v := *src
+		return &v
+	}
+	v := *dst + *src
+	return &v
 }
 
 // DashboardUsageByAgentResponse is one (agent, provider, model) row. provider
@@ -300,12 +353,16 @@ type DashboardUsageByAgentResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks int64 `json:"cost_usd_ticks"`
+	// CreditsMicros is the provider's own credit charge (millionths) summed
+	// over the bucket. Absent means no run behind the bucket reported
+	// credits; a reported zero survives as 0. Never derived from tokens.
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
+	TaskCount                int32  `json:"task_count"`
 }
 
 // GetDashboardUsageByAgent returns per-(agent, model) token aggregates
@@ -381,6 +438,7 @@ func foldRestrictedUsageByAgent(
 			dst.CacheReadTokens += src.CacheReadTokens
 			dst.CacheWriteTokens += src.CacheWriteTokens
 			dst.CostUSDTicks += src.CostUSDTicks
+			dst.CreditsMicros = addCreditsPtr(dst.CreditsMicros, src.CreditsMicros)
 			dst.UncostedInputTokens += src.UncostedInputTokens
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens
@@ -409,6 +467,19 @@ func (h *Handler) listDashboardUsageByAgent(
 	if err != nil {
 		return nil, err
 	}
+	// Credits come from the raw detail table (the hourly rollup has no credits
+	// column); fold them onto the matching per-(agent, provider, model) rows.
+	creditsRows, err := h.Queries.ListDashboardUsageCreditsByAgent(ctx, db.ListDashboardUsageCreditsByAgentParams{
+		WorkspaceID: workspaceID,
+		Since:       since,
+		ProjectID:   projectID,
+		SquadScope:  squadScope,
+		SquadID:     squadID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	positions := make(map[agentCreditsKey]int, len(rows))
 	resp := make([]DashboardUsageByAgentResponse, len(rows))
 	for i, row := range rows {
 		resp[i] = DashboardUsageByAgentResponse{
@@ -426,6 +497,15 @@ func (h *Handler) listDashboardUsageByAgent(
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
 			TaskCount:                row.TaskCount,
 		}
+		positions[agentCreditsKey{resp[i].AgentID, resp[i].Provider, resp[i].Model}] = i
+	}
+	for _, c := range creditsRows {
+		key := agentCreditsKey{uuidToString(c.AgentID), c.Provider, c.Model}
+		if i, ok := positions[key]; ok {
+			resp[i].CreditsMicros = &c.CreditsMicros
+		} else {
+			resp = append(resp, DashboardUsageByAgentResponse{AgentID: uuidToString(c.AgentID), Provider: c.Provider, Model: c.Model, CreditsMicros: &c.CreditsMicros})
+		}
 	}
 	return resp, nil
 }
@@ -435,15 +515,19 @@ func (h *Handler) listDashboardUsageByAgent(
 // lets the client aggregate squad totals and render inline member breakdowns
 // from one response while preserving per-model client pricing.
 type DashboardUsageBySquadResponse struct {
-	SquadID                  string `json:"squad_id"`
-	AgentID                  string `json:"agent_id"`
-	Provider                 string `json:"provider"`
-	Model                    string `json:"model"`
-	InputTokens              int64  `json:"input_tokens"`
-	OutputTokens             int64  `json:"output_tokens"`
-	CacheReadTokens          int64  `json:"cache_read_tokens"`
-	CacheWriteTokens         int64  `json:"cache_write_tokens"`
-	CostUSDTicks             int64  `json:"cost_usd_ticks"`
+	SquadID          string `json:"squad_id"`
+	AgentID          string `json:"agent_id"`
+	Provider         string `json:"provider"`
+	Model            string `json:"model"`
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	CacheReadTokens  int64  `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	CostUSDTicks     int64  `json:"cost_usd_ticks"`
+	// CreditsMicros is the provider's own credit charge (millionths) summed
+	// over the bucket. Absent means no run behind the bucket reported
+	// credits; a reported zero survives as 0. Never derived from tokens.
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
 	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
@@ -489,6 +573,21 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to list usage by squad")
 		return
 	}
+	// Credits from the raw detail table (the hourly rollup has no credits
+	// column), folded onto the matching per-(squad, agent, provider, model)
+	// rows.
+	creditsRows, err := h.Queries.ListDashboardUsageCreditsBySquad(r.Context(), db.ListDashboardUsageCreditsBySquadParams{
+		WorkspaceID: parseUUID(workspaceID),
+		Since:       since,
+		ProjectID:   projectID,
+		SquadScope:  squadScope,
+		SquadID:     squadID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list usage credits by squad")
+		return
+	}
+	positions := make(map[squadCreditsKey]int, len(rows))
 	resp := make([]DashboardUsageBySquadResponse, len(rows))
 	for i, row := range rows {
 		resp[i] = DashboardUsageBySquadResponse{
@@ -506,6 +605,15 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
 			TaskCount:                row.TaskCount,
+		}
+		positions[squadCreditsKey{resp[i].SquadID, resp[i].AgentID, resp[i].Provider, resp[i].Model}] = i
+	}
+	for _, c := range creditsRows {
+		key := squadCreditsKey{uuidToString(c.SquadID), uuidToString(c.AgentID), c.Provider, c.Model}
+		if i, ok := positions[key]; ok {
+			resp[i].CreditsMicros = &c.CreditsMicros
+		} else {
+			resp = append(resp, DashboardUsageBySquadResponse{SquadID: uuidToString(c.SquadID), AgentID: uuidToString(c.AgentID), Provider: c.Provider, Model: c.Model, CreditsMicros: &c.CreditsMicros})
 		}
 	}
 	writeJSON(w, http.StatusOK, foldRestrictedUsageBySquad(resp, restricted))
@@ -532,6 +640,7 @@ func foldRestrictedUsageBySquad(
 			dst.CacheReadTokens += src.CacheReadTokens
 			dst.CacheWriteTokens += src.CacheWriteTokens
 			dst.CostUSDTicks += src.CostUSDTicks
+			dst.CreditsMicros = addCreditsPtr(dst.CreditsMicros, src.CreditsMicros)
 			dst.UncostedInputTokens += src.UncostedInputTokens
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens

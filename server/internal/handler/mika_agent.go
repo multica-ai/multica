@@ -2,20 +2,21 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strings"
 
-	"encoding/json"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsapiruntime"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
-	"log/slog"
-	"net/http"
 )
 
 // Mika's product-defined identity. These are server constants on purpose: the
@@ -47,6 +48,9 @@ var mikaAgentDescriptions = map[string]string{
 type createMikaAgentRequest struct {
 	RuntimeID string `json:"runtime_id"`
 	Language  string `json:"language"`
+	// Mika needs the remote agent ID to resolve its model and tools.
+	AgentID       string `json:"agent_id"`
+	EnvironmentID string `json:"environment_id"`
 	// Model is the runtime model Mika should run on. Optional: empty means
 	// "whatever the runtime defaults to", which is what every deployment
 	// without per-agent model support gets anyway.
@@ -124,7 +128,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		WorkspaceID: wsUUID,
 		SystemKey:   pgtype.Text{String: service.MikaSystemKey, Valid: true},
 	}); err == nil {
-		return refuseArchivedMika(w, existing)
+		return h.reuseMikaAgent(w, r, existing, req.AgentID, req.EnvironmentID, nil)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to look up the workspace agent")
 		return db.Agent{}, false, false
@@ -171,14 +175,13 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		WorkspaceID: wsUUID,
 		SystemKey:   pgtype.Text{String: service.MikaSystemKey, Valid: true},
 	}); err == nil {
-		return refuseArchivedMika(w, existing)
+		return h.reuseMikaAgent(w, r, existing, req.AgentID, req.EnvironmentID, tx)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to look up the workspace agent")
 		return db.Agent{}, false, false
 	}
 
-	// Existing Mika requests return above without changing a binding. A new
-	// Mika must serialize authorization and INSERT with runtime revocation.
+	// Serialize new Mika provisioning with runtime access revocation.
 	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), wsUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "workspace not found")
@@ -196,6 +199,16 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		writeError(w, http.StatusForbidden, "you cannot bind an agent to this runtime")
 		return db.Agent{}, false, false
 	}
+	runtimeConfig, err := mikaRuntimeConfig(runtime.Provider, req.AgentID, req.EnvironmentID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return db.Agent{}, false, false
+	}
+	model := strings.TrimSpace(req.Model)
+	if runtime.Provider == agentsapiruntime.Provider {
+		// Leave model selection to the remote agent.
+		model = ""
+	}
 
 	created, err := qtx.CreateSystemUserAgent(r.Context(), db.CreateSystemUserAgentParams{
 		WorkspaceID:        wsUUID,
@@ -204,7 +217,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		AvatarUrl:          pgtype.Text{String: mikaAgentAvatarURL, Valid: true},
 		RuntimeMode:        runtime.RuntimeMode,
 		RuntimeID:          runtime.ID,
-		Model:              pgtype.Text{String: strings.TrimSpace(req.Model), Valid: strings.TrimSpace(req.Model) != ""},
+		Model:              pgtype.Text{String: model, Valid: model != ""},
 		Visibility:         mikaAgentVisibility,
 		PermissionMode:     mikaAgentPermissionMode,
 		MaxConcurrentTasks: mikaAgentMaxConcurrency,
@@ -215,6 +228,17 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		slog.Warn("create mika agent failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to create the workspace agent")
 		return db.Agent{}, false, false
+	}
+	if len(runtimeConfig) > 0 {
+		created, err = qtx.UpdateAgent(r.Context(), db.UpdateAgentParams{
+			ID:            created.ID,
+			RuntimeConfig: runtimeConfig,
+		})
+		if err != nil {
+			slog.Warn("save mika runtime config failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
+			writeError(w, http.StatusInternalServerError, "failed to save the workspace agent")
+			return db.Agent{}, false, false
+		}
 	}
 	// Workspace-invocable: every member may chat with Mika and assign it work.
 	if err := replaceInvocationTargetsWithQueries(r.Context(), qtx, created.ID, parseUUID(userID), []targetSpec{
@@ -236,15 +260,81 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 	return created, true, true
 }
 
-// refuseArchivedMika resolves an existing Mika row for resolveMikaAgent. An
-// archived Mika is a workspace's decision to stop using her: neither restore
-// her behind that decision nor provision a second one past it.
-func refuseArchivedMika(w http.ResponseWriter, existing db.Agent) (db.Agent, bool, bool) {
-	if existing.ArchivedAt.Valid {
+// reuseMikaAgent can repair an existing binding through the creation flow.
+// Only the owner or a workspace admin may change it.
+func (h *Handler) reuseMikaAgent(
+	w http.ResponseWriter,
+	r *http.Request,
+	agent db.Agent,
+	agentID, environmentID string,
+	tx pgx.Tx,
+) (db.Agent, bool, bool) {
+	if agent.ArchivedAt.Valid {
 		writeError(w, http.StatusConflict, "Mika is archived in this workspace; restore her from the Agents page to use her again")
 		return db.Agent{}, false, false
 	}
-	return existing, false, true
+	if agentID == "" {
+		return agent, false, true
+	}
+	runtime, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, agent.RuntimeID)
+	if err != nil || runtime.Provider != agentsapiruntime.Provider {
+		return agent, false, true
+	}
+	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(agent.WorkspaceID))
+	if err != nil ||
+		(!roleAllowed(member.Role, "owner", "admin") &&
+			uuidToString(agent.OwnerID) != requestUserID(r)) {
+		// Other members can still use the existing binding.
+		return agent, false, true
+	}
+	runtimeConfig, err := mikaRuntimeConfig(runtime.Provider, agentID, environmentID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return db.Agent{}, false, false
+	}
+	if tx == nil {
+		tx, err = h.TxStarter.Begin(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to start agent update")
+			return db.Agent{}, false, false
+		}
+		defer tx.Rollback(r.Context())
+	}
+	qtx := h.Queries.WithTx(tx)
+	// Archiving, transferring ownership or rebinding the runtime can race the lookup above.
+	current, err := qtx.GetAgentForClaimUpdate(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock the workspace agent")
+		return db.Agent{}, false, false
+	}
+	if current.ArchivedAt.Valid || current.OwnerID != agent.OwnerID || current.RuntimeID != agent.RuntimeID {
+		writeError(w, http.StatusConflict, "Mika changed in this workspace; refresh before updating her binding")
+		return db.Agent{}, false, false
+	}
+	updated, err := qtx.UpdateAgent(r.Context(), db.UpdateAgentParams{
+		ID:            agent.ID,
+		RuntimeConfig: runtimeConfig,
+	})
+	if err != nil || tx.Commit(r.Context()) != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save the workspace agent")
+		return db.Agent{}, false, false
+	}
+	return updated, false, true
+}
+
+func mikaRuntimeConfig(provider, agentID, environmentID string) ([]byte, error) {
+	if provider != agentsapiruntime.Provider {
+		return nil, nil
+	}
+	raw, err := json.Marshal(map[string]string{"agent_id": agentID, "environment_id": environmentID})
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := agentsapiruntime.ParseAgentConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(cfg)
 }
 
 func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request, agent db.Agent, workspaceID, userID, sessionTitle string, created bool) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
@@ -62,6 +63,8 @@ func TestCreateComment_MixedMentionSurfacesPartialTriggerOutcomes(t *testing.T) 
 	// Create the comment: it must save (201) and report partial outcomes.
 	w := httptest.NewRecorder()
 	r := withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)
+	key := newCommentIdempotencyKey(t)
+	r.Header.Set("Idempotency-Key", key)
 	testHandler.CreateComment(w, r)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("CreateComment: expected 201 (comment must save despite blocked mention), got %d: %s", w.Code, w.Body.String())
@@ -77,6 +80,12 @@ func TestCreateComment_MixedMentionSurfacesPartialTriggerOutcomes(t *testing.T) 
 		t.Fatalf("trigger_outcomes = %+v, want 2 (one queued, one blocked)", resp.TriggerOutcomes)
 	}
 
+	replay := httptest.NewRecorder()
+	testHandler.CreateComment(replay, idempotentCommentRequest(issueID, key, map[string]any{"content": content}))
+	var repeated CommentResponse
+	if replay.Code != 200 || json.Unmarshal(replay.Body.Bytes(), &repeated) != nil || repeated.DispatchUnconfirmed || repeated.ID != resp.ID || !reflect.DeepEqual(repeated.TriggerOutcomes, resp.TriggerOutcomes) {
+		t.Fatalf("dispatch replay lost its outcomes: %d %+v", replay.Code, repeated)
+	}
 	allowed := findCommentOutcome(t, resp.TriggerOutcomes, allowedAgentID)
 	if allowed.TargetType != "agent" || allowed.Status != DispatchQueued {
 		t.Errorf("allowed outcome = %+v, want agent/queued", allowed)
@@ -84,6 +93,17 @@ func TestCreateComment_MixedMentionSurfacesPartialTriggerOutcomes(t *testing.T) 
 	blocked := findCommentOutcome(t, resp.TriggerOutcomes, squadID)
 	if blocked.TargetType != "squad" || blocked.Status != DispatchBlocked || blocked.ReasonCode != ReasonInvocationNotAllowed {
 		t.Errorf("blocked outcome = %+v, want squad/blocked/invocation_not_allowed", blocked)
+	}
+
+	// A crash after the comment commit may leave no durable dispatch result.
+	if _, err := testPool.Exec(ctx, "UPDATE comment_idempotency_receipt SET trigger_outcomes=NULL WHERE comment_id=$1", resp.ID); err != nil {
+		t.Fatal(err)
+	}
+	replay = httptest.NewRecorder()
+	testHandler.CreateComment(replay, idempotentCommentRequest(issueID, key, map[string]any{"content": content}))
+	var uncertain CommentResponse
+	if replay.Code != 200 || json.Unmarshal(replay.Body.Bytes(), &uncertain) != nil || !uncertain.DispatchUnconfirmed || uncertain.ID != resp.ID {
+		t.Fatalf("expected an unconfirmed dispatch for the existing comment, got %d %+v", replay.Code, uncertain)
 	}
 
 	// The allowed agent ran; the private leader was never enqueued.

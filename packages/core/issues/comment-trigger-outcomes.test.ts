@@ -27,6 +27,19 @@ describe("comment trigger outcomes", () => {
     expect(parseCommentTriggerOutcomes("nope")).toEqual([]);
   });
 
+  it("keeps a dispatch task ID and ignores a malformed optional ID", () => {
+    const taskId = "3521c97f-4168-4e19-9704-dbe9c4e3efce";
+    const queued = { target_type: "agent", target_id: "a1", status: "queued", reason_code: "queued" };
+    const [valid, malformed, omitted] = parseCommentTriggerOutcomes([
+      { ...queued, task_id: taskId },
+      { ...queued, task_id: 9 },
+      queued,
+    ]);
+    expect(valid?.task_id).toBe(taskId);
+    expect(malformed?.task_id).toBeUndefined();
+    expect(omitted?.task_id).toBeUndefined();
+  });
+
   it("treats only queued/coalesced/deferred as handled; blocked warns", () => {
     const raw = [
       { target_type: "agent", target_id: "a1", status: "queued", reason_code: "queued" },

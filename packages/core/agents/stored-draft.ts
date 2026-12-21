@@ -16,7 +16,9 @@ export function toStoredAgentDraft(
     avatar_url: draft.avatarUrl,
     default_avatar_url: draft.defaultAvatarUrl,
     model: draft.model,
-    qoder_agent_id: draft.qoderAgentId,
+    remote_agent_id: draft.remoteAgentId,
+    environment_id: draft.environmentId || undefined,
+    ...(draft.qoderAgentId !== undefined ? { qoder_agent_id: draft.qoderAgentId } : {}),
     thinking_level: draft.thinkingLevel,
     service_tier: draft.serviceTier,
     skill_ids: [...draft.skillIds],
@@ -46,7 +48,9 @@ export function fromStoredAgentDraft(
     defaultAvatarUrl: stored.default_avatar_url,
     runtimeId,
     model: stored.model,
-    qoderAgentId: stored.qoder_agent_id ?? "",
+    ...(stored.environment_id ? { environmentId: stored.environment_id } : {}),
+    remoteAgentId: stored.remote_agent_id ?? "",
+    ...(stored.qoder_agent_id !== undefined ? { qoderAgentId: stored.qoder_agent_id } : {}),
     thinkingLevel: stored.thinking_level,
     serviceTier: stored.service_tier,
     skillIds: new Set(stored.skill_ids),
@@ -65,5 +69,7 @@ export function storedAgentDraftsEqual(
   a: StoredAgentDraft,
   b: StoredAgentDraft,
 ): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  const comparable = ({ remote_agent_id, qoder_agent_id, ...fields }: StoredAgentDraft) =>
+    JSON.stringify({ ...fields, remote_agent_id: remote_agent_id ?? "", qoder_agent_id });
+  return comparable(a) === comparable(b);
 }

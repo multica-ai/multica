@@ -1,6 +1,5 @@
 import { vi, it, expect, beforeEach, afterEach, describe } from "vitest";
 import {
-  render,
   screen,
   fireEvent,
   waitFor,
@@ -8,11 +7,11 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { I18nProvider } from "@multica/core/i18n/react";
+import type { SupportedLocale } from "@multica/core/i18n";
+import { renderWithI18n } from "../../test/i18n";
 import type { AgentRuntime } from "@multica/core/types";
-import enCommon from "../../locales/en/common.json";
-import enLayout from "../../locales/en/layout.json";
-import enRuntimes from "../../locales/en/runtimes.json";
+import type { ManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
+import { AgentsApiDetailPage } from "./agents-api-detail-page";
 import { isQoderLocator, QoderDetailPage } from "./qoder-detail-page";
 
 const { ApiError, mocks, nav } = vi.hoisted(() => {
@@ -29,15 +28,22 @@ const { ApiError, mocks, nav } = vi.hoisted(() => {
     ApiError,
     mocks: {
       getQoderConnection: vi.fn(),
+      getAgentsApiConnection: vi.fn(),
       listMembers: vi.fn(),
       listRuntimes: vi.fn(),
       listAgents: vi.fn(),
       stopQoderConnection: vi.fn(),
+      stopAgentsApiConnection: vi.fn(),
       saveQoderConnection: vi.fn(),
+      saveAgentsApiConnection: vi.fn(),
       resumeQoderConnection: vi.fn(),
+      resumeAgentsApiConnection: vi.fn(),
       disconnectQoderConnection: vi.fn(),
+      disconnectAgentsApiConnection: vi.fn(),
       listQoderEnvironments: vi.fn(),
+      listAgentsApiEnvironments: vi.fn(),
       checkQoderConnection: vi.fn(),
+      checkAgentsApiConnection: vi.fn(),
     },
     nav: { push: vi.fn(), replace: vi.fn() },
   };
@@ -104,6 +110,8 @@ const connection = {
 
 beforeEach(() => {
   mocks.getQoderConnection.mockResolvedValue(connection);
+  mocks.getAgentsApiConnection.mockResolvedValue({ ...connection, passTokenViaEnvironment: false });
+  mocks.listAgentsApiEnvironments.mockResolvedValue([{ id: "env_one", name: "Web environment" }]);
   mocks.listMembers.mockResolvedValue([{ user_id: "owner", role: "owner" }]);
   mocks.listRuntimes.mockResolvedValue([
     { id: "rt_qoder", provider: "qoder_cloud", status: "online", visibility: "public" },
@@ -124,22 +132,34 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function mount() {
+function mount(provider: ManagedCloudProvider = "qoder_cloud", locale: SupportedLocale = "en") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
-    <I18nProvider
-      locale="en"
-      resources={{ en: { common: enCommon, layout: enLayout, runtimes: enRuntimes } }}
-    >
-      <QueryClientProvider client={client}>
-        <QoderDetailPage />
-      </QueryClientProvider>
-    </I18nProvider>,
+  renderWithI18n(
+    <QueryClientProvider client={client}>
+      {provider === "agents_api" ? <AgentsApiDetailPage /> : <QoderDetailPage />}
+    </QueryClientProvider>,
+    { locale },
   );
   return client;
 }
+
+it("omits repository authorization for Agents API", async () => {
+  const client = mount("agents_api");
+  await screen.findByRole("heading", { name: "ContextDB Agents API" });
+  expect(screen.queryByText("GitHub authorization")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add repository" })).not.toBeInTheDocument();
+  client.clear();
+});
+
+it("uses the active locale for shared actions and the Agents API pause dialog", async () => {
+  const client = mount("agents_api", "zh-Hans");
+  fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByRole("heading", { name: "暂停 ContextDB Agents API？" })).toBeInTheDocument();
+  client.clear();
+});
 
 describe("isQoderLocator", () => {
   const runtimes = [
@@ -328,6 +348,31 @@ it("asks for a new token when the region changes", async () => {
   client.clear();
 });
 
+it("lets Agents API pass the task token through session environment", async () => {
+  mocks.getAgentsApiConnection.mockResolvedValue({
+    ...connection,
+    name: "ContextDB Agents API",
+    baseUrl: "https://agents.example.test/api/v1/cloud",
+    repositories: [],
+    passTokenViaEnvironment: false,
+  });
+  const client = mount("agents_api");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByRole("combobox", { name: "Environment" })).not.toBeInTheDocument();
+  fireEvent.click(
+    within(dialog).getByRole("switch", {
+      name: "Pass Multica token through session environment",
+    }),
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Test and save" }));
+  await waitFor(() => expect(mocks.saveAgentsApiConnection).toHaveBeenCalledTimes(1));
+  expect(mocks.saveAgentsApiConnection.mock.calls[0]![1]).toMatchObject({
+    passTokenViaEnvironment: true,
+  });
+  client.clear();
+});
+
 it("adds a repository and keeps the saved tokens", async () => {
   const client = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Add repository" }));
@@ -389,8 +434,10 @@ it("removes a repository after confirming", async () => {
   client.clear();
 });
 
-it("edits the execution limits", async () => {
-  const client = mount();
+it.each(["qoder_cloud", "agents_api"] as const)("edits the execution limits via %s", async (provider) => {
+  const save = provider === "agents_api" ? mocks.saveAgentsApiConnection : mocks.saveQoderConnection;
+  const other = provider === "agents_api" ? mocks.saveQoderConnection : mocks.saveAgentsApiConnection;
+  const client = mount(provider);
   fireEvent.click(
     await screen.findByRole("button", { name: "Edit execution settings" }),
   );
@@ -399,9 +446,73 @@ it("edits the execution limits", async () => {
     target: { value: "5" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(mocks.saveQoderConnection).toHaveBeenCalledTimes(1));
-  const input = mocks.saveQoderConnection.mock.calls[0]![1];
-  expect(input).toMatchObject({ maxConcurrency: 5, runTimeoutMinutes: 60, qoderToken: "" });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const input = save.mock.calls[0]![1];
+  expect(input).toMatchObject({ maxConcurrency: 5, runTimeoutMinutes: 60,
+    ...(provider === "agents_api" ? { token: "", passTokenViaEnvironment: false } : { qoderToken: "" }) });
   expect(input).not.toHaveProperty("githubTokens");
+  expect(other).not.toHaveBeenCalled();
+  client.clear();
+});
+
+it("shows the Agents API ranges and saves both upper bounds", async () => {
+  const client = mount("agents_api");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit execution settings" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("1–1000")).toBeVisible();
+  expect(within(dialog).getByText("5–1440")).toBeVisible();
+  fireEvent.change(within(dialog).getByLabelText(/Concurrent runs/), {
+    target: { value: "1000" },
+  });
+  const timeout = within(dialog).getByLabelText(/Run timeout/);
+  fireEvent.change(timeout, { target: { value: "1441" } });
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  fireEvent.change(timeout, { target: { value: "1440" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.saveAgentsApiConnection).toHaveBeenCalledTimes(1));
+  expect(mocks.saveAgentsApiConnection.mock.calls[0]![1]).toMatchObject({
+    maxConcurrency: 1000,
+    runTimeoutMinutes: 1440,
+  });
+  client.clear();
+});
+
+it("rejects 1001 concurrent runs for Agents API", async () => {
+  const client = mount("agents_api");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit execution settings" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(/Concurrent runs/), {
+    target: { value: "1001" },
+  });
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(
+    within(dialog).getByText("Enter a whole number from 1 to 1000."),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByLabelText(/Concurrent runs/)).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  expect(mocks.saveAgentsApiConnection).not.toHaveBeenCalled();
+  client.clear();
+});
+
+it("restores the queue hint once concurrent runs are back in range", async () => {
+  const client = mount("agents_api");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit execution settings" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  const input = within(dialog).getByLabelText(/Concurrent runs/);
+  fireEvent.change(input, { target: { value: "1001" } });
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("1 to 1000");
+  fireEvent.change(input, { target: { value: "1000" } });
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  expect(
+    within(dialog).getByText("Runs beyond this limit wait in the queue."),
+  ).toBeInTheDocument();
   client.clear();
 });

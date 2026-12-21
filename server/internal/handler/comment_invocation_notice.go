@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -18,55 +20,96 @@ import (
 )
 
 func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issue, comment db.Comment, outcomes []CommentTriggerOutcome) {
-	var denied []CommentTriggerOutcome
-	for _, outcome := range outcomes {
+	h.noteCommentTriggerOutcomes(ctx, issue, comment, outcomes, "These mentions did not start", func(reason DispatchReasonCode) string {
 		// invocation_not_allowed hides private/foreign targets;
 		// target_unavailable covers malformed mention ids and targets that are
 		// gone (archived agent, missing squad). Both leave the mention looking
 		// successful on the saved comment, so both need a receipt. Runtime
 		// refusals are excluded: noteBlockedRuntimeTargets already leaves their
 		// own, more specific notice.
-		if outcome.Status == DispatchBlocked &&
-			(outcome.ReasonCode == ReasonInvocationNotAllowed || outcome.ReasonCode == ReasonTargetUnavailable) {
-			denied = append(denied, outcome)
+		if reason == ReasonInvocationNotAllowed || reason == ReasonTargetUnavailable {
+			return "Target not found or permission not granted."
 		}
-	}
-	if len(denied) == 0 {
-		return
-	}
+		return ""
+	})
+}
+
+func (h *Handler) noteSquadReplyDispatchBlocked(ctx context.Context, issue db.Issue, comment db.Comment, outcomes []CommentTriggerOutcome) {
+	h.noteCommentTriggerOutcomes(ctx, issue, comment, outcomes, "Dispatch was blocked or unconfirmed for these mentions", func(reason DispatchReasonCode) string {
+		switch reason {
+		case ReasonInvocationNotAllowed, ReasonTargetUnavailable:
+			return "" // The existing invocation notice covers these reasons.
+		case ReasonInternalError:
+			return "Dispatch could not be confirmed. Check the issue's runs before retrying."
+		default:
+			return dispatchBlockedFallbackMessage(reason) + "."
+		}
+	})
+}
+
+func (h *Handler) noteCommentTriggerOutcomes(ctx context.Context, issue db.Issue, comment db.Comment, outcomes []CommentTriggerOutcome, heading string, message func(DispatchReasonCode) string) {
+	var content strings.Builder
+	var labels map[string]string
 	// Labels come only from the submitted text. Resolving a denied target's
 	// name or runtime here would reveal information the caller cannot access.
-	labels := make(map[string]string)
-	for _, match := range util.MentionRe.FindAllStringSubmatch(comment.Content, -1) {
-		key := match[2] + ":" + match[3]
-		if _, exists := labels[key]; !exists {
-			labels[key] = match[1]
+	for _, outcome := range outcomes {
+		if outcome.Status != DispatchBlocked {
+			continue
 		}
-	}
-	var content strings.Builder
-	fmt.Fprintf(&content, "These mentions did not start when the parent comment was submitted on %s:\n", comment.UpdatedAt.Time.UTC().Format("Jan 2, 2006 at 15:04:05 MST"))
-	for _, outcome := range denied {
+		reason := message(outcome.ReasonCode)
+		if reason == "" {
+			continue
+		}
+		if labels == nil {
+			labels = make(map[string]string)
+			for _, match := range util.MentionRe.FindAllStringSubmatch(comment.Content, -1) {
+				key := match[2] + ":" + match[3]
+				if _, exists := labels[key]; !exists {
+					labels[key] = match[1]
+				}
+			}
+			fmt.Fprintf(&content, "%s when the parent comment was submitted on %s:\n", heading, comment.UpdatedAt.Time.UTC().Format("Jan 2, 2006 at 15:04:05 MST"))
+		}
 		label := labels[outcome.TargetType+":"+outcome.TargetID]
 		if label == "" {
 			label = outcome.TargetType + " " + outcome.TargetID
 		}
-		fmt.Fprintf(&content, "\n- **%s**: Target not found or permission not granted.", escapeMarkdownInline(label))
+		fmt.Fprintf(&content, "\n- **%s**\n  %s", escapeMarkdownInline(label), reason)
 	}
-	h.noteTriggerFailure(ctx, issue, content.String(), comment.ID)
+	if content.Len() != 0 {
+		h.noteTriggerFailure(ctx, issue, content.String(), comment.ID)
+	}
+}
+
+func (h *Handler) noteSquadReplyDispatchUnconfirmed(ctx context.Context, issue db.Issue, comment db.Comment) {
+	if isNoteComment(comment.Content) || !hasAgentOrSquadMention(util.ParseMentions(comment.Content)) {
+		return
+	}
+	// A retry can arrive before the original dispatch finishes. Record the
+	// uncertainty once per comment, without saying that no task was started.
+	id := pgtype.UUID{Bytes: uuid.NewSHA1(comment.ID.Bytes, []byte("squad-reply-dispatch-unconfirmed")), Valid: true}
+	const content = "Dispatch could not be confirmed at the time of the request. Check the issue's runs before retrying."
+	h.writeTriggerFailureNotice(ctx, issue, id, content, comment.ID)
 }
 
 // noteTriggerFailure extends the existing runtime refusal comments. Notices
 // are best-effort and bypass the comment-trigger pipeline to avoid new runs.
 func (h *Handler) noteTriggerFailure(ctx context.Context, issue db.Issue, content string, parentID pgtype.UUID, logAttrs ...slog.Attr) {
+	h.writeTriggerFailureNotice(ctx, issue, dbid.NewV7(), content, parentID, logAttrs...)
+}
+
+func (h *Handler) writeTriggerFailureNotice(ctx context.Context, issue db.Issue, id pgtype.UUID, content string, parentID pgtype.UUID, logAttrs ...slog.Attr) {
 	params := db.CreateCommentParams{
-		ID: dbid.NewV7(), IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
+		ID: id, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
 		AuthorType: "system", AuthorID: pgtype.UUID{Valid: true},
 		// A notice is cut to the comment limit rather than lost.
 		Content: fieldlimit.TruncateCommentContent(content), Type: "system", ParentID: parentID,
 	}
 	created, err := h.createTriggerFailureComment(ctx, params)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
+		var pgErr *pgconn.PgError
+		duplicate := errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "comment_pkey"
+		if !errors.Is(err, pgx.ErrNoRows) && !duplicate {
 			logAttrs = append(logAttrs, slog.Any("error", err), slog.String("issue_id", uuidToString(issue.ID)))
 			slog.LogAttrs(ctx, slog.LevelWarn, "trigger failure notice: create system comment failed", logAttrs...)
 		}

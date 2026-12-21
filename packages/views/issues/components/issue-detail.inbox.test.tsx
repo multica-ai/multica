@@ -1127,6 +1127,7 @@ describe("IssueDetail (inbox and activity)", () => {
       expect(slot.getAttribute("data-run-comment-id")).toBe(task.id);
       expectStatedOnce(slot);
       fireEvent.click(within(slot).getByRole("button", { name: "Retry run" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Resume if possible" }));
       await waitFor(() => expect(mockApiObj.rerunIssue).toHaveBeenCalledWith("issue-1", task.id));
     });
 
@@ -1349,6 +1350,7 @@ describe("IssueDetail (inbox and activity)", () => {
 
     await screen.findByText("API Error: 500 Internal server error");
     fireEvent.click(screen.getByRole("button", { name: "Retry run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume if possible" }));
 
     await waitFor(() => {
       expect(mockApiObj.rerunIssue).toHaveBeenCalledWith("issue-1", "task-failed");

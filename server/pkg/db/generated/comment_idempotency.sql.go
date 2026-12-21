@@ -74,7 +74,7 @@ func (q *Queries) DeleteCommentIdempotencyReceiptsBefore(ctx context.Context, ar
 }
 
 const getCommentIdempotencyReceipt = `-- name: GetCommentIdempotencyReceipt :one
-SELECT issue_id, comment_id, request_fingerprint FROM comment_idempotency_receipt
+SELECT issue_id, comment_id, request_fingerprint, trigger_outcomes FROM comment_idempotency_receipt
 WHERE workspace_id = $1 AND actor_type = $2 AND actor_id = $3 AND idempotency_key = $4
 `
 
@@ -89,6 +89,7 @@ type GetCommentIdempotencyReceiptRow struct {
 	IssueID            pgtype.UUID `json:"issue_id"`
 	CommentID          pgtype.UUID `json:"comment_id"`
 	RequestFingerprint []byte      `json:"request_fingerprint"`
+	TriggerOutcomes    []byte      `json:"trigger_outcomes"`
 }
 
 func (q *Queries) GetCommentIdempotencyReceipt(ctx context.Context, arg GetCommentIdempotencyReceiptParams) (GetCommentIdempotencyReceiptRow, error) {
@@ -99,6 +100,40 @@ func (q *Queries) GetCommentIdempotencyReceipt(ctx context.Context, arg GetComme
 		arg.IdempotencyKey,
 	)
 	var i GetCommentIdempotencyReceiptRow
-	err := row.Scan(&i.IssueID, &i.CommentID, &i.RequestFingerprint)
+	err := row.Scan(
+		&i.IssueID,
+		&i.CommentID,
+		&i.RequestFingerprint,
+		&i.TriggerOutcomes,
+	)
 	return i, err
+}
+
+const saveCommentDispatchResult = `-- name: SaveCommentDispatchResult :execrows
+UPDATE comment_idempotency_receipt SET trigger_outcomes = $6::jsonb
+WHERE workspace_id = $1 AND actor_type = $2 AND actor_id = $3 AND idempotency_key = $4 AND comment_id = $5
+`
+
+type SaveCommentDispatchResultParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	ActorType       string      `json:"actor_type"`
+	ActorID         pgtype.UUID `json:"actor_id"`
+	IdempotencyKey  string      `json:"idempotency_key"`
+	CommentID       pgtype.UUID `json:"comment_id"`
+	TriggerOutcomes []byte      `json:"trigger_outcomes"`
+}
+
+func (q *Queries) SaveCommentDispatchResult(ctx context.Context, arg SaveCommentDispatchResultParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveCommentDispatchResult,
+		arg.WorkspaceID,
+		arg.ActorType,
+		arg.ActorID,
+		arg.IdempotencyKey,
+		arg.CommentID,
+		arg.TriggerOutcomes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

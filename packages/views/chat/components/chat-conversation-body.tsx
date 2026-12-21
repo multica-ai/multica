@@ -284,6 +284,7 @@ export function ChatConversationBody({
 
       <ChatQueue
         tasks={conversation.displayQueuedTasks}
+        nativeSteer={conversation.nativeSteer}
         restoring={conversation.isRestoringQueuedEdit}
         wakeups={wakeups}
         headStatus={pendingTask?.status}

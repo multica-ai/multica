@@ -35,6 +35,12 @@
     "cost_squad_hint": "{{name}} целиком (включая делегированных участников)",
     "cost_squad_share_hint": "Через Squad {{cost}} ({{pct}}%)"
   },
+  "credit": {
+    "label": "Credit",
+    "trend_title_daily": "Кредиты за день",
+    "trend_title_weekly": "Кредиты за неделю",
+    "total_label": "Credit · {{days}} дн."
+  },
   "dim": {
     "label": "Интервал",
     "daily": "По дням",

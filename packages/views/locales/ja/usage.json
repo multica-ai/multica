@@ -35,6 +35,12 @@
     "cost_squad_hint": "{{name}} 全体（委任メンバー含む）",
     "cost_squad_share_hint": "Squad 経由 {{cost}}（{{pct}}%）"
   },
+  "credit": {
+    "label": "Credit",
+    "trend_title_daily": "日次クレジット",
+    "trend_title_weekly": "週次クレジット",
+    "total_label": "Credit · {{days}} 日"
+  },
   "dim": {
     "label": "間隔",
     "daily": "日別",

@@ -32,6 +32,9 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
     enabled: !!issueId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+    refetchInterval: (query) => query.state.data?.some((task) =>
+      task.agents_api_stop === "stopping" || task.agents_api_stop === "unconfirmed",
+    ) ? 3_000 : false,
   });
 }
 

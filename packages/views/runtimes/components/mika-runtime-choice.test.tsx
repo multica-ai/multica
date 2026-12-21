@@ -7,9 +7,19 @@ import type { AgentRuntime } from "@multica/core/types";
 import enAgents from "../../locales/en/agents.json";
 import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
-import { MikaRuntimeChoice } from "./mika-runtime-choice";
+import {
+  canStartMikaWithSelection,
+  MikaRuntimeChoice,
+} from "./mika-runtime-choice";
 
 vi.mock("@multica/core/api", () => ({ api: { listRuntimeModels: vi.fn() } }));
+vi.mock("../../agents/components/agents-api-agent-select", () => ({
+  AgentsApiAgentSelect: ({
+    value,
+  }: {
+    value: string;
+  }) => <div>{`agents_api:${value}`}</div>,
+}));
 
 const RESOURCES = {
   en: { agents: enAgents, common: enCommon, runtimes: enRuntimes },
@@ -18,6 +28,7 @@ const RESOURCES = {
 const runtimes = [
   { id: "rt-1", name: "MacBook", provider: "claude", status: "online" },
   { id: "rt-2", name: "Server", provider: "codex", status: "offline" },
+  { id: "rt-3", name: "Agents API", provider: "agents_api", status: "online" },
 ] as AgentRuntime[];
 
 function renderChoice(props: Partial<Parameters<typeof MikaRuntimeChoice>[0]>) {
@@ -45,7 +56,11 @@ describe("MikaRuntimeChoice list layout", () => {
 
     // Models are per-runtime, so carrying one across would send a model the
     // new runtime may not have.
-    expect(onChange).toHaveBeenCalledWith({ runtimeId: "rt-2", model: "" });
+    expect(onChange).toHaveBeenCalledWith({
+      runtimeId: "rt-2",
+      model: "",
+      agentId: "",
+    });
   });
 
   // The dropdown layout honoured `disabled`; the list layout dropped it, so a
@@ -60,6 +75,25 @@ describe("MikaRuntimeChoice list layout", () => {
 
     await userEvent.click(row);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("asks for a remote Agent when the selected runtime is Agents API", () => {
+    renderChoice({
+      value: { runtimeId: "rt-3", model: "", agentId: "agent_a" },
+    });
+    expect(screen.getByText("agents_api:agent_a")).toBeInTheDocument();
+    expect(
+      canStartMikaWithSelection(
+        { runtimeId: "rt-3", model: "", agentId: "" },
+        runtimes,
+      ),
+    ).toBe(false);
+    expect(
+      canStartMikaWithSelection(
+        { runtimeId: "rt-3", model: "", agentId: "agent_a", environmentId: "env_a" },
+        runtimes,
+      ),
+    ).toBe(true);
   });
 });
 
