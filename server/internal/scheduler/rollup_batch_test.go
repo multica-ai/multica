@@ -158,6 +158,15 @@ func drainRollupFixture(t *testing.T, pool *pgxpool.Pool, ws string) int {
 // leaves the rest queued; the handler's drain batches then finish the job, and
 // the result matches the raw usage.
 func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
+	for _, age := range []string{"1 hour", "8 days"} {
+		t.Run(age, func(t *testing.T) {
+			testRollupQueuedBacklog(t, age)
+		})
+	}
+}
+
+func testRollupQueuedBacklog(t *testing.T, age string) {
+	t.Helper()
 	pool := integrationPool(t)
 	ctx := context.Background()
 	lockRollupSingleton(t, pool)
@@ -193,8 +202,8 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 		t.Fatalf("move task to second runtime: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - interval '1 hour' WHERE workspace_id = $1
-	`, ws); err != nil {
+		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - $2::interval WHERE workspace_id = $1
+	`, ws, age); err != nil {
 		t.Fatalf("backdate queue rows: %v", err)
 	}
 	if st := readRollupBatchState(t, pool, ws); st.queuedHours != rollupBacklogHours {
@@ -210,7 +219,7 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 	tickRollup(t, pool)
 	st := readRollupBatchState(t, pool, ws)
 	if done := rollupBacklogHours - st.queuedHours; done > rollupBatchHours {
-		t.Fatalf("one tick recomputed %d queued hours, want at most %d", done, rollupBatchHours)
+		t.Fatalf("one tick removed %d queued hours but moved %d, want at most %d removed", done, st.hoursPerRuntime[rt2], rollupBatchHours)
 	}
 	if st.hoursPerRuntime[rt2] > rollupBatchHours {
 		t.Fatalf("one tick wrote %d hours under the new runtime, want at most %d", st.hoursPerRuntime[rt2], rollupBatchHours)
