@@ -172,6 +172,8 @@ Cursor stores MCP OAuth logins per project directory, and every run has its own 
 
 When the agent has an MCP configuration, each run gets its own Cursor data directory, and the run's `mcp-auth.json` there is the copy. When it has none, the run uses your own Cursor data directory (`~/.cursor`, or the daemon's `CURSOR_DATA_DIR`) and the MCP servers configured there; the daemon only replaces the `mcp-auth.json` that Cursor keeps for the run's directory under `projects/` with a copy of the agent's file. The copy is removed when the run's directory is cleaned up.
 
+If an enclosing Git repository would capture a run’s managed MCP configuration or a Cursor login, the daemon initializes an empty Git repository in its own working directory. This keeps the configuration local to that run or login. For in-place runs with managed MCP, select the repository root. To run from a subdirectory, use worktree mode.
+
 Without an MCP configuration, two kinds of run get no copy, because their Cursor project is one you work in too and the copy would replace your own login there: runs that work in place in a project's local directory, and runs whose directory is enclosed by a git repository, such as a dotfiles repository in your home folder, since Cursor then treats that repository as the project. These runs use whatever login Cursor already holds for that directory, and their transcript gives no login command; log in by running `cursor-agent mcp login <server>` in that directory yourself.
 
 If a server still needs a login, the run's transcript says which one and gives the command to run on the runtime's computer. For an agent with an MCP configuration, for example:

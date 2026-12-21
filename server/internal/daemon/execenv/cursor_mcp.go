@@ -122,7 +122,7 @@ type cursorRemoteMcpApprovalServer struct {
 // login workspaces so the task starts with it.
 func prepareCursorMcp(env *Environment, envRoot, workDir string, mcpConfig json.RawMessage, mcpAuthSource, mcpAuthStore, userDataDir string, manifest *sidecarManifest, logger *slog.Logger) error {
 	SyncCursorMcpLoginWorkspaces(mcpAuthSource, mcpAuthStore, userDataDir, logger)
-	cursorDataDir, mirror, err := prepareCursorMcpConfigMirror(envRoot, workDir, mcpConfig, mcpAuthSource, mcpAuthStore, manifest, logger)
+	cursorDataDir, mirror, err := prepareCursorMcpConfigMirror(envRoot, workDir, env.LocalDirectory, mcpConfig, mcpAuthSource, mcpAuthStore, manifest, logger)
 	if err != nil {
 		return err
 	}
@@ -143,14 +143,14 @@ func prepareCursorMcp(env *Environment, envRoot, workDir string, mcpConfig json.
 // mirrors: an explicit mcpAuthSource wins, otherwise the agent's mcpAuthStore,
 // otherwise it stays task-local.
 func prepareCursorMcpConfig(envRoot, workDir string, mcpConfig json.RawMessage, mcpAuthSource, mcpAuthStore string, manifest *sidecarManifest, logger *slog.Logger) (string, error) {
-	cursorDataDir, _, err := prepareCursorMcpConfigMirror(envRoot, workDir, mcpConfig, mcpAuthSource, mcpAuthStore, manifest, logger)
+	cursorDataDir, _, err := prepareCursorMcpConfigMirror(envRoot, workDir, false, mcpConfig, mcpAuthSource, mcpAuthStore, manifest, logger)
 	return cursorDataDir, err
 }
 
 // prepareCursorMcpConfigMirror is prepareCursorMcpConfig that also returns the
 // mirror keeping the task's login copy in step, nil when the login is
 // task-local.
-func prepareCursorMcpConfigMirror(envRoot, workDir string, mcpConfig json.RawMessage, mcpAuthSource, mcpAuthStore string, manifest *sidecarManifest, logger *slog.Logger) (string, *CursorMcpAuthMirror, error) {
+func prepareCursorMcpConfigMirror(envRoot, workDir string, inPlace bool, mcpConfig json.RawMessage, mcpAuthSource, mcpAuthStore string, manifest *sidecarManifest, logger *slog.Logger) (string, *CursorMcpAuthMirror, error) {
 	if !hasManagedCursorMcpConfig(mcpConfig) {
 		return "", nil, nil
 	}
@@ -158,13 +158,19 @@ func prepareCursorMcpConfigMirror(envRoot, workDir string, mcpConfig json.RawMes
 		return "", nil, fmt.Errorf("env root is required for managed cursor mcp_config")
 	}
 
-	projectRoot := cursorProjectRoot(workDir)
 	servers, err := parseCursorManagedMcpServers(mcpConfig)
 	if err != nil {
 		return "", nil, err
 	}
 
+	projectRoot, err := cursorManagedProjectRoot(envRoot, workDir, inPlace)
+	if err != nil {
+		return "", nil, err
+	}
 	cursorDir := filepath.Join(projectRoot, ".cursor")
+	if !cursorPathWithin(projectRoot, cursorDir) {
+		return "", nil, fmt.Errorf("managed cursor .cursor directory points outside the project")
+	}
 	if err := recordMkdirAll(cursorDir, 0o755, manifest); err != nil {
 		return "", nil, fmt.Errorf("create .cursor dir: %w", err)
 	}
@@ -418,16 +424,76 @@ func prepareCursorMcpLoginWorkDir(envRoot, workDir string) (string, error) {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return "", fmt.Errorf("create cursor mcp login workspace: %w", err)
 	}
-	// Cursor treats the nearest enclosing git repository as the project, so a
-	// repository above the profile dir would send the login somewhere else.
-	resolved, err := filepath.EvalSymlinks(workDir)
+	return cursorManagedProjectRoot(envRoot, workDir, false)
+}
+
+// Cursor discovers the nearest .git itself. Merely stopping the daemon's
+// search at the task boundary would leave Cursor looking in a different
+// project for its configuration, approvals and login.
+func cursorManagedProjectRoot(envRoot, workDir string, inPlace bool) (string, error) {
+	resolve := func(path string) (string, error) {
+		dir, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Abs(dir)
+	}
+	work, err := resolve(workDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve cursor mcp login workspace: %w", err)
+		return "", fmt.Errorf("resolve cursor workspace: %w", err)
 	}
-	if root := cursorProjectRoot(workDir); root != resolved {
-		return "", fmt.Errorf("cursor mcp login workspace resolves to enclosing project %s", root)
+	project := cursorProjectRoot(work)
+	if inPlace {
+		if project != work {
+			return "", fmt.Errorf("managed cursor MCP would write to enclosing project %s. Select the repository root or use worktree mode", project)
+		}
+		return project, nil
 	}
-	return resolved, nil
+	if cursorPathWithin(envRoot, project) {
+		// A task worktree may legitimately run from a subdirectory.
+		return project, nil
+	}
+
+	// Only the daemon's own task and login workdirs can become repositories.
+	root, err := resolve(envRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve cursor environment: %w", err)
+	}
+	if work != filepath.Join(root, "workdir") {
+		return "", fmt.Errorf("cursor project %s is outside the managed workspace", project)
+	}
+	if err := initCursorProject(work); err != nil {
+		return "", fmt.Errorf("isolate cursor workspace from enclosing project: %w", err)
+	}
+	return work, nil
+}
+
+// Publish a complete repository so a failed init cannot leave a .git marker
+// that a retry would mistake for a project. Keep the generated config out of
+// git add, and do not import hooks or other files from a user's Git template.
+func initCursorProject(work string) error {
+	tmp, err := os.MkdirTemp(work, ".cursor-init-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	gitDir := filepath.Join(tmp, ".git")
+	// Pin Git's paths even if the daemon inherited a repository environment.
+	env := []string{
+		"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + tmp,
+		"GIT_COMMON_DIR=" + gitDir, "GIT_OBJECT_DIRECTORY=" + filepath.Join(gitDir, "objects"),
+	}
+	if out, err := runGitEnv(tmp, env, "init", "--quiet", "--template="); err != nil {
+		return fmt.Errorf("git init: %w: %s", err, strings.TrimSpace(out))
+	}
+	info := filepath.Join(gitDir, "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(info, "exclude"), []byte("/.cursor/mcp.json\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(gitDir, filepath.Join(work, ".git"))
 }
 
 // linkCursorUserMcpAuth seeds the mcp-auth.json Cursor keeps for a task's
