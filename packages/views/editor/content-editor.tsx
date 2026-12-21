@@ -348,6 +348,8 @@ interface ContentEditorRef {
    * long documents.
    */
   focusAtAnchor: (anchor: TextAnchor) => void;
+  /** Collapse a non-empty editor selection to its end (hiding any selection toolbar). */
+  collapseSelection: () => void;
   /** Drop focus from the editor. Used by `useComposerSubmit`'s
    *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
    *  composer stops reading as "still writing". */
@@ -1134,6 +1136,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       },
       blur: () => {
         editor?.commands.blur();
+      },
+      collapseSelection: () => {
+        if (!editor || editor.isDestroyed || editor.state.selection.empty) return;
+        editor.commands.setTextSelection(editor.state.selection.to);
       },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;
