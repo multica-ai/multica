@@ -270,8 +270,9 @@ describe("PanelStickyCollapse", () => {
     expect(treeSticky.className).toContain("--sb-gutter");
   });
 
-  // jsdom has no IntersectionObserver; this one lets a test say where the bar
-  // and the list-end sentinel sit relative to the scrollport.
+  // jsdom has no IntersectionObserver; this one lets a test place the bar and
+  // the list-end sentinel against a 0–400px scrollport and fire a callback
+  // that carries entries for only some of them, as a real observer may.
   function stubIntersectionObserver() {
     const observers: { callback: IntersectionObserverCallback; targets: Set<Element> }[] = [];
     vi.stubGlobal(
@@ -293,23 +294,17 @@ describe("PanelStickyCollapse", () => {
         }
       },
     );
-    const rootBounds = { top: 0, bottom: 400 } as DOMRectReadOnly;
-    return (positions: { bar: { visible: boolean }; sentinel: { visible: boolean; top: number } }, bar: Element, sentinel: Element) => {
+    return (
+      { bar, sentinel }: { bar: { el: HTMLElement; top: number }; sentinel: { el: HTMLElement; top: number } },
+      notify: HTMLElement[] = [bar.el, sentinel.el],
+    ) => {
+      mockRect(bar.el.parentElement!, { top: 0, bottom: 400 });
+      mockRect(bar.el, { top: bar.top, bottom: bar.top + 40 });
+      mockRect(sentinel.el, { top: sentinel.top, bottom: sentinel.top });
       act(() => {
         for (const { callback, targets } of observers) {
-          if (!targets.has(bar)) continue;
-          callback(
-            [
-              { target: bar, isIntersecting: positions.bar.visible, rootBounds, boundingClientRect: { top: 0 } },
-              {
-                target: sentinel,
-                isIntersecting: positions.sentinel.visible,
-                rootBounds,
-                boundingClientRect: { top: positions.sentinel.top },
-              },
-            ] as unknown as IntersectionObserverEntry[],
-            {} as IntersectionObserver,
-          );
+          if (!targets.has(bar.el)) continue;
+          callback(notify.map((target) => ({ target })) as unknown as IntersectionObserverEntry[], {} as IntersectionObserver);
         }
       });
     };
@@ -331,7 +326,7 @@ describe("PanelStickyCollapse", () => {
     const report = stubIntersectionObserver();
     try {
       const { sticky, sentinel } = renderActiveBar();
-      report({ bar: { visible: true }, sentinel: { visible: true, top: 220 } }, sticky, sentinel);
+      report({ bar: { el: sticky, top: 180 }, sentinel: { el: sentinel, top: 220 } });
 
       expect(sticky).toHaveAttribute("data-stuck", "false");
       expect(sticky.className).toContain("border-transparent");
@@ -346,7 +341,7 @@ describe("PanelStickyCollapse", () => {
     const report = stubIntersectionObserver();
     try {
       const { sticky, sentinel } = renderActiveBar();
-      report({ bar: { visible: true }, sentinel: { visible: false, top: 680 } }, sticky, sentinel);
+      report({ bar: { el: sticky, top: 360 }, sentinel: { el: sentinel, top: 680 } });
 
       expect(sticky).toHaveAttribute("data-stuck", "true");
       expect(sticky.className).toContain("border-surface-border");
@@ -354,7 +349,7 @@ describe("PanelStickyCollapse", () => {
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
 
       // Scrolling to the list end restores natural flow and bottom scroll fade.
-      report({ bar: { visible: true }, sentinel: { visible: true, top: 400 } }, sticky, sentinel);
+      report({ bar: { el: sticky, top: 360 }, sentinel: { el: sentinel, top: 400 } });
       expect(sticky).toHaveAttribute("data-stuck", "false");
       expect(sticky.className).toContain("border-transparent");
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: false });
@@ -367,7 +362,7 @@ describe("PanelStickyCollapse", () => {
     const report = stubIntersectionObserver();
     try {
       const { sticky, sentinel } = renderActiveBar();
-      report({ bar: { visible: false }, sentinel: { visible: false, top: 490 } }, sticky, sentinel);
+      report({ bar: { el: sticky, top: 450 }, sentinel: { el: sentinel, top: 490 } });
       expect(sticky).toHaveAttribute("data-stuck", "false");
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: false });
     } finally {
@@ -379,8 +374,27 @@ describe("PanelStickyCollapse", () => {
     const report = stubIntersectionObserver();
     try {
       const { sticky, sentinel } = renderActiveBar();
-      report({ bar: { visible: false }, sentinel: { visible: false, top: -40 } }, sticky, sentinel);
+      report({ bar: { el: sticky, top: -80 }, sentinel: { el: sentinel, top: -40 } });
       expect(sticky).toHaveAttribute("data-stuck", "false");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("pins after a jump that brings only the bar back into view", () => {
+    const report = stubIntersectionObserver();
+    try {
+      const { sticky, sentinel } = renderActiveBar();
+      // Scrolled slowly past the whole list: bar and sentinel both above.
+      report({ bar: { el: sticky, top: -80 }, sentinel: { el: sentinel, top: -40 } });
+      expect(sticky).toHaveAttribute("data-stuck", "false");
+
+      // "Show in sidebar" jumps back to an early row. The sentinel went from
+      // above to below without crossing into view, so only the bar reports.
+      report({ bar: { el: sticky, top: 360 }, sentinel: { el: sentinel, top: 680 } }, [sticky]);
+      expect(sticky).toHaveAttribute("data-stuck", "true");
+      expect(sticky.className).toContain("bg-page-canvas");
+      expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
     } finally {
       vi.unstubAllGlobals();
     }

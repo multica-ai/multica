@@ -244,22 +244,21 @@ export function PanelStickyCollapse({
     // natural end. The bar is stuck while it shows in the scrollport and the
     // sentinel still lies below it; scrolling, resizing and pagination all
     // move one of the two across the scrollport's edge, which fires a change.
+    // A jump (e.g. "Show in sidebar") can carry the sentinel from above the
+    // scrollport to below it without an entry of its own, so each callback
+    // re-reads both positions instead of trusting the entries it was given.
     // `settled` re-creates the observer once a parent disclosure stops
     // clipping, since clipping hides the bar from it while it animates.
-    let barVisible = false;
-    let sentinelBelow = false;
     let last: boolean | null = null;
     const io = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.target === stickyEl) {
-            barVisible = entry.isIntersecting;
-          } else {
-            const rootBottom = entry.rootBounds?.bottom ?? scroller.getBoundingClientRect().bottom;
-            sentinelBelow = !entry.isIntersecting && entry.boundingClientRect.top >= rootBottom;
-          }
-        }
-        const next = barVisible && sentinelBelow;
+      () => {
+        const root = scroller.getBoundingClientRect();
+        if (root.height <= 0) return;
+        const bar = stickyEl.getBoundingClientRect();
+        const next =
+          bar.bottom > root.top &&
+          bar.top < root.bottom &&
+          sentinelEl.getBoundingClientRect().top > root.bottom;
         if (next !== last) {
           last = next;
           setStuck(next);
