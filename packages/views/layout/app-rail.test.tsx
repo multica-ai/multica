@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -99,7 +99,12 @@ vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));
 vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
-  TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
+  TooltipHint: ({ label, children }: { label?: ReactNode; children: ReactNode }) =>
+    isValidElement(children)
+      ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+          "data-tooltip-hint": typeof label === "string" ? label : undefined,
+        })
+      : children,
 }));
 
 function CollapseButton() {
@@ -243,18 +248,25 @@ describe("AppRail label disclosure", () => {
     });
   }
 
-  it("names a space whose label is cut off even when it is already the full name", async () => {
+  it("renders icon-only space links by default and always discloses their full name in a tooltip", () => {
     renderRail();
     const chat = link("/acme/chat")!;
-    clipLabel(within(chat).getByText("Chat"));
-    await act(async () => chat.focus());
-    expect(tooltip()).toHaveTextContent("Chat");
+    expect(within(chat).queryByText("Chat")).toBeNull();
+    expect(chat).toHaveAccessibleName("Chat");
+    expect(chat).toHaveAttribute("data-tooltip-hint", "Chat");
   });
 
-  it("stays quiet when the full-name label fits", async () => {
-    renderRail();
-    await act(async () => link("/acme/chat")!.focus());
+  it("keeps visible labels on touch/compact sheets and only shows tooltips when truncated", async () => {
+    renderRail(null, <AppRail showLabels />);
+    const chat = link("/acme/chat")!;
+    expect(within(chat).getByText("Chat")).toBeInTheDocument();
+    await act(async () => chat.focus());
     expect(tooltip()).toBeNull();
+
+    clipLabel(within(chat).getByText("Chat"));
+    await act(async () => chat.blur());
+    await act(async () => chat.focus());
+    expect(tooltip()).toHaveTextContent("Chat");
   });
 });
 

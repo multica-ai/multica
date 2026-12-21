@@ -21,5 +21,11 @@ export const LIST_COLUMN_WIDTH_CLASS = "w-[min(var(--list-column-width),40vw)]";
 export const NAV_PEEK_CLASS =
   "absolute inset-y-0 left-0 z-30 flex w-(--sidebar-width) flex-col overflow-hidden rounded-xl bg-page-canvas shadow-floating ring-1 ring-floating-border";
 
+/** Whisper tint separating the docked left panel from the main reading pane
+ *  inside the shared page card. Derived from --page-canvas and --app-shell so
+ *  custom themes and glass backdrops stay harmonized automatically. */
+export const PANEL_SURFACE_CLASS =
+  "bg-[color-mix(in_oklab,var(--page-canvas)_72%,var(--app-shell))]";
+
 export const RAIL_ICON_BUTTON_CLASS =
-  "relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg:not([class*='size-'])]:size-[18px]";
+  "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg:not([class*='size-'])]:size-4";

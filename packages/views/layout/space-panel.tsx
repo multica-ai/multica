@@ -14,7 +14,7 @@ import { PanelResizeHandle } from "./panel-resize-handle";
 import { AutopilotsPanel } from "./panels/autopilots-panel";
 import { GuestWorkPanel } from "./panels/guest-work-panel";
 import { ChatPeek } from "./panels/list-space-peeks";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS } from "./rail-styles";
+import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
 import { TeamPanel } from "./panels/team-panel";
 import { KeptRowsRelease, WorkPanel } from "./panels/work-panel";
 
@@ -136,7 +136,7 @@ export function SpacePanel() {
             open ? "w-(--sidebar-width)" : "w-0",
           )}
         >
-          <div className="flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden border-r">
+          <div className={cn("flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden border-r", PANEL_SURFACE_CLASS)}>
             <SpacePanelContent space={space} />
           </div>
         </aside>

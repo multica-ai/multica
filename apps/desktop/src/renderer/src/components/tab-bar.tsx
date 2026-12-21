@@ -317,7 +317,7 @@ function SortableTabItem({
         "group relative flex size-full min-w-0 items-center gap-1.5 px-2.5 text-caption transition-colors",
         "select-none cursor-default",
         isActive
-          ? "text-foreground"
+          ? "font-medium text-foreground"
           : "text-muted-foreground hover:text-foreground",
         isDragging && "opacity-60",
       )}
@@ -424,16 +424,15 @@ function SortableTabItem({
         transition={{ duration: isEntering ? 0.18 : 0, ease: TAB_ENTRY_EASE }}
         onAnimationComplete={() => setIsEntering(false)}
       >
-        {/* Every tab is a pill on the title bar; the active one is made of
-            the content card's own material so it reads as the card's tab
-            without having to join it. */}
+        {/* Every tab sits quietly in the shell title bar as a borderless tonal
+            pill so it never stacks a second framed box above the canvas hairline. */}
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,box-shadow,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
             isActive
-              ? "bg-page-canvas shadow-surface ring-1 ring-surface-border"
-              : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
+              ? "bg-sidebar-accent"
+              : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
             isDragging && "opacity-60",
           )}
         />
