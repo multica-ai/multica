@@ -400,3 +400,46 @@ func TestFixedCronSearchHorizonStartsAtNextSecond(t *testing.T) {
 		t.Fatalf("next = %v, err = %v, want %v", got, err, want)
 	}
 }
+
+func TestFixedCronCrossesLeapYearZoneBoundsEnd(t *testing.T) {
+	// For years covered only by a zone's TZ rule string (always the case past
+	// 2037), Go's ZoneBounds reports December 31 00:00 UTC as the end of a
+	// leap year's last span, even for instants later that day. The search must
+	// still advance and keep a match on December 31.
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"December 31 match", "0 12 31 12 *", "Europe/London", "2040-12-01T00:00:00Z", "2040-12-31T12:00:00Z"},
+		{"next year match", "0 0 1 1 *", "Europe/London", "2040-12-01T00:00:00Z", "2041-01-01T00:00:00Z"},
+		{"offset zone", "0 8 1 1 *", "Australia/Lord_Howe", "2040-12-01T00:00:00Z", "2040-12-31T21:00:00Z"},
+		{"inside the day", "0 0 1 1 *", "America/New_York", "2040-12-31T06:00:00Z", "2041-01-01T05:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				next time.Time
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+				done <- result{next, err}
+			}()
+			select {
+			case r := <-done:
+				if r.err != nil || !r.next.Equal(want) {
+					t.Errorf("next = %v, err = %v, want %v", r.next, r.err, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("NextOccurrenceAfterUTC did not return")
+			}
+		})
+	}
+}

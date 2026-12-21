@@ -183,7 +183,7 @@ func (s wallClockSchedule) Next(t time.Time) time.Time {
 	yearLimit := t.Truncate(time.Second).Add(time.Second).Year() + 5
 
 	for start, after := t, t; start.Year() <= yearLimit; {
-		_, end := start.ZoneBounds()
+		end := spanEnd(start)
 		_, seconds := start.Zone()
 		offset := time.Duration(seconds) * time.Second
 		if repeatEnd, ok := repeatedSpanEnd(start); ok {
@@ -223,6 +223,20 @@ func (s wallClockSchedule) Next(t time.Time) time.Time {
 		start, after = end, end.Add(-time.Second)
 	}
 	return time.Time{}
+}
+
+// spanEnd returns the end of the zone offset span containing t, or zero when
+// the offset never changes again. For years covered only by a zone's TZ rule
+// string, Go's ZoneBounds ends a leap year's last span at December 31 00:00 UTC
+// and keeps returning that instant for the rest of the day. Go starts the next
+// span at January 1 00:00 UTC, so use that instead of an end that never moves
+// past t.
+func spanEnd(t time.Time) time.Time {
+	_, end := t.ZoneBounds()
+	if end.IsZero() || end.After(t) {
+		return end
+	}
+	return time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(t.Location())
 }
 
 // repeatedSpanEnd reports whether t falls in the span clocks were set back
