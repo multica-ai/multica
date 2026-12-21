@@ -72,3 +72,8 @@ func TestCursorManagedRejectsExternalConfigJunction(t *testing.T) {
 		t.Fatalf("wrote through external junction: %v", err)
 	}
 }
+
+func TestCursorManagedReuseThroughJunctionWorkspacesRoot(t *testing.T) {
+	t.Parallel()
+	assertReuseThroughLinkedRootRefreshesSkills(t, cursorTestJunction)
+}

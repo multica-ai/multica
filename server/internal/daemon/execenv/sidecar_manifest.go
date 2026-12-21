@@ -301,6 +301,15 @@ func cleanupSidecars(envRoot, skillsParent string) error {
 			if err != nil || !filepath.IsLocal(rel) {
 				rel, err = filepath.Rel(resolved, path)
 			}
+			if err != nil || !filepath.IsLocal(rel) {
+				// Prepare may have recorded the environment under a link
+				// spelling the caller has since resolved. Follow the entry's
+				// links: only a path that lands inside this environment stays
+				// ours, and every removal below remains confined to root.
+				if real, rerr := util.ResolveSymlinksBestEffort(path); rerr == nil {
+					rel, err = filepath.Rel(resolved, real)
+				}
+			}
 			if err != nil || !filepath.IsLocal(rel) || rel == "." {
 				continue
 			}

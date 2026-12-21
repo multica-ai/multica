@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func testLogger() *slog.Logger {
@@ -1076,6 +1078,77 @@ func TestReuseRefreshesSkillsWithoutDuplicating(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "name: issue-review") {
 		t.Errorf("SKILL.md frontmatter should pin name: issue-review; got:\n%s", body)
+	}
+}
+
+// TestReuseThroughLinkedWorkspacesRootRefreshesSkills covers a workspaces root
+// reached through a link: Prepare records its writes under the link spelling,
+// while the daemon hands Reuse the resolved workdir. The prior writes are still
+// the environment's own and must be rolled back, not skipped as external.
+func TestReuseThroughLinkedWorkspacesRootRefreshesSkills(t *testing.T) {
+	t.Parallel()
+	assertReuseThroughLinkedRootRefreshesSkills(t, func(t *testing.T, link, target string) {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	})
+}
+
+func assertReuseThroughLinkedRootRefreshesSkills(t *testing.T, link func(t *testing.T, link, target string)) {
+	t.Helper()
+	base := t.TempDir()
+	realRoot := filepath.Join(base, "real")
+	if err := os.Mkdir(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkedRoot := filepath.Join(base, "linked")
+	link(t, linkedRoot, realRoot)
+	task := TaskContextForEnv{
+		IssueID:     "reuse-linked-root",
+		AgentSkills: []SkillContextForEnv{{Name: "Issue Review", Content: "First."}},
+	}
+	env, err := Prepare(PrepareParams{
+		WorkspacesRoot: linkedRoot,
+		WorkspaceID:    "ws-reuse-linked",
+		TaskID:         "21112222-3333-4444-5555-666677778888",
+		Provider:       "cursor",
+		Task:           task,
+	}, testLogger())
+	if err != nil {
+		t.Fatalf("Prepare failed: %v", err)
+	}
+	defer env.Cleanup(true)
+
+	resolvedWorkDir, err := util.ResolveSymlinks(env.WorkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolvedWorkDir == env.WorkDir {
+		t.Fatalf("workdir %s was not prepared through the link", env.WorkDir)
+	}
+	task.AgentSkills[0].Content = "Refreshed."
+	if Reuse(ReuseParams{WorkDir: resolvedWorkDir, Provider: "cursor", Task: task}, testLogger()) == nil {
+		t.Fatal("Reuse returned nil")
+	}
+
+	skillsDir := skillsDirPath(resolvedWorkDir, "cursor")
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil {
+		t.Fatalf("read skills dir: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || names[0] != "issue-review" {
+		t.Fatalf("skills dir = %v, want exactly [issue-review]", names)
+	}
+	body, err := os.ReadFile(filepath.Join(skillsDir, "issue-review", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "Refreshed.") {
+		t.Fatalf("skill was not refreshed:\n%s", body)
 	}
 }
 
