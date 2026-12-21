@@ -80,10 +80,17 @@ export function ChatWindow() {
   const { wsId, activeSessionId, currentSession, activeAgent, pendingTaskId } = c;
 
   // The window adds its own focus moments — opening it, and Ask Multica starting
-  // a new chat — on top of the controller's new-chat nonce.
+  // a new chat — on top of the controller's new-chat nonce. An open that comes
+  // with a chat pick leaves focus to that pick's request alone.
   const windowRef = useRef<HTMLDivElement>(null);
   const newChatRequest = useChatStore((s) => s.newChatRequest);
-  const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
+  const windowFocusRequestPending = useChatStore((s) => s.composerFocusRequest?.surface === "window");
+  const { focusRequest: openFocusRequest } = useChatInputFocus(
+    isOpen,
+    windowRef,
+    newChatRequest,
+    windowFocusRequestPending,
+  );
   // A switch to a chat in the window (its history menu, a bottom-bar chip)
   // leaves a composer focus request for the window; it is taken once the
   // window shows that chat with its draft loaded.

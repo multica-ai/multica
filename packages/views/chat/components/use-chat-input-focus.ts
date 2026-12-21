@@ -23,11 +23,18 @@ import { useNavigation } from "../../navigation";
  * transition or a new bump focuses. ChatWindow stays mounted while closed and
  * `isOpen` is restored from storage, so treating mount as an open event would
  * let a persisted "open" preference steal focus from whatever page the user loaded.
+ *
+ * An open that comes with a pick of a chat (a bottom-bar chip or the bar's
+ * history) is not an open-focus moment: the pick leaves a composer focus
+ * request for the window (`useComposerFocusRequest`), which waits for the
+ * picked chat's draft. Pass `openedForFocusRequest` while that request is
+ * pending, so focusing on open can't land in the draft still on screen.
  */
 export function useChatInputFocus(
   isOpen: boolean,
   windowRef?: RefObject<HTMLElement | null>,
   newChatRequest = 0,
+  openedForFocusRequest = false,
 ): {
   focusRequest: number;
   requestInputFocus: () => void;
@@ -49,8 +56,8 @@ export function useChatInputFocus(
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
     wasOpenRef.current = isOpen;
-    if (isOpen && !wasOpen) requestInputFocus();
-  }, [isOpen, requestInputFocus]);
+    if (isOpen && !wasOpen && !openedForFocusRequest) requestInputFocus();
+  }, [isOpen, openedForFocusRequest, requestInputFocus]);
 
   const seenNewChatRequestRef = useRef(newChatRequest);
   useEffect(() => {
