@@ -447,6 +447,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
+        id: go
         uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
@@ -459,6 +460,24 @@ jobs:
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
+
+      # e2e builds cmd/server and cmd/migrate without -race, so it keeps its
+      # own small non-race build cache published only from main after pruning.
+      - name: Resolve Go build cache key
+        id: gocache
+        run: echo "prefix=go-build-e2e-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go build cache
+        id: gobuildcache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      - name: Mark Go build cache epoch
+        id: goepoch
+        run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4.3.0
@@ -489,6 +508,21 @@ jobs:
         run: |
           go build -o bin/server ./cmd/server
           go run ./cmd/migrate up
+
+      - name: Prune Go build cache to this run's entries
+        if: ${{ github.event_name == 'push' && steps.goepoch.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        run: |
+          du -sh ~/.cache/go-build
+          find ~/.cache/go-build -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/go-build-epoch" -exec rm -rf {} +
+          du -sh ~/.cache/go-build
+
+      - name: Save Go build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
 
       # next build otherwise starts cold every run ("No build cache found").
       # Each run restores the newest entry with this prefix. The entry is
@@ -534,7 +568,9 @@ jobs:
 
       # Only the specs run in the image. Host networking reaches the API, the
       # web app and Postgres on localhost, and the checkout is mounted at its
-      # own path because pnpm's bin shims hold absolute paths.
+      # own path because pnpm's bin shims hold absolute paths. Every spec below
+      # provisions its own account and workspace per worker, so 3 workers run
+      # safely in parallel on the 4-vCPU runner.
       - name: Run browser interaction smoke specs
         env:
           IMAGE: ${{ steps.playwright.outputs.image }}
@@ -543,7 +579,7 @@ jobs:
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
           -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
           "$IMAGE"
-          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
+          node_modules/.bin/playwright test --workers=3 e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
 
       - name: Upload logs and Playwright results
         if: ${{ failure() }}
@@ -694,21 +730,11 @@ jobs:
         id: goepoch
         run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
 
+      # Tagged builds (`-tags oss` and `-tags agentintegration`) run in
+      # backend-migrate-tests under the same `backend` gate, keeping them off
+      # this job's critical path and out of the published Go build cache.
       - name: Build
         run: cd server && go build -race ./...
-
-      # The open-source server, without the commercial packages in server/ee.
-      - name: Build without ee
-        run: cd server && go build -race -tags oss ./cmd/...
-
-      # The `agentintegration` files execute real agent CLIs, so no CI job runs
-      # them. Nothing compiled them either, which let them rot silently: a
-      # helper renamed in an ordinary test file, or two branches each defining
-      # the same helper in one package, breaks the tagged build with every
-      # untagged job still green. vet type-checks test files, so this is the
-      # cheapest gate that keeps them honest without needing an agent CLI.
-      - name: Vet tag-gated agent integration tests
-        run: cd server && go vet -race -tags agentintegration ./...
 
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
@@ -928,6 +954,21 @@ jobs:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      # The open-source server, without the commercial packages in server/ee.
+      # Runs here rather than in backend-tests: both are gated by `backend`,
+      # this runner has ample slack, and it never publishes the Go build cache.
+      - name: Build without ee
+        run: cd server && go build -race -tags oss ./cmd/...
+
+      # The `agentintegration` files execute real agent CLIs, so no CI job runs
+      # them. Nothing compiled them either, which let them rot silently: a
+      # helper renamed in an ordinary test file, or two branches each defining
+      # the same helper in one package, breaks the tagged build with every
+      # untagged job still green. vet type-checks test files, so this is the
+      # cheapest gate that keeps them honest without needing an agent CLI.
+      - name: Vet tag-gated agent integration tests
+        run: cd server && go vet -race -tags agentintegration ./...
 
       # The same database state the tests saw inside backend-tests.
       - name: Run migrations
