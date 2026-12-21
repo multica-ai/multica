@@ -329,8 +329,8 @@ describe("useChatDraftRestore reconciliation (#5219)", () => {
     // Start with empty fetched restores while confirmedEdit is offered immediately.
     h.listChatDraftRestores.mockResolvedValue({ restores: [] });
     const { result, rerender } = renderHook(
-      ({ edit }: { edit?: typeof confirmedEdit }) => useChatDraftRestore("sA", true, edit),
-      { wrapper: localWrapper, initialProps: { edit: confirmedEdit } },
+      ({ edit }: { edit: typeof confirmedEdit | undefined }) => useChatDraftRestore("sA", true, edit),
+      { wrapper: localWrapper, initialProps: { edit: confirmedEdit as typeof confirmedEdit | undefined } },
     );
 
     await waitFor(() =>
