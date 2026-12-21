@@ -179,27 +179,33 @@ func TestDaemonStderrLogPathIsSeparate(t *testing.T) {
 	}
 }
 
-// TestDaemonForegroundWatchedIgnoresHiddenConsole covers the Windows login
-// autostart (#13298): the Run key launches `daemon start --foreground` with a
-// console Windows created for it, which EnsureHiddenConsole hides. stderr is
-// still a console there, but nobody can read it, so the daemon must log to
-// daemon.log rather than into the invisible window.
-func TestDaemonForegroundWatchedIgnoresHiddenConsole(t *testing.T) {
+// TestDaemonForegroundLogSinks covers the Windows login autostart (#13298).
+// The Run key launches `daemon start --foreground` on a console Windows created
+// for it; EnsureHiddenConsole hides it, yet stderr is still a console. Logging
+// only there lost every line. A Windows Terminal tab opened straight on the
+// daemon looks the same from inside (one process on a console) but is being
+// read, so the unshared-console case must reach both daemon.log and the
+// terminal.
+func TestDaemonForegroundLogSinks(t *testing.T) {
 	cases := []struct {
 		name             string
 		stderrIsTerminal bool
-		consoleHidden    bool
-		want             bool
+		consoleUnshared  bool
+		wantTerminal     bool
+		wantFile         bool
 	}{
-		{"user's own shell", true, false, true},
-		{"hidden console from a Run-key or scheduled launch", true, true, false},
-		{"stderr redirected by the background launcher", false, false, false},
-		{"console allocated hidden with stderr redirected", false, true, false},
+		{"shell the user typed into shares the console", true, false, true, false},
+		{"hidden console created for a Run-key or scheduled launch", true, true, true, true},
+		{"Windows Terminal tab opened straight on the daemon", true, true, true, true},
+		{"stderr redirected by the background launcher", false, false, false, true},
+		{"console allocated hidden with stderr redirected", false, true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := daemonForegroundWatched(tc.stderrIsTerminal, tc.consoleHidden); got != tc.want {
-				t.Fatalf("daemonForegroundWatched(%v, %v) = %v, want %v", tc.stderrIsTerminal, tc.consoleHidden, got, tc.want)
+			gotTerminal, gotFile := daemonForegroundLogSinks(tc.stderrIsTerminal, tc.consoleUnshared)
+			if gotTerminal != tc.wantTerminal || gotFile != tc.wantFile {
+				t.Fatalf("daemonForegroundLogSinks(%v, %v) = (terminal %v, file %v), want (terminal %v, file %v)",
+					tc.stderrIsTerminal, tc.consoleUnshared, gotTerminal, gotFile, tc.wantTerminal, tc.wantFile)
 			}
 		})
 	}
