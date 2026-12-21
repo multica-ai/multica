@@ -82,7 +82,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -149,34 +149,34 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		attachments = []AttachmentResponse{}
 	}
 	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
-		SourceTaskID:     uuidToPtr(c.SourceTaskID),
-		DeletedAt:        timestampToPtr(c.DeletedAt),
-		QuickActionID:    uuidToPtr(c.QuickActionID),
+		ID:                      uuidToString(c.ID),
+		IssueID:                 uuidToString(c.IssueID),
+		AuthorType:              c.AuthorType,
+		AuthorID:                uuidToString(c.AuthorID),
+		Content:                 c.Content,
+		Type:                    c.Type,
+		ParentID:                uuidToPtr(c.ParentID),
+		CreatedAt:               timestampToString(c.CreatedAt),
+		UpdatedAt:               timestampToString(c.UpdatedAt),
+		Revision:                c.Revision,
+		ResolvedAt:              timestampToPtr(c.ResolvedAt),
+		ResolvedByType:          textToPtr(c.ResolvedByType),
+		ResolvedByID:            uuidToPtr(c.ResolvedByID),
+		PinnedAt:                timestampToPtr(c.PinnedAt),
+		PinnedByType:            textToPtr(c.PinnedByType),
+		PinnedByID:              uuidToPtr(c.PinnedByID),
+		SourceTaskID:            uuidToPtr(c.SourceTaskID),
+		DeletedAt:               timestampToPtr(c.DeletedAt),
+		QuickActionID:           uuidToPtr(c.QuickActionID),
 		Question:                jsonOrNil(c.Question),
 		QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
-		ActorSource:      textToPtr(c.ActorSource),
-		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
-		Reactions:        reactions,
-		Attachments:    attachments,
+		ActorSource:             textToPtr(c.ActorSource),
+		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		Reactions:               reactions,
+		Attachments:             attachments,
 	}
 }
 
@@ -862,22 +862,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -962,22 +962,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1056,22 +1056,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
@@ -1673,49 +1673,6 @@ type commentTriggerComputeOptions struct {
 	// handoffPlan collects the squad handoffs this comment records once its
 	// routing is enqueued. Nil for previews, which must not record anything.
 	handoffPlan *squadHandoffPlan
-	// QuestionAnswer marks the accepted answer to an agent question.
-	// FreshReply marks routing decided as the comment is written, edited or
-	// previewed, as opposed to replaying input a run already accepted. Only a
-	// fresh reply is judged against the question's current state; see
-	// discussesOpenQuestion (MUL-7067).
-	QuestionAnswer bool
-	FreshReply     bool
-}
-
-// discussesOpenQuestion reports whether a reply being written directly under
-// an open agent question is discussion rather than its answer. Only the
-// accepted answer continues the asking agent; talking it over first ("let me
-// check") must not start a run that answers nothing. An explicit @mention is
-// resolved before this and still starts its target.
-//
-// The judgement is made once, as the reply is written, and recorded in the
-// reply's suppressed_agent_ids (suppressOpenQuestionAsker), which every replay
-// honours. Replays do not judge again: the question may have been answered,
-// reopened and answered again since, which says nothing about this reply.
-func discussesOpenQuestion(parent *db.Comment, opts commentTriggerComputeOptions) bool {
-	return opts.FreshReply && !opts.QuestionAnswer &&
-		parent != nil && parent.Question != nil && !parent.QuestionAnsweredAt.Valid && !parent.DeletedAt.Valid
-}
-
-// suppressOpenQuestionAsker adds the asking agent to a member reply's
-// "don't start" list when the reply is discussion under an open question, so a
-// later replay of the reply leaves it alone too. A reply that names any agent
-// or squad routes by those mentions alone and never reaches the implicit
-// thread-parent route, so it records nothing: suppressing the asker there
-// would also cancel an explicit @mention of the asker, or of a squad it
-// leads. The author's own unchecked agents stay in the list.
-func suppressOpenQuestionAsker(parent *db.Comment, content string, isAnswer bool, suppress []pgtype.UUID) []pgtype.UUID {
-	if isAnswer || !discussesOpenQuestion(parent, commentTriggerComputeOptions{FreshReply: true}) ||
-		parent.AuthorType != "agent" || !parent.AuthorID.Valid ||
-		hasAgentOrSquadMention(util.ParseMentions(content)) {
-		return suppress
-	}
-	for _, id := range suppress {
-		if id == parent.AuthorID {
-			return suppress
-		}
-	}
-	return append(suppress, parent.AuthorID)
 }
 
 func commentAgentTriggerReason(trigger commentAgentTrigger) string {
@@ -1820,7 +1777,6 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	opts.OriginatorUserID = h.invokeOriginatorFromRequest(r, actorType, actorID)
-	opts.FreshReply = true
 	if actorType == "agent" {
 		opts.AuthoringTaskID = h.commentSourceTaskID(r)
 	}
@@ -2105,9 +2061,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if authorType == "member" {
-		suppressAgentIDs = suppressOpenQuestionAsker(parentComment, req.Content, false, suppressAgentIDs)
-	}
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
 		Content:  req.Content,
 		Question: questionJSON,
@@ -2326,8 +2279,6 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		AuthoringTaskID:         comment.SourceTaskID,
 		OriginatorUserID:        originatorUserID,
 		handoffPlan:             handoffPlan,
-		QuestionAnswer:          comment.QuestionAnswer != nil,
-		FreshReply:              true,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
@@ -3043,9 +2994,6 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 		return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts), nil
 	}
 
-	if discussesOpenQuestion(parentComment, opts) {
-		return nil, nil
-	}
 	// A deleted parent no longer speaks for its agent author (#8296).
 	if parentComment != nil && parentComment.AuthorType == "agent" && !parentComment.DeletedAt.Valid {
 		trigger, ok := h.routeReplyToParentAuthor(ctx, issue, parentComment, actorType, actorID, opts)
@@ -3967,13 +3915,6 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// An edit re-decides what the reply starts, so it re-decides whether it is
-	// discussion under an open question too (see CreateComment).
-	if actorType == "member" && existing.ParentID.Valid {
-		if parent, err := h.Queries.GetComment(r.Context(), existing.ParentID); err == nil {
-			suppressAgentIDs = suppressOpenQuestionAsker(&parent, req.Content, existing.QuestionAnswer != nil, suppressAgentIDs)
-		}
-	}
 	updateParams := db.UpdateCommentParams{
 		ID:           commentUUID,
 		Content:      req.Content,
@@ -4800,7 +4741,6 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 			ExcludeTriggerCommentID: comment.ID,
 			AuthoringTaskID:         comment.SourceTaskID,
 			OriginatorUserID:        originatorUserID,
-			QuestionAnswer:          comment.QuestionAnswer != nil,
 		})
 		targets := targetsByComment[uuidToString(comment.ID)]
 		scoped := make([]commentAgentTrigger, 0, len(targets))

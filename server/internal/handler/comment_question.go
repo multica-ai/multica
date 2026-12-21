@@ -253,8 +253,6 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	triggers, _ := h.computeCommentAgentTriggers(startCtx, issue, answer.Content, &result.question, actorType, actorID, commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: answer.ID,
 		OriginatorUserID:        originatorUserID,
-		QuestionAnswer:          true,
-		FreshReply:              true,
 	})
 	started := commentResultsTriggeredAgent(h.enqueueCommentAgentTriggers(startCtx, issue, commentDeliverySource{Comment: answer, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, triggers))
 
