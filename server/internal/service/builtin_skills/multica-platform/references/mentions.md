@@ -306,6 +306,8 @@ deleting the replies too.
 Only a comment's author can edit it. Anyone else — including a workspace
 owner/admin, on a member's or an agent's comment — gets `403` and the comment,
 its runs and its lineage stay as they were; owners/admins moderate by deleting.
+Questions, answers, and messages added to a running turn can't be edited by
+anyone: those return `409` before authorship is checked.
 
 An edit is treated as a fresh action — it re-derives the comment's lineage from
 the editing action. An agent editing its OWN comment re-stamps the lineage to
