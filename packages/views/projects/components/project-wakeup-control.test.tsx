@@ -2,6 +2,7 @@ import { createRef } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -312,6 +313,17 @@ describe("Manual project check-ins", () => {
     fireEvent.click(await screen.findByText("View brief"));
     expect(await screen.findByText("Choose a release.")).toBeInTheDocument();
     expect(api.runProjectCheckin).not.toHaveBeenCalled();
+  });
+
+  it("keeps the brief at its natural height with reduced motion", async ({ onTestFinished }) => {
+    const { reduceMotion } = useAppearanceStore.getState();
+    onTestFinished(() => { useAppearanceStore.setState({ reduceMotion }); });
+    useAppearanceStore.setState({ reduceMotion: true });
+    api.getProjectCheckin.mockResolvedValue({ ...started, status: "reported", message_id: "reply", brief: "Check permissions." });
+    mount([]);
+    fireEvent.click(await screen.findByText("View brief"));
+    const content = (await screen.findByText("Check permissions.")).closest('[data-slot="collapsible-content"]');
+    expect(content).toHaveClass("h-auto", "transition-none");
   });
 
   it("hides the action after loss of permission", async () => {
