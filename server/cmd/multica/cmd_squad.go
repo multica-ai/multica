@@ -670,15 +670,18 @@ func runSquadActivity(cmd *cobra.Command, args []string) error {
 var squadExportCmd = &cobra.Command{
 	Use:   "export <squad-id-or-name>",
 	Short: "Export a squad as a portable SQUAD.md package (.squad archive or directory)",
-	Long: `Export a squad, its selected members, and their enabled skills as a zero-secret,
+	Long: `Export a squad, its selected members, and their enabled skills as an
 open-standard SQUAD.md package.
 
 By default writes <slug>.squad (a standard ZIP archive) into the current
 directory. Pass --out <path> to choose the archive filename, or --dir <path>
 to unpack directly into a Git-ready directory.
 
-Secrets (environment variables, MCP configs, runtime bindings, OAuth tokens,
-private member emails, and workspace UUIDs) are never exported.`,
+System-managed fields (environment variables, MCP configs, runtime bindings,
+OAuth tokens, member emails, and inaccessible agents/skills) are excluded
+automatically. Prompts, bundled skill files, and external skill URLs are
+exported as written — review them (or use --exclude-member / --exclude-skill)
+before sharing.`,
 	Args: exactArgs(1),
 	RunE: runSquadExport,
 }
@@ -800,10 +803,13 @@ func runSquadExport(cmd *cobra.Command, args []string) error {
 
 	output, _ := cmd.Flags().GetString("output")
 
+	const exportReviewNotice = "Note: Env vars, MCP configs, runtimes, and member emails are excluded automatically. Prompts, bundled skill files, and external skill URLs are exported as written — review before sharing or re-run with --exclude-member / --exclude-skill.\n"
+
 	if dirPath != "" {
 		if err := squadpack.UnpackZipToDir(zipBytes, dirPath); err != nil {
 			return fmt.Errorf("unpack squad directory: %w", err)
 		}
+		fmt.Fprint(os.Stderr, exportReviewNotice)
 		if output == "json" {
 			return cli.PrintJSON(os.Stdout, map[string]any{
 				"squad_id": squadID,
@@ -830,6 +836,7 @@ func runSquadExport(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("write squad archive: %w", err)
 	}
 
+	fmt.Fprint(os.Stderr, exportReviewNotice)
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, map[string]any{
 			"squad_id": squadID,

@@ -8,6 +8,7 @@ import {
   Copy,
   Crown,
   Download,
+  Info,
   Loader2,
   X,
 } from "@multica/ui/icons";
@@ -107,12 +108,7 @@ export function ExportSquadModal({
     );
     setSelectedSkillIds(
       (prev) =>
-        prev ??
-        new Set(
-          preview.skills
-            .filter((s) => !s.unsafe_source_url && !s.unsafe_content)
-            .map((s) => s.id),
-        ),
+        prev ?? new Set(preview.skills.map((s) => s.id)),
     );
   }, [preview]);
 
@@ -149,27 +145,9 @@ export function ExportSquadModal({
   const selectedVisibleSkillIds = useMemo(
     () =>
       visibleSkills
-        .filter((s) => !s.unsafe_source_url && !s.unsafe_content && activeSkillIds.has(s.id))
+        .filter((s) => activeSkillIds.has(s.id))
         .map((s) => s.id),
     [visibleSkills, activeSkillIds],
-  );
-
-  const hasUnsafeUrlSkills = useMemo(
-    () => visibleSkills.some((s) => s.unsafe_source_url),
-    [visibleSkills],
-  );
-
-  const unsafeContentFiles = useMemo(
-    () =>
-      visibleSkills
-        .filter((s) => s.unsafe_content)
-        .flatMap((s) => s.unsafe_files ?? []),
-    [visibleSkills],
-  );
-
-  const hasUnsafeContentSkills = useMemo(
-    () => visibleSkills.some((s) => s.unsafe_content),
-    [visibleSkills],
   );
 
   const selectableMembers = useMemo(
@@ -195,8 +173,7 @@ export function ExportSquadModal({
     });
   };
 
-  const toggleSkill = (skillId: string, checked: boolean, unsafe?: boolean) => {
-    if (unsafe) return;
+  const toggleSkill = (skillId: string, checked: boolean) => {
     setSelectedSkillIds((prev) => {
       const next = new Set(prev ?? []);
       if (checked) next.add(skillId);
@@ -427,12 +404,8 @@ export function ExportSquadModal({
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {visibleSkills.map((sk) => {
-                      const unsafeUrl = !!sk.unsafe_source_url;
-                      const unsafeContent = !!sk.unsafe_content;
-                      const unsafe = unsafeUrl || unsafeContent;
-                      const checked = !unsafe && activeSkillIds.has(sk.id);
+                      const checked = activeSkillIds.has(sk.id);
                       const external =
-                        !unsafe &&
                         !!sk.source_url &&
                         (sk.origin_type === "github" ||
                           sk.origin_type === "skills_sh" ||
@@ -440,65 +413,40 @@ export function ExportSquadModal({
                       return (
                         <label
                           key={sk.id}
-                          title={
-                            unsafeContent && sk.unsafe_files?.length
-                              ? sk.unsafe_files.join(", ")
-                              : undefined
-                          }
                           className={cn(
-                            "flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5",
-                            unsafe
-                              ? "cursor-not-allowed bg-muted/20 opacity-75"
-                              : "cursor-pointer hover:bg-accent/30",
-                            !checked && !unsafe && "opacity-60",
+                            "flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 hover:bg-accent/30",
+                            !checked && "opacity-60",
                           )}
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             <Checkbox
                               checked={checked}
-                              disabled={unsafe || busyAction !== null}
+                              disabled={busyAction !== null}
                               onCheckedChange={(val) =>
-                                toggleSkill(sk.id, val === true, unsafe)
+                                toggleSkill(sk.id, val === true)
                               }
                             />
                             <span className="truncate font-mono text-caption text-foreground">
                               {sk.name}
                             </span>
                           </div>
-                          <span
-                            className={cn(
-                              "shrink-0 text-micro",
-                              unsafe
-                                ? "font-medium text-warning"
-                                : "text-muted-foreground",
-                            )}
-                          >
-                            {unsafeUrl
-                              ? t(($) => $.export_dialog.skill_origin_unsafe)
-                              : unsafeContent
-                                ? t(($) => $.export_dialog.skill_origin_unsafe_file)
-                                : external
-                                  ? t(($) => $.export_dialog.skill_origin_link)
-                                  : t(($) => $.export_dialog.skill_origin_bundled)}
+                          <span className="shrink-0 text-micro text-muted-foreground">
+                            {external
+                              ? t(($) => $.export_dialog.skill_origin_link)
+                              : t(($) => $.export_dialog.skill_origin_bundled)}
                           </span>
                         </label>
                       );
                     })}
                   </div>
-                  {hasUnsafeUrlSkills ? (
-                    <p role="status" className="text-caption text-warning">
-                      {t(($) => $.export_dialog.unsafe_skill_hint)}
-                    </p>
-                  ) : null}
-                  {hasUnsafeContentSkills ? (
-                    <p role="status" className="text-caption text-warning">
-                      {t(($) => $.export_dialog.unsafe_file_hint, {
-                        files: unsafeContentFiles.join(", "),
-                      })}
-                    </p>
-                  ) : null}
                 </div>
               ) : null}
+
+              {/* Review reminder */}
+              <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
+                <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                <span>{t(($) => $.export_dialog.review_notice)}</span>
+              </div>
             </>
           )}
         </div>

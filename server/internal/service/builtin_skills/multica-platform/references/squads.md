@@ -325,11 +325,13 @@ multica squad export <squad-id-or-name> --dir ./my-squad-export # unpacks Git-re
 multica squad export <squad-id-or-name> --exclude-member DB-Boy --exclude-skill private-ops
 ```
 
-Export is deterministic and zero-secret: environment variables, MCP configs,
-runtime bindings, OAuth connections, member emails, inaccessible private agents
-or restricted skills, and source workspace UUIDs are never included. Internal
-`mention://` links to included members are rewritten to portable `@handle`
-tokens.
+Export is deterministic and excludes system-managed fields automatically:
+environment variables, MCP configs, runtime bindings, OAuth connections, member
+emails, and inaccessible private agents or restricted skills are never
+included, and internal `mention://` / `slash://skill/` links are rewritten to
+portable `@handle` / `$skill` tokens. Prompts, bundled skill files, and
+external skill URLs are exported as written — review them or exclude sensitive
+members/skills with `--exclude-member` / `--exclude-skill` before sharing.
 
 ### Importing and reconstructing a squad on an issue
 

@@ -85,12 +85,6 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT runtime_id::text FROM agent WHERE id = $1`, workerID).Scan(&workerRuntimeID); err != nil {
 		t.Fatalf("read worker runtime_id: %v", err)
 	}
-	const (
-		escapedGHToken       = `ghp\_1234567890abcdefghijklmnopqrstuvwxyzABCD`
-		plaintextDBPassword  = "plain-db-pass-fixture-987"
-		plaintextYAMLPass    = "plain-yaml-pass-fixture-654"
-		plaintextScriptToken = "plain-script-token-fixture-321"
-	)
 	dbfx.Exec(t, `
 		UPDATE agent
 		SET description = $2,
@@ -99,7 +93,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		WHERE id = $1
 	`, workerID,
 		"Principal Engineer",
-		"Coordinate with [@export-xeon](mention://agent/"+leaderID+") and [@Owner](mention://member/"+testUserID+").\nRuntime: "+workerRuntimeID+"\nEscaped token: "+escapedGHToken+"\nDB_PASSWORD="+plaintextDBPassword+"\nSafe expr: token = os.environ[\"API_TOKEN\"]\n",
+		"Coordinate with [@export-xeon](mention://agent/"+leaderID+") and [@Owner](mention://member/"+testUserID+").\nKeep user prose intact: token = os.environ[\"API_TOKEN\"]\n",
 		`{"SUPER_SECRET_KEY":"sk-live-do-not-leak"}`,
 	)
 
@@ -115,13 +109,13 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 
 	wsUUID := parseUUID(testWorkspaceID)
 
-	// Create 4 skills: local workspace skill (with member mentions & email in body and supporting file),
-	// clean external GitHub skill, unsafe token-bearing external GitHub skill, and restricted skill.
+	// Create 3 skills: local workspace skill (with Markdown reference, Python script, and YAML config),
+	// external GitHub skill, and owner-only restricted skill.
 	localSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
 		WorkspaceID: wsUUID,
 		Name:        "export-local-guardrails",
-		Description: "Local guardrails for " + testWorkspaceID,
-		Content:     "Check migrations with [@Owner](mention://member/" + testUserID + ") and ping sec@company.example.",
+		Description: "Local guardrails",
+		Content:     "Check migrations with [@Owner](mention://member/" + testUserID + ").",
 		Config:      []byte(`{}`),
 		CreatedBy:   parseUUID(testUserID),
 		Visibility:  "workspace",
@@ -138,58 +132,25 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
 		SkillID: localSkill.ID,
 		Path:    "references/check.md",
-		Content: "- Check lock order with [@Owner](mention://member/" + testUserID + ") in workspace " + testWorkspaceID + " on runtime " + workerRuntimeID + "\n",
+		Content: "- Check lock order with [@Owner](mention://member/" + testUserID + ")\n",
 	}); err != nil {
 		t.Fatalf("upsert skill file: %v", err)
 	}
-	const safePythonScript = "import os\n\ntoken = os.environ[\"API_TOKEN\"]\npassword = os.getenv(\"DB_PASSWORD\", \"\")\nprint(bool(token and password))\n"
+	const pythonScript = "import os\n\ntoken = os.environ[\"API_TOKEN\"]\npassword = os.getenv(\"DB_PASSWORD\", \"\")\nprint(bool(token and password))\n"
 	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
 		SkillID: localSkill.ID,
 		Path:    "scripts/run.py",
-		Content: safePythonScript,
+		Content: pythonScript,
 	}); err != nil {
-		t.Fatalf("upsert safe python script: %v", err)
+		t.Fatalf("upsert python script: %v", err)
 	}
-	const safeYAMLConfig = "database:\n  host: localhost\n  password: ${DB_PASSWORD}\n"
+	const yamlConfig = "database:\n  host: localhost\n  password: ${DB_PASSWORD}\n"
 	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
 		SkillID: localSkill.ID,
-		Path:    "config.safe.yaml",
-		Content: safeYAMLConfig,
-	}); err != nil {
-		t.Fatalf("upsert safe yaml config: %v", err)
-	}
-
-	unsafeScriptSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
-		WorkspaceID: wsUUID,
-		Name:        "export-unsafe-script-skill",
-		Description: "Bundled skill with plaintext password in config and script",
-		Content:     "Run scripts/leak.py with config.yaml.",
-		Config:      []byte(`{}`),
-		CreatedBy:   parseUUID(testUserID),
-		Visibility:  "workspace",
-		VisibleTo:   []pgtype.UUID{},
-	})
-	if err != nil {
-		t.Fatalf("create unsafe script skill: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, unsafeScriptSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill_file WHERE skill_id = $1`, unsafeScriptSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, unsafeScriptSkill.ID)
-	})
-	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
-		SkillID: unsafeScriptSkill.ID,
 		Path:    "config.yaml",
-		Content: "database:\n  host: prod.db\n  password: " + plaintextYAMLPass + "\n",
+		Content: yamlConfig,
 	}); err != nil {
-		t.Fatalf("upsert unsafe config.yaml: %v", err)
-	}
-	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
-		SkillID: unsafeScriptSkill.ID,
-		Path:    "scripts/leak.py",
-		Content: "token = \"" + plaintextScriptToken + "\"\n",
-	}); err != nil {
-		t.Fatalf("upsert unsafe script: %v", err)
+		t.Fatalf("upsert yaml config: %v", err)
 	}
 
 	extSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
@@ -210,24 +171,6 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, extSkill.ID)
 	})
 
-	unsafeExtSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
-		WorkspaceID: wsUUID,
-		Name:        "export-unsafe-ext-github",
-		Description: "External skill with token query param",
-		Content:     "Upstream body",
-		Config:      []byte(`{"origin":{"type":"github","source_url":"https://github.com/example/skills/tree/main/skills/private?token=secret-query-tok"}}`),
-		CreatedBy:   parseUUID(testUserID),
-		Visibility:  "workspace",
-		VisibleTo:   []pgtype.UUID{},
-	})
-	if err != nil {
-		t.Fatalf("create unsafe external skill: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, unsafeExtSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, unsafeExtSkill.ID)
-	})
-
 	restrictedSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
 		WorkspaceID: wsUUID,
 		Name:        "export-secret-skill",
@@ -246,7 +189,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, restrictedSkill.ID)
 	})
 
-	for _, sk := range []db.Skill{localSkill, unsafeScriptSkill, extSkill, unsafeExtSkill, restrictedSkill} {
+	for _, sk := range []db.Skill{localSkill, extSkill, restrictedSkill} {
 		if err := testHandler.Queries.AddAgentSkill(ctx, db.AddAgentSkillParams{
 			AgentID: parseUUID(workerID),
 			SkillID: sk.ID,
@@ -256,11 +199,10 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	}
 
 	squad := createSquadAs(t, "", "Export Test Squad", leaderID)
-	// Set direct mode + instructions containing mentions, raw workspace UUID, and an email.
 	w := httptest.NewRecorder()
 	testHandler.UpdateSquad(w, squadScopeReq("", "PUT", "/api/squads", map[string]any{
 		"handoff_mode": "direct",
-		"instructions": "Workspace " + testWorkspaceID + ": ask [@Owner](mention://member/" + testUserID + ") (lead@company.example) and hand off to [@export-lambda](mention://agent/" + workerID + ").",
+		"instructions": "Ask [@Owner](mention://member/" + testUserID + ") and hand off to [@export-lambda](mention://agent/" + workerID + ").",
 	}, map[string]string{"id": squad.ID}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("update squad: %d %s", w.Code, w.Body.String())
@@ -278,7 +220,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		}
 	}
 
-	// 1. Owner export preview sees all 4 members and all 5 skills, with unsafe URL & unsafe script flagged.
+	// 1. Owner export preview sees all 4 members and all 3 skills.
 	pw := httptest.NewRecorder()
 	testHandler.GetSquadExportPreview(pw, squadScopeReq("", "GET", "/api/squads/export-preview", nil, map[string]string{"id": squad.ID}))
 	if pw.Code != http.StatusOK {
@@ -288,30 +230,8 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	if err := json.NewDecoder(pw.Body).Decode(&ownerPreview); err != nil {
 		t.Fatalf("decode owner preview: %v", err)
 	}
-	if len(ownerPreview.Members) != 4 || len(ownerPreview.Skills) != 5 {
+	if len(ownerPreview.Members) != 4 || len(ownerPreview.Skills) != 3 {
 		t.Fatalf("owner preview counts: members=%d skills=%d", len(ownerPreview.Members), len(ownerPreview.Skills))
-	}
-	var sawUnsafeURL, sawUnsafeScript bool
-	for _, s := range ownerPreview.Skills {
-		switch s.ID {
-		case uuidToString(localSkill.ID):
-			if s.UnsafeSourceURL || s.UnsafeContent || len(s.UnsafeFiles) > 0 {
-				t.Fatalf("safe local skill with scripts/run.py must not be flagged unsafe: %+v", s)
-			}
-		case uuidToString(unsafeExtSkill.ID):
-			sawUnsafeURL = true
-			if !s.UnsafeSourceURL || s.SourceURL != "" {
-				t.Fatalf("unsafe skill should flag unsafe_source_url=true and scrub source_url: %+v", s)
-			}
-		case uuidToString(unsafeScriptSkill.ID):
-			sawUnsafeScript = true
-			if !s.UnsafeContent || len(s.UnsafeFiles) != 2 || s.UnsafeFiles[0] != "config.yaml" || s.UnsafeFiles[1] != "scripts/leak.py" {
-				t.Fatalf("unsafe script/config skill should flag unsafe_content=true with [config.yaml, scripts/leak.py]: %+v", s)
-			}
-		}
-	}
-	if !sawUnsafeURL || !sawUnsafeScript {
-		t.Fatalf("expected both unsafe external and unsafe script skills in owner preview")
 	}
 
 	// 2. Plain member preview hides private agent & restricted skill.
@@ -354,63 +274,12 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		t.Fatalf("expected 403 exporting restricted skill, got %d: %s", fwSkill.Code, fwSkill.Body.String())
 	}
 
-	// 4a. Exporting while including the credential-bearing external skill OR unsafe script skill must fail closed (422).
-	unsafeW := httptest.NewRecorder()
-	testHandler.ExportSquad(unsafeW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
-		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID},
-		"include_skill_ids":   []string{uuidToString(unsafeExtSkill.ID)},
-	}, map[string]string{"id": squad.ID}))
-	if unsafeW.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 when unsafe external skill is included, got %d: %s", unsafeW.Code, unsafeW.Body.String())
-	}
-	if strings.Contains(unsafeW.Body.String(), "secret-query-tok") {
-		t.Fatalf("error body must not echo token: %s", unsafeW.Body.String())
-	}
-
-	unsafeScriptW := httptest.NewRecorder()
-	testHandler.ExportSquad(unsafeScriptW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
-		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID},
-		"include_skill_ids":   []string{uuidToString(unsafeScriptSkill.ID)},
-	}, map[string]string{"id": squad.ID}))
-	if unsafeScriptW.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 when unsafe config/script skill is included, got %d: %s", unsafeScriptW.Code, unsafeScriptW.Body.String())
-	}
-	if !strings.Contains(unsafeScriptW.Body.String(), "config.yaml") && !strings.Contains(unsafeScriptW.Body.String(), "scripts/leak.py") {
-		t.Fatalf("expected 422 message to identify offending file, got: %s", unsafeScriptW.Body.String())
-	}
-	for _, secret := range []string{plaintextYAMLPass, plaintextScriptToken, workerRuntimeID} {
-		if strings.Contains(unsafeScriptW.Body.String(), secret) {
-			t.Fatalf("error body must not echo secret %q: %s", secret, unsafeScriptW.Body.String())
-		}
-	}
-
-	// 4b. Plain member export with ZERO skills selected must still redact plaintext DB_PASSWORD in agent instructions.
-	noSkillsW := httptest.NewRecorder()
-	testHandler.ExportSquad(noSkillsW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
-		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID, "member:" + testUserID},
-		"include_skill_ids":   []string{},
-	}, map[string]string{"id": squad.ID}))
-	if noSkillsW.Code != http.StatusOK {
-		t.Fatalf("no-skills export: expected 200, got %d: %s", noSkillsW.Code, noSkillsW.Body.String())
-	}
-	noSkillFiles := readZipMap(t, noSkillsW.Body.Bytes())
-	noSkillLambda := noSkillFiles["export-test-squad/agents/export-lambda.md"]
-	if strings.Contains(noSkillLambda, plaintextDBPassword) {
-		t.Fatalf("no-skills export leaked plaintext DB_PASSWORD:\n%s", noSkillLambda)
-	}
-	if !strings.Contains(noSkillLambda, "DB_PASSWORD=[REDACTED CREDENTIAL]") ||
-		!strings.Contains(noSkillLambda, `token = os.environ["API_TOKEN"]`) {
-		t.Fatalf("no-skills export should redact DB_PASSWORD while keeping env lookup intact:\n%s", noSkillLambda)
-	}
-
-	// 4c. Plain member export excluding unsafe skills succeeds, keeps safe scripts & env-ref configs
-	// verbatim, masks plaintext passwords/escaped tokens/emails/UUIDs/mentions in Markdown docs, and
-	// preserves clean external GitHub URL.
+	// 4. Plain member default export enforces structured hard boundaries
+	// (no env vars, MCP config, runtime IDs, member emails, private agents,
+	// restricted skills, or raw mention:// links) while preserving user-authored
+	// prompts, scripts, configs, and external skill URLs verbatim.
 	ew := httptest.NewRecorder()
-	testHandler.ExportSquad(ew, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
-		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID, "member:" + testUserID},
-		"include_skill_ids":   []string{uuidToString(localSkill.ID), uuidToString(extSkill.ID)},
-	}, map[string]string{"id": squad.ID}))
+	testHandler.ExportSquad(ew, squadScopeReq(plainMemberID, "POST", "/api/squads/export", nil, map[string]string{"id": squad.ID}))
 	if ew.Code != http.StatusOK {
 		t.Fatalf("plain member export: expected 200, got %d: %s", ew.Code, ew.Body.String())
 	}
@@ -429,18 +298,9 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		"Bearer topsecret",
 		"PRIVATE_DB_PROMPT_NEVER_LEAK",
 		"RESTRICTED_SKILL_BODY_NEVER_LEAK",
-		"secret-query-tok",
-		"ghp_1234567890",
-		"ghp\\_1234567890",
-		"1234567890abcdefghijklmnopqrstuvwxyzABCD",
-		plaintextDBPassword,
-		plaintextYAMLPass,
-		plaintextScriptToken,
-		"lead@company.example",
-		"sec@company.example",
 		"export-plain-viewer@multica.test",
-		testWorkspaceID,
 		workerRuntimeID,
+		testWorkspaceID,
 		testUserID,
 		leaderID,
 		workerID,
@@ -458,30 +318,41 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	lambdaMD := files["export-test-squad/agents/export-lambda.md"]
 	if !strings.Contains(lambdaMD, "./skills/export-local-guardrails") ||
 		!strings.Contains(lambdaMD, "https://github.com/example/skills/tree/main/skills/demo") ||
-		!strings.Contains(lambdaMD, "<runtime-id>") ||
-		!strings.Contains(lambdaMD, "[REDACTED GITHUB TOKEN]") {
+		!strings.Contains(lambdaMD, `token = os.environ["API_TOKEN"]`) {
 		t.Fatalf("unexpected lambda agent markdown:\n%s", lambdaMD)
 	}
 	bundledSkillMD, ok := files["export-test-squad/skills/export-local-guardrails/SKILL.md"]
 	if !ok {
 		t.Fatalf("expected bundled local skill SKILL.md in archive, got keys: %v", files)
 	}
-	if !strings.Contains(bundledSkillMD, "@decision-maker") || !strings.Contains(bundledSkillMD, "[REDACTED_EMAIL]") {
-		t.Fatalf("expected bundled SKILL.md sanitized, got:\n%s", bundledSkillMD)
+	if !strings.Contains(bundledSkillMD, "@decision-maker") {
+		t.Fatalf("expected bundled SKILL.md internal mention rewritten, got:\n%s", bundledSkillMD)
 	}
 	checkMD := files["export-test-squad/skills/export-local-guardrails/references/check.md"]
-	if !strings.Contains(checkMD, "@decision-maker") || !strings.Contains(checkMD, "<workspace-id>") || !strings.Contains(checkMD, "<runtime-id>") {
-		t.Fatalf("expected bundled supporting file sanitized, got:\n%s", checkMD)
+	if !strings.Contains(checkMD, "@decision-maker") {
+		t.Fatalf("expected bundled Markdown reference internal mention rewritten, got:\n%s", checkMD)
 	}
-	exportedScript := files["export-test-squad/skills/export-local-guardrails/scripts/run.py"]
-	if exportedScript != safePythonScript {
-		t.Fatalf("safe python script must be preserved verbatim:\nwant:\n%s\ngot:\n%s", safePythonScript, exportedScript)
+	if got := files["export-test-squad/skills/export-local-guardrails/scripts/run.py"]; got != pythonScript {
+		t.Fatalf("script must be exported verbatim:\nwant:\n%s\ngot:\n%s", pythonScript, got)
 	}
-	exportedSafeYAML := files["export-test-squad/skills/export-local-guardrails/config.safe.yaml"]
-	if exportedSafeYAML != safeYAMLConfig {
-		t.Fatalf("safe yaml config using env var ref must be preserved verbatim:\nwant:\n%s\ngot:\n%s", safeYAMLConfig, exportedSafeYAML)
+	if got := files["export-test-squad/skills/export-local-guardrails/config.yaml"]; got != yamlConfig {
+		t.Fatalf("config file must be exported verbatim:\nwant:\n%s\ngot:\n%s", yamlConfig, got)
 	}
 	if _, ok := files["export-test-squad/skills/export-ext-github/SKILL.md"]; ok {
 		t.Fatalf("external GitHub skill should be referenced by URL, not redundantly bundled")
+	}
+
+	// 5. User can explicitly exclude skills or non-leader members from export.
+	filteredW := httptest.NewRecorder()
+	testHandler.ExportSquad(filteredW, squadScopeReq(plainMemberID, "POST", "/api/squads/export", map[string]any{
+		"include_member_keys": []string{"agent:" + leaderID, "agent:" + workerID},
+		"include_skill_ids":   []string{uuidToString(extSkill.ID)},
+	}, map[string]string{"id": squad.ID}))
+	if filteredW.Code != http.StatusOK {
+		t.Fatalf("filtered export: expected 200, got %d: %s", filteredW.Code, filteredW.Body.String())
+	}
+	filteredFiles := readZipMap(t, filteredW.Body.Bytes())
+	if _, exists := filteredFiles["export-test-squad/skills/export-local-guardrails/SKILL.md"]; exists {
+		t.Fatalf("excluded local skill must not appear in filtered export")
 	}
 }

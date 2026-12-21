@@ -172,9 +172,6 @@ export interface SquadExportSkill {
   description: string;
   origin_type: string;
   source_url: string;
-  unsafe_source_url?: boolean;
-  unsafe_content?: boolean;
-  unsafe_files?: string[];
   agent_ids: string[];
 }
 

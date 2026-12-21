@@ -241,79 +241,21 @@ describe("ExportSquadModal", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("disables and excludes skills marked unsafe_source_url with guidance", async () => {
+  it("shows a review notice and lets users uncheck any skill before exporting", async () => {
     const user = userEvent.setup();
-    mocks.preview = {
-      ...PREVIEW,
-      members: PREVIEW.members.map((m) =>
-        m.member_id === "a-dev"
-          ? { ...m, skill_ids: ["sk-1", "sk-unsafe"] }
-          : m,
-      ),
-      skills: [
-        PREVIEW.skills[0]!,
-        {
-          id: "sk-unsafe",
-          name: "token-skill",
-          description: "Has query token",
-          origin_type: "github",
-          source_url: "",
-          unsafe_source_url: true,
-          agent_ids: ["a-dev"],
-        },
-      ],
-    };
-
     renderModal();
 
-    expect(screen.getByText("Unsafe URL")).toBeInTheDocument();
     expect(
-      screen.getByText(/cannot be shared until cleaned/i),
+      screen.getByText(/exported as written/i),
     ).toBeInTheDocument();
 
+    // User chooses to uncheck local-playbook while keeping pr-review checked.
+    await user.click(screen.getByText("local-playbook"));
     await user.click(screen.getByRole("button", { name: "Download .squad" }));
     await waitFor(() => {
       expect(mocks.exportSquad).toHaveBeenCalledWith("sq-1", {
         include_member_keys: ["agent:a-lead", "agent:a-dev", "member:u-1"],
         include_skill_ids: ["sk-1"],
-      });
-    });
-  });
-
-  it("disables and excludes bundled skills marked unsafe_content and surfaces flagged file paths", async () => {
-    const user = userEvent.setup();
-    mocks.preview = {
-      ...PREVIEW,
-      members: PREVIEW.members.map((m) =>
-        m.member_id === "a-dev"
-          ? { ...m, skill_ids: ["sk-2", "sk-unsafe-file"] }
-          : m,
-      ),
-      skills: [
-        PREVIEW.skills[1]!,
-        {
-          id: "sk-unsafe-file",
-          name: "secret-script-skill",
-          description: "Script has hardcoded token",
-          origin_type: "manual",
-          source_url: "",
-          unsafe_content: true,
-          unsafe_files: ["scripts/leak.py"],
-          agent_ids: ["a-dev"],
-        },
-      ],
-    };
-
-    renderModal();
-
-    expect(screen.getByText("Sensitive file")).toBeInTheDocument();
-    expect(screen.getByText(/scripts\/leak\.py/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Download .squad" }));
-    await waitFor(() => {
-      expect(mocks.exportSquad).toHaveBeenCalledWith("sq-1", {
-        include_member_keys: ["agent:a-lead", "agent:a-dev", "member:u-1"],
-        include_skill_ids: ["sk-2"],
       });
     });
   });

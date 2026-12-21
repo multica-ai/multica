@@ -427,17 +427,7 @@ func renderAgentMarkdown(m Member) (string, error) {
 	cleanSkills := make([]string, 0, len(m.Skills))
 	for _, ref := range m.Skills {
 		trimmed := strings.TrimSpace(ref)
-		if trimmed == "" {
-			continue
-		}
-		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-			validated, err := ValidateExternalSkillURL(trimmed)
-			if err != nil {
-				return "", fmt.Errorf("invalid external skill reference: %w", err)
-			}
-			cleanSkills = append(cleanSkills, validated)
-		} else {
+		if trimmed != "" {
 			cleanSkills = append(cleanSkills, trimmed)
 		}
 	}
