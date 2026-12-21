@@ -67,7 +67,9 @@
     "remove": "Retirer le message de la file d'attente",
     "more": "Plus d'actions sur la file d'attente",
     "fallback": "Message en file d'attente",
-    "action_failed_toast": "Impossible de mettre à jour le message en file d'attente"
+    "action_failed_toast": "Impossible de mettre à jour le message en file d'attente",
+    "finish_draft": "Envoyez ou effacez votre brouillon avant de modifier le message en attente.",
+    "edit_waiting": "Le message en attente réapparaîtra ici après l’envoi ou la suppression du brouillon."
   },
   "message_list": {
     "jump_to_latest": "Aller au plus récent",

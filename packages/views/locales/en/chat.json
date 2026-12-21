@@ -67,7 +67,9 @@
     "remove": "Remove queued message",
     "more": "More queue actions",
     "fallback": "Queued message",
-    "action_failed_toast": "Couldn't update the queued message"
+    "action_failed_toast": "Couldn't update the queued message",
+    "finish_draft": "Send or clear the current draft before editing another message.",
+    "edit_waiting": "The queued message will appear here when you send or clear your draft."
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",

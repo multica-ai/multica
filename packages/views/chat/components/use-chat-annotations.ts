@@ -49,7 +49,10 @@ export function useChatAnnotations({ sessionId, agentName, enabled }: {
   enabled: boolean;
 }) {
   const { t } = useT("issues");
-  const query = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const query = useInfiniteQuery({
+    ...chatMessagesPageOptions(sessionId ?? ""),
+    enabled: enabled && !!sessionId,
+  });
   const queryRef = useRef(query);
   queryRef.current = query;
   const pages = sessionId ? query.data?.pages : undefined;

@@ -387,8 +387,6 @@
     "overview_failed": "草稿未能保存。",
     "overview_retry": "重试",
     "overview_saving": "保存中...",
-    "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
-    "queued_edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。",
     "open_adopted_chat": "已启用 · 打开对话",
     "overview_placeholder": "写下项目目标、关键决策与长期上下文...",
     "overview_synced_footer": "v{{revision}} · 自动同步给每个派发的任务",

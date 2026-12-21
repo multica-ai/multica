@@ -397,8 +397,6 @@
     "overview_failed": "Échec de l’enregistrement du brouillon.",
     "overview_retry": "Réessayer",
     "overview_saving": "Enregistrement...",
-    "finish_draft": "Envoyez ou effacez votre brouillon avant de modifier le message en attente.",
-    "queued_edit_waiting": "Le message en attente réapparaîtra ici après l’envoi ou la suppression du brouillon.",
     "open_adopted_chat": "Activé · Ouvrir le chat",
     "overview_placeholder": "Rédigez les objectifs, décisions et le contexte durable de ce projet...",
     "overview_synced_footer": "v{{revision}} · Synchronisé automatiquement avec chaque tâche déléguée",

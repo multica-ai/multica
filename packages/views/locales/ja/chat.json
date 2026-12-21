@@ -64,7 +64,9 @@
     "remove": "キューから削除",
     "more": "その他のキュー操作",
     "fallback": "キュー内のメッセージ",
-    "action_failed_toast": "キュー内のメッセージを更新できませんでした"
+    "action_failed_toast": "キュー内のメッセージを更新できませんでした",
+    "finish_draft": "編集中の下書きを送信または消去してから、待機中のメッセージを編集してください。",
+    "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。"
   },
   "message_list": {
     "jump_to_latest": "最新に移動",

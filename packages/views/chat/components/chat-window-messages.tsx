@@ -5,15 +5,18 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import type { AgentAvailability } from "@multica/core/agents";
-import type { ChatPendingTask, ChatQuickAction } from "@multica/core/types";
+import type { ChatMessage, ChatPendingTask, ChatQuickAction, ChatWakeup } from "@multica/core/types";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import type { TaskStatusPillStageOverrides } from "./task-status-pill";
 import { useChatWakeups } from "./chat-wakeups";
-
-const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
+import {
+  CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX,
+  isProjectKickoffTurn,
+  isVisibleChatMessage,
+} from "./use-chat-conversation";
 
 /** Message-only observers leave with the fading list; the composer stays alive. */
 export function ChatWindowMessages({
@@ -25,6 +28,8 @@ export function ChatWindowMessages({
   onEditQuickAction,
   quickActionsDisabled,
   quickActionsPendingMessageId,
+  onRegenerateQuickActions,
+  wakeups: wakeupsProp,
   onReady,
   annotations,
   hideWakeupCards,
@@ -40,6 +45,8 @@ export function ChatWindowMessages({
   onEditQuickAction?: (action: ChatQuickAction) => void;
   quickActionsDisabled: boolean;
   quickActionsPendingMessageId: string | null;
+  onRegenerateQuickActions?: (message: ChatMessage) => Promise<unknown> | void;
+  wakeups?: ChatWakeup[];
   /** This area has something to show — the window can fade in around it. */
   onReady?: () => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
@@ -59,7 +66,8 @@ export function ChatWindowMessages({
       isSwitch: sessionReveal.sessionId !== null && sessionId !== null,
     });
   }
-  const wakeups = useChatWakeups(sessionId);
+  const fetchedWakeups = useChatWakeups(wakeupsProp ? null : sessionId);
+  const wakeups = wakeupsProp ?? fetchedWakeups;
   const regenerateQuickActions = useRegenerateChatQuickActions();
   const {
     data,
@@ -79,20 +87,15 @@ export function ChatWindowMessages({
     0,
   );
   const showSkeleton = !!sessionId && (isLoading || pendingTaskLoading);
-  const visibleMessages = messages.filter(
-    (m) =>
-      m.message_kind !== "onboarding_kickoff" &&
-      m.message_kind !== "project_kickoff",
-  );
+  const visibleMessages = messages.filter(isVisibleChatMessage);
   const pendingTaskId = pendingTask?.task_id ?? null;
   const showList = !showSkeleton && (visibleMessages.length > 0 || !!pendingTaskId);
-  const isKickoffTurn =
-    Boolean(kickoffStatusLabels) &&
-    !!pendingTaskId &&
-    (visibleMessages.length === 0 ||
-      messages.some(
-        (m) => m.message_kind === "project_kickoff" && m.task_id === pendingTaskId,
-      ));
+  const isKickoffTurn = isProjectKickoffTurn(
+    messages,
+    visibleMessages,
+    pendingTaskId,
+    Boolean(kickoffStatusLabels),
+  );
 
   // The skeleton and the empty state are right on their first frame; the list
   // is hidden until it lands, so it reports through `onRevealed` instead.
@@ -129,9 +132,13 @@ export function ChatWindowMessages({
           onQuickAction={onQuickAction}
           onEditQuickAction={onEditQuickAction}
           quickActionsDisabled={quickActionsDisabled}
-          onRegenerateQuickActions={(message) => sessionId
-            ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
-            : undefined}
+          onRegenerateQuickActions={
+            onRegenerateQuickActions ??
+            ((message) =>
+              sessionId
+                ? regenerateQuickActions.mutateAsync({ sessionId, messageId: message.id })
+                : undefined)
+          }
           quickActionsPendingMessageId={quickActionsPendingMessageId}
           annotations={annotations}
           wakeups={wakeups}
