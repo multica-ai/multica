@@ -188,17 +188,23 @@ UPDATE chat_wakeup
 SET next_eval_at = $1,
     last_error = $2,
     updated_at = now()
-WHERE id = $3 AND status = 'active'
+WHERE id = $3 AND status = 'active' AND updated_at = $4
 `
 
 type DeferChatWakeupParams struct {
-	NextEvalAt pgtype.Timestamptz `json:"next_eval_at"`
-	LastError  pgtype.Text        `json:"last_error"`
-	ID         pgtype.UUID        `json:"id"`
+	NextEvalAt        pgtype.Timestamptz `json:"next_eval_at"`
+	LastError         pgtype.Text        `json:"last_error"`
+	ID                pgtype.UUID        `json:"id"`
+	ExpectedUpdatedAt pgtype.Timestamptz `json:"expected_updated_at"`
 }
 
 func (q *Queries) DeferChatWakeup(ctx context.Context, arg DeferChatWakeupParams) error {
-	_, err := q.db.Exec(ctx, deferChatWakeup, arg.NextEvalAt, arg.LastError, arg.ID)
+	_, err := q.db.Exec(ctx, deferChatWakeup,
+		arg.NextEvalAt,
+		arg.LastError,
+		arg.ID,
+		arg.ExpectedUpdatedAt,
+	)
 	return err
 }
 
@@ -829,26 +835,31 @@ func (q *Queries) ListChatWakeupsForSessionOwner(ctx context.Context, arg ListCh
 	return items, nil
 }
 
-const listDueChatWakeupIDs = `-- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+const listDueChatWakeups = `-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT $1
 `
 
-func (q *Queries) ListDueChatWakeupIDs(ctx context.Context, rowLimit int32) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listDueChatWakeupIDs, rowLimit)
+type ListDueChatWakeupsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListDueChatWakeups(ctx context.Context, rowLimit int32) ([]ListDueChatWakeupsRow, error) {
+	rows, err := q.db.Query(ctx, listDueChatWakeups, rowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListDueChatWakeupsRow{}
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListDueChatWakeupsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
