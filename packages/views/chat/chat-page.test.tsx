@@ -632,6 +632,18 @@ describe("ChatPage ?agent= deep link", () => {
 describe("ChatPage responsive layout", () => {
   const SELECT_PROMPT = "Pick a conversation, or start a new one with +";
 
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])(
+    "gives the new-chat welcome area the remaining space above the composer at %spx",
+    (width) => {
+      layout.width = width;
+      renderPage("agent=agent-1");
+
+      const welcome = screen.getByText("chat-empty-state").parentElement;
+      expect(welcome).toHaveClass("flex-1", "min-h-0");
+      expect(welcome).not.toContainElement(screen.getByText("chat-input"));
+    },
+  );
+
   it("folds to a single column on a foldable's inner screen held upright", () => {
     // Below the compact breakpoint, with nothing open, the page spends the
     // whole width on the thread list instead of an empty conversation pane.
