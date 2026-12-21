@@ -23,7 +23,9 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica implémente le standard MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (prenant en charge HTTPS, la boucle locale `http://127.0.0.1` / `localhost` et les schémas natifs RFC 8252), PKCE `S256` et rotation des jetons de rafraîchissement avec détection de réutilisation. Lors de la première connexion, votre client ouvre Multica dans le navigateur pour approuver l'accès sans clé statique à copier.
 
-Pour un client personnalisé, utilisez le même `redirect_uri` lors de l’enregistrement, de l’autorisation et de l’échange de jetons, y compris la même graphie du nom de domaine internationalisé. Multica vérifie à nouveau l’URL de rappel choisie lors de l’autorisation. En cas de refus, enregistrez une URL valide avant de vous reconnecter.
+Pour un client personnalisé, utilisez le même `redirect_uri` lors de l’enregistrement, de l’autorisation et de l’échange de jetons, y compris la même graphie du nom de domaine internationalisé. Multica vérifie à nouveau l’URL de rappel choisie lors de l’autorisation.
+
+Si une URL de rappel est refusée, mettez à jour votre client MCP et reconnectez-vous. Pour un client personnalisé, utilisez une autre URL de rappel valide déjà enregistrée pour ce client ou enregistrez un nouveau client. Supprimez tout fragment de l’URL, y compris un `#` final.
 
 ### JSON MCP générique (OpenCode, Windsurf, Cline, Cursor, clients personnalisés)
 

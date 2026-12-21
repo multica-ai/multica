@@ -33,8 +33,9 @@ func TestPublicMCPOAuthLegacyRedirects(t *testing.T) {
 	// An older client can have a mix of valid and retired callbacks.
 	const valid = "https://例子.example/callback"
 	const retired = "https://client.example/callback#"
+	const userinfo = "https://legacy-user@client.example/callback"
 	clientID := "moc_" + uuid.NewString()
-	uris, _ := json.Marshal([]string{valid, retired})
+	uris, _ := json.Marshal([]string{valid, retired, userinfo})
 	if _, err := testPool.Exec(t.Context(), `
 		INSERT INTO mcp_oauth_client (client_id, client_name, redirect_uris)
 		VALUES ($1, 'Legacy client', $2)`, clientID, uris); err != nil {
@@ -48,10 +49,14 @@ func TestPublicMCPOAuthLegacyRedirects(t *testing.T) {
 	for _, tc := range []struct {
 		uri  string
 		want int
+		hint string
 	}{
-		{retired, http.StatusBadRequest},
-		{"https://xn--fsqu00a.example/callback", http.StatusBadRequest},
-		{valid, http.StatusOK},
+		{retired, http.StatusBadRequest, "trailing #"},
+		{userinfo, http.StatusBadRequest, "unsupported"},
+		{"https://unregistered.example/callback#", http.StatusBadRequest, "trailing #"},
+		{"https://client.example/callback", http.StatusBadRequest, ""},
+		{"https://xn--fsqu00a.example/callback", http.StatusBadRequest, ""},
+		{valid, http.StatusOK, ""},
 	} {
 		params := url.Values{"client_id": {clientID}, "redirect_uri": {tc.uri}}
 		body, _ := json.Marshal(map[string]string{
@@ -72,8 +77,28 @@ func TestPublicMCPOAuthLegacyRedirects(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Errorf("%s for %q returned %d, want %d", req.URL.Path, tc.uri, rec.Code, tc.want)
 			}
-			if tc.want == http.StatusBadRequest && (rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), `"redirect_to"`)) {
+			if tc.want != http.StatusBadRequest {
+				continue
+			}
+			if rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), `"redirect_to"`) {
 				t.Errorf("%s returned a redirect for an invalid callback", req.URL.Path)
+			}
+			var refusal struct{ Code, Error string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hint == "" {
+				if refusal.Error != "redirect_uri is not allowed for this client" || refusal.Code != "" {
+					t.Errorf("unexpected registration mismatch response: %+v", refusal)
+				}
+				continue
+			}
+			if refusal.Code != "unsupported_redirect_uri" || !strings.Contains(refusal.Error, tc.hint) ||
+				!strings.Contains(refusal.Error, "reconnect") || !strings.Contains(refusal.Error, "register a new client") {
+				t.Errorf("%s missing recovery guidance: %+v", req.URL.Path, refusal)
+			}
+			if strings.Contains(rec.Body.String(), tc.uri) || strings.Contains(rec.Body.String(), valid) {
+				t.Errorf("%s disclosed a callback URI", req.URL.Path)
 			}
 		}
 	}
