@@ -132,11 +132,12 @@ export function SpacePanel() {
           inert={!open}
           className={cn(
             "relative hidden shrink-0 justify-end overflow-hidden md:flex",
+            PANEL_SURFACE_CLASS,
             NAV_COLUMN_MOTION_CLASS,
             open ? "w-(--sidebar-width)" : "w-0",
           )}
         >
-          <div className={cn("flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden border-r", PANEL_SURFACE_CLASS)}>
+          <div className="flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden border-r">
             <SpacePanelContent space={space} />
           </div>
         </aside>
