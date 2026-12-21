@@ -684,9 +684,9 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $2::timestamptz
+FROM usage_calendar_rows($1::timestamptz, NULL, $2::uuid, NULL)
+WHERE workspace_id = $2::uuid
+  AND bucket_hour >= $1::timestamptz
   AND ($3::uuid IS NULL OR project_id = $3)
   AND (
       $4::text = ''
@@ -698,8 +698,8 @@ ORDER BY agent_id, LOWER(provider), model
 `
 
 type ListDashboardUsageByAgentParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	Since       pgtype.Timestamptz `json:"since"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	SquadScope  string             `json:"squad_scope"`
 	SquadID     pgtype.UUID        `json:"squad_id"`
@@ -737,8 +737,8 @@ type ListDashboardUsageByAgentRow struct {
 // new rows (see ListDashboardUsageDaily).
 func (q *Queries) ListDashboardUsageByAgent(ctx context.Context, arg ListDashboardUsageByAgentParams) ([]ListDashboardUsageByAgentRow, error) {
 	rows, err := q.db.Query(ctx, listDashboardUsageByAgent,
-		arg.WorkspaceID,
 		arg.Since,
+		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,
@@ -791,9 +791,9 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $2::timestamptz
+FROM usage_calendar_rows($1::timestamptz, NULL, $2::uuid, NULL)
+WHERE workspace_id = $2::uuid
+  AND bucket_hour >= $1::timestamptz
   AND ($3::uuid IS NULL OR project_id = $3)
   AND (
       $4::text = ''
@@ -805,8 +805,8 @@ ORDER BY squad_id NULLS LAST, agent_id, LOWER(provider), model
 `
 
 type ListDashboardUsageBySquadParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	Since       pgtype.Timestamptz `json:"since"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	SquadScope  string             `json:"squad_scope"`
 	SquadID     pgtype.UUID        `json:"squad_id"`
@@ -835,8 +835,8 @@ type ListDashboardUsageBySquadRow struct {
 // squad_id IS NULL represents standalone (non-squad-triggered) agent runs.
 func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboardUsageBySquadParams) ([]ListDashboardUsageBySquadRow, error) {
 	rows, err := q.db.Query(ctx, listDashboardUsageBySquad,
-		arg.WorkspaceID,
 		arg.Since,
+		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,
@@ -876,7 +876,7 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 
 const listDashboardUsageDaily = `-- name: ListDashboardUsageDaily :many
 SELECT
-    DATE(bucket_hour AT TIME ZONE $2::text) AS date,
+    DATE(bucket_hour AT TIME ZONE $1::text) AS date,
     LOWER(provider) AS provider,
     model,
     SUM(input_tokens)::bigint        AS input_tokens,
@@ -889,23 +889,23 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= $3::timestamptz
+FROM usage_calendar_rows($2::timestamptz, $1::text, $3::uuid, NULL)
+WHERE workspace_id = $3::uuid
+  AND bucket_hour >= $2::timestamptz
   AND ($4::uuid IS NULL OR project_id = $4)
   AND (
       $5::text = ''
       OR ($5::text = 'standalone' AND squad_id IS NULL)
       OR ($5::text = 'squad' AND squad_id = $6::uuid)
   )
-GROUP BY DATE(bucket_hour AT TIME ZONE $2::text), LOWER(provider), model
-ORDER BY DATE(bucket_hour AT TIME ZONE $2::text) DESC, LOWER(provider), model
+GROUP BY DATE(bucket_hour AT TIME ZONE $1::text), LOWER(provider), model
+ORDER BY DATE(bucket_hour AT TIME ZONE $1::text) DESC, LOWER(provider), model
 `
 
 type ListDashboardUsageDailyParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	Tz          string             `json:"tz"`
 	Since       pgtype.Timestamptz `json:"since"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	SquadScope  string             `json:"squad_scope"`
 	SquadID     pgtype.UUID        `json:"squad_id"`
@@ -946,9 +946,9 @@ type ListDashboardUsageDailyRow struct {
 // instead of forming a separate case-variant bucket.
 func (q *Queries) ListDashboardUsageDaily(ctx context.Context, arg ListDashboardUsageDailyParams) ([]ListDashboardUsageDailyRow, error) {
 	rows, err := q.db.Query(ctx, listDashboardUsageDaily,
-		arg.WorkspaceID,
 		arg.Tz,
 		arg.Since,
+		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.SquadScope,
 		arg.SquadID,

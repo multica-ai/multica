@@ -23,8 +23,8 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens
-FROM task_usage_hourly
-WHERE runtime_id = $1
+FROM usage_calendar_rows(sqlc.arg('since')::timestamptz, sqlc.arg('tz')::text, NULL, @runtime_id::uuid)
+WHERE runtime_id = @runtime_id::uuid
   AND bucket_hour >= sqlc.arg('since')::timestamptz
 GROUP BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text), LOWER(provider), model
 ORDER BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(provider), model;
