@@ -4,14 +4,14 @@ const WORKBENCH_TAB_STORAGE_PREFIX = "multica_project_workbench_tab:";
 const WORKBENCH_EXPANDED_STORAGE_PREFIX = "multica_project_workbench_expanded:";
 
 export function readSavedWorkbenchTab(projectId: string): WorkbenchRightTab {
-  if (typeof window === "undefined") return "overview";
+  if (typeof window === "undefined") return "issues";
   try {
     const saved = window.localStorage.getItem(`${WORKBENCH_TAB_STORAGE_PREFIX}${projectId}`);
     if (saved === "overview" || saved === "issues") return saved;
   } catch {
     // Ignore storage access failures in private contexts.
   }
-  return "overview";
+  return "issues";
 }
 
 export function saveWorkbenchTab(projectId: string, tab: WorkbenchRightTab): void {
