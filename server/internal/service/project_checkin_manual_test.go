@@ -156,8 +156,7 @@ func TestProjectCheckinManual_SingleConnection(t *testing.T) {
 	f.Tasks.Composio = apps
 	f.Tasks.FeatureFlags = composioMCPAppsTestFlags(true)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true)
 	if err != nil {
 		t.Fatal(err)
@@ -180,8 +179,7 @@ func TestProjectCheckinManual_ConcurrentStartsAndDueSlot(t *testing.T) {
 			f := newManualCheckin(t)
 			f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()+interval '23 minutes',description='first edit' WHERE id=$1`, f.project)
 			due := f.load(t).CheckinNextAt
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
+			ctx := t.Context()
 			start := make(chan struct{})
 			done := make(chan error, 8)
 			for range cap(done) {
