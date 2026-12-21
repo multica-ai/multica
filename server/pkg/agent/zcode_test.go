@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -494,6 +495,65 @@ func TestZcodeAwaitTurnPreservesTerminalBeforeEOF(t *testing.T) {
 					t.Fatalf("output tokens = %d, want %d", usage.OutputTokens, tc.outputTokens)
 				}
 			}
+		})
+	}
+}
+
+func TestZcodeAwaitTurnAfterCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		eof   bool
+		frame string
+	}{
+		{name: "EOF without a terminal event", eof: true},
+		{name: "EOF after cancellation with usage", eof: true, frame: `{"method":"session/event","params":{"type":"turn.completed","seq":6,"sessionId":"s","payload":{"resultType":"cancelled","usage":{"outputTokens":12}}}}`},
+		{name: "open stream waits for grace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				terminal := make(chan zcodeTurnOutcome, 1)
+				c := &zcodeClient{processDone: make(chan struct{}), pending: make(map[int]*pendingRPC)}
+				c.onEvent = func(ev zcodeSessionEvent) {
+					trySendTerminal(terminal, zcodeParseTurnOutcome(ev))
+				}
+				stdin := &fakeStdinWithHook{afterWrite: func() {
+					if tc.frame != "" {
+						c.handleLine(tc.frame)
+					}
+					if tc.eof {
+						c.closeAllPending(io.EOF)
+					} else {
+						c.handleLine(`{"id":1,"result":{}}`)
+					}
+				}}
+				c.stdin = stdin
+
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				start := time.Now()
+				out, stopped := c.awaitTurn(ctx, terminal, "s", time.Second)
+				if lines := stdin.Lines(); len(lines) != 1 || !strings.Contains(lines[0], `"method":"session/stop"`) {
+					t.Fatalf("expected exactly one stop request, got %q", lines)
+				}
+				if !stopped || out.terminal != (tc.frame != "") {
+					t.Fatalf("outcome = %+v, stopped = %v", out, stopped)
+				}
+				wantWait := time.Second
+				if tc.eof {
+					wantWait = 0
+				}
+				if elapsed := time.Since(start); elapsed != wantWait {
+					t.Errorf("waited %s after the stop request, want %s", elapsed, wantWait)
+				}
+				if tc.frame != "" {
+					usage, ok := zcodeUsageFromSummary(out.usageRaw)
+					if out.status() != "aborted" || !ok || usage.OutputTokens != 12 {
+						t.Errorf("cancelled turn lost status or usage: outcome = %+v, usage = %+v", out, usage)
+					}
+				}
+			})
 		})
 	}
 }

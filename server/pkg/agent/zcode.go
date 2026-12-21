@@ -666,14 +666,7 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 	case out := <-terminalCh:
 		return out, false
 	case <-c.processDone:
-		// The stdout reader queues terminal events before signalling EOF.
-		// Both cases can be ready by the time session/send returns.
-		select {
-		case out := <-terminalCh:
-			return out, false
-		default:
-			return zcodeTurnOutcome{}, false
-		}
+		return zcodeTerminalAtEOF(terminalCh), false
 	case <-runCtx.Done():
 		if !errors.Is(runCtx.Err(), context.Canceled) {
 			return zcodeTurnOutcome{}, false
@@ -689,9 +682,22 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 		select {
 		case out := <-terminalCh:
 			return out, true
+		case <-c.processDone:
+			return zcodeTerminalAtEOF(terminalCh), true
 		case <-graceTimer.C:
 			return zcodeTurnOutcome{}, true
 		}
+	}
+}
+
+// The stdout reader queues terminal events before signalling EOF. Once the
+// stream has closed, a buffered event is the only possible remaining result.
+func zcodeTerminalAtEOF(terminalCh <-chan zcodeTurnOutcome) zcodeTurnOutcome {
+	select {
+	case out := <-terminalCh:
+		return out
+	default:
+		return zcodeTurnOutcome{}
 	}
 }
 
