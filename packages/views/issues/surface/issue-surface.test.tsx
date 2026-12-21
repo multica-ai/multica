@@ -1312,3 +1312,248 @@ describe("IssueSurface — date presets", () => {
     qc.clear();
   });
 });
+
+describe("IssueSurface — expanding a collapsed list status group (MUL-11745)", () => {
+  beforeEach(() => {
+    mockWsId.current = "ws-1";
+    pruneIssueSurfaceViewStates([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    pruneIssueSurfaceViewStates([]);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps ListView mounted with inline section loading instead of flashing the full-surface skeleton", async () => {
+    const todoIssue: Issue = { ...makeIssue("todo-1", "Active task", "p-collapse"), status: "todo" };
+    const doneIssue: Issue = { ...makeIssue("done-1", "Finished task", "p-collapse"), status: "done" };
+
+    let resolveDone!: (value: {
+      query_fingerprint: string;
+      group_key: string;
+      parent_id: null;
+      total: number;
+      rows: Array<{ issue: Issue; direct_child_count: number }>;
+      branch_total: number;
+      next_cursor: null;
+    }) => void;
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-collapse",
+        total: 2,
+        facets: [
+          {
+            kind: "status",
+            values: [
+              { key: "todo", count: 1 },
+              { key: "done", count: 1 },
+            ],
+          },
+        ],
+      })),
+      listIssueTableRows: vi.fn((request: IssueTableRowsRequest) => {
+        if (request.group_key === "status:done") {
+          return new Promise<Awaited<ReturnType<ApiClient["listIssueTableRows"]>>>((resolve) => {
+            resolveDone = resolve;
+          });
+        }
+        const rows =
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : [];
+        return Promise.resolve({
+          query_fingerprint: "fp-collapse",
+          group_key: request.group_key ?? null,
+          parent_id: null,
+          total: rows.length,
+          rows,
+          branch_total: rows.length,
+          next_cursor: null,
+        });
+      }),
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-collapse");
+    act(() => {
+      store.setState({ viewMode: "list", listCollapsedStatuses: ["done"] });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-collapse" }}
+          modes={["list"]}
+          compact
+          renderHeader={() => null}
+          renderLoading={() => <div data-testid="surface-loading" />}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Active task");
+    const scrollerBefore = container.querySelector('[data-tab-scroll-root="list"]');
+    expect(scrollerBefore).not.toBeNull();
+
+    // Expand collapsed Done while its first fetch is still in flight.
+    const doneTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-status="done"] button[aria-expanded]',
+    );
+    expect(doneTrigger).not.toBeNull();
+    fireEvent.click(doneTrigger!);
+
+    // Surface must NOT unmount into the full-surface loading skeleton.
+    expect(screen.queryByTestId("surface-loading")).toBeNull();
+    expect(container.querySelector('[data-tab-scroll-root="list"]')).toBe(scrollerBefore);
+    expect(screen.getByText("Active task")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="issue-group-loading"]')).not.toBeNull();
+
+    // Once the Done rows resolve, they render directly without unmounting ListView.
+    await act(async () => {
+      resolveDone({
+        query_fingerprint: "fp-collapse",
+        group_key: "status:done",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: doneIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await screen.findByText("Finished task");
+    expect(container.querySelector('[data-slot="issue-group-loading"]')).toBeNull();
+    expect(container.querySelector('[data-tab-scroll-root="list"]')).toBe(scrollerBefore);
+
+    // Collapsing and re-expanding from cache shows rows synchronously with no loading/empty flash.
+    fireEvent.click(doneTrigger!);
+    expect(screen.queryByText("Finished task")).toBeNull();
+    fireEvent.click(doneTrigger!);
+    expect(screen.getByText("Finished task")).toBeInTheDocument();
+
+    qc.clear();
+  });
+
+  it("keeps BoardView mounted with per-column loading when unhiding a cold status column", async () => {
+    const todoIssue: Issue = { ...makeIssue("todo-b1", "Visible board task", "p-board-unhide"), status: "todo" };
+    const cancelledIssue: Issue = { ...makeIssue("cancel-b1", "Cancelled board task", "p-board-unhide"), status: "cancelled" };
+
+    let resolveCancelled!: (value: {
+      query_fingerprint: string;
+      group_key: string;
+      parent_id: null;
+      total: number;
+      rows: Array<{ issue: Issue; direct_child_count: number }>;
+      branch_total: number;
+      next_cursor: null;
+    }) => void;
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-board-unhide",
+        total: 2,
+        facets: [
+          {
+            kind: "status",
+            values: [
+              { key: "todo", count: 1 },
+              { key: "cancelled", count: 1 },
+            ],
+          },
+        ],
+      })),
+      listIssueTableRows: vi.fn((request: IssueTableRowsRequest) => {
+        if (request.group_key === "status:cancelled") {
+          return new Promise<Awaited<ReturnType<ApiClient["listIssueTableRows"]>>>((resolve) => {
+            resolveCancelled = resolve;
+          });
+        }
+        const rows =
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : [];
+        return Promise.resolve({
+          query_fingerprint: "fp-board-unhide",
+          group_key: request.group_key ?? null,
+          parent_id: null,
+          total: rows.length,
+          rows,
+          branch_total: rows.length,
+          next_cursor: null,
+        });
+      }),
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-board-unhide");
+    act(() => {
+      store.setState({ viewMode: "board", hiddenStatuses: ["cancelled"] });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-board-unhide" }}
+          modes={["board"]}
+          renderHeader={() => null}
+          renderLoading={() => <div data-testid="surface-loading" />}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Visible board task");
+
+    // Unhide `cancelled` while its branch fetch is still pending.
+    act(() => {
+      store.getState().showStatus("cancelled");
+    });
+
+    // Existing BoardView stays mounted; only the new column shows loading cards.
+    expect(screen.queryByTestId("surface-loading")).toBeNull();
+    expect(screen.getByText("Visible board task")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="board-column-loading"]')).not.toBeNull();
+
+    await act(async () => {
+      resolveCancelled({
+        query_fingerprint: "fp-board-unhide",
+        group_key: "status:cancelled",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: cancelledIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await screen.findByText("Cancelled board task");
+    expect(container.querySelector('[data-slot="board-column-loading"]')).toBeNull();
+
+    qc.clear();
+  });
+});

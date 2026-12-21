@@ -570,3 +570,130 @@ WHERE contype = 'f'
 
 The down migrations leave the keys dropped. Application rollback is
 compatible: no code path relies on these keys.
+
+## Drop the legacy foreign keys to chat sessions, comments and other small aggregates
+
+Migrations 966–981 drop the 16 legacy foreign keys that point at
+`chat_session`, `chat_message`, `comment`, `project`, `skill` and `member`
+(MUL-11576), one key each. Every path that deletes one of these parents
+already clears its children in code, and every child write locks its parent
+itself (MUL-11572, MUL-11573, MUL-11575). Deploy these migrations only after a
+release with that code is fully rolled out.
+
+Each `DROP CONSTRAINT` is catalog-only, but it takes ACCESS EXCLUSIVE on both
+the referencing and the referenced table, and `agent_task_queue`,
+`attachment`, `chat_message`, `comment` and `issue` are read on almost every
+request. The migrations wait at most two seconds for each lock and fail
+otherwise; the next backend start retries them. Locked tables queue traffic
+while a migration waits, so on a busy database run the same statements by hand
+in a low-traffic window before deploying. Run each transaction on its own, in
+this order, and repeat one whose lock wait times out. Do not merge
+transactions: one that already holds a hot table would block every query on it
+while it waits for the next table's lock, and can deadlock with a query that
+reads the two tables in the other order. Once they have all run, each
+migration finds no key to drop and no longer locks the parent; it still
+briefly locks its own table.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_message DROP CONSTRAINT IF EXISTS chat_message_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_chat_session_binding DROP CONSTRAINT IF EXISTS lark_chat_session_binding_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_outbound_card_message DROP CONSTRAINT IF EXISTS lark_outbound_card_message_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_chat_message_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_trigger_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment DROP CONSTRAINT IF EXISTS comment_parent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment_reaction DROP CONSTRAINT IF EXISTS comment_reaction_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot DROP CONSTRAINT IF EXISTS autopilot_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue DROP CONSTRAINT IF EXISTS issue_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE project_resource DROP CONSTRAINT IF EXISTS project_resource_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_skill DROP CONSTRAINT IF EXISTS agent_skill_skill_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE skill_file DROP CONSTRAINT IF EXISTS skill_file_skill_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_user_binding DROP CONSTRAINT IF EXISTS lark_user_binding_member_fk;
+COMMIT;
+```
+
+This query then returns no rows, and migrations 966–981 become no-ops:
+
+```sql
+SELECT conrelid::regclass AS table_name, conname
+FROM pg_constraint
+WHERE contype = 'f'
+  AND conname IN (
+    'agent_task_queue_chat_session_id_fkey', 'attachment_chat_session_id_fkey',
+    'chat_message_chat_session_id_fkey', 'lark_chat_session_binding_chat_session_id_fkey',
+    'lark_outbound_card_message_chat_session_id_fkey', 'attachment_chat_message_id_fkey',
+    'agent_task_queue_trigger_comment_id_fkey', 'attachment_comment_id_fkey',
+    'comment_parent_id_fkey', 'comment_reaction_comment_id_fkey',
+    'autopilot_project_id_fkey', 'issue_project_id_fkey',
+    'project_resource_project_id_fkey', 'agent_skill_skill_id_fkey',
+    'skill_file_skill_id_fkey', 'lark_user_binding_member_fk'
+  );
+```
+
+The down migrations leave the keys dropped. Application rollback to a release
+that has the cleanup code is compatible: no code path there relies on these
+keys.

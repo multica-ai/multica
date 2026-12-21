@@ -493,7 +493,7 @@ func TestListDingTalkInstallations_OrphanIsAdminOnlyAndMarkedUnavailable(t *test
 		"installer_user_id": testUserID,
 		"status":            "active",
 	})
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID); err != nil {
 		t.Fatalf("delete DingTalk Agent fixture: %v", err)
 	}
 

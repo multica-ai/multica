@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -68,7 +69,7 @@ func TestCreateMikaAgent_ExistingAgentRedactsOwnerSecretsForOtherMembers(t *test
 	}
 	mika := decodeMika(t, owner)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE creator_id = $1`, testUserID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionsWhere("creator_id = $1"), testUserID)
 	})
 	if _, err := testPool.Exec(context.Background(), `UPDATE agent SET mcp_config = $2 WHERE id = $1`, mika.ID, leakedMcpConfig); err != nil {
 		t.Fatalf("set mcp_config: %v", err)

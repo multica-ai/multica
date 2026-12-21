@@ -49,6 +49,7 @@ export const zhPricingCopy: PricingDict = {
         { label: "最多 50 位免费访客" },
         { label: "按成员分配智能体和运行时" },
         { label: "团队应用账号" },
+        { label: "评论敏感信息扫描" },
         { label: "每人每月 3,000 次自动化运行" },
         { label: "每人每月 1,500 次应用调用" },
         { label: "每人 100 GB 存储" },
@@ -130,6 +131,7 @@ export const zhPricingCopy: PricingDict = {
         title: "安全和管理员",
         rows: [
           { label: "管理员角色", cells: [true, true, true, true] },
+          { label: "评论敏感信息扫描", hint: "发现评论中粘贴的密钥和令牌，提醒或自动脱敏", cells: [false, false, true, true] },
           { label: "SAML 单点登录和 SCIM", cells: [false, false, false, true] },
           { label: "审计日志", cells: [false, false, false, true] },
           { label: "数据保留、删除和 IP 白名单", cells: [false, false, false, true] },
@@ -165,7 +167,7 @@ export const zhPricingCopy: PricingDict = {
       {
         question: "试用结束后会怎样？",
         answer:
-          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。",
+          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。评论敏感信息扫描会暂停，升级后恢复。",
       },
       {
         question: "席位怎么计费？",
