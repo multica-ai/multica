@@ -1,0 +1,198 @@
+"use client";
+
+import { useState } from "react";
+import { toast } from "sonner";
+import { CalendarClock, ChevronLeft, ChevronRight, Clock, ListChecks, RefreshCw } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
+import { PopoverTitle } from "@multica/ui/components/ui/popover";
+import { Progress } from "@multica/ui/components/ui/progress";
+import { cn } from "@multica/ui/lib/utils";
+import { useCancelChatWakeup, useFireChatWakeup } from "@multica/core/chat/mutations";
+import type { ChatWakeup } from "@multica/core/types";
+import { formatDeadlineClock, WakeupIssueList } from "../../chat/components/chat-wakeups";
+import { wakeupIntervalLabel, WakeupTimingEditor } from "../../chat/components/chat-wakeup-timing-editor";
+import { useLocale, useT } from "../../i18n";
+
+function ConditionMeter({ progress }: Pick<ChatWakeup, "progress">) {
+  const { t } = useT("chat");
+  if (!progress?.total) return null;
+  const { ready, total } = progress;
+  const label = t(($) => $.wakeup.ready, { ready, total });
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2 text-caption font-normal text-muted-foreground tabular-nums">
+      <Progress
+        value={(100 * ready) / total}
+        aria-label={label}
+        className="w-10 [&_[data-slot=progress-indicator]]:bg-brand [&_[data-slot=progress-track]]:bg-surface-border"
+      />
+      {label}
+    </span>
+  );
+}
+
+function useTiming(wakeup: ChatWakeup) {
+  const { t } = useT("projects");
+  const { t: chat } = useT("chat");
+  const locale = useLocale();
+  const reminder = wakeup.kind === "at";
+  const next = formatDeadlineClock(reminder ? wakeup.fire_at : wakeup.next_eval_at, locale);
+  const deadline = formatDeadlineClock(wakeup.expires_at, locale);
+  const interval = wakeup.interval_seconds
+    ? t(($) => $.wakeup.every, { interval: wakeupIntervalLabel(locale, wakeup.interval_seconds) })
+    : "";
+  return { reminder, next, deadline, interval, due: chat(($) => $.wakeup.due, { time: deadline }) };
+}
+
+export function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect: () => void }) {
+  const { t } = useT("projects");
+  const { t: chat } = useT("chat");
+  const { reminder, next, interval, due } = useTiming(wakeup);
+  const condition = wakeup.kind === "condition";
+  const Icon = condition ? ListChecks : Clock;
+  const locale = useLocale();
+  const waiting = wakeup.progress?.items.filter((item) => !item.satisfied);
+  const hint = waiting?.length
+    ? chat(($) => $.wakeup.waiting, {
+        name: new Intl.ListFormat(locale).format(waiting.map((item) => item.title || item.identifier)),
+      })
+    : interval;
+  return (
+    <Button
+      data-followup={wakeup.id}
+      variant="ghost"
+      size="sm"
+      onClick={onSelect}
+      className="h-auto w-full justify-start gap-2 px-2 py-2 text-left text-label font-normal"
+    >
+      <Icon aria-hidden className="mt-0.5 size-4 self-start text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center justify-between gap-1.5 leading-5">
+          <span className="truncate text-foreground" title={wakeup.title}>{wakeup.title}</span>
+          {condition ? (
+            <ConditionMeter progress={wakeup.progress} />
+          ) : (
+            <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
+              {reminder ? next : t(($) => $.wakeup.check_at, { time: next })}
+            </span>
+          )}
+        </span>
+        <span className="flex gap-1 text-caption text-muted-foreground tabular-nums">
+          {hint && <><span className="truncate">{hint}</span><span aria-hidden>·</span></>}
+          <span>{reminder ? chat(($) => $.wakeup.kind.at) : due}</span>
+        </span>
+      </span>
+      <ChevronRight aria-hidden className="size-3.5 text-faint-foreground" />
+    </Button>
+  );
+}
+
+function Schedule({ wakeup }: { wakeup: ChatWakeup }) {
+  const { t } = useT("projects");
+  const { t: chat } = useT("chat");
+  const { reminder, next, interval, deadline } = useTiming(wakeup);
+  const rows = [
+    { icon: Clock, label: reminder ? chat(($) => $.wakeup.timing_reminder) : t(($) => $.wakeup.next_check), value: next },
+    { icon: RefreshCw, label: t(($) => $.wakeup.interval), value: interval },
+    { icon: CalendarClock, label: t(($) => $.wakeup.deadline), value: reminder ? null : deadline },
+  ];
+  return (
+    <dl className="mt-2">
+      {rows.map(({ icon: Icon, label, value }) => value && (
+        <div key={label} className="flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
+          <dt className="flex items-center gap-2"><Icon aria-hidden className="size-3.5" />{label}</dt>
+          <dd className="ml-auto text-right text-foreground tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function FollowupDetail({ wakeup, sessionId, onBack }: {
+  wakeup: ChatWakeup;
+  sessionId: string;
+  onBack: () => void;
+}) {
+  const { t } = useT("projects");
+  const { t: chat } = useT("chat");
+  const cancel = useCancelChatWakeup();
+  const fire = useFireChatWakeup();
+  const pending = cancel.isPending || fire.isPending;
+  const [editing, setEditing] = useState(false);
+  const condition = wakeup.kind === "condition";
+  const { due } = useTiming(wakeup);
+  const target = { sessionId, wakeupId: wakeup.id };
+  const items = wakeup.progress?.items;
+  return (
+    <>
+      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border px-3.5">
+        <Button size="xs" variant="ghost" className="-ml-2 gap-1 px-1.5 font-normal text-muted-foreground" onClick={onBack}>
+          <ChevronLeft aria-hidden className="size-3.5" />
+          {t(($) => $.wakeup.title)}
+        </Button>
+        <span className="text-right text-caption text-muted-foreground">
+          {condition ? t(($) => $.wakeup.conditional) : t(($) => $.wakeup.timed)}
+        </span>
+      </div>
+      <section className="p-3.5 pb-3">
+        <div className="flex items-center justify-between gap-2">
+          <PopoverTitle className="min-w-0 text-label font-medium text-foreground [overflow-wrap:anywhere]">
+            {wakeup.title}
+          </PopoverTitle>
+          <ConditionMeter progress={wakeup.progress} />
+        </div>
+        <p className="mt-1 text-caption leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          {wakeup.instruction}
+        </p>
+        {wakeup.last_check_note && (
+          <p className="mt-1 text-caption text-muted-foreground [overflow-wrap:anywhere]">
+            {chat(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
+          </p>
+        )}
+        {items && items.length > 0 && (
+          <WakeupIssueList items={[...items].sort((a, b) => Number(a.satisfied) - Number(b.satisfied))} />
+        )}
+        {!condition && <Schedule wakeup={wakeup} />}
+        {editing ? (
+          <WakeupTimingEditor wakeup={wakeup} sessionId={sessionId} onClose={() => setEditing(false)} />
+        ) : (
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-surface-border pt-2.5">
+            {condition && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="-ml-1.5 mr-auto gap-1.5 font-normal text-muted-foreground tabular-nums"
+                aria-label={`${t(($) => $.wakeup.adjust)} · ${due}`}
+                title={t(($) => $.wakeup.adjust)}
+                disabled={pending}
+                onClick={() => setEditing(true)}
+              >
+                <Clock aria-hidden className="size-3.5" />{due}
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn("text-caption font-normal text-muted-foreground", !condition && "-ml-2 mr-auto")}
+              disabled={pending}
+              onClick={() => void cancel.mutateAsync(target).catch(() => toast.error(chat(($) => $.wakeup.cancel_failed)))}
+            >
+              {t(($) => $.wakeup.cancel)}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-caption font-medium"
+              disabled={pending}
+              onClick={() => {
+                if (!condition) setEditing(true);
+                else void fire.mutateAsync(target).catch(() => toast.error(chat(($) => $.wakeup.wake_failed)));
+              }}
+            >
+              {condition ? chat(($) => $.wakeup.wake) : t(($) => $.wakeup.adjust)}
+            </Button>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}

@@ -113,7 +113,7 @@
     "view_notebook": "노트북",
     "spreadsheet_sheets": "시트",
     "spreadsheet_truncated": "처음 {{max}}행만 표시",
-    "docx_empty": "문서가 비어 있습니다.",
+    "docx_frame_title": "Word 문서 미리보기",
     "archive_empty": "압축 파일이 비어 있습니다.",
     "archive_filter": "파일 필터...",
     "archive_no_matches": "일치하는 파일이 없습니다",

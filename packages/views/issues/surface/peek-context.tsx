@@ -139,10 +139,20 @@ export const IssuePeekActionsContext = createContext<IssuePeekActions | null>(nu
 export const IssuePeekIdContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
 export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
+/**
+ * When true inside a split-pane host (e.g. ProjectWorkbench), plain-clicking
+ * an issue mention or row opens it in-place in the right pane while Cmd/Ctrl
+ * still opens a new tab.
+ */
+export const IssuePeekPreferPlainClickContext = createContext<boolean>(false);
 
 /** `null` outside a surface that hosts a peek (e.g. a board inside a dialog). */
 export function useIssuePeekActions() {
   return useContext(IssuePeekActionsContext);
+}
+
+export function useIssuePeekPreferPlainClick() {
+  return useContext(IssuePeekPreferPlainClickContext);
 }
 
 /** The peeked issue id, for views that mark rows without a per-row hook. */
@@ -172,12 +182,14 @@ type PeekIssue = Pick<Issue, "id" | "identifier">;
  */
 export function useIssuePeekClick() {
   const peek = useIssuePeekActions();
+  const preferPlainClick = useIssuePeekPreferPlainClick();
   const openMode = useIssueOpeningStore((s) => s.openMode);
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
   return useCallback((issue: PeekIssue, event?: React.MouseEvent) => {
     if (!peek || event?.defaultPrevented) return false;
-    const target = event ? resolveIssueClick(event, openMode) : openMode;
+    const effectiveMode = preferPlainClick ? "peek" : openMode;
+    const target = event ? resolveIssueClick(event, effectiveMode) : effectiveMode;
     if (target === "peek") {
       event?.preventDefault();
       // A plain click opens (or keeps open) the issue. Shift+Click is the
@@ -194,7 +206,7 @@ export function useIssuePeekClick() {
       return true;
     }
     return false;
-  }, [peek, openMode, push, paths]);
+  }, [peek, preferPlainClick, openMode, push, paths]);
 }
 
 /** Empty outside a peek host, so other issue links retain normal navigation. */

@@ -4478,19 +4478,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		resp.IsProjectMainChat = cs.IsProjectMain
 		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. When the chat_session
-			// pointer is missing (legacy NULL runtime_id), stale (last task
-			// failed before reporting completion), or runtime-mismatched, fall
-			// back to the most recent task row that recorded a session_id —
-			// otherwise a single failed turn would silently drop the entire
-			// conversation memory on the next message. The fallback also
-			// requires runtime to match.
-			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
+			// by the SAME agent and runtime as the claiming task. Guarding on
+			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
+			// Agent on the same runtime from inheriting the outgoing Lead's
+			// CLI provider session (MUL-11612).
+			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			if cs.WorkDir.Valid {
+			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4552,6 +4550,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
 					ChatSessionID:          cs.ID,
+					AgentID:                task.AgentID,
 					ChannelContextRevision: contextRevision,
 				})
 				h.Metrics.ObserveChatClaimLastSessionQuery(time.Since(started).Seconds())
@@ -4581,6 +4580,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			started := time.Now()
 			missing, err := h.Queries.GetLatestChatTaskRolloutMissing(r.Context(), db.GetLatestChatTaskRolloutMissingParams{
 				ChatSessionID:          cs.ID,
+				AgentID:                task.AgentID,
 				ChannelContextRevision: contextRevision,
 			})
 			h.Metrics.ObserveChatClaimRolloutMissingQuery(time.Since(started).Seconds())
@@ -4594,17 +4594,55 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
 		}
 
-		parts := make([]string, 0, len(unanswered))
+		allMessageIDs := make([]pgtype.UUID, 0, len(unanswered))
+		for _, m := range unanswered {
+			allMessageIDs = append(allMessageIDs, m.ID)
+		}
+		var otherAgentDelivered map[pgtype.UUID]bool
+		currentTurnMessages := unanswered
+		if cs.IsProjectMain && task.RetryOfTaskID.Valid && len(allMessageIDs) > 0 {
+			// When a failed turn's retry is reassigned across Project Lead
+			// Agents (A -> B), mid-turn guidance already confirmed ('delivered')
+			// by the outgoing Lead belongs in handoff history rather than B's
+			// pending current-turn instructions. The original prompt and any
+			// undelivered supplements stay in B's current-turn input, while a
+			// same-Lead cold start (t.agent_id == task.AgentID) keeps the full
+			// input batch intact.
+			deliveredByOther, delErr := h.Queries.ListChatGuidanceDeliveredByOtherAgent(r.Context(), db.ListChatGuidanceDeliveredByOtherAgentParams{
+				WorkspaceID: cs.WorkspaceID,
+				MessageIds:  allMessageIDs,
+				AgentID:     task.AgentID,
+			})
+			if delErr != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, delErr, "cross-lead guidance receipts", uuidToString(task.ID))
+			}
+			if len(deliveredByOther) > 0 {
+				otherAgentDelivered = make(map[pgtype.UUID]bool, len(deliveredByOther))
+				for _, id := range deliveredByOther {
+					otherAgentDelivered[id] = true
+				}
+				filtered := make([]db.ChatMessage, 0, len(unanswered))
+				for _, m := range unanswered {
+					if !otherAgentDelivered[m.ID] {
+						filtered = append(filtered, m)
+					}
+				}
+				currentTurnMessages = filtered
+			}
+		}
+
+		parts := make([]string, 0, len(currentTurnMessages))
 		// Batch attachment lookups instead of one query per unanswered message
 		// (N+1). The batch orders globally by created_at, so grouping by
 		// chat_message_id keeps each message's attachments in created_at order,
-		// and iterating unanswered below in its original order reproduces the
-		// exact append order of the previous per-message loop.
-		messageIDs := make([]pgtype.UUID, 0, len(unanswered))
-		for _, m := range unanswered {
+		// and iterating currentTurnMessages below in its original order
+		// reproduces the exact append order of the previous per-message loop.
+		messageIDs := make([]pgtype.UUID, 0, len(currentTurnMessages))
+		for _, m := range currentTurnMessages {
 			messageIDs = append(messageIDs, m.ID)
 		}
-		attsByMessage := make(map[string][]db.Attachment, len(unanswered))
+		attsByMessage := make(map[string][]db.Attachment, len(currentTurnMessages))
 		if len(messageIDs) > 0 {
 			atts, attErr := h.Queries.ListAttachmentsByChatMessageIDs(r.Context(), db.ListAttachmentsByChatMessageIDsParams{
 				Column1:     messageIDs,
@@ -4633,7 +4671,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				attsByMessage[mid] = append(attsByMessage[mid], a)
 			}
 		}
-		for _, m := range unanswered {
+		for _, m := range currentTurnMessages {
 			if strings.TrimSpace(m.Content) != "" {
 				parts = append(parts, m.Content)
 			}
@@ -4646,7 +4684,24 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
+		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
+		// starts a fresh provider session inside a Project main chat that
+		// already has prior conversation history — or inherits a retried turn
+		// with guidance already confirmed by the outgoing Lead — prepend a
+		// concise recent transcript so the incoming Lead picks up seamlessly
+		// with zero amnesia while keeping prior-Lead guidance in history.
+		var handoff string
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
+			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+			if handoff != "" {
+				if resp.ChatMessage != "" {
+					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
+				} else {
+					resp.ChatMessage = handoff
+				}
+			}
+		}
+		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, currentTurnMessages)
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
 			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
@@ -4654,7 +4709,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				content:  *resp.ChatSkillMessage,
 			})
 		}
-		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" {
+		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" && len(messageIDs) > 0 {
 			// Keep the full input for cold starts and the daemon's local fresh
 			// retry. Only a positively identified provider session can omit
 			// guidance whose injection it already acknowledged.
@@ -4671,13 +4726,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				for _, id := range rows {
 					delivered[id] = true
 				}
-				resumeParts := make([]string, 0, len(unanswered))
-				for _, m := range unanswered {
+				resumeParts := make([]string, 0, len(currentTurnMessages))
+				for _, m := range currentTurnMessages {
 					if !delivered[m.ID] && strings.TrimSpace(m.Content) != "" {
 						resumeParts = append(resumeParts, m.Content)
 					}
 				}
 				resume := strings.Join(resumeParts, "\n\n")
+				if handoff != "" {
+					if resume != "" {
+						resume = handoff + "\n\n" + resume
+					} else {
+						resume = handoff
+					}
+				}
 				resp.ChatResumeMessage = &resume
 			}
 		}
@@ -4742,29 +4804,32 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.AutopilotTriggerPayload = json.RawMessage(run.TriggerPayload)
 		}
 		resp.AutopilotTitle = ap.Title
-		resp.ThreadName = ap.Title
+		if !task.ChatSessionID.Valid {
+			resp.ThreadName = ap.Title
+		}
 		if ap.Description.Valid {
 			resp.AutopilotDescription = ap.Description.String
 		}
 
-		// A run_only autopilot has no issue from which to inherit project
-		// context, so its configured project is hydrated here. That gives the
-		// daemon the same resource contract as issue-bound and quick-create
-		// tasks: project repositories scope the checkout, while local_directory
-		// lets the daemon select the bound path and write its managed manifest.
-		projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
-		if projectErr != nil {
-			slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
-				"task_id", uuidToString(task.ID),
-				"autopilot_id", uuidToString(run.AutopilotID),
-				"error", projectErr)
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
-				outcome: "error_project_context",
-				status:  http.StatusInternalServerError,
-				message: "failed to load project context",
+		// A run_only autopilot has no issue or chat session from which to
+		// inherit project context, so its configured project is hydrated here.
+		// A chat_turn autopilot already resolved its project context through
+		// chatRunProjectID (with private-project enforcement) above.
+		if !task.ChatSessionID.Valid {
+			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
+			if projectErr != nil {
+				slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
+					"task_id", uuidToString(task.ID),
+					"autopilot_id", uuidToString(run.AutopilotID),
+					"error", projectErr)
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+					outcome: "error_project_context",
+					status:  http.StatusInternalServerError,
+					message: "failed to load project context",
+				}
 			}
+			projectCtx.applyTo(&resp)
 		}
-		projectCtx.applyTo(&resp)
 	}
 
 	// Doc discussion run (MUL-9933): the workspace comes from the task
