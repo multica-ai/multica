@@ -1213,3 +1213,26 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
   });
 });
+
+describe("editor placeholder height reservation", () => {
+  it("reserves wrapped placeholder height via hidden ::after across ProseMirror editors", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const targets = [
+      { file: "./styles/shell.css", scope: ".rich-text-editor" },
+      { file: "./title-editor.css", scope: ".title-editor" },
+      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor" },
+    ];
+
+    for (const { file, scope } of targets) {
+      const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
+      const escaped = scope.replace(".", "\\.");
+      expect(css).toMatch(
+        new RegExp(
+          `${escaped} \\.is-editor-empty:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
+          "s",
+        ),
+      );
+    }
+  });
+});
