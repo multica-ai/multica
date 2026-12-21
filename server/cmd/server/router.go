@@ -2718,6 +2718,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/activity", h.ListProjectActivity)
 					r.Put("/", h.UpdateProject)
 					r.Post("/description/edits", h.EditProjectDescription)
+					r.With(handler.RequireHumanActor).Get("/checkin", h.ProjectCheckin)
+					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
 					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)

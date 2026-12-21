@@ -902,6 +902,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 
 	params := db.UpdateProjectParams{ID: prevProject.ID}
 	_, params.DescriptionSet = rawFields["description"]
+	if params.DescriptionSet && !h.allowCheckinWrite(w, r) {
+		return
+	}
 	_, params.IconSet = rawFields["icon"]
 	_, params.LeadTypeSet = rawFields["lead_type"]
 	_, params.LeadIDSet = rawFields["lead_id"]
