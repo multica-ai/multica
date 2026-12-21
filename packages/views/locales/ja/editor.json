@@ -147,7 +147,10 @@
     "group_cancelled": "キャンセル済み",
     "tab_all": "すべて",
     "tab_people": "メンバー",
-    "tab_objects": "タスク・ドキュメント"
+    "tab_objects": "タスク・ドキュメント",
+    "doc_badge": "ドキュメント",
+    "project_badge": "プロジェクト",
+    "search_objects_hint": "入力してタスク・プロジェクト・ドキュメントを検索"
   },
   "code_block": {
     "html_preview": "HTML プレビュー",

@@ -154,7 +154,10 @@
     "group_cancelled": "Cancelada",
     "tab_all": "Tudo",
     "tab_people": "Pessoas",
-    "tab_objects": "Tarefas e docs"
+    "tab_objects": "Tarefas e docs",
+    "doc_badge": "Doc",
+    "project_badge": "Projeto",
+    "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",
