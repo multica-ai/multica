@@ -432,6 +432,27 @@ func TestOutboundStepsOmitRestrictedToolDetails(t *testing.T) {
 	}
 }
 
+// The server masks a credential in a tool call before the step reaches the
+// chat. The step keeps that placeholder whole instead of masking half of it
+// again.
+func TestStepForKeepsServerRedactionPlaceholders(t *testing.T) {
+	cases := []struct{ command, want string }{
+		{"MULTICA_TOKEN=[REDACTED CREDENTIAL] multica issue list", "Running MULTICA_TOKEN=[REDACTED CREDENTIAL] multica issue list"},
+		{"export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]", "Running export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
+		{"mysql -u root --password=[REDACTED CREDENTIAL] app", "Running mysql -u root --password=[REDACTED CREDENTIAL] app"},
+		{"multica login --token [REDACTED_MULTICA_TOKEN]", "Running multica login --token [REDACTED_MULTICA_TOKEN]"},
+		// A key the agent wrote inside brackets is not the server's placeholder.
+		{"echo [REDACTED AKIAIOSFODNN7EXAMPLE]", "Running echo [REDACTED ███]"},
+	}
+	o := &Outbound{progress: ProgressDetail}
+	for _, tc := range cases {
+		step, _ := o.stepFor(&replyTarget{}, toolCall("Bash", map[string]any{"command": tc.command}))
+		if step.text != tc.want {
+			t.Errorf("step = %q\nwant %q", step.text, tc.want)
+		}
+	}
+}
+
 // A long command keeps both ends: what it is, and what it is aimed at.
 func TestStepForClipsALongCommandInTheMiddle(t *testing.T) {
 	command := "go test -race -count=1 " + strings.Repeat("-tags=integration ", 5) + "./internal/integrations/telegram/..."

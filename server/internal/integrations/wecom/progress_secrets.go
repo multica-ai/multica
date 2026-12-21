@@ -133,6 +133,34 @@ func redactSecrets(s string) string {
 	if s == "" {
 		return s
 	}
+	// The server has often masked a credential already, as `[REDACTED …]`.
+	// Judged again, that placeholder reads as the value of `TOKEN=` or
+	// `--password=` and is cut in half; only the text around it is judged.
+	marks := serverPlaceholderPattern.FindAllStringIndex(s, -1)
+	if len(marks) == 0 {
+		return redactUnmasked(s)
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range marks {
+		b.WriteString(redactUnmasked(s[last:m[0]]))
+		b.WriteString(s[m[0]:m[1]])
+		last = m[1]
+	}
+	b.WriteString(redactUnmasked(s[last:]))
+	return b.String()
+}
+
+// serverPlaceholderPattern matches what server/pkg/redact puts in place of a
+// secret: `[REDACTED]`, `[REDACTED GITHUB TOKEN]`, `[REDACTED_MULTICA_TOKEN]`.
+// Its words are short, so a key written inside brackets, `[REDACTED AKIA…]`,
+// is no placeholder and is still judged.
+var serverPlaceholderPattern = regexp.MustCompile(`\[REDACTED(?:[ _][A-Z0-9]{1,10}){0,3}\]`)
+
+func redactUnmasked(s string) string {
+	if s == "" {
+		return s
+	}
 	s = urlCredentialPattern.ReplaceAllString(s, "${1}${2}:"+secretMask+"@")
 	s = webhookPattern.ReplaceAllString(s, "${1}"+secretMask)
 	s = queryParamPattern.ReplaceAllString(s, "${1}"+secretMask)
