@@ -1067,7 +1067,9 @@
     "col_offset": "Старт",
     "col_duration": "Время",
     "badge_slowest": "Дольше всех",
-    "jump_slowest_aria": "Перейти к самому долгому шагу: {{name}}"
+    "jump_slowest_aria": "Перейти к самому долгому шагу: {{name}}",
+    "details_triggered_by": "Инициатор",
+    "details_source": "Источник"
   },
   "task_failure": {
     "cancelled_by_system": "Отменено системой",

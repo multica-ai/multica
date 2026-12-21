@@ -834,7 +834,9 @@
     "col_offset": "開始",
     "col_duration": "時間",
     "badge_slowest": "最遅",
-    "jump_slowest_aria": "最も遅いステップへ移動: {{name}}"
+    "jump_slowest_aria": "最も遅いステップへ移動: {{name}}",
+    "details_triggered_by": "実行元",
+    "details_source": "トリガー種別"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",

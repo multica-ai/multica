@@ -834,7 +834,9 @@
     "col_offset": "시작",
     "col_duration": "시간",
     "badge_slowest": "최저속",
-    "jump_slowest_aria": "가장 느린 단계로 이동: {{name}}"
+    "jump_slowest_aria": "가장 느린 단계로 이동: {{name}}",
+    "details_triggered_by": "실행 요청자",
+    "details_source": "트리거 방식"
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",

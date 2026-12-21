@@ -1007,7 +1007,9 @@
     "col_offset": "Início",
     "col_duration": "Tempo",
     "badge_slowest": "Mais lenta",
-    "jump_slowest_aria": "Ir para a etapa mais lenta: {{name}}"
+    "jump_slowest_aria": "Ir para a etapa mais lenta: {{name}}",
+    "details_triggered_by": "Iniciado por",
+    "details_source": "Origem"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada pelo sistema",

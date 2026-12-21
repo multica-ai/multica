@@ -5,16 +5,17 @@ import {
   useRef,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   forwardRef,
+  type ComponentProps,
   type CSSProperties,
-  type KeyboardEvent,
+  type ReactNode,
 } from "react";
-import { motion } from "motion/react";
-import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { UI_EASE_OUT, UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
@@ -77,6 +78,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActorAvatar } from "../actor-avatar";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
@@ -322,7 +324,7 @@ function RunDetailRow({
   copyTitle,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   mono?: boolean;
   onCopy?: () => void;
   copied?: boolean;
@@ -335,7 +337,7 @@ function RunDetailRow({
         <button
           type="button"
           onClick={onCopy}
-          className="group -mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-3 rounded-xs px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
+          className="group -mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3 rounded-xs px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
         >
           <span className="text-muted-foreground">{label}</span>
           <span className="flex min-w-0 items-start gap-1.5">
@@ -351,7 +353,7 @@ function RunDetailRow({
     );
   }
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-3">
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3">
       <span className="text-muted-foreground">{label}</span>
       <span className={valueClass}>{value}</span>
     </div>
@@ -450,7 +452,8 @@ export function AgentTranscriptDialog({
   const clearFilters = useTranscriptViewStore((s) => s.clearFilterKeys);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const rowTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
-  const pendingJumpSeqRef = useRef<number | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{ seq: number; nonce: number } | null>(null);
+  const jumpFrameRef = useRef<number | null>(null);
   const followCtl = useMemo(() => createLiveEndFollow(), []);
   const detachScrollerRef = useRef<(() => void) | null>(null);
 
@@ -548,11 +551,18 @@ export function AgentTranscriptDialog({
     [followCtl],
   );
 
-  useEffect(() => () => detachScrollerRef.current?.(), []);
+  useEffect(
+    () => () => {
+      detachScrollerRef.current?.();
+      if (jumpFrameRef.current !== null) cancelAnimationFrame(jumpFrameRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     setSelectedSeq(null);
     setExpandedGroups(new Set());
+    setJumpRequest(null);
   }, [task.id]);
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
@@ -646,15 +656,22 @@ export function AgentTranscriptDialog({
     return formatOffset(Math.max(...ends) - runStartMs).length;
   }, [task.completed_at, lastStamp, runStartMs, steers]);
 
-  const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
-  const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
+  const liveWindowEndMs = isLive ? liveNowMs : undefined;
+  const lanes = useMemo(
+    () => buildLanes(steps, runStart, runEnd, liveWindowEndMs),
+    [steps, runStart, runEnd, liveWindowEndMs],
+  );
+  const toolKinds = useMemo(
+    () => toolKindTotals(steps, liveWindowEndMs),
+    [steps, liveWindowEndMs],
+  );
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
   const toolDetailsHidden = useMemo(() => items.some((item) => item.detailsHidden), [items]);
   const toolDetailsRestricted = agentInfo?.tool_details_visibility === "restricted";
 
   const waterfallWindow = useMemo(
-    () => buildWaterfallWindow(steps, runStart, runEnd, isLive ? liveNowMs : undefined),
-    [steps, runStart, runEnd, isLive, liveNowMs],
+    () => buildWaterfallWindow(steps, runStart, runEnd, liveWindowEndMs),
+    [steps, runStart, runEnd, liveWindowEndMs],
   );
 
   const stepSpans = useMemo(
@@ -779,15 +796,41 @@ export function AgentTranscriptDialog({
     [displayRows, followCtl],
   );
 
-  // Execute a deferred jump after filters clear or a group expands
+  // Execute a jump once the target row is rendered and its enclosing group is open.
   useEffect(() => {
-    const seq = pendingJumpSeqRef.current;
-    if (seq === null) return;
-    if (scrollToStep(seq)) {
-      pendingJumpSeqRef.current = null;
-      rowTriggerRefs.current.get(seq)?.focus({ preventScroll: true });
+    if (!jumpRequest) return;
+    const { seq } = jumpRequest;
+    const targetRow = displayRows.find(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (!targetRow) return;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return;
+
+    scrollToStep(seq);
+    setJumpRequest(null);
+
+    const focusAndReveal = () => {
+      const trigger = rowTriggerRefs.current.get(seq);
+      if (!trigger) return false;
+      trigger.scrollIntoView?.({
+        block: "nearest",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+      trigger.focus({ preventScroll: true });
+      return true;
+    };
+
+    if (jumpFrameRef.current !== null) {
+      cancelAnimationFrame(jumpFrameRef.current);
+      jumpFrameRef.current = null;
     }
-  }, [displayRows, expandedGroups, scrollToStep]);
+    if (!focusAndReveal()) {
+      jumpFrameRef.current = requestAnimationFrame(() => {
+        jumpFrameRef.current = null;
+        focusAndReveal();
+      });
+    }
+  }, [jumpRequest, displayRows, expandedGroups, scrollToStep]);
 
   const handleJumpToSlowest = useCallback(() => {
     if (!slowestMatch) return;
@@ -799,8 +842,8 @@ export function AgentTranscriptDialog({
       if (trimmedQuery.length > 0) setQuery("");
       if (activeFilterKeys.length > 0) clearFilters();
     }
-    const allGroupedRows = groupTranscriptSteps(transcriptSteps);
-    const parentGroup = allGroupedRows.find(
+    const targetGroupedRows = isVisibleInFiltered ? rows : groupTranscriptSteps(transcriptSteps);
+    const parentGroup = targetGroupedRows.find(
       (row): row is TraceGroupRow =>
         row.kind === "group" && row.steps.some((call) => call.seq === targetSeq),
     );
@@ -813,19 +856,15 @@ export function AgentTranscriptDialog({
       });
     }
     setSelectedSeq(targetSeq);
-    pendingJumpSeqRef.current = targetSeq;
-    if (isVisibleInFiltered && !parentGroup) {
-      scrollToStep(targetSeq);
-      pendingJumpSeqRef.current = null;
-    }
+    setJumpRequest((prev) => ({ seq: targetSeq, nonce: (prev?.nonce ?? 0) + 1 }));
   }, [
     slowestMatch,
     filteredSteps,
+    rows,
     trimmedQuery,
     activeFilterKeys,
     clearFilters,
     transcriptSteps,
-    scrollToStep,
   ]);
 
   const handleToggleSelect = useCallback((seq: number) => {
@@ -836,6 +875,25 @@ export function AgentTranscriptDialog({
     setSelectedSeq(null);
     rowTriggerRefs.current.get(seq)?.focus();
   }, []);
+
+  const handleDialogOpenChange = useCallback<
+    NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]>
+  >(
+    (nextOpen, details) => {
+      if (
+        !nextOpen &&
+        details.reason === "escape-key" &&
+        selectedSeq !== null &&
+        !confirmPurge
+      ) {
+        details.cancel();
+        handleCloseInlineDetails(selectedSeq);
+        return;
+      }
+      onOpenChange(nextOpen);
+    },
+    [selectedSeq, confirmPurge, handleCloseInlineDetails, onOpenChange],
+  );
 
   const handleCopyWorkdir = useCallback(() => {
     if (!workdirCopyTarget) return;
@@ -1073,6 +1131,8 @@ export function AgentTranscriptDialog({
       : cancelReasonLabel(task, t);
 
   const hasRunDetails =
+    hasTriggeredBy ||
+    !!triggerLabel ||
     !!runtimeInfo ||
     !!workdirCopyTarget?.relativePath ||
     !!task.branch_name ||
@@ -1092,7 +1152,7 @@ export function AgentTranscriptDialog({
   } as CSSProperties;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent
         className="!max-w-5xl !w-[calc(100%-4rem)] !max-h-[calc(100%-4rem)] !h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
         showCloseButton={false}
@@ -1164,6 +1224,23 @@ export function AgentTranscriptDialog({
                     {t(($) => $.transcript.run_info)}
                   </div>
                   <div className="space-y-1 text-caption">
+                    {hasTriggeredBy && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.details_triggered_by)}
+                        value={
+                          <AttributionBadge
+                            attribution={task.attribution}
+                            variant="inline"
+                            hideAvatar
+                            className="min-w-0 text-foreground"
+                          />
+                        }
+                      />
+                    )}
+                    <RunDetailRow
+                      label={t(($) => $.transcript.details_source)}
+                      value={triggerLabel}
+                    />
                     {triggerText && (
                       <RunDetailRow
                         label={t(($) => $.transcript.trigger_text)}
@@ -1965,6 +2042,7 @@ function StepRow({
   registerRowTrigger,
 }: Omit<TranscriptRowProps, "row"> & { row: TraceStep; depth: number }) {
   const { t } = useT("agents");
+  const detailsId = useId();
   const call = isCallStep(row) ? row : null;
   const label = call
     ? call.tool || t(($) => $.transcript.kind_tool)
@@ -1980,12 +2058,13 @@ function StepRow({
   const span = stepSpans.get(row.seq);
 
   return (
-    <div>
+    <div data-step-row={row.seq}>
       <button
         ref={(el) => registerRowTrigger(row.seq, el)}
         type="button"
         onClick={() => onToggleSelect(row.seq)}
         aria-expanded={selected}
+        aria-controls={selected ? detailsId : undefined}
         aria-current={selected ? "true" : undefined}
         data-no-track={waterfallWindow ? undefined : ""}
         className={cn(
@@ -2062,14 +2141,14 @@ function StepRow({
         />
       </button>
 
-      {selected && (
+      <PanelDisclosure open={selected} id={detailsId}>
         <StepInlineDetails
           step={row}
           depth={depth}
           runStartMs={runStartMs}
           onClose={() => onCloseInlineDetails(row.seq)}
         />
-      )}
+      </PanelDisclosure>
     </div>
   );
 }
@@ -2088,16 +2167,18 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
     onToggleGroup,
   } = props;
   const { t } = useT("agents");
+  const groupContentId = useId();
   const hasSelectedChild = selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq);
   const groupSpan = computeGroupSpan(row, waterfallWindow, isLive);
   const firstStep = row.steps[0]!;
 
   return (
-    <div className={cn(hasSelectedChild && "bg-surface-selected/25")}>
+    <div data-group-row={row.seq} className={cn(hasSelectedChild && "bg-surface-selected/25")}>
       <button
         type="button"
         onClick={() => onToggleGroup(row.seq)}
         aria-expanded={expanded}
+        aria-controls={expanded ? groupContentId : undefined}
         data-no-track={waterfallWindow ? undefined : ""}
         className="transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none hover:bg-surface-hover/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -2147,13 +2228,13 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
         <DurationCell ms={row.durationMs} />
       </button>
 
-      {expanded && (
+      <PanelDisclosure open={expanded} id={groupContentId}>
         <div className="divide-y divide-border/40 border-t border-border/50">
           {row.steps.map((step) => (
             <StepRow key={step.seq} {...props} row={step} depth={1} />
           ))}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }
@@ -2186,7 +2267,6 @@ function StepInlineDetails({
   onClose: () => void;
 }) {
   const { t } = useT("agents");
-  const reduceMotion = useReducedMotion();
   const [copied, showCopied] = useCopyFeedback();
 
   const at = timeMs(step.startedAt);
@@ -2218,22 +2298,13 @@ function StepInlineDetails({
         ? t(($) => $.transcript.kind_text)
         : t(($) => $.transcript.kind_error);
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Escape") return;
-    e.stopPropagation();
-    onClose();
-  };
-
   const hasDualPane = Boolean(call && !detailsHidden && call.call && call.result);
 
   return (
-    <motion.div
+    <div
       role="region"
       aria-label={title}
-      onKeyDown={handleKeyDown}
-      initial={reduceMotion ? false : { opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: reduceMotion ? 0 : 0.14, ease: UI_EASE_OUT }}
+      data-step-details=""
       className="relative z-10 border-t border-border/70 bg-page-canvas px-4 py-3"
       style={{ paddingLeft: `${depth > 0 ? 54 : 36}px` }}
     >
@@ -2309,7 +2380,7 @@ function StepInlineDetails({
           <ToolDetailSurface text={redactSecrets(message?.item.content ?? "")} />
         </InlineDetailCard>
       )}
-    </motion.div>
+    </div>
   );
 }
 

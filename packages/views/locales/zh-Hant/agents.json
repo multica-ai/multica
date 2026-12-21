@@ -977,7 +977,9 @@
     "col_offset": "起止",
     "col_duration": "耗時",
     "badge_slowest": "最慢",
-    "jump_slowest_aria": "定位到最慢步驟：{{name}}"
+    "jump_slowest_aria": "定位到最慢步驟：{{name}}",
+    "details_triggered_by": "發起人",
+    "details_source": "觸發方式"
   },
   "task_failure": {
     "cancelled_by_system": "已由系統取消",

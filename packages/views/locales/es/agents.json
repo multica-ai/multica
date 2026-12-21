@@ -982,7 +982,9 @@
     "col_offset": "Inicio",
     "col_duration": "Tiempo",
     "badge_slowest": "Más lento",
-    "jump_slowest_aria": "Ir al paso más lento: {{name}}"
+    "jump_slowest_aria": "Ir al paso más lento: {{name}}",
+    "details_triggered_by": "Iniciado por",
+    "details_source": "Origen"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada por el sistema",

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
@@ -77,15 +78,54 @@ vi.mock("../actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
 }));
 
-vi.mock("@multica/ui/components/ui/dialog", () => ({
-  Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
-    open ? <>{children}</> : null,
-  DialogContent: ({ children }: { children: ReactNode }) => (
-    <div role="dialog">{children}</div>
-  ),
-  DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
-  SafeAreaLayer: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
+vi.mock("@multica/ui/components/ui/dialog", async () => {
+  const React = await import("react");
+  const DialogCtx = React.createContext<{
+    onOpenChange?: (
+      open: boolean,
+      details: { reason: string; cancel: () => void; event: Event },
+    ) => void;
+  }>({});
+  return {
+    Dialog: ({
+      open,
+      onOpenChange,
+      children,
+    }: {
+      open: boolean;
+      onOpenChange?: (
+        open: boolean,
+        details: { reason: string; cancel: () => void; event: Event },
+      ) => void;
+      children: ReactNode;
+    }) =>
+      open ? <DialogCtx.Provider value={{ onOpenChange }}>{children}</DialogCtx.Provider> : null,
+    DialogContent: ({ children }: { children: ReactNode }) => {
+      const { onOpenChange } = React.useContext(DialogCtx);
+      return (
+        <div
+          role="dialog"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            let cancelled = false;
+            onOpenChange?.(false, {
+              reason: "escape-key",
+              cancel: () => {
+                cancelled = true;
+              },
+              event: e.nativeEvent,
+            });
+            if (cancelled) e.preventDefault();
+          }}
+        >
+          {children}
+        </div>
+      );
+    },
+    DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+    SafeAreaLayer: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
 
 vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   const React = await import("react");
@@ -250,6 +290,7 @@ function renderDialog(
     task?: AgentTask;
     isLive?: boolean;
     locale?: SupportedLocale;
+    onOpenChange?: (open: boolean) => void;
     onTranscriptPurged?: () => void;
     steers?: readonly DeliveredSteer[];
   } = {},
@@ -257,7 +298,7 @@ function renderDialog(
   return renderWithClient(
     <AgentTranscriptDialog
       open
-      onOpenChange={vi.fn()}
+      onOpenChange={options.onOpenChange ?? vi.fn()}
       task={options.task ?? baseTask}
       items={dialogItems}
       steers={options.steers ?? []}
@@ -277,6 +318,7 @@ beforeEach(() => {
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
+  useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
     selectedFilterKeys: [],
@@ -285,6 +327,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
 });
 
 // Match a body's raw text: the default matcher collapses newlines.
@@ -343,7 +386,7 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.queryByText("Trigger")).not.toBeInTheDocument();
   });
 
-  it("opens the matching result and duration for parallel same-tool calls", () => {
+  it("opens the matching result and duration for parallel same-tool calls", async () => {
     const at = (seconds: number) =>
       new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
     renderDialog([
@@ -361,7 +404,9 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.queryByText("B finished", { selector: "pre" })).not.toBeInTheDocument();
     fireEvent.click(fast);
     expect(screen.getByText("B finished", { selector: "pre" })).toBeInTheDocument();
-    expect(screen.queryByText("A finished", { selector: "pre" })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("A finished", { selector: "pre" })).not.toBeInTheDocument(),
+    );
   });
 
   it("waits for live events from Antigravity", async () => {
@@ -739,21 +784,158 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.getByText("Slowest")).toBeInTheDocument();
   });
 
-  it("closes inline step details on Escape and returns focus to the step row", () => {
-    renderDialog([
-      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" } },
-      { seq: 2, type: "tool_result", tool: "Bash", output: "hi" },
-    ]);
+  it("counts an in-flight tool call in the summary using the same live window as the waterfall", () => {
+    const startMs = Date.parse("2026-06-08T08:00:00.000Z");
+    const at = (seconds: number) => new Date(startMs + seconds * 1000).toISOString();
+    vi.useFakeTimers();
+    vi.setSystemTime(startMs + 30_000);
+    try {
+      renderDialog(
+        [{ seq: 1, type: "tool_use", tool: "Bash", input: { command: "pnpm test" }, created_at: at(5) }],
+        { task: { ...liveTask, started_at: at(0), usage: [] }, isLive: true },
+      );
+
+      expect(screen.getByText("Model 5s · Tools 25s")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("expands the currently displayed filtered group when jumping to the slowest step, clears filters when hidden, and re-locates on repeated clicks", () => {
+    const at = (seconds: number) =>
+      new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
+    const scrollIntoView = vi.fn();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      renderDialog([
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/other.ts" }, created_at: at(0) },
+        { seq: 2, type: "tool_result", tool: "Read", output: "other", created_at: at(1) },
+        { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/match-1.ts" }, created_at: at(2) },
+        { seq: 4, type: "tool_result", tool: "Read", output: "m1", created_at: at(3) },
+        { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/match-2.ts" }, created_at: at(4) },
+        { seq: 6, type: "tool_result", tool: "Read", output: "m2", created_at: at(5) },
+        { seq: 7, type: "tool_use", tool: "Read", input: { file_path: "/match-slowest.ts" }, created_at: at(6) },
+        { seq: 8, type: "tool_result", tool: "Read", output: "slowest body", created_at: at(26) },
+      ]);
+
+      const search = screen.getByLabelText("Search this run...");
+      const jumpBtn = screen.getByRole("button", {
+        name: /Jump to slowest step: Read · \/match-slowest\.ts/,
+      });
+
+      // Search matches the last 3 Reads, creating a filtered group keyed at seq 3 (not seq 1).
+      fireEvent.change(search, { target: { value: "match-" } });
+      expect(screen.queryByText("/match-slowest.ts")).not.toBeInTheDocument();
+
+      fireEvent.click(jumpBtn);
+
+      expect(search).toHaveValue("match-");
+      expect(screen.getByRole("region", { name: "Read" })).toHaveTextContent("slowest body");
+      const targetRowBtn = screen.getByRole("button", { name: /^Read.*\/match-slowest\.ts/ });
+      expect(document.activeElement).toBe(targetRowBtn);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      // Re-clicking when already expanded still scrolls and re-focuses the target child row.
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      fireEvent.click(jumpBtn);
+      expect(document.activeElement).toBe(targetRowBtn);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      // When search hides the slowest step, jumping clears the search, expands the unfiltered group, and opens details.
+      fireEvent.change(search, { target: { value: "other.ts" } });
+      expect(screen.queryByText("slowest body")).not.toBeInTheDocument();
+      fireEvent.click(jumpBtn);
+      expect(search).toHaveValue("");
+      expect(screen.getByRole("region", { name: "Read" })).toHaveTextContent("slowest body");
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /^Read.*\/match-slowest\.ts/ }),
+      );
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it("collapses inline step details on first Escape with focus on the row button, then closes the dialog on second Escape", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderDialog(
+      [
+        { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" } },
+        { seq: 2, type: "tool_result", tool: "Bash", output: "hi" },
+      ],
+      { onOpenChange },
+    );
 
     const rowBtn = screen.getByRole("button", { name: /^Bash.*echo hi/ });
-    fireEvent.click(rowBtn);
-    const details = screen.getByRole("region", { name: "Bash" });
-    expect(details).toBeInTheDocument();
-
-    fireEvent.keyDown(details, { key: "Escape" });
-
-    expect(screen.queryByRole("region", { name: "Bash" })).not.toBeInTheDocument();
+    await user.click(rowBtn);
     expect(document.activeElement).toBe(rowBtn);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    // First Escape collapses details and keeps the dialog open.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(rowBtn);
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Bash" })).not.toBeInTheDocument(),
+    );
+
+    // Second Escape closes the dialog itself.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("shows initiator and trigger source inside Run details even when trigger_summary is present", async () => {
+    const user = userEvent.setup();
+    renderDialog(items, {
+      task: {
+        ...baseTask,
+        trigger_comment_id: "comment-1",
+        trigger_summary: "Fix the failing CI check",
+        attribution: {
+          initiator: { id: "user-1", name: "Jiayuan", email: "j@example.com" },
+          source: "comment_source",
+          precise: true,
+        },
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Run details" }));
+
+    expect(screen.getByText("Triggered by")).toBeInTheDocument();
+    expect(screen.getByText("Jiayuan")).toBeInTheDocument();
+    expect(screen.getByText("Source")).toBeInTheDocument();
+    expect(screen.getByText("From a comment")).toBeInTheDocument();
+    expect(screen.getByText("Trigger")).toBeInTheDocument();
+  });
+
+  it("collapses step details and folded groups synchronously in one frame under reduced motion", () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    const at = (seconds: number) =>
+      new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/a.ts" }, created_at: at(0) },
+      { seq: 2, type: "tool_result", tool: "Read", output: "a", created_at: at(1) },
+      { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/b.ts" }, created_at: at(2) },
+      { seq: 4, type: "tool_result", tool: "Read", output: "b", created_at: at(3) },
+      { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/c.ts" }, created_at: at(4) },
+      { seq: 6, type: "tool_result", tool: "Read", output: "c", created_at: at(5) },
+    ]);
+
+    const groupBtn = screen.getByRole("button", { name: /^Read.*\/a\.ts/ });
+    fireEvent.click(groupBtn);
+    const childBtn = screen.getByRole("button", { name: /^Read.*\/b\.ts/ });
+    fireEvent.click(childBtn);
+    expect(screen.getByRole("region", { name: "Read" })).toBeInTheDocument();
+
+    // Closing details unmounts immediately without waiting for exit animation.
+    fireEvent.click(childBtn);
+    expect(screen.queryByRole("region", { name: "Read" })).not.toBeInTheDocument();
+
+    // Collapsing the group also unmounts immediately.
+    fireEvent.click(groupBtn);
+    expect(screen.queryByRole("button", { name: /^Read.*\/b\.ts/ })).not.toBeInTheDocument();
   });
 
   it("copies RFC 3339 timestamps before event labels", async () => {

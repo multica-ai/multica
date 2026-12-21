@@ -1007,7 +1007,9 @@
     "col_offset": "At",
     "col_duration": "Time",
     "badge_slowest": "Slowest",
-    "jump_slowest_aria": "Jump to slowest step: {{name}}"
+    "jump_slowest_aria": "Jump to slowest step: {{name}}",
+    "details_triggered_by": "Triggered by",
+    "details_source": "Source"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelled by the system",

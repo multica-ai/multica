@@ -1,4 +1,5 @@
 import {
+  resolveRunTimeBounds,
   timelineTicks,
   type TraceCallStep,
   type TraceGroupRow,
@@ -51,29 +52,14 @@ export function buildWaterfallWindow(
   runEnd: string | undefined,
   nowMs?: number,
 ): WaterfallWindow | null {
-  const stamps = steps
-    .flatMap((step) => [
-      parseMs(step.startedAt),
-      parseMs(step.kind === "call" ? step.endedAt : undefined),
-    ])
-    .filter((ms): ms is number => ms !== undefined);
-
-  if (stamps.length === 0) return null;
-
-  const startMs = Math.min(parseMs(runStart) ?? Infinity, ...stamps);
-  const endCandidates = [parseMs(runEnd), nowMs, ...stamps].filter(
-    (ms): ms is number => ms !== undefined,
-  );
-  const endMs = Math.max(...endCandidates);
-  const totalMs = endMs - startMs;
-
-  if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
+  const bounds = resolveRunTimeBounds(steps, runStart, runEnd, nowMs);
+  if (!bounds) return null;
 
   return {
-    startMs,
-    endMs,
-    totalMs,
-    ticks: timelineTicks(totalMs, 6),
+    startMs: bounds.startMs,
+    endMs: bounds.endMs,
+    totalMs: bounds.totalMs,
+    ticks: timelineTicks(bounds.totalMs, 6),
   };
 }
 

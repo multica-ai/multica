@@ -1007,7 +1007,9 @@
     "col_offset": "Début",
     "col_duration": "Durée",
     "badge_slowest": "Plus lent",
-    "jump_slowest_aria": "Aller à l’étape la plus lente : {{name}}"
+    "jump_slowest_aria": "Aller à l’étape la plus lente : {{name}}",
+    "details_triggered_by": "Déclenché par",
+    "details_source": "Origine"
   },
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",
