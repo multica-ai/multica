@@ -95,6 +95,23 @@ SET api_mergeable          = sqlc.narg('api_mergeable'),
     updated_at             = now()
 WHERE id = sqlc.arg('pr_id') AND head_sha = sqlc.arg('head_sha');
 
+-- name: UpdateLocalGitHubPRSnapshot :execrows
+-- Atomic local-gh snapshot write: only succeeds while the PR still belongs to
+-- local sync (installation_id = 0) AND head_sha matches. If a GitHub App
+-- webhook took ownership (installation_id > 0) for the same head while this
+-- local snapshot was in flight, 0 rows are updated and the transaction aborts
+-- without replacing check runs.
+UPDATE github_pull_request
+SET api_mergeable          = sqlc.narg('api_mergeable'),
+    api_merge_state_status = sqlc.narg('api_merge_state_status'),
+    checks_rollup_state    = sqlc.narg('checks_rollup_state'),
+    snapshot_head_sha      = sqlc.arg('head_sha'),
+    snapshot_fetched_at    = sqlc.arg('fetched_at'),
+    updated_at             = now()
+WHERE id = sqlc.arg('pr_id')
+  AND installation_id = 0
+  AND head_sha = sqlc.arg('head_sha');
+
 -- name: DeleteGitHubPRCheckRuns :exec
 -- First half of the atomic per-check replace. Runs inside the same transaction
 -- as UpdateGitHubPRSnapshot and the inserts below.
@@ -128,7 +145,8 @@ WITH linked_open AS MATERIALIZED (
            pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
            pr.api_mergeable, pr.checks_rollup_state
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND EXISTS (
           SELECT 1
           FROM issue_pull_request AS ipr
@@ -184,7 +202,8 @@ LIMIT sqlc.arg('max_rows');
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -260,7 +279,8 @@ candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM watched
     JOIN github_pull_request AS pr ON pr.id = watched.pr_id
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)

@@ -333,6 +333,7 @@ type activeRepoCheckoutTask struct {
 	AgentID              string
 	AgentName            string
 	WorkDir              string
+	RuntimeMode          string
 	RuntimeOwnerID       string
 	AccountableUserID    string
 	InitiatorID          string
@@ -381,6 +382,9 @@ func (d *Daemon) clearActiveRepoCheckoutTask(token string) {
 	delete(d.repoCheckoutTasks, token)
 	if ok && removed.turnCancel != nil {
 		removed.turnCancel()
+	}
+	if ok && removed.TaskID != "" {
+		d.clearGHRepoTokensForTask(removed.TaskID)
 	}
 	d.repoCheckoutTasksMu.Unlock()
 	if ok && removed.TaskID != "" {
@@ -752,6 +756,8 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
+	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
+	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())
 	mux.HandleFunc("/environments/list", d.environmentListHandler())

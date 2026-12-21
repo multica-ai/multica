@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 連線 GitHub 後，Multica 根據任務編號自動關聯 pull request。任務詳情中可直接檢視 PR 狀態、改動規模、CI 結果和合並衝突。
 
-在**沿用執行節點本機身分**（相容）模式下，GitHub 整合僅讀取安裝時授權的倉庫；啟用**託管 Bot 身分**後，GitHub App 還會簽發倉庫級短效憑證，用於以 Multica Bot 身分推送分支、建立 pull request，並在安裝授予 **Issues: Read and write** 時評論或關閉 GitHub issue。
+在**沿用執行節點本機身分**（相容）模式下，GitHub App 僅讀取安裝時授權的倉庫，AI 代理直接使用本機 Git 與 `gh` 憑證。啟用**託管 Bot 身分**後，GitHub App 會透過 Multica 的 `gh` 代理依倉庫按需簽發短效憑證，用於以 Multica Bot 身分推送分支、建立 pull request，並在安裝授予 **Workflows: Read and write** 時修改 `.github/workflows/` CI 檔案、授予 **Issues: Read and write** 時評論或關閉 GitHub issue。對於帳號/倉庫管理類操作或未安裝 App 的外部倉庫，託管 Bot 模式**僅在確認是本人直接觸發的個人本機執行節點**上自動回退本機 `gh`；雲端節點、跨成員任務、無主節點與無人值守 autopilot 均禁止借用本機憑證。
 
 自部署的 Multica 還可以並行連線自託管的 Forgejo、Gitea 或 GitLab 例項，獲得同樣的 PR 自動關聯、合併後改狀態和 CI 展示，入口在 **設定 → 程式碼**，詳見[自託管 Git 程式碼託管](/vcs-integration)。Multica Cloud 不提供該入口。
 
@@ -34,9 +34,9 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 </Step>
 </Steps>
 
-在 GitHub 一行或**新增倉庫** 選單中選擇 **新增帳號或組織**，即可連線另一個安裝，無需先斷開已有連線。每條連線分別顯示帳號和連線人；倉庫選擇器可切換帳號。**暫停 GitHub 功能** 對工作區內所有連線生效。
+在 GitHub 一行或**新增倉庫**選單中選擇**新增帳號或組織**，即可連線另一個安裝，無需先斷開已有連線。如果該 GitHub App 先前已安裝在你的帳號或組織下（或已綁定其他工作區）且 GitHub 安裝頁未自動回呼，可開啟 GitHub 一行的 **⋯** 選單選擇**綁定已有安裝**：Multica 會透過 GitHub OAuth 驗證安裝管理權，命中唯一未綁定安裝時直接綁定，有多個時列出選擇器供你確認。每條連線會顯示帳號與連線人；既有安裝缺少建議權限（如 **Workflows**）時，該列會顯示**需要更新權限**提示與一鍵**更新權限**入口，補權前仍平滑降級不影響一般推送與 PR。**暫停 GitHub 功能**對工作區內所有連線生效，同時也會停用本機 `gh` PR 同步與輪詢。
 
-如果 GitHub 未傳回使用者授權，即使 App 已安裝或已連線其他工作區，Multica 也無法驗證新連線。請重新連線並完成授權；若反覆失敗，請聯絡 Multica 維運人員檢查 App 的使用者授權設定。僅修改倉庫範圍不一定能完成新連線。
+如果 GitHub 從既有安裝頁跳轉回 Multica 時未攜帶 OAuth `code`，Multica 會自動銜接 GitHub 使用者授權以驗證管理權並完成綁定。若仍驗證失敗，請重試連線或聯絡 Multica 維運人員檢查 App 的使用者授權設定。
 
 連線狀態會顯示在同一頁面。普通成員可以檢視狀態，但不能連線、斷開或修改開關。
 
@@ -100,6 +100,8 @@ Resolves MUL-123
 - 可合併性：可合併（僅當 GitHub 報告合併狀態為 clean）、有衝突、blocked 或 behind。
 
 CI 狀態和可合併性來自 Multica 從 GitHub API 拉取的快照，兩者互相獨立；已合併或已關閉的 PR 不再顯示這兩項。GitHub 暫時不可用時，卡片保留上一次的快照並標記為過期。Multica 只為關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR 更新快照：webhook、CI 事件和定期更新都會跳過其他 PR，因此安裝的 GitHub API 配額只花在 Multica 用到的 PR 上。
+
+對於未安裝 GitHub App 的倉庫（例如外部開源倉庫，或尚未安裝 App 的工作區），成員依然可以直接從側欄底部**新增…**入口貼上公開 GitHub PR 連結；在本人本機執行節點上透過本機 `gh` 操作 PR 時，也會自動同步 PR 狀態、CI 檢查與可合併性。每位成員的本機 daemon 僅會定期輪詢**該成員本人關聯或同步過**的開放態本機 `gh` PR（不會輪詢其他成員的 PR），且一旦後續接入了 GitHub App，App webhook 始終優先。在 **設定 → 程式碼 → GitHub → ⋯ → 暫停 GitHub 功能** 中暫停後，本機 PR 同步與輪詢也會一併關閉。
 
 列表下方有一行說明接下來會發生什麼，例如"等待 #19 合併後改為 已完成"，或者哪個 PR 已關閉、未合併。只有一個 PR 等待合併時，改為直接顯示在它那一列，例如「合併後 → 已完成」。工作區設定為不改變、或者任務已經是目標狀態時，不顯示這行說明。
 
@@ -166,6 +168,7 @@ Repository permissions：
 | Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
 | Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
 | Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
+| Workflows | 推薦，Read and write；讓**託管 Bot 身分**的 AI 代理能夠建立或更新 `.github/workflows/` CI 工作流檔案。安裝授予後預設自動透傳給 AI 代理權杖 |
 
 訂閱以下事件：
 

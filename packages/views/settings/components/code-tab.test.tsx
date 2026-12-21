@@ -10,6 +10,8 @@ import enSettings from "../../locales/en/settings.json";
 const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockDeleteInstallation = vi.hoisted(() => vi.fn());
 const mockConnectGitHub = vi.hoisted(() => vi.fn());
+const mockConnectExistingGitHub = vi.hoisted(() => vi.fn());
+const mockConnectNewInstallGitHub = vi.hoisted(() => vi.fn());
 const mockInvalidate = vi.hoisted(() => vi.fn());
 
 const workspaceRef = vi.hoisted(() => ({
@@ -26,7 +28,13 @@ const roleRef = vi.hoisted(() => ({
 }));
 const installationsRef = vi.hoisted(() => ({
   current: {
-    installations: [] as { id: string; account_login: string; connected_by?: string }[],
+    installations: [] as {
+      id: string;
+      account_login: string;
+      connected_by?: string;
+      missing_permissions?: string[];
+      permissions_url?: string;
+    }[],
     configured: true,
     can_manage: true as boolean,
   },
@@ -72,7 +80,14 @@ vi.mock("@multica/core/api", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // The repository list and self-hosted rows have their own tests.
 vi.mock("./use-connect-github", () => ({
-  useConnectGitHub: () => ({ connecting: false, connect: mockConnectGitHub, connectedInstallationID: "", reset: vi.fn() }),
+  useConnectGitHub: () => ({
+    connecting: false,
+    connect: mockConnectGitHub,
+    connectExisting: mockConnectExistingGitHub,
+    connectNewInstall: mockConnectNewInstallGitHub,
+    connectedInstallationID: "",
+    reset: vi.fn(),
+  }),
 }));
 vi.mock("./repositories-section", () => ({ RepositoriesSection: () => null }));
 vi.mock("./code-vcs", () => ({ VCSConnectionRows: () => <div>VCS rows</div> }));
@@ -365,6 +380,7 @@ describe("CodeTab — pull requests", () => {
       expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
         settings: { pr_merge_status: "done", agent_git_identity_mode: "bot" },
       });
+      expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["github", "workspace-1"] });
     });
   });
 
@@ -393,4 +409,101 @@ describe("CodeTab — pull requests", () => {
     expect(screen.getByRole("radio", { name: /Managed Bot identity/i })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Runtime host Git identity/i })).toBeDisabled();
   });
+
+  it("shows conditional permission update notice only for installations missing permissions", () => {
+    installationsRef.current = {
+      installations: [
+        {
+          id: "inst-1",
+          account_login: "multica-ai",
+          connected_by: "Jiayuan",
+          missing_permissions: ["workflows"],
+          permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+        },
+        {
+          id: "inst-2",
+          account_login: "forrestchang",
+          connected_by: "Jiayuan",
+        },
+      ],
+      configured: true,
+      can_manage: true,
+    };
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(screen.getAllByText(/Permissions update needed/i)).toHaveLength(1);
+    expect(screen.getByText(/Missing CI workflow permission/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Update permissions/i })).toBeInTheDocument();
+  });
+
+  it("hides the Update permissions button when the caller cannot manage GitHub", () => {
+    roleRef.current = "member";
+    installationsRef.current = {
+      installations: [
+        {
+          id: "inst-1",
+          account_login: "multica-ai",
+          missing_permissions: ["contents", "workflows"],
+          permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+        },
+      ],
+      configured: true,
+      can_manage: false,
+    };
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    expect(screen.getByText(/Missing permissions: Contents, Workflows/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update permissions/i })).not.toBeInTheDocument();
+  });
+
+  it("offers Install on another account or organization in the menu when zero installations are connected", async () => {
+    installationsRef.current = { installations: [], configured: true, can_manage: true };
+    const user = userEvent.setup();
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Connect existing installation" })).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Install on another account or organization" }));
+
+    await waitFor(() => {
+      expect(mockConnectNewInstallGitHub).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("offers Connect existing installation in the menu once connected", async () => {
+    connect();
+    const user = userEvent.setup();
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Connect existing installation" }));
+
+    await waitFor(() => {
+      expect(mockConnectExistingGitHub).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each([true, false])(
+    "lets workspace admins pause GitHub features with zero installations when configured=%s",
+    async (configured) => {
+      installationsRef.current = { installations: [], configured, can_manage: true };
+      workspaceRef.current.settings = {};
+      const user = userEvent.setup();
+
+      render(<CodeTab />, { wrapper: Wrapper });
+
+      await user.click(screen.getByRole("button", { name: "GitHub actions" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Pause GitHub features" }));
+
+      await waitFor(() => {
+        expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
+          settings: { github_enabled: false },
+        });
+      });
+    },
+  );
 });

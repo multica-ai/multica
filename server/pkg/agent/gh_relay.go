@@ -38,6 +38,13 @@ const (
 	// so callers can invoke `"$MULTICA_GH_PATH"` regardless of login shell PATH
 	// reordering.
 	ManagedGHPathEnv = "MULTICA_GH_PATH"
+	// ManagedGHProxyEnv marks runs whose `gh` commands route dynamically per
+	// repository through the daemon's localhost `/repo/gh-auth` and
+	// `/repo/gh-sync-pr` proxy (`MULTICA_GH_PATH` -> `multica repo gh-proxy`
+	// and `multica gh`). When set to "1", warm/cold static-token relay helpers
+	// leave the daemon's constant proxy shim, PATH, and isolated GH_CONFIG_DIR
+	// untouched so they never overwrite per-repo routing.
+	ManagedGHProxyEnv = "MULTICA_GH_PROXY"
 	// ManagedGHRealBinEnv caches the resolved host `gh` executable path so
 	// `multica gh` and the managed shim can locate the real binary even when a
 	// shell resets or reorders PATH.
@@ -48,12 +55,16 @@ func isManagedGHEnv(env map[string]string) bool {
 	return strings.TrimSpace(env[ManagedGHAuthEnv]) == "1"
 }
 
+func isManagedGHProxyEnv(env map[string]string) bool {
+	return strings.TrimSpace(env[ManagedGHProxyEnv]) == "1"
+}
+
 func isIsolatedHostGHEnv(env map[string]string) bool {
 	return strings.TrimSpace(env[IsolateHostGHEnv]) == "1"
 }
 
 func shouldStripHostGHEnv(env map[string]string) bool {
-	return isManagedGHEnv(env) || isIsolatedHostGHEnv(env)
+	return isManagedGHEnv(env) || isIsolatedHostGHEnv(env) || strings.TrimSpace(env["MULTICA_ISOLATED_GH_CONFIG_DIR"]) != ""
 }
 
 func hasExplicitGHCredential(env map[string]string) bool {
@@ -222,6 +233,9 @@ func buildManagedGHChildEnv(base []string, token string) []string {
 //     GH_CONFIG_DIR when custom_env did not set one, while preserving direct
 //     `gh` execution with the agent's explicit custom_env token.
 func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) error {
+	if isManagedGHProxyEnv(baseEnv) {
+		return nil
+	}
 	managedActive := isManagedGHEnv(baseEnv) && strings.TrimSpace(baseEnv["GH_TOKEN"]) != ""
 	isolatedHost := isIsolatedHostGHEnv(baseEnv)
 	if !managedActive && !isolatedHost {
@@ -307,6 +321,9 @@ func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) e
 //     GH_CONFIG_DIR when custom_env did not set one while leaving `gh` free to
 //     use the agent's explicit custom_env token.
 func PrepareColdManagedGHEnv(taskTempDir string, env map[string]string) error {
+	if isManagedGHProxyEnv(env) {
+		return nil
+	}
 	managedActive := isManagedGHEnv(env) && strings.TrimSpace(env["GH_TOKEN"]) != ""
 	isolatedHost := isIsolatedHostGHEnv(env)
 	if !managedActive && !isolatedHost {

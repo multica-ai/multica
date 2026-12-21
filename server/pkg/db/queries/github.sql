@@ -142,6 +142,58 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+   OR (github_pull_request.installation_id = 0 AND EXCLUDED.installation_id > 0)
+RETURNING *;
+
+-- name: UpsertLocalGitHubPullRequest :one
+-- Atomic local-gh PR upsert (installation_id = 0). Never overwrites a row
+-- owned by a connected GitHub App installation (installation_id > 0), and on
+-- conflict with an already-linked local PR requires the calling daemon owner
+-- to have linked/synced that PR themselves so one member cannot mutate or
+-- merge-close another member's local PR. Returns no row when unauthorized,
+-- App-managed, or older than the stored update.
+INSERT INTO github_pull_request (
+    workspace_id, installation_id, repo_owner, repo_name, pr_number,
+    title, state, html_url, branch, author_login, author_avatar_url,
+    merged_at, closed_at, pr_created_at, pr_updated_at,
+    head_sha, mergeable_state,
+    additions, deletions, changed_files
+)
+SELECT
+    $1, 0, $2, $3, $4,
+    $5, $6, $7, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
+    sqlc.narg('merged_at'), sqlc.narg('closed_at'), $8, $9,
+    $10, NULL,
+    $11, $12, $13
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
+    title = EXCLUDED.title,
+    state = EXCLUDED.state,
+    html_url = EXCLUDED.html_url,
+    branch = EXCLUDED.branch,
+    author_login = EXCLUDED.author_login,
+    author_avatar_url = EXCLUDED.author_avatar_url,
+    merged_at = EXCLUDED.merged_at,
+    closed_at = EXCLUDED.closed_at,
+    pr_updated_at = EXCLUDED.pr_updated_at,
+    head_sha = EXCLUDED.head_sha,
+    additions     = EXCLUDED.additions,
+    deletions     = EXCLUDED.deletions,
+    changed_files = EXCLUDED.changed_files,
+    updated_at = now()
+WHERE github_pull_request.installation_id = 0
+  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (
+      EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+            AND ipr.linked_by_id = sqlc.arg('owner_id')
+      )
+      OR NOT EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+      )
+  )
 RETURNING *;
 
 -- name: GetGitHubPullRequest :one
@@ -290,6 +342,42 @@ SELECT $1, $2, 'system', NULL
 WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 
+-- name: LinkIssueToPullRequestWithOwner :execrows
+-- Automatic link created by a local-gh daemon sync. Keeps linked_by_type =
+-- 'system' so reconcileAutoLinks can clean it up when a PR title/branch stops
+-- claiming the issue, while recording the authenticated daemon owner in
+-- linked_by_id so only that owner's local daemon polls the PR. Guarded by
+-- installation_id = 0 and pr_updated_at so a stale local sync can never link
+-- after a GitHub App webhook or newer update has taken over the PR.
+INSERT INTO issue_pull_request (
+    issue_id, pull_request_id, linked_by_type, linked_by_id
+)
+SELECT $1, $2, 'system', sqlc.narg('linked_by_id')
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = sqlc.arg('expected_pr_updated_at')
+  )
+ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
+
+-- name: UnlinkLocalIssueFromPullRequest :execrows
+-- Removes an automatic link during local-gh sync ONLY while the PR row still
+-- belongs to local sync (installation_id = 0) at the expected version.
+-- Prevents a stale local sync from deleting links written by a GitHub App
+-- webhook that took over the PR.
+DELETE FROM issue_pull_request
+WHERE issue_id = $1
+  AND pull_request_id = $2
+  AND COALESCE(linked_by_type, 'system') <> 'member'
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = sqlc.arg('expected_pr_updated_at')
+  );
+
 -- name: LinkIssueToPullRequestManually :execrows
 -- A member linked this PR by hand. Marking an existing automatic link as
 -- manual keeps a later title edit from removing it. Returns 1 when the row was
@@ -328,3 +416,41 @@ WHERE workspace_id = $1
   AND lower(rtrim(html_url, '/')) = lower(sqlc.arg('html_url')::text)
 ORDER BY pr_updated_at DESC
 LIMIT 1;
+
+-- name: ListLocalSyncedOpenGitHubPRsForOwner :many
+-- Open/draft GitHub PRs synced without a GitHub App (installation_id = 0)
+-- that are linked to at least one issue in the workspace by the calling
+-- daemon's authenticated owner. Filtering happens in SQL before the LIMIT so
+-- one member's PRs can never crowd out another's, and the keyset cursor wraps
+-- around so persistently failing PRs yield to the rest of the queue.
+WITH owned AS (
+    SELECT DISTINCT pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = sqlc.arg('workspace_id')
+      AND pr.installation_id = 0
+      AND pr.state IN ('open', 'draft')
+      AND ipr.linked_by_id = sqlc.arg('owner_id')
+)
+SELECT id, repo_owner, repo_name, pr_number, head_sha
+FROM owned
+ORDER BY (
+    ROW(repo_owner, repo_name, pr_number) >
+    ROW(
+        sqlc.arg('after_repo_owner')::TEXT,
+        sqlc.arg('after_repo_name')::TEXT,
+        sqlc.arg('after_pr_number')::INTEGER
+    )
+) DESC,
+repo_owner, repo_name, pr_number
+LIMIT sqlc.arg('max_rows');
+
+-- name: WorkspaceHasLocalGitHubPRSyncSource :one
+-- Reports whether a workspace without a GitHub App or VCS integration has an
+-- observed local gh PR sync source (at least one local-synced GitHub PR row,
+-- installation_id = 0). Presence of a local runtime alone does not prove `gh`
+-- is installed or authenticated on that host.
+SELECT EXISTS (
+    SELECT 1 FROM github_pull_request pr
+    WHERE pr.workspace_id = $1 AND pr.installation_id = 0
+)::boolean AS has_local_source;

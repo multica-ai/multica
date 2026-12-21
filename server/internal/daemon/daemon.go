@@ -900,6 +900,16 @@ type Daemon struct {
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
 
+	// ghTokenCache caches per-task, per-repository GitHub App installation tokens
+	// minted on demand for the task `gh` proxy (45m TTL inside GitHub's 60m window).
+	ghTokenCacheMu sync.Mutex
+	ghTokenCache   map[string]cachedGHToken
+
+	// localPRPollCursor tracks per-workspace keyset pagination for local `gh` PR
+	// polling so persistently failing PRs yield to the rest of the queue.
+	localPRPollCursorMu sync.Mutex
+	localPRPollCursor   map[string]localPRCursor
+
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each
 	// task's issue. Nil when the daemon has no workspaces root.
@@ -2436,6 +2446,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
+	go d.runLocalGHPRSyncLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -3774,9 +3785,11 @@ func (d *Daemon) workspaceCoAuthoredByEnabled(workspaceID string) bool {
 	return *s.CoAuthoredByEnabled
 }
 
-// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
-// Managed Bot Git identity (with GitHub enabled) and "host" otherwise.
-func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+// workspaceConfiguredGitIdentityMode returns the workspace's configured agent
+// Git identity choice ("bot" or "host") independent of whether GitHub features
+// are paused. Pausing GitHub must not downgrade Managed Bot isolation or permit
+// cross-user/cloud/unattended tasks to borrow host credentials.
+func (d *Daemon) workspaceConfiguredGitIdentityMode(workspaceID string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ws, ok := d.workspaces[workspaceID]
@@ -3784,13 +3797,9 @@ func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
 		return "host"
 	}
 	var s struct {
-		GitHubEnabled        *bool  `json:"github_enabled"`
 		AgentGitIdentityMode string `json:"agent_git_identity_mode"`
 	}
 	if err := json.Unmarshal(ws.settings, &s); err != nil {
-		return "host"
-	}
-	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
 		return "host"
 	}
 	if s.AgentGitIdentityMode == "bot" {
@@ -3799,11 +3808,31 @@ func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
 	return "host"
 }
 
-// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
-// process when the workspace uses Managed Bot Git identity. Supports both
-// single-repository tasks and multi-repository workspaces sharing one GitHub
-// App installation. Returns (token, botMode).
-func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+func (d *Daemon) taskConfiguredGitIdentityMode(task Task) string {
+	mode := d.workspaceConfiguredGitIdentityMode(task.WorkspaceID)
+	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasSettings {
+			mode = "bot"
+		}
+	}
+	return mode
+}
+
+// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
+// Managed Bot Git identity AND GitHub features are enabled, and "host"
+// otherwise.
+func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+	if !d.workspaceGitHubEnabled(workspaceID) {
+		return "host"
+	}
+	return d.workspaceConfiguredGitIdentityMode(workspaceID)
+}
+
+func (d *Daemon) isTaskBotGitIdentityMode(task Task) bool {
 	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
 	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
 		d.mu.Lock()
@@ -3814,7 +3843,14 @@ func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (
 			mode = "bot"
 		}
 	}
-	if mode != "bot" {
+	return mode == "bot"
+}
+
+// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
+// process when the workspace uses Managed Bot Git identity. Used only when the
+// localhost gh proxy shim is unavailable (e.g. health port disabled).
+func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+	if !d.isTaskBotGitIdentityMode(task) {
 		return "", false
 	}
 	if d.client == nil {
@@ -10298,10 +10334,41 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
 	}
 	var daemonManagedEnvKeys []string
-	managedGHToken, botMode := d.resolveTaskManagedGitHubToken(ctx, task)
-	crossUser := isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
-	if managedGHToken != "" {
-		agentEnv["GH_TOKEN"] = managedGHToken
+	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
+	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
+	personalLocalFallback := canUsePersonalLocalFallback(activeRepoCheckoutTask{
+		RuntimeMode:    task.RuntimeMode,
+		RuntimeOwnerID: task.RuntimeOwnerID,
+		InitiatorID:    task.InitiatorID,
+	})
+	var agentCustomEnv map[string]string
+	if task.Agent != nil {
+		agentCustomEnv = task.Agent.CustomEnv
+	}
+	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
+	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
+	customSetsGHConfigDir := customEnvHasNonEmptyKey(agentCustomEnv, "GH_CONFIG_DIR")
+
+	var ghShimDir, ghShimPath, realGHPath string
+	ghShimReady := false
+	if d.cfg.HealthPort > 0 && !customHasGHCred {
+		var shimErr error
+		ghShimDir, ghShimPath, realGHPath, shimErr = d.ensureGHShim()
+		if shimErr != nil {
+			taskLog.Warn("gh proxy shim setup failed; falling back to static token path", "error", shimErr)
+		} else if ghShimDir != "" && ghShimPath != "" && realGHPath != "" {
+			ghShimReady = true
+		}
+	}
+	var managedGHToken string
+	var botMode bool
+	if !ghShimReady && (d.cfg.HealthPort == 0 || !customHasGHCred) {
+		managedGHToken, botMode = d.resolveTaskManagedGitHubToken(ctx, task)
+		if managedGHToken != "" {
+			agentEnv["GH_TOKEN"] = managedGHToken
+		}
+	} else {
+		botMode = configuredBotMode && githubEnabled
 	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
 	// command stamps the new issue with origin_type=quick_create +
@@ -10361,33 +10428,79 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Bedrock). These are set per-agent via the agent settings UI.
 	// Critical internal variables are blocklisted to prevent accidental or
 	// malicious override of daemon-set values.
-	var agentCustomEnv map[string]string
-	if task.Agent != nil {
-		agentCustomEnv = task.Agent.CustomEnv
-	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
-	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
-	managedGHActive := managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
+	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
+
+	isolateConstantGHConfig := func() {
+		if emptyGHConfig := d.ensureEmptyGHConfigDir(taskTempDir); emptyGHConfig != "" {
+			if origHostGHConfig := strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")); origHostGHConfig != "" && origHostGHConfig != emptyGHConfig {
+				agentEnv["MULTICA_HOST_GH_CONFIG_DIR"] = origHostGHConfig
+			}
+			agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = emptyGHConfig
+			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
+		}
+	}
+
 	switch {
+	case ghShimReady:
+		// Unified dynamic per-repo `gh` proxy for both cold and warm-pooled
+		// sessions: keeps PATH, MULTICA_GH_PATH, and GH_CONFIG_DIR constant
+		// across tasks so warm sessions reuse cleanly while every `gh` call
+		// authenticates per repository via POST /repo/gh-auth using the active
+		// turn's MULTICA_TOKEN (overlaid via MULTICA_TASK_ENV_FILE on warm runs)
+		// and syncs non-App PR mutations via POST /repo/gh-sync-pr.
+		agentEnv[agent.ManagedGHProxyEnv] = "1"
+		agentEnv["MULTICA_REAL_GH_PATH"] = realGHPath
+		agentEnv[agent.ManagedGHRealBinEnv] = realGHPath
+		agentEnv[agent.ManagedGHPathEnv] = ghShimPath
+		cur := agentEnv["PATH"]
+		if cur == "" {
+			cur = os.Getenv("PATH")
+		}
+		if cur != "" {
+			agentEnv["PATH"] = ghShimDir + string(os.PathListSeparator) + cur
+		} else {
+			agentEnv["PATH"] = ghShimDir
+		}
+		if configuredBotMode {
+			// In Managed Bot mode (even when GitHub features are paused),
+			// strip all inherited host GitHub tokens and pin GH_CONFIG_DIR to
+			// a constant read-only empty directory. Personal local fallback
+			// explicitly unsets this isolated dir inside `multica repo gh-proxy`.
+			agentEnv[agent.IsolateHostGHEnv] = "1"
+			isolateConstantGHConfig()
+			if !githubEnabled && !personalLocalFallback {
+				gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
+			} else {
+				gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedProxy
+			}
+		}
+	case (botMode || configuredBotMode) && customHasGHCred:
+		// Preserve the agent's explicit custom_env GitHub credentials without
+		// installing or advertising the managed proxy/relay. Still strip
+		// ambient host GitHub credentials and isolate ~/.config/gh unless
+		// custom_env explicitly configured GH_CONFIG_DIR.
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		if !customSetsGHConfigDir {
+			isolateConstantGHConfig()
+		}
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthCustomEnv
 	case managedGHActive:
+		// Static-token Managed Bot relay fallback (when daemon health server is
+		// disabled or host `gh` shim setup is unavailable).
 		agentEnv[agent.ManagedGHAuthEnv] = "1"
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedRelay
-	case botMode && customHasGHCred:
-		// Preserve the agent's explicit custom_env GitHub credentials without
-		// advertising managed relay entrypoints. On cross-user/unattended runs,
-		// still strip ambient host credentials and isolate ~/.config/gh.
-		if crossUser {
-			agentEnv[agent.IsolateHostGHEnv] = "1"
-		}
-		gitHubCLIAuthMode = execenv.GitHubCLIAuthCustomEnv
-	case botMode && crossUser:
-		// Decouple cross-user host GitHub credential isolation from whether
-		// Bot token minting succeeded: strip inherited host tokens, isolate
-		// GH_CONFIG_DIR, and reject managed `gh` invocations fail-closed.
+	case (botMode || configuredBotMode) && !personalLocalFallback:
+		// Decouple host GitHub credential isolation from whether the dynamic
+		// proxy is active or Bot token minting succeeded: any Managed Bot run
+		// that is NOT a confirmed direct personal local run (cross-user,
+		// unattended/autopilot, ownerless runtime, cloud runtime, or unknown
+		// runtime mode — whether GitHub is enabled or paused) MUST strip
+		// inherited host tokens, isolate GH_CONFIG_DIR, and reject `gh`
+		// fail-closed.
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
@@ -10422,27 +10535,31 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
-	if taskWarmPool == nil && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
+	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
 		}
 	}
 	codexShellEnv := agentEnv
-	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
+	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHProxyEnv] == "1" || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
 		// Ensure Codex's managed shell_environment_policy allowlist permits
-		// MULTICA_TASK_ENV_FILE and managed GH isolation variables so warm
-		// pooled sessions and PATH-independent managed `gh` calls work cleanly.
-		codexShellEnv = make(map[string]string, len(agentEnv)+5)
+		// MULTICA_TASK_ENV_FILE and managed GH proxy/isolation variables so
+		// warm pooled sessions and PATH-independent managed `gh` calls work cleanly.
+		codexShellEnv = make(map[string]string, len(agentEnv)+9)
 		for k, v := range agentEnv {
 			codexShellEnv[k] = v
 		}
 		if taskWarmPool != nil {
 			codexShellEnv[agent.TaskEnvFileEnv] = "1"
 		}
-		if agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1" {
+		if agentEnv[agent.ManagedGHProxyEnv] == "1" || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1" {
 			codexShellEnv["GH_CONFIG_DIR"] = "1"
 			codexShellEnv[agent.ManagedGHPathEnv] = "1"
 			codexShellEnv[agent.ManagedGHRealBinEnv] = "1"
+			codexShellEnv[agent.ManagedGHProxyEnv] = "1"
+			codexShellEnv["MULTICA_REAL_GH_PATH"] = "1"
+			codexShellEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = "1"
+			codexShellEnv["MULTICA_HOST_GH_CONFIG_DIR"] = "1"
 		}
 	}
 	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
@@ -10780,6 +10897,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentID:              task.AgentID,
 		AgentName:            task.Agent.Name,
 		WorkDir:              env.WorkDir,
+		RuntimeMode:          task.RuntimeMode,
 		RuntimeOwnerID:       task.RuntimeOwnerID,
 		AccountableUserID:    task.AccountableUserID,
 		InitiatorID:          task.InitiatorID,

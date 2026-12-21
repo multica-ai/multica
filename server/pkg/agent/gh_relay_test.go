@@ -195,3 +195,76 @@ func TestIsolateHostGHEnvWithoutManagedToken(t *testing.T) {
 		}
 	}
 }
+
+func TestGHProxyModePreservesDaemonShimAndConfigDir(t *testing.T) {
+	daemonShimDir := filepath.Join(t.TempDir(), ".multica-shims")
+	daemonShimPath := filepath.Join(daemonShimDir, "gh")
+	daemonGHConfig := filepath.Join(daemonShimDir, "empty-gh-config")
+	origPath := daemonShimDir + string(os.PathListSeparator) + "/usr/bin"
+
+	// Warm session dir setup must not overwrite the daemon's per-repo gh proxy
+	// shim, PATH prefix, or constant empty GH_CONFIG_DIR when MULTICA_GH_PROXY=1.
+	warmBase := map[string]string{
+		ManagedGHProxyEnv:                "1",
+		IsolateHostGHEnv:                 "1",
+		ManagedGHPathEnv:                 daemonShimPath,
+		"PATH":                           origPath,
+		"GH_CONFIG_DIR":                  daemonGHConfig,
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": daemonGHConfig,
+	}
+	warmChild := map[string]string{
+		ManagedGHProxyEnv:                "1",
+		IsolateHostGHEnv:                 "1",
+		ManagedGHPathEnv:                 daemonShimPath,
+		"PATH":                           origPath,
+		"GH_CONFIG_DIR":                  daemonGHConfig,
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": daemonGHConfig,
+	}
+	if err := prepareWarmGHShim(t.TempDir(), warmBase, warmChild); err != nil {
+		t.Fatalf("prepareWarmGHShim proxy mode: %v", err)
+	}
+	if warmChild[ManagedGHPathEnv] != daemonShimPath || warmChild["PATH"] != origPath || warmChild["GH_CONFIG_DIR"] != daemonGHConfig {
+		t.Fatalf("prepareWarmGHShim overwrote proxy env: path=%q PATH=%q cfg=%q", warmChild[ManagedGHPathEnv], warmChild["PATH"], warmChild["GH_CONFIG_DIR"])
+	}
+
+	// Cold setup must also preserve the daemon's per-repo gh proxy env intact.
+	coldEnv := map[string]string{
+		ManagedGHProxyEnv:                "1",
+		IsolateHostGHEnv:                 "1",
+		ManagedGHPathEnv:                 daemonShimPath,
+		"PATH":                           origPath,
+		"GH_CONFIG_DIR":                  daemonGHConfig,
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": daemonGHConfig,
+	}
+	if err := PrepareColdManagedGHEnv(t.TempDir(), coldEnv); err != nil {
+		t.Fatalf("PrepareColdManagedGHEnv proxy mode: %v", err)
+	}
+	if coldEnv[ManagedGHPathEnv] != daemonShimPath || coldEnv["PATH"] != origPath || coldEnv["GH_CONFIG_DIR"] != daemonGHConfig {
+		t.Fatalf("PrepareColdManagedGHEnv overwrote proxy env: path=%q PATH=%q cfg=%q", coldEnv[ManagedGHPathEnv], coldEnv["PATH"], coldEnv["GH_CONFIG_DIR"])
+	}
+
+	// mergeEnv must strip all host GitHub credentials when MULTICA_ISOLATED_GH_CONFIG_DIR
+	// is set, while preserving explicit custom_env GH_TOKEN.
+	base := []string{
+		"PATH=/usr/bin",
+		"GH_TOKEN=ghp_host",
+		"GITHUB_TOKEN=ghp_host_2",
+		"GH_ENTERPRISE_TOKEN=ghp_host_ent",
+		"GITHUB_ENTERPRISE_TOKEN=ghp_host_ent_2",
+		"GH_CONFIG_DIR=/host/gh",
+	}
+	merged := mergeEnv(base, map[string]string{
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": daemonGHConfig,
+		"GH_CONFIG_DIR":                  daemonGHConfig,
+		"GH_TOKEN":                       "ghp_custom_explicit",
+	})
+	joined := strings.Join(merged, "\n")
+	for _, leaked := range []string{"ghp_host", "/host/gh"} {
+		if strings.Contains(joined, leaked) {
+			t.Fatalf("mergeEnv leaked host credential %q:\n%s", leaked, joined)
+		}
+	}
+	if !strings.Contains(joined, "GH_TOKEN=ghp_custom_explicit") || !strings.Contains(joined, "GH_CONFIG_DIR="+daemonGHConfig) {
+		t.Fatalf("mergeEnv dropped explicit custom credential or isolated config:\n%s", joined)
+	}
+}
