@@ -5,7 +5,7 @@ import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
 import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
-import { EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
+import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
 afterEach(() => {
   configStore.getState().setAgentConversationStartersSupported(false);
@@ -54,6 +54,59 @@ describe("ApiClient status reorder", () => {
       category: "started", ids: ["review", "qa", "progress"], include_system: true,
     });
     expect(result.statuses).toEqual([]);
+  });
+});
+
+describe("ApiClient agent question dismissal", () => {
+  const dismissed = {
+    id: "q-1",
+    issue_id: "issue-1",
+    author_type: "agent",
+    author_id: "agent-1",
+    content: "markdown copy",
+    type: "comment",
+    parent_id: null,
+    created_at: "2026-12-16T08:00:00Z",
+    updated_at: "2026-12-16T08:01:00Z",
+    question: { questions: [{ id: "scope", title: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] },
+    question_answered_at: "2026-12-16T08:01:00Z",
+    question_dismissed: true,
+  };
+  const json = (body: unknown) => new Response(JSON.stringify(body), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
+
+  it("posts to the dismiss endpoint and reads the closed question", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(dismissed));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await new ApiClient("https://api.example.test").dismissCommentQuestion("q-1");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/comments/q-1/question-dismiss");
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(result).toMatchObject({ id: "q-1", question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true });
+  });
+
+  it("drops only a wrong-typed question field", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      ...dismissed,
+      question_dismissed: "yes",
+      question_answer_comment_id: 42,
+    })));
+    const result = await new ApiClient("https://api.example.test").dismissCommentQuestion("q-1");
+    expect(result.id).toBe("q-1");
+    expect(result.question_answered_at).toBe("2026-12-16T08:01:00Z");
+    expect(result.question_dismissed).toBeUndefined();
+    expect(result.question_answer_comment_id).toBeUndefined();
+  });
+
+  it("falls back to an empty comment when the whole response is unreadable", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json({ ...dismissed, id: 7 }))
+      .mockResolvedValueOnce(json(null))
+      .mockResolvedValueOnce(json(["not", "a", "comment"])));
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < 3; i++) {
+      expect(await client.dismissCommentQuestion("q-1")).toEqual(EMPTY_COMMENT);
+    }
   });
 });
 

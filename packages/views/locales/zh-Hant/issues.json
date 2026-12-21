@@ -837,7 +837,13 @@
       "answered_by": "已由 {{name}} 回答",
       "answered_question_of": "回答了 {{name}} 的提問",
       "list_separator": "、",
-      "header_chip": "待回答 {{count}}"
+      "header_chip": "待回答 {{count}}",
+      "dismiss": "忽略問題",
+      "dismiss_hint": "忽略此問題 · 不會啟動 {{name}}",
+      "dismissed": "已忽略",
+      "dismiss_failed": "沒能忽略這個問題，請重試。",
+      "dismiss_not_allowed": "你沒有啟動 {{name}} 的權限，所以不能忽略這個問題。請讓有權限的人來處理。",
+      "already_dismissed": "這個問題已經被忽略了。"
     },
     "add_reaction": "新增表情回應",
     "collapse_thread": "收起討論",

@@ -3,20 +3,26 @@ import { fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { ApiError } from "@multica/core/api";
 import { renderWithI18n } from "../../test/i18n";
 
 const mutateAsync = vi.fn();
 let isPending = false;
+const dismissAsync = vi.fn();
 
 vi.mock("@multica/core/issues/mutations", () => ({
   useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
+  useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync, isPending: false }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 const toastWarning = vi.fn();
-vi.mock("sonner", () => ({ toast: { warning: (...args: unknown[]) => toastWarning(...args), error: vi.fn() } }));
+const toastError = vi.fn();
+vi.mock("sonner", () => ({
+  toast: { warning: (...args: unknown[]) => toastWarning(...args), error: (...args: unknown[]) => toastError(...args) },
+}));
 vi.mock("../../editor", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
 }));
@@ -77,7 +83,10 @@ describe("agent question card", () => {
   beforeEach(() => {
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
+    dismissAsync.mockReset();
+    dismissAsync.mockResolvedValue({});
     toastWarning.mockReset();
+    toastError.mockReset();
     isPending = false;
   });
 
@@ -200,6 +209,48 @@ describe("agent question card", () => {
     expect(screen.queryByText("Answered the question: markdown")).toBeNull();
   });
 
+  it("dismisses the whole card from its × without answering", () => {
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    expect(dismissAsync).toHaveBeenCalledWith("q-1");
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("offers the × on a card with a single question too", () => {
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    expect(dismissAsync).toHaveBeenCalledWith("q-1");
+  });
+
+  it("says who got there first when dismissing loses the race", async () => {
+    dismissAsync.mockRejectedValue(new ApiError("closed", 409, "Conflict", { question: { question_dismissed: true } }));
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
+  });
+
+  it("collapses a dismissed question to what it asked and opens to its options", async () => {
+    render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true }));
+    expect(screen.queryByTestId("agent-question-card")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Dismissed · Which orders should the export include? · Which extra columns?" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Current filter, All orders")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Current filter, All orders")).toBeTruthy();
+    expect(screen.getByText("Items, Refund status")).toBeTruthy();
+    // Read-only: nothing to pick or submit.
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByTestId("agent-question-submit")).toBeNull();
+
+    // Closing eases the rows out, then unmounts them.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(screen.queryByText("Current filter, All orders")).toBeNull());
+  });
+
   it("falls back to the Markdown copy without a readable question", () => {
     render(questionEntry({ question: null }));
     expect(screen.getByTestId("markdown").textContent).toBe("markdown copy of the question");
@@ -214,7 +265,8 @@ describe("issue question header chip", () => {
     const open2 = questionEntry({ id: "q-2" });
     const answered = questionEntry({ id: "q-3", question_answered_at: "2026-12-16T08:01:00Z" });
     const deleted = questionEntry({ id: "q-4", deleted_at: "2026-12-16T08:02:00Z" });
-    renderWithI18n(<IssueQuestionHeaderChip timeline={[open1, answered, open2, deleted]} onJump={onJump} />);
+    const dismissed = questionEntry({ id: "q-5", question_answered_at: "2026-12-16T08:03:00Z", question_dismissed: true });
+    renderWithI18n(<IssueQuestionHeaderChip timeline={[dismissed, open1, answered, open2, deleted]} onJump={onJump} />);
     fireEvent.click(screen.getByTestId("issue-question-header-chip"));
     expect(screen.getByTestId("issue-question-header-chip").textContent).toContain("2");
     expect(onJump).toHaveBeenCalledWith("q-1");

@@ -34,4 +34,8 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   written answer. A plain reply under the question is discussion: it neither
   answers nor starts you. Only someone who may start you can answer; if the
   answer is deleted, the question opens again.
+- People can also dismiss a question without answering it. It then shows
+  `question_dismissed: true`, takes no answer, and does not start you: carry
+  on from the discussion, and ask a new card if the choice is still theirs
+  to make. A reply under a dismissed question starts you like any reply.
 - Questions and answers cannot be edited; delete and ask again.

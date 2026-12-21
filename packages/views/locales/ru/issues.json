@@ -917,7 +917,13 @@
       "answered_by": "Ответил(а) {{name}}",
       "answered_question_of": "Ответ на вопрос {{name}}",
       "list_separator": ", ",
-      "header_chip": "Ждёт ответа · {{count}}"
+      "header_chip": "Ждёт ответа · {{count}}",
+      "dismiss": "Закрыть вопрос",
+      "dismiss_hint": "Закрыть вопрос без ответа · {{name}} не запустится",
+      "dismissed": "Закрыт без ответа",
+      "dismiss_failed": "Не удалось закрыть вопрос. Попробуйте ещё раз.",
+      "dismiss_not_allowed": "У вас нет прав запускать {{name}}, поэтому вы не можете закрыть этот вопрос. Попросите того, у кого они есть.",
+      "already_dismissed": "Этот вопрос уже закрыли."
     },
     "add_reaction": "Добавить реакцию",
     "collapse_thread": "Свернуть тред",
