@@ -1089,6 +1089,74 @@ describe("InboxSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(useInboxFilterStore.getState().filtersByWorkspace["ws-1"]).toBeUndefined();
   });
+
+  it("marks archived rows an agent is working on or queued for, aligning the avatar slot", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-a", title: "Archived working", archived: true }),
+        item({ id: "a2", issue_id: "issue-b", title: "Archived queued", archived: true, created_at: "2026-11-09T08:00:00Z" }),
+        item({ id: "a3", issue_id: "issue-c", title: "Archived idle", archived: true, created_at: "2026-11-08T08:00:00Z" }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    renderSection([], null, "/acme/inbox?view=archived", [
+      { id: "t1", issue_id: "issue-a", agent_id: "a1", status: "running" },
+      { id: "t2", issue_id: "issue-b", agent_id: "a2", status: "queued" },
+    ]);
+
+    const working = await screen.findByRole("link", { name: /^Archived working/ });
+    expect(working).toHaveTextContent("Working");
+    expect(working.querySelector(".shimmer-text")).not.toBeNull();
+    expect(working.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(working.parentElement).toHaveClass("pr-2");
+
+    const queued = screen.getByRole("link", { name: /^Archived queued/ });
+    expect(queued).toHaveTextContent("Queued");
+    expect(queued.querySelector(".shimmer-text")).toBeNull();
+    expect(queued.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(queued.parentElement).toHaveClass("pr-2");
+
+    const idle = screen.getByRole("link", { name: /^Archived idle/ });
+    expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector("[data-testid=agents]")).toBeNull();
+    expect(idle.parentElement).not.toHaveClass("pr-2");
+  });
+
+  it("marks snoozed rows an agent is working on or queued for, aligning the avatar slot", async () => {
+    const until = "2099-01-01T09:00:00Z";
+    renderSection(
+      [],
+      null,
+      "/acme/inbox?view=snoozed",
+      [
+        { id: "t1", issue_id: "issue-a", agent_id: "a1", status: "running" },
+        { id: "t2", issue_id: "issue-b", agent_id: "a2", status: "queued" },
+      ],
+      [
+        { issue_id: "issue-a", issue_identifier: "MUL-1", issue_title: "Snoozed working", issue_status: "in_progress", item_id: "z1", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+        { issue_id: "issue-b", issue_identifier: "MUL-2", issue_title: "Snoozed queued", issue_status: "todo", item_id: "z2", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+        { issue_id: "issue-c", issue_identifier: "MUL-3", issue_title: "Snoozed idle", issue_status: "todo", item_id: "z3", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+      ],
+    );
+
+    const working = await screen.findByRole("link", { name: /^Snoozed working/ });
+    expect(working).toHaveTextContent("Working");
+    expect(working.querySelector(".shimmer-text")).not.toBeNull();
+    expect(working.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(working.parentElement).toHaveClass("pr-2");
+
+    const queued = screen.getByRole("link", { name: /^Snoozed queued/ });
+    expect(queued).toHaveTextContent("Queued");
+    expect(queued.querySelector(".shimmer-text")).toBeNull();
+    expect(queued.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(queued.parentElement).toHaveClass("pr-2");
+
+    const idle = screen.getByRole("link", { name: /^Snoozed idle/ });
+    expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector("[data-testid=agents]")).toBeNull();
+    expect(idle.parentElement).not.toHaveClass("pr-2");
+  });
 });
 
 describe("InboxSection with every row shown", () => {
