@@ -53,13 +53,21 @@ describe("theme check", () => {
   it("reports variables that are not public, but not the theme's own or its options'", () => {
     const found = errors(
       [
-        ".theme-light { --sidebar-width: 20rem; --paper-tint: #eee; --ring: var(--paper-tint); }",
+        ".theme-light { --sidebar-width: 20rem; --paper-tint: #2563eb; --ring: var(--paper-tint); }",
         ":root { --paper-color: #fff; }",
       ].join("\n"),
       { options: [{ id: "paper-color", type: "color", label: "Paper", default: "#ffffff" }] },
     );
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(/line 1: --sidebar-width is not a public variable/);
+  });
+
+  it("reports low-contrast --warning and --ring on reading surfaces", () => {
+    const found = errors(
+      ".theme-light { --warning: oklch(0.75 0.16 85); --ring: oklch(0.705 0.015 286.067); }",
+    );
+    expect(found.some((m) => /light mode: --warning/.test(m))).toBe(true);
+    expect(found.some((m) => /light mode: --ring/.test(m))).toBe(true);
   });
 
   it("reports generic families in Latin font stacks", () => {

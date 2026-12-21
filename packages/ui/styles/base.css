@@ -350,6 +350,23 @@
   animation: chat-impulse 1.6s ease-in-out infinite;
 }
 
+/* Status badge live indicator: a soft halo expands from the leading dot and
+ * fades out while an activity is running. Stopped under reduced motion below. */
+@keyframes badge-live {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70%, 100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.animate-badge-live {
+  animation: badge-live 1.8s var(--ease-ui-out) infinite;
+}
+
 /* ShimmerText keeps the base glyphs still and moves a masked highlight over
  * them. Counter-translate the copy so only the light moves, avoiding the
  * per-frame text repaint caused by animating a clipped background-position.
@@ -651,6 +668,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   .multica-star-enter,
   .animate-onboarding-enter,
   .animate-chat-impulse,
+  .animate-badge-live,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {
