@@ -77,36 +77,48 @@ func (p *squadHandoffPlan) add(r squadHandoffRecord) {
 
 // directSquadHandoffAuthor resolves the squad context of an agent comment on a
 // direct-mode squad issue. It fails closed to nil — today's routing — whenever
-// the authoring run cannot be proven to be that squad's leader turn or a member
-// turn on this very issue.
+// the authoring run cannot be proven to be that squad's leader turn on this
+// very issue, or a member turn of that squad.
 //
-// The authoring run's OWN squad decides the context, not the squad the issue is
-// assigned to. A run another squad's leader delegated on an invited issue
+// The authoring run's OWN squad decides the context, not the squad the issue
+// is assigned to. A run another squad's leader delegated on an invited issue
 // already carries that squad's member variables and was handed that squad's
 // briefing — which, in direct mode, tells it to pass the issue on to a member
 // of that same squad. Resolving the pass against the issue's assignee would
 // route the next member to a different squad's environment than the one the
 // instruction promised, or fall through to an ordinary mention that claims the
 // assignee's variables at run time.
+//
+// A member turn keeps its squad across issues: the run may comment on the
+// parent of the child issue it executes on, and its hand-back still belongs to
+// the squad that delegated it — not to whichever squad now holds the issue it
+// commented on. A leader turn stays same-issue: a leader task of another issue
+// does not speak for this one.
 func (h *Handler) directSquadHandoffAuthor(ctx context.Context, issue db.Issue, actorType, actorID string, authoringTaskID pgtype.UUID) *squadHandoffAuthor {
 	if actorType != "agent" || !authoringTaskID.Valid {
 		return nil
 	}
 	task, err := h.Queries.GetAgentTask(ctx, authoringTaskID)
-	if err != nil || !task.AgentID.Valid || uuidToString(task.AgentID) != actorID || task.IssueID != issue.ID {
+	if err != nil || !task.AgentID.Valid || uuidToString(task.AgentID) != actorID {
 		return nil
 	}
+	sameIssue := task.IssueID == issue.ID
 	// A stamped run is that squad's delegation; an unstamped one resolves the
-	// same scope the claim handler applies to it — the issue's own squad, or
-	// the squad of the leader run that created the issue (a child issue handed
-	// to a member carries no stamp of its own). Diverging here would tell a
-	// member's run it may hand off inside one squad while the claim already
-	// gave it another squad's member variables.
+	// same scope the claim handler applies to it, on the issue the run
+	// EXECUTED on — its own issue, not the one it now comments on. Diverging
+	// here would tell a member's run it may hand off inside one squad while
+	// the claim already gave it another squad's member variables.
 	squadID := task.SquadID
 	if !squadID.Valid {
-		var scopeErr error
-		squadID, scopeErr = h.squadScopeForClaim(ctx, issue)
-		if scopeErr != nil || !squadID.Valid {
+		sourceIssue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+			ID:          task.IssueID,
+			WorkspaceID: issue.WorkspaceID,
+		})
+		if err != nil {
+			return nil
+		}
+		squadID, err = h.squadScopeForClaim(ctx, sourceIssue)
+		if err != nil || !squadID.Valid {
 			return nil
 		}
 	}
@@ -118,7 +130,7 @@ func (h *Handler) directSquadHandoffAuthor(ctx context.Context, issue db.Issue, 
 		return nil
 	}
 	if task.AgentID == squad.LeaderID {
-		if !task.IsLeaderTask || task.SquadID != squad.ID {
+		if !task.IsLeaderTask || !sameIssue || task.SquadID != squad.ID {
 			return nil
 		}
 		return &squadHandoffAuthor{squad: squad, agentID: task.AgentID, isLeader: true}

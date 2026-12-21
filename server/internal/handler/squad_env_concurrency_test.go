@@ -8,8 +8,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
+
+// awaitBackendBlockedByUs waits until some backend is waiting on a lock this
+// test's open transaction holds, so the interleaving under test has actually
+// happened before the fixture commits. A fixed sleep can let both requests
+// serialize by chance and prove nothing about the lock. The check runs on its
+// OWN pool connection: the locking transaction's connection is mid-transaction
+// and must not serve side queries while the handler under test waits on it.
+// Giving up rolls the transaction back first, so the fixture cleanup that
+// follows a t.Fatal cannot queue forever behind the abandoned lock.
+func awaitBackendBlockedByUs(t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		var blocked int
+		if err := testPool.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity a
+			 WHERE a.pid <> pg_backend_pid()
+			   AND $1::int4 = ANY(pg_blocking_pids(a.pid))`, txConnPID(tx)).Scan(&blocked); err == nil && blocked > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = tx.Rollback(context.Background())
+	t.Fatal("no backend ever waited on the test transaction's lock")
+}
+
+// txConnPID reads the backend pid of an open pgx transaction without issuing
+// a query on it.
+func txConnPID(tx pgx.Tx) int32 {
+	type pider interface{ Conn() *pgx.Conn }
+	if t, ok := tx.(pider); ok && t.Conn() != nil {
+		return int32(t.Conn().PgConn().PID())
+	}
+	return 0
+}
 
 // TestSquadMemberEnv_ConcurrentRotationIsNotReverted pins the read-merge-write
 // ordering of a masked update. A PUT that carries **** for a key must preserve
@@ -46,8 +83,8 @@ func TestSquadMemberEnv_ConcurrentRotationIsNotReverted(t *testing.T) {
 		done <- w
 	}()
 
-	// Give the request time to reach the row lock before the rotation lands.
-	time.Sleep(200 * time.Millisecond)
+	// The request must actually reach the row lock before the rotation lands.
+	awaitBackendBlockedByUs(t, tx)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit rotation: %v", err)
 	}
@@ -80,7 +117,7 @@ func TestSquadMemberEnv_QoderSwitchRaceRefusesTheSave(t *testing.T) {
 	fx := newSquadEnvFixture(t, "qoder race save", testUserID, nil)
 	qoderRuntime := dbfx.Runtime(t, "qoder race save runtime", testutil.Cols{"provider": "qoder_cloud"})
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tx, err := testPool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin switch tx: %v", err)
@@ -97,7 +134,7 @@ func TestSquadMemberEnv_QoderSwitchRaceRefusesTheSave(t *testing.T) {
 		}))
 		done <- w
 	}()
-	time.Sleep(200 * time.Millisecond)
+	awaitBackendBlockedByUs(t, tx)
 	if _, err := tx.Exec(ctx, `UPDATE agent SET runtime_id = $1 WHERE id = $2`, qoderRuntime, fx.WorkerID); err != nil {
 		t.Fatalf("switch runtime: %v", err)
 	}
@@ -128,7 +165,7 @@ func TestQoderSwitch_MemberEnvSaveRaceRefusesTheSwitch(t *testing.T) {
 	qoderRuntime := dbfx.Runtime(t, "qoder race switch runtime", testutil.Cols{"provider": "qoder_cloud"})
 	agentID := fx.WorkerID
 
-	ctx := context.Background()
+	ctx := t.Context()
 	tx, err := testPool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin save tx: %v", err)
@@ -146,7 +183,7 @@ func TestQoderSwitch_MemberEnvSaveRaceRefusesTheSwitch(t *testing.T) {
 		}), "id", agentID))
 		done <- w
 	}()
-	time.Sleep(200 * time.Millisecond)
+	awaitBackendBlockedByUs(t, tx)
 	if _, err := tx.Exec(ctx, `UPDATE squad_member SET custom_env = '{"API_KEY":"stored"}'::jsonb WHERE id = $1`, fx.WorkerRowID); err != nil {
 		t.Fatalf("store member env: %v", err)
 	}

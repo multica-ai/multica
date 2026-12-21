@@ -3969,6 +3969,19 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 					AlreadyPending: hasPending,
 				}
 			}
+		} else if delegated := resolveDelegatingSquad(); delegated != nil && agentUUID == delegated.LeaderID && delegated.HandoffMode == service.SquadHandoffModeDirect {
+			// A member run of a direct-mode squad naming that squad's own
+			// current leader hands the work back to the leader of the squad
+			// that delegated the run. The role comes from the run's own squad,
+			// so the hand-back cannot fold into the leader's queued work for
+			// ANOTHER squad, and the member role is cleared: the leader runs
+			// as the leader, with that squad's briefing.
+			trigger = commentAgentTrigger{
+				Agent:          agent,
+				Source:         commentTriggerSourceMentionAgent,
+				Squad:          delegated,
+				AlreadyPending: hasPending,
+			}
 		}
 		add(trigger)
 		addTarget(commentMentionTarget{TargetType: "agent", TargetID: m.ID, ExecAgentID: uuidToString(agentUUID)})

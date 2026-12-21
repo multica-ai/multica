@@ -323,7 +323,6 @@ func TestCreateComment_CrossIssueHandoffKeepsTheRunSquad(t *testing.T) {
 
 	type crossFixture struct {
 		x, y, squadA, squadB, parent, child, xRun, yRuntime string
-		yAgent                                              db.Agent
 	}
 	newCrossFixture := func(t *testing.T) crossFixture {
 		t.Helper()
@@ -354,15 +353,11 @@ func TestCreateComment_CrossIssueHandoffKeepsTheRunSquad(t *testing.T) {
 			"runtime_id": handlerTestRuntimeID(t), "issue_id": child, "status": "running",
 			"originator_user_id": testUserID, "accountable_user_id": testUserID,
 		})
-		yAgent, err := testHandler.Queries.GetAgent(ctx, parseUUID(y))
-		if err != nil {
-			t.Fatalf("load shared member: %v", err)
-		}
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = ANY($1)`, []string{parent, child})
 			testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = ANY($1)`, []string{parent, child})
 		})
-		return crossFixture{x: x, y: y, squadA: squadA, squadB: squadB, parent: parent, child: child, xRun: xRun, yRuntime: yRuntime, yAgent: yAgent}
+		return crossFixture{x: x, y: y, squadA: squadA, squadB: squadB, parent: parent, child: child, xRun: xRun, yRuntime: yRuntime}
 	}
 
 	postOnParent := func(t *testing.T, f crossFixture, parentID, content string) CommentResponse {
@@ -420,16 +415,19 @@ func TestCreateComment_CrossIssueHandoffKeepsTheRunSquad(t *testing.T) {
 
 		// The thread drains; the durable hand-off delivers exactly once, under
 		// the issuing run's squad, and the claim runs with that squad's
-		// member variables.
+		// member variables. The replay goes through the real obligation
+		// drain, so the squad identity is resolved by the production routing
+		// rather than restated by this test. Completing the blocking task the
+		// way the terminal path does — the wake resets the input's backoff —
+		// mirrors what a finished run triggers in production.
 		dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, bTask)
-		parentIssue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.parent))
-		if err != nil {
-			t.Fatalf("load parent issue: %v", err)
+		if err := testHandler.Queries.WakeCommentDeliveryObligations(ctx, db.WakeCommentDeliveryObligationsParams{
+			IssueID: parseUUID(f.parent), AgentID: parseUUID(f.y),
+		}); err != nil {
+			t.Fatalf("wake obligations: %v", err)
 		}
-		trigger := commentAgentTrigger{Agent: f.yAgent, Source: commentTriggerSourceMentionAgent, MemberSquadID: parseUUID(f.squadA)}
-		status, reason := testHandler.resolveCommentTriggerEnqueue(ctx, parentIssue, trigger, commentDeliverySourceForTest(t, parseUUID(resp.ID)))
-		if status != DispatchQueued || reason != ReasonQueued {
-			t.Fatalf("retry after drain = (%s, %s), want queued", status, reason)
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatalf("drain obligations: %v", err)
 		}
 		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'`, f.parent, f.y); n != 1 {
 			t.Fatalf("queued tasks for the mentioned member after drain = %d, want exactly 1", n)
@@ -466,6 +464,209 @@ func TestCreateComment_CrossIssueHandoffKeepsTheRunSquad(t *testing.T) {
 		`, f.parent, f.y).Scan(&isLeader, &squadID)
 		if isLeader || squadID == nil || *squadID != f.squadA {
 			t.Fatalf("mentioned member's task = (leader %v, squad %v), want a member task of %s", isLeader, squadID, f.squadA)
+		}
+	})
+}
+
+// A member run of a direct-mode squad hands the work back to ITS OWN leader
+// even from another issue: the leader it names runs as that squad's leader,
+// never folded into the leader's queued work for a second squad, and the
+// replay after that work drains resolves the role through the production
+// routing.
+func TestCreateComment_CrossIssueHandbackToOwnLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	// The parent belongs to squad B; A's leader is also a member of B, so he
+	// can hold B's queued work in the same thread his member's hand-back
+	// lands in.
+	// Each subtest builds its own rows: the hand-back completes and drains
+	// the blocking task, so a shared fixture would hand the next subtest a
+	// spent thread.
+	type handbackFixture struct {
+		leaderA, x, squadA, squadB, parent, xRun, root, bForMember, leaderARuntime string
+	}
+	newHandbackFixture := func(t *testing.T) handbackFixture {
+		t.Helper()
+		leaderA := createHandlerTestAgent(t, "handback leader", nil)
+		x := createHandlerTestAgent(t, "handback member", nil)
+		leaderB := createHandlerTestAgent(t, "handback other leader", nil)
+		leaderARuntime := dbfx.Runtime(t, "handback leader runtime")
+		dbfx.Exec(t, `UPDATE agent SET runtime_id=$1 WHERE id=$2`, leaderARuntime, leaderA)
+		squadA := dbfx.Squad(t, "Handback squad A", leaderA, testutil.Cols{"handoff_mode": "direct"})
+		dbfx.SquadMember(t, squadA, "agent", leaderA, testutil.Cols{"role": "leader", "custom_env": []byte(`{"SCOPE":"A"}`)})
+		dbfx.SquadMember(t, squadA, "agent", x)
+		squadB := dbfx.Squad(t, "Handback squad B", leaderB)
+		dbfx.SquadMember(t, squadB, "agent", leaderB, testutil.Cols{"role": "leader"})
+		dbfx.SquadMember(t, squadB, "agent", leaderA, testutil.Cols{"custom_env": []byte(`{"SCOPE":"B"}`)})
+
+		parent := dbfx.Issue(t, "handback parent", testutil.Cols{
+			"assignee_type": "squad", "assignee_id": squadB,
+		})
+		creating := dbfx.Task(t, leaderA, testutil.Cols{
+			"runtime_id": leaderARuntime, "issue_id": parent, "status": "completed",
+			"is_leader_task": true, "squad_id": squadA,
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+		child := dbfx.Issue(t, "handback child", testutil.Cols{
+			"assignee_type": "agent", "assignee_id": x,
+			"origin_type": "agent_create", "origin_id": creating,
+		})
+		xRun := dbfx.Task(t, x, testutil.Cols{
+			"runtime_id": handlerTestRuntimeID(t), "issue_id": child, "status": "running",
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+		root := dbfx.Comment(t, parent, "leader's original comment on the parent", testutil.Cols{
+			"author_type": "agent", "author_id": leaderA, "source_task_id": creating,
+		})
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = ANY($1)`, []string{parent, child})
+			testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = ANY($1)`, []string{parent, child})
+		})
+		// Squad B already queued its own work for A's leader in this thread.
+		bForMember := dbfx.Task(t, leaderA, testutil.Cols{
+			"runtime_id": leaderARuntime, "issue_id": parent, "status": "queued",
+			"squad_id": squadB, "trigger_comment_id": root, "comment_thread_id": root,
+		})
+		return handbackFixture{leaderA: leaderA, x: x, squadA: squadA, squadB: squadB, parent: parent, xRun: xRun, root: root, bForMember: bForMember, leaderARuntime: leaderARuntime}
+	}
+
+	postFromChild := func(t *testing.T, f handbackFixture, content string) CommentResponse {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.parent+"/comments", map[string]any{
+			"content": content, "parent_id": f.root,
+		}), "id", f.parent)
+		req.Header.Set("X-Agent-ID", f.x)
+		req.Header.Set("X-Task-ID", f.xRun)
+		var resp CommentResponse
+		postSquadDelegationComment(t, req, &resp)
+		return resp
+	}
+
+	t.Run("naming the own leader defers beside the other squad's work and hands back once it drains", func(t *testing.T) {
+		f := newHandbackFixture(t)
+		resp := postFromChild(t, f, squadDelegationMention(f.leaderA, "back to you"))
+
+		var leaderOutcome *CommentTriggerOutcome
+		for i := range resp.TriggerOutcomes {
+			if resp.TriggerOutcomes[i].TargetType == "agent" && resp.TriggerOutcomes[i].TargetID == f.leaderA {
+				leaderOutcome = &resp.TriggerOutcomes[i]
+			}
+		}
+		if leaderOutcome == nil {
+			t.Fatalf("no trigger outcome for the named leader: %+v", resp.TriggerOutcomes)
+		}
+		if leaderOutcome.Status != DispatchDeferred || leaderOutcome.ReasonCode != ReasonDeferred {
+			t.Fatalf("hand-back outcome = (%s, %s), want deferred beside the other squad's work", leaderOutcome.Status, leaderOutcome.ReasonCode)
+		}
+		survivor, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(f.bForMember))
+		if err != nil || survivor.Status != "queued" {
+			t.Fatalf("the other squad's work did not survive: %s / %v", survivor.Status, err)
+		}
+		for _, id := range survivor.CoalescedCommentIds {
+			if uuidToString(id) == resp.ID {
+				t.Fatal("the hand-back folded into the other squad's task")
+			}
+		}
+
+		// First claim: B's own work delivers with B's variables and its own
+		// comment only.
+		bTaskID, bLeader, bEnv := claimSquadMemberEnvForTest(t, f.leaderARuntime)
+		if bLeader || bEnv["SCOPE"] != "B" {
+			t.Fatalf("first claim = (leader %v, scope %v), want B's member run", bLeader, bEnv["SCOPE"])
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, bTaskID)
+		// The terminal wake resets the input's backoff, as a finished run
+		// does in production, and the replay resolves the hand-back through
+		// the production drain.
+		if err := testHandler.Queries.WakeCommentDeliveryObligations(ctx, db.WakeCommentDeliveryObligationsParams{
+			IssueID: parseUUID(f.parent), AgentID: parseUUID(f.leaderA),
+		}); err != nil {
+			t.Fatalf("wake obligations: %v", err)
+		}
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatalf("drain obligations: %v", err)
+		}
+		var isLeader bool
+		var squadID *string
+		dbfx.QueryRow(t, `
+			SELECT is_leader_task, squad_id::text FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, f.parent, f.leaderA).Scan(&isLeader, &squadID)
+		if !isLeader || squadID == nil || *squadID != f.squadA {
+			t.Fatalf("hand-back task = (leader %v, squad %v), want the leader task of %s", isLeader, squadID, f.squadA)
+		}
+		aTaskID, aLeader, aEnv := claimSquadMemberEnvForTest(t, f.leaderARuntime)
+		if !aLeader || aEnv["SCOPE"] != "A" {
+			t.Fatalf("second claim = (leader %v, scope %v), want A's leader run", aLeader, aEnv["SCOPE"])
+		}
+		queuedRow, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(aTaskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		delivered := map[string]bool{uuidToString(queuedRow.TriggerCommentID): true}
+		for _, id := range queuedRow.CoalescedCommentIds {
+			delivered[uuidToString(id)] = true
+		}
+		if !delivered[resp.ID] {
+			t.Fatalf("the hand-back comment never reached the leader: delivered=%v", delivered)
+		}
+		if delivered[f.root] {
+			t.Fatalf("B's own comment was delivered to A's leader run: %v", delivered)
+		}
+	})
+
+	t.Run("naming the own squad defers the same way", func(t *testing.T) {
+		f := newHandbackFixture(t)
+		req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.parent+"/comments", map[string]any{
+			"content": "[@Target](mention://squad/" + f.squadA + ") back to the squad", "parent_id": f.root,
+		}), "id", f.parent)
+		req.Header.Set("X-Agent-ID", f.x)
+		req.Header.Set("X-Task-ID", f.xRun)
+		var resp CommentResponse
+		postSquadDelegationComment(t, req, &resp)
+
+		for _, o := range resp.TriggerOutcomes {
+			if o.TargetType == "squad" && o.TargetID == f.squadA {
+				if o.Status != DispatchDeferred || o.ReasonCode != ReasonDeferred {
+					t.Fatalf("@squad hand-back outcome = (%s, %s), want deferred beside the other squad's work", o.Status, o.ReasonCode)
+				}
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'`, f.parent, f.leaderA); n != 1 {
+			t.Fatalf("queued tasks for the leader = %d, want the other squad's work alone", n)
+		}
+	})
+
+	t.Run("an un-named reply hands back to the own leader, not the assignee's", func(t *testing.T) {
+		f := newHandbackFixture(t)
+		postFromChild(t, f, "done with my part")
+
+		// The reply names nobody: the hand-back goes to A's leader (deferred
+		// beside B's queued work), never to squad B's leader or anyone else —
+		// the only queued row in the thread stays B's own work.
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND status='queued'`, f.parent); n != 1 {
+			t.Fatalf("queued tasks in the thread = %d, want only the other squad's own work", n)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, f.bForMember)
+		if err := testHandler.Queries.WakeCommentDeliveryObligations(ctx, db.WakeCommentDeliveryObligationsParams{
+			IssueID: parseUUID(f.parent), AgentID: parseUUID(f.leaderA),
+		}); err != nil {
+			t.Fatalf("wake obligations: %v", err)
+		}
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatalf("drain obligations: %v", err)
+		}
+		var isLeader bool
+		var squadID *string
+		dbfx.QueryRow(t, `
+			SELECT is_leader_task, squad_id::text FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, f.parent, f.leaderA).Scan(&isLeader, &squadID)
+		if !isLeader || squadID == nil || *squadID != f.squadA {
+			t.Fatalf("un-named hand-back = (leader %v, squad %v), want the leader task of %s", isLeader, squadID, f.squadA)
 		}
 	})
 }
