@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1595,6 +1596,100 @@ func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, 
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// SyncGitHubPRCheckRun mirrors one check run or commit status inside a
+// daemon-synced local GitHub PR snapshot.
+type SyncGitHubPRCheckRun struct {
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Conclusion      string `json:"conclusion,omitempty"`
+	DetailsURL      string `json:"details_url,omitempty"`
+	IsStatusContext bool   `json:"is_status_context,omitempty"`
+}
+
+// SyncGitHubPRItem mirrors POST /api/daemon/workspaces/{workspaceId}/github/sync-prs.
+type SyncGitHubPRItem struct {
+	RepoOwner         string                 `json:"repo_owner"`
+	RepoName          string                 `json:"repo_name"`
+	Number            int32                  `json:"number"`
+	Title             string                 `json:"title"`
+	Body              string                 `json:"body,omitempty"`
+	State             string                 `json:"state"`
+	Draft             bool                   `json:"draft,omitempty"`
+	Merged            bool                   `json:"merged,omitempty"`
+	HTMLURL           string                 `json:"html_url"`
+	Branch            string                 `json:"branch,omitempty"`
+	AuthorLogin       string                 `json:"author_login,omitempty"`
+	AuthorAvatarURL   string                 `json:"author_avatar_url,omitempty"`
+	CreatedAt         string                 `json:"created_at,omitempty"`
+	UpdatedAt         string                 `json:"updated_at,omitempty"`
+	MergedAt          string                 `json:"merged_at,omitempty"`
+	ClosedAt          string                 `json:"closed_at,omitempty"`
+	HeadSHA           string                 `json:"head_sha,omitempty"`
+	Additions         int32                  `json:"additions,omitempty"`
+	Deletions         int32                  `json:"deletions,omitempty"`
+	ChangedFiles      int32                  `json:"changed_files,omitempty"`
+	Mergeable         string                 `json:"mergeable,omitempty"`
+	MergeStateStatus  string                 `json:"merge_state_status,omitempty"`
+	ChecksRollupState string                 `json:"checks_rollup_state,omitempty"`
+	CheckRuns         []SyncGitHubPRCheckRun `json:"check_runs,omitempty"`
+}
+
+// LocalGitHubPRItem mirrors GET /api/daemon/workspaces/{workspaceId}/github/local-prs.
+type LocalGitHubPRItem struct {
+	RepoOwner string `json:"repo_owner"`
+	RepoName  string `json:"repo_name"`
+	Number    int32  `json:"number"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+}
+
+func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID, afterOwner, afterRepo string, afterNumber int32, limit int) ([]LocalGitHubPRItem, error) {
+	var resp struct {
+		PullRequests []LocalGitHubPRItem `json:"pull_requests"`
+	}
+	q := url.Values{}
+	if afterOwner != "" {
+		q.Set("after_owner", afterOwner)
+	}
+	if afterRepo != "" {
+		q.Set("after_repo", afterRepo)
+	}
+	if afterNumber > 0 {
+		q.Set("after_number", strconv.Itoa(int(afterNumber)))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.getJSON(ctx, path, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.PullRequests, nil
+}
+
+func (c *Client) SyncDaemonGitHubPRs(ctx context.Context, workspaceID string, items []SyncGitHubPRItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	body := map[string]any{"pull_requests": items}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/sync-prs", workspaceID), body, nil)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // RuntimeProfile mirrors the server's workspace custom runtime profile

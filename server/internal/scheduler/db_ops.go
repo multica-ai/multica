@@ -66,6 +66,10 @@ func tryClaim(
 	dbTime time.Time,
 	runnerID string,
 ) (claim, error) {
+	// Use the database statement time for each new lease. The tick time
+	// still gates retry and stale eligibility, but earlier handlers may
+	// have consumed the entire timeout before this claim.
+
 	// Fresh-insert path. ON CONFLICT DO NOTHING means losers do not
 	// touch the existing row — we follow up with the steal/retry path
 	// only if this insert was a conflict.
@@ -81,9 +85,9 @@ func tryClaim(
 			$1, $2, $3, $4,
 			'RUNNING', 1, $5,
 			$6, gen_random_uuid(),
-			$7::timestamptz, $7::timestamptz + make_interval(secs => $8),
-			$7::timestamptz, $7::timestamptz,
-			COALESCE($9::uuid, gen_random_uuid())
+			statement_timestamp(), statement_timestamp() + make_interval(secs => $7),
+			statement_timestamp(), statement_timestamp(),
+			COALESCE($8::uuid, gen_random_uuid())
 		)
 		ON CONFLICT ON CONSTRAINT uq_sys_cron_execution DO NOTHING
 		RETURNING id, lease_token, attempt
@@ -98,7 +102,7 @@ func tryClaim(
 		job.Name, scope.Kind, scope.ID, planTime,
 		job.MaxAttempts,
 		runnerID,
-		dbTime, staleSecs,
+		staleSecs,
 		// Execution rows are append-only and high-churn, so the id is a v7 for
 		// primary-key locality. lease_token stays gen_random_uuid(): it is a
 		// claim token, and it must not carry a guessable timestamp.
@@ -121,15 +125,15 @@ func tryClaim(
 		       attempt       = attempt + 1,
 		       runner_id     = $1,
 		       lease_token   = gen_random_uuid(),
-		       heartbeat_at  = $2::timestamptz,
-		       stale_after   = $2::timestamptz + make_interval(secs => $3),
-		       started_at    = $2::timestamptz,
+		       heartbeat_at  = statement_timestamp(),
+		       stale_after   = statement_timestamp() + make_interval(secs => $3),
+		       started_at    = statement_timestamp(),
 		       finished_at   = NULL,
 		       duration_ms   = NULL,
 		       next_retry_at = NULL,
 		       error_code    = NULL,
 		       error_msg     = NULL,
-		       updated_at    = $2::timestamptz
+		       updated_at    = statement_timestamp()
 		 WHERE job_name   = $4
 		   AND scope_kind = $5
 		   AND scope_id   = $6

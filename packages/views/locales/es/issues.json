@@ -1606,6 +1606,7 @@
       "property": "Esperando {{property}} = {{value}}",
       "children_all": "Esperando las subtareas",
       "children_stage": "Esperando la etapa {{stage}}",
+      "blockers_done": "Esperando los bloqueos",
       "pr_checks": "Esperando la CI",
       "pr_merged": "Esperando a que se fusione el PR",
       "other_done": "Esperando a {{issue}}",

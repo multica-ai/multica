@@ -20,6 +20,10 @@ const JobNameRollupTaskUsageHourly = "rollup_task_usage_hourly"
 // batches after its tick. Each batch is its own short transaction, so stopping
 // leaves nothing half done; the rest of the queue waits for the next run. The
 // budget leaves the last batch room to finish inside RunTimeout.
+//
+// The budget counts the tick as well. A run whose tick spends all of it still
+// moves the queue: every batch, the tick's included, gives half its hours to
+// the queued hours that have waited longest (MUL-11714).
 const taskUsageDrainBudget = 2 * time.Minute
 
 // TaskUsageHourlyJob returns the JobSpec that drives the
@@ -65,7 +69,7 @@ func TaskUsageHourlyJob(pool *pgxpool.Pool) JobSpec {
 
 // makeTaskUsageHourlyHandler runs one rollup tick, then drains the dirty-hour
 // queue, and reads the watermark before/after so the audit row records whether
-// business state advanced.
+// business state advanced, plus the queue backlog the run left behind.
 //
 // The tick (`rollup_task_usage_hourly()`) advances the watermark and
 // recomputes at most a fixed number of hours; the rest stays on
@@ -112,6 +116,18 @@ func makeTaskUsageHourlyHandler(pool *pgxpool.Pool) Handler {
 			return HandlerResult{}, fmt.Errorf("read watermark after: %w", err)
 		}
 
+		// What the run left on the queue. Queue rows are no longer pruned by
+		// age (MUL-11713), so a backlog that is not draining shows up here as
+		// a growing hour count and an old oldest row.
+		var queueHours int64
+		var queueOldest *time.Time
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(DISTINCT bucket_hour), MIN(enqueued_at)
+			  FROM task_usage_hourly_dirty
+		`).Scan(&queueHours, &queueOldest); err != nil {
+			return HandlerResult{}, fmt.Errorf("read queue backlog: %w", err)
+		}
+
 		// Light heartbeat at the end keeps stale_after fresh for jobs
 		// that ran much shorter than HeartbeatInterval.
 		if in.Heartbeat != nil {
@@ -121,6 +137,10 @@ func makeTaskUsageHourlyHandler(pool *pgxpool.Pool) Handler {
 		result := map[string]any{
 			"advisory_lock_id": taskusagebackfill.AdvisoryLockKey,
 			"drain_batches":    drainBatches,
+			"queue_hours":      queueHours,
+		}
+		if queueOldest != nil {
+			result["queue_oldest_enqueued_at"] = queueOldest.UTC().Format(time.RFC3339)
 		}
 		if !watermarkBefore.IsZero() {
 			result["watermark_before"] = watermarkBefore.UTC().Format(time.RFC3339)

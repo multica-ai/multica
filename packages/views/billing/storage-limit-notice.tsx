@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Paperclip, X } from "@multica/ui/icons";
@@ -19,6 +19,7 @@ import {
 } from "@multica/core/billing";
 import { useOptionalNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { StorageCleanupDialog } from "./storage-cleanup-dialog";
 
 /** An upload the storage limit refused, as the notice shows it. */
 export interface StorageLimitRefusal extends StorageLimitReached {
@@ -75,6 +76,14 @@ function storageLimitAction(
 }
 
 /**
+ * Billing with the storage cleanup open (MUL-11338), for an admin who cannot
+ * open it in place: the billing tab consumes `cleanup=storage`.
+ */
+function storageCleanupHref(workspaceSlug: string): string {
+  return `${paths.workspace(workspaceSlug).settings()}?tab=billing&cleanup=storage`;
+}
+
+/**
  * The storage one more seat adds, when the caller may add seats now. Only
  * purchased seats scale paid storage, so the limit divides by them.
  */
@@ -123,7 +132,10 @@ function useStorageLimitCopy() {
             view_plans: t(($) => $.paid_feature.view_plans),
           }[action.kind]
         : null;
-      return { title, body, label };
+      // Admins can also free space, by deleting old attachments of closed
+      // issues, instead of buying more (MUL-11338).
+      const cleanupLabel = action ? t(($) => $.storage_cleanup.action) : null;
+      return { title, body, label, cleanupLabel };
     },
     [locale, t],
   );
@@ -159,8 +171,9 @@ export function StorageLimitNotice({
   const navigation = useOptionalNavigation();
   const describe = useStorageLimitCopy();
   const action = useStorageLimitAction();
-  const { title, body, label } = describe(refusal, action);
+  const { title, body, label, cleanupLabel } = describe(refusal, action);
   const trackedRef = useRef<StorageLimitRefusal | null>(null);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
 
   useEffect(() => {
     if (trackedRef.current === refusal) return;
@@ -177,20 +190,30 @@ export function StorageLimitNotice({
     <div
       role="alert"
       className={cn(
-        "flex items-center gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2",
+        "flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2",
         className,
       )}
     >
-      <Paperclip className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <Paperclip className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="truncate text-body font-medium text-foreground">{title}</p>
         <p className="text-caption text-muted-foreground">{body}</p>
+        {/* Actions sit under the copy so a narrow composer keeps it readable. */}
+        {(cleanupLabel && workspace) || (action && label && navigation) ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {action && label && navigation ? (
+              <Button type="button" size="sm" onClick={() => navigation.push(action.href)}>
+                {label}
+              </Button>
+            ) : null}
+            {cleanupLabel && workspace ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => setCleanupOpen(true)}>
+                {cleanupLabel}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {action && label && navigation ? (
-        <Button type="button" size="sm" onClick={() => navigation.push(action.href)}>
-          {label}
-        </Button>
-      ) : null}
       <Button
         type="button"
         size="icon-xs"
@@ -201,6 +224,9 @@ export function StorageLimitNotice({
       >
         <X />
       </Button>
+      {cleanupOpen && workspace ? (
+        <StorageCleanupDialog wsId={workspace.id} open={cleanupOpen} onOpenChange={setCleanupOpen} />
+      ) : null}
     </div>
   );
 }
@@ -230,12 +256,16 @@ export function useStorageLimitToast() {
         triggerSource: "storage_limit",
       });
       void resolveAction(client, slug).then((action) => {
-        const { title, body, label } = describe(refusal, action);
+        const { title, body, label, cleanupLabel } = describe(refusal, action);
         toast.error(title, {
           description: body,
           action:
             action && label && navigation
               ? { label, onClick: () => navigation.push(action.href) }
+              : undefined,
+          cancel:
+            cleanupLabel && slug && navigation
+              ? { label: cleanupLabel, onClick: () => navigation.push(storageCleanupHref(slug)) }
               : undefined,
         });
       });

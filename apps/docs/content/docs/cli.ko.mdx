@@ -545,7 +545,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
 | | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
 | | `timeline <id>` | 활동 기록과 댓글을 시간순으로 표시 | `--action`(반복 가능), `--activity-only`, `--since`, `--tail` |
-| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 태스크 깨우기 관리. 자세한 내용은 [태스크 깨우기](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind`(`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` 조건, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`. `checkin`: `--note` |
+| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 태스크 깨우기 관리. 자세한 내용은 [태스크 깨우기](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind`(`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` 조건, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`. `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | 구독자 관리 | `--user`, `--user-id`(생략하면 현재 사용자) |
 | | `label list/add/remove <issue-id>` | 태스크 라벨 관리 | |
 | | `metadata list/get/set/delete <issue-id>` | 태스크 수준 key-value metadata 관리 | |
@@ -578,7 +578,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `history/restore <doc-id>` | 버전 나열 또는 하나 보기, 이전 버전을 새 버전으로 복원 | `history`: `--version`; `restore`: `--version`, `--base-revision`(둘 다 필수) |
 | | `comment list/add <doc-id>` | 문서 토론을 읽고 답글 달기. 토론 시작, 해결, 삭제는 사람이 함 | `list`: `--thread`, `--include-resolved`; `add`: `--parent`(필수), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 문서 폴더 관리. `update`로 이름 변경 | `list`: `--scope`(`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility`(`workspace` 또는 `private`); `update`: `--title`; `move`: `--parent`(폴더 ID 또는 `root`), `--visibility`(`workspace` 또는 `private`, 사람 전용) |
-| `agent` | `list/get/create/update/archive/restore` | 에이전트 관리 | `--name`, `--runtime-id`(`create`에서 필수), `--instructions`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin`(`create` 전용), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility`(예전 방식), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 에이전트 관리 | `--name`, `--runtime-id`(`create`에서 필수), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin`(`create` 전용), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility`(예전 방식), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | 원래 에이전트에 영향 없이 새 에이전트로 복사 | `--name`(기본값은 원래 이름 + ` (copy)`), `--runtime-id`(다른 런타임으로 복사할 때 `--model`도 필수), `--no-skills`. `custom_env`, `mcp_config`, `runtime_config` 같은 기밀 설정은 복사되지 않으며 `create`와 같은 flag로 다시 제공해야 함 |
 | | `tasks <id>` | 에이전트 실행 확인 | |
 | | `avatar <id>` | 아바타 업로드 | |
@@ -594,11 +594,12 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `member list/invite <email>` | 멤버 확인 및 초대 전송 | `invite`: `--role`(member 또는 admin, 기본 member) |
 | `repo` | `list/add/remove/checkout` | 워크스페이스 저장소 관리. `checkout <url>`은 에이전트 실행 중에만 사용 가능 | `add` / `remove` 명령에서 `--url` 반복 가능. URL이 하나면 `add`에서 `--description`과 `--sparse-paths` 또는 `--clear-sparse-paths`도 지원. `checkout` 옵션은 `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 스킬 관리 | `get`: `--with-content`(기본은 메타데이터와 `revision`만 반환); `update`: `--base-revision`(`skill get`의 값; 내용이 변경되었으면 HTTP 409로 덮어쓰기 거부) |
-| | `import` | URL 또는 로컬 파일에서 스킬 가져오기 | `--url` / `--file`, `--on-conflict`(`fail`, `overwrite`, `rename`, `skip`, 기본 `fail`) |
+| | `import` | URL, 로컬 파일 또는 디렉터리에서 스킬 가져오기 | `--url` / `--file` / `--dir`, `--on-conflict`(`fail`, `overwrite`, `rename`, `skip`, 기본 `fail`) |
 | | `search <query>` | 스킬 검색 | |
 | | `files list/upsert/delete <skill-id>` | 스킬 내부 파일 관리 | `list`: `--with-content`; `upsert` / `delete`: `--base-revision`(내용이 변경되었으면 HTTP 409로 덮어쓰기 거부) |
 | | `label list/add/remove <skill-id>` | 스킬 라벨 관리 | `add` / `remove`: `<label-id>`에 전체 UUID 또는 짧은 접두사 사용 가능 |
-| `squad` | `list/get/create/update/delete` | 스쿼드 관리(`delete`는 보관) | `update`: `--name`, `--description`, `--instructions`, `--leader`, `--avatar-url`, `--handoff-mode`(`leader` 또는 `direct`, [협업 방식](/squads#협업-방식) 참고) |
+| `squad` | `list/get/create/update/delete` | 스쿼드 관리(`delete`는 보관) | `create` / `update`: `--name`, `--description`, `--instructions` / `--instructions-file`, `--leader`, `--avatar-url`, `--handoff-mode`(`leader` 또는 `direct`, [협업 방식](/squads#협업-방식) 참고) |
+| | `export <squad>` | 스쿼드를 이식 가능한 `.squad` ZIP 아카이브 또는 디렉터리(`SQUAD.md` 형식)로 내보내기. 관리형 설정(환경 변수, MCP, 런타임)과 멤버 이메일은 자동으로 제외되며, 공유 전에 지침·스킬 파일·소스 URL을 직접 확인하세요 | `--out`(기본 `<slug>.squad`), `--dir`(디렉터리로 풀기), `--exclude-member`(반복 가능), `--exclude-skill`(반복 가능) |
 | | `briefs <squad>` | 각 에이전트 멤버가 받는 스쿼드 내용 보기. 스쿼드를 관리할 권한 필요 | `--agent`(이름 또는 ID) |
 | | `member list/add/set-role/remove` | 스쿼드 멤버 관리 | |
 | | `activity <issue-id> <outcome>` | 리더 평가 기록 | |

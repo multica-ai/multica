@@ -437,5 +437,25 @@
     "not_paid_description": "請求は発生しておらず、実行回数も追加されていません。",
     "cancel_title": "支払いをキャンセルしました",
     "cancel_description": "請求は発生していません。"
+  },
+  "storage_cleanup": {
+    "action": "容量を空ける",
+    "title": "添付ファイルの容量を空ける",
+    "description": "完了またはクローズ済みのタスクの古い添付ファイルを削除して容量を空けます。",
+    "description_usage": "現在 {{used}} / {{limit}} を使用中です。完了またはクローズ済みのタスクの古い添付ファイルを削除して容量を空けます。",
+    "options_label": "この時期より前の添付ファイルを削除",
+    "option_days": "{{days}} 日前",
+    "estimate_label": "解放できる容量",
+    "attachments_count_other": "添付ファイル {{count}} 件",
+    "issues_count_other": "完了またはクローズ済みのタスク {{count}} 件から",
+    "empty": "この期間に削除できる添付ファイルはありません。",
+    "unavailable": "解放できる容量を計算できませんでした。",
+    "kept": "未完了のタスク、ドキュメント、アバター、チャットのファイルは残ります。削除した添付ファイルは復元できません。",
+    "cancel": "キャンセル",
+    "confirm": "{{size}} を解放",
+    "confirm_fallback": "容量を空ける",
+    "success": "{{size}} を解放しました",
+    "partial": "{{size}} を解放しました。一部の添付ファイルが残っています。もう一度実行すると残りも解放されます。",
+    "error": "容量を空けられませんでした。もう一度お試しください。"
   }
 }

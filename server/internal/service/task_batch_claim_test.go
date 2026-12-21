@@ -289,13 +289,12 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 		t.Fatalf("read deferred hint: %v", err)
 	}
 	retryAt := time.UnixMilli(int64(score))
-	// Redis stores the score with UnixMilli, which truncates sub-millisecond
-	// time. A nanosecond lower bound in the same millisecond is later than the
-	// stored hint and makes Before report a false miss.
-	lowerMillis := now.Add(ReclaimCheckRetryInterval).UnixMilli()
-	upperMillis := time.Now().Add(ReclaimCheckRetryInterval + time.Second).UnixMilli()
-	if got := int64(score); got < lowerMillis || got > upperMillis {
-		t.Fatalf("retry hint = %v, want approximately one retry interval after the check", retryAt)
+	// MarkChecked stores Unix milliseconds. A fast reclaim can complete in
+	// the same millisecond as now, losing its sub-millisecond fraction.
+	earliest := now.Add(ReclaimCheckRetryInterval).Truncate(time.Millisecond)
+	latest := time.Now().Add(ReclaimCheckRetryInterval + time.Second).Truncate(time.Millisecond)
+	if retryAt.Before(earliest) || retryAt.After(latest) {
+		t.Fatalf("retry hint = %v, want between %v and %v", retryAt, earliest, latest)
 	}
 	if due := svc.ReclaimCheck.DueRuntimeIDs(ctx, []string{rt1}, retryAt.Add(-time.Millisecond)); len(due) != 0 {
 		t.Fatalf("hint retriggered before retry deadline: %v", due)

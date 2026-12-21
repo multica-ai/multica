@@ -104,6 +104,18 @@ func TestDiscoveryMetadataEndpoints(t *testing.T) {
 func TestValidateRedirectURIs(t *testing.T) {
 	valid := []string{
 		"https://claude.ai/api/mcp/auth_callback",
+		"https://127.0.0.1:8443/callback",
+		"https://[::1]:8443/callback",
+		"https://93.184.216.34./callback",
+		"https://claude.ai./api/mcp/auth_callback",
+		"https://1password.example/callback",
+		"https://123.example/callback",
+		"https://bücher.example/callback",
+		"https://xn--bcher-kva.example/callback",
+		"https://例子.example/callback?ref=%23",
+		"https://xn--fsqu00a.example/callback",
+		"https://93.184.216.34/callback",
+		"https://[2606:2800:220:1:248:1893:25c8:1946]/callback",
 		"http://127.0.0.1:54321/callback",
 		"http://localhost:8976/oauth/cb",
 		"http://[::1]:4321/cb",
@@ -113,9 +125,12 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"com.example.harness:/oauth/callback",
 		"cline+dev://auth/cb",
 	}
+	// Host normalization is only used for classification; the registered URI
+	// must be returned unchanged so authorize/token exact matching still works.
 	for _, u := range valid {
-		if _, err := validateRedirectURIs([]string{u}); err != nil {
-			t.Errorf("expected %q to be valid, got error: %v", u, err)
+		got, err := validateRedirectURIs([]string{u})
+		if err != nil || len(got) != 1 || got[0] != u {
+			t.Errorf("validateRedirectURIs(%q) = %v, %v; want unchanged URI", u, got, err)
 		}
 	}
 
@@ -140,6 +155,46 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://10.0.0.1/callback",
 		"https://169.254.169.254/latest/meta-data",
 		"https://claude.ai/callback#frag",
+		"https://claude.ai/callback#",
+		"http://127.0.0.1:54321/callback#",
+		"opencode://callback#",
+		"https://user:pass@claude.ai/callback",
+		"http://evil.example@localhost:8976/oauth/cb",
+		"https://[fe80::1%25eth0]/callback",
+		"https://[fd00::1%25eth0]/callback",
+		"https://[::1%25lo0]/callback",
+		"https://0.0.0.1/callback",
+		"https://100.64.0.1/callback",
+		"https://100.100.100.200/callback",
+		"https://224.0.1.1/callback",
+		"https://[ff0e::1]/callback",
+		"https://[::169.254.169.254]/callback",
+		"https://[64:ff9b::169.254.169.254]/callback",
+		"https://[64:ff9b:1::1]/callback",
+		"https://[2002:a9fe:a9fe::1]/callback",
+		"https://[2001::1]/callback",
+		// Non-canonical spellings that browsers still parse as the same IPv4.
+		"https://100.64.0.1./callback",
+		"https://10.0.0.1./callback",
+		"https://0x64.0x40.0.1/callback",
+		"https://0144.0100.0.1/callback",
+		"https://1681915905/callback",
+		"https://100.64.1/callback",
+		"https://0xa9fea9fe/callback",
+		"https://１００.６４.０.１/callback",
+		"https://100。64。0。1/callback",
+		"https://１００．６４．０．１/callback",
+		"https://100.64.0.\u00ad1/callback",
+		"https://100.64.0.\u200b1/callback",
+		"https://100.64.0.%C2%AD1/callback",
+		"https://\u00ad/callback",
+		"https://\u0301invalid.example/callback",
+		"https://１０．０．０．１．/callback",
+		"https://" + strings.Repeat("a", 1100) + ".example/callback",
+		"https://999.1.1.1/callback",
+		// IPv4-mapped IPv6 spellings of non-public IPv4 addresses.
+		"https://[::ffff:100.64.0.1]/callback",
+		"https://[::ffff:a9fe:a9fe]/callback",
 	}
 	for _, u := range invalid {
 		if _, err := validateRedirectURIs([]string{u}); err == nil {

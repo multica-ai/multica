@@ -117,7 +117,7 @@
     "view_notebook": "Caderno",
     "spreadsheet_sheets": "Planilhas",
     "spreadsheet_truncated": "Mostrando as primeiras {{max}} linhas",
-    "docx_empty": "Este documento está vazio.",
+    "docx_frame_title": "Pré-visualização do documento do Word",
     "archive_empty": "Este arquivo compactado está vazio.",
     "archive_filter": "Filtrar arquivos...",
     "archive_no_matches": "Nenhum arquivo correspondente",
@@ -154,7 +154,10 @@
     "group_cancelled": "Cancelada",
     "tab_all": "Tudo",
     "tab_people": "Pessoas",
-    "tab_objects": "Tarefas e docs"
+    "tab_objects": "Tarefas e docs",
+    "doc_badge": "Doc",
+    "project_badge": "Projeto",
+    "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",

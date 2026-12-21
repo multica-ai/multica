@@ -437,5 +437,25 @@
     "not_paid_description": "청구되지 않았으며 실행 횟수도 추가되지 않았습니다.",
     "cancel_title": "결제를 취소했습니다",
     "cancel_description": "청구되지 않았습니다."
+  },
+  "storage_cleanup": {
+    "action": "공간 확보",
+    "title": "첨부 파일 저장 공간 확보",
+    "description": "완료되었거나 닫힌 이슈의 오래된 첨부 파일을 삭제해 공간을 확보합니다.",
+    "description_usage": "현재 {{used}} / {{limit}} 사용 중입니다. 완료되었거나 닫힌 이슈의 오래된 첨부 파일을 삭제해 공간을 확보합니다.",
+    "options_label": "이 시점 이전에 업로드된 첨부 파일 삭제",
+    "option_days": "{{days}}일 전",
+    "estimate_label": "확보할 공간",
+    "attachments_count_other": "첨부 파일 {{count}}개",
+    "issues_count_other": "완료되었거나 닫힌 이슈 {{count}}개",
+    "empty": "이 기간에 삭제할 첨부 파일이 없습니다.",
+    "unavailable": "확보할 공간을 계산하지 못했습니다.",
+    "kept": "진행 중인 이슈, 문서, 아바타, 채팅 파일은 유지됩니다. 삭제한 첨부 파일은 복구할 수 없습니다.",
+    "cancel": "취소",
+    "confirm": "{{size}} 확보",
+    "confirm_fallback": "공간 확보",
+    "success": "{{size}}를 확보했습니다",
+    "partial": "{{size}}를 확보했습니다. 일부 첨부 파일이 남아 있으니 다시 실행해 나머지를 정리하세요.",
+    "error": "공간을 확보하지 못했습니다. 다시 시도하세요."
   }
 }

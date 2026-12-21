@@ -3852,11 +3852,19 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the author may edit (MUL-11708). The edited text stays under the
+	// author's name and re-runs its mentions, so an edit by anyone else would
+	// put words in the author's mouth and dispatch agents on them. Owners and
+	// admins moderate by deleting instead.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	isAuthor := existing.AuthorType == actorType && uuidToString(existing.AuthorID) == actorID
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	if !isAuthor && !isAdmin {
-		writeError(w, http.StatusForbidden, "only comment author or admin can edit")
+	if existing.AuthorType != actorType || uuidToString(existing.AuthorID) != actorID {
+		msg := "only the comment author can edit"
+		// Older clients show Edit to moderators on other members' comments
+		// and display the error text verbatim when the save fails.
+		if actorType == "member" && existing.AuthorType == "member" && roleAllowed(member.Role, "owner", "admin") {
+			msg = "Only the author can edit this comment. You can still delete it. Refresh the page or update the app to see the current menu."
+		}
+		writeErrorCode(w, http.StatusForbidden, "comment_author_required", msg)
 		return
 	}
 
@@ -3942,16 +3950,13 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		triggerIssue = &issue
 		// A content edit is a NEW action, so its delegation lineage must key on THIS
-		// edit. Only the AGENT author re-editing its OWN comment carries the lineage
+		// edit. An agent author re-editing its own comment carries the lineage
 		// forward (commentSourceTaskID re-stamps the current editing task) — so
 		// preview, save, and the deferred completion-reconcile all resolve the
-		// authority from this one action. Any OTHER editor — a workspace owner/admin
-		// editing an AGENT's comment, or a member editing their own — CLEARS the
-		// lineage so the deferred reconcile fails closed instead of resurrecting the
-		// original autopilot run's creator authority. An admin holds manage rights
-		// over the comment, not invoke rights over the author's private agents (Elon
-		// must-fix, round 3).
-		if actorType == "agent" && isAuthor {
+		// authority from this one action. A member editing their own comment
+		// CLEARS the lineage so the deferred reconcile fails closed instead of
+		// resurrecting an earlier run's authority.
+		if actorType == "agent" {
 			sourceTaskID = h.commentSourceTaskID(r)
 		} else {
 			sourceTaskID = pgtype.UUID{}
