@@ -19,19 +19,12 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@multica/ui/components/ui/hover-card";
-import {
   ChevronRight,
   Brain,
   AlertCircle,
   AlertTriangle,
-  ArrowUp,
   ArrowUpRight,
   FileText,
-  Pencil,
   RotateCw,
   Search,
   Terminal,
@@ -976,11 +969,14 @@ function QuickActions({
   // the cache stays stuck (MUL-5149 review).
   const blocked = disabled || submitting || regenerating || pending;
 
+  const normalizeAction = (action: ChatQuickAction): ChatQuickAction =>
+    action.prompt === action.label ? action : { ...action, prompt: action.label };
+
   const handleSelect = async (action: ChatQuickAction) => {
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(normalizeAction(action));
     } catch {
       // The send path owns user-facing error feedback and optimistic rollback.
       // Re-enable the chip so a transient failure can be retried.
@@ -1018,7 +1014,7 @@ function QuickActions({
             action={action}
             disabled={blocked}
             onSend={() => void handleSelect(action)}
-            onEdit={onEdit ? () => onEdit(action) : undefined}
+            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
           />
         ))}
         {onRegenerate ? (
@@ -1051,13 +1047,10 @@ function QuickActions({
   );
 }
 
-// The whole pill previews its hidden prompt on hover: clicking sends a message
-// the user has never seen, in their name — the card flips that from
-// commit-then-learn to learn-then-commit, and offers the same prompt as a
-// starting draft. Edit and Send both act on the hidden prompt, not the label,
-// so the user starts from exactly what a click would have sent. Shift-click
-// edits without waiting for the card. A disabled pill takes no pointer events,
-// so the card never opens while the row is inert.
+// What you see on the pill is the exact message sent: clicking sends the
+// visible label directly, and Shift-click puts it in the composer without
+// sending so the user can add a qualifier first. TruncatedTooltip stays silent
+// unless a narrow surface actually clips the label.
 function QuickActionChip({
   action,
   disabled,
@@ -1070,50 +1063,26 @@ function QuickActionChip({
   /** Absent where there is no composer to edit in. */
   onEdit?: () => void;
 }) {
-  const { t } = useT("chat");
-  const [open, setOpen] = useState(false);
-
-  const run = (act: () => void) => {
-    setOpen(false);
-    act();
-  };
-
   return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        delay={500}
-        render={
-          <Button
-            type="button"
-            variant={action.primary ? "brandSubtle" : "outline"}
-            size="sm"
-            className="max-w-full px-3"
-            disabled={disabled}
-            onClick={(event) => run(event.shiftKey && onEdit ? onEdit : onSend)}
-          />
-        }
+    <TruncatedTooltip content={action.label}>
+      <Button
+        type="button"
+        variant={action.primary ? "brandSubtle" : "outline"}
+        size="sm"
+        className="max-w-full px-3"
+        disabled={disabled}
+        onClick={(event) => {
+          if (event.shiftKey && onEdit) {
+            onEdit();
+            return;
+          }
+          onSend();
+        }}
       >
         <span className="truncate">{action.label}</span>
         {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-      </HoverCardTrigger>
-      <HoverCardContent side="top" align="start" sideOffset={8} className="w-80 p-0">
-        <p className="max-h-60 overflow-y-auto px-3 pt-3 pb-2 text-label whitespace-pre-wrap break-words">
-          {action.prompt}
-        </p>
-        <div className="flex justify-end gap-1.5 border-t border-border p-2">
-          {onEdit ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => run(onEdit)}>
-              <Pencil aria-hidden="true" />
-              {t(($) => $.message_list.quick_actions_edit)}
-            </Button>
-          ) : null}
-          <Button type="button" size="sm" disabled={disabled} onClick={() => run(onSend)}>
-            {t(($) => $.message_list.quick_actions_send)}
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </HoverCardContent>
-    </HoverCard>
+      </Button>
+    </TruncatedTooltip>
   );
 }
 

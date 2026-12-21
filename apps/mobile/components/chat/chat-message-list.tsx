@@ -491,7 +491,9 @@ function QuickActions({
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(
+        action.prompt === action.label ? action : { ...action, prompt: action.label },
+      );
     } catch {
       // The send path rolls back its optimistic message. Keep the action usable
       // so a transient request failure can be retried.

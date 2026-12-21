@@ -913,8 +913,8 @@ func TestCompleteTask_ChatQuickActionsSupplement(t *testing.T) {
 	if err := json.Unmarshal(rows[0].QuickActions, &actions); err != nil {
 		t.Fatalf("decode quick actions: %v", err)
 	}
-	if len(actions) != 1 || actions[0].Label != "From pass" || !actions[0].Primary {
-		t.Fatalf("supplement must attach the pass's actions, got %+v", actions)
+	if len(actions) != 1 || actions[0].Label != "From pass" || actions[0].Prompt != "From pass" || !actions[0].Primary {
+		t.Fatalf("supplement must attach the pass's actions with prompt mirrored to label, got %+v", actions)
 	}
 
 	// An empty supplement must not clobber existing actions (it only resolves
