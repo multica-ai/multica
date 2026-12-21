@@ -489,6 +489,20 @@ func checkAbortedTurnForPending(
 			return dec, evalErr
 		}
 	}
+
+	// Keep the pending deliverable held while an automatic retry in its own
+	// causal lineage is still undecided (for example a runtime_offline retry
+	// waiting in deferred while its runtime is offline), without letting
+	// unrelated offline tasks block other tracks on the same issue (MUL-11687).
+	inFlightRetries, err := q.ListInFlightRetryTasksForIssue(ctx, issueID)
+	if err != nil {
+		return abortedPendingNone, err
+	}
+	for _, r := range inFlightRetries {
+		if taskBelongsToPendingChain(ctx, q, wsUUID, r, pending) {
+			return abortedPendingHold, nil
+		}
+	}
 	return abortedPendingNone, nil
 }
 
@@ -847,6 +861,7 @@ func trySettleIssueTurn(
 		}
 		switch abortedDecision {
 		case abortedPendingHold:
+			stillActive = true
 			return nil
 		case abortedPendingClear:
 			if hasCursor && cursor.PendingSince.Valid {

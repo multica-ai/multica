@@ -2309,3 +2309,240 @@ func TestTurnSettlement_RetryChainActiveHandlerAndStaleCancelEvent(t *testing.T)
 		})
 	}
 }
+
+// TestTurnSettlement_DeferredReconnectRetryHoldsPending verifies that an
+// in-flight automatic retry (including a runtime_offline retry waiting in
+// deferred while its runtime is offline) holds its own lineage's pending
+// comment until the retry settles, expires, or is cancelled, without letting
+// unrelated offline tasks block other tracks on the same issue (MUL-11687).
+func TestTurnSettlement_DeferredReconnectRetryHoldsPending(t *testing.T) {
+	ctx := context.Background()
+	q := db.New(testPool)
+
+	userEmail := "turn-r4-reconnect-subscriber@multica.ai"
+	userID := createNotificationMember(t, userEmail)
+	t.Cleanup(func() { cleanupTestUser(t, userEmail) })
+
+	modes := []string{
+		"author_retry_expires",
+		"leader_retry_expires",
+		"author_retry_recovers",
+		"leader_retry_recovers_no_action",
+		"retry_cancelled_while_deferred",
+		"side_cancel_while_retry_deferred",
+		"side_complete_while_retry_deferred",
+		"unrelated_offline_retry_does_not_block",
+	}
+
+	for _, mode := range modes {
+		t.Run(mode, func(t *testing.T) {
+			fx := newTurnSettlementFixture(t)
+			f := fx.f
+			bus := newTurnTestBus(t)
+			svc := service.NewTaskService(q, testPool, nil, bus)
+
+			issueID := f.Issue(t, t.Name(), testutil.Cols{
+				"assignee_type": "squad", "assignee_id": fx.squadID, "status": "in_progress",
+			})
+			addTestSubscriber(t, issueID, "member", userID, "manual")
+			t.Cleanup(func() {
+				cleanupInboxForIssue(t, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+			})
+
+			sweep := func() {
+				t.Helper()
+				if _, err := sweepPendingIssueNotifications(ctx, testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
+					t.Fatalf("sweep: %v", err)
+				}
+			}
+			postAgent := func(agentID, taskID, parentID, body string) string {
+				t.Helper()
+				c := f.Comment(t, issueID, body, testutil.Cols{
+					"author_type": "agent", "author_id": agentID, "source_task_id": taskID, "parent_id": parentID,
+				})
+				publishAgentCommentEvent(bus, issueID, c, agentID, body, "comment", &taskID)
+				return c
+			}
+
+			if mode == "unrelated_offline_retry_does_not_block" {
+				// Side thread has an offline deferred retry + unrelated offline queued task;
+				// main thread completes cleanly and must still settle its 1 receipt.
+				sideRoot := f.Comment(t, issueID, "Side request", testutil.Cols{"author_id": userID})
+				sideWorker := f.Task(t, fx.workerB, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": sideRoot,
+					"runtime_id": fx.offlineRuntime, "status": "failed",
+					"failure_reason": "runtime_offline", "attempt": 1, "max_attempts": 2,
+				})
+				f.Task(t, fx.workerB, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": sideRoot,
+					"runtime_id": fx.offlineRuntime, "status": "deferred",
+					"parent_task_id": sideWorker, "retry_of_task_id": sideWorker,
+					"attempt": 2, "max_attempts": 2,
+				})
+				f.Task(t, fx.workerB, testutil.Cols{
+					"issue_id": issueID, "runtime_id": fx.offlineRuntime, "status": "queued",
+				})
+
+				mainRoot := f.Comment(t, issueID, "Main request", testutil.Cols{"author_id": userID})
+				mainWorker := f.Task(t, fx.workerA, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": mainRoot,
+					"runtime_id": fx.onlineRuntime, "status": "running",
+				})
+				mainReport := postAgent(fx.workerA, mainWorker, mainRoot, "Main work finished.")
+				f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, mainWorker)
+				publishTaskCompletedEvent(bus, issueID, fx.workerA, mainWorker)
+
+				if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 1 {
+					t.Fatalf("main track blocked by unrelated offline retry/queued task: new_comment=%d, want 1", got)
+				}
+				cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+				if err != nil || cur.LastSettledCommentID != parseUUID(mainReport) {
+					t.Fatalf("main report not settled: err=%v cur=%+v", err, cur)
+				}
+				return
+			}
+
+			root := f.Comment(t, issueID, "Review this change", testutil.Cols{"author_id": userID})
+			worker := f.Task(t, fx.workerA, testutil.Cols{
+				"issue_id": issueID, "trigger_comment_id": root,
+				"runtime_id": fx.onlineRuntime, "status": "running",
+				"attempt": 1, "max_attempts": 2,
+			})
+			interim := postAgent(fx.workerA, worker, root, "Review in progress, waiting on CI")
+
+			parent := worker
+			if mode == "leader_retry_expires" || mode == "leader_retry_recovers_no_action" {
+				parent = f.Task(t, fx.leaderID, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": interim,
+					"runtime_id": fx.onlineRuntime, "status": "running",
+					"attempt": 1, "max_attempts": 2, "is_leader_task": true, "squad_id": fx.squadID,
+				})
+				f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, worker)
+				publishTaskCompletedEvent(bus, issueID, fx.workerA, worker)
+			}
+
+			// Drop the runtime offline and trigger the real reconnect-retry sweeper.
+			setAgentRuntimeOffline(t, fx.workerA, defaultRuntimeReconnectGrace+time.Minute)
+			sweepOfflineRuntimeTasks(ctx, q, svc, defaultRuntimeReconnectGrace)
+
+			var retry string
+			if err := testPool.QueryRow(ctx, `
+				SELECT r.id::text
+				FROM agent_task_queue r
+				JOIN agent_task_queue p ON p.id = r.retry_of_task_id
+				JOIN agent_runtime rt ON rt.id = r.runtime_id
+				WHERE p.id = $1 AND p.issue_id = $2
+				  AND p.status = 'failed' AND p.failure_reason = 'runtime_offline'
+				  AND r.status = 'deferred' AND rt.status = 'offline'
+			`, parent, issueID).Scan(&retry); err != nil {
+				t.Fatalf("expected deferred reconnect retry: %v", err)
+			}
+			t.Cleanup(func() {
+				_, _ = testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1 AND source_task_id = $2`, issueID, retry)
+			})
+
+			// Run a periodic notification sweep while the retry is deferred offline.
+			f.Exec(t, `UPDATE agent_task_queue SET fire_at = now() - interval '5 minutes' WHERE id = $1`, retry)
+			sweep()
+
+			// Optionally run an unrelated side-thread completion or cancellation
+			// while the main retry is still deferred offline.
+			if mode == "side_cancel_while_retry_deferred" || mode == "side_complete_while_retry_deferred" {
+				otherOnline := f.Runtime(t, "turn-r4-side-online", testutil.Cols{"status": "online"})
+				sideRoot := f.Comment(t, issueID, "Unrelated side question", testutil.Cols{"author_id": userID})
+				sideTask := f.Task(t, fx.workerB, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": sideRoot,
+					"runtime_id": otherOnline, "status": "running",
+				})
+				if mode == "side_cancel_while_retry_deferred" {
+					if _, err := svc.CancelTaskByUser(ctx, parseUUID(sideTask), service.TaskCancellationActor{Type: "member", ID: parseUUID(userID)}); err != nil {
+						t.Fatalf("cancel side task: %v", err)
+					}
+				} else {
+					f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, sideTask)
+					publishTaskCompletedEvent(bus, issueID, fx.workerB, sideTask)
+				}
+			}
+
+			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatalf("get cursor while deferred: %v", err)
+			}
+			if got := countInboxRowsByType(t, userID, issueID, "new_comment"); got != 0 {
+				t.Fatalf("while deferred: new_comment=%d, want 0", got)
+			}
+			if cur.PendingCommentID != parseUUID(interim) || cur.LastSettledCommentID == parseUUID(interim) {
+				t.Fatalf("while deferred: expected pending=%s unsettled, got pending=%v settled=%v",
+					interim, cur.PendingCommentID, cur.LastSettledCommentID)
+			}
+			if unread := issueUnreadRows(t, issueID); len(unread) != 0 {
+				t.Fatalf("while deferred: unexpected unread rows %v", unread)
+			}
+
+			wantComments, wantFailures := 0, 1
+			var wantSettled string
+			switch mode {
+			case "author_retry_recovers", "leader_retry_recovers_no_action":
+				wantComments, wantFailures = 1, 0
+				f.Exec(t, `UPDATE agent_runtime SET status = 'online', last_seen_at = now() WHERE id = $1`, fx.onlineRuntime)
+				claimed, err := svc.ClaimTaskForRuntime(ctx, parseUUID(fx.onlineRuntime))
+				if err != nil || claimed == nil || claimed.ID != parseUUID(retry) {
+					t.Fatalf("claim reconnected retry: err=%v claimed=%v", err, claimed)
+				}
+				if _, err := svc.StartTask(ctx, claimed.ID); err != nil {
+					t.Fatalf("start retry: %v", err)
+				}
+				if mode == "author_retry_recovers" {
+					wantSettled = postAgent(fx.workerA, retry, root, "All checks passed. Review complete.")
+				} else {
+					wantSettled = interim
+					f.Insert(t, "activity_log", testutil.Cols{
+						"id": util.UUIDToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": issueID,
+						"actor_type": "agent", "actor_id": fx.leaderID, "action": "squad_leader_evaluated",
+						"details": fmt.Sprintf(`{"squad_id":"%s","task_id":"%s","outcome":"no_action","reason":"done"}`, fx.squadID, retry),
+					})
+					f.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, issueID)
+				}
+				if _, err := svc.CompleteTask(ctx, parseUUID(retry), []byte(`{"output":"done"}`), "", "", "", false, "", ""); err != nil {
+					t.Fatalf("complete retry: %v", err)
+				}
+			case "retry_cancelled_while_deferred":
+				wantComments, wantFailures = 0, 0
+				if _, err := svc.CancelTaskByUser(ctx, parseUUID(retry), service.TaskCancellationActor{Type: "member", ID: parseUUID(userID)}); err != nil {
+					t.Fatalf("cancel deferred retry: %v", err)
+				}
+			default:
+				f.Exec(t, `UPDATE agent_task_queue SET fire_at = now() - make_interval(secs => $2) WHERE id = $1`,
+					retry, (defaultRuntimeReconnectGrace + time.Minute).Seconds())
+				sweepExpiredRuntimeReconnectRetries(ctx, q, svc, defaultRuntimeReconnectGrace)
+				row, err := q.GetAgentTask(ctx, parseUUID(retry))
+				if err != nil || row.Status != "failed" || row.FailureReason.String != "runtime_reconnect_timeout" {
+					t.Fatalf("expected runtime_reconnect_timeout, got status=%q reason=%q err=%v",
+						row.Status, row.FailureReason.String, err)
+				}
+			}
+
+			sweep()
+			gotComments := countInboxRowsByType(t, userID, issueID, "new_comment")
+			gotFailures := countInboxRowsByType(t, userID, issueID, "task_failed")
+			if gotComments != wantComments || gotFailures != wantFailures {
+				t.Fatalf("%s: final new_comment=%d (want %d), task_failed=%d (want %d)",
+					mode, gotComments, wantComments, gotFailures, wantFailures)
+			}
+			if wantSettled != "" {
+				cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+				if err != nil || cur.LastSettledCommentID != parseUUID(wantSettled) {
+					t.Fatalf("%s: expected settled=%s, got err=%v cur=%+v", mode, wantSettled, err, cur)
+				}
+			} else {
+				cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+				if err != nil || cur.PendingCommentID.Valid {
+					t.Fatalf("%s: expected pending cleared, got err=%v cur=%+v", mode, err, cur)
+				}
+			}
+		})
+	}
+}

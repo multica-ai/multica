@@ -314,6 +314,20 @@ SELECT EXISTS (
       AND r.retry_of_task_id = @task_id::uuid
 )::boolean AS has_retry;
 
+-- name: ListInFlightRetryTasksForIssue :many
+-- Lists non-terminal automatic retry attempts (retry_of_task_id IS NOT NULL)
+-- on @issue_id. While a retry belonging to a pending comment's causal chain is
+-- still undecided (for example a runtime_offline retry waiting in deferred
+-- while its runtime is offline), turn settlement holds the pending deliverable
+-- without letting unrelated offline queued tasks block other tracks (MUL-11687).
+SELECT t.*
+FROM agent_task_queue t
+WHERE t.issue_id = @issue_id::uuid
+  AND t.retry_of_task_id IS NOT NULL
+  AND t.status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory')
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT 50;
+
 -- name: HasTrackedTaskForComment :one
 -- Reports whether any live or completed task on @issue_id (other than
 -- @exclude_task_id) directly handles @comment_id via trigger_comment_id,
