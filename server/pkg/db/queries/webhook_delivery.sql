@@ -123,15 +123,13 @@ FROM candidate
 WHERE d.id = candidate.id
 RETURNING d.*;
 
--- name: DeferClaimedWebhookDelivery :one
--- Releases a claim without counting a dispatch attempt. Used when the
--- per-trigger worker budget is exhausted before downstream dispatch begins.
+-- name: DelayQueuedWebhookDelivery :one
+-- Moves a just-queued delivery to the dispatch slot ingress reserved for it,
+-- so the worker only ever claims rows its trigger budget can dispatch. Each
+-- delivery is written here at most once.
 UPDATE webhook_delivery
-SET available_at = $3,
-    lease_token = NULL,
-    lease_expires_at = NULL
+SET available_at = $2
 WHERE id = $1
-  AND lease_token = $2
   AND status = 'queued'
 RETURNING *;
 

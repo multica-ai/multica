@@ -838,22 +838,114 @@ func TestWebhookHandler_GitHubHeaderInferredEvent(t *testing.T) {
 	}
 }
 
+// useWebhookDispatchSchedule swaps in an in-memory scheduler for one test.
+func useWebhookDispatchSchedule(t *testing.T, cfg WebhookDispatchSchedule) {
+	t.Helper()
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = NewMemoryWebhookDispatchScheduler(cfg)
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+}
+
+func requireDeliveryAvailableIn(t *testing.T, deliveryID string, want time.Duration) db.WebhookDelivery {
+	t.Helper()
+	delivery, err := testHandler.Queries.GetWebhookDelivery(context.Background(), parseUUID(deliveryID))
+	if err != nil {
+		t.Fatalf("load delivery: %v", err)
+	}
+	got := time.Until(delivery.AvailableAt.Time)
+	if got > want+time.Second || got < want-10*time.Second {
+		t.Fatalf("delivery %s available in %v, want ~%v", deliveryID, got, want)
+	}
+	return delivery
+}
+
 func TestWebhookHandler_ValidBurstPersistsWithoutHTTP429(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookRate Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
 	trig := createWebhookTriggerViaHandler(t, apID)
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 2, Window: time.Minute, MaxDelay: 5 * time.Minute})
 
-	prev := testHandler.WebhookRateLimiter
-	testHandler.WebhookRateLimiter = NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 2, Window: 60_000_000_000})
-	t.Cleanup(func() { testHandler.WebhookRateLimiter = prev })
-
-	for i := 0; i < 3; i++ {
-		w := postWebhook(t, *trig.WebhookToken, map[string]any{"i": i}, nil)
-		requireAcceptedWebhookResponse(t, w)
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"i": i}, nil))
 	}
 	if got := len(listDeliveries(t, apID)); got != 3 {
 		t.Fatalf("all valid burst deliveries must be persisted, got %d", got)
 	}
+	// The burst of two dispatches now; the third waits for its slot.
+	requireDeliveryAvailableIn(t, ids[1], 0)
+	requireDeliveryAvailableIn(t, ids[2], 30*time.Second)
+}
+
+func TestWebhookHandler_FullTriggerQueueReturns429WithoutPersisting(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueFull Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	// One slot now, one a minute later, then the queue is full.
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute, MaxDelay: time.Minute})
+
+	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	second := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 2}, nil))
+	requireDeliveryAvailableIn(t, second, time.Minute)
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{"n": 3}, nil)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("full queue: got %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if got := len(listDeliveries(t, apID)); got != 2 {
+		t.Fatalf("a full queue must not persist the delivery, got %d rows", got)
+	}
+}
+
+func TestWebhookHandler_FilteredEventsDoNotConsumeDispatchSlots(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueFilter Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{{Event: "workflow_run", Actions: []string{"completed"}}})
+	// Exactly one slot.
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute})
+	github := map[string]string{"X-GitHub-Event": "workflow_run"}
+
+	filtered := postWebhook(t, *trig.WebhookToken, map[string]any{"action": "in_progress"}, github)
+	if filtered.Code != http.StatusOK || !strings.Contains(filtered.Body.String(), "event_filtered") {
+		t.Fatalf("filtered event: %d %s", filtered.Code, filtered.Body.String())
+	}
+	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"action": "completed"}, github))
+	if w := postWebhook(t, *trig.WebhookToken, map[string]any{"action": "completed"}, github); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("second matching event should find the queue full: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// raceFullScheduler passes the pre-body check but has no slot left at
+// reservation time, as when concurrent requests take the last slot.
+type raceFullScheduler struct{}
+
+func (raceFullScheduler) Check(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{}
+}
+
+func (raceFullScheduler) Reserve(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{Full: true, RetryAfter: time.Second}
+}
+
+func TestWebhookHandler_QueueFilledAfterCheckRejectsDelivery(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueRace Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = raceFullScheduler{}
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, map[string]string{"Idempotency-Key": "queue-race"})
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("got %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	deliveries := listDeliveries(t, apID)
+	if len(deliveries) != 1 || deliveries[0]["status"] != deliveryStatusRejected {
+		t.Fatalf("delivery should be recorded as rejected: %#v", deliveries)
+	}
+	// Rejected rows leave the dedupe index, so the sender's retry is accepted.
+	testHandler.WebhookDispatchScheduler = prev
+	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, map[string]string{"Idempotency-Key": "queue-race"}))
 }
 
 func TestRotateWebhookToken_ReplacesOldToken(t *testing.T) {

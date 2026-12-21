@@ -315,7 +315,9 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //
 //  1. High absolute per-IP ceiling plus a non-consuming check for prior
 //     bad-credential debt (both before DB I/O).
-//  2. Token lookup. ErrNoRows → 404; other DB errors → 500.
+//  2. Token lookup. ErrNoRows → 404; other DB errors → 500. A trigger whose
+//     dispatch queue is full → 429 before the body is read or any row is
+//     written.
 //  3. Read raw body (capped). Oversized → 413.
 //  4. Normalize JSON envelope. Invalid → 400 (no persistence — there is no
 //     dedupe identifier we can trust from an unparsable body).
@@ -329,7 +331,11 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //     delivery → rejected, return 401.
 //  9. If trigger disabled / autopilot paused / archived: UPDATE delivery →
 //     ignored, return 200.
-//  10. Create or reuse the delivery's idempotent run, persist the compatible
+//  10. Event filter scope → ignored.
+//  11. Reserve the trigger's next dispatch slot and move the delivery's
+//     available_at to it. If the queue filled up since step 2, the delivery
+//     is rejected with 429.
+//  12. Create or reuse the delivery's idempotent run, persist the compatible
 //     200 accepted/skipped acknowledgement, and wake the database-leased
 //     worker. The worker re-checks state/filter scope, dispatches idempotently,
 //     and bumps last_fired_at.
@@ -343,7 +349,7 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //   - 401 {"status":"rejected",  "delivery_id", "reason":"..."}    — signature failure
 //   - 404 {"error":"webhook not found"}                            — unknown token
 //   - 413 {"error":"payload too large"}                            — body exceeded cap
-//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate
+//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate, or trigger queue full
 //   - 500 {"error":"..."}                                          — internal failure
 func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
@@ -384,6 +390,13 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	}
 
 	middleware.SetWebhookTriggerID(r, uuidToString(trigRow.ID))
+
+	// A trigger that already has MaxDelay of deliveries queued is refused
+	// here, so a sender flooding one trigger costs no Postgres writes.
+	if slot := h.webhookDispatchSlot(r.Context(), trigRow.ID, false); slot.Full {
+		writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+		return
+	}
 
 	// 3. Body size cap + JSON validation. http.MaxBytesReader stops the read
 	//    mid-stream once the cap is exceeded so an oversized payload is
@@ -562,7 +575,20 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// 11. Allocate the idempotent run synchronously so existing webhook clients
+	// 11. Book the dispatch slot. Only deliveries that will run consume the
+	//     trigger's budget, so this comes after the signature, state and
+	//     filter checks above (MUL-4502: valid deliveries queue, they are not
+	//     refused while the queue has room).
+	slot := h.webhookDispatchSlot(r.Context(), trigRow.ID, true)
+	if slot.Full {
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusRejected, http.StatusTooManyRequests,
+			map[string]any{"error": "rate limit exceeded"}, "trigger_queue_full")
+		writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+		return
+	}
+	h.delayWebhookDelivery(r.Context(), delivery, slot.Delay)
+
+	// 12. Allocate the idempotent run synchronously so existing webhook clients
 	//     keep the v0.4.0 response contract. The queued delivery remains the
 	//     durable dispatch source: the worker resumes this run after the response
 	//     and can recover it after a process crash.
@@ -1165,13 +1191,57 @@ func writeWebhookRateLimit(w http.ResponseWriter, r *http.Request, limiter Webho
 			retryAfter = retry
 		}
 	}
-	seconds := int64((retryAfter + time.Second - 1) / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
-	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	setRetryAfterHeader(w, retryAfter)
 	metrics.RecordWebhookRateLimited(gate)
 	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+}
+
+func writeWebhookQueueFull(w http.ResponseWriter, retryAfter time.Duration, metrics *obsmetrics.BusinessMetrics) {
+	setRetryAfterHeader(w, retryAfter)
+	metrics.RecordWebhookRateLimited("trigger_queue")
+	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+}
+
+// setRetryAfterHeader rounds up to whole seconds, at least one.
+func setRetryAfterHeader(w http.ResponseWriter, retryAfter time.Duration) {
+	seconds := max(int64((retryAfter+time.Second-1)/time.Second), 1)
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
+// webhookDispatchSlot checks (or, with reserve, books) the trigger's next
+// dispatch slot. A nil scheduler means no pacing.
+func (h *Handler) webhookDispatchSlot(ctx context.Context, triggerID pgtype.UUID, reserve bool) WebhookDispatchSlot {
+	if h.WebhookDispatchScheduler == nil {
+		return WebhookDispatchSlot{}
+	}
+	key := uuidToString(triggerID)
+	if reserve {
+		return h.WebhookDispatchScheduler.Reserve(ctx, key)
+	}
+	return h.WebhookDispatchScheduler.Check(ctx, key)
+}
+
+// delayWebhookDelivery moves a queued delivery to its reserved slot. On
+// failure the delivery keeps its current available_at and may dispatch
+// early; the scheduler still bounds how many slots the trigger books.
+func (h *Handler) delayWebhookDelivery(ctx context.Context, delivery db.WebhookDelivery, delay time.Duration) db.WebhookDelivery {
+	if delay <= 0 {
+		return delivery
+	}
+	delayed, err := h.Queries.DelayQueuedWebhookDelivery(ctx, db.DelayQueuedWebhookDeliveryParams{
+		ID:          delivery.ID,
+		AvailableAt: pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true},
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("webhook: delay queued delivery failed",
+				"delivery_id", uuidToString(delivery.ID),
+				"error", err,
+			)
+		}
+		return delivery
+	}
+	return delayed
 }
 
 // clientIPForRateLimit returns the IP used as a rate-limit bucket key.

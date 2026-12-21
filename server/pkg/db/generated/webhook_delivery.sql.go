@@ -376,27 +376,24 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDe
 	return i, err
 }
 
-const deferClaimedWebhookDelivery = `-- name: DeferClaimedWebhookDelivery :one
+const delayQueuedWebhookDelivery = `-- name: DelayQueuedWebhookDelivery :one
 UPDATE webhook_delivery
-SET available_at = $3,
-    lease_token = NULL,
-    lease_expires_at = NULL
+SET available_at = $2
 WHERE id = $1
-  AND lease_token = $2
   AND status = 'queued'
 RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
 `
 
-type DeferClaimedWebhookDeliveryParams struct {
+type DelayQueuedWebhookDeliveryParams struct {
 	ID          pgtype.UUID        `json:"id"`
-	LeaseToken  pgtype.UUID        `json:"lease_token"`
 	AvailableAt pgtype.Timestamptz `json:"available_at"`
 }
 
-// Releases a claim without counting a dispatch attempt. Used when the
-// per-trigger worker budget is exhausted before downstream dispatch begins.
-func (q *Queries) DeferClaimedWebhookDelivery(ctx context.Context, arg DeferClaimedWebhookDeliveryParams) (WebhookDelivery, error) {
-	row := q.db.QueryRow(ctx, deferClaimedWebhookDelivery, arg.ID, arg.LeaseToken, arg.AvailableAt)
+// Moves a just-queued delivery to the dispatch slot ingress reserved for it,
+// so the worker only ever claims rows its trigger budget can dispatch. Each
+// delivery is written here at most once.
+func (q *Queries) DelayQueuedWebhookDelivery(ctx context.Context, arg DelayQueuedWebhookDeliveryParams) (WebhookDelivery, error) {
+	row := q.db.QueryRow(ctx, delayQueuedWebhookDelivery, arg.ID, arg.AvailableAt)
 	var i WebhookDelivery
 	err := row.Scan(
 		&i.ID,
