@@ -239,15 +239,14 @@ interface ContentEditorBaseProps {
   mentionHideGuests?: boolean;
   /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
   mentionHideSquads?: boolean;
-  /** Enable the `/` command picker. Defaults false. */
+  /** Enable the `/` menu. Defaults false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
-   * lists the active agent's skills (chat); "command" merges Issue quick
-   * actions, skills matching a nonempty query, and built-ins such as /note;
-   * "blocks" inserts document blocks (Docs).
+   * Which `/` menu to show when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note` (comments & replies).
+   * - `"blocks"` — document block insertion (Docs, Issue & Project descriptions).
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "command" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback dialog). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
@@ -469,7 +468,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionHideGuests = false,
       mentionHideSquads = false,
       enableSlashCommands = false,
-      slashCommandMode = "skill",
+      slashCommandMode,
       disableSkills = false,
       skillPickerMode = "reference",
       slashSkills,

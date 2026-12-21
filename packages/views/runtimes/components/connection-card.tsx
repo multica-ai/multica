@@ -9,10 +9,10 @@ import { ConnectionSection, Fact } from "./connection-section";
 import { useT } from "../../i18n";
 
 export function ConnectionCard({
-  disclosureTitle, canManage, checking, onCheck, disclosure, endpointFact, environmentName, hasToken, extraFact, editDialog,
+  disclosureTitle, canManage, checking, onCheck, disclosure, endpointFact, environmentName, credentialLabel, hasToken, extraFact, editDialog,
 }: {
   disclosureTitle: string; canManage: boolean; checking: boolean; onCheck: () => void;
-  disclosure: string; endpointFact: ReactNode; environmentName?: string; hasToken: boolean;
+  disclosure: string; endpointFact: ReactNode; environmentName?: string; credentialLabel?: string; hasToken: boolean;
   extraFact?: ReactNode; editDialog: (close: () => void) => ReactNode;
 }) {
   const { t } = useT("runtimes");
@@ -47,7 +47,7 @@ export function ConnectionCard({
       <dl className={cn("grid grid-cols-1 divide-y sm:divide-x sm:divide-y-0", extraFact && environmentName !== undefined ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
         {endpointFact}
         {environmentName !== undefined && <Fact label={t(($) => $.managed_connection.environment)}>{environmentName}</Fact>}
-        <Fact label={t(($) => $.managed_connection.connect.token)}>
+        <Fact label={credentialLabel ?? t(($) => $.managed_connection.connect.token)}>
           <span className="inline-flex items-center gap-1.5">
             <KeyRound
               aria-hidden="true"

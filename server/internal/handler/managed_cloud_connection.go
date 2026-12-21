@@ -176,7 +176,7 @@ func (h *Handler) managedCloudInput(provider string, w http.ResponseWriter, r *h
 		return cfg, false, false
 	}
 	if provider == agentsAPIProviderID && cfg.BaseURL != "" && cfg.BaseURL != base && strings.TrimSpace(submittedToken) == "" {
-		writeError(w, 400, "enter a new token when changing the ContextDB Agents API URL")
+		writeError(w, 400, "enter a new credential when changing the ContextDB Agents API URL")
 		return cfg, false, false
 	}
 	cfg.BaseURL = base
@@ -207,7 +207,7 @@ func (h *Handler) managedCloudInput(provider string, w http.ResponseWriter, r *h
 		cfg.Token = strings.TrimSpace(submittedToken)
 	}
 	if cfg.Token == "" || strings.ContainsAny(cfg.Token, "\r\n\t ") {
-		writeError(w, 400, "personal access token is required")
+		writeError(w, 400, "a connection credential is required")
 		return cfg, false, false
 	}
 	if err := definition.applyOptions(&cfg, req); err != nil {

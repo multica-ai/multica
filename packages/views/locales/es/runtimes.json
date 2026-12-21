@@ -1,5 +1,6 @@
 {
   "agents_api": {
+    "api_key": "Clave de API de ContextDB",
     "data_disclosure": "El título y la descripción de la tarea, los comentarios pertinentes, el contexto del proyecto, las URL y referencias Git de los repositorios y las instrucciones del agente.",
     "api_url": "URL de la API",
     "pass_token_via_environment": "Pasar el token de Multica a través del entorno de la sesión",
@@ -32,13 +33,13 @@
       "resume_title": "Reanudar ContextDB Agents API",
       "resumed": "ContextDB Agents API está iniciándose.",
       "disconnect_title": "Desconectar ContextDB Agents API",
-      "disconnect_hint": "Elimina el PAT guardado y quita este runtime. Los agentes que lo usaban quedan desvinculados y conservan su historial.",
+      "disconnect_hint": "Elimina el token guardado y quita este runtime. Los agentes que lo usaban quedan desvinculados y conservan su historial.",
       "not_connected_title": "ContextDB Agents API no está conectado",
       "not_connected_hint": "Pide a un administrador del espacio de trabajo que conecte ContextDB Agents API."
     },
     "disconnect_confirm": {
       "title": "¿Desconectar ContextDB Agents API?",
-      "description": "Se elimina el PAT guardado y se quita el runtime de ContextDB Agents API. Para volver a usar ContextDB Agents API, tendrás que conectarlo de nuevo desde cero.",
+      "description": "Se elimina el token guardado y se quita el runtime de ContextDB Agents API. Para volver a usar ContextDB Agents API, tendrás que conectarlo de nuevo desde cero.",
       "plan_changed": "Los agentes de ContextDB Agents API han cambiado. Revisa la lista y vuelve a confirmar.",
       "done": "ContextDB Agents API desconectado"
     }
@@ -742,7 +743,7 @@
     "agent_unavailable": "El agente remoto vinculado no está disponible. Selecciona otro agente.",
     "save_agent": "Guardar asociación",
     "cancel": "Cancelar",
-    "shared_credentials_hint": "Las credenciales se comparten en todo este espacio de trabajo. Los PAT se cifran y no se vuelven a mostrar después de guardarlos.",
+    "shared_credentials_hint": "Las credenciales se comparten en este espacio de trabajo. Se cifran y no vuelven a mostrarse después de guardarlas.",
     "agent_count_one": "{{count}} agente",
     "agent_count_other": "{{count}} agentes",
     "execution": "Ejecución",

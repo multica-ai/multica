@@ -16,16 +16,17 @@ import { Switch } from "@multica/ui/components/ui/switch";
 
 const CONTEXTDB_HOSTNAME = "context-database.aliyuncs.com";
 
-export function agentsApiTokenPlaceholder(baseUrl: string) {
+export function useAgentsApiCredential(baseUrl: string) {
+  const { t } = useT("runtimes");
   try {
     const { protocol, hostname } = new URL(baseUrl);
     if (protocol === "https:" && hostname === CONTEXTDB_HOSTNAME) {
-      return "ctxdb-…";
+      return { label: t(($) => $.agents_api.api_key), placeholder: "ctxdb-…" };
     }
   } catch {
     // The URL field may be incomplete while editing.
   }
-  return "pt-…";
+  return { label: t(($) => $.managed_connection.connect.token), placeholder: "pt-…" };
 }
 
 export function PassTokenViaEnvironmentToggle({
@@ -91,6 +92,7 @@ export function AgentsApiConnectForm({
   );
 
   const baseUrl = apiUrl.trim();
+  const credential = useAgentsApiCredential(baseUrl);
   const trimmedToken = token.trim();
 
   const limits = { maxConcurrency, runTimeoutMinutes };
@@ -137,13 +139,13 @@ export function AgentsApiConnectForm({
       </label>
       <label className="block space-y-2">
         <span className="block text-caption font-medium">
-          {t(($) => $.managed_connection.connect.token)}
+          {credential.label}
         </span>
         <Input
           type="password"
           autoComplete="new-password"
           value={token}
-          placeholder={agentsApiTokenPlaceholder(baseUrl)}
+          placeholder={credential.placeholder}
           aria-invalid={check.isError}
           disabled={save.isPending}
           className="font-mono"

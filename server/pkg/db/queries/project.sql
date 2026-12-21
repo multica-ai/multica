@@ -170,21 +170,36 @@ ORDER BY created_at, id;
 
 -- name: ListProjectActivity :many
 -- The newest activity on a project's issues, newest first, keyset-paged on
--- (created_at, id). Only the given actions are read, so autosaves and run
--- bookkeeping stay out of the project feed. A zero cursor reads from the top.
+-- (created_at, id). An infinite before_at reads the first page. Only the
+-- changes a person following the project acts on are read, so description
+-- autosaves, run bookkeeping and squad evaluations stay on the issue's own
+-- timeline. The action list must match the predicate of
+-- idx_activity_log_project_feed (migration 983) word for word: the page is
+-- picked from that index alone, each issue's newest rows first, and only the
+-- rows on the page are read from the heap. (MUL-11444)
+WITH page AS (
+    SELECT f.id, i.number, i.title, i.status
+    FROM issue i
+    CROSS JOIN LATERAL (
+        SELECT a.id, a.created_at
+        FROM activity_log a
+        WHERE a.issue_id = i.id
+          AND a.action IN ('created', 'status_changed', 'assignee_changed', 'priority_changed',
+                           'start_date_changed', 'due_date_changed', 'title_changed', 'duplicate_marked')
+          AND (a.created_at, a.id) < (sqlc.arg('before_at')::timestamptz, sqlc.arg('before_id')::uuid)
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT sqlc.arg('row_limit')
+    ) f
+    WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
+      AND i.project_id = sqlc.arg('project_id')::uuid
+    ORDER BY f.created_at DESC, f.id DESC
+    LIMIT sqlc.arg('row_limit')
+)
 SELECT a.id, a.issue_id, a.actor_type, a.actor_id, a.action, a.details, a.created_at,
-       i.number AS issue_number, i.title AS issue_title, i.status AS issue_status
-FROM activity_log a
-JOIN issue i ON i.id = a.issue_id
-WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
-  AND i.project_id = sqlc.arg('project_id')::uuid
-  AND a.action = ANY(sqlc.arg('actions')::text[])
-  AND (
-      sqlc.narg('before_at')::timestamptz IS NULL
-      OR (a.created_at, a.id) < (sqlc.narg('before_at')::timestamptz, sqlc.narg('before_id')::uuid)
-  )
-ORDER BY a.created_at DESC, a.id DESC
-LIMIT sqlc.arg('row_limit');
+       page.number AS issue_number, page.title AS issue_title, page.status AS issue_status
+FROM page
+JOIN activity_log a ON a.id = page.id
+ORDER BY a.created_at DESC, a.id DESC;
 
 -- name: LockAutopilotProject :one
 -- Concurrent saves may share the lock, but archiving must wait until the

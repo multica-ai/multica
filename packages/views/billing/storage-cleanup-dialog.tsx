@@ -39,10 +39,12 @@ export function StorageCleanupDialog({
   wsId,
   open,
   onOpenChange,
+  onCleaned,
 }: {
   wsId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCleaned?: (freedBytes: number) => void;
 }) {
   const { t } = useT("billing");
   const locale = useLocale();
@@ -84,6 +86,7 @@ export function StorageCleanupDialog({
         } else {
           toast.success(t(($) => $.storage_cleanup.success, { size }));
         }
+        onCleaned?.(result.freedBytes);
         onOpenChange(false);
       },
       () => setError(t(($) => $.storage_cleanup.error)),

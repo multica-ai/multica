@@ -68,7 +68,8 @@ type cloudSubscriptionCheckoutRequest struct {
 	// AdditionalSeats buys seats beyond the current members and pending
 	// invitations, so an invitation the Free member limit held back fits
 	// right after checkout (MUL-9488).
-	AdditionalSeats int `json:"additional_seats,omitempty"`
+	AdditionalSeats      int   `json:"additional_seats,omitempty"`
+	ExpectedStorageBytes int64 `json:"expected_storage_bytes,omitempty"`
 	// TriggerSource is optional client-supplied funnel attribution (not
 	// forwarded to Cloud).
 	TriggerSource string `json:"trigger_source,omitempty"`
@@ -81,12 +82,13 @@ const maxCheckoutAdditionalSeats = 100
 // This is an intentional allowlist: additive cloud fields are not forwarded
 // until the main repository explicitly reviews and adds them here.
 type cloudSubscriptionCheckoutUpstreamRequest struct {
-	WorkspaceID     string `json:"workspace_id"`
-	Plan            string `json:"plan"`
-	Interval        string `json:"interval"`
-	IdempotencyKey  string `json:"idempotency_key,omitempty"`
-	CustomerEmail   string `json:"customer_email,omitempty"`
-	AdditionalSeats int    `json:"additional_seats,omitempty"`
+	WorkspaceID          string `json:"workspace_id"`
+	Plan                 string `json:"plan"`
+	Interval             string `json:"interval"`
+	IdempotencyKey       string `json:"idempotency_key,omitempty"`
+	CustomerEmail        string `json:"customer_email,omitempty"`
+	AdditionalSeats      int    `json:"additional_seats,omitempty"`
+	ExpectedStorageBytes int64  `json:"expected_storage_bytes,omitempty"`
 }
 
 type cloudSubscriptionPlanChangePreviewRequest struct {
@@ -267,6 +269,10 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		writeError(w, http.StatusBadRequest, "interval must be month or year")
 		return
 	}
+	if in.ExpectedStorageBytes < 0 {
+		writeError(w, http.StatusBadRequest, "expected_storage_bytes cannot be negative")
+		return
+	}
 	if in.AdditionalSeats < 0 || in.AdditionalSeats > maxCheckoutAdditionalSeats {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("additional_seats must be between 0 and %d", maxCheckoutAdditionalSeats))
 		return
@@ -290,12 +296,13 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		return
 	}
 	upstreamBody, err := json.Marshal(cloudSubscriptionCheckoutUpstreamRequest{
-		WorkspaceID:     workspaceID,
-		Plan:            in.Plan,
-		Interval:        in.Interval,
-		IdempotencyKey:  idempotencyKey,
-		CustomerEmail:   customerEmail,
-		AdditionalSeats: in.AdditionalSeats,
+		WorkspaceID:          workspaceID,
+		Plan:                 in.Plan,
+		Interval:             in.Interval,
+		IdempotencyKey:       idempotencyKey,
+		CustomerEmail:        customerEmail,
+		AdditionalSeats:      in.AdditionalSeats,
+		ExpectedStorageBytes: in.ExpectedStorageBytes,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build subscription request")

@@ -698,7 +698,7 @@
     "agent_unavailable": "O agente remoto vinculado está indisponível. Selecione outro agente.",
     "save_agent": "Salvar associação",
     "cancel": "Cancelar",
-    "shared_credentials_hint": "As credenciais são compartilhadas neste espaço de trabalho. Os PATs são criptografados e nunca mais são exibidos após salvos.",
+    "shared_credentials_hint": "As credenciais são compartilhadas neste espaço de trabalho. Elas são criptografadas e não voltam a ser exibidas após serem salvas.",
     "agent_count_one": "{{count}} agente",
     "agent_count_other": "{{count}} agentes",
     "execution": "Execução",
@@ -747,6 +747,7 @@
     }
   },
   "agents_api": {
+    "api_key": "Chave de API do ContextDB",
     "data_disclosure": "Título e descrição da tarefa, comentários relevantes, contexto do projeto, URLs e referências dos repositórios e instruções do agente.",
     "api_url": "URL da API",
     "pass_token_via_environment": "Repassar token do Multica pelo ambiente da sessão",
@@ -779,13 +780,13 @@
       "resume_title": "Retomar ContextDB Agents API",
       "resumed": "O ContextDB Agents API está iniciando.",
       "disconnect_title": "Desconectar ContextDB Agents API",
-      "disconnect_hint": "Exclui o token de acesso pessoal salvo e remove este ambiente de execução. Os agentes são desvinculados e mantêm seu histórico.",
+      "disconnect_hint": "Exclui o token salvo e remove este ambiente de execução. Os agentes são desvinculados e mantêm seu histórico.",
       "not_connected_title": "O ContextDB Agents API não está conectado",
       "not_connected_hint": "Peça a um administrador do espaço de trabalho para conectar o ContextDB Agents API."
     },
     "disconnect_confirm": {
       "title": "Desconectar ContextDB Agents API?",
-      "description": "O token de acesso pessoal salvo será excluído e o ambiente de execução será removido. Para voltar a usar o ContextDB Agents API, conecte-o novamente.",
+      "description": "O token salvo será excluído e o ambiente de execução será removido. Para voltar a usar o ContextDB Agents API, conecte-o novamente.",
       "plan_changed": "A lista de agentes no ContextDB Agents API mudou. Revise a lista e confirme novamente.",
       "done": "ContextDB Agents API desconectado"
     }

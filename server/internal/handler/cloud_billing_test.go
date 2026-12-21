@@ -466,13 +466,16 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutForwardsAdditionalSeats(t *test
 		return body
 	}
 
-	w, proxy := checkout(base(map[string]any{"additional_seats": 1}))
+	w, proxy := checkout(base(map[string]any{"additional_seats": 1, "expected_storage_bytes": 20_000_000_000}))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 	var upstream map[string]any
 	if err := json.Unmarshal(proxy.req.Body, &upstream); err != nil {
 		t.Fatalf("decode upstream body: %v", err)
+	}
+	if upstream["expected_storage_bytes"] != float64(20_000_000_000) {
+		t.Fatalf("storage precondition missing: %v", upstream)
 	}
 	if upstream["additional_seats"] != float64(1) {
 		t.Fatalf("upstream additional_seats = %v, want 1", upstream["additional_seats"])

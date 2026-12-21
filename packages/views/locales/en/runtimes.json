@@ -1,5 +1,6 @@
 {
   "agents_api": {
+    "api_key": "ContextDB API key",
     "data_disclosure": "The issue title and description, relevant comments, project context, repository URLs and refs, and the agent's instructions.",
     "api_url": "API URL",
     "pass_token_via_environment": "Pass Multica token through session environment",
@@ -32,13 +33,13 @@
       "resume_title": "Resume ContextDB Agents API",
       "resumed": "ContextDB Agents API is starting.",
       "disconnect_title": "Disconnect ContextDB Agents API",
-      "disconnect_hint": "Delete the saved PAT and remove this runtime. Agents using it are unbound and keep their history.",
+      "disconnect_hint": "Delete the saved credential and remove this runtime. Agents using it are unbound and keep their history.",
       "not_connected_title": "ContextDB Agents API isn't connected",
       "not_connected_hint": "Ask a workspace admin to connect ContextDB Agents API."
     },
     "disconnect_confirm": {
       "title": "Disconnect ContextDB Agents API?",
-      "description": "The saved PAT is deleted and the ContextDB Agents API runtime is removed. To use ContextDB Agents API again, connect it from scratch.",
+      "description": "The saved credential is deleted and the ContextDB Agents API runtime is removed. To use ContextDB Agents API again, connect it from scratch.",
       "plan_changed": "The agents on ContextDB Agents API changed. Review the list and confirm again.",
       "done": "ContextDB Agents API disconnected"
     }
@@ -742,7 +743,7 @@
     "agent_unavailable": "The linked remote agent is unavailable. Select another agent.",
     "save_agent": "Save association",
     "cancel": "Cancel",
-    "shared_credentials_hint": "Credentials are shared within this workspace. PATs are encrypted and never displayed after saving.",
+    "shared_credentials_hint": "Credentials are shared within this workspace. They are encrypted and never displayed after saving.",
     "agent_count_one": "{{count}} agent",
     "agent_count_other": "{{count}} agents",
     "execution": "Execution",

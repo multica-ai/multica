@@ -1555,6 +1555,7 @@ describe("ApiClient schema fallback", () => {
           plan: "business",
           interval: "year",
           idempotencyKey: "checkout-intent-1",
+          expectedStorageBytes: 200_000_000_000,
         }),
       ).resolves.toEqual({
         requestId: "request-1",
@@ -1571,6 +1572,7 @@ describe("ApiClient schema fallback", () => {
         plan: "business",
         interval: "year",
         idempotency_key: "checkout-intent-1",
+        expected_storage_bytes: 200_000_000_000,
       });
     });
 
@@ -1803,6 +1805,24 @@ describe("workspace subscription contract", () => {
     expect(malformed).not.toBeNull();
     expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
     expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const limits = { seats: 3, pro_bytes: 30, business_bytes: 300, trial_bytes: 200 };
+    stubFetchJson({ ...base, storage_upgrade: limits });
+    expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toEqual({
+      seats: 3, proBytes: 30, businessBytes: 300, trialBytes: 200,
+    });
+    for (const upgrade of [undefined, { ...limits, seats: 0 }, { ...limits, pro_bytes: "30" }]) {
+      stubFetchJson({ ...base, storage_upgrade: upgrade });
+      expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toBeNull();
+    }
   });
 
   it("reads the start-trial action and starts the trial", async () => {

@@ -408,16 +408,21 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
-it("hands the caller's skills to the `/` picker", () => {
+it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });
-  expect(editorProps.last?.enableSlashCommands).toBe(true);
+  expect(editorProps.last?.enableSlashCommands).toBeUndefined();
+  expect(editorProps.last?.slashCommandMode).toBeUndefined();
+  expect(editorProps.last?.disableSkills).toBe(false);
+  expect(editorProps.last?.skillPickerMode).toBe("execute");
   expect(editorProps.last?.slashSkills).toBe(skills);
 });
 
-it("has no `/` picker when the caller passes no skills (Agent Builder)", () => {
+it("disables both `/` and `$` pickers when the caller passes no skills (Agent Builder)", () => {
   renderInput({ draftKeyOverride: "agent-builder:builder-session" });
-  expect(editorProps.last?.enableSlashCommands).toBe(false);
+  expect(editorProps.last?.enableSlashCommands).toBeUndefined();
+  expect(editorProps.last?.slashCommandMode).toBeUndefined();
+  expect(editorProps.last?.disableSkills).toBe(true);
 });
 
 describe("ChatInput annotations", () => {
@@ -1446,12 +1451,13 @@ describe("ChatInput attachment wiring", () => {
     await act(async () => {
       dropHandlers.onDrop?.([new File(["x"], "drop.png", { type: "image/png" })]);
     });
-    const send = await screen.findByRole("button", { name: "Send" });
+    const send = await screen.findByRole("button", { name: isRunning ? "Queue message" : "Send" });
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
 
     await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith(
       caption + "![](/api/attachments/att-42/download)", ["att-42"], expect.any(Function), [attachment],
+      { queue: isRunning, preserveOrder: true },
     ));
     expect(onStop).not.toHaveBeenCalled();
     expect(useChatStore.getState().addInputDraftUpload).toHaveBeenCalledWith(

@@ -1,5 +1,6 @@
 {
   "agents_api": {
+    "api_key": "ContextDB API 密钥",
     "data_disclosure": "任务标题与描述、相关评论、项目上下文、仓库地址和 ref，以及智能体指令。",
     "api_url": "API URL",
     "pass_token_via_environment": "通过会话环境传递 Multica Token",
@@ -31,13 +32,13 @@
       "resume_title": "恢复 ContextDB Agents API",
       "resumed": "ContextDB Agents API 正在启动。",
       "disconnect_title": "断开 ContextDB Agents API",
-      "disconnect_hint": "删除已保存的 PAT，并移除这个运行时。使用它的智能体会被解绑，历史保留。",
+      "disconnect_hint": "删除已保存的凭证，并移除这个运行时。使用它的智能体会被解绑，历史保留。",
       "not_connected_title": "ContextDB Agents API 尚未连接",
       "not_connected_hint": "请工作区管理员连接 ContextDB Agents API。"
     },
     "disconnect_confirm": {
       "title": "断开 ContextDB Agents API？",
-      "description": "已保存的 PAT会被删除，ContextDB Agents API 运行时会被移除。之后要再用 ContextDB Agents API，需要重新连接。",
+      "description": "已保存的凭证会被删除，ContextDB Agents API 运行时会被移除。之后要再用 ContextDB Agents API，需要重新连接。",
       "plan_changed": "ContextDB Agents API 上的智能体有变化，请确认最新列表后再操作。",
       "done": "已断开 ContextDB Agents API"
     }
@@ -727,7 +728,7 @@
     "agent_unavailable": "关联的远端智能体不可用，请重新选择。",
     "save_agent": "保存关联",
     "cancel": "取消",
-    "shared_credentials_hint": "凭证在当前工作区内共享，PAT 加密保存后不再显示。",
+    "shared_credentials_hint": "凭证在当前工作区内共享，加密保存后不再显示。",
     "agent_count_other": "{{count}} 个智能体",
     "execution": "执行设置",
     "concurrency": "并发运行数",

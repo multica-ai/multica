@@ -317,8 +317,8 @@ describe("streaming fence gate in Chat", () => {
     expect(mermaidRenderMock).not.toHaveBeenCalled();
     expect(mermaidLeaf(container)).toBeNull();
 
-    // Users who want to inspect live code can opt in via the Source tab.
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    // Users who want to inspect live code can opt in via the Source button.
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => {
       expect(container.textContent).toContain("flowchart LR");
     });
@@ -558,7 +558,7 @@ describe("streaming fence gate in Chat", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-dynamic-block="html"][data-dynamic-block-generating]')).not.toBeNull();
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => {
       expect(container.querySelector("pre")).not.toBeNull();
     });

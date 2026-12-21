@@ -1,5 +1,6 @@
 {
   "agents_api": {
+    "api_key": "ContextDB API 金鑰",
     "data_disclosure": "任務標題與描述、相關評論、專案上下文、倉庫位址和 ref，以及 AI 代理指令。",
     "api_url": "API URL",
     "pass_token_via_environment": "透過工作階段環境傳遞 Multica Token",
@@ -31,13 +32,13 @@
       "resume_title": "恢復 ContextDB Agents API",
       "resumed": "ContextDB Agents API 正在啟動。",
       "disconnect_title": "斷開 ContextDB Agents API",
-      "disconnect_hint": "刪除已儲存的 PAT，並移除這個執行時。使用它的 AI 代理會被解綁，歷史保留。",
+      "disconnect_hint": "刪除已儲存的憑證，並移除這個執行時。使用它的 AI 代理會被解綁，歷史保留。",
       "not_connected_title": "ContextDB Agents API 尚未連線",
       "not_connected_hint": "請工作區管理員連線 ContextDB Agents API。"
     },
     "disconnect_confirm": {
       "title": "中斷連線 ContextDB Agents API？",
-      "description": "已儲存的 PAT會被刪除，ContextDB Agents API 執行時會被移除。之後要再用 ContextDB Agents API，需要重新連線。",
+      "description": "已儲存的憑證會被刪除，ContextDB Agents API 執行時會被移除。之後要再用 ContextDB Agents API，需要重新連線。",
       "plan_changed": "ContextDB Agents API 上的 AI 代理有變化，請確認最新列表後再操作。",
       "done": "已斷開 ContextDB Agents API"
     }
@@ -727,7 +728,7 @@
     "agent_unavailable": "關聯的遠端 AI 代理不可用，請重新選擇。",
     "save_agent": "儲存關聯",
     "cancel": "取消",
-    "shared_credentials_hint": "憑證在當前工作區內共享，PAT 加密儲存後不再顯示。",
+    "shared_credentials_hint": "憑證在目前的工作區內共用，加密儲存後不再顯示。",
     "agent_count_other": "{{count}} 個 AI 代理",
     "execution": "執行設定",
     "concurrency": "併發執行數",

@@ -17,7 +17,7 @@ import {
 } from "@multica/core/runtimes/agents-api";
 import { Input } from "@multica/ui/components/ui/input";
 import {
-  agentsApiTokenPlaceholder,
+  useAgentsApiCredential,
   PassTokenViaEnvironmentToggle,
 } from "./agents-api-connect-form";
 
@@ -47,6 +47,7 @@ export function AgentsApiConnectionCard({
 }) {
   const { t } = useT("runtimes");
   const check = useCheckAgentsApi(wsId);
+  const savedCredential = useAgentsApiCredential(data.baseUrl);
   const test = () =>
     check.mutate(savedAgentsApiInput(data, t(($) => $.agents_api.cloud_title)), {
       onSuccess: () => toast.success(t(($) => $.managed_connection.check_passed)),
@@ -59,7 +60,7 @@ export function AgentsApiConnectionCard({
   return (
     <ConnectionCard disclosureTitle={t(($) => $.agents_api.data_disclosure_title)} canManage={canManage} checking={check.isPending}
       onCheck={test} disclosure={t(($) => $.agents_api.data_disclosure)}
-      hasToken={data.hasToken}
+      hasToken={data.hasToken} credentialLabel={savedCredential.label}
       endpointFact={<Fact label={t(($) => $.agents_api.api_url)}>{data.baseUrl}</Fact>}
       extraFact={
         <Fact label={t(($) => $.agents_api.token_environment)}>
@@ -95,6 +96,7 @@ function EditAgentsApiConnection({
   );
 
   const baseUrl = apiUrl.trim();
+  const credential = useAgentsApiCredential(baseUrl);
   const trimmedToken = token.trim();
   // A token only works on the site that issued it.
   const needsToken = baseUrl !== data.baseUrl || !data.hasToken;
@@ -140,14 +142,14 @@ function EditAgentsApiConnection({
           </label>
           <label className="block space-y-1.5">
             <span className="block text-caption font-medium">
-              {t(($) => $.managed_connection.connect.token)}
+              {credential.label}
             </span>
             <Input
               type="password"
               autoComplete="new-password"
               value={token}
               required={needsToken}
-              placeholder={agentsApiTokenPlaceholder(baseUrl)}
+              placeholder={credential.placeholder}
               disabled={busy}
               className="font-mono"
               onChange={(event) => {

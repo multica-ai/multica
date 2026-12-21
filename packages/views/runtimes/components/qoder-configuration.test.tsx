@@ -155,7 +155,7 @@ it.each([
   mocks.saveAgentsApiConnection.mockResolvedValue(undefined);
   const client = mount(undefined, "agents_api");
   const apiUrl = await screen.findByLabelText("API URL");
-  const tokenInput = screen.getByLabelText("Personal access token");
+  const tokenInput = screen.getByLabelText("ContextDB API key");
   expect(apiUrl).toHaveValue("https://context-database.aliyuncs.com/");
   expect(tokenInput).toHaveAttribute("placeholder", "ctxdb-…");
   expect(mocks.listAgentsApiEnvironments).not.toHaveBeenCalled();
@@ -210,7 +210,7 @@ it.each([
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const apiUrl = screen.getByLabelText("API URL");
-  const tokenInput = screen.getByLabelText("Personal access token");
+  const tokenInput = screen.getByLabelText(placeholder === "ctxdb-…" ? "ContextDB API key" : "Personal access token");
   const save = screen.getByRole("button", { name: "Test and save" });
   expect(apiUrl).toHaveValue(baseUrl);
   expect(tokenInput).toHaveAttribute("placeholder", placeholder);
@@ -222,10 +222,12 @@ it.each([
     "https://context-database.aliyuncs.com@agents.example.test/",
   ]) {
     fireEvent.change(apiUrl, { target: { value: url } });
+    expect(tokenInput).toHaveAccessibleName("Personal access token");
     expect(tokenInput).toHaveAttribute("placeholder", "pt-…");
     expect(save).toBeDisabled();
   }
   fireEvent.change(apiUrl, { target: { value: "https://context-database.aliyuncs.com/v1/agents-api" } });
+  expect(tokenInput).toHaveAccessibleName("ContextDB API key");
   expect(tokenInput).toHaveAttribute("placeholder", "ctxdb-…");
   client.clear();
 });

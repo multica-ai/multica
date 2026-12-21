@@ -2262,6 +2262,12 @@ describe("CreateIssueModal", () => {
         },
         billingInterval: null,
         humanMembers: 1,
+        storageUpgrade: {
+          seats: 1,
+          proBytes: 10_000_000_000,
+          businessBytes: 100_000_000_000,
+          trialBytes: 100_000_000_000,
+        },
         seatCapacity: null,
         cancelAtPeriodEnd: false,
         graceUntil: null,

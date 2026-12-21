@@ -235,6 +235,13 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
+  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  storageUpgrade?: {
+    seats: number;
+    proBytes: number;
+    businessBytes: number;
+    trialBytes: number | null;
+  } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
   billingInterval: WorkspaceSubscriptionInterval | null;
   /** Authoritative current human-member count. Agents never take a seat. */
@@ -437,6 +444,8 @@ export interface WorkspaceAutopilotAddonCheckout {
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutRequest {
+  /** Optional precondition only. The server still chooses the seat count. */
+  expectedStorageBytes?: number;
   plan: WorkspaceSubscriptionPaidPlan;
   interval: WorkspaceSubscriptionInterval;
   idempotencyKey: string;

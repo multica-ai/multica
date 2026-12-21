@@ -1,5 +1,6 @@
 {
   "agents_api": {
+    "api_key": "API-ключ ContextDB",
     "data_disclosure": "Название и описание задачи, относящиеся к ней комментарии, контекст проекта, URL и Git-ссылки репозиториев, а также инструкции агента.",
     "api_url": "URL API",
     "pass_token_via_environment": "Передавать токен Multica через окружение сеанса",
@@ -34,13 +35,13 @@
       "resume_title": "Возобновить ContextDB Agents API",
       "resumed": "ContextDB Agents API запускается.",
       "disconnect_title": "Отключить ContextDB Agents API",
-      "disconnect_hint": "Удалить сохранённые PAT и эту среду выполнения. Агенты будут отвязаны, их история сохранится.",
+      "disconnect_hint": "Удалить сохранённый ключ и эту среду выполнения. Агенты будут отвязаны, их история сохранится.",
       "not_connected_title": "ContextDB Agents API не подключён",
       "not_connected_hint": "Попросите администратора рабочего пространства подключить ContextDB Agents API."
     },
     "disconnect_confirm": {
       "title": "Отключить ContextDB Agents API?",
-      "description": "Сохранённый PAT и среда выполнения ContextDB Agents API будут удалены. Для повторного использования ContextDB Agents API потребуется подключить заново.",
+      "description": "Сохранённый ключ и среда выполнения ContextDB Agents API будут удалены. Для повторного использования ContextDB Agents API потребуется подключить заново.",
       "plan_changed": "Список агентов ContextDB Agents API изменился. Проверьте его и подтвердите снова.",
       "done": "ContextDB Agents API отключён"
     }
@@ -772,7 +773,7 @@
     "agent_unavailable": "Привязанный удалённый агент недоступен. Выберите другого агента.",
     "save_agent": "Сохранить привязку",
     "cancel": "Отмена",
-    "shared_credentials_hint": "Учётные данные общие для рабочего пространства. PAT хранятся в зашифрованном виде и не показываются после сохранения.",
+    "shared_credentials_hint": "Учётные данные общие для рабочего пространства. Они хранятся в зашифрованном виде и не показываются после сохранения.",
     "agent_count_one": "{{count}} агент",
     "agent_count_other": "{{count}} агента",
     "execution": "Выполнение",
