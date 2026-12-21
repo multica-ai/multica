@@ -1110,6 +1110,8 @@ export function CreateProjectModal({
                       side="bottom"
                       align="start"
                       sideOffset={6}
+                      collisionPadding={12}
+                      collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
                       data-testid="create-project-lead-agent-popover"
                       className="w-(--anchor-width) max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0"
                     >

@@ -194,6 +194,8 @@ export function ProjectWorkbenchLeadPicker({
                 side="bottom"
                 align="start"
                 sideOffset={6}
+                collisionPadding={12}
+                collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
                 data-testid="adopt-lead-agent-dropdown"
                 className="w-(--anchor-width) max-h-[min(340px,var(--available-height))] gap-0 overflow-hidden p-0"
               >
@@ -311,7 +313,7 @@ export function ProjectWorkbenchLeadPicker({
         )}
         <ChevronDown className="size-3 text-faint-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[320px] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[320px] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
         <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
           {t(($) => $.workbench.lead_swap_hint)}
         </div>

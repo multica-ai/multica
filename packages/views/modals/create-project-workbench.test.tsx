@@ -205,9 +205,13 @@ vi.mock("@multica/ui/components/ui/popover", () => {
     },
     PopoverContent: ({
       children,
+      side,
+      collisionAvoidance,
       "data-testid": testId,
     }: {
       children: React.ReactNode;
+      side?: string;
+      collisionAvoidance?: { side?: string; align?: string; fallbackAxisSide?: string };
       "data-testid"?: string;
     }) => {
       const { open, setOpen } = React.useContext(PopoverCtx);
@@ -215,6 +219,8 @@ vi.mock("@multica/ui/components/ui/popover", () => {
       return (
         <div
           data-testid={testId}
+          data-side={side}
+          data-collision-side={collisionAvoidance?.side}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               setOpen(false, "escape-key", e.nativeEvent);
@@ -488,5 +494,53 @@ describe("CreateProjectModal workbench flow", () => {
     );
     await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
     expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
+  });
+
+  it("keeps the 20-agent dropdown anchored below the trigger across 20 -> 1 -> 20 search and closes cleanly on Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const twentyAgents: Agent[] = [
+      { ...AGENT_1, id: "agent-liming", name: "李明", description: "Synthesis" },
+      ...Array.from({ length: 19 }, (_, idx) => ({
+        ...AGENT_1,
+        id: `agent-opt-${idx + 1}`,
+        name: `Option ${idx + 1}`,
+        description: "Daily reviews",
+      })),
+    ];
+    renderModal({ agents: twentyAgents, onClose });
+
+    await user.type(screen.getByPlaceholderText(/project title/i), "Rehearsal");
+    await user.type(
+      screen.getByPlaceholderText(/add goal or initial context/i),
+      "Description before choosing a lead",
+    );
+
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    const popover = screen.getByTestId("create-project-lead-agent-popover");
+    expect(popover).toHaveAttribute("data-side", "bottom");
+    expect(popover).toHaveAttribute("data-collision-side", "none");
+
+    const listbox = screen.getByRole("listbox");
+    expect(listbox.className).toContain("overflow-y-auto");
+    expect(listbox.className).not.toContain("h-[268px]");
+    expect(screen.getByTestId("lead-agent-create-new").parentElement?.className).toContain("shrink-0");
+    expect(screen.getAllByRole("option")).toHaveLength(20);
+
+    const search = screen.getByTestId("lead-agent-picker-search");
+    await user.type(search, "liming");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByTestId("lead-agent-option-agent-liming")).toBeTruthy();
+
+    await user.clear(search);
+    expect(screen.getAllByRole("option")).toHaveLength(20);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("create-project-lead-agent-popover")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText(/project title/i)).toHaveValue("Rehearsal");
+    expect(screen.getByPlaceholderText(/add goal or initial context/i)).toHaveValue(
+      "Description before choosing a lead",
+    );
   });
 });
