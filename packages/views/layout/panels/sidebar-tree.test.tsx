@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { setApiInstance } from "@multica/core/api";
+import type { ApiClient } from "@multica/core/api/client";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { SidebarIssuesRequest } from "@multica/core/issues/sidebar-list";
@@ -11,6 +13,7 @@ import { workspaceWaitingSummariesOptions, workspaceWakeupSummariesOptions } fro
 import type { AgentTask, Issue, IssueUnread, IssueWaitingSummaryRow, IssueWakeupSummaryRow } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { PanelBody } from "../panel-nav";
 import { SidebarIssueList, TreeRow } from "./sidebar-tree";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -164,9 +167,136 @@ describe("SidebarIssueList", () => {
     expect(rows()).toHaveLength(15);
     fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
     expect(rows()).toHaveLength(18);
+    expect(screen.getByRole("button", { name: "Show less" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(rows()).toHaveLength(5);
+  });
+
+  it("pulls scroll back into view when Show less collapses a scrolled list inside PanelBody", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const all = issues(18);
+    for (const limit of [5, 15, 25]) {
+      qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, limit), { issues: all.slice(0, limit), total: 18 });
+    }
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <PanelBody>
+            <SidebarIssueList
+              id="list"
+              wsId="ws-1"
+              source={SOURCE}
+              params={PARAMS}
+              activeIssueId="issue-2"
+              onCollapse={vi.fn()}
+            />
+          </PanelBody>
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+
+    const scroller = container.firstElementChild as HTMLElement;
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    const showLess = screen.getByRole("button", { name: "Show less" });
+    expect(showLess.parentElement!.tagName).toBe("LI");
+    expect(showLess.parentElement!.className).toContain("-ml-[9px]");
+
+    scroller.scrollTop = 600;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 240, width: 240, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    Object.defineProperty(list, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: -400, bottom: -250, height: 150, left: 0, right: 240, width: 240, x: 0, y: -400, toJSON: () => ({}) }),
+    });
+
+    fireEvent.click(showLess);
+    expect(rows()).toHaveLength(5);
+    // nextTop = 600 + (-250 - 300) + 16 = 66
+    expect(scroller.scrollTop).toBe(66);
+  });
+
+  it("waits for a cold first page before pulling scroll back on Show less", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const all = issues(18);
+    for (const limit of [5, 15, 25]) {
+      qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, limit), { issues: all.slice(0, limit), total: 18 });
+    }
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+    let resolveFirstPage!: () => void;
+    const firstPage = new Promise<void>((resolve) => {
+      resolveFirstPage = resolve;
+    });
+    setApiInstance({
+      listIssueTableRows: vi.fn(async () => {
+        await firstPage;
+        return { total: 18, rows: all.slice(0, 5).map((issue) => ({ issue })), next_cursor: null };
+      }),
+    } as unknown as ApiClient);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <PanelBody>
+            <SidebarIssueList
+              id="list"
+              wsId="ws-1"
+              source={SOURCE}
+              params={PARAMS}
+              activeIssueId="issue-2"
+              onCollapse={vi.fn()}
+            />
+          </PanelBody>
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+    // The first page was dropped from the cache while the list sat expanded.
+    qc.removeQueries({ queryKey: issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), exact: true });
+
+    const scroller = container.firstElementChild as HTMLElement;
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    scroller.scrollTop = 600;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 240, width: 240, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    // While the expanded rows linger as placeholder data, the list still runs
+    // far past the panel; measuring now would scroll toward its old end.
+    let listRect = { top: -400, bottom: 500 };
+    Object.defineProperty(list, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ ...listRect, height: listRect.bottom - listRect.top, left: 0, right: 240, width: 240, x: 0, y: listRect.top, toJSON: () => ({}) }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(rows()).toHaveLength(18);
+    expect(scroller.scrollTop).toBe(600);
+
+    listRect = { top: -400, bottom: -250 };
+    await act(async () => {
+      resolveFirstPage();
+    });
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    // nextTop = 600 + (-250 - 300) + 16 = 66
+    expect(scroller.scrollTop).toBe(66);
+    expect(screen.getByRole("button", { name: "Load more 13" })).toBeInTheDocument();
   });
 
   it("offers neither control when everything fits", () => {
