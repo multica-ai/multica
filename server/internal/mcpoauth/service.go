@@ -380,14 +380,16 @@ func (s *Service) HandleGetClientInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 type authorizeDecisionRequest struct {
-	ClientID            string `json:"client_id"`
-	RedirectURI         string `json:"redirect_uri"`
-	CodeChallenge       string `json:"code_challenge"`
-	CodeChallengeMethod string `json:"code_challenge_method"`
-	State               string `json:"state"`
-	WorkspaceID         string `json:"workspace_id"`
-	Access              string `json:"access"` // "rw" | "ro"
-	Resource            string `json:"resource"`
+	ClientID            string   `json:"client_id"`
+	RedirectURI         string   `json:"redirect_uri"`
+	CodeChallenge       string   `json:"code_challenge"`
+	CodeChallengeMethod string   `json:"code_challenge_method"`
+	State               string   `json:"state"`
+	WorkspaceID         string   `json:"workspace_id"`
+	WorkspaceIDs        []string `json:"workspace_ids"`
+	AllWorkspaces       bool     `json:"all_workspaces"`
+	Access              string   `json:"access"` // "rw" | "ro"
+	Resource            string   `json:"resource"`
 }
 
 // HandleAuthorize approves an OAuth 2.1 authorization request from a signed-in
@@ -424,6 +426,9 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 	req.CodeChallenge = strings.TrimSpace(req.CodeChallenge)
 	req.CodeChallengeMethod = strings.TrimSpace(req.CodeChallengeMethod)
 	req.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
+	for i := range req.WorkspaceIDs {
+		req.WorkspaceIDs[i] = strings.TrimSpace(req.WorkspaceIDs[i])
+	}
 	req.Access = strings.TrimSpace(req.Access)
 	req.Resource = strings.TrimSpace(req.Resource)
 
@@ -460,38 +465,66 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wsUUID, err := parseUUID(req.WorkspaceID)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "valid workspace_id is required")
+	workspaceIDs := req.WorkspaceIDs
+	if req.WorkspaceID != "" && len(workspaceIDs) == 0 {
+		workspaceIDs = []string{req.WorkspaceID}
+	}
+	if lockedSlug != "" && (req.AllWorkspaces || len(workspaceIDs) != 1) {
+		writeJSONError(w, http.StatusBadRequest, "workspace-scoped MCP endpoints require exactly one workspace")
 		return
 	}
-
-	member, err := s.queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-		UserID:      userUUID,
-		WorkspaceID: wsUUID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeJSONError(w, http.StatusForbidden, "you are not a member of the selected workspace")
+	if len(workspaceIDs) == 0 && !req.AllWorkspaces {
+		writeJSONError(w, http.StatusBadRequest, "at least one workspace is required")
+		return
+	}
+	parsedWorkspaceIDs := make([]pgtype.UUID, 0, len(workspaceIDs))
+	seenWorkspaceIDs := make(map[string]struct{}, len(workspaceIDs))
+	for _, workspaceID := range workspaceIDs {
+		wsUUID, parseErr := parseUUID(workspaceID)
+		if parseErr != nil {
+			writeJSONError(w, http.StatusBadRequest, "workspace_ids must contain valid workspace IDs")
 			return
 		}
-		writeJSONError(w, http.StatusInternalServerError, "failed to verify workspace membership")
+		key := util.UUIDToString(wsUUID)
+		if _, duplicate := seenWorkspaceIDs[key]; duplicate {
+			writeJSONError(w, http.StatusBadRequest, "workspace_ids must not contain duplicates")
+			return
+		}
+		seenWorkspaceIDs[key] = struct{}{}
+		member, memberErr := s.queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{UserID: userUUID, WorkspaceID: wsUUID})
+		if memberErr != nil {
+			if errors.Is(memberErr, pgx.ErrNoRows) {
+				writeJSONError(w, http.StatusForbidden, "you are not a member of every selected workspace")
+				return
+			}
+			writeJSONError(w, http.StatusInternalServerError, "failed to verify workspace membership")
+			return
+		}
+		if member.Role == "guest" {
+			writeJSONError(w, http.StatusForbidden, "guests cannot authorize MCP clients")
+			return
+		}
+		ws, wsErr := s.queries.GetWorkspace(r.Context(), wsUUID)
+		if wsErr != nil {
+			writeJSONError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		if lockedSlug != "" && !strings.EqualFold(ws.Slug, lockedSlug) {
+			writeJSONError(w, http.StatusBadRequest, "selected workspace does not match the requested MCP endpoint")
+			return
+		}
+		parsedWorkspaceIDs = append(parsedWorkspaceIDs, wsUUID)
+	}
+	if req.AllWorkspaces && lockedSlug != "" {
+		writeJSONError(w, http.StatusBadRequest, "all workspaces is only available on the global MCP endpoint")
 		return
 	}
-	if member.Role == "guest" {
-		writeJSONError(w, http.StatusForbidden, "guests cannot authorize MCP clients")
+	if len(parsedWorkspaceIDs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "select at least one workspace before authorizing")
 		return
 	}
-
-	ws, err := s.queries.GetWorkspace(r.Context(), wsUUID)
-	if err != nil {
-		writeJSONError(w, http.StatusNotFound, "workspace not found")
-		return
-	}
-	if lockedSlug != "" && !strings.EqualFold(ws.Slug, lockedSlug) {
-		writeJSONError(w, http.StatusBadRequest, "selected workspace does not match the requested MCP endpoint")
-		return
-	}
+	primaryWorkspaceID := parsedWorkspaceIDs[0]
+	workspaceIDsJSON, _ := json.Marshal(parsedWorkspaceIDs)
 
 	var scopes []string
 	switch req.Access {
@@ -515,7 +548,9 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		CodeHash:      auth.HashToken(rawCode),
 		ClientID:      client.ClientID,
 		UserID:        userUUID,
-		WorkspaceID:   wsUUID,
+		WorkspaceID:   primaryWorkspaceID,
+		WorkspaceIds:  workspaceIDsJSON,
+		AllWorkspaces: req.AllWorkspaces,
 		Scopes:        scopes,
 		RedirectUri:   req.RedirectURI,
 		CodeChallenge: req.CodeChallenge,
@@ -889,35 +924,41 @@ func (s *Service) issueInitialGrantAndTokens(ctx context.Context, client db.McpO
 	now := time.Now().UTC()
 	runInTx := func(q *db.Queries) error {
 		grant, err := q.CreateMCPOAuthGrant(ctx, db.CreateMCPOAuthGrantParams{
-			UserID:      code.UserID,
-			WorkspaceID: code.WorkspaceID,
-			ClientID:    client.ClientID,
-			ClientName:  client.ClientName,
-			Scopes:      code.Scopes,
-			Resource:    resource,
+			UserID:        code.UserID,
+			WorkspaceID:   code.WorkspaceID,
+			WorkspaceIds:  code.WorkspaceIds,
+			AllWorkspaces: code.AllWorkspaces,
+			ClientID:      client.ClientID,
+			ClientName:    client.ClientName,
+			Scopes:        code.Scopes,
+			Resource:      resource,
 		})
 		if err != nil {
 			return err
 		}
 		if _, err := q.CreateMCPOAuthToken(ctx, db.CreateMCPOAuthTokenParams{
-			GrantID:     grant.ID,
-			UserID:      code.UserID,
-			WorkspaceID: code.WorkspaceID,
-			TokenHash:   auth.HashToken(accessToken),
-			TokenPrefix: tokenPrefix(accessToken),
-			TokenType:   "access",
-			ExpiresAt:   pgtype.Timestamptz{Time: now.Add(accessTokenTTL), Valid: true},
+			GrantID:       grant.ID,
+			UserID:        code.UserID,
+			WorkspaceID:   code.WorkspaceID,
+			WorkspaceIds:  code.WorkspaceIds,
+			AllWorkspaces: code.AllWorkspaces,
+			TokenHash:     auth.HashToken(accessToken),
+			TokenPrefix:   tokenPrefix(accessToken),
+			TokenType:     "access",
+			ExpiresAt:     pgtype.Timestamptz{Time: now.Add(accessTokenTTL), Valid: true},
 		}); err != nil {
 			return err
 		}
 		if _, err := q.CreateMCPOAuthToken(ctx, db.CreateMCPOAuthTokenParams{
-			GrantID:     grant.ID,
-			UserID:      code.UserID,
-			WorkspaceID: code.WorkspaceID,
-			TokenHash:   auth.HashToken(refreshToken),
-			TokenPrefix: tokenPrefix(refreshToken),
-			TokenType:   "refresh",
-			ExpiresAt:   pgtype.Timestamptz{Time: now.Add(refreshTokenTTL), Valid: true},
+			GrantID:       grant.ID,
+			UserID:        code.UserID,
+			WorkspaceID:   code.WorkspaceID,
+			WorkspaceIds:  code.WorkspaceIds,
+			AllWorkspaces: code.AllWorkspaces,
+			TokenHash:     auth.HashToken(refreshToken),
+			TokenPrefix:   tokenPrefix(refreshToken),
+			TokenType:     "refresh",
+			ExpiresAt:     pgtype.Timestamptz{Time: now.Add(refreshTokenTTL), Valid: true},
 		}); err != nil {
 			return err
 		}
@@ -965,24 +1006,28 @@ func (s *Service) rotateRefreshToken(ctx context.Context, row db.GetMCPOAuthToke
 			return err
 		}
 		if _, err := q.CreateMCPOAuthToken(ctx, db.CreateMCPOAuthTokenParams{
-			GrantID:     row.GrantID,
-			UserID:      row.UserID,
-			WorkspaceID: row.WorkspaceID,
-			TokenHash:   auth.HashToken(newAccess),
-			TokenPrefix: tokenPrefix(newAccess),
-			TokenType:   "access",
-			ExpiresAt:   pgtype.Timestamptz{Time: now.Add(accessTokenTTL), Valid: true},
+			GrantID:       row.GrantID,
+			UserID:        row.UserID,
+			WorkspaceID:   row.WorkspaceID,
+			WorkspaceIds:  row.WorkspaceIds,
+			AllWorkspaces: row.AllWorkspaces,
+			TokenHash:     auth.HashToken(newAccess),
+			TokenPrefix:   tokenPrefix(newAccess),
+			TokenType:     "access",
+			ExpiresAt:     pgtype.Timestamptz{Time: now.Add(accessTokenTTL), Valid: true},
 		}); err != nil {
 			return err
 		}
 		if _, err := q.CreateMCPOAuthToken(ctx, db.CreateMCPOAuthTokenParams{
-			GrantID:     row.GrantID,
-			UserID:      row.UserID,
-			WorkspaceID: row.WorkspaceID,
-			TokenHash:   auth.HashToken(newRefresh),
-			TokenPrefix: tokenPrefix(newRefresh),
-			TokenType:   "refresh",
-			ExpiresAt:   pgtype.Timestamptz{Time: now.Add(refreshTokenTTL), Valid: true},
+			GrantID:       row.GrantID,
+			UserID:        row.UserID,
+			WorkspaceID:   row.WorkspaceID,
+			WorkspaceIds:  row.WorkspaceIds,
+			AllWorkspaces: row.AllWorkspaces,
+			TokenHash:     auth.HashToken(newRefresh),
+			TokenPrefix:   tokenPrefix(newRefresh),
+			TokenType:     "refresh",
+			ExpiresAt:     pgtype.Timestamptz{Time: now.Add(refreshTokenTTL), Valid: true},
 		}); err != nil {
 			return err
 		}

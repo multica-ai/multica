@@ -17,7 +17,7 @@ SET consumed_at = now()
 WHERE code_hash = $1
   AND consumed_at IS NULL
   AND expires_at > now()
-RETURNING code_hash, client_id, user_id, workspace_id, scopes, redirect_uri, code_challenge, resource, expires_at, consumed_at, created_at
+RETURNING code_hash, client_id, user_id, workspace_id, scopes, redirect_uri, code_challenge, resource, expires_at, consumed_at, created_at, workspace_ids, all_workspaces
 `
 
 func (q *Queries) ConsumeMCPOAuthAuthCode(ctx context.Context, codeHash string) (McpOauthAuthCode, error) {
@@ -35,6 +35,8 @@ func (q *Queries) ConsumeMCPOAuthAuthCode(ctx context.Context, codeHash string) 
 		&i.ExpiresAt,
 		&i.ConsumedAt,
 		&i.CreatedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 	)
 	return i, err
 }
@@ -45,14 +47,16 @@ INSERT INTO mcp_oauth_auth_code (
     client_id,
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     scopes,
     redirect_uri,
     code_challenge,
     resource,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING code_hash, client_id, user_id, workspace_id, scopes, redirect_uri, code_challenge, resource, expires_at, consumed_at, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING code_hash, client_id, user_id, workspace_id, scopes, redirect_uri, code_challenge, resource, expires_at, consumed_at, created_at, workspace_ids, all_workspaces
 `
 
 type CreateMCPOAuthAuthCodeParams struct {
@@ -60,6 +64,8 @@ type CreateMCPOAuthAuthCodeParams struct {
 	ClientID      string             `json:"client_id"`
 	UserID        pgtype.UUID        `json:"user_id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
 	Scopes        []string           `json:"scopes"`
 	RedirectUri   string             `json:"redirect_uri"`
 	CodeChallenge string             `json:"code_challenge"`
@@ -73,6 +79,8 @@ func (q *Queries) CreateMCPOAuthAuthCode(ctx context.Context, arg CreateMCPOAuth
 		arg.ClientID,
 		arg.UserID,
 		arg.WorkspaceID,
+		arg.WorkspaceIds,
+		arg.AllWorkspaces,
 		arg.Scopes,
 		arg.RedirectUri,
 		arg.CodeChallenge,
@@ -92,6 +100,8 @@ func (q *Queries) CreateMCPOAuthAuthCode(ctx context.Context, arg CreateMCPOAuth
 		&i.ExpiresAt,
 		&i.ConsumedAt,
 		&i.CreatedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 	)
 	return i, err
 }
@@ -145,28 +155,34 @@ const createMCPOAuthGrant = `-- name: CreateMCPOAuthGrant :one
 INSERT INTO mcp_oauth_grant (
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     client_id,
     client_name,
     scopes,
     resource
 )
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, user_id, workspace_id, client_id, client_name, scopes, resource, last_used_at, created_at, revoked_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, user_id, workspace_id, client_id, client_name, scopes, resource, last_used_at, created_at, revoked_at, workspace_ids, all_workspaces
 `
 
 type CreateMCPOAuthGrantParams struct {
-	UserID      pgtype.UUID `json:"user_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	ClientID    string      `json:"client_id"`
-	ClientName  string      `json:"client_name"`
-	Scopes      []string    `json:"scopes"`
-	Resource    string      `json:"resource"`
+	UserID        pgtype.UUID `json:"user_id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	WorkspaceIds  []byte      `json:"workspace_ids"`
+	AllWorkspaces bool        `json:"all_workspaces"`
+	ClientID      string      `json:"client_id"`
+	ClientName    string      `json:"client_name"`
+	Scopes        []string    `json:"scopes"`
+	Resource      string      `json:"resource"`
 }
 
 func (q *Queries) CreateMCPOAuthGrant(ctx context.Context, arg CreateMCPOAuthGrantParams) (McpOauthGrant, error) {
 	row := q.db.QueryRow(ctx, createMCPOAuthGrant,
 		arg.UserID,
 		arg.WorkspaceID,
+		arg.WorkspaceIds,
+		arg.AllWorkspaces,
 		arg.ClientID,
 		arg.ClientName,
 		arg.Scopes,
@@ -184,6 +200,8 @@ func (q *Queries) CreateMCPOAuthGrant(ctx context.Context, arg CreateMCPOAuthGra
 		&i.LastUsedAt,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 	)
 	return i, err
 }
@@ -193,23 +211,27 @@ INSERT INTO mcp_oauth_token (
     grant_id,
     user_id,
     workspace_id,
+  workspace_ids,
+  all_workspaces,
     token_hash,
     token_prefix,
     token_type,
     expires_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, grant_id, user_id, workspace_id, token_hash, token_prefix, token_type, expires_at, rotated_at, revoked_at, created_at
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, grant_id, user_id, workspace_id, token_hash, token_prefix, token_type, expires_at, rotated_at, revoked_at, created_at, workspace_ids, all_workspaces
 `
 
 type CreateMCPOAuthTokenParams struct {
-	GrantID     pgtype.UUID        `json:"grant_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	TokenHash   string             `json:"token_hash"`
-	TokenPrefix string             `json:"token_prefix"`
-	TokenType   string             `json:"token_type"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	GrantID       pgtype.UUID        `json:"grant_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
+	TokenHash     string             `json:"token_hash"`
+	TokenPrefix   string             `json:"token_prefix"`
+	TokenType     string             `json:"token_type"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 }
 
 func (q *Queries) CreateMCPOAuthToken(ctx context.Context, arg CreateMCPOAuthTokenParams) (McpOauthToken, error) {
@@ -217,6 +239,8 @@ func (q *Queries) CreateMCPOAuthToken(ctx context.Context, arg CreateMCPOAuthTok
 		arg.GrantID,
 		arg.UserID,
 		arg.WorkspaceID,
+		arg.WorkspaceIds,
+		arg.AllWorkspaces,
 		arg.TokenHash,
 		arg.TokenPrefix,
 		arg.TokenType,
@@ -235,6 +259,8 @@ func (q *Queries) CreateMCPOAuthToken(ctx context.Context, arg CreateMCPOAuthTok
 		&i.RotatedAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 	)
 	return i, err
 }
@@ -255,6 +281,8 @@ SELECT
     t.grant_id,
     t.user_id,
     t.workspace_id,
+    t.workspace_ids,
+    t.all_workspaces,
     t.token_prefix,
     t.expires_at,
     g.client_id,
@@ -271,16 +299,18 @@ WHERE t.token_hash = $1
 `
 
 type GetActiveMCPOAuthAccessTokenByHashRow struct {
-	TokenID     pgtype.UUID        `json:"token_id"`
-	GrantID     pgtype.UUID        `json:"grant_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	TokenPrefix string             `json:"token_prefix"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	ClientID    string             `json:"client_id"`
-	ClientName  string             `json:"client_name"`
-	Scopes      []string           `json:"scopes"`
-	Resource    string             `json:"resource"`
+	TokenID       pgtype.UUID        `json:"token_id"`
+	GrantID       pgtype.UUID        `json:"grant_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
+	TokenPrefix   string             `json:"token_prefix"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	ClientID      string             `json:"client_id"`
+	ClientName    string             `json:"client_name"`
+	Scopes        []string           `json:"scopes"`
+	Resource      string             `json:"resource"`
 }
 
 func (q *Queries) GetActiveMCPOAuthAccessTokenByHash(ctx context.Context, tokenHash string) (GetActiveMCPOAuthAccessTokenByHashRow, error) {
@@ -291,6 +321,8 @@ func (q *Queries) GetActiveMCPOAuthAccessTokenByHash(ctx context.Context, tokenH
 		&i.GrantID,
 		&i.UserID,
 		&i.WorkspaceID,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 		&i.TokenPrefix,
 		&i.ExpiresAt,
 		&i.ClientID,
@@ -323,7 +355,7 @@ func (q *Queries) GetMCPOAuthClient(ctx context.Context, clientID string) (McpOa
 }
 
 const getMCPOAuthGrantByID = `-- name: GetMCPOAuthGrantByID :one
-SELECT id, user_id, workspace_id, client_id, client_name, scopes, resource, last_used_at, created_at, revoked_at FROM mcp_oauth_grant
+SELECT id, user_id, workspace_id, client_id, client_name, scopes, resource, last_used_at, created_at, revoked_at, workspace_ids, all_workspaces FROM mcp_oauth_grant
 WHERE id = $1
 `
 
@@ -341,13 +373,15 @@ func (q *Queries) GetMCPOAuthGrantByID(ctx context.Context, id pgtype.UUID) (Mcp
 		&i.LastUsedAt,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 	)
 	return i, err
 }
 
 const getMCPOAuthTokenByHash = `-- name: GetMCPOAuthTokenByHash :one
 SELECT
-    t.id, t.grant_id, t.user_id, t.workspace_id, t.token_hash, t.token_prefix, t.token_type, t.expires_at, t.rotated_at, t.revoked_at, t.created_at,
+    t.id, t.grant_id, t.user_id, t.workspace_id, t.token_hash, t.token_prefix, t.token_type, t.expires_at, t.rotated_at, t.revoked_at, t.created_at, t.workspace_ids, t.all_workspaces,
     g.client_id,
     g.client_name,
     g.scopes,
@@ -370,6 +404,8 @@ type GetMCPOAuthTokenByHashRow struct {
 	RotatedAt      pgtype.Timestamptz `json:"rotated_at"`
 	RevokedAt      pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	WorkspaceIds   []byte             `json:"workspace_ids"`
+	AllWorkspaces  bool               `json:"all_workspaces"`
 	ClientID       string             `json:"client_id"`
 	ClientName     string             `json:"client_name"`
 	Scopes         []string           `json:"scopes"`
@@ -392,6 +428,8 @@ func (q *Queries) GetMCPOAuthTokenByHash(ctx context.Context, tokenHash string) 
 		&i.RotatedAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.WorkspaceIds,
+		&i.AllWorkspaces,
 		&i.ClientID,
 		&i.ClientName,
 		&i.Scopes,
@@ -403,7 +441,7 @@ func (q *Queries) GetMCPOAuthTokenByHash(ctx context.Context, tokenHash string) 
 
 const listActiveMCPOAuthGrantsByUser = `-- name: ListActiveMCPOAuthGrantsByUser :many
 SELECT
-    g.id, g.user_id, g.workspace_id, g.client_id, g.client_name, g.scopes, g.resource, g.last_used_at, g.created_at, g.revoked_at,
+    g.id, g.user_id, g.workspace_id, g.client_id, g.client_name, g.scopes, g.resource, g.last_used_at, g.created_at, g.revoked_at, g.workspace_ids, g.all_workspaces,
     COALESCE(w.name, '') AS workspace_name,
     COALESCE(w.slug, '') AS workspace_slug
 FROM mcp_oauth_grant g
@@ -424,6 +462,8 @@ type ListActiveMCPOAuthGrantsByUserRow struct {
 	LastUsedAt    pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	WorkspaceIds  []byte             `json:"workspace_ids"`
+	AllWorkspaces bool               `json:"all_workspaces"`
 	WorkspaceName string             `json:"workspace_name"`
 	WorkspaceSlug string             `json:"workspace_slug"`
 }
@@ -448,6 +488,8 @@ func (q *Queries) ListActiveMCPOAuthGrantsByUser(ctx context.Context, userID pgt
 			&i.LastUsedAt,
 			&i.CreatedAt,
 			&i.RevokedAt,
+			&i.WorkspaceIds,
+			&i.AllWorkspaces,
 			&i.WorkspaceName,
 			&i.WorkspaceSlug,
 		); err != nil {
