@@ -247,9 +247,9 @@ export function useIsIssuePeeked(issueId: string) {
   return useContext(IssuePeekIdContext) === issueId;
 }
 
-export function useIsIssuePeekAnchor(anchorId: string) {
+export function useIsIssuePeekAnchor(anchorId?: string) {
   const activeAnchor = useContext(IssuePeekAnchorContext);
-  return activeAnchor !== null && activeAnchor === anchorId;
+  return anchorId !== undefined && activeAnchor !== null && activeAnchor === anchorId;
 }
 
 export function useIssuePeekPosition() {

@@ -240,6 +240,12 @@ describe("ProjectWorkbench single-point mention highlight", () => {
       .querySelector("a.issue-mention");
     expect(detailLink).not.toHaveAttribute("data-peeked");
 
+    // Plain clicking the self-reference must not steal the active chat anchor.
+    fireEvent.click(detailLink!);
+    expect(chip2).toHaveAttribute("data-peeked");
+    expect(detailLink).not.toHaveAttribute("data-peeked");
+    expect(detailMounts).toHaveBeenCalledTimes(1);
+
     // Click first mention of the SAME issue -> moves anchor to chip1 WITHOUT remounting IssueDetail.
     fireEvent.click(chip1!);
     expect(chip1).toHaveAttribute("data-peeked");

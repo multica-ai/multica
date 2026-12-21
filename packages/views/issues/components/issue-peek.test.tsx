@@ -20,11 +20,14 @@ import {
   DOCKED_PEEK_WIDTH,
   useIssueOpeningStore,
 } from "@multica/core/issues/stores/issue-opening-store";
+import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
+import { IssueMentionCard } from "./issue-mention-card";
 import { IssuePeekHost } from "./issue-peek";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}` }),
 }));
 
@@ -418,6 +421,37 @@ describe("IssuePeekHost", () => {
     fireEvent.pointerLeave(screen.getByText("card i-3").parentElement!);
     fireEvent.keyDown(document.body, { key: " " });
     expect(panel()).toBeNull();
+  });
+
+  it("opens and closes a side peek via Shift+Click on a self-referencing mention without ever highlighting it", async () => {
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost>
+            <CurrentIssueRenderContextProvider value={{ id: "i-1", identifier: "MUL-1" }}>
+              <IssuePeekAnchorScope scope="detail-body">
+                <IssueMentionCard issueId="i-1" fallbackLabel="MUL-1" anchorKey="0" />
+              </IssuePeekAnchorScope>
+            </CurrentIssueRenderContextProvider>
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+
+    const selfLink = screen.getByRole("link");
+    expect(panel()).toBeNull();
+    expect(selfLink).not.toHaveAttribute("data-peeked");
+
+    // First Shift+Click opens the side peek for the same issue; self-reference stays unhighlighted.
+    fireEvent.click(selfLink, { shiftKey: true });
+    expect(panel()).not.toBeNull();
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+    expect(selfLink).not.toHaveAttribute("data-peeked");
+
+    // Second Shift+Click closes the side peek; self-reference remains unhighlighted.
+    fireEvent.click(selfLink, { shiftKey: true });
+    await waitForClosed();
+    expect(selfLink).not.toHaveAttribute("data-peeked");
   });
 });
 

@@ -78,10 +78,22 @@ function CurrentIssueChipContent({ identifier }: { identifier: string }) {
  */
 export function IssueMentionCard({ issueId, fallbackLabel, anchorKey }: IssueMentionCardProps) {
   const anchorId = useIssuePeekAnchorId(anchorKey);
+  const currentIssue = useCurrentIssueRenderContext();
+  const currentIdentifier =
+    currentIssue && issueId === currentIssue.id
+      ? currentIssue.identifier
+      : null;
+  // A self-reference inside an issue's own detail body never anchors a highlight.
+  const mentionAnchorId = currentIdentifier === null ? anchorId : undefined;
   return (
     <IssueContextMenuProvider variant="sidebar">
-      <IssueHoverCard issueId={issueId} fallbackLabel={fallbackLabel} anchorId={anchorId}>
-        <IssueMentionLink issueId={issueId} fallbackLabel={fallbackLabel} anchorId={anchorId} />
+      <IssueHoverCard issueId={issueId} fallbackLabel={fallbackLabel} anchorId={mentionAnchorId}>
+        <IssueMentionLink
+          issueId={issueId}
+          fallbackLabel={fallbackLabel}
+          anchorId={mentionAnchorId}
+          currentIdentifier={currentIdentifier}
+        />
       </IssueHoverCard>
     </IssueContextMenuProvider>
   );
@@ -101,21 +113,15 @@ function IssueMentionLink({
   issueId,
   fallbackLabel,
   anchorId,
-}: IssueMentionCardProps & { anchorId: string }) {
+  currentIdentifier,
+}: IssueMentionCardProps & { anchorId?: string; currentIdentifier: string | null }) {
   const p = useWorkspacePaths();
-  const currentIssue = useCurrentIssueRenderContext();
   const peek = useIssuePeekActions();
   const preferPlainClick = useIssuePeekPreferPlainClick();
-  const anchored = useIsIssuePeekAnchor(anchorId);
+  const peeked = useIsIssuePeekAnchor(anchorId);
   const issue = useChipIssue(issueId);
   const openMenu = useOpenIssueContextMenu();
-  const currentIdentifier =
-    currentIssue && issueId === currentIssue.id
-      ? currentIssue.identifier
-      : null;
   const isCurrentIssue = currentIdentifier !== null;
-  // A self-reference inside an issue's own detail body never anchors a highlight.
-  const peeked = !isCurrentIssue && anchored;
   return (
     <AppLink
       href={p.issueDetail(issueRouteRef({ id: issueId, identifier: issue?.identifier }))}
@@ -155,11 +161,8 @@ function IssueMentionLink({
               }
               if (!isPeekClick(event)) return;
               event.preventDefault();
-              if (isCurrentIssue) return;
-              peek.toggle(issueId, {
-                origin: event.currentTarget.getBoundingClientRect(),
-                anchorId,
-              });
+              const origin = event.currentTarget.getBoundingClientRect();
+              peek.toggle(issueId, anchorId ? { origin, anchorId } : { origin });
             }
           : undefined
       }

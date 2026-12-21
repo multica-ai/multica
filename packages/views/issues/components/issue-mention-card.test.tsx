@@ -250,7 +250,7 @@ describe("IssueMentionCard", () => {
       expect(secondChip!.className).not.toContain("brand");
     });
 
-    it("never highlights a self-referencing mention inside its own issue detail", () => {
+    it("never highlights a self-referencing mention, keeps plain click from stealing chat anchor, and preserves unanchored Shift+Click toggle", () => {
       const peek = makePeek();
       renderWithI18n(
         <NavigationProvider value={makeAdapter()}>
@@ -274,10 +274,22 @@ describe("IssueMentionCard", () => {
       const chip = screen.getByTestId("issue-chip");
       expect(link).not.toHaveAttribute("data-peeked");
       expect(chip).toHaveAttribute("data-selected", "false");
-      // Clicking a self-reference inside split-pane detail does not clobber the active anchor.
+
+      // Plain clicking a self-reference inside split-pane detail does not clobber the active chat anchor.
       fireEvent.click(chip);
       expect(peek.open).not.toHaveBeenCalled();
       expect(peek.toggle).not.toHaveBeenCalled();
+
+      // Shift+Clicking a self-reference toggles the side peek without anchoring any mention highlight.
+      const defaultNotPrevented = fireEvent.click(chip, { shiftKey: true });
+      expect(defaultNotPrevented).toBe(false);
+      expect(peek.toggle).toHaveBeenCalledTimes(1);
+      expect(peek.toggle).toHaveBeenCalledWith("issue-1", {
+        origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+      });
+      const toggleOptions = vi.mocked(peek.toggle).mock.calls[0]?.[1];
+      expect(toggleOptions).not.toHaveProperty("anchorId");
+      expect(link).not.toHaveAttribute("data-peeked");
     });
 
     it("passes distinct stable anchorIds across same-issue mentions in preferPlainClick mode", () => {
