@@ -299,6 +299,9 @@ import type {
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
   Squad,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
   SquadMember,
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
@@ -473,6 +476,8 @@ import {
   SquadMemberStatusListResponseSchema,
   SquadBriefsResponseSchema,
   EMPTY_SQUAD_BRIEFS,
+  SquadExportPreviewSchema,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
@@ -6155,7 +6160,7 @@ export class ApiClient {
     }) as Squad;
   }
 
-  async createSquad(data: { name: string; description?: string; leader_id: string; avatar_url?: string }): Promise<Squad> {
+  async createSquad(data: { name: string; description?: string; instructions?: string; handoff_mode?: SquadHandoffMode; leader_id: string; avatar_url?: string }): Promise<Squad> {
     const raw = await this.fetch<unknown>("/api/squads", { method: "POST", body: JSON.stringify(data) });
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "POST /api/squads",
@@ -6207,6 +6212,51 @@ export class ApiClient {
     return parseWithFallback(raw, SquadBriefsResponseSchema, EMPTY_SQUAD_BRIEFS, {
       endpoint: "GET /api/squads/:id/briefs",
     }) as SquadBriefsResponse;
+  }
+
+  async getSquadExportPreview(squadId: string): Promise<SquadExportPreview> {
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/export-preview`);
+    return parseWithFallback(raw, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+      endpoint: "GET /api/squads/:id/export-preview",
+    }) as SquadExportPreview;
+  }
+
+  async exportSquad(squadId: string, body?: ExportSquadRequest): Promise<ExportSquadResult> {
+    const rid = createRequestId();
+    const start = Date.now();
+    this.logger.info(`→ POST /api/squads/${squadId}/export`, { rid });
+
+    const credentialUsed = this.getToken();
+    const res = await fetch(`${this.baseUrl}/api/squads/${squadId}/export`, {
+      method: "POST",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body ?? {}),
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      const { message, body: errBody } = await this.parseErrorBody(res, `Export failed: ${res.status}`);
+      this.logger.error(`← ${res.status} /api/squads/${squadId}/export`, {
+        rid,
+        duration: `${Date.now() - start}ms`,
+        error: message,
+      });
+      throw new ApiError(message, res.status, res.statusText, errBody);
+    }
+
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1]?.trim() || "squad.squad";
+    const blob = await res.blob();
+    this.logger.info(`← ${res.status} /api/squads/${squadId}/export`, {
+      rid,
+      duration: `${Date.now() - start}ms`,
+    });
+    return { blob, filename };
   }
 
   // Autopilots

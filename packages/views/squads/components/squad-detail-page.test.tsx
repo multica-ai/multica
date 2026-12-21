@@ -258,6 +258,13 @@ describe("SquadDetailPage", () => {
     expect(mocks.copyText).toHaveBeenCalledWith("https://multica.test/acme/squads/sq-1");
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Export squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("export-squad", {
+      squadId: "sq-1",
+      squadName: "Strike Team",
+    });
+
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Create agent" }));
     expect(push).toHaveBeenCalledWith("/acme/agents/new?squad=sq-1");
 
@@ -472,6 +479,7 @@ describe("SquadDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Export squad" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
   });
 

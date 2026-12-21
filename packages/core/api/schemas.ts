@@ -3246,6 +3246,51 @@ export const SquadMemberStatusListResponseSchema = z.object({
 
 export const EMPTY_SQUAD_MEMBER_STATUS_LIST = { members: [] };
 
+const SquadExportSummarySchema = z.object({
+  id: z.string().default(""),
+  name: z.string().default(""),
+  description: z.string().default(""),
+  handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
+}).loose();
+
+const SquadExportMemberSchema = z.object({
+  key: z.string(),
+  member_type: z.enum(["agent", "member"]).catch("agent"),
+  member_id: z.string(),
+  name: z.string().default(""),
+  role: z.string().default(""),
+  is_leader: z.boolean().default(false),
+  is_archived: z.boolean().default(false),
+  accessible: z.boolean().default(true),
+  skill_ids: z.array(z.string()).default([]),
+}).loose();
+
+const SquadExportSkillSchema = z.object({
+  id: z.string(),
+  name: z.string().default(""),
+  description: z.string().default(""),
+  origin_type: z.string().default("manual"),
+  source_url: z.string().default(""),
+  agent_ids: z.array(z.string()).default([]),
+}).loose();
+
+export const SquadExportPreviewSchema = z.object({
+  squad: SquadExportSummarySchema.default({
+    id: "",
+    name: "",
+    description: "",
+    handoff_mode: "leader",
+  }),
+  members: z.array(SquadExportMemberSchema).default([]),
+  skills: z.array(SquadExportSkillSchema).default([]),
+}).loose();
+
+export const EMPTY_SQUAD_EXPORT_PREVIEW: z.infer<typeof SquadExportPreviewSchema> = {
+  squad: { id: "", name: "", description: "", handoff_mode: "leader" },
+  members: [],
+  skills: [],
+};
+
 export const SquadBriefsResponseSchema = z.object({
   handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
   briefs: z.array(z.object({

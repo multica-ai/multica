@@ -64,10 +64,12 @@ import {
   RuntimeUsageListSchema,
   SendChatMessageResponseSchema,
   SquadBriefsResponseSchema,
+  SquadExportPreviewSchema,
   SquadListSchema,
   SquadSchema,
   SourceContextPreviewSchema,
   EMPTY_SQUAD_BRIEFS,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   TimelineEntriesSchema,
   UserSchema,
   PluginInstallationSchema,
@@ -2931,6 +2933,58 @@ describe("GitHubInstallationSchema permission health compatibility", () => {
     });
     expect(malformed.missing_permissions).toBeUndefined();
     expect(malformed.permissions_url).toBeUndefined();
+  });
+});
+
+describe("SquadExportPreviewSchema", () => {
+  const endpoint = "GET /api/squads/sq-1/export-preview";
+
+  it("parses a full export preview payload and defaults omitted fields", () => {
+    const parsed = parseWithFallback(
+      {
+        squad: { id: "sq-1", name: "JSquad", handoff_mode: "direct" },
+        members: [
+          {
+            key: "agent:a-1",
+            member_type: "agent",
+            member_id: "a-1",
+            name: "Lambda",
+            is_leader: true,
+            accessible: true,
+          },
+        ],
+        skills: [
+          {
+            id: "sk-1",
+            name: "pr-review",
+            origin_type: "github",
+            source_url: "https://github.com/org/skills",
+            agent_ids: ["a-1"],
+          },
+        ],
+      },
+      SquadExportPreviewSchema,
+      EMPTY_SQUAD_EXPORT_PREVIEW,
+      { endpoint },
+    );
+
+    expect(parsed.squad.handoff_mode).toBe("direct");
+    expect(parsed.squad.description).toBe("");
+    expect(parsed.members).toHaveLength(1);
+    expect(parsed.members[0]?.role).toBe("");
+    expect(parsed.members[0]?.skill_ids).toEqual([]);
+    expect(parsed.skills[0]?.description).toBe("");
+  });
+
+  it("falls back to EMPTY_SQUAD_EXPORT_PREVIEW on malformed payloads", () => {
+    expect(
+      parseWithFallback(null, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, { endpoint }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
+    expect(
+      parseWithFallback({ squad: "bad" }, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+        endpoint,
+      }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
   });
 });
 

@@ -5,6 +5,8 @@ import { useModalStore } from "@multica/core/modals";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { CreateProjectModal } from "./create-project";
 import { CreateSquadModal } from "./create-squad";
+import { ExportSquadModal } from "./export-squad";
+import { ImportSquadModal } from "./import-squad";
 import { FeedbackModal } from "./feedback";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts";
 import { SetParentIssueModal } from "./set-parent-issue";
@@ -130,6 +132,28 @@ export function ModalRegistry() {
             open={isOpen}
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
+          />
+        );
+        break;
+      case "export-squad":
+        activeModal = (
+          <ExportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
+          />
+        );
+        break;
+      case "import-squad":
+        activeModal = (
+          <ImportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
           />
         );
         break;
