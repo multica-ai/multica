@@ -54,7 +54,8 @@
     "queue_send_tooltip": "Poner en cola",
     "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
     "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución.",
-    "send_failed_copy_hint": "Error al enviar — conservamos tu nuevo borrador."
+    "send_failed_copy_hint": "Error al enviar — conservamos tu nuevo borrador.",
+    "steer_waiting": "Guiar · Esperando lectura"
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",
@@ -73,7 +74,9 @@
     "edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador.",
     "queued_badge": "En cola",
     "editing_badge": "Editando en el editor...",
-    "send_now_short": "Enviar ahora"
+    "send_now_short": "Enviar ahora",
+    "show_more": "Mostrar {{count}} más",
+    "show_less": "Mostrar menos"
   },
   "message_list": {
     "jump_to_latest": "Ir a lo más reciente",

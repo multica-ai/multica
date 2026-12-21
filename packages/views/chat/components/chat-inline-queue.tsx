@@ -29,6 +29,8 @@ export interface InlineChatQueueProps {
  * Uses a synchronous ref lock so rapid multi-button clicks cannot fire
  * overlapping edit / steer / remove / clear mutations.
  */
+const INLINE_QUEUE_COLLAPSE_LIMIT = 3;
+
 export function InlineChatQueue({
   tasks,
   wakeups,
@@ -44,9 +46,23 @@ export function InlineChatQueue({
   const { t } = useT("chat");
   const reduceMotion = useReducedMotion();
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const busyRef = useRef(false);
 
   if (tasks.length === 0) return null;
+
+  const hasOverflow = tasks.length > INLINE_QUEUE_COLLAPSE_LIMIT;
+  const editingInOverflow = Boolean(
+    editingTaskId &&
+      tasks
+        .slice(INLINE_QUEUE_COLLAPSE_LIMIT)
+        .some((task) => task.task_id === editingTaskId),
+  );
+  const isCollapsed = hasOverflow && !expanded && !editingInOverflow;
+  const visibleTasks = isCollapsed
+    ? tasks.slice(0, INLINE_QUEUE_COLLAPSE_LIMIT)
+    : tasks;
+  const hiddenCount = tasks.length - visibleTasks.length;
 
   const dispatchableHead =
     headStatus === "dispatched" ||
@@ -92,7 +108,7 @@ export function InlineChatQueue({
       className="space-y-2.5 pt-2"
     >
       <AnimatePresence initial={false}>
-        {tasks.map((task, idx) => {
+        {visibleTasks.map((task, idx) => {
           const isOptimistic = task.task_id.startsWith("optimistic:");
           const isEditing = editingTaskId === task.task_id;
           const sendNowKey = `send-now:${task.task_id}`;
@@ -127,7 +143,7 @@ export function InlineChatQueue({
                   "max-w-[82%] rounded-2xl border border-dashed px-3.5 py-2 text-body break-words whitespace-pre-wrap transition-colors duration-150 motion-reduce:transition-none",
                   isEditing
                     ? "border-brand/55 bg-brand/5 text-foreground"
-                    : "border-surface-border bg-surface/60 text-foreground/85",
+                    : "border-surface-border bg-surface/60 text-foreground",
                 )}
               >
                 {queuedLabel(task)}
@@ -199,16 +215,30 @@ export function InlineChatQueue({
         })}
       </AnimatePresence>
 
-      {tasks.length > 1 && (
-        <div className="flex justify-end pr-1">
-          <button
-            type="button"
-            disabled={busyAction !== null || restoring}
-            onClick={() => void run("clear-all", onClear)}
-            className="rounded-xs px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-45"
-          >
-            {t(($) => $.queue.clear)}
-          </button>
+      {(hasOverflow || tasks.length > 1) && (
+        <div className="flex items-center justify-end gap-2 pr-1">
+          {hasOverflow && (
+            <button
+              type="button"
+              data-slot="chat-queue-toggle"
+              onClick={() => setExpanded((v) => !v)}
+              className="rounded-xs px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+            >
+              {isCollapsed
+                ? t(($) => $.queue.show_more, { count: hiddenCount })
+                : t(($) => $.queue.show_less)}
+            </button>
+          )}
+          {tasks.length > 1 && (
+            <button
+              type="button"
+              disabled={busyAction !== null || restoring}
+              onClick={() => void run("clear-all", onClear)}
+              className="rounded-xs px-1.5 py-0.5 text-micro text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-45"
+            >
+              {t(($) => $.queue.clear)}
+            </button>
+          )}
         </div>
       )}
     </section>

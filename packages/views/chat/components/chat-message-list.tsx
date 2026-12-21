@@ -47,10 +47,22 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { AttachmentList } from "../../issues/components/comment-card";
 import { IssuePeekAnchorScope } from "../../issues/surface/peek-context";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
-import { PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
+import {
+  Attachment as AttachmentRenderer,
+  AttachmentDownloadProvider,
+  PreviewSequenceProvider,
+  collectPreviewSequence,
+} from "../../editor";
+import {
+  matchAttachmentByURL,
+  orderStandaloneAttachments,
+  selectStandaloneAttachments,
+  standaloneAttachmentGroup,
+} from "@multica/core/attachments/image-sequence";
 import type { AgentAvailability } from "@multica/core/agents";
 import { resolveFailureReasonKey } from "@multica/core/agents";
 import type {
+  Attachment,
   ChatMessage,
   ChatPendingTask,
   ChatQuickAction,
@@ -539,12 +551,14 @@ export function ChatMessageList({
     pinToLiveEnd();
   }, [engage, pinToLiveEnd, sendScrollNonce]);
 
-  // Derive turns for the right-edge outline minimap (O1) and preceding prompt
-  // lookup for FailureBubble one-click Retry (U4).
+  // Derive turns for the right-edge outline minimap (O1) and exact task-matched
+  // user prompt lookup for FailureBubble one-click Retry (U4). Never fall back
+  // to an earlier unrelated user message — wakeup / check-in failures or
+  // unmatched tasks must hide Retry instead of re-sending a prior command.
   const { minimapTurns, retryPromptByIndex } = useMemo(() => {
     const turns: ChatTurnMinimapItem[] = [];
     const retryPrompts = new Map<number, string>();
-    let lastUserPrompt: string | null = null;
+    const userPromptByTaskId = new Map<string, string>();
 
     for (let i = 0; i < renderItems.length; i++) {
       const item = renderItems[i]!;
@@ -553,7 +567,9 @@ export function ChatMessageList({
         item.message.role === "user" &&
         (!item.message.message_kind || item.message.message_kind === "message")
       ) {
-        lastUserPrompt = item.message.content;
+        if (item.message.task_id && !userPromptByTaskId.has(item.message.task_id)) {
+          userPromptByTaskId.set(item.message.task_id, item.message.content);
+        }
         const nextItem = renderItems[i + 1];
         const isNextLive = nextItem?.kind === "live";
         const nextAssistant =
@@ -575,9 +591,12 @@ export function ChatMessageList({
         item.kind === "message" &&
         item.message.role === "assistant" &&
         item.message.failure_reason &&
-        lastUserPrompt
+        item.message.task_id
       ) {
-        retryPrompts.set(i, lastUserPrompt);
+        const matchedPrompt = userPromptByTaskId.get(item.message.task_id);
+        if (matchedPrompt && matchedPrompt.trim().length > 0) {
+          retryPrompts.set(i, matchedPrompt);
+        }
       }
     }
     return { minimapTurns: turns, retryPromptByIndex: retryPrompts };
@@ -666,7 +685,7 @@ export function ChatMessageList({
     <PreviewSequenceProvider items={previewSequence} dock={use(ChatPreviewDockContext)}>
     {/* Positioning box for the floating "Jump to latest" button, so it stays
      *  pinned above the composer instead of scrolling with the rows. */}
-    <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col @container">
     {annotations?.popup}
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
     <div
@@ -769,6 +788,8 @@ export function ChatMessageList({
                   item={item}
                   sessionId={revealKey}
                   isPending={!!pendingTaskId && item.taskId === pendingTaskId}
+                  isSteerTurnActive={Boolean(pendingTaskId && !pendingAlreadyPersisted)}
+                  pendingTaskId={pendingTaskId}
                   pendingStartedAt={
                     !!pendingTaskId && item.taskId === pendingTaskId
                       ? pendingTask?.created_at
@@ -875,6 +896,8 @@ const MessageBubble = memo(function MessageBubble({
   item,
   sessionId,
   isPending,
+  isSteerTurnActive,
+  pendingTaskId,
   pendingStartedAt,
   prevIsUser,
   nextIsUser,
@@ -895,6 +918,8 @@ const MessageBubble = memo(function MessageBubble({
   item: ChatRenderItem;
   sessionId?: string | null;
   isPending: boolean;
+  isSteerTurnActive: boolean;
+  pendingTaskId: string | null;
   pendingStartedAt?: string;
   prevIsUser: boolean;
   nextIsUser: boolean;
@@ -960,11 +985,15 @@ const MessageBubble = memo(function MessageBubble({
   }
 
   if (message.role === "user") {
+    const isSteerPending =
+      isSteerTurnActive &&
+      (message.task_id === pendingTaskId || message.id.startsWith("optimistic:"));
     return (
       <UserMessageBubble
         message={message}
         prevIsUser={prevIsUser}
         nextIsUser={nextIsUser}
+        isSteerPending={isSteerPending}
         onResend={
           onResendMessage && !quickActionsDisabled
             ? () => onResendMessage(message.content)
@@ -1004,16 +1033,86 @@ const MessageBubble = memo(function MessageBubble({
 
 const USER_FOLD_CHAR_THRESHOLD = 360;
 const USER_FOLD_LINE_THRESHOLD = 8;
+const MARKDOWN_IMAGE_LINE_RE =
+  /^\s*!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$/;
+const CODE_FENCE_LINE_RE = /^\s*(```|~~~)/;
+
+/**
+ * Lift top-level image attachments (both standalone image attachments and
+ * top-level markdown image lines matching `attachments`) above the user text
+ * bubble in document order so images render borderless/grid-tiled outside the
+ * text pill while keeping code fences, blockquotes, and preview sequence intact.
+ */
+export function extractUserBubbleMedia(
+  content: string,
+  attachments?: Attachment[],
+): {
+  media: Attachment[];
+  files: Attachment[];
+  remainingContent: string;
+} {
+  if (!attachments?.length) {
+    return { media: [], files: [], remainingContent: content };
+  }
+  const media: Attachment[] = [];
+  const seenMediaIds = new Set<string>();
+  const lines = content.split("\n");
+  const keptLines: string[] = [];
+  let fenceChar: string | null = null;
+
+  for (const line of lines) {
+    const fenceMatch = CODE_FENCE_LINE_RE.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]![0]!;
+      if (fenceChar === null) fenceChar = marker;
+      else if (fenceChar === marker) fenceChar = null;
+      keptLines.push(line);
+      continue;
+    }
+    if (fenceChar === null && !line.trimStart().startsWith(">")) {
+      const imgMatch = MARKDOWN_IMAGE_LINE_RE.exec(line);
+      if (imgMatch) {
+        const matched = matchAttachmentByURL(imgMatch[1]!, attachments);
+        if (matched && standaloneAttachmentGroup(matched) === "image") {
+          if (!seenMediaIds.has(matched.id)) {
+            seenMediaIds.add(matched.id);
+            media.push(matched);
+          }
+          continue;
+        }
+      }
+    }
+    keptLines.push(line);
+  }
+
+  const standalone = orderStandaloneAttachments(
+    selectStandaloneAttachments(content, attachments),
+  );
+  for (const att of standalone) {
+    if (standaloneAttachmentGroup(att) === "image" && !seenMediaIds.has(att.id)) {
+      seenMediaIds.add(att.id);
+      media.push(att);
+    }
+  }
+  const files = standalone.filter((att) => standaloneAttachmentGroup(att) === "file");
+  const remainingContent = media.length > 0
+    ? keptLines.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+    : content;
+
+  return { media, files, remainingContent };
+}
 
 function UserMessageBubble({
   message,
   prevIsUser,
   nextIsUser,
+  isSteerPending = false,
   onResend,
 }: {
   message: ChatMessage;
   prevIsUser: boolean;
   nextIsUser: boolean;
+  isSteerPending?: boolean;
   onResend?: () => void | Promise<unknown>;
 }) {
   const { t } = useT("chat");
@@ -1029,9 +1128,14 @@ function UserMessageBubble({
     [],
   );
 
+  const { media, files, remainingContent } = useMemo(
+    () => extractUserBubbleMedia(message.content, message.attachments),
+    [message.attachments, message.content],
+  );
+  const hasTextBody = remainingContent.trim().length > 0;
   const isLong =
-    message.content.length > USER_FOLD_CHAR_THRESHOLD ||
-    message.content.split("\n").length > USER_FOLD_LINE_THRESHOLD;
+    remainingContent.length > USER_FOLD_CHAR_THRESHOLD ||
+    remainingContent.split("\n").length > USER_FOLD_LINE_THRESHOLD;
   const isSteered = isSteeredMessageId(message.id);
   const timeLabel = formatMessageTime(message.created_at, locale);
 
@@ -1098,57 +1202,123 @@ function UserMessageBubble({
       {isSteered && (
         <div
           data-slot="steer-intent-marker"
-          className="inline-flex items-center gap-1 pr-1 text-micro text-muted-foreground"
+          data-steer-state={isSteerPending ? "pending" : "delivered"}
+          className="inline-flex items-center gap-1.5 pr-1 text-micro text-muted-foreground"
         >
-          <CornerDownRight className="size-2.5 shrink-0" aria-hidden="true" />
-          <span>{t(($) => $.input.steer)}</span>
+          {isSteerPending ? (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"
+            />
+          ) : (
+            <CornerDownRight className="size-2.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            {isSteerPending
+              ? t(($) => $.input.steer_waiting)
+              : t(($) => $.input.steer)}
+          </span>
         </div>
       )}
-      <div
-        data-mc="chat-bubble"
-        className={cn(
-          "relative max-w-[82%] rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
-          prevIsUser && "rounded-tr-md",
-          nextIsUser && "rounded-br-md",
-        )}
-      >
+      <div className="flex w-full flex-col-reverse items-end gap-1 @lg:flex-row @lg:items-end @lg:justify-end @lg:gap-2">
         <div
-          className={cn(
-            isLong &&
-              !expanded &&
-              "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_58%,transparent)]",
-          )}
+          data-slot="user-message-actions-slot"
+          className="flex shrink-0 items-center pr-1 @lg:pb-1 @lg:pr-0"
         >
-          {/* User messages are authored as markdown in ContentEditor, so they
-           * render through the SAME RichContent as assistant replies and as
-           * Issue/Comment — a Mermaid fence a user pastes is a diagram here
-           * too. `compact` trims the leading/trailing block margins so a
-           * single-line bubble stays as tight as the plain-text version. */}
-          <RichContent
-            content={message.content}
-            attachments={message.attachments}
-            density="compact"
-            phase="settled"
-          />
+          {actionsBar}
         </div>
-        {isLong && (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="mt-1 inline-flex items-center text-micro font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            {expanded
-              ? t(($) => $.message_list.collapse_message)
-              : t(($) => $.message_list.expand_message)}
-          </button>
-        )}
-        <AttachmentList
-          attachments={message.attachments}
-          content={message.content}
-          className="mt-1.5"
-        />
+        <div className="flex min-w-0 max-w-[82%] flex-col items-end gap-1.5">
+          {media.length > 0 && (
+            <AttachmentDownloadProvider attachments={message.attachments ?? []}>
+              <div
+                data-slot="user-message-media"
+                data-layout={media.length > 1 ? "grid" : "single"}
+                className={cn(
+                  media.length > 1
+                    ? "grid w-full grid-cols-2 gap-1.5"
+                    : "max-w-[20rem]",
+                )}
+              >
+                {media.map((att) => (
+                  <div
+                    key={att.id}
+                    className={cn(
+                      "overflow-hidden ring-1 ring-inset ring-foreground/10",
+                      media.length > 1 ? "rounded-xl" : "rounded-2xl",
+                    )}
+                  >
+                    <AttachmentRenderer
+                      attachment={{ kind: "record", attachment: att }}
+                      layout="card"
+                    />
+                  </div>
+                ))}
+              </div>
+            </AttachmentDownloadProvider>
+          )}
+          {(hasTextBody || files.length > 0) && (
+            <div
+              data-mc="chat-bubble"
+              className={cn(
+                "relative max-w-full rounded-2xl bg-muted/85 px-3.5 py-2 text-body break-words",
+                prevIsUser && media.length === 0 && "rounded-tr-md",
+                nextIsUser && "rounded-br-md",
+              )}
+            >
+              {hasTextBody && (
+                <div
+                  className={cn(
+                    isLong &&
+                      !expanded &&
+                      "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_58%,transparent)]",
+                  )}
+                >
+                  {/* User messages are authored as markdown in ContentEditor, so they
+                   * render through the SAME RichContent as assistant replies and as
+                   * Issue/Comment — a Mermaid fence a user pastes is a diagram here
+                   * too. `compact` trims the leading/trailing block margins so a
+                   * single-line bubble stays as tight as the plain-text version. */}
+                  <RichContent
+                    content={remainingContent}
+                    attachments={message.attachments}
+                    density="compact"
+                    phase="settled"
+                  />
+                </div>
+              )}
+              {isLong && (
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  className="mt-1 inline-flex items-center text-micro font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {expanded
+                    ? t(($) => $.message_list.collapse_message)
+                    : t(($) => $.message_list.expand_message)}
+                </button>
+              )}
+              {files.length > 0 && (
+                <AttachmentDownloadProvider attachments={message.attachments ?? []}>
+                  <div
+                    className={cn(
+                      "grid grid-cols-[repeat(auto-fill,minmax(min(15rem,100%),1fr))] gap-2",
+                      hasTextBody && "mt-1.5",
+                    )}
+                  >
+                    {files.map((att) => (
+                      <AttachmentRenderer
+                        key={att.id}
+                        attachment={{ kind: "record", attachment: att }}
+                        layout="card"
+                      />
+                    ))}
+                  </div>
+                </AttachmentDownloadProvider>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-      <div className="flex pr-1">{actionsBar}</div>
     </div>
   );
 }

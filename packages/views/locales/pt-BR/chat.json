@@ -54,7 +54,8 @@
     "queue_send_tooltip": "Enfileirar mensagem",
     "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
     "run_mode_queue_reason_unsupported": "Não é possível direcionar agora. A mensagem será processada após esta execução.",
-    "send_failed_copy_hint": "Falha ao enviar — mantivemos seu novo rascunho."
+    "send_failed_copy_hint": "Falha ao enviar — mantivemos seu novo rascunho.",
+    "steer_waiting": "Guiar · Aguardando leitura"
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
@@ -73,7 +74,9 @@
     "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho.",
     "queued_badge": "Na fila",
     "editing_badge": "Editando no campo...",
-    "send_now_short": "Enviar agora"
+    "send_now_short": "Enviar agora",
+    "show_more": "Mostrar mais {{count}}",
+    "show_less": "Mostrar menos"
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",

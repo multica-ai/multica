@@ -52,7 +52,8 @@
     "queue_send_tooltip": "加入队列",
     "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
     "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。",
-    "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。"
+    "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。",
+    "steer_waiting": "插话 · 等待读取"
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",
@@ -70,7 +71,9 @@
     "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。",
     "queued_badge": "排队中",
     "editing_badge": "正在输入框中编辑...",
-    "send_now_short": "立即发送"
+    "send_now_short": "立即发送",
+    "show_more": "展开其余 {{count}} 条",
+    "show_less": "收起"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",

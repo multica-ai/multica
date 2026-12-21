@@ -108,7 +108,11 @@ interface ChatInputProps {
   onSend: (
     content: string,
     attachmentIds: string[] | undefined,
-    commitInput: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
+    commitInput: (options?: {
+      extraDraftKeys?: string[];
+      clearEditor?: boolean;
+      suppressLocalRollback?: boolean;
+    }) => void,
     draftAttachments: Attachment[],
     options?: ChatSendOptions,
   ) => void | boolean | Promise<void | boolean>;
@@ -232,6 +236,8 @@ interface ChatInputProps {
   promptHistory?: readonly string[];
   /** Scroll the message list directly on composer PageUp/PageDown when the editor cannot scroll further. */
   onPageScroll?: (direction: "up" | "down") => boolean;
+  /** Vertically centered new-chat presentation (adds balanced breathing room and prevents flex shrink). */
+  centered?: boolean;
 }
 
 const PAGE_CONTEXT_SHORTCUT = {
@@ -280,6 +286,7 @@ export function ChatInput({
   optimisticClear = false,
   promptHistory,
   onPageScroll,
+  centered = false,
 }: ChatInputProps) {
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
@@ -583,7 +590,6 @@ export function ChatInput({
     );
   }, [annotationDraftKey, commitDraft, draftKey]);
   const stopGuardUntilRef = useRef(0);
-  const stoppedDuringSendRef = useRef(false);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const historySavedDraftRef = useRef("");
   useEffect(() => {
@@ -593,7 +599,6 @@ export function ChatInput({
 
   const handleStopWithGuard = useCallback(() => {
     stopGuardUntilRef.current = Date.now() + STOP_CLICK_GUARD_MS;
-    stoppedDuringSendRef.current = true;
     onStop?.();
   }, [onStop]);
 
@@ -791,7 +796,15 @@ export function ChatInput({
       const pageKeyAtSend = attachedPage ? attachedPageKey : null;
       let committed = false;
       let optimisticallyCleared = false;
-      const commitInput = (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => {
+      let localRollbackSuppressed = false;
+      const commitInput = (options?: {
+        extraDraftKeys?: string[];
+        clearEditor?: boolean;
+        suppressLocalRollback?: boolean;
+      }) => {
+        if (options?.suppressLocalRollback) {
+          localRollbackSuppressed = true;
+        }
         if (committed) {
           // Even when already cleared optimistically at 0ms, still clear any
           // extraDraftKeys the server session resolution produced.
@@ -875,27 +888,61 @@ export function ChatInput({
 
       // 0ms optimistic clear on real chat surfaces: clear composer before HTTP
       // RTT so typing a follow-up immediately never concatenates with the sent
-      // message. If the send fails, roll back non-destructively below.
-      stoppedDuringSendRef.current = false;
+      // message. If the send fails or is stopped before reaching the server,
+      // roll back the complete snapshot (text + uploads + annotations + page
+      // context) non-destructively without overwriting any newer draft.
       const handleRejectedSend = () => {
         if (
           !optimisticallyCleared ||
-          stoppedDuringSendRef.current ||
+          localRollbackSuppressed ||
           getCurrentWsId() !== workspaceIdAtSend
         ) {
           return;
         }
         const sameDraftSlot = editorDraftKeyRef.current === keyAtSend;
-        const composerStillEmpty = sameDraftSlot && !hasDraft();
+        const pendingLive = editorRef.current?.flushPendingUpdate?.();
+        if (pendingLive != null) commitDraft(editorDraftKeyRef.current, pendingLive);
+        const liveStore = useChatStore.getState();
+        const hasLiveText = Boolean(
+          liveStore.inputDrafts[keyAtSend]?.trim() ||
+            editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
+        );
+        const hasLiveUploads = Boolean(
+          liveStore.inputDraftAttachments[keyAtSend]?.length ||
+            editorRef.current?.hasActiveUploads?.(),
+        );
+        const hasLiveAnnotations = Boolean(
+          annotationKeyAtSend &&
+            useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).length > 0,
+        );
+        const composerStillEmpty =
+          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations;
         if (composerStillEmpty) {
-          const restoredText = draftValueAtSend ?? content;
-          setInputDraft(keyAtSend, restoredText);
+          // When annotations were attached, `content` has already been composed
+          // with markdown blockquotes — restore the raw editor draft plus the
+          // structured ReplyAnnotations separately so retrying does not drop or
+          // duplicate quotes.
+          const restoredText =
+            sentAnnotationsSnapshot.length > 0
+              ? (draftValueAtSend ?? "")
+              : (draftValueAtSend ?? content);
+          if (restoredText) {
+            setInputDraft(keyAtSend, restoredText);
+            editorRef.current?.adoptContent(restoredText);
+          }
+          setIsEmpty(!restoredText.trim());
           if (draftUploadsSnapshot.length > 0) {
             setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
           }
-          editorRef.current?.adoptContent(restoredText);
-          setIsEmpty(!restoredText.trim());
-          if (pageKeyAtSend) setAttachedPageKey(pageKeyAtSend);
+          if (annotationKeyAtSend && sentAnnotationsSnapshot.length > 0) {
+            const commentDraftStore = useCommentDraftStore.getState();
+            for (const annotation of sentAnnotationsSnapshot) {
+              commentDraftStore.addAnnotation(annotationKeyAtSend, annotation);
+            }
+          }
+          if (pageKeyAtSend) {
+            setAttachedPageKey((current) => current ?? pageKeyAtSend);
+          }
           editorRef.current?.focus("end");
         } else {
           toast.error(t(($) => $.input.send_failed_copy_hint), {
@@ -1135,7 +1182,8 @@ export function ChatInput({
         // user resizes or expands the window. The wrapper must be a flex
         // column for the card below to shrink into that cap instead of
         // spilling out of it.
-        "flex max-h-[50%] min-h-0 flex-col pb-3 pt-0",
+        "flex max-h-[50%] min-h-0 flex-col pt-0",
+        centered ? "shrink-0 pb-6" : "pb-3",
         CHAT_GUTTER,
         "relative z-10",
         // Outer wrapper carries the disabled cursor. Inner card sets

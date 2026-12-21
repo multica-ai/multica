@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@multica/ui/lib/utils";
 import { selectConversationStarters } from "@multica/core/agents";
 import type { Agent } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -17,10 +18,13 @@ import {
 export function EmptyState({
   agent,
   hasSessions = true,
+  compact = false,
   onPickPrompt,
 }: {
   agent: Agent | null;
   hasSessions?: boolean;
+  /** Compact stack directly above a centered new-chat composer (full-page U1). */
+  compact?: boolean;
   onPickPrompt: (prompt: string) => void;
 }) {
   const { t } = useT("chat");
@@ -34,7 +38,12 @@ export function EmptyState({
   return (
     <div
       data-slot="chat-draft-hero"
-      className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-6 overflow-y-auto px-6 py-10"
+      className={cn(
+        "flex flex-col items-center gap-6 px-6",
+        compact
+          ? "shrink-0 py-6"
+          : "min-h-0 flex-1 justify-center-safe overflow-y-auto py-10",
+      )}
     >
       <div className="flex max-w-md flex-col items-center gap-3 text-center">
         {agent && (

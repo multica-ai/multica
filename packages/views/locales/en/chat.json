@@ -54,7 +54,8 @@
     "queue_send_tooltip": "Queue message",
     "run_mode_queue_reason_skill": "Messages with an explicit skill run in their own turn.",
     "run_mode_queue_reason_unsupported": "Steering is unavailable right now. Your message will start after this run.",
-    "send_failed_copy_hint": "Failed to send message — your new draft was kept."
+    "send_failed_copy_hint": "Failed to send message — your new draft was kept.",
+    "steer_waiting": "Steer · Waiting to be read"
   },
   "queue": {
     "title_one": "{{count}} queued message",
@@ -73,7 +74,9 @@
     "edit_waiting": "The queued message will appear here when you send or clear your draft.",
     "queued_badge": "Queued",
     "editing_badge": "Editing in composer...",
-    "send_now_short": "Send now"
+    "send_now_short": "Send now",
+    "show_more": "Show {{count}} more",
+    "show_less": "Show fewer"
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",

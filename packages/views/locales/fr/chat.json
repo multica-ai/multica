@@ -54,7 +54,8 @@
     "queue_send_tooltip": "Mettre en file",
     "run_mode_queue_reason_skill": "Les messages incluant une skill explicite s’exécutent dans un nouveau tour.",
     "run_mode_queue_reason_unsupported": "Le guidage est indisponible pour le moment. Le message sera traité après cette exécution.",
-    "send_failed_copy_hint": "Échec de l’envoi — votre nouveau brouillon a été conservé."
+    "send_failed_copy_hint": "Échec de l’envoi — votre nouveau brouillon a été conservé.",
+    "steer_waiting": "Guider · En attente de lecture"
   },
   "queue": {
     "title_one": "{{count}} message en file d'attente",
@@ -73,7 +74,9 @@
     "edit_waiting": "Le message en attente réapparaîtra ici après l’envoi ou la suppression du brouillon.",
     "queued_badge": "En attente",
     "editing_badge": "Modification en cours...",
-    "send_now_short": "Envoyer"
+    "send_now_short": "Envoyer",
+    "show_more": "Afficher {{count}} de plus",
+    "show_less": "Réduire"
   },
   "message_list": {
     "jump_to_latest": "Aller au plus récent",

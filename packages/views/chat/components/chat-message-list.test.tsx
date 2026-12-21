@@ -50,7 +50,8 @@ vi.mock("react-virtuoso", () => ({
   },
 }));
 
-import { ChatMessageList } from "./chat-message-list";
+import { ChatMessageList, extractUserBubbleMedia } from "./chat-message-list";
+import { markSteeredMessageId, resetChatViewMemory } from "./chat-view-memory";
 
 const TEST_RESOURCES = { en: { chat: enChat } };
 const TASK_ID = "6af44cbe-80ab-4dfe-b07d-bd3cfd588f4d";
@@ -1467,5 +1468,263 @@ describe("ChatMessageList onboarding starter cards", () => {
       await screen.findByRole("button", { name: "Get a board up in minutes" }),
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Later chip" })).toBeEnabled();
+  });
+});
+
+describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
+  it("hides Retry on wakeup or unmatched failures instead of resending a prior user command", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Create task ABC",
+                  task_id: "task-user-1",
+                  created_at: "2026-12-21T00:00:01Z",
+                },
+                {
+                  id: "a-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Created ABC",
+                  task_id: "task-user-1",
+                  created_at: "2026-12-21T00:00:02Z",
+                },
+                {
+                  id: "w-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  content: "Scheduled wakeup check",
+                  task_id: "task-wakeup-2",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-2",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Timed out waiting for agent",
+                  task_id: "task-wakeup-2",
+                  failure_reason: "timeout",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: enChat.message_list.retry_action })).toBeNull();
+  });
+
+  it("binds Retry strictly to the matching failed user task prompt", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Create task ABC",
+                  task_id: "task-user-1",
+                  created_at: "2026-12-21T00:00:01Z",
+                },
+                {
+                  id: "a-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Created ABC",
+                  task_id: "task-user-1",
+                  created_at: "2026-12-21T00:00:02Z",
+                },
+                {
+                  id: "u-2",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Check staging logs",
+                  task_id: "task-user-2",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-2",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Agent error",
+                  task_id: "task-user-2",
+                  failure_reason: "agent_error",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const retryBtn = screen.getByRole("button", { name: enChat.message_list.retry_action });
+    fireEvent.click(retryBtn);
+    expect(onResendMessage).toHaveBeenCalledTimes(1);
+    expect(onResendMessage).toHaveBeenCalledWith("Check staging logs");
+  });
+});
+
+describe("UserMessageBubble steer pending state and media layout (U2/U3)", () => {
+  function imageAttachment(id: string, filename: string): Attachment {
+    return {
+      id,
+      workspace_id: "workspace-1",
+      issue_id: null,
+      comment_id: null,
+      chat_session_id: "s1",
+      chat_message_id: null,
+      uploader_type: "member",
+      uploader_id: "member-1",
+      filename,
+      url: `/uploads/${filename}`,
+      download_url: `/api/attachments/${id}/download`,
+      markdown_url: `/api/attachments/${id}/download`,
+      content_type: "image/png",
+      size_bytes: 2048,
+      created_at: "2026-12-21T00:00:00Z",
+    };
+  }
+
+  it("shows Steer · Waiting to be read while the steered turn is active and settles after completion", () => {
+    resetChatViewMemory();
+    markSteeredMessageId("u-steer");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const steeredMsg = {
+      id: "u-steer",
+      chat_session_id: "s1",
+      role: "user" as const,
+      content: "Also check dark mode",
+      task_id: TASK_ID,
+      created_at: "2026-12-21T00:00:05Z",
+    };
+
+    const { rerender } = render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[steeredMsg]}
+              pendingTask={{ task_id: TASK_ID, status: "running" }}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const marker = document.querySelector('[data-slot="steer-intent-marker"]');
+    expect(marker).toHaveAttribute("data-steer-state", "pending");
+    expect(marker).toHaveTextContent(enChat.input.steer_waiting);
+
+    rerender(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                steeredMsg,
+                {
+                  id: "a-done",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "Checked dark mode too.",
+                  task_id: TASK_ID,
+                  created_at: "2026-12-21T00:00:10Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const settledMarker = document.querySelector('[data-slot="steer-intent-marker"]');
+    expect(settledMarker).toHaveAttribute("data-steer-state", "delivered");
+    expect(settledMarker).toHaveTextContent(enChat.input.steer);
+  });
+
+  it("lifts user images outside the text bubble into a 2-column grid while keeping quoted/fenced images untouched", () => {
+    const img1 = imageAttachment("img-1", "before.png");
+    const img2 = imageAttachment("img-2", "after.png");
+    const pdf = pdfAttachment("pdf-1");
+
+    const extracted = extractUserBubbleMedia(
+      "![before.png](/api/attachments/img-1/download)\n\nCompare these two",
+      [img1, img2, pdf],
+    );
+    expect(extracted.media.map((a) => a.id)).toEqual(["img-1", "img-2"]);
+    expect(extracted.files.map((a) => a.id)).toEqual(["pdf-1"]);
+    expect(extracted.remainingContent).toBe("Compare these two");
+
+    // Quoted or fenced markdown images stay inside the text body.
+    const quoted = extractUserBubbleMedia(
+      "> ![before.png](/api/attachments/img-1/download)\nNote on image",
+      [img1],
+    );
+    expect(quoted.media).toEqual([]);
+    expect(quoted.remainingContent).toContain("> ![before.png]");
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-media",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "![before.png](/api/attachments/img-1/download)\n\nCompare these two",
+                  attachments: [img1, img2],
+                  task_id: "t-media",
+                  created_at: "2026-12-21T00:00:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={vi.fn()}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const mediaGrid = document.querySelector('[data-slot="user-message-media"]');
+    expect(mediaGrid).not.toBeNull();
+    expect(mediaGrid).toHaveAttribute("data-layout", "grid");
+    const bubble = document.querySelector('[data-mc="chat-bubble"]');
+    expect(bubble).not.toBeNull();
+    expect(bubble?.contains(mediaGrid)).toBe(false);
+    // Single DOM copy of Copy & Resend actions (responsive side/below via flex-col-reverse / @lg:flex-row).
+    expect(screen.getAllByRole("button", { name: enChat.message_list.copy_action })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: enChat.message_list.resend_action })).toHaveLength(1);
   });
 });

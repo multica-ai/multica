@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
@@ -162,6 +162,56 @@ describe("InlineChatQueue (inline dashed bubbles & concurrency lock)", () => {
     await act(async () => {
       resolveFirst();
     });
+  });
+
+  it("collapses queues longer than 3 items with an expand/collapse toggle and auto-expands edited overflow items", async () => {
+    const tasks = [1, 2, 3, 4, 5].map((n) => ({
+      task_id: `q-${n}`,
+      status: "queued" as const,
+      created_at: `2026-12-21T00:00:0${n}Z`,
+      content: `Queued item ${n}`,
+    }));
+
+    const { rerender } = render(
+      wrap(
+        <InlineChatQueue
+          tasks={tasks}
+          headStatus="running"
+          onSendNow={vi.fn()}
+          onEdit={vi.fn()}
+          onRemove={vi.fn()}
+          onClear={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(document.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(3);
+    expect(screen.queryByText("Queued item 4")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Show 2 more" });
+    fireEvent.click(toggle);
+
+    expect(document.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(5);
+    expect(screen.getByText("Queued item 5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(3),
+    );
+
+    // Editing an item beyond index 2 automatically expands the queue so it stays visible.
+    rerender(
+      wrap(
+        <InlineChatQueue
+          tasks={tasks}
+          headStatus="running"
+          editingTaskId="q-5"
+          onSendNow={vi.fn()}
+          onEdit={vi.fn()}
+          onRemove={vi.fn()}
+          onClear={vi.fn()}
+        />,
+      ),
+    );
+    expect(document.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(5);
   });
 });
 

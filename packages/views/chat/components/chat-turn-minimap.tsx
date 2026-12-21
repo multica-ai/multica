@@ -429,8 +429,8 @@ export function ChatTurnMinimap({
                           </span>
                           <span
                             className={cn(
-                              "min-w-0 flex-1 truncate text-caption",
-                              isActive ? "font-medium text-foreground" : "text-foreground/90",
+                              "min-w-0 flex-1 truncate text-caption text-foreground",
+                              isActive && "font-medium",
                             )}
                           >
                             {preview.prompt}

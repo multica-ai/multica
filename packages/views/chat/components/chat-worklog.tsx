@@ -310,7 +310,7 @@ export function ChatWorkLog({
         >
           {isActivePhase ? (
             <>
-              <ThinkingSpinner size={14} className="text-foreground/75" />
+              <ThinkingSpinner size={14} className="text-muted-foreground" />
               <span className="min-w-0 truncate">
                 <ShimmerText active>{liveHeadline}</ShimmerText>
               </span>
@@ -481,7 +481,7 @@ function WorkLogGroupRow({
         ) : (
           <Icon className="size-3 shrink-0 text-muted-foreground" />
         )}
-        <span className="shrink-0 font-medium text-foreground/90">{group.tool}</span>
+        <span className="shrink-0 font-medium text-foreground">{group.tool}</span>
         <span className="truncate text-muted-foreground">
           {t(($) => $.message_list.worklog_group_calls, { count: group.steps.length })}
         </span>
@@ -565,7 +565,7 @@ function WorkLogCallRow({
           ) : (
             <Icon className="size-3 shrink-0 text-muted-foreground" />
           )}
-          <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground/90">
+          <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">
             {step.tool}
           </span>
           {summary && (

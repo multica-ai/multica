@@ -52,7 +52,8 @@
     "queue_send_tooltip": "キューに追加",
     "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
     "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。",
-    "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。"
+    "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。",
+    "steer_waiting": "割り込み · 読み取り待ち"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
@@ -70,7 +71,9 @@
     "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。",
     "queued_badge": "待機中",
     "editing_badge": "入力欄で編集中...",
-    "send_now_short": "今すぐ送信"
+    "send_now_short": "今すぐ送信",
+    "show_more": "ほか {{count}} 件を表示",
+    "show_less": "折りたたむ"
   },
   "message_list": {
     "jump_to_latest": "最新に移動",

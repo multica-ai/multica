@@ -262,11 +262,22 @@ export function seedAcceptedPendingTask(
   qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
 }
 
+export interface ChatCommitInputOptions {
+  extraDraftKeys?: string[];
+  clearEditor?: boolean;
+  /**
+   * Set when the send owner intentionally cancelled, discarded, or handed
+   * draft restoration off to the server cancel/restore pipeline, so `ChatInput`
+   * does not run local failure rollback or toast a copy error.
+   */
+  suppressLocalRollback?: boolean;
+}
+
 export interface SendAcceptedContext {
   sessionId: string;
   sentFromSessionId: string | null;
   stillInSourceWorkspace: boolean;
-  commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void;
+  commitInput?: (options?: ChatCommitInputOptions) => void;
 }
 
 export interface UseChatConversationCoreOptions {
@@ -298,7 +309,7 @@ export interface UseChatConversationCoreOptions {
   hasUnread?: boolean;
   /** Optional check run after the 0ms auto-mark-read defer tick to ensure the session stayed active (MUL-4360). */
   isStillActiveForRead?: (sessionId: string) => boolean;
-  /** Optional filter for queued tasks shown/cleared in ChatQueue (e.g. Space filters out system/wakeup turns). */
+  /** Optional filter for queued tasks shown/cleared in InlineChatQueue (e.g. Space filters out system/wakeup turns). */
   filterQueuedTask?: (task: ChatQueuedTask) => boolean;
   /** Optional external composer handle ref; defaults to an internal ref exposed as `inputRef`. */
   inputRef?: RefObject<ChatInputHandle | null>;
@@ -863,31 +874,64 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
   const handleClearQueuedTasks = useCallback(async () => {
     if (!sessionId) return;
+    const clearSessionKey = currentSessionKey;
     await runLockedQueueAction(async () => {
+      // Immediately cancel any waiting client-side FIFO queued sends and clear
+      // optimistic queued bubbles before awaiting network settlement.
       queueGenRef.current.set(
-        currentSessionKey,
-        (queueGenRef.current.get(currentSessionKey) ?? 0) + 1,
+        clearSessionKey,
+        (queueGenRef.current.get(clearSessionKey) ?? 0) + 1,
       );
       updateOptimisticEntries((prev) =>
         prev.filter(
-          (entry) => !(entry.sessionKey === currentSessionKey && entry.kind === "queued"),
+          (entry) => !(entry.sessionKey === clearSessionKey && entry.kind === "queued"),
         ),
       );
-      if (filterQueuedTask && queuedTasks.length < rawQueuedTasks.length) {
-        for (const item of queuedTasks) {
-          if (item.task_id.startsWith("optimistic:")) continue;
-          await rawRemoveQueuedTask(item.task_id);
+      // Serialize Clear all onto the same per-session FIFO chain as sends:
+      // wait for any already-in-flight send POST to settle on the server first
+      // so it cannot land AFTER clearQueuedChatTasks and survive, and chain
+      // subsequent sends after this clear finishes.
+      const priorChain = sendChainsRef.current.get(clearSessionKey);
+      const executeClear = async () => {
+        if (priorChain) {
+          await priorChain.catch(() => {});
         }
-        return;
+        if (filterQueuedTask) {
+          const latestPending = qc.getQueryData<ChatPendingTask>(
+            chatKeys.pendingTask(sessionId),
+          );
+          const latestAll = latestPending?.queued_tasks ?? rawQueuedTasks;
+          const latestFiltered = latestAll.filter(filterQueuedTask);
+          if (latestFiltered.length < latestAll.length) {
+            for (const item of latestFiltered) {
+              if (item.task_id.startsWith("optimistic:")) continue;
+              await rawRemoveQueuedTask(item.task_id);
+            }
+            return;
+          }
+        }
+        await rawClearQueuedTasks();
+      };
+      const clearPromise = executeClear();
+      const tailPromise = clearPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+      sendChainsRef.current.set(clearSessionKey, tailPromise);
+      try {
+        await clearPromise;
+      } finally {
+        if (sendChainsRef.current.get(clearSessionKey) === tailPromise) {
+          sendChainsRef.current.delete(clearSessionKey);
+        }
       }
-      await rawClearQueuedTasks();
     });
   }, [
     currentSessionKey,
     filterQueuedTask,
-    queuedTasks,
+    qc,
     rawClearQueuedTasks,
-    rawQueuedTasks.length,
+    rawQueuedTasks,
     rawRemoveQueuedTask,
     runLockedQueueAction,
     sessionId,
@@ -915,7 +959,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     async (
       content: string,
       attachmentIds?: string[],
-      commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
+      commitInput?: (options?: ChatCommitInputOptions) => void,
       draftAttachments: Attachment[] = [],
       sendOptions?: ChatSendOptions,
     ): Promise<boolean> => {
@@ -1084,6 +1128,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           (queueGenRef.current.get(originSessionKey) ?? 0) !== startQueueGen
         ) {
           clearOptimistic();
+          commitInput?.({ suppressLocalRollback: true });
           return false;
         }
 
@@ -1171,6 +1216,31 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           taskId: result.task_id,
         });
 
+        // If Clear all ran while this queued HTTP send was already in flight,
+        // skip flashing the doomed entry into local message caches — the chained
+        // clear waiting right behind us will remove it on the server. When a
+        // surface uses `filterQueuedTask`, seed only the pending task record so
+        // the filtered-clear loop sees this newly landed task_id and removes it.
+        if (
+          result.queued === true &&
+          (queueGenRef.current.get(originSessionKey) ?? 0) !== startQueueGen
+        ) {
+          if (filterQueuedTask) {
+            seedAcceptedPendingTask(qc, targetSessionId, {
+              task_id: result.task_id,
+              created_at: result.created_at,
+              message_id: result.message_id,
+              content: finalContent,
+              supports_queue: result.supports_queue,
+              queued: result.queued,
+              queue_after_task_id: result.queue_after_task_id,
+            });
+          }
+          clearOptimistic();
+          commitInput?.({ suppressLocalRollback: true });
+          return false;
+        }
+
         const sent: ChatMessage = {
           id: result.message_id,
           chat_session_id: targetSessionId,
@@ -1211,6 +1281,10 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         }
 
         if (sendAttempt?.stopRequested) {
+          // The send already reached the server, so server cancel + durable
+          // restore owns draft recovery (or retains a claimed turn). Suppress
+          // local optimistic rollback for both Stop button and Esc paths.
+          commitInput?.({ suppressLocalRollback: true });
           await cancelChatTask(result.task_id, targetSessionId, {
             restoreDraftToInput: stillInSourceWorkspace,
             source: "deferred-send",
@@ -1268,6 +1342,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       agent,
       cancelChatTask,
       ensureSession,
+      filterQueuedTask,
       isAgentAccessRevoked,
       isAgentArchived,
       isAgentRuntimeBound,

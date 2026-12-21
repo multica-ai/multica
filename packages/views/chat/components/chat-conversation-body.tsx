@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "@multica/ui/lib/utils";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
@@ -100,6 +101,8 @@ export interface ChatConversationBodyProps {
   inputHidden?: boolean;
   /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
   showMinimap?: boolean;
+  /** Center the empty hero and composer together vertically before the first message (full-page new chat U1). */
+  centerEmptyComposer?: boolean;
   /** Allow type-anywhere/paste-anywhere when focus is on document.body (true for full-page Chat, false for Space split). */
   allowBodyFocusRedirect?: boolean;
   /** Optional surface-specific ChatInput affordances. */
@@ -120,7 +123,7 @@ export interface ChatConversationBodyProps {
  * Single source of truth across all three surfaces for:
  * - Message feed + incremental streaming + temporal WorkLog + inline dashed queue
  * - Right-edge turn outline minimap (wide panes with ≥3 turns)
- * - 0ms optimistic send + Send-to-Top turn anchoring + session scroll/fold memory
+ * - 0ms optimistic send + live-end stick-to-bottom + session scroll/fold memory
  * - Type-anywhere / Paste-anywhere / single Esc stop / Alt+ArrowUp / ArrowUp history / PageUp-Down
  * - Selection annotations + enlarged image direct reply + status banners + AppRequests
  */
@@ -138,6 +141,7 @@ export function ChatConversationBody({
   extraFocusRequest = 0,
   inputHidden = false,
   showMinimap = true,
+  centerEmptyComposer = false,
   allowBodyFocusRedirect = false,
   inputLeftAdornment,
   inputContextItems,
@@ -327,10 +331,20 @@ export function ChatConversationBody({
     };
   }
   const messageListKey = stableListKeyRef.current.key;
+  const isCenteredEmptyStage = Boolean(
+    centerEmptyComposer && !unmountMessagesWhenInactive && !showSkeleton && !hasMessages,
+  );
 
   return (
     <ImageReplyContext value={imageReplyValue}>
-      <div ref={stageRef} className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={stageRef}
+        data-centered-empty={isCenteredEmptyStage ? "true" : undefined}
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col",
+          isCenteredEmptyStage && "justify-center-safe overflow-y-auto",
+        )}
+      >
         {unmountMessagesWhenInactive ? (
           <AnimatePresence initial={false}>
             {isActive && (
@@ -411,6 +425,7 @@ export function ChatConversationBody({
             ref={conversation.inputRef}
             hidden={inputHidden}
             optimisticClear
+            centered={isCenteredEmptyStage}
             promptHistory={promptHistory}
             onPageScroll={handlePageScroll}
             onSend={async (...args) => {
