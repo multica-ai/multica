@@ -1309,7 +1309,13 @@ func (s *AutopilotService) SyncRunFromIssue(ctx context.Context, issue db.Issue)
 	}
 }
 
-// SyncRunFromTask updates the autopilot run when a run_only task completes or fails.
+// SyncRunFromTask updates the autopilot run when a run_only or chat_turn task
+// completes, fails, or is cancelled, and publishes realtime/analytics events.
+//
+// Normal task transitions already settle the run row and its quota reservation
+// atomically inside SettleTerminalTaskState. When the run is already terminal,
+// this listener skips the redundant write (preserving completed_at and avoiding
+// per-row DB writes on bulk cancellations) and only emits post-commit signals.
 func (s *AutopilotService) SyncRunFromTask(ctx context.Context, task db.AgentTaskQueue) {
 	if !task.AutopilotRunID.Valid {
 		return
@@ -1317,36 +1323,63 @@ func (s *AutopilotService) SyncRunFromTask(ctx context.Context, task db.AgentTas
 
 	run, err := s.Queries.GetAutopilotRun(ctx, task.AutopilotRunID)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("failed to load autopilot run for task",
+				"run_id", util.UUIDToString(task.AutopilotRunID),
+				"task_id", util.UUIDToString(task.ID),
+				"error", err,
+			)
+		}
 		return
 	}
 
 	autopilot, err := s.Queries.GetAutopilot(ctx, run.AutopilotID)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("failed to load autopilot for task run",
+				"autopilot_id", util.UUIDToString(run.AutopilotID),
+				"run_id", util.UUIDToString(run.ID),
+				"error", err,
+			)
+		}
 		return
 	}
 	wsID := util.UUIDToString(autopilot.WorkspaceID)
+	alreadyTerminal := run.Status == "completed" || run.Status == "failed" || run.Status == "skipped"
 
 	switch task.Status {
 	case "completed":
-		updatedRun, err := s.completeAutopilotRun(ctx, autopilotRunCompletion{
-			ID:     run.ID,
-			Result: task.Result,
-		})
-		if err != nil {
-			slog.Warn("failed to complete autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+		updatedRun := run
+		if !alreadyTerminal {
+			updatedRun, err = s.completeAutopilotRun(ctx, autopilotRunCompletion{
+				ID:     run.ID,
+				Result: task.Result,
+			})
+			if err != nil {
+				slog.Warn("failed to complete autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+				return
+			}
+		} else if run.Status != "completed" {
 			return
 		}
 		s.captureAutopilotRunCompleted(autopilot, updatedRun)
 		s.publishRunDone(wsID, updatedRun, "completed")
 	case "failed", "cancelled":
 		reason := taskFailureReasonForAutopilotRun(task)
-		updatedRun, err := s.failAutopilotRun(ctx, autopilotRunFailure{
-			ID:            run.ID,
-			FailureReason: pgtype.Text{String: reason, Valid: reason != ""},
-		})
-		if err != nil {
-			slog.Warn("failed to fail autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+		updatedRun := run
+		if !alreadyTerminal {
+			updatedRun, err = s.failAutopilotRun(ctx, autopilotRunFailure{
+				ID:            run.ID,
+				FailureReason: pgtype.Text{String: reason, Valid: reason != ""},
+			})
+			if err != nil {
+				slog.Warn("failed to fail autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+				return
+			}
+		} else if run.Status != "failed" {
 			return
+		} else if updatedRun.FailureReason.Valid && updatedRun.FailureReason.String != "" {
+			reason = updatedRun.FailureReason.String
 		}
 		s.captureAutopilotRunFailed(autopilot, updatedRun, updatedRun.Source, reason)
 		s.publishRunDone(wsID, updatedRun, "failed")
@@ -1919,6 +1952,9 @@ func (s *AutopilotService) recordSkippedRun(
 }
 
 func (s *AutopilotService) publishRunDone(workspaceID string, run db.AutopilotRun, status string) {
+	if s.Bus == nil {
+		return
+	}
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventAutopilotRunDone,
 		WorkspaceID: workspaceID,

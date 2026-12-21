@@ -220,3 +220,160 @@ func TestAutopilotQuotaRequestKeySharedAcrossMeteredAndUnmeteredRuns(t *testing.
 		})
 	}
 }
+
+// TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations verifies the
+// HTTP/handler paths for archiving an agent, revoking a member's shared runtime
+// access (CancelNonOwnerTasksByRuntime), and removing a member from a workspace
+// (CancelAgentTasksByRuntimeOrAgent / RetireMemberAssets): all three must mark
+// linked run_only autopilot runs failed and release their quota reservations
+// without relying on post-commit event listeners.
+func TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations(t *testing.T) {
+	ctx := context.Background()
+	workspaceUUID := uuid.MustParse(testWorkspaceID)
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(17 * time.Hour)
+	limit := 20
+	stub := entitlementtest.New()
+	stub.Set(workspaceUUID, entitlement.GateAutopilotRuns, entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action: entitlement.ActionEnforce, Limit: &limit,
+			PeriodStart: &start, PeriodEnd: &end, ResetAt: &end,
+		},
+		PolicyRevision: 3, SubscriptionVersion: 5,
+	})
+	priorProvider := testHandler.AutopilotService.Entitlements
+	testHandler.AutopilotService.Entitlements = stub
+	t.Cleanup(func() {
+		testHandler.AutopilotService.Entitlements = priorProvider
+		testPool.Exec(context.Background(), `DELETE FROM autopilot_quota_reservation WHERE workspace_id = $1`, testWorkspaceID)
+		testPool.Exec(context.Background(), `DELETE FROM autopilot_quota_period WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	seedActiveMeteredRun := func(t *testing.T, autopilotID, agentID, runtimeID, originatorID, key string) (string, string) {
+		t.Helper()
+		var runID, taskID string
+		if err := testPool.QueryRow(ctx, `
+			WITH ids AS (
+				SELECT gen_random_uuid() AS res_id, gen_random_uuid() AS run_id, gen_random_uuid() AS task_id
+			),
+			period AS (
+				INSERT INTO autopilot_quota_period (workspace_id, period_start, period_end, reserved_count)
+				VALUES ($1, $2, $3, 1)
+				ON CONFLICT (workspace_id, period_start, period_end)
+				DO UPDATE SET reserved_count = autopilot_quota_period.reserved_count + 1
+			),
+			res AS (
+				INSERT INTO autopilot_quota_reservation (
+					id, workspace_id, period_start, period_end, policy_revision,
+					subscription_version, source, idempotency_key, state
+				)
+				SELECT res_id, $1, $2, $3, 3, 5, 'webhook', $4, 'reserved' FROM ids
+			),
+			run_row AS (
+				INSERT INTO autopilot_run (id, autopilot_id, source, status, task_id, quota_reservation_id)
+				SELECT run_id, $5, 'webhook', 'running', task_id, res_id FROM ids
+				RETURNING id, task_id
+			),
+			task_row AS (
+				INSERT INTO agent_task_queue (
+					id, agent_id, runtime_id, status, priority, autopilot_run_id,
+					originator_user_id, accountable_user_id, originator_source,
+					trigger_evidence_kind, trigger_evidence_ref_id
+				)
+				SELECT task_id, $6, $7, 'queued', 0, run_id, $8, $8, 'direct_human', 'autopilot_run', run_id FROM ids
+			)
+			SELECT id::text, task_id::text FROM run_row
+		`, testWorkspaceID, start, end, key, autopilotID, agentID, runtimeID, originatorID).Scan(&runID, &taskID); err != nil {
+			t.Fatalf("seed active metered run (%s): %v", key, err)
+		}
+		return runID, taskID
+	}
+
+	assertRunFailedAndZeroReserved := func(t *testing.T, label, runID string) {
+		t.Helper()
+		var status string
+		if err := testPool.QueryRow(ctx, `SELECT status FROM autopilot_run WHERE id = $1`, runID).Scan(&status); err != nil {
+			t.Fatalf("%s: load run: %v", label, err)
+		}
+		if status != "failed" {
+			t.Fatalf("%s: autopilot_run status = %q, want failed", label, status)
+		}
+		var reserved int64
+		if err := testPool.QueryRow(ctx, `
+			SELECT reserved_count FROM autopilot_quota_period
+			WHERE workspace_id = $1 AND period_start = $2 AND period_end = $3
+		`, testWorkspaceID, start, end).Scan(&reserved); err != nil {
+			t.Fatalf("%s: load quota period: %v", label, err)
+		}
+		if reserved != 0 {
+			t.Fatalf("%s: reserved_count = %d, want 0", label, reserved)
+		}
+	}
+
+	// 1. ArchiveAgent cancels active tasks via CancelTasksForArchivedAgent (no task:cancelled for run_only).
+	archiveAgentID := createWebhookTestAgent(t, "Quota Archive Agent")
+	var archiveRuntimeID string
+	if err := testPool.QueryRow(ctx, `SELECT runtime_id::text FROM agent WHERE id = $1`, archiveAgentID).Scan(&archiveRuntimeID); err != nil {
+		t.Fatalf("load archive agent runtime: %v", err)
+	}
+	archiveAutopilotID := createWebhookTestAutopilot(t, archiveAgentID, "active", "run_only")
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, archiveAutopilotID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, archiveAutopilotID)
+	archiveRunID, _ := seedActiveMeteredRun(t, archiveAutopilotID, archiveAgentID, archiveRuntimeID, testUserID, "handler-archive")
+
+	archiveW := httptest.NewRecorder()
+	testHandler.ArchiveAgent(archiveW, withURLParam(newRequest(http.MethodPost, "/api/agents/"+archiveAgentID+"/archive", nil), "id", archiveAgentID))
+	if archiveW.Code != http.StatusOK {
+		t.Fatalf("ArchiveAgent status = %d body=%s", archiveW.Code, archiveW.Body.String())
+	}
+	assertRunFailedAndZeroReserved(t, "ArchiveAgent", archiveRunID)
+
+	// 2. Revoking shared runtime visibility cancels non-owner agent tasks via CancelNonOwnerTasksByRuntime.
+	sharedRuntimeID, runtimeOwnerID, otherMemberID := runtimeVisibilityFixture(t)
+	if _, err := testPool.Exec(ctx, `UPDATE agent_runtime SET visibility = 'public' WHERE id = $1`, sharedRuntimeID); err != nil {
+		t.Fatalf("set runtime public: %v", err)
+	}
+	var nonOwnerAgentID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, 'Quota NonOwner Agent', '', 'local', '{}'::jsonb, $2, 'workspace', 1, $3)
+		RETURNING id::text
+	`, testWorkspaceID, sharedRuntimeID, otherMemberID).Scan(&nonOwnerAgentID); err != nil {
+		t.Fatalf("create non-owner agent: %v", err)
+	}
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, nonOwnerAgentID)
+	nonOwnerAutopilotID := createWebhookTestAutopilot(t, nonOwnerAgentID, "active", "run_only")
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, nonOwnerAutopilotID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, nonOwnerAutopilotID)
+	revokeRunID, revokeTaskID := seedActiveMeteredRun(t, nonOwnerAutopilotID, nonOwnerAgentID, sharedRuntimeID, otherMemberID, "handler-runtime-revoke")
+
+	runtimePrivacyRequest(t, sharedRuntimeID, runtimeOwnerID, map[string]any{
+		"expected_nonowner_agent_ids": []string{nonOwnerAgentID},
+		"expected_task_ids":           []string{revokeTaskID},
+	}).Want(http.StatusOK)
+	assertRunFailedAndZeroReserved(t, "RevokeRuntimeWorkspaceAccess", revokeRunID)
+
+	// 3. Removing a workspace member revokes their runtime via revokeAndRemoveMember (CancelAgentTasksByRuntimeOrAgent).
+	var ownerAgentID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, 'Quota Member Owner Agent', '', 'local', '{}'::jsonb, $2, 'workspace', 1, $3)
+		RETURNING id::text
+	`, testWorkspaceID, sharedRuntimeID, runtimeOwnerID).Scan(&ownerAgentID); err != nil {
+		t.Fatalf("create runtime owner agent: %v", err)
+	}
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, ownerAgentID)
+	ownerAutopilotID := createWebhookTestAutopilot(t, ownerAgentID, "active", "run_only")
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, ownerAutopilotID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ownerAutopilotID)
+	memberRevokeRunID, _ := seedActiveMeteredRun(t, ownerAutopilotID, ownerAgentID, sharedRuntimeID, runtimeOwnerID, "handler-member-revoke")
+
+	var runtimeOwnerMemberID string
+	if err := testPool.QueryRow(ctx, `SELECT id::text FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, runtimeOwnerID).Scan(&runtimeOwnerMemberID); err != nil {
+		t.Fatalf("load runtime owner member id: %v", err)
+	}
+	if _, err := testHandler.revokeAndRemoveMember(ctx, parseUUID(testWorkspaceID), parseUUID(runtimeOwnerID), parseUUID(runtimeOwnerMemberID), parseUUID(testUserID)); err != nil {
+		t.Fatalf("revokeAndRemoveMember: %v", err)
+	}
+	assertRunFailedAndZeroReserved(t, "revokeAndRemoveMember", memberRevokeRunID)
+}
