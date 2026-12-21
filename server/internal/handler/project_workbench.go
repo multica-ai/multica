@@ -471,7 +471,7 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 			out.CancelledTasks = append(out.CancelledTasks, cancelled)
 		}
 		if len(out.CancelledTasks) > 0 {
-			if err := service.SettleTerminalTaskState(ctx, qtx, out.CancelledTasks...); err != nil {
+			if err := service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, out.CancelledTasks...); err != nil {
 				return out, fmt.Errorf("settle cancelled swap tasks: %w", err)
 			}
 		}

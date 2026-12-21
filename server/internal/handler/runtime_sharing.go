@@ -173,12 +173,11 @@ func applyRuntimeAccessRevocationWithOpts(ctx context.Context, qtx *db.Queries, 
 	if err != nil {
 		return updated, result, nil, err
 	}
-	var readyChats []pgtype.UUID
-	if deferAutopilot {
-		readyChats, err = service.PrepareRuntimeAccessCancellationDeferredAutopilot(ctx, qtx, result.CancelledTasks)
-	} else {
-		readyChats, err = service.PrepareRuntimeAccessCancellation(ctx, qtx, result.CancelledTasks)
-	}
+	// Always defer autopilot quota settlement until after
+	// PauseAutopilotsByUnboundAgents so standalone revocation acquires
+	// autopilot locks before autopilot_quota_period — matching member removal
+	// and avoiding autopilot <-> autopilot_quota_period deadlocks (40P01).
+	readyChats, err := service.PrepareRuntimeAccessCancellationDeferredAutopilot(ctx, qtx, result.CancelledTasks)
 	if err != nil {
 		return updated, result, nil, err
 	}
@@ -193,5 +192,13 @@ func applyRuntimeAccessRevocationWithOpts(ctx context.Context, qtx *db.Queries, 
 		ids[i] = a.ID
 	}
 	result.PausedAutopilots, err = qtx.PauseAutopilotsByUnboundAgents(ctx, ids)
-	return updated, result, readyChats, err
+	if err != nil {
+		return updated, result, readyChats, err
+	}
+	if !deferAutopilot && len(result.CancelledTasks) > 0 {
+		if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, result.CancelledTasks...); err != nil {
+			return updated, result, readyChats, err
+		}
+	}
+	return updated, result, readyChats, nil
 }

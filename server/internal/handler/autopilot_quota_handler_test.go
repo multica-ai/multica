@@ -398,7 +398,7 @@ func TestAutopilotQuotaArchiveAndRuntimeRevocationReleaseReservations(t *testing
 // finish preserves the canonical agent_task_queue -> autopilot_quota_period
 // lock order.
 func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	start := time.Now().UTC().Truncate(time.Second)
 	end := start.Add(17 * time.Hour)
 	t.Cleanup(func() {
@@ -562,14 +562,17 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 
 	// Deterministic barrier: wait until revokeAndRemoveMember is actively
 	// blocked by txBPID (proving batch 1 already ran and batch 2 is waiting on B).
-	waitDeadline := time.Now().Add(10 * time.Second)
-	blocked := false
-	for time.Now().Before(waitDeadline) {
+	// Bounded by t.Context() / go test -timeout rather than a short wall-clock
+	// deadline (AGENTS.md).
+	for {
 		select {
 		case rerr := <-revokeErrCh:
 			t.Fatalf("revokeAndRemoveMember returned before blocking on task B: err=%v", rerr)
+		case <-ctx.Done():
+			t.Fatalf("context ended waiting for revokeAndRemoveMember to block on task B: %v", ctx.Err())
 		default:
 		}
+		var blocked bool
 		if err := testPool.QueryRow(ctx, `
 			SELECT EXISTS (
 				SELECT 1 FROM pg_stat_activity
@@ -583,9 +586,6 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	if !blocked {
-		t.Fatal("timed out waiting for revokeAndRemoveMember to block on task B's row lock")
 	}
 
 	// Now txB settles task B (locking autopilot_quota_period) while
@@ -603,8 +603,8 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 		if rerr != nil {
 			t.Fatalf("revokeAndRemoveMember deadlocked or failed: %v", rerr)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for revokeAndRemoveMember to finish after txB committed")
+	case <-ctx.Done():
+		t.Fatalf("context ended waiting for revokeAndRemoveMember after txB committed: %v", ctx.Err())
 	}
 
 	// Verify final statuses and quota counters: A & C failed/released, B completed/consumed.
@@ -637,5 +637,318 @@ func TestRevokeAndRemoveMemberConcurrentCompletionNoDeadlock(t *testing.T) {
 	}
 	if usedCount != 1 || reservedCount != 0 {
 		t.Fatalf("quota period used=%d reserved=%d, want used=1 reserved=0", usedCount, reservedCount)
+	}
+}
+
+// TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock reproduces the
+// autopilot <-> autopilot_quota_period lock inversion between concurrent
+// member removal and standalone shared-runtime access revocation:
+//   - Member removal cancels task A (period P), pauses sharedAutopilot via
+//     PauseAutopilotsByCreator, and settles period P before commit.
+//   - Standalone RevokeRuntimeWorkspaceAccess cancels task B (same period P),
+//     unbinds nonOwnerAgent, pauses sharedAutopilot via
+//     PauseAutopilotsByUnboundAgents, and settles period P after pausing.
+//
+// Holding a row lock on sharedAutopilot until both operations block on their
+// respective autopilot pause statements deterministically reproduces the
+// 40P01 cycle if standalone revocation locked autopilot_quota_period before
+// PauseAutopilotsByUnboundAgents.
+func TestRevokeAndRemoveMemberAndRevokeRuntimeAccessNoDeadlock(t *testing.T) {
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(17 * time.Hour)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM autopilot_quota_reservation WHERE workspace_id = $1`, testWorkspaceID)
+		testPool.Exec(context.Background(), `DELETE FROM autopilot_quota_period WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	createMember := func(prefix string) (userID, memberID string) {
+		t.Helper()
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id::text
+		`, prefix, prefix+"-"+uuid.NewString()+"@multica.test").Scan(&userID); err != nil {
+			t.Fatalf("create %s user: %v", prefix, err)
+		}
+		dbfx.Cleanup(t, testutil.DeleteUserByID, userID)
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member') RETURNING id::text
+		`, testWorkspaceID, userID).Scan(&memberID); err != nil {
+			t.Fatalf("create %s member: %v", prefix, err)
+		}
+		dbfx.Cleanup(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID)
+		return userID, memberID
+	}
+
+	departingUserID, departingMemberID := createMember("departing-ap-deadlock")
+	rtOwnerUserID, _ := createMember("rtowner-ap-deadlock")
+	nonOwnerUserID, _ := createMember("nonowner-ap-deadlock")
+
+	var ownRuntimeID, sharedRuntimeID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, owner_id, visibility, device_info, metadata, last_seen_at)
+		VALUES ($1, 'Departing Own RT 2', 'local', 'claude', 'online', $2, 'private', '{}'::jsonb, '{}'::jsonb, now())
+		RETURNING id::text
+	`, testWorkspaceID, departingUserID).Scan(&ownRuntimeID); err != nil {
+		t.Fatalf("create own runtime: %v", err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, ownRuntimeID)
+
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, owner_id, visibility, device_info, metadata, last_seen_at)
+		VALUES ($1, 'Shared Public RT', 'local', 'claude', 'online', $2, 'public', '{}'::jsonb, '{}'::jsonb, now())
+		RETURNING id::text
+	`, testWorkspaceID, rtOwnerUserID).Scan(&sharedRuntimeID); err != nil {
+		t.Fatalf("create shared runtime: %v", err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE id = $1`, sharedRuntimeID)
+
+	var ownAgentID, nonOwnerAgentID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, $2, '', 'local', '{}'::jsonb, $3, 'workspace', 4, $4)
+		RETURNING id::text
+	`, testWorkspaceID, "Departing Agent "+uuid.NewString()[:8], ownRuntimeID, departingUserID).Scan(&ownAgentID); err != nil {
+		t.Fatalf("create own agent: %v", err)
+	}
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, ownAgentID)
+
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, $2, '', 'local', '{}'::jsonb, $3, 'workspace', 4, $4)
+		RETURNING id::text
+	`, testWorkspaceID, "NonOwner Agent "+uuid.NewString()[:8], sharedRuntimeID, nonOwnerUserID).Scan(&nonOwnerAgentID); err != nil {
+		t.Fatalf("create non-owner agent: %v", err)
+	}
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, nonOwnerAgentID)
+
+	// sharedAutopilot is created by departingUser AND assigned to nonOwnerAgent
+	// (which runs on sharedRuntime), so both member removal and standalone
+	// runtime access revocation must pause it.
+	var ownAPID, sharedAPID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO autopilot (workspace_id, title, assignee_type, assignee_id, status, execution_mode, created_by_type, created_by_id)
+		VALUES ($1, 'Own AP', 'agent', $2, 'active', 'run_only', 'member', $3)
+		RETURNING id::text
+	`, testWorkspaceID, ownAgentID, departingUserID).Scan(&ownAPID); err != nil {
+		t.Fatalf("create own autopilot: %v", err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, ownAPID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ownAPID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, ownAPID)
+
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO autopilot (workspace_id, title, assignee_type, assignee_id, status, execution_mode, created_by_type, created_by_id)
+		VALUES ($1, 'Shared Contended AP', 'agent', $2, 'active', 'run_only', 'member', $3)
+		RETURNING id::text
+	`, testWorkspaceID, nonOwnerAgentID, departingUserID).Scan(&sharedAPID); err != nil {
+		t.Fatalf("create shared autopilot: %v", err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, sharedAPID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, sharedAPID)
+	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, sharedAPID)
+
+	seedQueued := func(autopilotID, agentID, runtimeID, originatorID, key string) (runID, taskID, resID string) {
+		t.Helper()
+		if err := testPool.QueryRow(ctx, `
+			WITH ids AS (
+				SELECT gen_random_uuid() AS res_id, gen_random_uuid() AS run_id, gen_random_uuid() AS task_id
+			),
+			period AS (
+				INSERT INTO autopilot_quota_period (workspace_id, period_start, period_end, reserved_count)
+				VALUES ($1, $2, $3, 1)
+				ON CONFLICT (workspace_id, period_start, period_end)
+				DO UPDATE SET reserved_count = autopilot_quota_period.reserved_count + 1
+			),
+			res AS (
+				INSERT INTO autopilot_quota_reservation (
+					id, workspace_id, period_start, period_end, policy_revision,
+					subscription_version, source, idempotency_key, state
+				)
+				SELECT res_id, $1, $2, $3, 3, 5, 'webhook', $4, 'reserved' FROM ids
+			),
+			run_row AS (
+				INSERT INTO autopilot_run (id, autopilot_id, source, status, task_id, quota_reservation_id)
+				SELECT run_id, $5, 'webhook', 'running', task_id, res_id FROM ids
+				RETURNING id, task_id, quota_reservation_id
+			),
+			task_row AS (
+				INSERT INTO agent_task_queue (
+					id, agent_id, runtime_id, status, priority, autopilot_run_id,
+					originator_user_id, accountable_user_id, originator_source,
+					trigger_evidence_kind, trigger_evidence_ref_id
+				)
+				SELECT task_id, $6, $7, 'queued', 0, run_id, $8, $8, 'direct_human', 'autopilot_run', run_id FROM ids
+			)
+			SELECT id::text, task_id::text, quota_reservation_id::text FROM run_row
+		`, testWorkspaceID, start, end, key, autopilotID, agentID, runtimeID, originatorID).Scan(&runID, &taskID, &resID); err != nil {
+			t.Fatalf("seed queued task %s: %v", key, err)
+		}
+		return runID, taskID, resID
+	}
+
+	// Task A cancelled by member removal; Task B cancelled by standalone runtime
+	// access revocation (originator is nonOwnerUser so member removal does not
+	// touch Task B). Both draw from the same quota period.
+	runA, _, resA := seedQueued(ownAPID, ownAgentID, ownRuntimeID, departingUserID, "ap-deadlock-A")
+	runB, taskB, resB := seedQueued(sharedAPID, nonOwnerAgentID, sharedRuntimeID, nonOwnerUserID, "ap-deadlock-B")
+
+	// Hold a FOR UPDATE row lock on sharedAutopilot so both concurrent
+	// operations deterministically reach their autopilot-pause step before
+	// either can proceed.
+	holdTx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin holdTx: %v", err)
+	}
+	defer holdTx.Rollback(ctx)
+	var holdPID int32
+	if err := holdTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holdPID); err != nil {
+		t.Fatalf("holdTx pid: %v", err)
+	}
+	var lockedID string
+	if err := holdTx.QueryRow(ctx, `SELECT id::text FROM autopilot WHERE id = $1 FOR UPDATE`, sharedAPID).Scan(&lockedID); err != nil {
+		t.Fatalf("lock sharedAutopilot: %v", err)
+	}
+
+	memberErrCh := make(chan error, 1)
+	go func() {
+		_, rerr := testHandler.revokeAndRemoveMember(
+			ctx, parseUUID(testWorkspaceID), parseUUID(departingUserID), parseUUID(departingMemberID), parseUUID(testUserID),
+		)
+		memberErrCh <- rerr
+	}()
+
+	waitBlockedCount := func(want int, label string) {
+		t.Helper()
+		for {
+			select {
+			case err := <-memberErrCh:
+				t.Fatalf("revokeAndRemoveMember returned early while waiting for %s: err=%v", label, err)
+			case <-ctx.Done():
+				t.Fatalf("context ended waiting for %s: %v", label, ctx.Err())
+			default:
+			}
+			var count int
+			if err := testPool.QueryRow(ctx, `
+				SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database()
+				  AND $1 = ANY(pg_blocking_pids(pid))
+			`, holdPID).Scan(&count); err != nil {
+				t.Fatalf("check pg_blocking_pids (%s): %v", label, err)
+			}
+			if count >= want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// First let member removal block on PauseAutopilotsByCreator(sharedAutopilot).
+	waitBlockedCount(1, "member removal to block on sharedAutopilot")
+
+	// Now launch standalone RevokeRuntimeWorkspaceAccess and wait until it also
+	// blocks on PauseAutopilotsByUnboundAgents(sharedAutopilot).
+	type revokeHTTPRes struct {
+		code int
+		body string
+	}
+	revokeResCh := make(chan revokeHTTPRes, 1)
+	go func() {
+		req := newRequestAs(rtOwnerUserID, http.MethodPost, "/api/runtimes/"+sharedRuntimeID+"/revoke-workspace-access", map[string]any{
+			"expected_nonowner_agent_ids": []string{nonOwnerAgentID},
+			"expected_task_ids":           []string{taskB},
+		})
+		req = testutil.WithURLParams(req.WithContext(ctx), "runtimeId", sharedRuntimeID)
+		w := httptest.NewRecorder()
+		testHandler.RevokeRuntimeWorkspaceAccess(w, req)
+		revokeResCh <- revokeHTTPRes{code: w.Code, body: w.Body.String()}
+	}()
+
+	for {
+		select {
+		case err := <-memberErrCh:
+			t.Fatalf("revokeAndRemoveMember returned early before runtime revocation blocked: err=%v", err)
+		case res := <-revokeResCh:
+			t.Fatalf("RevokeRuntimeWorkspaceAccess returned early before blocking on sharedAutopilot: status=%d body=%s", res.code, res.body)
+		case <-ctx.Done():
+			t.Fatalf("context ended waiting for both operations to block on sharedAutopilot: %v", ctx.Err())
+		default:
+		}
+		// Walk pg_blocking_pids transitively: in PostgreSQL, the first waiter on
+		// a FOR UPDATE row blocks on holdPID's transactionid lock while the
+		// second waiter blocks on the first waiter's tuple lock.
+		var count int
+		if err := testPool.QueryRow(ctx, `
+			WITH RECURSIVE blocked AS (
+				SELECT pid FROM pg_stat_activity
+				WHERE datname = current_database()
+				  AND $1 = ANY(pg_blocking_pids(pid))
+				UNION
+				SELECT a.pid FROM pg_stat_activity a
+				JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+				WHERE a.datname = current_database()
+			)
+			SELECT count(*) FROM blocked
+		`, holdPID).Scan(&count); err != nil {
+			t.Fatalf("check pg_blocking_pids (both): %v", err)
+		}
+		if count >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Release sharedAutopilot; both transactions must complete cleanly with no 40P01.
+	if err := holdTx.Rollback(ctx); err != nil {
+		t.Fatalf("release holdTx: %v", err)
+	}
+
+	select {
+	case err := <-memberErrCh:
+		if err != nil {
+			t.Fatalf("revokeAndRemoveMember deadlocked or failed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("context ended waiting for revokeAndRemoveMember: %v", ctx.Err())
+	}
+	select {
+	case res := <-revokeResCh:
+		if res.code != http.StatusOK {
+			t.Fatalf("RevokeRuntimeWorkspaceAccess deadlocked or failed: status=%d body=%s", res.code, res.body)
+		}
+	case <-ctx.Done():
+		t.Fatalf("context ended waiting for RevokeRuntimeWorkspaceAccess: %v", ctx.Err())
+	}
+
+	for label, pair := range map[string][2]string{
+		"task A (member removal)":     {runA, resA},
+		"task B (runtime revocation)": {runB, resB},
+	} {
+		var runStatus, resState string
+		if err := testPool.QueryRow(ctx, `SELECT status FROM autopilot_run WHERE id = $1`, pair[0]).Scan(&runStatus); err != nil {
+			t.Fatalf("%s: load run: %v", label, err)
+		}
+		if err := testPool.QueryRow(ctx, `SELECT state FROM autopilot_quota_reservation WHERE id = $1`, pair[1]).Scan(&resState); err != nil {
+			t.Fatalf("%s: load reservation: %v", label, err)
+		}
+		if runStatus != "failed" || resState != "released" {
+			t.Fatalf("%s: run=%q res=%q, want failed/released", label, runStatus, resState)
+		}
+	}
+	var apStatus string
+	if err := testPool.QueryRow(ctx, `SELECT status FROM autopilot WHERE id = $1`, sharedAPID).Scan(&apStatus); err != nil {
+		t.Fatalf("load sharedAutopilot status: %v", err)
+	}
+	if apStatus != "paused" {
+		t.Fatalf("sharedAutopilot status = %q, want paused", apStatus)
+	}
+	var usedCount, reservedCount int64
+	if err := testPool.QueryRow(ctx, `
+		SELECT used_count, reserved_count FROM autopilot_quota_period
+		WHERE workspace_id = $1 AND period_start = $2 AND period_end = $3
+	`, testWorkspaceID, start, end).Scan(&usedCount, &reservedCount); err != nil {
+		t.Fatalf("load quota period: %v", err)
+	}
+	if usedCount != 0 || reservedCount != 0 {
+		t.Fatalf("quota period used=%d reserved=%d, want 0/0", usedCount, reservedCount)
 	}
 }

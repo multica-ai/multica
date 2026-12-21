@@ -800,6 +800,10 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		resourceRows = append(resourceRows, row)
 	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, bindingRes.CancelledTasks...); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
@@ -1153,7 +1157,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 									for _, t := range cancelled {
 										_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
 									}
-									settlement, settleErr := service.SettleTerminalTaskStateWithSupplements(r.Context(), qtx, cancelled...)
+									settlement, settleErr := service.SettleTerminalTaskStateWithSupplementsDeferredAutopilot(r.Context(), qtx, cancelled...)
 									if settleErr != nil {
 										writeError(w, http.StatusInternalServerError, "failed to settle cancelled tasks")
 										return
@@ -1213,6 +1217,13 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to update project check-in settings")
 				return
 			}
+		}
+		allCancelled := make([]db.AgentTaskQueue, 0, len(bindingRes.CancelledTasks)+len(clearedCancelledTasks))
+		allCancelled = append(allCancelled, bindingRes.CancelledTasks...)
+		allCancelled = append(allCancelled, clearedCancelledTasks...)
+		if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle cancelled autopilot runs")
+			return
 		}
 		if err := tx.Commit(r.Context()); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to commit project update")
