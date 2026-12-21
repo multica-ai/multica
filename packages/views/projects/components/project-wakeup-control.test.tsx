@@ -6,6 +6,7 @@ import { useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import autopilots from "../../locales/en/autopilots.json";
 import chat from "../../locales/en/chat.json";
 import common from "../../locales/en/common.json";
 import inbox from "../../locales/en/inbox.json";
@@ -92,7 +93,7 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   const arrange = vi.fn();
   const ui = (rules: ChatWakeup[]) => (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={{ en: { projects, chat, common, issues, inbox } }}>
+      <I18nProvider locale="en" resources={{ en: { autopilots, projects, chat, common, issues, inbox } }}>
         <header ref={anchor}>
           <ProjectWakeupControl
             anchor={anchor}
@@ -117,6 +118,33 @@ beforeEach(() => {
 });
 
 describe("Project wakeups", () => {
+  it("opts into one local overnight window without resending the cadence", async () => {
+    mount([]);
+    fireEvent.click(await screen.findByRole("switch", { name: "Quiet hours" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
+      checkin_quiet_hours: { enabled: true, start: "23:00", end: "08:00", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    }));
+  });
+
+  it("shows the server plan, rejects equal endpoints and commits the group on Enter", async () => {
+    const hours = { enabled: true, start: "23:00", end: "08:00", timezone: "Asia/Shanghai" };
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: new Date(Date.now() + 3600_000).toISOString(), quiet: true });
+    mount([], { checkin_quiet_hours: hours });
+    expect(await screen.findByText("Quiet hours active")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run now" })).toBeEnabled();
+    const start = screen.getByLabelText("Window start hour");
+    fireEvent.keyDown(start, { key: "0" });
+    fireEvent.keyDown(start, { key: "8" });
+    fireEvent.keyDown(start, { key: "Enter" });
+    expect(screen.getByRole("alert")).toHaveTextContent(projects.wakeup.quiet_equal);
+    expect(api.updateProject).not.toHaveBeenCalled();
+    fireEvent.keyDown(start, { key: "ArrowUp" });
+    fireEvent.keyDown(start, { key: "Enter" });
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
+      checkin_quiet_hours: { ...hours, start: "09:00" },
+    }));
+  });
+
   it("keeps an empty entry and returns to the composer without scheduling anything", async () => {
     const { trigger, arrange } = mount([], { checkin_enabled: false });
     expect(trigger).toHaveAccessibleName("Wakeups");

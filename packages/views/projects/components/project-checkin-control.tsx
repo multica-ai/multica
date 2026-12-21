@@ -12,7 +12,12 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { toast } from "sonner";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
-import { CalendarClock } from "@multica/ui/icons";
+import { useState } from "react";
+import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/components/ui/input-group";
+import { TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
+import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
+import { formatInTimeZone } from "../../common/format-in-time-zone";
+import { CalendarClock, Clock, Moon } from "@multica/ui/icons";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
@@ -20,7 +25,7 @@ import { formatDeadlineClock } from "../../chat/components/chat-wakeups";
 import { failureReasonLabel, FAILURE_REASON_I18N_KEYS } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
 import { useLocale, useT } from "../../i18n";
-import type { Project, ProjectCheckinStatus } from "@multica/core/types";
+import type { CheckinQuietHours, Project, ProjectCheckinStatus } from "@multica/core/types";
 
 const INTERVALS = [1800, 3600, 14400, 86400] as const;
 const DEFAULT_INTERVAL = 14400;
@@ -117,7 +122,12 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
   const refresh = status.isError || run?.status === "unknown";
   const retry = refresh || !!issue || ["offline", "failed", "cancelled", "timeout"].includes(run?.status ?? "");
   const feedback = useCheckinFeedback(start.isPending ? undefined : run, issue);
-  const next = formatDeadlineClock(run?.next_at, locale);
+  const hours = project.checkin_quiet_hours;
+  const otherZone = hours?.enabled && hours.timezone !== browserTimezone();
+  const localNext = otherZone && run?.next_at
+    ? formatInTimeZone(run.next_at, undefined, locale)
+    : formatDeadlineClock(run?.next_at, locale);
+  const next = otherZone && run?.next_at ? formatInTimeZone(run.next_at, hours.timezone, locale) : localNext;
   const overdue = !update.isPending && run?.overdue;
   const Title = dialog ? DialogTitle : "h3";
   const lastScheduled = project.checkin_last_outcome;
@@ -203,11 +213,27 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
               ))}
             </TabsList>
           </Tabs>
+          <QuietHoursControl
+            hours={hours}
+            disabled={disabled}
+            save={(value) => {
+              void update.mutateAsync({ id: project.id, checkin_quiet_hours: value })
+                .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
+            }}
+          />
           <div className="mt-2.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
-            <span>
+            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              {hours?.enabled && run?.quiet && !update.isPending && (
+                <span className="inline-flex items-center gap-1">
+                  <Moon aria-hidden className="size-3.5" />{t(($) => $.wakeup.quiet_active)}
+                </span>
+              )}
               {overdue ? t(($) => $.wakeup.overdue) : next && !update.isPending
                 ? t(($) => $.wakeup.next_checkin, { time: next })
                 : t(($) => $.wakeup.scheduled)}
+              {otherZone && localNext && !overdue && !update.isPending && (
+                <span>({t(($) => $.wakeup.local_time, { time: localNext })})</span>
+              )}
             </span>
             {lastSkip && !running && !update.isPending && (
               <span>
@@ -219,5 +245,93 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
         </>
       )}
     </section>
+  );
+}
+
+function QuietHoursControl({ hours, disabled, save }: {
+  hours?: CheckinQuietHours;
+  disabled: boolean;
+  save: (value: CheckinQuietHours) => void;
+}) {
+  const { t } = useT("projects");
+  const { t: schedule } = useT("autopilots");
+  const reduceMotion = useReducedMotion();
+  const saved = hours ?? { enabled: false, start: "23:00", end: "08:00", timezone: browserTimezone() };
+  const [draft, setDraft] = useState<Pick<CheckinQuietHours, "start" | "end">>();
+  const { start, end } = draft ?? saved;
+  const equal = start === end;
+
+  function commit() {
+    if (!draft || equal || disabled) return;
+    if (start !== saved.start || end !== saved.end) save({ ...saved, start, end });
+    setDraft(undefined);
+  }
+
+  return (
+    <Collapsible open={saved.enabled}>
+      <div className="mt-3.5 flex items-center justify-between gap-2">
+        <span className="text-label text-foreground">{t(($) => $.wakeup.quiet_hours)}</span>
+        <Switch
+          checked={saved.enabled}
+          disabled={disabled}
+          aria-label={t(($) => $.wakeup.quiet_hours)}
+          data-testid="project-quiet-hours"
+          onCheckedChange={(enabled) => {
+            setDraft(undefined);
+            save({ ...saved, enabled });
+          }}
+        />
+      </div>
+      <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
+        <div className="flex flex-wrap items-center gap-2 pt-2.5">
+          <InputGroup
+            className="h-7 min-w-[174px] flex-1 rounded-md"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) commit();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit();
+              }
+            }}
+          >
+            <InputGroupAddon className="pl-2 pr-0">
+              <Clock className="size-3.5 text-muted-foreground" />
+            </InputGroupAddon>
+            <InputGroupTimeInput
+              className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
+              disabled={disabled}
+              showIcon={false}
+              value={start}
+              hourLabel={schedule(($) => $.schedule_editor.a11y.window_start_hour)}
+              minuteLabel={schedule(($) => $.schedule_editor.a11y.window_start_minute)}
+              onChange={(value) => setDraft({ start: value, end })}
+            />
+            <span className="text-caption text-muted-foreground">{start > end ? t(($) => $.wakeup.overnight) : "–"}</span>
+            <InputGroupTimeInput
+              className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
+              disabled={disabled}
+              showIcon={false}
+              value={end}
+              hourLabel={schedule(($) => $.schedule_editor.a11y.window_end_hour)}
+              minuteLabel={schedule(($) => $.schedule_editor.a11y.window_end_minute)}
+              onChange={(value) => setDraft({ start, end: value })}
+            />
+          </InputGroup>
+          <TimezonePicker
+            className="h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
+            value={saved.timezone}
+            options={timezoneOptions(saved.timezone)}
+            disabled={disabled || equal}
+            ariaLabel={schedule(($) => $.schedule_editor.a11y.timezone)}
+            onChange={(timezone) => {
+              if (timezone !== saved.timezone) save({ ...saved, timezone });
+            }}
+          />
+        </div>
+        {equal && <p role="alert" className="mt-1 text-caption text-destructive">{t(($) => $.wakeup.quiet_equal)}</p>}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

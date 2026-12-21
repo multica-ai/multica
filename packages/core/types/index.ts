@@ -235,6 +235,7 @@ export type {
   ProjectProgressAssignee,
   ProjectProgressPoint,
   ProjectProgressForecast,
+  CheckinQuietHours,
   ProjectCheckinStatus,
   ProjectProgressDetail,
   ProjectProgressLabel,

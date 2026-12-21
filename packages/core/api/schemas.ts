@@ -1984,6 +1984,12 @@ export const ProjectSchema = z.object({
   chat_session_id: z.string().nullable().optional().catch(null),
   chat_session_owner_id: z.string().nullable().optional().catch(null),
   description_revision: z.number().optional().catch(0),
+  checkin_quiet_hours: z.object({
+    enabled: z.boolean(),
+    start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    timezone: z.string().min(1),
+  }).optional().catch(undefined),
   checkin_enabled: z.boolean().optional().catch(false),
   checkin_interval_seconds: z.number().optional().catch(14400),
   checkin_paused_reason: z.string().nullable().optional().catch(null),
@@ -2010,6 +2016,8 @@ export const ListProjectsResponseSchema = z.object({
 }).loose();
 
 export const ProjectCheckinStatusSchema = z.object({
+  quiet: z.boolean().optional().catch(undefined),
+  quiet_boundary: z.string().optional().catch(undefined),
   status: z.enum(["idle", "running", "silent", "reported", "failed", "timeout", "offline", "cancelled", "unknown"]).catch("unknown"),
   manual: z.boolean().catch(false),
   failure_reason: z.string().optional().catch(undefined),
