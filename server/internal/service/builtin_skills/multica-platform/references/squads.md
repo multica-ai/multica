@@ -14,6 +14,7 @@ it does not run work by itself.
 - [Issue assignment behavior](#issue-assignment-behavior)
 - [Comment and mention behavior](#comment-and-mention-behavior)
 - [Autopilot behavior](#autopilot-behavior)
+- [Exporting and importing squads](#exporting-and-importing-squads)
 - [Common wrong assumptions](#common-wrong-assumptions)
 
 ## Debugging a squad that did or did not run
@@ -52,9 +53,10 @@ Squad commands:
 ```bash
 multica squad list --output json
 multica squad get <squad-id> --output json
-multica squad create --name <name> --leader <agent-name-or-id> --output json
-multica squad update <squad-id> --instructions "<squad coordination policy>" --output json
+multica squad create --name <name> --leader <agent-name-or-id> [--handoff-mode leader|direct] [--instructions-file <path>] --output json
+multica squad update <squad-id> --instructions-file <path> --output json
 multica squad update <squad-id> --handoff-mode leader|direct --output json
+multica squad export <squad-id-or-name> [--out <file.squad> | --dir <path>] [--exclude-member <name-or-id>] [--exclude-skill <name-or-id>]
 multica squad briefs <squad-id> [--agent <agent-name-or-id>] [--output json]
 multica squad delete <squad-id>
 ```
@@ -299,6 +301,101 @@ These actions can trigger agent work or mutate durable state:
 - creating or triggering squad-assigned autopilots;
 - recording squad activity with `multica squad activity`;
 - deleting/archiving a squad.
+
+## Exporting and importing squads
+
+A portable squad follows the open `SQUAD.md` directory convention (packed as a
+`.squad` ZIP archive or stored in a Git repository):
+
+```text
+<squad-slug>/
+├── SQUAD.md              # YAML frontmatter (name, description, mode, members) + squad rules body
+├── agents/               # One Markdown file per agent (frontmatter + agent instructions body)
+│   └── <handle>.md
+└── skills/               # Optional bundled workspace skills (verbatim Agent Skills SKILL.md dirs)
+    └── <skill-slug>/
+        └── SKILL.md
+```
+
+### Exporting
+
+```bash
+multica squad export <squad-id-or-name>                         # writes ./<slug>.squad
+multica squad export <squad-id-or-name> --dir ./my-squad-export # unpacks Git-ready directory
+multica squad export <squad-id-or-name> --exclude-member DB-Boy --exclude-skill private-ops
+```
+
+Export is deterministic and zero-secret: environment variables, MCP configs,
+runtime bindings, OAuth connections, member emails, inaccessible private agents
+or restricted skills, and source workspace UUIDs are never included. Internal
+`mention://` links to included members are rewritten to portable `@handle`
+tokens.
+
+### Importing and reconstructing a squad on an issue
+
+When asked to import or reconstruct a squad from a `.squad` / `.zip` attachment
+or a GitHub URL (with optional user customization):
+
+1. **Read the blueprint into your working directory** (never `/tmp`):
+   - Attachment: `multica attachment download <attachment-id> -o ./squad-import`, then unzip into `./squad-import/unpacked`.
+   - GitHub URL (root `SQUAD.md` repo or subdirectory like `.../tree/<ref>/squads/<name>`): fetch the repository or subdirectory into `./squad-import/repo` (`git clone --depth 1` or `gh api` / `gh repo clone`) and locate `SQUAD.md`.
+   - Read `SQUAD.md`, every referenced `agents/<handle>.md`, the `skills/` directory, and any customization instructions in the issue body.
+
+2. **Inspect the target workspace before proposing or writing**:
+   - `multica runtime list --output json`
+   - `multica agent list --output json`
+   - `multica skill list --output json`
+   - `multica workspace member list --output json`
+   - `multica squad list --output json`
+
+3. **Confirm decisions in one question card when choices exist**:
+   - If the user has not already settled which runtime to bind for new agents,
+     whether to reuse an existing agent for a slot, which workspace member fills
+     a `human` slot, or how to handle a same-name skill with different content,
+     put all open choices into ONE `multica issue question ask` card (see
+     `references/questions.md`) and end the turn to wait for the answer.
+   - Recommend safe defaults (online runtime, requester for human slots, reuse
+     existing skill when content differs unless user wants a separate copy).
+   - If there are zero ambiguities (e.g. only one online runtime, explicit user
+     choices, no conflicts), proceed directly without interrupting.
+
+4. **Reconstruct in dependency order**:
+   - **Skills first**:
+     - External URLs (`github.com`, `skills.sh`, `clawhub.ai`):
+       `multica skill import --url <url> --on-conflict skip|rename --output json`
+       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into `./squad-import/` and import the skill directory with `--dir`.)
+     - Bundled local directories (`./skills/<slug>`):
+       `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
+     - Record the resolved skill UUIDs (new or reused).
+   - **Agents second**:
+     - Strip YAML frontmatter from each `agents/<handle>.md` and apply any user
+       customizations to the body. Write each body to a UTF-8 file inside your
+       working directory and pass `--instructions-file` (never inline long
+       Markdown):
+       `multica agent create --name "<name>" --runtime-id <runtime-id> --description "<desc>" --instructions-file ./agent-<handle>.md --public-to-workspace --output json`
+     - Attach each agent's resolved skills:
+       `multica agent skills add <agent-id> --skill-ids <skill-id>,<skill-id>`
+   - **Squad third**:
+     - Strip YAML frontmatter from `SQUAD.md`, apply any user customizations,
+       and replace portable `@handle` references with real mention links for the
+       created/reused workspace members (`[@Name](mention://agent/<uuid>)` /
+       `[@Name](mention://member/<uuid>)`) where squad rules direct handoffs.
+     - Write the final rules body to `./squad-rules.md` and create the squad:
+       `multica squad create --name "<name>" --leader <leader-agent-id> --description "<desc>" --handoff-mode leader|direct --avatar-url "<emoji:...>" --instructions-file ./squad-rules.md --output json`
+     - Update the leader's role if non-default:
+       `multica squad member set-role <squad-id> --member-id <leader-agent-id> --member-type agent --role "<role>"`
+     - Add every remaining agent and mapped human member:
+       `multica squad member add <squad-id> --member-id <id> --type agent|member --role "<role>"`
+
+5. **Verify, clean up temp files, and deliver**:
+   - Run `multica squad briefs <squad-id>` to verify the rendered roster, roles,
+     skills, and instructions have no broken links or missing members.
+   - Remove temporary files from your working directory (`./squad-import`,
+     `./agent-*.md`, `./squad-rules.md`).
+   - Post a concise delivery comment listing the new squad (name and ID),
+     created/reused agents and skills, customizations applied, and any manual
+     follow-ups noted in the blueprint (such as connecting apps or creating
+     custom issue statuses). Set the issue to `in_review`.
 
 ## Common wrong assumptions
 
