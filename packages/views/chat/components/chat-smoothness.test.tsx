@@ -100,7 +100,7 @@ describe("InlineChatQueue (U2 inline dashed bubbles)", () => {
 
     expect(screen.getByText("Follow-up one")).toBeInTheDocument();
     expect(screen.getByText("Follow-up two")).toBeInTheDocument();
-    expect(screen.getByText("Editing in composer…")).toBeInTheDocument();
+    expect(screen.getByText("Editing in composer...")).toBeInTheDocument();
 
     const bubbles = document.querySelectorAll('[data-slot="chat-queue-bubble"]');
     expect(bubbles).toHaveLength(2);

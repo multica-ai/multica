@@ -69,7 +69,7 @@
     "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
     "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。",
     "queued_badge": "排队中",
-    "editing_badge": "正在输入框中编辑…",
+    "editing_badge": "正在输入框中编辑...",
     "send_now_short": "立即发送"
   },
   "message_list": {

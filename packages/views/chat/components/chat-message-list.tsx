@@ -512,9 +512,7 @@ export function ChatMessageList({
   }, [hasLive, liveTaskMessages]);
   const pendingStatusForcesPill =
     pendingTask?.status === "deferred" ||
-    pendingTask?.status === "waiting_local_directory" ||
-    availability === "offline" ||
-    availability === "unstable";
+    pendingTask?.status === "waiting_local_directory";
   const showStatusPill =
     !!pendingTaskId &&
     !pendingAlreadyPersisted &&

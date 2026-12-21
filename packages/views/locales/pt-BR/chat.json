@@ -72,7 +72,7 @@
     "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
     "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho.",
     "queued_badge": "Na fila",
-    "editing_badge": "Editando no campo…",
+    "editing_badge": "Editando no campo...",
     "send_now_short": "Enviar agora"
   },
   "message_list": {

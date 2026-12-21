@@ -69,7 +69,7 @@
     "finish_draft": "請先傳送或清空目前的草稿，再編輯排隊訊息。",
     "edit_waiting": "送出或清空目前的草稿後，排隊訊息會自動填回輸入框。",
     "queued_badge": "排隊中",
-    "editing_badge": "正在輸入框中編輯…",
+    "editing_badge": "正在輸入框中編輯...",
     "send_now_short": "立即傳送"
   },
   "message_list": {

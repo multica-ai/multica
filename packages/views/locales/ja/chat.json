@@ -69,7 +69,7 @@
     "finish_draft": "編集中の下書きを送信または消去してから、待機中のメッセージを編集してください。",
     "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。",
     "queued_badge": "待機中",
-    "editing_badge": "入力欄で編集中…",
+    "editing_badge": "入力欄で編集中...",
     "send_now_short": "今すぐ送信"
   },
   "message_list": {
