@@ -318,26 +318,24 @@ func TestRegisterListeners_ReadableDuplicateMarkKeepsWorkspaceFanout(t *testing.
 	}
 }
 
-func TestIssueRefReaders_IssueResponseFastPathAvoidsJSONRoundTrip(t *testing.T) {
+func TestIssueRefReaders_ProjectedIssueResponse(t *testing.T) {
 	ctx := context.Background()
 	a := newPrivateProjectAudience(fakeAudienceQuerier{})
 
-	// Ordinary issue:updated with no duplicate marks must skip JSON marshaling
-	// completely (verified via an unmarshalable prev_description value).
-	readers, err := a.IssueRefReaders(ctx, events.Event{
+	readers, err := a.IssueRefReaders(ctx, testOutbound(t, events.Event{
 		Type:        protocol.EventIssueUpdated,
 		WorkspaceID: ppWorkspace,
 		Payload: map[string]any{
 			"issue":            handler.IssueResponse{ID: ppPublicIssue},
 			"prev_description": func() {},
 		},
-	})
+	}))
 	if err != nil || readers != nil {
-		t.Fatalf("no-duplicate fast path = (%v, %v), want (nil, nil)", readers, err)
+		t.Fatalf("no-duplicate = (%v, %v), want (nil, nil)", readers, err)
 	}
 
-	// Duplicate mark referencing a private issue is still detected via fast path.
-	readers, err = a.IssueRefReaders(ctx, events.Event{
+	// Duplicate mark referencing a private issue is still detected.
+	readers, err = a.IssueRefReaders(ctx, testOutbound(t, events.Event{
 		Type:        protocol.EventIssueUpdated,
 		WorkspaceID: ppWorkspace,
 		Payload: map[string]any{
@@ -348,11 +346,61 @@ func TestIssueRefReaders_IssueResponseFastPathAvoidsJSONRoundTrip(t *testing.T) 
 			"duplicate_of_issue_id": ppSecretIssue,
 			"prev_description":      func() {},
 		},
-	})
+	}))
 	if err != nil {
-		t.Fatalf("duplicate fast path err = %v", err)
+		t.Fatalf("duplicate err = %v", err)
 	}
 	if !readers[ppSecretIssue][ppMember] || !readers[ppSecretIssue][ppShared] || readers[ppSecretIssue][ppPlain] {
-		t.Fatalf("duplicate fast path readers = %v, want only ppMember and ppShared", readers)
+		t.Fatalf("duplicate readers = %v, want only ppMember and ppShared", readers)
+	}
+}
+
+type countedIssue struct {
+	calls int
+}
+
+func (issue *countedIssue) MarshalJSON() ([]byte, error) {
+	issue.calls++
+	return json.Marshal(map[string]any{"id": ppPublicIssue, "project_id": nil, "duplicate_of": map[string]string{"id": ppSecretIssue}})
+}
+
+func TestRegisterListeners_ShareOutboundIssueAcrossReaders(t *testing.T) {
+	issue := &countedIssue{}
+	fb := publishPrivateAudience(events.Event{Type: protocol.EventIssueUpdated, Payload: map[string]any{
+		"issue": issue, "duplicate_of_issue_id": ppSecretIssue, "prev_duplicate_of_issue_id": ppSecretIssue2,
+		"prev_description": func() {},
+	}})
+	frames := framesByMember(t, fb)
+	if issue.calls != 1 || len(frames) != 4 {
+		t.Fatalf("issue encoded %d times for %d members, want once for four", issue.calls, len(frames))
+	}
+	for _, user := range []string{ppMember, ppOther, ppShared, ppPlain} {
+		p := frames[user]
+		got := jsonString(jsonObject(jsonObject(p["issue"])["duplicate_of"])["id"])
+		if (got == ppSecretIssue) != (user == ppMember || user == ppShared) {
+			t.Errorf("unexpected original for %s: %s", user, got)
+		}
+	}
+}
+
+func BenchmarkRealtimeAudience(b *testing.B) {
+	body := strings.Repeat("x", 64<<10)
+	for _, e := range []events.Event{
+		{Type: protocol.EventIssueUpdated, WorkspaceID: ppWorkspace, Payload: map[string]any{
+			"issue": map[string]any{"id": ppPublicIssue, "project_id": nil, "description": body}, "prev_description": body}},
+		{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, IssueProjectKnown: true, IssueProjectID: ppPrivate,
+			Payload: map[string]any{"issue_id": ppSecretIssue, "task_id": ppSecretTask, "content": body}},
+	} {
+		b.Run(e.Type, func(b *testing.B) {
+			bus := events.New()
+			fb := &fakeBroadcaster{}
+			registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+			b.ReportAllocs()
+			for b.Loop() {
+				bus.Publish(e)
+				fb.workspaceCalls = fb.workspaceCalls[:0]
+				fb.scopeCalls = fb.scopeCalls[:0]
+			}
+		})
 	}
 }

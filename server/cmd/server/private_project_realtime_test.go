@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"testing"
@@ -330,12 +331,21 @@ func (q *countingTaskAudienceQuerier) ListPrivateProjectAudience(ctx context.Con
 	return rows, err
 }
 
+func testOutbound(t *testing.T, e events.Event) *outboundEvent {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &outboundEvent{Event: e, frame: data}
+}
+
 func TestPrivateProjectTaskAudienceCachesProjectLookups(t *testing.T) {
 	q := &countingTaskAudienceQuerier{projectID: ppUUID(ppPrivate), memberID: ppUUID(ppMember)}
 	a := newPrivateProjectAudience(q)
 	e := events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask}
 	for range 200 {
-		members, private, err := a.Audience(context.Background(), e)
+		members, private, err := a.Audience(context.Background(), testOutbound(t, e))
 		if err != nil || !private || len(members) != 2 {
 			t.Fatalf("audience = %v, %v, %v", members, private, err)
 		}
@@ -354,14 +364,14 @@ func TestPrivateProjectTaskAudienceInvalidatesCachedProjects(t *testing.T) {
 			q := &countingTaskAudienceQuerier{projectID: ppUUID(ppPrivate), memberID: ppUUID(ppMember)}
 			a := newPrivateProjectAudience(q)
 			e := events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask}
-			if _, _, err := a.Audience(context.Background(), e); err != nil {
+			if _, _, err := a.Audience(context.Background(), testOutbound(t, e)); err != nil {
 				t.Fatal(err)
 			}
 			q.projectID = ppUUID(ppPrivate2)
-			if _, _, err := a.Audience(context.Background(), events.Event{Type: eventType, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask}); err != nil {
+			if _, _, err := a.Audience(context.Background(), testOutbound(t, events.Event{Type: eventType, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask})); err != nil {
 				t.Fatal(err)
 			}
-			members, private, err := a.Audience(context.Background(), e)
+			members, private, err := a.Audience(context.Background(), testOutbound(t, e))
 			if err != nil || !private || len(members) != 2 || members[1] != ppOther {
 				t.Fatalf("moved run audience = %v, %v, %v; want the new project's two members", members, private, err)
 			}
@@ -373,14 +383,14 @@ func TestPrivateProjectTaskCacheDoesNotCacheMembership(t *testing.T) {
 	q := &countingTaskAudienceQuerier{projectID: ppUUID(ppPrivate), memberID: ppUUID(ppMember)}
 	a := newPrivateProjectAudience(q)
 	e := events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask}
-	if _, _, err := a.Audience(context.Background(), e); err != nil {
+	if _, _, err := a.Audience(context.Background(), testOutbound(t, e)); err != nil {
 		t.Fatal(err)
 	}
 	q.memberID = pgtype.UUID{}
-	if _, _, err := a.Audience(context.Background(), events.Event{Type: protocol.EventProjectMembersChanged, WorkspaceID: ppWorkspace}); err != nil {
+	if _, _, err := a.Audience(context.Background(), testOutbound(t, events.Event{Type: protocol.EventProjectMembersChanged, WorkspaceID: ppWorkspace})); err != nil {
 		t.Fatal(err)
 	}
-	members, private, err := a.Audience(context.Background(), e)
+	members, private, err := a.Audience(context.Background(), testOutbound(t, e))
 	if err != nil || !private || len(members) != 1 || members[0] != ppShared {
 		t.Fatalf("revoked member still receives run: %v, %v, %v", members, private, err)
 	}
@@ -392,16 +402,16 @@ func TestPrivateProjectTaskCacheExpiresAndRetriesFailures(t *testing.T) {
 	now := time.Now()
 	a.now = func() time.Time { return now }
 	e := events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppAutopilotTask}
-	if _, _, err := a.Audience(context.Background(), e); err == nil {
+	if _, _, err := a.Audience(context.Background(), testOutbound(t, e)); err == nil {
 		t.Fatal("project lookup failure must drop the event")
 	}
 	q.failProjects = false
-	if _, private, err := a.Audience(context.Background(), e); err != nil || !private {
+	if _, private, err := a.Audience(context.Background(), testOutbound(t, e)); err != nil || !private {
 		t.Fatalf("retry = %v, %v", private, err)
 	}
 	q.projectID = ppUUID(ppPrivate2)
 	now = now.Add(a.ttl)
-	members, private, err := a.Audience(context.Background(), e)
+	members, private, err := a.Audience(context.Background(), testOutbound(t, e))
 	if err != nil || !private || len(members) != 2 || members[1] != ppOther {
 		t.Fatalf("expired cache audience = %v, %v, %v", members, private, err)
 	}
@@ -441,7 +451,7 @@ func TestPrivateProjectRunIssueUsesPublishedProject(t *testing.T) {
 	} {
 		msg := ppRunMessage()
 		msg.IssueProjectKnown, msg.IssueProjectID = true, tc.project
-		members, private, err := a.Audience(ctx, msg)
+		members, private, err := a.Audience(ctx, testOutbound(t, msg))
 		if err != nil || private != (tc.want != nil) || len(members) != len(tc.want) {
 			t.Fatalf("project %q: audience = %v, %v, %v; want %v", tc.project, members, private, err, tc.want)
 		}
@@ -454,38 +464,34 @@ func TestPrivateProjectRunIssueUsesPublishedProject(t *testing.T) {
 	if q.issueCalls != 0 {
 		t.Fatalf("messages that state their project read the issue %d times, want 0", q.issueCalls)
 	}
+}
 
-	// IssueProjectKnown must short-circuit before extractEventRefs marshals the
-	// payload; a non-JSON-marshalable field proves no JSON round-trip occurred.
-	unmarshalable := events.Event{
-		Type:              protocol.EventTaskMessage,
-		WorkspaceID:       ppWorkspace,
-		TaskID:            ppSecretTask,
-		IssueProjectKnown: true,
-		IssueProjectID:    ppPrivate,
-		Payload:           map[string]any{"task_id": ppSecretTask, "issue_id": ppSecretIssue, "no_marshal": func() {}},
-	}
-	members, private, err := a.Audience(ctx, unmarshalable)
-	if err != nil || !private || len(members) != 2 {
-		t.Fatalf("IssueProjectKnown fast path = (%v, %v, %v), want private 2-member audience without marshaling payload", members, private, err)
+func TestPrivateProjectPublishedProjectSkipsPayloadOnlyForTaskEvents(t *testing.T) {
+	a := newPrivateProjectAudience(fakeAudienceQuerier{})
+	for _, eventType := range []string{protocol.EventTaskMessage, protocol.EventTaskOwnerCompleted, protocol.EventIssueUpdated} {
+		pid := ppPrivate
+		out := testOutbound(t, events.Event{
+			Type: eventType, WorkspaceID: ppWorkspace, IssueProjectKnown: true,
+			Payload: map[string]any{"issue": handler.IssueResponse{ID: ppSecretIssue, ProjectID: &pid}},
+		})
+		_, private, err := a.Audience(t.Context(), out)
+		wantPrivate := eventType == protocol.EventIssueUpdated
+		if err != nil || private != wantPrivate || (out.parsed != nil) != wantPrivate {
+			t.Errorf("%s: private=%v parsed=%v err=%v", eventType, private, out.parsed != nil, err)
+		}
 	}
 }
 
-func TestExtractEventRefs_IssueResponseFastPathAvoidsJSONRoundTrip(t *testing.T) {
-	pid := ppPrivate
-	refs := extractEventRefs(protocol.EventIssueUpdated, map[string]any{
-		"issue":            handler.IssueResponse{ID: ppSecretIssue, ProjectID: &pid},
-		"prev_description": func() {}, // would fail json.Marshal if serialized
-	})
-	if !refs.projectKnown || refs.projectID != ppPrivate {
-		t.Fatalf("extractEventRefs(IssueResponse) = %+v, want projectKnown=true projectID=%q", refs, ppPrivate)
+func TestExtractEventRefs_ExplicitNullProject(t *testing.T) {
+	out := testOutbound(t, events.Event{Type: protocol.EventIssueCreated, Payload: map[string]any{
+		"issue": &handler.IssueResponse{ID: ppPublicIssue},
+	}})
+	payload, err := out.payload()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	refsNil := extractEventRefs(protocol.EventIssueCreated, map[string]any{
-		"issue": &handler.IssueResponse{ID: ppPublicIssue, ProjectID: nil},
-	})
-	if !refsNil.projectKnown || refsNil.projectID != "" {
-		t.Fatalf("extractEventRefs(*IssueResponse nil project) = %+v, want projectKnown=true projectID=\"\"", refsNil)
+	if refs := extractEventRefs(out.Type, payload); !refs.projectKnown || refs.projectID != "" {
+		t.Fatalf("project_id null should be authoritative: %+v", refs)
 	}
 }
 
@@ -500,20 +506,20 @@ func TestPrivateProjectRunIssueMoveOnAnotherReplicaNarrowsAtOnce(t *testing.T) {
 	now := time.Now()
 	a.now = func() time.Time { return now } // well inside every cache TTL
 	msg := ppRunMessage()
-	if members, private, err := a.Audience(ctx, msg); err != nil || private {
+	if members, private, err := a.Audience(ctx, testOutbound(t, msg)); err != nil || private {
 		t.Fatalf("public issue audience = %v, %v, %v; want workspace fanout", members, private, err)
 	}
 
 	// Moved into the private project elsewhere; no issue event reaches here.
 	q.projectID = ppUUID(ppPrivate)
-	members, private, err := a.Audience(ctx, msg)
+	members, private, err := a.Audience(ctx, testOutbound(t, msg))
 	if err != nil || !private || len(members) != 2 || members[0] != ppMember || members[1] != ppShared {
 		t.Fatalf("first message after the move: audience = %v, %v, %v; want only the private project's members", members, private, err)
 	}
 
 	// And on to the other private project.
 	q.projectID = ppUUID(ppPrivate2)
-	members, private, err = a.Audience(ctx, msg)
+	members, private, err = a.Audience(ctx, testOutbound(t, msg))
 	if err != nil || !private || len(members) != 2 || members[0] != ppShared || members[1] != ppOther {
 		t.Fatalf("first message after the second move: audience = %v, %v, %v; want only the new project's members", members, private, err)
 	}
@@ -659,4 +665,15 @@ func containsAny(s string, needles ...string) bool {
 		}
 	}
 	return false
+}
+
+func TestPrivateProjectAudienceRejectsInvalidOutboundFrame(t *testing.T) {
+	a := newPrivateProjectAudience(fakeAudienceQuerier{})
+	out := &outboundEvent{Event: events.Event{Type: protocol.EventIssueUpdated, WorkspaceID: ppWorkspace}, frame: []byte(`{"payload":`)}
+	if _, _, err := a.Audience(t.Context(), out); err == nil {
+		t.Fatal("could not determine audience from incomplete frame")
+	}
+	if _, err := a.IssueRefReaders(t.Context(), out); err == nil {
+		t.Fatal("could not determine reference readers from incomplete frame")
+	}
 }

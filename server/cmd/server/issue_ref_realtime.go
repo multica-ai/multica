@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -49,7 +49,7 @@ var duplicateMarkKeys = []string{"duplicate_of_issue_id", "prev_duplicate_of_iss
 // issue and project UUIDs never collide in the same visibility map.
 const projectRefPrefix = "project:"
 
-func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOriginal bool, strip func(id string) bool) {
+func visitIssueRefs(eventType string, top, issue map[string]json.RawMessage, omitOriginal bool, strip func(id string) bool) {
 	if eventType == protocol.EventActivityCreated {
 		entry := jsonObject(top["entry"])
 		action := jsonString(entry["action"])
@@ -81,8 +81,8 @@ func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOrigin
 			top[key] = null
 		}
 	}
-	issue := jsonObject(top["issue"])
 	if id := jsonString(jsonObject(issue["duplicate_of"])["id"]); id != "" && strip(id) {
+		issue = maps.Clone(issue)
 		if omitOriginal {
 			delete(issue, "duplicate_of")
 		} else {
@@ -94,11 +94,12 @@ func visitIssueRefs(eventType string, top map[string]json.RawMessage, omitOrigin
 
 // duplicateMarkMoved reports whether e changes what an issue is a duplicate
 // of: a duplicate activity, or an issue event whose two ends differ.
-func duplicateMarkMoved(e events.Event) bool {
+func duplicateMarkMoved(e *outboundEvent) bool {
 	if e.Type == protocol.EventActivityCreated {
 		return true
 	}
-	top := jsonObject(e.Payload)
+	// A non-empty reader map means IssueRefReaders already decoded the frame.
+	top := e.parsed.top
 	return jsonString(top[duplicateMarkKeys[0]]) != jsonString(top[duplicateMarkKeys[1]])
 }
 
@@ -116,21 +117,20 @@ func anyRefReader(refReaders map[string]map[string]bool) bool {
 
 // strippedFrame marshals e for the wire with the references strip selects
 // removed (see visitIssueRefs).
-func strippedFrame(e events.Event, omitOriginal bool, strip func(id string) bool) ([]byte, error) {
-	payload := jsonObject(projectOutbound(e.Type, e.Payload))
-	visitIssueRefs(e.Type, payload, omitOriginal, strip)
+func strippedFrame(e *outboundEvent, omitOriginal bool, strip func(id string) bool) ([]byte, error) {
+	// Each visibility group gets its own edits. Raw values stay immutable.
+	p, err := e.payload()
+	if err != nil {
+		return nil, err
+	}
+	payload := maps.Clone(p.top)
+	visitIssueRefs(e.Type, payload, p.issue, omitOriginal, strip)
 	return json.Marshal(map[string]any{"type": e.Type, "payload": payload, "actor_id": e.ActorID, "actor_type": e.ActorType})
 }
 
-// jsonObject reads v, a payload value or its raw JSON, as a JSON object; nil
-// when it is not one.
-func jsonObject(v any) map[string]json.RawMessage {
-	raw, ok := v.(json.RawMessage)
-	if !ok {
-		var err error
-		if raw, err = json.Marshal(v); err != nil {
-			return nil
-		}
+func jsonObject(raw json.RawMessage) map[string]json.RawMessage {
+	if len(raw) == 0 {
+		return nil
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {
@@ -151,102 +151,24 @@ func jsonString(raw json.RawMessage) string {
 // nobody, as in the HTTP reads, even in a workspace without private projects:
 // the original may have sat in one deleted since. nil means every recipient
 // may read every reference.
-func stringFieldFastPath(v any) (string, bool) {
-	switch val := v.(type) {
-	case nil:
-		return "", true
-	case string:
-		return val, true
-	case *string:
-		if val == nil {
-			return "", true
-		}
-		return *val, true
-	default:
-		return "", false
-	}
-}
-
-// issueEventRefsFastPath extracts duplicate-mark issue references directly from
-// standard issue:created / issue:updated map payloads without JSON-marshaling
-// the full issue (including description and prev_description).
-func issueEventRefsFastPath(payload map[string]any) ([]string, bool) {
-	var refs []string
-	for _, key := range duplicateMarkKeys {
-		raw, exists := payload[key]
-		if !exists {
-			continue
-		}
-		id, ok := stringFieldFastPath(raw)
-		if !ok {
-			return nil, false
-		}
-		if id != "" {
-			refs = append(refs, id)
-		}
-	}
-	rawIssue, exists := payload["issue"]
-	if !exists || rawIssue == nil {
-		return refs, true
-	}
-	switch issue := rawIssue.(type) {
-	case handler.IssueResponse:
-		if issue.DuplicateOf != nil && issue.DuplicateOf.ID != "" {
-			refs = append(refs, issue.DuplicateOf.ID)
-		}
-		return refs, true
-	case *handler.IssueResponse:
-		if issue != nil && issue.DuplicateOf != nil && issue.DuplicateOf.ID != "" {
-			refs = append(refs, issue.DuplicateOf.ID)
-		}
-		return refs, true
-	case map[string]any:
-		rawDup, hasDup := issue["duplicate_of"]
-		if !hasDup || rawDup == nil {
-			return refs, true
-		}
-		dupMap, ok := rawDup.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		id, ok := stringFieldFastPath(dupMap["id"])
-		if !ok {
-			return nil, false
-		}
-		if id != "" {
-			refs = append(refs, id)
-		}
-		return refs, true
-	default:
-		return nil, false
-	}
-}
-
-func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e events.Event) (map[string]map[string]bool, error) {
+func (a *dbPrivateProjectAudience) IssueRefReaders(ctx context.Context, e *outboundEvent) (map[string]map[string]bool, error) {
 	if !issueRefEvents[e.Type] || e.WorkspaceID == "" {
 		return nil, nil
 	}
 	var issueRefs []string
 	var projectRefs []string
-	usedFastPath := false
-	if e.Type == protocol.EventIssueCreated || e.Type == protocol.EventIssueUpdated {
-		if m, ok := e.Payload.(map[string]any); ok {
-			if refs, handled := issueEventRefsFastPath(m); handled {
-				issueRefs = refs
-				usedFastPath = true
-			}
+	p, err := e.payload()
+	if err != nil {
+		return nil, err
+	}
+	visitIssueRefs(e.Type, p.top, p.issue, false, func(id string) bool {
+		if strings.HasPrefix(id, projectRefPrefix) {
+			projectRefs = append(projectRefs, id)
+		} else {
+			issueRefs = append(issueRefs, id)
 		}
-	}
-	if !usedFastPath {
-		visitIssueRefs(e.Type, jsonObject(projectOutbound(e.Type, e.Payload)), false, func(id string) bool {
-			if strings.HasPrefix(id, projectRefPrefix) {
-				projectRefs = append(projectRefs, id)
-			} else {
-				issueRefs = append(issueRefs, id)
-			}
-			return false
-		})
-	}
+		return false
+	})
 	if len(issueRefs) == 0 && len(projectRefs) == 0 {
 		return nil, nil
 	}
@@ -338,9 +260,8 @@ func (a *dbPrivateProjectAudience) Members(ctx context.Context, workspaceID stri
 }
 
 // sendPerReader delivers e to each recipient, stripped of the references
-// refReaders says it may not read. full is the frame for a reader of all of
-// them.
-func sendPerReader(b realtime.Broadcaster, e events.Event, full []byte, recipients []string, refReaders map[string]map[string]bool) {
+// refReaders says it may not read. e.frame contains all references.
+func sendPerReader(b realtime.Broadcaster, e *outboundEvent, recipients []string, refReaders map[string]map[string]bool) {
 	frames := map[string][]byte{}
 	for _, userID := range recipients {
 		var hide []string
@@ -349,7 +270,7 @@ func sendPerReader(b realtime.Broadcaster, e events.Event, full []byte, recipien
 				hide = append(hide, ref)
 			}
 		}
-		frame := full
+		frame := e.frame
 		if len(hide) > 0 {
 			sort.Strings(hide)
 			key := strings.Join(hide, ",")
