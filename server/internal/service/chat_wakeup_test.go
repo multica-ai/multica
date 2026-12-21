@@ -852,3 +852,72 @@ func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
 		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
 	}
 }
+
+func TestChatWakeupDispatchFailureAfterDecision(t *testing.T) {
+	for _, edit := range []string{"unchanged", "reschedule", "cancel"} {
+		t.Run(edit, func(t *testing.T) {
+			f := newChatWakeupFixture(t)
+			ctx := t.Context()
+			now := f.clock.Truncate(time.Second)
+			f.at(now.Add(-time.Hour))
+			w := f.create(t, ChatWakeupInput{AfterSeconds: 600})
+			f.at(now)
+			at := now.Add(2 * time.Hour)
+			var before int
+			// Commit the edit after the scheduler releases the row lock but
+			// before it discovers that the agent has lost its runtime.
+			f.svc.Tasks.TxStarter = &afterCommitTxStarter{pool: f.fx.Pool, afterCommit: func() {
+				f.svc.Tasks.TxStarter = f.fx.Pool
+				switch edit {
+				case "reschedule":
+					if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{At: &at}); err != nil {
+						t.Fatal(err)
+					}
+				case "cancel":
+					if _, err := f.svc.Cancel(ctx, w.ChatSessionID, w.ID, "user"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before = len(f.events)
+				f.fx.Exec(t, "UPDATE agent SET runtime_id = NULL WHERE id = $1", w.AgentID)
+			}}
+
+			got := f.process(t, w.ID)
+			if got.LastTaskID.Valid {
+				t.Fatal("started a turn without a runtime")
+			}
+			if edit == "unchanged" {
+				if got.Status != "failed" || got.EndReason.String != "dispatch_failed" || !got.LastError.Valid || len(f.events) != before+1 {
+					t.Fatalf("current failure: status=%s reason=%s events=%d", got.Status, got.EndReason.String, len(f.events)-before)
+				}
+				return
+			}
+			if got.LastError.Valid || len(f.events) != before {
+				t.Fatalf("stale failure after %s: status=%s reason=%s events=%d", edit, got.Status, got.EndReason.String, len(f.events)-before)
+			}
+			if edit == "cancel" {
+				if got.Status != "cancelled" || got.EndReason.String != "cancelled_by_user" {
+					t.Fatalf("cancelled reminder became %s", got.Status)
+				}
+				return
+			}
+			if got.Status != "active" || got.EndedAt.Valid || !got.FireAt.Time.Equal(at) || !got.NextEvalAt.Time.Equal(at) {
+				t.Fatalf("rescheduled reminder: status=%s fire=%v next=%v", got.Status, got.FireAt, got.NextEvalAt)
+			}
+			f.fx.Exec(t, "UPDATE agent SET runtime_id = $1 WHERE id = $2", f.source.RuntimeID, w.AgentID)
+			f.at(at.Add(-time.Second))
+			if early := f.process(t, w.ID); early.Status != "active" || early.LastTaskID.Valid {
+				t.Fatal("rescheduled reminder fired early")
+			}
+			f.at(at)
+			fired := f.process(t, w.ID)
+			f.turn(t, fired)
+			if again := f.process(t, w.ID); again.Status != "fired" || again.LastTaskID != fired.LastTaskID {
+				t.Fatal("replaying the due check changed the completed reminder")
+			}
+			if n := f.fx.Count(t, "SELECT count(*) FROM chat_message WHERE wakeup_id = $1", w.ID); n != 1 {
+				t.Fatalf("got %d wakeup messages after replay, want one", n)
+			}
+		})
+	}
+}

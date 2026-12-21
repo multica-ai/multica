@@ -395,6 +395,67 @@ func (q *Queries) EndChatWakeup(ctx context.Context, arg EndChatWakeupParams) (C
 	return i, err
 }
 
+const failChatWakeup = `-- name: FailChatWakeup :one
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = $1,
+    ended_at = now(),
+    last_error = $2,
+    updated_at = now()
+WHERE id = $3 AND status = 'active' AND updated_at = $4
+RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
+`
+
+type FailChatWakeupParams struct {
+	EndReason pgtype.Text        `json:"end_reason"`
+	LastError pgtype.Text        `json:"last_error"`
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// A decision can fail after the row lock is released. Only end the version
+// that was evaluated, even if a newer version is still active.
+func (q *Queries) FailChatWakeup(ctx context.Context, arg FailChatWakeupParams) (ChatWakeup, error) {
+	row := q.db.QueryRow(ctx, failChatWakeup,
+		arg.EndReason,
+		arg.LastError,
+		arg.ID,
+		arg.UpdatedAt,
+	)
+	var i ChatWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RequesterID,
+		&i.SourceTaskID,
+		&i.SourceMessageID,
+		&i.Title,
+		&i.Instruction,
+		&i.Kind,
+		&i.Condition,
+		&i.ConditionState,
+		&i.IntervalSeconds,
+		&i.FireAt,
+		&i.NextEvalAt,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.EndReason,
+		&i.EndedAt,
+		&i.CheckCount,
+		&i.LastCheckNote,
+		&i.LastCheckedAt,
+		&i.LastCheckinTaskID,
+		&i.LastTaskID,
+		&i.LastFiredAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getChatWakeup = `-- name: GetChatWakeup :one
 SELECT id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at FROM chat_wakeup WHERE id = $1
 `

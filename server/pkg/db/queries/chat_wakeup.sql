@@ -137,6 +137,18 @@ SET status = @status,
 WHERE id = @id AND status = 'active'
 RETURNING *;
 
+-- name: FailChatWakeup :one
+-- A decision can fail after the row lock is released. Only end the version
+-- that was evaluated, even if a newer version is still active.
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = @end_reason,
+    ended_at = now(),
+    last_error = @last_error,
+    updated_at = now()
+WHERE id = @id AND status = 'active' AND updated_at = @updated_at
+RETURNING *;
+
 -- name: UpdateChatWakeupConfig :one
 UPDATE chat_wakeup
 SET title = @title,
