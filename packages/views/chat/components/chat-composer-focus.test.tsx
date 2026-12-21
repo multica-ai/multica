@@ -251,6 +251,37 @@ describe("composer focus request", () => {
     expect(focusedIn).toEqual([]);
   });
 
+  it("drops a request when a same-path navigation changes only other params", () => {
+    act(() => store().setActiveSession("A"));
+    const shell = renderShell("/acme/issues?view=list", { ...page, isActive: false });
+
+    // A palette pick of B…
+    act(() => store().requestComposerFocus("B", "page"));
+    // …interrupted by a navigation that stays on the page and changes its query.
+    shell.update({ path: "/acme/issues?view=board" });
+    expect(store().composerFocusRequest).toBeNull();
+
+    // Later, B opened from a link: no focus.
+    shell.update({ path: "/acme/chat?session=B", props: { isActive: true } });
+    act(() => store().setActiveSession("B"));
+    expect(focusedIn).toEqual([]);
+  });
+
+  it("keeps a request while a navigation on the Chat page stays on its chat", () => {
+    act(() => store().setActiveSession("A"));
+    const shell = renderShell("/acme/chat?session=A", { ...page, pinnedTo: "A" });
+    act(() => {
+      store().requestComposerFocus("B", "page");
+      store().setActiveSession("B");
+    });
+    shell.update({ path: "/acme/chat?session=B" });
+    shell.update({ path: "/acme/chat?session=B&filter=unread" });
+    expect(store().composerFocusRequest?.sessionId).toBe("B");
+
+    shell.update({ props: { pinnedTo: null } });
+    expect(focusedIn).toEqual(["B"]);
+  });
+
   it("drops a request superseded by another pick, and focuses only the newer one", () => {
     act(() => store().setActiveSession("A"));
     const shell = renderShell("/acme/chat?session=A", { ...page, pinnedTo: "A" });
@@ -341,6 +372,26 @@ describe("composer focus request", () => {
 
       shell.update({ props: { pinnedTo: null } });
       expect(focusedIn).toEqual(["B"]);
+    });
+
+    it("drops the request when the page changes only its query (another Inbox notification)", () => {
+      act(() => {
+        store().setActiveSession("A");
+        store().setOpen(true);
+      });
+      const shell = renderShell("/acme/inbox?issue=1", { ...windowSurface, pinnedTo: "A" });
+      // The window switches A → B while an upload in A holds the editor.
+      act(() => {
+        store().requestComposerFocus("B", "window");
+        store().setActiveSession("B");
+      });
+      // Another notification: only `?issue=` changes.
+      shell.update({ path: "/acme/inbox?issue=2" });
+      expect(store().composerFocusRequest).toBeNull();
+
+      // The upload finishes: focus stays on the page.
+      shell.update({ props: { pinnedTo: null } });
+      expect(focusedIn).toEqual([]);
     });
 
     it("drops the request when the window closes or the page navigates", () => {

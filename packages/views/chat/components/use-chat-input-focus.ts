@@ -167,22 +167,26 @@ export function useComposerFocusRequest({
 
 /**
  * Drops a composer focus request whose navigation was interrupted or
- * superseded. A pick that opens a chat on the Chat page leaves its request
- * just before navigating there, so the next location must be that chat on the
- * Chat page; any other location means the person went somewhere else, and
- * the request must not fire when they open the chat later from a link. A
- * window request is for the window as it is, so any navigation drops it.
- * Mounted once in the dashboard shell (`GlobalShortcuts`).
+ * superseded. Every navigation counts, a change of the query alone included
+ * (another Inbox notification's `?issue=`, a filter on the same page).
+ * A pick that opens a chat on the Chat page leaves its request just before
+ * navigating there, so a request for the page survives only a navigation to
+ * that chat on the Chat page; any other location means the person went
+ * somewhere else, and the request must not fire when they open the chat
+ * later from a link. Until the navigation commits, the location hasn't
+ * changed and the request waits. A window request is for the window as it
+ * is, so any navigation drops it. Mounted once in the dashboard shell
+ * (`GlobalShortcuts`).
  */
 export function useDropComposerFocusOnNavigation(): void {
   const { pathname, searchParams } = useNavigation();
+  const search = searchParams.toString();
   const chatPath = useWorkspacePaths().chat();
-  const onChatPage = pathname === chatPath;
-  const urlSession = searchParams.get("session") || null;
   useEffect(() => {
     const { composerFocusRequest: request, dropComposerFocusRequest } = useChatStore.getState();
     if (!request) return;
-    if (request.surface === "page" && onChatPage && urlSession === request.sessionId) return;
+    const urlSession = new URLSearchParams(search).get("session") || null;
+    if (request.surface === "page" && pathname === chatPath && urlSession === request.sessionId) return;
     dropComposerFocusRequest(request.id);
-  }, [pathname, onChatPage, urlSession]);
+  }, [pathname, search, chatPath]);
 }
