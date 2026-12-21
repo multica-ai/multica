@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
+import { configStore } from "@multica/core/config";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import {
   useCommandBarContextStore,
@@ -407,6 +408,7 @@ describe("SearchCommand", () => {
     mockTheme.current = "system";
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
     useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
+    configStore.getState().setThemeStoreEnabled(false);
     mockCommentCollapseAll.mockReset();
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
@@ -624,6 +626,7 @@ describe("SearchCommand", () => {
     it("changes the mode through a submenu that marks the current mode and theme", async () => {
       const user = userEvent.setup();
       mockTheme.current = "dark";
+      configStore.getState().setThemeStoreEnabled(true);
       renderSearch();
       await user.type(input(), "theme");
       await user.click(await rowText("Change theme..."));
@@ -635,10 +638,7 @@ describe("SearchCommand", () => {
         "theme:dark",
         "theme:system",
         "color-theme:default",
-        "color-theme:pop",
-        "color-theme:github",
-        "color-theme:blueprint",
-        "color-theme:notion",
+        "theme-store:browse",
       ]);
       expect(screen.getByLabelText("Current mode").closest("[cmdk-item]")).toHaveAttribute("data-value", "theme:dark");
       expect(screen.getByLabelText("Current theme").closest("[cmdk-item]")).toHaveAttribute(
@@ -651,8 +651,28 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
+    it("opens the theme store from the theme submenu when enabled", async () => {
+      const user = userEvent.setup();
+      configStore.getState().setThemeStoreEnabled(true);
+      renderSearch();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await user.click(screen.getByText("Browse theme store..."));
+
+      expect(mockOpenModal).toHaveBeenCalledWith("theme-store");
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
     it("switches the colour theme from the theme submenu", async () => {
       const user = userEvent.setup();
+      useInstalledThemesStore.setState({
+        themes: [
+          { apiVersion: 1, id: "pop", name: "Pop", css: "" },
+          { apiVersion: 1, id: "github", name: "GitHub", css: "" },
+        ],
+        folders: {},
+        fromStore: { pop: "1.0.0", github: "1.0.0" },
+      });
       useAppearanceStore.setState({ theme: "github" });
       renderSearch();
       await user.type(input(), "主题");

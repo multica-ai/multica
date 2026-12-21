@@ -115,7 +115,8 @@
   "theme": {
     "light": "淺色",
     "dark": "深色",
-    "system": "跟隨系統"
+    "system": "跟隨系統",
+    "browse_store": "瀏覽主題商店..."
   },
   "toast": {
     "link_copied": "已複製連結",

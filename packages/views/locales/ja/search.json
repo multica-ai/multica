@@ -115,7 +115,8 @@
   "theme": {
     "light": "ライト",
     "dark": "ダーク",
-    "system": "システム"
+    "system": "システム",
+    "browse_store": "テーマストアを見る..."
   },
   "toast": {
     "link_copied": "リンクをコピーしました",

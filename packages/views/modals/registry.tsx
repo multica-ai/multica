@@ -20,6 +20,7 @@ import { RunConfirmModal } from "./run-confirm";
 import { InboxSnoozeDialog } from "../inbox/components/inbox-snooze-dialog";
 import { WorkflowHandoffModal } from "./workflow-handoff";
 import { LimitRecoveryDialog } from "./limit-recovery-dialog";
+import { ThemeStoreModal } from "../settings/components/themes-dialog";
 
 type ActiveModalName = NonNullable<ReturnType<typeof useModalStore.getState>["modal"]>;
 
@@ -146,6 +147,16 @@ export function ModalRegistry() {
       case "keyboard-shortcuts":
         activeModal = (
           <KeyboardShortcutsModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+          />
+        );
+        break;
+      case "theme-store":
+        activeModal = (
+          <ThemeStoreModal
             key={sessionKey}
             open={isOpen}
             onClose={close}

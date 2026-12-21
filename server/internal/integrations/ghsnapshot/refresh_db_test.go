@@ -579,6 +579,10 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	watchPR(t, pool, conflictsOnly, "conflicts", true)
 	closedWatched := seed(9, "closed", "h9", "h9", stale)
 	watchPR(t, pool, closedWatched, "checks_finished", true)
+	// Watched from both sources: still one address.
+	issueAndChat := seed(10, "open", "h10", "h10", stale)
+	watchPR(t, pool, issueAndChat, "checks_finished", true)
+	watchPRInChat(t, pool, issueAndChat, "", "checks_finished", "active")
 
 	rows, err := q.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan: tsFromTime(now.Add(-2 * time.Minute)),
@@ -587,19 +591,19 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[int32]bool{}
+	got := map[int32]int{}
 	for _, r := range rows {
 		if r.InstallationID == installationID && r.RepoName == repo {
-			got[r.PrNumber] = true
+			got[r.PrNumber]++
 		}
 	}
-	want := map[int32]bool{1: true, 2: true, 4: true, 5: true}
+	want := map[int32]bool{1: true, 2: true, 4: true, 5: true, 10: true}
 	if len(got) != len(want) {
 		t.Fatalf("checks-watched sweep = %v, want %v", got, want)
 	}
 	for n := range want {
-		if !got[n] {
-			t.Fatalf("checks-watched sweep missing PR %d: got %v", n, got)
+		if got[n] != 1 {
+			t.Fatalf("checks-watched sweep returned PR %d %d times, want once: got %v", n, got[n], got)
 		}
 	}
 
@@ -608,7 +612,7 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	m := NewManager(enabledClient(t), q, pool, nil)
 	m.sweepMaxRows = 1
 	seen := map[int32]bool{}
-	for sweep := 0; sweep < 50 && !(seen[1] && seen[2] && seen[4] && seen[5]); sweep++ {
+	for sweep := 0; sweep < 50 && len(seen) < len(want); sweep++ {
 		m.sweepChecksWatched(ctx)
 		for len(m.queue) > 0 {
 			addr := <-m.queue
