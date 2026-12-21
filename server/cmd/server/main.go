@@ -977,10 +977,10 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register account deletion cleanup", "error", err)
 	}
-	// MUL-10967: settles agent turns that ended without a completion event or
-	// passed the max-silence window; one replica per bucket.
+	// MUL-10967, MUL-11687: self-heals pending agent turns whose autonomous
+	// work ended without a completion event on this issue; one replica per bucket.
 	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
-		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus)
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
 	}

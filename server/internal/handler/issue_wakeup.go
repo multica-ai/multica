@@ -200,6 +200,53 @@ func (h *Handler) ListWorkspaceWakeupSummaries(w http.ResponseWriter, r *http.Re
 	writeJSON(w, 200, out)
 }
 
+func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	allowed, ok := h.accessibleAgentIDs(r.Context(), workspaceID, actorType, actorID, member.Role)
+	if !ok {
+		writeError(w, 500, "failed to resolve agent access")
+		return
+	}
+	ids := make([]pgtype.UUID, 0, len(allowed))
+	for id := range allowed {
+		ids = append(ids, parseUUID(id))
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListWorkspaceWaitingSummaryRows(r.Context(), db.ListWorkspaceWaitingSummaryRowsParams{
+		WorkspaceID:      parseUUID(workspaceID),
+		AgentIds:         ids,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		wakeupError(w, err)
+		return
+	}
+	type waitingRow struct {
+		db.ListWorkspaceWaitingSummaryRowsRow
+		Condition json.RawMessage `json:"condition"`
+	}
+	out := make([]waitingRow, 0, len(rows))
+	for _, row := range rows {
+		if row.EventTypes == nil {
+			row.EventTypes = []string{}
+		}
+		var cond json.RawMessage
+		if len(row.Condition) > 0 {
+			cond = json.RawMessage(row.Condition)
+		}
+		out = append(out, waitingRow{ListWorkspaceWaitingSummaryRowsRow: row, Condition: cond})
+	}
+	writeJSON(w, 200, out)
+}
+
 func (h *Handler) CreateIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {

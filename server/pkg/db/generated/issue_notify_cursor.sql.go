@@ -61,6 +61,57 @@ func (q *Queries) GetIssueNotifyCursor(ctx context.Context, issueID pgtype.UUID)
 	return i, err
 }
 
+const getIssueNotifySweepState = `-- name: GetIssueNotifySweepState :one
+SELECT after_pending_since, after_issue_id
+FROM issue_notify_sweep_state
+WHERE singleton
+`
+
+type GetIssueNotifySweepStateRow struct {
+	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
+	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
+}
+
+// Loads the persisted keyset scan position for issue_notify_sweep so large
+// backlogs of waiting issues resume across ticks and replicas without starving
+// newer idle issues (MUL-11687).
+func (q *Queries) GetIssueNotifySweepState(ctx context.Context) (GetIssueNotifySweepStateRow, error) {
+	row := q.db.QueryRow(ctx, getIssueNotifySweepState)
+	var i GetIssueNotifySweepStateRow
+	err := row.Scan(&i.AfterPendingSince, &i.AfterIssueID)
+	return i, err
+}
+
+const hasCompletedTaskForTriggerComment = `-- name: HasCompletedTaskForTriggerComment :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue
+    WHERE issue_id = $1::uuid
+      AND status = 'completed'
+      AND (
+          trigger_comment_id = $2::uuid
+          OR $2::uuid = ANY(delivered_comment_ids)
+          OR $2::uuid = ANY(coalesced_comment_ids)
+      )
+)::boolean AS has_completed
+`
+
+type HasCompletedTaskForTriggerCommentParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// Reports whether a task directly triggered by or consuming @comment_id has
+// already completed cleanly (e.g. a squad leader evaluating no_action on a
+// worker wrap-up comment), distinguishing an already-finished track from an
+// unlinked follow-up run on the issue (MUL-11687).
+func (q *Queries) HasCompletedTaskForTriggerComment(ctx context.Context, arg HasCompletedTaskForTriggerCommentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasCompletedTaskForTriggerComment, arg.IssueID, arg.CommentID)
+	var has_completed bool
+	err := row.Scan(&has_completed)
+	return has_completed, err
+}
+
 const issueHasActiveWork = `-- name: IssueHasActiveWork :one
 WITH work AS (
     SELECT t.status, t.runtime_id
@@ -121,8 +172,62 @@ def AS MATERIALIZED (
               AND w.enabled
               AND w.system_rule IS NULL
               AND w.mode = 'once'
-              AND w.expires_at IS NOT NULL
-              AND w.expires_at > now()
+              AND (
+                  (w.expires_at IS NOT NULL AND w.expires_at > now())
+                  OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+                  OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL AND w.source_task_id IS NOT NULL)
+              )
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM issue child
+            JOIN issue_wakeup cw ON cw.issue_id = child.id AND cw.workspace_id = child.workspace_id
+            WHERE child.parent_issue_id = $1::uuid
+              AND child.workspace_id = (
+                  SELECT w.workspace_id FROM issue_wakeup w
+                  WHERE w.issue_id = $1::uuid AND w.enabled AND w.system_rule = 'child_done'
+              )
+              AND child.status NOT IN ('done', 'cancelled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_status s
+                  WHERE s.workspace_id = child.workspace_id
+                    AND s.key = child.status
+                    AND s.category IN ('done', 'closed')
+              )
+              AND cw.enabled
+              AND cw.system_rule IS NULL
+              AND cw.mode = 'once'
+              AND (
+                  (cw.expires_at IS NOT NULL AND cw.expires_at > now())
+                  OR (cw.kind = 'at' AND cw.next_fire_at IS NOT NULL AND cw.next_fire_at > now())
+                  OR (cw.kind = 'event' AND cw.condition IS NOT NULL AND cw.expires_at IS NULL AND cw.source_task_id IS NOT NULL)
+              )
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM effective_issue_blocker b
+            JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+            JOIN issue_wakeup bw ON bw.issue_id = blocker.id AND bw.workspace_id = blocker.workspace_id
+            WHERE b.issue_id = $1::uuid
+              AND b.workspace_id = (
+                  SELECT w.workspace_id FROM issue_wakeup w
+                  WHERE w.issue_id = $1::uuid AND w.enabled AND w.system_rule = 'blockers_done'
+              )
+              AND blocker.status NOT IN ('done', 'cancelled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_status s
+                  WHERE s.workspace_id = blocker.workspace_id
+                    AND s.key = blocker.status
+                    AND s.category IN ('done', 'closed')
+              )
+              AND bw.enabled
+              AND bw.system_rule IS NULL
+              AND bw.mode = 'once'
+              AND (
+                  (bw.expires_at IS NOT NULL AND bw.expires_at > now())
+                  OR (bw.kind = 'at' AND bw.next_fire_at IS NOT NULL AND bw.next_fire_at > now())
+                  OR (bw.kind = 'event' AND bw.condition IS NOT NULL AND bw.expires_at IS NULL AND bw.source_task_id IS NOT NULL)
+              )
         )
     ) AS active
 )
@@ -149,24 +254,27 @@ type IssueHasActiveWorkRow struct {
 	PendingRuntimeIds []pgtype.UUID `json:"pending_runtime_ids"`
 }
 
-// Reports whether an issue still has in-flight autonomous work (MUL-10815):
+// Reports whether an issue still has in-flight autonomous work (MUL-10815, MUL-11687):
 //  1. Another active task on this issue:
 //     - running / waiting_local_directory always count;
 //     - queued / dispatched / deferred count only while the target runtime is
 //     online (offline runtimes must not block settlement indefinitely).
 //  2. An active continuation wakeup on this issue:
 //     - enabled one-shot user/agent wakeup with an unexpired expires_at
-//     (e.g. --until-pr checks), excluding continuous/recurring rules and
-//     stale wakeups without expires_at;
+//     (e.g. --until-pr checks --expires-in 2h);
+//     - enabled one-shot scheduled time wakeup (kind='at', which forbids
+//     expires_at) whose next_fire_at is still in the future;
+//     - enabled agent-created one-shot platform condition wakeup (--until-*)
+//     without expires_at, tracking the rule's actual enabled/expiry
+//     lifecycle in lockstep with ListDueWakeups;
 //     - enabled child_done system rule while at least one non-terminal child
-//     issue has an active task;
+//     issue has an active task or active continuation wakeup;
 //     - enabled blockers_done system rule while at least one open blocker
-//     issue has an active task.
+//     issue has an active task or active continuation wakeup.
 //
 // Delegated failure recovery is not a separate condition: a dispatched
 // recovery is a leader task (condition 1), and a recovery signal that was
-// never dispatched must not hold settlement until the max-silence fallback
-// (MUL-10967).
+// never dispatched must not hold settlement (MUL-10967).
 //
 // The statement does not read agent_runtime (MUL-11289). Heartbeats rewrite
 // that table continuously, so autovacuum analyzes and vacuums it far more often
@@ -248,6 +356,107 @@ func (q *Queries) LatestLiveAgentCommentForTask(ctx context.Context, arg LatestL
 	return i, err
 }
 
+const listAbortedTasksForIssue = `-- name: ListAbortedTasksForIssue :many
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+FROM agent_task_queue
+WHERE issue_id = $1::uuid
+  AND status IN ('failed', 'cancelled')
+ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
+LIMIT 50
+`
+
+// Lists recent failed/cancelled tasks on @issue_id so turn settlement can
+// check inside the advisory lock whether the pending comment's own task chain
+// terminated in failure or cancellation without conflating unrelated parallel
+// tracks on the same issue (MUL-11687).
+func (q *Queries) ListAbortedTasksForIssue(ctx context.Context, issueID pgtype.UUID) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, listAbortedTasksForIssue, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingIssueNotifyCursors = `-- name: ListPendingIssueNotifyCursors :many
 SELECT issue_id, workspace_id, pending_comment_id, pending_since
 FROM issue_notify_cursor
@@ -274,7 +483,7 @@ type ListPendingIssueNotifyCursorsRow struct {
 }
 
 // Keyset-paged scan of issues holding an unsettled agent comment, oldest
-// first, for the max-silence and stale-wakeup sweeper. Uses
+// first, for the idle-turn self-healing sweeper. Uses
 // idx_issue_notify_cursor_pending_since.
 func (q *Queries) ListPendingIssueNotifyCursors(ctx context.Context, arg ListPendingIssueNotifyCursorsParams) ([]ListPendingIssueNotifyCursorsRow, error) {
 	rows, err := q.db.Query(ctx, listPendingIssueNotifyCursors, arg.AfterPendingSince, arg.AfterIssueID, arg.RowLimit)
@@ -368,6 +577,25 @@ type RecordPendingAgentCommentParams struct {
 // already settled.
 func (q *Queries) RecordPendingAgentComment(ctx context.Context, arg RecordPendingAgentCommentParams) error {
 	_, err := q.db.Exec(ctx, recordPendingAgentComment, arg.IssueID, arg.WorkspaceID, arg.CommentID)
+	return err
+}
+
+const saveIssueNotifySweepState = `-- name: SaveIssueNotifySweepState :exec
+INSERT INTO issue_notify_sweep_state (singleton, after_pending_since, after_issue_id, updated_at)
+VALUES (TRUE, $1::timestamptz, $2::uuid, now())
+ON CONFLICT (singleton) DO UPDATE
+SET after_pending_since = EXCLUDED.after_pending_since,
+    after_issue_id = EXCLUDED.after_issue_id,
+    updated_at = now()
+`
+
+type SaveIssueNotifySweepStateParams struct {
+	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
+	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
+}
+
+func (q *Queries) SaveIssueNotifySweepState(ctx context.Context, arg SaveIssueNotifySweepStateParams) error {
+	_, err := q.db.Exec(ctx, saveIssueNotifySweepState, arg.AfterPendingSince, arg.AfterIssueID)
 	return err
 }
 
