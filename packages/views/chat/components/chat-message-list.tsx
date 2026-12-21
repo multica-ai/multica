@@ -2060,12 +2060,20 @@ function TimelineView({
     isStreaming && !hasFinalText
       ? liftLatestNarration(middle)
       : { fold: middle, narration: [] as ChatTimelineItem[] };
-  const pendingForcesActive =
-    pendingTask?.status === "deferred" ||
-    pendingTask?.status === "waiting_local_directory";
-  const showThinkingStream =
-    fold.length > 0 || (Boolean(isStreaming) && (!hasFinalText || pendingForcesActive) && Boolean(pendingTask));
-  const isActivePhase = Boolean(isStreaming && (!hasFinalText || pendingForcesActive));
+  // Keep exactly one live status header at the active frontier whenever a task
+  // is still running:
+  //   - Before trailing text arrives (`!hasFinalText`): `key="process"` owns
+  //     both pre-stream stages (queued/starting/thinking) and live steps.
+  //   - Once trailing text is visible while still streaming (`hasFinalText`):
+  //     any earlier process steps collapse above the text (`key="process"`),
+  //     and a compact live status row (`key="live-tail"`) stays below the text
+  //     so runtimes that emit commentary before tools or pause mid-answer never
+  //     leave the user staring at a frozen screen with zero status.
+  const showProcessStream =
+    fold.length > 0 || (Boolean(isStreaming) && !hasFinalText && Boolean(pendingTask));
+  const showLiveTail =
+    Boolean(isStreaming) && hasFinalText && Boolean(pendingTask);
+  const isProcessActive = Boolean(isStreaming && !hasFinalText);
 
   // Preface, fold, and lifted narration all precede a later non-text step by
   // construction (`splitTimeline`), so they are already complete even while
@@ -2100,7 +2108,7 @@ function TimelineView({
           />
         </IssuePeekAnchorScope>
       )}
-      {showThinkingStream && (
+      {showProcessStream && (
         <ChatThinkingStream
           key="process"
           sessionId={sessionId}
@@ -2111,7 +2119,7 @@ function TimelineView({
           availability={availability}
           stageLabelOverrides={stageLabelOverrides}
           isStreaming={!!isStreaming}
-          isActivePhase={isActivePhase}
+          isActivePhase={isProcessActive}
           attachments={attachments}
           phase="settled"
           elapsedMs={elapsedMs}
@@ -2131,6 +2139,21 @@ function TimelineView({
             className="leading-relaxed"
           />
         </div>
+      )}
+      {showLiveTail && (
+        <ChatThinkingStream
+          key="live-tail"
+          sessionId={sessionId}
+          foldKey={`${foldKey}:live-tail`}
+          items={[]}
+          rawTaskMessages={rawTaskMessages}
+          pendingTask={pendingTask}
+          availability={availability}
+          stageLabelOverrides={stageLabelOverrides}
+          isStreaming
+          isActivePhase
+          startedAt={startedAt}
+        />
       )}
     </>
   );

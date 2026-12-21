@@ -49,6 +49,16 @@ export type ThinkingStepEntry =
       key: string;
       seq: number;
       label: string;
+      /**
+       * Optional structured split for shell commands (`prefix` + monospace
+       * `command` + `suffix`) so every locale keeps its grammar while the
+       * command itself renders cleanly on a single monospace line.
+       */
+      commandParts?: {
+        prefix: string;
+        command: string;
+        suffix: string;
+      };
       running: boolean;
       call?: TraceCallStep;
       fullThinkingText?: string;
@@ -82,7 +92,114 @@ export interface ThinkingStepLabels extends TraceSummaryLabels {
 export const VISIBLE_SOURCE_CHIPS = 3;
 const MAX_EXTRACTED_SOURCES = 24;
 const THINKING_PREVIEW_MAX = 180;
-const LABEL_CLIP_MAX = 140;
+const LABEL_CLIP_MAX = 120;
+
+const SHELL_PREFIX_RE =
+  /^(?:\/[\w./-]*\/)?(?:zsh|bash|sh|fish)\s+(?:-[a-z]+\s+)+([\s\S]+)$/;
+
+/**
+ * Unquote a POSIX shell-escaped command argument (including mixed single- and
+ * double-quoted segments like `'du ... '"'"'...'` produced by Codex shell
+ * wrappers) so the timeline never leaks `/bin/zsh -lc '...'` or quote noise.
+ */
+function unquotePosixShellArg(raw: string): string {
+  const s = raw.trim();
+  if (!s.startsWith("'") && !s.startsWith('"')) return s;
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i]!;
+    if (ch === "'") {
+      const end = s.indexOf("'", i + 1);
+      if (end === -1) {
+        out += s.slice(i + 1);
+        break;
+      }
+      out += s.slice(i + 1, end);
+      i = end + 1;
+    } else if (ch === '"') {
+      i += 1;
+      while (i < s.length && s[i] !== '"') {
+        if (s[i] === "\\" && i + 1 < s.length) {
+          const next = s[i + 1]!;
+          if (next === '"' || next === "\\" || next === "$" || next === "`") {
+            out += next;
+            i += 2;
+            continue;
+          }
+        }
+        out += s[i]!;
+        i += 1;
+      }
+      if (i < s.length && s[i] === '"') i += 1;
+    } else if (ch === "\\" && i + 1 < s.length) {
+      out += s[i + 1]!;
+      i += 2;
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Clean, single-line shell command preview for the thinking timeline.
+ * Unwraps `/bin/zsh -lc ...` wrappers reliably (even with mixed POSIX quoting)
+ * and stops at the first non-empty line so inline heredocs (`python3 - <<'PY'`)
+ * stay compact instead of flattening multi-line scripts into one wall of text.
+ */
+export function summarizeShellCommand(rawCommand: string): string {
+  const trimmed = rawCommand.trim();
+  if (!trimmed) return "";
+  let unwrapped = stripShellWrapper(trimmed);
+  if (unwrapped === trimmed) {
+    const match = SHELL_PREFIX_RE.exec(trimmed);
+    if (match?.[1]) {
+      unwrapped = unquotePosixShellArg(match[1]);
+    }
+  }
+  const firstLine = firstNonEmptyLine(unwrapped) || unwrapped;
+  return firstLine.replace(/\s+/g, " ").trim();
+}
+
+function splitCommandLabel(
+  runCommandLabel: (command: string) => string,
+  command: string,
+): { prefix: string; command: string; suffix: string } {
+  const SENTINEL = "\u0000";
+  const templated = runCommandLabel(SENTINEL);
+  const idx = templated.indexOf(SENTINEL);
+  if (idx === -1) {
+    return { prefix: "", command, suffix: "" };
+  }
+  return {
+    prefix: templated.slice(0, idx).trimEnd(),
+    command,
+    suffix: templated.slice(idx + SENTINEL.length).trimStart(),
+  };
+}
+
+function extractWebQueryFromOutput(rawOutput: string | undefined): string {
+  if (!rawOutput) return "";
+  const decoded = unwrapToolOutput(rawOutput).trim();
+  if (!decoded.startsWith("{")) return "";
+  try {
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
+    return cleanString(parsed.query) || cleanString(parsed.url);
+  } catch {
+    return "";
+  }
+}
+
+function formatWebQueryDisplay(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const url = isSafeExternalHttpUrl(trimmed);
+  if (!url) return trimmed;
+  const host = cleanDisplayHost(url.hostname);
+  return url.pathname === "/" ? host : `${host}${url.pathname}`;
+}
 
 const STRIP_SUBDOMAINS = new Set(["www", "docs", "m", "mobile", "api", "developer", "developers"]);
 
@@ -413,11 +530,14 @@ export function buildThinkingEntries(
 
     // 1. Web search / web fetch → Globe node + extracted clickable source chips
     if (toolKey === "searching_web") {
-      const query =
+      const allSources = extractWebSources(step.call?.input, step.result?.output);
+      const rawQuery =
         cleanString(step.call?.input?.query) ||
         cleanString(step.call?.input?.url) ||
-        traceToolArgSummary(step.call?.input, labels);
-      const allSources = extractWebSources(step.call?.input, step.result?.output);
+        extractWebQueryFromOutput(step.result?.output) ||
+        traceToolArgSummary(step.call?.input, labels) ||
+        (allSources[0]?.href ? allSources[0].href : "");
+      const query = formatWebQueryDisplay(rawQuery);
       const { sources, moreSources } = splitChips(allSources);
       entries.push({
         kind: "search",
@@ -533,14 +653,18 @@ export function buildThinkingEntries(
     // 4. Shell command / File edit / Generic or MCP tool
     const argSummary = traceToolArgSummary(step.call?.input, labels);
     let label: string;
+    let commandParts: { prefix: string; command: string; suffix: string } | undefined;
     if (isShellCommandStep(step)) {
       const rawCmd =
         cleanString(step.call?.input?.command) || cleanString(step.call?.input?.cmd);
-      const singleLineCmd = rawCmd.replace(/\s+/g, " ").trim();
-      const cleanedCmd = singleLineCmd
-        ? clip(stripShellWrapper(singleLineCmd), LABEL_CLIP_MAX)
-        : argSummary;
-      label = cleanedCmd ? labels.runCommand(cleanedCmd) : step.tool;
+      const summarized = rawCmd ? summarizeShellCommand(rawCmd) : "";
+      const cleanedCmd = summarized ? clip(summarized, LABEL_CLIP_MAX) : argSummary;
+      if (cleanedCmd) {
+        label = labels.runCommand(cleanedCmd);
+        commandParts = splitCommandLabel(labels.runCommand, cleanedCmd);
+      } else {
+        label = step.tool;
+      }
     } else if (toolKey === "making_edits") {
       label = argSummary ? labels.editTarget(clip(argSummary, LABEL_CLIP_MAX)) : step.tool;
     } else {
@@ -554,6 +678,7 @@ export function buildThinkingEntries(
       key: `call:${step.seq}`,
       seq: step.seq,
       label,
+      ...(commandParts ? { commandParts } : {}),
       running: !step.result,
       call: step,
       inspectable: callHasInspectableDetail(step),

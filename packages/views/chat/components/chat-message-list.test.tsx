@@ -207,7 +207,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     // Active runs expand by default so steps appear live as they arrive.
     const foldTrigger = await screen.findByRole("button", { name: /1 step/i });
     expect(foldTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Run go test ./...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
 
     // Manually collapse and re-open to record explicit user preference.
     act(() => {
@@ -227,7 +227,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     // A streamed message must not reset the user's expanded state.
     const updatedTrigger = await screen.findByRole("button", { name: /2 steps/i });
     expect(updatedTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Run go test ./...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
 
     // Settling preserves the fold the reader explicitly opened.
     rerender(view([{
@@ -240,7 +240,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     }], null));
     const settledTrigger = await screen.findByRole("button", { name: /2 steps/i });
     expect(settledTrigger).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Run go test ./...")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run go test ./..." })).toBeInTheDocument();
   });
 
   it("keeps the command step clean after an unnamed empty result", async () => {
@@ -254,7 +254,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
 
     const fold = await screen.findByRole("button", { name: /2 steps/i });
     expect(fold).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Run git diff --quiet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run git diff --quiet" })).toBeInTheDocument();
     expect(screen.queryByText("Result")).not.toBeInTheDocument();
   });
 
@@ -271,7 +271,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
 
     const fold = await screen.findByRole("button", { name: /3 steps/i });
     expect(fold).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Run pnpm run synthetic-check")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run pnpm run synthetic-check" })).toBeInTheDocument();
     const narration = screen.getByText("Please approve the sample request, then I can continue.");
     // Chronological order: the lifted narration precedes the active live
     // ThinkingStream at the bottom frontier.
@@ -713,7 +713,7 @@ describe("ChatMessageList command tool rows", () => {
     );
 
     const stepsContainer = document.querySelector<HTMLElement>("[data-slot='thinking-steps']")!;
-    fireEvent.click(within(stepsContainer).getByRole("button", { name: /Run pnpm test pnpm lint/ }));
+    fireEvent.click(within(stepsContainer).getByRole("button", { name: /Run pnpm test/ }));
 
     // CommandDetailSurface renders command verbatim in a foreground <pre> and
     // extra params separately underneath without JSON-escaping the command.
@@ -1750,5 +1750,48 @@ describe("UserMessageBubble steer pending state and media layout (U2/U3)", () =>
     // Single DOM copy of Copy & Resend actions (responsive side/below via flex-col-reverse / @lg:flex-row).
     expect(screen.getAllByRole("button", { name: enChat.message_list.copy_action })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: enChat.message_list.resend_action })).toHaveLength(1);
+  });
+
+  it("keeps a live status header below streamed commentary text while a task is still running", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(1, "text", { content: "Checking tomorrow's weather in Shanghai." }),
+    ]);
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-weather",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Check Shanghai weather tomorrow",
+                  task_id: TASK_ID,
+                  created_at: "2026-12-21T00:00:00Z",
+                },
+              ]}
+              pendingTask={{
+                task_id: TASK_ID,
+                status: "running",
+                created_at: "2026-12-21T00:00:00Z",
+              }}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(
+      await screen.findByText("Checking tomorrow's weather in Shanghai."),
+    ).toBeInTheDocument();
+    const liveStatus = document.querySelector(
+      '[data-slot="chat-thinking-stream"][data-phase="pre-stream"]',
+    );
+    expect(liveStatus).not.toBeNull();
+    expect(liveStatus).toHaveTextContent(enChat.status_pill.stages.typing);
   });
 });

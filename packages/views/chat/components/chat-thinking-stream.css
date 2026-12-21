@@ -44,7 +44,11 @@
   position: relative;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.chat-think__item[data-has-chips="true"] {
   padding-bottom: 12px;
 }
 
@@ -52,15 +56,20 @@
   animation: chat-think-in 180ms var(--ease-ui-out) both;
 }
 
+/* Symmetrical rail centered between consecutive 5px dots (centers at y=10). */
 .chat-think__item:not(:last-child)::before {
   content: "";
   position: absolute;
   left: 7.5px;
-  top: 22px;
-  bottom: 2px;
+  top: 18px;
+  bottom: -2px;
   width: 1px;
   background: color-mix(in oklab, var(--foreground) 11%, transparent);
   transform-origin: top;
+}
+
+.chat-think__item[data-kind="search"]:not(:last-child)::before {
+  top: 20px;
 }
 
 .dark .chat-think__item:not(:last-child)::before {
@@ -75,24 +84,24 @@
   padding-bottom: 2px;
 }
 
-/* Step dots: quiet gray circle when finished, pulsing brand pixel when active. */
+/* Step dots: quiet gray circle when finished, pulsing brand circle when active. */
 .chat-think__dot {
   width: 5px;
   height: 5px;
   border-radius: 9999px;
   background: var(--faint-foreground);
-  opacity: 0.8;
-  transition: background-color 180ms ease, border-radius 180ms ease;
+  opacity: 0.75;
+  transition: background-color 180ms ease, transform 180ms ease;
 }
 
 .chat-think__dot--active {
   width: 6px;
   height: 6px;
-  border-radius: 1.5px;
+  border-radius: 9999px;
   background: var(--brand);
   opacity: 1;
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 20%, transparent);
-  animation: chat-think-pulse 1s ease-in-out infinite;
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--brand) 18%, transparent);
+  animation: chat-think-pulse 1.1s ease-in-out infinite;
 }
 
 /* Source & file chips. */
@@ -101,8 +110,8 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  height: 26px;
-  padding: 0 8px 0 6px;
+  height: 24px;
+  padding: 0 8px 0 5px;
   border-radius: 6px;
   background: var(--surface);
   box-shadow:
@@ -131,7 +140,7 @@ button.chat-think__chip:hover {
 .chat-think__more {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 6px;
   background: transparent;
@@ -182,6 +191,8 @@ button.chat-think__chip:hover {
   position: absolute;
   inset: 0;
   white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: inherit;
   color: transparent;
   background: linear-gradient(

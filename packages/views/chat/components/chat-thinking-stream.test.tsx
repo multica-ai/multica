@@ -224,4 +224,55 @@ describe("ChatThinkingStream", () => {
     expect(detail).not.toHaveTextContent("const alpha = 1");
     expect(detail).not.toHaveTextContent('"file_path"');
   });
+
+  it("renders shell commands on a single monospace line and highlights parallel running steps", () => {
+    render(
+      wrap(
+        <ChatThinkingStream
+          foldKey="task-parallel-shell"
+          items={[
+            {
+              seq: 1,
+              type: "tool_use",
+              tool: "exec_command",
+              callId: "c1",
+              input: { command: `/bin/zsh -lc 'df -h / "$HOME"'` },
+            },
+            {
+              seq: 2,
+              type: "tool_result",
+              tool: "exec_command",
+              callId: "c1",
+              output: "Filesystem Size Used Avail",
+            },
+            {
+              seq: 3,
+              type: "tool_use",
+              tool: "exec_command",
+              callId: "c2",
+              input: {
+                command: `/bin/zsh -lc 'du -x -k -d 2 "$HOME" 2> >(awk '"'END {print \\"Unreadable\\"}' >&2) | head -90"`,
+              },
+            },
+            {
+              seq: 4,
+              type: "tool_use",
+              tool: "exec_command",
+              callId: "c3",
+              input: { command: `/bin/zsh -lc "python3 - <<'PY'\nimport os\nprint(1)\nPY"` },
+            },
+          ]}
+          isStreaming
+          isActivePhase
+        />,
+      ),
+    );
+
+    const activeRows = document.querySelectorAll('li[data-active="true"]');
+    expect(activeRows).toHaveLength(2);
+    const codeEls = document.querySelectorAll("ol[data-slot='thinking-steps'] code");
+    expect(codeEls).toHaveLength(3);
+    expect(codeEls[1]?.textContent).not.toContain("/bin/zsh");
+    expect(codeEls[2]?.textContent).toBe("python3 - <<'PY'");
+  });
 });

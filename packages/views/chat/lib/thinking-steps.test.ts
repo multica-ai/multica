@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildThinkingEntries,
   extractWebSources,
+  summarizeShellCommand,
   VISIBLE_SOURCE_CHIPS,
   type ThinkingStepLabels,
 } from "./thinking-steps";
@@ -202,6 +203,81 @@ describe("buildThinkingEntries", () => {
       kind: "step",
       label: "mcp__treg__call · verify.email",
       running: true,
+    });
+  });
+
+  it("unwraps mixed-quote Codex shell wrappers and keeps heredoc commands single-line", () => {
+    const mixedQuoteCmd = `/bin/zsh -lc 'du -x -k -d 2 "$HOME" 2> >(awk '"'END {print \\"Unreadable\\" NR}' >&2) | head -90"`;
+    expect(summarizeShellCommand(mixedQuoteCmd)).not.toContain("/bin/zsh");
+    expect(summarizeShellCommand(mixedQuoteCmd)).toContain('du -x -k -d 2 "$HOME"');
+
+    const heredocCmd = `/bin/zsh -lc "python3 - <<'PY'\nimport os, time\nprint(os.getcwd())\nPY"`;
+    expect(summarizeShellCommand(heredocCmd)).toBe("python3 - <<'PY'");
+
+    const { entries } = buildThinkingEntries(
+      [
+        {
+          seq: 1,
+          type: "tool_use",
+          tool: "exec_command",
+          callId: "c1",
+          input: { command: mixedQuoteCmd },
+        },
+      ],
+      LABELS,
+    );
+    expect(entries[0]).toMatchObject({
+      kind: "step",
+      commandParts: {
+        prefix: "Run",
+        command: expect.stringContaining('du -x -k -d 2 "$HOME"'),
+        suffix: "",
+      },
+    });
+  });
+
+  it("recovers Codex web_search query and source chips from completed result output", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        {
+          seq: 1,
+          type: "tool_use",
+          tool: "web_search",
+          callId: "ws1",
+          input: {},
+        },
+        {
+          seq: 2,
+          type: "tool_result",
+          tool: "web_search",
+          callId: "ws1",
+          output: JSON.stringify({
+            query: "Shanghai weather tomorrow",
+            results: [
+              {
+                title: "上海天气预报",
+                url: "https://www.weather.com.cn/textFC/shanghai.shtml",
+              },
+            ],
+          }),
+        },
+      ],
+      LABELS,
+    );
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      kind: "search",
+      icon: "globe",
+      label: 'Search "Shanghai weather tomorrow"',
+      running: false,
+      sources: [
+        expect.objectContaining({
+          kind: "web",
+          badge: "W",
+          href: "https://www.weather.com.cn/textFC/shanghai.shtml",
+        }),
+      ],
     });
   });
 });

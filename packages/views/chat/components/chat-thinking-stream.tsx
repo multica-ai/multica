@@ -268,23 +268,26 @@ export function ChatThinkingStream({
         })
       : stepCountLabel;
 
-  // Identify the single active step while working: prefer the latest open tool
-  // call; otherwise highlight the latest timeline entry while thinking.
-  const activeEntryKey = useMemo(() => {
-    if (!isActivePhase || stage.static) return null;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]!;
+  // Identify active step(s) while working: highlight every currently open tool
+  // call (handles parallel Codex/Claude tool calls accurately); when no call is
+  // open yet, highlight the latest timeline entry while thinking.
+  const activeEntryKeys = useMemo(() => {
+    const active = new Set<string>();
+    if (!isActivePhase || stage.static) return active;
+    for (const entry of entries) {
       if ((entry.kind === "search" || entry.kind === "step") && entry.running) {
-        return entry.key;
+        active.add(entry.key);
       }
     }
+    if (active.size > 0) return active;
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i]!;
       if (entry.kind === "search" || entry.kind === "step") {
-        return entry.key;
+        active.add(entry.key);
+        break;
       }
     }
-    return null;
+    return active;
   }, [entries, isActivePhase, stage.static]);
 
   // Cap live visible rows to avoid pushing the composer off-screen on long runs
@@ -353,13 +356,13 @@ export function ChatThinkingStream({
   if (!hasSteps) {
     return (
       <div
-        className="chat-think text-label"
+        className="chat-think text-caption"
         data-slot="chat-thinking-stream"
         data-phase="pre-stream"
         role="status"
         aria-live="polite"
       >
-        <div className="inline-flex h-8 max-w-full items-center gap-2.5 rounded-md pr-2 text-left">
+        <div className="inline-flex h-7 max-w-full items-center gap-2 rounded-md pr-2 text-left">
           {headerInner}
         </div>
       </div>
@@ -368,7 +371,7 @@ export function ChatThinkingStream({
 
   return (
     <div
-      className="chat-think text-label"
+      className="chat-think text-caption"
       data-slot="chat-thinking-stream"
       data-done={!isActivePhase ? "true" : undefined}
     >
@@ -382,7 +385,7 @@ export function ChatThinkingStream({
                 ? `${stage.label}, ${stepCountLabel}`
                 : `${settledHeaderLabel}, ${stepCountLabel}`
             }
-            className="group/think-head inline-flex h-8 max-w-full cursor-pointer items-center gap-2.5 rounded-md pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+            className="group/think-head inline-flex h-7 max-w-full cursor-pointer items-center gap-2 rounded-md pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
           >
             {headerInner}
           </CollapsibleTrigger>
@@ -392,7 +395,7 @@ export function ChatThinkingStream({
           <ol
             data-slot="thinking-steps"
             aria-live={isActivePhase ? "polite" : undefined}
-            className="m-0 list-none pt-1.5"
+            className="m-0 list-none pt-1"
           >
             {hiddenEarlierCount > 0 && (
               <li className="chat-think__item">
@@ -418,7 +421,7 @@ export function ChatThinkingStream({
                 isActivePhase &&
                 !reduceMotion &&
                 !initialKeysRef.current?.has(entry.key);
-              const isActive = entry.key === activeEntryKey;
+              const isActive = activeEntryKeys.has(entry.key);
               return (
                 <ThinkingStepRow
                   key={entry.key}
@@ -689,10 +692,58 @@ function ThinkingStepRow({
       />
     );
 
-  const labelContent = (
+  const isToolRow = entry.kind === "search" || Boolean(entry.call);
+  const commandParts = entry.kind === "step" ? entry.commandParts : undefined;
+
+  const labelContent = commandParts ? (
     <span
       className={cn(
-        "inline-block max-w-full break-words leading-5",
+        "flex max-w-full min-w-0 items-baseline gap-1.5 leading-5",
+        inspectable &&
+          "group/step-label transition-colors duration-150 hover:text-foreground",
+      )}
+      dir="auto"
+    >
+      {commandParts.prefix && (
+        <span
+          className={cn(
+            "shrink-0",
+            useShimmer ? "chat-think__shimmer" : "text-muted-foreground",
+          )}
+          data-text={useShimmer ? commandParts.prefix : undefined}
+        >
+          {commandParts.prefix}
+        </span>
+      )}
+      <code
+        className={cn(
+          "min-w-0 truncate font-mono text-micro leading-5",
+          useShimmer
+            ? "chat-think__shimmer text-foreground/80"
+            : "text-foreground/75 transition-colors duration-150 group-hover/step-label:text-foreground",
+        )}
+        data-text={useShimmer ? commandParts.command : undefined}
+      >
+        {commandParts.command}
+      </code>
+      {commandParts.suffix && (
+        <span
+          className={cn(
+            "shrink-0",
+            useShimmer ? "chat-think__shimmer" : "text-muted-foreground",
+          )}
+          data-text={useShimmer ? commandParts.suffix : undefined}
+        >
+          {commandParts.suffix}
+        </span>
+      )}
+    </span>
+  ) : (
+    <span
+      className={cn(
+        isToolRow
+          ? "block max-w-full truncate leading-5"
+          : "line-clamp-2 max-w-full break-words leading-5",
         useShimmer ? "chat-think__shimmer" : "text-muted-foreground",
         inspectable &&
           "transition-colors duration-150 hover:text-foreground",
@@ -720,6 +771,7 @@ function ThinkingStepRow({
       )}
       data-kind={entry.kind}
       data-active={isActive || undefined}
+      data-has-chips={visibleChips.length > 0 ? "true" : undefined}
     >
       <span className="grid h-5 w-4 place-items-center" aria-hidden="true">
         {nodeIcon}
@@ -735,14 +787,15 @@ function ThinkingStepRow({
             }}
           >
             <CollapsibleTrigger
+              aria-label={label}
               onClick={() => setSelectedCallSeq(null)}
-              className="block max-w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+              className="block w-full max-w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
             >
               {labelContent}
             </CollapsibleTrigger>
 
             {entry.kind === "search" && visibleChips.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {visibleChips.map((chip, idx) => (
                   <SourceChip
                     key={chip.key}
