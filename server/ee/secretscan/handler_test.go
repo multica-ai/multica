@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yuin/goldmark"
 
+	"github.com/multica-ai/multica/server/ee/secretscan/scandb"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/entitlement"
@@ -855,5 +856,128 @@ func TestIssueFindingsReturnsManualAndAutomaticRedactions(t *testing.T) {
 	a, ok := byComment[c2.ID]
 	if !ok || a.ResolvedByType != nil || a.ResolvedByID != nil {
 		t.Fatalf("automatic redaction marker = %+v", a)
+	}
+}
+
+// runningTurn starts a turn on the env's issue that takes steering messages,
+// run by an agent the owner may steer.
+func (e env) runningTurn(t *testing.T) string {
+	t.Helper()
+	e.fx.Cleanup(t, `DELETE FROM task_supplement WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, `DELETE FROM task_supplement_capability WHERE workspace_id = $1`, e.workspaceID)
+	rtID := e.fx.Runtime(t, "rt", testutil.Cols{"provider": "claude"})
+	agentID := e.fx.Agent(t, "Helper", rtID)
+	triggerID := e.fx.Comment(t, e.issueID, "look into the 502s")
+	taskID := e.fx.Task(t, agentID, testutil.Cols{
+		"issue_id": e.issueID, "runtime_id": rtID, "trigger_comment_id": triggerID,
+		"status": "running", "started_at": testutil.Raw("now()"),
+	})
+	e.fx.Exec(t, `INSERT INTO task_supplement_capability (task_id, workspace_id, issue_id, capability) VALUES ($1, $2, $3, $4)`,
+		taskID, e.workspaceID, e.issueID, protocol.DaemonCapabilityTaskSupplementV1)
+	return taskID
+}
+
+func (e env) steer(t *testing.T, taskID, content string) handler.CommentResponse {
+	t.Helper()
+	var c handler.CommentResponse
+	testutil.Call(t, testHandler.CreateTaskSupplement, e.request(e.ownerID, http.MethodPost, "/api/issues/"+e.issueID+"/tasks/"+taskID+"/supplements",
+		map[string]any{"content": content, "client_request_id": uuid.NewString()}, "id", e.issueID, "taskId", taskID)).
+		Want(http.StatusCreated).JSON(&c)
+	return c
+}
+
+// publishedComments records the content of every comment:created event of
+// the env's workspace, by comment ID.
+func (e env) publishedComments() func(commentID string) (string, bool) {
+	var mu sync.Mutex
+	seen := map[string]string{}
+	testHandler.Bus.Subscribe(protocol.EventCommentCreated, func(ev events.Event) {
+		if ev.WorkspaceID != e.workspaceID {
+			return
+		}
+		m, ok := ev.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		c, ok := m["comment"].(handler.CommentResponse)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		seen[c.ID] = c.Content
+		mu.Unlock()
+	})
+	return func(commentID string) (string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		content, ok := seen[commentID]
+		return content, ok
+	}
+}
+
+func TestSteeringMessageIsScannedBeforeItIsStoredBroadcastOrDelivered(t *testing.T) {
+	e := newEnv(t)
+	taskID := e.runningTurn(t)
+	published := e.publishedComments()
+
+	e.setMode(t, ModeRedact)
+	c := e.steer(t, taskID, "rotate "+githubToken+" before retrying")
+	want := "rotate [REDACTED GITHUB TOKEN] before retrying"
+	if c.Content != want || e.content(t, c.ID) != want {
+		t.Fatalf("content = %q / %q, want %q", c.Content, e.content(t, c.ID), want)
+	}
+	if got, ok := published(c.ID); !ok || got != want {
+		t.Fatalf("comment:created content = %q (published %v), want %q", got, ok, want)
+	}
+	claimed, err := testHandler.Queries.ClaimNextTaskSupplement(t.Context(), db.ClaimNextTaskSupplementParams{
+		TaskID: pgtype.UUID{Bytes: uuid.MustParse(taskID), Valid: true}, IncludeAgentAuthored: true,
+	})
+	if err != nil {
+		t.Fatalf("claim steering message: %v", err)
+	}
+	if claimed.Content != want {
+		t.Fatalf("turn receives %q, want %q", claimed.Content, want)
+	}
+	if got := e.statusOf(t, c.ID); got != StatusRedacted {
+		t.Fatalf("status = %q, want redacted", got)
+	}
+
+	// In notify mode the message keeps its text and is reported like any comment.
+	e.setMode(t, ModeNotify)
+	tok := asm("ghp_", "St1Ee2Ri3Ng4Me5Ss6Ag7E8Kl9Zx0Cv1Bn2M")
+	c = e.steer(t, taskID, "use "+tok)
+	if got := e.content(t, c.ID); got != "use "+tok {
+		t.Fatalf("notify mode changed the steering message: %q", got)
+	}
+	if got := e.statusOf(t, c.ID); got != StatusOpen {
+		t.Fatalf("status = %q, want open", got)
+	}
+}
+
+func TestUnreadableSettingRedactsInsteadOfStoringSecret(t *testing.T) {
+	e := newEnv(t)
+	prev := testService.scanSetting
+	testService.scanSetting = func(ctx context.Context, workspaceID pgtype.UUID) (scandb.SecretScanSetting, error) {
+		if uuid.UUID(workspaceID.Bytes).String() == e.workspaceID {
+			return scandb.SecretScanSetting{}, errors.New("simulated setting read failure")
+		}
+		return prev(ctx, workspaceID)
+	}
+	t.Cleanup(func() { testService.scanSetting = prev })
+
+	c := e.comment(t, e.authorID, "token "+githubToken)
+	want := "token [REDACTED GITHUB TOKEN]"
+	if c.Content != want || e.content(t, c.ID) != want {
+		t.Fatalf("content = %q / %q, want %q", c.Content, e.content(t, c.ID), want)
+	}
+
+	edited := e.comment(t, e.authorID, "nothing secret yet")
+	e.edit(t, e.authorID, edited.ID, "now "+githubToken)
+	if got, want := e.content(t, edited.ID), "now [REDACTED GITHUB TOKEN]"; got != want {
+		t.Fatalf("edited content = %q, want %q", got, want)
+	}
+
+	if n := e.fx.Count(t, `SELECT count(*) FROM secret_finding WHERE workspace_id = $1`, e.workspaceID); n != 0 {
+		t.Fatalf("findings = %d, want 0: a finding cannot be fingerprinted without the setting", n)
 	}
 }
