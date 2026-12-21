@@ -55,10 +55,21 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id
 -- name: DeleteExpiredStorageCleanupPreviews :exec
 -- storage_cleanup_preview only ever holds the previews of the last day, so
 -- the scan for expired ones is small; their attachments go by primary key.
+--
+-- Previews first, then their attachments: the order workspace deletion
+-- takes them in. SKIP LOCKED leaves a preview another transaction holds —
+-- a workspace being deleted, or another expiry — to that transaction, so
+-- expiry never waits on one and two writers cannot lock previews in
+-- opposite orders.
 WITH expired AS (
-  DELETE FROM storage_cleanup_preview
-  WHERE created_at < sqlc.arg(expired_before)
-  RETURNING workspace_id, id
+  DELETE FROM storage_cleanup_preview p
+  WHERE (p.workspace_id, p.id) IN (
+    SELECT e.workspace_id, e.id
+    FROM storage_cleanup_preview e
+    WHERE e.created_at < sqlc.arg(expired_before)
+    FOR UPDATE SKIP LOCKED
+  )
+  RETURNING p.workspace_id, p.id
 )
 DELETE FROM storage_cleanup_preview_attachment pa
 USING expired

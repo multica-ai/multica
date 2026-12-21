@@ -217,9 +217,14 @@ func (q *Queries) CreateStorageCleanupPreview(ctx context.Context, arg CreateSto
 
 const deleteExpiredStorageCleanupPreviews = `-- name: DeleteExpiredStorageCleanupPreviews :exec
 WITH expired AS (
-  DELETE FROM storage_cleanup_preview
-  WHERE created_at < $1
-  RETURNING workspace_id, id
+  DELETE FROM storage_cleanup_preview p
+  WHERE (p.workspace_id, p.id) IN (
+    SELECT e.workspace_id, e.id
+    FROM storage_cleanup_preview e
+    WHERE e.created_at < $1
+    FOR UPDATE SKIP LOCKED
+  )
+  RETURNING p.workspace_id, p.id
 )
 DELETE FROM storage_cleanup_preview_attachment pa
 USING expired
@@ -228,6 +233,12 @@ WHERE pa.workspace_id = expired.workspace_id AND pa.preview_id = expired.id
 
 // storage_cleanup_preview only ever holds the previews of the last day, so
 // the scan for expired ones is small; their attachments go by primary key.
+//
+// Previews first, then their attachments: the order workspace deletion
+// takes them in. SKIP LOCKED leaves a preview another transaction holds —
+// a workspace being deleted, or another expiry — to that transaction, so
+// expiry never waits on one and two writers cannot lock previews in
+// opposite orders.
 func (q *Queries) DeleteExpiredStorageCleanupPreviews(ctx context.Context, expiredBefore pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, deleteExpiredStorageCleanupPreviews, expiredBefore)
 	return err
