@@ -938,8 +938,9 @@ RETURNING *;
 
 -- name: ListIssueAncestors :many
 -- Walks upward from an issue along parent_issue_id to find the highest visible
--- ancestor within the same workspace. Stops at hidden private projects,
--- cycles, or max_depth so callers can detect upward depth truncation.
+-- ancestor within the same workspace. Every step, the starting issue included,
+-- skips hidden projects, so a start the reader cannot see returns no rows.
+-- Stops at cycles or max_depth so callers can detect upward depth truncation.
 WITH RECURSIVE ancestors AS (
     SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
            i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
@@ -947,6 +948,8 @@ WITH RECURSIVE ancestors AS (
     FROM issue i
     WHERE i.id = sqlc.arg(issue_id)::uuid
       AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 
     UNION ALL
 
@@ -966,34 +969,17 @@ SELECT id, workspace_id, number, title, status, priority,
 FROM ancestors
 ORDER BY depth DESC;
 
--- name: ListIssueSubtree :many
--- BFS-ordered downward traversal from a visible root issue within the same
--- workspace, excluding issues in hidden projects and guarding against cycles.
--- Ordering by (depth ASC, number ASC) matches ListChildIssues sibling order
--- and guarantees parents precede children when capped by row_limit.
-WITH RECURSIVE subtree AS (
-    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
-           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
-           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
-    FROM issue i
-    WHERE i.id = sqlc.arg(root_id)::uuid
-      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
-
-    UNION ALL
-
-    SELECT c.id, c.workspace_id, c.number, c.title, c.status, c.priority,
-           c.assignee_type, c.assignee_id, c.parent_issue_id, c.project_id,
-           c.stage, s.depth + 1, s.visited_ids || c.id
-    FROM issue c
-    JOIN subtree s ON c.parent_issue_id = s.id
-    WHERE c.workspace_id = sqlc.arg(workspace_id)::uuid
-      AND s.depth < sqlc.arg(max_depth)::int
-      AND NOT (c.id = ANY(s.visited_ids))
-      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
-           OR NOT (COALESCE(c.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-)
+-- name: ListIssueTreeLevel :many
+-- One level of the issue tree walk: the visible children of the given parents
+-- within the workspace, in ListChildIssues sibling order (number ASC). The
+-- caller passes its remaining node budget + 1 as row_limit, so a wide level
+-- reads at most one row past the cap and the walk never descends further.
 SELECT id, workspace_id, number, title, status, priority,
-       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
-FROM subtree
-ORDER BY depth ASC, number ASC
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = sqlc.arg(workspace_id)::uuid
+  AND parent_issue_id = ANY(sqlc.arg(parent_ids)::uuid[])
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY number ASC
 LIMIT sqlc.arg(row_limit)::int;

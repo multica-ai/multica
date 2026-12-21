@@ -1518,6 +1518,8 @@ WITH RECURSIVE ancestors AS (
     FROM issue i
     WHERE i.id = $1::uuid
       AND i.workspace_id = $2::uuid
+      AND ($3::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
 
     UNION ALL
 
@@ -1527,10 +1529,10 @@ WITH RECURSIVE ancestors AS (
     FROM issue p
     JOIN ancestors a ON p.id = a.parent_issue_id
     WHERE p.workspace_id = $2::uuid
-      AND a.depth < $3::int
+      AND a.depth < $4::int
       AND NOT (p.id = ANY(a.visited_ids))
-      AND ($4::uuid[] IS NULL
-           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
+      AND ($3::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
 )
 SELECT id, workspace_id, number, title, status, priority,
        assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
@@ -1541,8 +1543,8 @@ ORDER BY depth DESC
 type ListIssueAncestorsParams struct {
 	IssueID          pgtype.UUID   `json:"issue_id"`
 	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
-	MaxDepth         int32         `json:"max_depth"`
 	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	MaxDepth         int32         `json:"max_depth"`
 }
 
 type ListIssueAncestorsRow struct {
@@ -1561,14 +1563,15 @@ type ListIssueAncestorsRow struct {
 }
 
 // Walks upward from an issue along parent_issue_id to find the highest visible
-// ancestor within the same workspace. Stops at hidden private projects,
-// cycles, or max_depth so callers can detect upward depth truncation.
+// ancestor within the same workspace. Every step, the starting issue included,
+// skips hidden projects, so a start the reader cannot see returns no rows.
+// Stops at cycles or max_depth so callers can detect upward depth truncation.
 func (q *Queries) ListIssueAncestors(ctx context.Context, arg ListIssueAncestorsParams) ([]ListIssueAncestorsRow, error) {
 	rows, err := q.db.Query(ctx, listIssueAncestors,
 		arg.IssueID,
 		arg.WorkspaceID,
-		arg.MaxDepth,
 		arg.HiddenProjectIds,
+		arg.MaxDepth,
 	)
 	if err != nil {
 		return nil, err
@@ -1752,44 +1755,26 @@ func (q *Queries) ListIssueRefsInWorkspace(ctx context.Context, arg ListIssueRef
 	return items, nil
 }
 
-const listIssueSubtree = `-- name: ListIssueSubtree :many
-WITH RECURSIVE subtree AS (
-    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
-           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
-           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
-    FROM issue i
-    WHERE i.id = $2::uuid
-      AND i.workspace_id = $3::uuid
-
-    UNION ALL
-
-    SELECT c.id, c.workspace_id, c.number, c.title, c.status, c.priority,
-           c.assignee_type, c.assignee_id, c.parent_issue_id, c.project_id,
-           c.stage, s.depth + 1, s.visited_ids || c.id
-    FROM issue c
-    JOIN subtree s ON c.parent_issue_id = s.id
-    WHERE c.workspace_id = $3::uuid
-      AND s.depth < $4::int
-      AND NOT (c.id = ANY(s.visited_ids))
-      AND ($5::uuid[] IS NULL
-           OR NOT (COALESCE(c.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($5::uuid[])))
-)
+const listIssueTreeLevel = `-- name: ListIssueTreeLevel :many
 SELECT id, workspace_id, number, title, status, priority,
-       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
-FROM subtree
-ORDER BY depth ASC, number ASC
-LIMIT $1::int
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = $1::uuid
+  AND parent_issue_id = ANY($2::uuid[])
+  AND ($3::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+ORDER BY number ASC
+LIMIT $4::int
 `
 
-type ListIssueSubtreeParams struct {
-	RowLimit         int32         `json:"row_limit"`
-	RootID           pgtype.UUID   `json:"root_id"`
+type ListIssueTreeLevelParams struct {
 	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
-	MaxDepth         int32         `json:"max_depth"`
+	ParentIds        []pgtype.UUID `json:"parent_ids"`
 	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	RowLimit         int32         `json:"row_limit"`
 }
 
-type ListIssueSubtreeRow struct {
+type ListIssueTreeLevelRow struct {
 	ID            pgtype.UUID `json:"id"`
 	WorkspaceID   pgtype.UUID `json:"workspace_id"`
 	Number        int32       `json:"number"`
@@ -1801,28 +1786,26 @@ type ListIssueSubtreeRow struct {
 	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
 	ProjectID     pgtype.UUID `json:"project_id"`
 	Stage         pgtype.Int4 `json:"stage"`
-	Depth         int32       `json:"depth"`
 }
 
-// BFS-ordered downward traversal from a visible root issue within the same
-// workspace, excluding issues in hidden projects and guarding against cycles.
-// Ordering by (depth ASC, number ASC) matches ListChildIssues sibling order
-// and guarantees parents precede children when capped by row_limit.
-func (q *Queries) ListIssueSubtree(ctx context.Context, arg ListIssueSubtreeParams) ([]ListIssueSubtreeRow, error) {
-	rows, err := q.db.Query(ctx, listIssueSubtree,
-		arg.RowLimit,
-		arg.RootID,
+// One level of the issue tree walk: the visible children of the given parents
+// within the workspace, in ListChildIssues sibling order (number ASC). The
+// caller passes its remaining node budget + 1 as row_limit, so a wide level
+// reads at most one row past the cap and the walk never descends further.
+func (q *Queries) ListIssueTreeLevel(ctx context.Context, arg ListIssueTreeLevelParams) ([]ListIssueTreeLevelRow, error) {
+	rows, err := q.db.Query(ctx, listIssueTreeLevel,
 		arg.WorkspaceID,
-		arg.MaxDepth,
+		arg.ParentIds,
 		arg.HiddenProjectIds,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListIssueSubtreeRow{}
+	items := []ListIssueTreeLevelRow{}
 	for rows.Next() {
-		var i ListIssueSubtreeRow
+		var i ListIssueTreeLevelRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
@@ -1835,7 +1818,6 @@ func (q *Queries) ListIssueSubtree(ctx context.Context, arg ListIssueSubtreePara
 			&i.ParentIssueID,
 			&i.ProjectID,
 			&i.Stage,
-			&i.Depth,
 		); err != nil {
 			return nil, err
 		}

@@ -85,6 +85,13 @@ func (h *Handler) GetIssueTree(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// issueTreeRow is one issue of the tree as read from the database.
+type issueTreeRow = db.ListIssueTreeLevelRow
+
+// issueTreeAfterAncestorsHook is nil in production; tests set it to change the
+// tree between the upward and the downward walk.
+var issueTreeAfterAncestorsHook func(ctx context.Context)
+
 func (h *Handler) buildIssueTree(
 	ctx context.Context,
 	issue db.Issue,
@@ -92,71 +99,24 @@ func (h *Handler) buildIssueTree(
 	maxDepth int32,
 	maxNodes int,
 ) (IssueTreeResponse, error) {
-	ancestors, err := h.Queries.ListIssueAncestors(ctx, db.ListIssueAncestorsParams{
-		IssueID:          issue.ID,
-		WorkspaceID:      issue.WorkspaceID,
-		MaxDepth:         maxDepth + 1,
-		HiddenProjectIds: hidden.Param(),
-	})
+	walk, err := h.walkIssueTree(ctx, issue, hidden, maxDepth, maxNodes)
 	if err != nil {
 		return IssueTreeResponse{}, err
 	}
-	if len(ancestors) == 0 {
-		return IssueTreeResponse{}, errIssueTreeNotFound
+	rows := walk.rows
+	if walk.nodeCapTruncated {
+		// The cut level may hold the current issue or one of its ancestors.
+		rows = ensureAncestorPathIncluded(rows, walk.ancestors, maxNodes)
 	}
 
-	upwardTruncated := false
-	if ancestors[0].Depth > maxDepth {
-		upwardTruncated = true
-		ancestors = ancestors[1:]
-	}
-	if len(ancestors) == 0 {
-		return IssueTreeResponse{}, errIssueTreeNotFound
-	}
-	visibleRoot := ancestors[0]
-
-	subtreeRows, err := h.Queries.ListIssueSubtree(ctx, db.ListIssueSubtreeParams{
-		RootID:           visibleRoot.ID,
-		WorkspaceID:      issue.WorkspaceID,
-		MaxDepth:         maxDepth + 1,
-		RowLimit:         int32(maxNodes + 1),
-		HiddenProjectIds: hidden.Param(),
-	})
-	if err != nil {
-		return IssueTreeResponse{}, err
-	}
-
-	nodeCapTruncated := false
-	if len(subtreeRows) > maxNodes {
-		nodeCapTruncated = true
-		subtreeRows = subtreeRows[:maxNodes]
-	}
-
-	depthTruncated := false
-	filtered := make([]db.ListIssueSubtreeRow, 0, len(subtreeRows))
-	for _, row := range subtreeRows {
-		if row.Depth > maxDepth {
-			depthTruncated = true
-			continue
-		}
-		filtered = append(filtered, row)
-	}
-	subtreeRows = filtered
-
-	// Ensure the current issue and its ancestor chain are always included
-	// even when a wide sibling layer hits maxNodes before reaching current.
-	if nodeCapTruncated {
-		subtreeRows = ensureAncestorPathIncluded(subtreeRows, ancestors, maxNodes)
-	}
-
-	rootIDStr := uuidToString(visibleRoot.ID)
+	rootIDStr := uuidToString(walk.ancestors[0].ID)
 	currentIDStr := uuidToString(issue.ID)
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
 	statusResolver := issuestatus.NewResolver(issue.WorkspaceID)
 
-	keptIDs := make(map[string]struct{}, len(subtreeRows))
-	nodes := make([]IssueTreeNodeResponse, 0, len(subtreeRows))
-	for _, row := range subtreeRows {
+	keptIDs := make(map[string]struct{}, len(rows))
+	nodes := make([]IssueTreeNodeResponse, 0, len(rows))
+	for _, row := range rows {
 		rowID := uuidToString(row.ID)
 		var parentID *string
 		if rowID != rootIDStr {
@@ -189,11 +149,10 @@ func (h *Handler) buildIssueTree(
 		})
 	}
 
-	truncated := upwardTruncated || depthTruncated || nodeCapTruncated
 	truncatedReason := ""
-	if nodeCapTruncated {
+	if walk.nodeCapTruncated {
 		truncatedReason = "nodes"
-	} else if upwardTruncated || depthTruncated {
+	} else if walk.depthTruncated {
 		truncatedReason = "depth"
 	}
 
@@ -201,17 +160,137 @@ func (h *Handler) buildIssueTree(
 		RootID:          rootIDStr,
 		CurrentID:       currentIDStr,
 		Nodes:           nodes,
-		Truncated:       truncated,
+		Truncated:       truncatedReason != "",
 		TruncatedReason: truncatedReason,
 		MaxDepth:        maxDepth,
 	}, nil
 }
 
+type issueTreeWalk struct {
+	// ancestors runs from the visible root (first) down to the current issue.
+	ancestors []db.ListIssueAncestorsRow
+	// rows lists the root's subtree breadth first, siblings by number.
+	rows             []issueTreeRow
+	depthTruncated   bool
+	nodeCapTruncated bool
+}
+
+// walkIssueTree reads the current issue's ancestor chain and then the visible
+// root's subtree, one level per query with the remaining node budget, so a
+// wide level stops the walk instead of the database expanding every level
+// below it. Both walks run in one REPEATABLE READ snapshot: a reparent
+// committed between them must not let the downward walk start from a parent
+// the current issue has just left and return a tree without it.
+func (h *Handler) walkIssueTree(
+	ctx context.Context,
+	issue db.Issue,
+	hidden projectaccess.Hidden,
+	maxDepth int32,
+	maxNodes int,
+) (issueTreeWalk, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return issueTreeWalk{}, err
+	}
+	// Read-only: rolling back releases the snapshot like a commit would. A
+	// fresh context lets the connection go back clean after a cancellation.
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
+		return issueTreeWalk{}, err
+	}
+	q := h.Queries.WithTx(tx)
+
+	ancestors, err := q.ListIssueAncestors(ctx, db.ListIssueAncestorsParams{
+		IssueID:          issue.ID,
+		WorkspaceID:      issue.WorkspaceID,
+		MaxDepth:         maxDepth + 1,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		return issueTreeWalk{}, err
+	}
+	walk := issueTreeWalk{}
+	if len(ancestors) > 0 && ancestors[0].Depth > maxDepth {
+		walk.depthTruncated = true
+		ancestors = ancestors[1:]
+	}
+	if len(ancestors) == 0 {
+		return issueTreeWalk{}, errIssueTreeNotFound
+	}
+	walk.ancestors = ancestors
+	if hook := issueTreeAfterAncestorsHook; hook != nil {
+		hook(ctx)
+	}
+
+	root := issueTreeRowFromAncestor(ancestors[0])
+	walk.rows = []issueTreeRow{root}
+	visited := map[pgtype.UUID]struct{}{root.ID: {}}
+	frontier := []pgtype.UUID{root.ID}
+	for depth := int32(1); len(frontier) > 0; depth++ {
+		// One row past the budget tells a full level from a cut one; past
+		// maxDepth one row tells whether the tree goes deeper.
+		limit := maxNodes - len(walk.rows) + 1
+		if depth > maxDepth {
+			limit = 1
+		}
+		level, err := q.ListIssueTreeLevel(ctx, db.ListIssueTreeLevelParams{
+			WorkspaceID:      issue.WorkspaceID,
+			ParentIds:        frontier,
+			HiddenProjectIds: hidden.Param(),
+			RowLimit:         int32(limit),
+		})
+		if err != nil {
+			return issueTreeWalk{}, err
+		}
+		if depth > maxDepth {
+			walk.depthTruncated = walk.depthTruncated || len(level) > 0
+			break
+		}
+		next := make([]pgtype.UUID, 0, len(level))
+		for _, row := range level {
+			if _, seen := visited[row.ID]; seen {
+				continue // parent_issue_id cycle
+			}
+			if len(walk.rows) >= maxNodes {
+				walk.nodeCapTruncated = true
+				break
+			}
+			visited[row.ID] = struct{}{}
+			walk.rows = append(walk.rows, row)
+			next = append(next, row.ID)
+		}
+		if walk.nodeCapTruncated {
+			break
+		}
+		frontier = next
+	}
+	return walk, nil
+}
+
+func issueTreeRowFromAncestor(a db.ListIssueAncestorsRow) issueTreeRow {
+	return issueTreeRow{
+		ID:            a.ID,
+		WorkspaceID:   a.WorkspaceID,
+		Number:        a.Number,
+		Title:         a.Title,
+		Status:        a.Status,
+		Priority:      a.Priority,
+		AssigneeType:  a.AssigneeType,
+		AssigneeID:    a.AssigneeID,
+		ParentIssueID: a.ParentIssueID,
+		ProjectID:     a.ProjectID,
+		Stage:         a.Stage,
+	}
+}
+
+// ensureAncestorPathIncluded keeps the path from the root to the current issue
+// in the tree when the node cap cut the level it sits on, trimming the last
+// (deepest) non-path rows to stay within maxNodes.
 func ensureAncestorPathIncluded(
-	rows []db.ListIssueSubtreeRow,
+	rows []issueTreeRow,
 	ancestors []db.ListIssueAncestorsRow,
 	maxNodes int,
-) []db.ListIssueSubtreeRow {
+) []issueTreeRow {
 	ancestorIDs := make(map[pgtype.UUID]struct{}, len(ancestors))
 	for _, a := range ancestors {
 		ancestorIDs[a.ID] = struct{}{}
@@ -220,26 +299,12 @@ func ensureAncestorPathIncluded(
 	for _, r := range rows {
 		present[r.ID] = struct{}{}
 	}
-	rootDepth := ancestors[0].Depth
-	var missing []db.ListIssueSubtreeRow
+	var missing []issueTreeRow
 	for _, a := range ancestors {
 		if _, ok := present[a.ID]; ok {
 			continue
 		}
-		missing = append(missing, db.ListIssueSubtreeRow{
-			ID:            a.ID,
-			WorkspaceID:   a.WorkspaceID,
-			Number:        a.Number,
-			Title:         a.Title,
-			Status:        a.Status,
-			Priority:      a.Priority,
-			AssigneeType:  a.AssigneeType,
-			AssigneeID:    a.AssigneeID,
-			ParentIssueID: a.ParentIssueID,
-			ProjectID:     a.ProjectID,
-			Stage:         a.Stage,
-			Depth:         rootDepth - a.Depth,
-		})
+		missing = append(missing, issueTreeRowFromAncestor(a))
 	}
 	if len(missing) == 0 {
 		return rows
@@ -248,7 +313,7 @@ func ensureAncestorPathIncluded(
 	// Trim non-ancestor tail rows (deepest BFS leaves) to stay within maxNodes.
 	toDrop := max(0, len(rows)+len(missing)-maxNodes)
 	if toDrop > 0 {
-		trimmed := make([]db.ListIssueSubtreeRow, 0, len(rows))
+		trimmed := make([]issueTreeRow, 0, len(rows))
 		dropped := 0
 		keepFlags := make([]bool, len(rows))
 		for i := len(rows) - 1; i >= 0; i-- {

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func createTreeTestIssue(t *testing.T, title, status, parentID string) IssueResponse {
@@ -278,6 +280,95 @@ func TestGetIssueTree_TruncationAndCurrentPathPreservation(t *testing.T) {
 		if !present[mustHave] {
 			t.Fatalf("truncated tree dropped required current-path node %s (got=%v, siblings=%s,%s)", mustHave, present, l1a.ID, l1b.ID)
 		}
+	}
+
+	// A budget that fits the whole tree exactly is not a truncation; one less is.
+	exactRes, err := testHandler.buildIssueTree(ctx, l3DB, projectaccess.Hidden{}, 20, 6)
+	if err != nil {
+		t.Fatalf("buildIssueTree exact budget: %v", err)
+	}
+	if exactRes.Truncated || len(exactRes.Nodes) != 6 {
+		t.Fatalf("exact budget: truncated=%v nodes=%d, want false and 6", exactRes.Truncated, len(exactRes.Nodes))
+	}
+	shortRes, err := testHandler.buildIssueTree(ctx, l3DB, projectaccess.Hidden{}, 20, 5)
+	if err != nil {
+		t.Fatalf("buildIssueTree short budget: %v", err)
+	}
+	if !shortRes.Truncated || shortRes.TruncatedReason != "nodes" || len(shortRes.Nodes) != 5 {
+		t.Fatalf("short budget: truncated=(%v, %q) nodes=%d, want (true, nodes) and 5", shortRes.Truncated, shortRes.TruncatedReason, len(shortRes.Nodes))
+	}
+}
+
+// A reparent committed between the upward and the downward walk must not
+// return a tree without the current issue: both walks read one snapshot.
+func TestGetIssueTree_ConcurrentReparentKeepsCurrentIssue(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	parent := createTreeTestIssue(t, "reparent-parent", "in_progress", "")
+	current := createTreeTestIssue(t, "reparent-current", "todo", parent.ID)
+	sibling := createTreeTestIssue(t, "reparent-sibling", "todo", parent.ID)
+
+	issueTreeAfterAncestorsHook = func(ctx context.Context) {
+		if _, err := testPool.Exec(ctx, `UPDATE issue SET parent_issue_id = NULL WHERE id = $1`, current.ID); err != nil {
+			t.Errorf("detach current issue: %v", err)
+		}
+	}
+	t.Cleanup(func() { issueTreeAfterAncestorsHook = nil })
+
+	w := callGetIssueTree(t, current.ID)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	res := decodeIssueTree(t, w)
+	issueTreeAfterAncestorsHook = nil
+	if res.RootID != parent.ID {
+		t.Fatalf("root = %q, want parent %q", res.RootID, parent.ID)
+	}
+	parents := map[string]*string{}
+	for _, n := range res.Nodes {
+		parents[n.ID] = n.ParentIssueID
+	}
+	for _, id := range []string{current.ID, sibling.ID} {
+		if p, ok := parents[id]; !ok || p == nil || *p != parent.ID {
+			t.Fatalf("node %s missing or detached from the snapshot's parent: %+v", id, res.Nodes)
+		}
+	}
+
+	// The next read sees the committed reparent: the current issue is its own tree.
+	res = decodeIssueTree(t, callGetIssueTree(t, current.ID))
+	if res.RootID != current.ID || len(res.Nodes) != 1 {
+		t.Fatalf("after reparent: root=%q nodes=%+v, want only %q", res.RootID, res.Nodes, current.ID)
+	}
+}
+
+// The upward walk applies visibility to its starting issue too, so an issue
+// moved into a private project after the access check is not found.
+func TestGetIssueTree_HiddenStartIsNotFound(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newPrivateProjectFixture(t)
+	ctx := context.Background()
+
+	member, err := testHandler.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      parseUUID(f.outsider),
+		WorkspaceID: parseUUID(testWorkspaceID),
+	})
+	if err != nil {
+		t.Fatalf("load outsider member: %v", err)
+	}
+	hidden, err := projectaccess.ForMember(ctx, testHandler.Queries, member)
+	if err != nil {
+		t.Fatalf("outsider hidden projects: %v", err)
+	}
+	secret, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.secretIssue))
+	if err != nil {
+		t.Fatalf("GetIssue secret: %v", err)
+	}
+	if _, err := testHandler.buildIssueTree(ctx, secret, hidden, defaultIssueTreeMaxDepth, defaultIssueTreeMaxNodes); !errors.Is(err, errIssueTreeNotFound) {
+		t.Fatalf("buildIssueTree on hidden start: err = %v, want errIssueTreeNotFound", err)
 	}
 }
 
