@@ -397,8 +397,6 @@
     "overview_failed": "Não foi possível salvar o rascunho.",
     "overview_retry": "Tentar novamente",
     "overview_saving": "Salvando...",
-    "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
-    "queued_edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho.",
     "open_adopted_chat": "Ativado · Abrir chat",
     "overview_placeholder": "Escreva objetivos, decisões e contexto duradouro para este projeto...",
     "overview_synced_footer": "v{{revision}} · Sincronizado automaticamente com cada tarefa atribuída",

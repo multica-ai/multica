@@ -387,8 +387,6 @@
     "overview_failed": "無法儲存草稿。",
     "overview_retry": "重試",
     "overview_saving": "儲存中...",
-    "finish_draft": "請先傳送或清空目前的草稿，再編輯排隊訊息。",
-    "queued_edit_waiting": "送出或清空目前的草稿後，排隊訊息會自動填回輸入框。",
     "open_adopted_chat": "已啟用 · 開啟對話",
     "overview_placeholder": "寫下此專案的目標、決策與長期背景...",
     "overview_synced_footer": "v{{revision}} · 自動同步至每個派發的任務",

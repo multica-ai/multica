@@ -387,8 +387,6 @@
     "overview_failed": "下書きを保存できませんでした。",
     "overview_retry": "再試行",
     "overview_saving": "保存中...",
-    "finish_draft": "編集中の下書きを送信または消去してから、待機中のメッセージを編集してください。",
-    "queued_edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。",
     "open_adopted_chat": "有効化済み · チャットを開く",
     "overview_placeholder": "このプロジェクトの目標、決定事項、継続的なコンテキストを記入...",
     "overview_synced_footer": "v{{revision}} · 割り当てられたすべての課題へ自動同期",

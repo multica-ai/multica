@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -33,11 +33,6 @@ import {
   PropertyPicker,
 } from "../../issues/components/pickers/property-picker";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
-import { OfflineBanner } from "./offline-banner";
-import { NoAgentBanner } from "./no-agent-banner";
-import { ArchivedAgentBanner } from "./archived-agent-banner";
-import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
-import { RuntimeRequiredBanner } from "./runtime-required-banner";
 import { CollapsibleSlot } from "./collapsible-slot";
 import {
   pendingChatTasksOptions,
@@ -45,19 +40,11 @@ import {
 } from "@multica/core/chat/queries";
 import { useUpdateChatSession } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
-import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useChatInputFocus } from "./use-chat-input-focus";
 import { useChatOpenReveal } from "./use-chat-open-reveal";
-import { ChatWindowMessages } from "./chat-window-messages";
-import { hasOrderedFollowUps } from "@multica/core/chat/pending";
-import { ChatInput } from "./chat-input";
-import { useChatAnnotations } from "./use-chat-annotations";
-import { ChatQueue } from "./chat-queue";
-import { ChatWakeupStrip, useChatWakeups } from "./chat-wakeups";
-import { ChatAppRequests } from "../../common/app-requests";
+import { ChatConversationBody } from "./chat-conversation-body";
+import { ChatWakeupStrip } from "./chat-wakeups";
 import { EmptyState } from "./chat-empty-state";
 import { SessionRenameInput } from "./session-rename-input";
 import { SessionHistoryList } from "./session-history-list";
@@ -69,7 +56,7 @@ import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
 import { useFormatTimeAgo } from "./use-format-time-ago";
-import { useChatController } from "./use-chat-controller";
+import { useChatWorkspaceController } from "./use-chat-controller";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -84,34 +71,18 @@ export function ChatWindow() {
   const isExpanded = useChatStore((s) => s.isExpanded);
   const setOpen = useChatStore((s) => s.setOpen);
   const dismissChatFromBar = useChatStore((s) => s.dismissChatFromBar);
-  // Conversation state and behavior are shared with the Chat tab. `isOpen`
-  // gates everything that assumes the user is looking: this window stays
-  // MOUNTED when closed (it is only hidden, see isVisible below).
-  const c = useChatController({ isActive: isOpen });
-  const { wsId, activeSessionId, currentSession, activeAgent, pendingTask, pendingTaskId } = c;
-  const { data: quickActionsPending = null } = useQuery(
-    chatQuickActionsPendingOptions(activeSessionId ?? ""),
-  );
-  // Drop a stuck pending marker (dead daemon / failed supplement) so the pill
-  // spinner stops and a later refresh starts clean (MUL-5149).
-  useQuickActionsPendingTimeout(activeSessionId ?? null, quickActionsPending);
-  // Toast when an accepted refresh later fails in the daemon (async half).
-  useQuickActionsFailureToast(activeSessionId ?? null);
-  const wakeups = useChatWakeups(activeSessionId);
+  // Conversation state and behavior are shared via `useChatWorkspaceController` +
+  // `ChatConversationBody`. `isOpen` gates everything that assumes the user is
+  // looking, while `ChatWindowMessages` inside `ChatConversationBody` owns the
+  // sole `messagesPage` query observer and drops it cleanly when closed.
+  const c = useChatWorkspaceController({ isActive: isOpen });
+  const { wsId, activeSessionId, currentSession, activeAgent, pendingTaskId } = c;
 
   // The window adds its own focus moments — opening it, and Ask Multica starting
-  // a new chat — on top of the controller's new-chat nonce. Both counters only
-  // grow, so their sum changes whenever either one does.
+  // a new chat — on top of the controller's new-chat nonce.
   const windowRef = useRef<HTMLDivElement>(null);
   const newChatRequest = useChatStore((s) => s.newChatRequest);
   const { focusRequest: openFocusRequest } = useChatInputFocus(isOpen, windowRef, newChatRequest);
-  const focusRequest = c.focusInputRequest + openFocusRequest;
-
-  const annotations = useChatAnnotations({
-    sessionId: activeSessionId,
-    agentName: activeAgent?.name,
-    enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound && !c.noAgent,
-  });
 
   // Mount / unmount logging. ChatWindow lives in DashboardLayout, so this
   // fires on layout mount (login / workspace switch / fresh page load).
@@ -229,7 +200,6 @@ export function ChatWindow() {
 
   const contextItems = useChatContextItems(wsId);
   const pageContext = contextItems.find((item) => item.group === "current") ?? null;
-  const queuedTasks = pendingTask?.queued_tasks ?? [];
 
   const showRestore = isExpanded || isAtMax;
   const newChatLabel = t(($) => $.window.new_chat_tooltip);
@@ -248,18 +218,7 @@ export function ChatWindow() {
   const hiddenScale = isMobile || reduceMotion ? 1 : 0.96;
   const hiddenY = reduceMotion ? 0 : 8;
 
-  const statusBanner = c.noAgent ? (
-    <NoAgentBanner />
-  ) : c.isAgentAccessRevoked ? (
-    <AgentAccessRevokedBanner agentName={activeAgent?.name} />
-  ) : c.isAgentArchived ? (
-    <ArchivedAgentBanner agentName={activeAgent?.name} />
-  ) : !c.isAgentRuntimeBound && activeAgent ? (
-    <RuntimeRequiredBanner agentId={activeAgent.id} agentName={activeAgent.name} />
-  ) : c.availability === "offline" || c.availability === "unstable" ? (
-    <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
-  ) : null;
-  const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
+  const hasActiveWakeup = !!activeSessionId && c.wakeups.some((w) => w.status === "active");
 
   return (
     <motion.div
@@ -373,103 +332,26 @@ export function ChatWindow() {
         </div>
       </div>
 
-      {/* Messages / skeleton / empty state */}
-      <AnimatePresence initial={false}>
-        {isOpen && (
-          <ChatWindowMessages
-            sessionId={activeSessionId}
-            pendingTask={pendingTask}
-            pendingTaskLoading={c.pendingTaskLoading}
-            availability={c.availability}
-            onQuickAction={(action) => c.handleSend(action.prompt)}
-            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-            quickActionsDisabled={
-              !!pendingTaskId ||
-              c.isSessionArchived ||
-              c.isAgentArchived ||
-              c.isAgentAccessRevoked ||
-              !c.isAgentRuntimeBound ||
-              c.noAgent
-            }
-            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-            onReady={markContentReady}
-            annotations={annotations}
-          >
-            <EmptyState
-              agent={activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </ChatWindowMessages>
-        )}
-      </AnimatePresence>
-
-      {/* Status banner above the input — single mutually-exclusive slot.
-       *  Priority: no-agent > offline / unstable. Agent presence is the
-       *  hard prerequisite (you can't send anything without one), so it
-       *  always wins over a presence hint. Recent issue/project navigation
-       *  lives in the input action row; it is not message/session state.
-       *
-       *  We key off `noAgent` (the resolved-empty state) rather than
-       *  `!activeAgent`, so the loading window between mount and the
-       *  first agent-list response stays banner-free. */}
-      <CollapsibleSlot slotKey="chat-status-banner" visible={statusBanner !== null}>
-        {statusBanner}
-      </CollapsibleSlot>
-
-      <ChatAppRequests sessionId={activeSessionId} />
-
-      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-        <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
-      </CollapsibleSlot>
-
-      <ChatQueue
-        tasks={queuedTasks}
-        wakeups={wakeups}
-        headStatus={pendingTask?.status}
-        onSendNow={c.handleSendQueuedTaskNow}
-        sendNowDisabled={c.isAgentAccessRevoked}
-        onEdit={c.handleEditQueuedTask}
-        onRemove={c.handleRemoveQueuedTask}
-        onClear={c.handleClearQueuedTasks}
-      />
-
-      {/* Input — disabled for legacy archived sessions and for sessions whose
-       *  agent has been archived (read-only); locked out entirely when there's
-       *  no agent (the EmptyState above carries the CTA). */}
-      <ChatInput
-        hidden={!isOpen}
-        onSend={c.handleSend}
-        restoreDraftRequest={c.restoreDraftRequest}
-        conversationStarterRequest={c.conversationStarterRequest}
-        onConversationStarterApplied={c.handleConversationStarterApplied}
-        draftInsertRequest={c.draftInsertRequest}
-        onDraftInsertApplied={c.handleDraftInsertApplied}
-        onRestoreDraftApplied={c.handleRestoreDraftApplied}
-        uploadEnabled={c.uploadEnabled && !c.isAgentAccessRevoked}
-        onStop={c.handleStop}
-        isRunning={!!pendingTaskId}
-        allowSubmitWhileRunning={pendingTask?.supports_queue === true}
-        canSteerWhileRunning={pendingTask?.can_supplement}
-        hasOrderedFollowUps={hasOrderedFollowUps(pendingTask)}
-        disabled={
-          c.isSessionArchived ||
-          c.isAgentArchived ||
-          c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
+      {/* Shared conversation stage: message feed, banners, app requests, wakeups, queue, composer */}
+      <ChatConversationBody
+        conversation={c.conversation}
+        unmountMessagesWhenInactive
+        onMessagesReady={markContentReady}
+        extraFocusRequest={openFocusRequest}
+        inputHidden={!isOpen}
+        emptyState={
+          <EmptyState
+            agent={activeAgent}
+            hasSessions={c.sessions.length > 0}
+            onPickPrompt={c.sendConversationStarter}
+          />
         }
-        noAgent={c.noAgent}
-        agentArchived={c.isAgentArchived}
-        agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
-        agentName={activeAgent?.name}
-        slashSkills={c.slashSkills}
-        projects={c.projects}
-        projectId={c.activeProjectId}
-        onProjectChange={c.handleProjectChange}
-        projectContextUnsupported={c.projectContextUnsupported}
-        isProjectUpdating={c.isProjectUpdating}
-        leftAdornment={
+        beforeQueueSlot={
+          <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+            <ChatWakeupStrip sessionId={activeSessionId} wakeups={c.wakeups} />
+          </CollapsibleSlot>
+        }
+        inputLeftAdornment={
           <AgentDropdown
             agents={c.availableAgents}
             activeAgent={activeAgent}
@@ -477,10 +359,13 @@ export function ChatWindow() {
             onSelect={c.handleSelectAgent}
           />
         }
-        contextItems={contextItems}
-        pageContext={pageContext}
-        focusRequest={focusRequest}
-        annotations={annotations}
+        inputContextItems={contextItems}
+        inputPageContext={pageContext}
+        inputProjects={c.projects}
+        inputProjectId={c.activeProjectId}
+        onInputProjectChange={c.handleProjectChange}
+        inputProjectContextUnsupported={c.projectContextUnsupported}
+        inputIsProjectUpdating={c.isProjectUpdating}
       />
     </motion.div>
   );

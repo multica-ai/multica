@@ -397,8 +397,6 @@
     "overview_failed": "No se pudo guardar el borrador.",
     "overview_retry": "Reintentar",
     "overview_saving": "Guardando...",
-    "finish_draft": "Envía o borra tu borrador antes de editar el mensaje en cola.",
-    "queued_edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador.",
     "open_adopted_chat": "Activado · Abrir chat",
     "overview_placeholder": "Escribe objetivos, decisiones y contexto duradero para este proyecto...",
     "overview_synced_footer": "v{{revision}} · Sincronizado automáticamente con cada tarea asignada",

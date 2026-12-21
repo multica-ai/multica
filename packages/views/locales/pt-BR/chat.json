@@ -67,7 +67,9 @@
     "remove": "Remover mensagem na fila",
     "more": "Mais ações da fila",
     "fallback": "Mensagem na fila",
-    "action_failed_toast": "Não foi possível atualizar a mensagem na fila"
+    "action_failed_toast": "Não foi possível atualizar a mensagem na fila",
+    "finish_draft": "Envie ou limpe o rascunho antes de editar a mensagem na fila.",
+    "edit_waiting": "A mensagem na fila aparecerá aqui quando você enviar ou limpar o rascunho."
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",

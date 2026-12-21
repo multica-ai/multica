@@ -145,6 +145,9 @@ interface ChatInputProps {
   uploadEnabled?: boolean;
   onStop?: () => void;
   isRunning?: boolean;
+  /** True while the first turn's send request is awaiting its server task id
+   *  and can be stopped immediately before the response returns. */
+  canStopSubmitting?: boolean;
   /** Enabled only after the server explicitly advertises follow-up queues. */
   allowSubmitWhileRunning?: boolean;
   /** Server-confirmed permission and capability for this exact running turn. */
@@ -227,6 +230,7 @@ export function ChatInput({
   uploadEnabled: uploadAllowed,
   onStop,
   isRunning,
+  canStopSubmitting,
   allowSubmitWhileRunning,
   canSteerWhileRunning,
   hasOrderedFollowUps,
@@ -509,9 +513,14 @@ export function ChatInput({
     uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
     setLoadedDraftKey(draftKey);
-    if (!deferredAdoptRef.current) return;
-    deferredAdoptRef.current = false;
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
+    if (!deferredAdoptRef.current) {
+      if (loadedKey !== DRAFT_NEW_SESSION) {
+        setIsEmpty(!incoming.trim());
+      }
+      return;
+    }
+    deferredAdoptRef.current = false;
     logger.debug("input.draft adopting after upload settled", { key: draftKey });
     editorRef.current?.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
@@ -531,15 +540,23 @@ export function ChatInput({
   // one debounce interval (the persisted value would remain empty).
   const hasDraft = useCallback(() => {
     if (editorDraftKeyRef.current !== draftKey) return true;
-    const pending = editorRef.current?.flushPendingUpdate();
+    const pending = editorRef.current?.flushPendingUpdate?.();
     if (pending != null) {
       commitDraft(draftKey, pending);
       setIsEmpty(!pending.trim());
     }
     const drafts = useChatStore.getState();
-    return !!(drafts.inputDrafts[draftKey]?.trim() ||
-      drafts.inputDraftAttachments[draftKey]?.length || editorRef.current?.hasActiveUploads());
-  }, [commitDraft, draftKey]);
+    const hasAnnotations = Boolean(
+      annotationDraftKey &&
+        useCommentDraftStore.getState().getAnnotations(annotationDraftKey).length > 0,
+    );
+    return !!(
+      drafts.inputDrafts[draftKey]?.trim() ||
+      drafts.inputDraftAttachments[draftKey]?.length ||
+      hasAnnotations ||
+      editorRef.current?.hasActiveUploads?.()
+    );
+  }, [annotationDraftKey, commitDraft, draftKey]);
   useImperativeHandle(ref, () => ({
     // A focus change can commit DOM text before the editor processes its
     // mutation. Only the preflight may veto on this non-reactive signal.
@@ -562,14 +579,21 @@ export function ChatInput({
     if (restoreDraftRequest.sessionId && restoreDraftRequest.sessionId !== draftKey) {
       return;
     }
-    // A draft with text OR staged attachments is user work in progress — never
-    // overwrite either with a restore (the attachment write below replaces the
-    // whole staged list). This is a WAIT, not a decision: the request stays
-    // pending and this effect re-runs on every draft change, so the restore
-    // lands as soon as the user sends or clears what they were typing. Marking
-    // it done here would strand it for the rest of this composer's life.
-    if (inputDraft.trim() || draftUploads.length > 0 ||
-      (draftKeyOverride && (loadedDraftKey !== draftKey || uploadGate.uploading || hasDraft()))) {
+    // A draft with text, staged attachments, saved selection annotations, or
+    // unflushed live typing is user work in progress — never overwrite or mix
+    // it with a restore (the attachment write below replaces the whole staged
+    // list). This is a WAIT, not a decision: the request stays pending and
+    // this effect re-runs on every draft change, so the restore lands as soon
+    // as the user sends or clears what they were composing. Marking it done
+    // here would strand it for the rest of this composer's life.
+    if (
+      inputDraft.trim() ||
+      draftUploads.length > 0 ||
+      annotations.length > 0 ||
+      loadedDraftKey !== draftKey ||
+      uploadGate.uploading ||
+      hasDraft()
+    ) {
       if (restoreDeferredMessage && notifiedRestoreIdRef.current !== restoreDraftRequest.id) {
         notifiedRestoreIdRef.current = restoreDraftRequest.id;
         toast.info(restoreDeferredMessage);
@@ -593,7 +617,7 @@ export function ChatInput({
     draftKey,
     inputDraft,
     draftUploads,
-    draftKeyOverride,
+    annotations.length,
     loadedDraftKey,
     uploadGate.uploading,
     hasDraft,
@@ -1188,9 +1212,13 @@ export function ChatInput({
                   // upload blocks submit, so it also falls back to Stop rather than
                   // removing chat's only cancellation path; the attachment node
                   // remains the visible upload-progress surface in the editor.
+                  // While the first turn's send request is still awaiting its task
+                  // id, `canStopSubmitting` keeps Stop clickable so the user can
+                  // cancel before the server responds.
                   running={
-                    !!isRunning &&
-                    (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
+                    (!!isRunning &&
+                      (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)) ||
+                    Boolean(canStopSubmitting && onStop)
                   }
                   onStop={onStop}
                   // While blocked, the placeholder copy is exactly the reason.

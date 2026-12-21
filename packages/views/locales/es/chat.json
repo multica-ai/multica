@@ -67,7 +67,9 @@
     "remove": "Quitar mensaje en cola",
     "more": "Más acciones de la cola",
     "fallback": "Mensaje en cola",
-    "action_failed_toast": "No se ha podido actualizar el mensaje en cola"
+    "action_failed_toast": "No se ha podido actualizar el mensaje en cola",
+    "finish_draft": "Envía o borra tu borrador antes de editar el mensaje en cola.",
+    "edit_waiting": "El mensaje en cola aparecerá aquí cuando envíes o borres el borrador."
   },
   "message_list": {
     "jump_to_latest": "Ir a lo más reciente",

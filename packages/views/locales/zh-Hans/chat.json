@@ -64,7 +64,9 @@
     "remove": "移除排队消息",
     "more": "更多队列操作",
     "fallback": "排队消息",
-    "action_failed_toast": "无法更新排队消息"
+    "action_failed_toast": "无法更新排队消息",
+    "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
+    "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",

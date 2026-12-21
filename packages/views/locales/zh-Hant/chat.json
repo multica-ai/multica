@@ -64,7 +64,9 @@
     "remove": "移除排隊訊息",
     "more": "更多佇列操作",
     "fallback": "排隊訊息",
-    "action_failed_toast": "無法更新排隊訊息"
+    "action_failed_toast": "無法更新排隊訊息",
+    "finish_draft": "請先傳送或清空目前的草稿，再編輯排隊訊息。",
+    "edit_waiting": "送出或清空目前的草稿後，排隊訊息會自動填回輸入框。"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
