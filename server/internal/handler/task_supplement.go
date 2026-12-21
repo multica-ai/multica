@@ -372,9 +372,15 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The steering message is an ordinary comment: it is scanned like one
+	// before it is stored, broadcast, or handed to the running turn.
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	created, err := h.Queries.CreateTaskSupplement(r.Context(), db.CreateTaskSupplementParams{
 		TaskID: task.ID, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		AuthorID: authorID, Content: req.Content, ClientRequestID: requestID,
+		AuthorID: authorID, Content: scanned.Content, ClientRequestID: requestID,
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {
@@ -407,6 +413,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		ViaPluginID: created.ViaPluginID, ActorSource: created.ActorSource,
 		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
+	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
 	}
 	resp := commentToResponse(comment, nil, nil)
 	resp.IssueRevision = created.IssueRevision

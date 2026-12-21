@@ -23,7 +23,9 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica は標準の MCP **OAuth 2.1**（RFC 9728 Protected Resource Metadata、RFC 8414 Authorization Server Metadata、RFC 7591 Dynamic Client Registration、PKCE `S256`、リフレッシュトークンローテーションおよび再利用検出）を実装しています。DCR では HTTPS、ループバック `http://127.0.0.1` / `localhost`、および RFC 8252 に準拠したカスタムネイティブスキームを受け付けます。初回接続時にブラウザで認可するだけで、静的キーを管理せずに接続できます。
 
-独自のクライアントでは、登録、認可、トークン交換の各段階で、国際化ドメイン名の表記も含めて同じ `redirect_uri` を使用してください。Multica は認可時に選択されたコールバック URL を再検証します。拒否された場合は、有効な URL を登録してから再接続してください。
+独自のクライアントでは、登録、認可、トークン交換の各段階で、国際化ドメイン名の表記も含めて同じ `redirect_uri` を使用してください。Multica は認可時に選択されたコールバック URL を再検証します。
+
+コールバック URL が拒否された場合は、MCP クライアントを更新して再接続してください。独自のクライアントでは、そのクライアントに登録済みの別の有効な URL を使うか、新しいクライアントを登録してください。末尾の `#` だけの場合も含め、URL にフラグメントを含めないでください。
 
 ### 汎用 MCP JSON（OpenCode、Windsurf、Cline、Cursor、カスタムクライアント）
 

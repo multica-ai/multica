@@ -753,7 +753,10 @@ func (s *PluginService) Uninstall(ctx context.Context, installation db.PluginIns
 	// The skills this installation contributed go with it. Scoped by
 	// plugin_installation_id, so a skill a person wrote is untouched even if it
 	// happens to share a name with something the plugin once provided.
-	skillIDs, err := queries.DeletePluginSkillsByInstallation(ctx, installation.ID)
+	skillIDs, err := queries.DeletePluginSkillsByInstallation(ctx, db.DeletePluginSkillsByInstallationParams{
+		WorkspaceID:          installation.WorkspaceID,
+		PluginInstallationID: installation.ID,
+	})
 	if err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "delete plugin skills", Err: err}
 	}

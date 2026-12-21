@@ -410,9 +410,12 @@ deleted_draft_restores AS (
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
 ),
+-- = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
+-- With IN, a generic plan that expects a large session set hashes it and reads
+-- every workspace's rows instead (MUL-11712).
 deleted_chat_session_agent_states AS (
     DELETE FROM chat_session_agent_state
-    WHERE chat_session_id IN (SELECT id FROM ws_sessions)
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM ws_sessions))
 ),
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
@@ -431,8 +434,9 @@ deleted_comment_delivery_obligations AS (
 ),
 -- Issue and comment reactions, and activity on an issue, were deleted page by
 -- page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
--- agent environment audit rows. idx_activity_log_issue_keyset finds them as its
--- issue_id IS NULL entries, which only those rows have.
+-- agent environment audit rows. idx_activity_log_unlinked_workspace (migration
+-- 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+-- idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
 deleted_unlinked_activity AS (
     DELETE FROM activity_log WHERE workspace_id = $1 AND issue_id IS NULL
 ),

@@ -423,6 +423,8 @@ LIMIT 1;
 -- daemon's authenticated owner. Filtering happens in SQL before the LIMIT so
 -- one member's PRs can never crowd out another's, and the keyset cursor wraps
 -- around so persistently failing PRs yield to the rest of the queue.
+-- idx_github_pull_request_local_open_workspace (migration 962) serves the PR
+-- filter; its predicate must stay identical to the one here (MUL-11712).
 WITH owned AS (
     SELECT DISTINCT pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha
     FROM github_pull_request pr
