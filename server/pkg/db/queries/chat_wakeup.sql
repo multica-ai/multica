@@ -79,8 +79,8 @@ WHERE w.workspace_id = @workspace_id
 ORDER BY (w.status = 'active') DESC, w.created_at DESC
 LIMIT 100;
 
--- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT @row_limit;
@@ -98,7 +98,7 @@ UPDATE chat_wakeup
 SET next_eval_at = @next_eval_at,
     last_error = sqlc.narg(last_error),
     updated_at = now()
-WHERE id = @id AND status = 'active';
+WHERE id = @id AND status = 'active' AND updated_at = @expected_updated_at;
 
 -- name: RecordChatWakeupFire :one
 -- One turn was started for this wakeup. A one-shot wakeup ends here; a check

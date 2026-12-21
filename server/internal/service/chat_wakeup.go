@@ -613,19 +613,25 @@ func (s *ChatWakeupService) EndForArchivedSession(ctx context.Context, sessionID
 // Tick evaluates every due wakeup once. A failure on one wakeup is recorded
 // on it and does not stop the others.
 func (s *ChatWakeupService) Tick(ctx context.Context) error {
-	ids, err := s.Tasks.Queries.ListDueChatWakeupIDs(ctx, chatWakeupTickLimit)
+	due, err := s.Tasks.Queries.ListDueChatWakeups(ctx, chatWakeupTickLimit)
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for _, w := range due {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.process(ctx, id); err != nil {
-			slog.Warn("chat wakeup: evaluation failed", "wakeup_id", util.UUIDToString(id), "error", err)
+		if updatedAt, err := s.process(ctx, w.ID); err != nil {
+			slog.Warn("chat wakeup: evaluation failed", "wakeup_id", util.UUIDToString(w.ID), "error", err)
+			// A failure before the row lock leaves only the version we listed.
+			if !updatedAt.Valid {
+				updatedAt = w.UpdatedAt
+			}
 			_ = s.Tasks.Queries.DeferChatWakeup(ctx, db.DeferChatWakeupParams{
-				ID: id, NextEvalAt: pgtype.Timestamptz{Time: s.clock().Add(chatWakeupBusyRetry), Valid: true},
-				LastError: pgtype.Text{String: truncateRunes(err.Error(), 500), Valid: true},
+				ID:                w.ID,
+				ExpectedUpdatedAt: updatedAt,
+				NextEvalAt:        pgtype.Timestamptz{Time: s.clock().Add(chatWakeupBusyRetry), Valid: true},
+				LastError:         pgtype.Text{String: truncateRunes(err.Error(), 500), Valid: true},
 			})
 		}
 	}
@@ -648,7 +654,8 @@ var (
 )
 
 // process decides whether a due wakeup starts a turn now and, if so, starts it.
-func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) error {
+// It returns the version it attempted so a failure cannot defer a later edit.
+func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
 	var decision *chatWakeupDecision
 	var locked db.ChatWakeup
 	err := s.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
@@ -659,11 +666,11 @@ func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) error {
 		if err != nil {
 			return err
 		}
-		locked = w
 		now := s.clock()
 		if w.Status != "active" || w.NextEvalAt.Time.After(now) {
 			return nil
 		}
+		locked = w
 		decision, err = s.decide(ctx, tx, qtx, w, now)
 		if err != nil || decision == nil {
 			return err
@@ -674,13 +681,15 @@ func (s *ChatWakeupService) process(ctx context.Context, id pgtype.UUID) error {
 		return err
 	})
 	if errors.Is(err, errChatWakeupAccessLost) {
-		return s.fail(ctx, locked, "access_lost", err)
+		return locked.UpdatedAt, s.fail(ctx, locked, "access_lost", err)
 	}
 	if err != nil || decision == nil {
-		return err
+		return locked.UpdatedAt, err
 	}
+	// Condition evaluation can itself change updated_at. After commit, use
+	// the same snapshot for dispatch and any backoff.
 	_, err = s.fire(ctx, *decision)
-	return err
+	return decision.snapshot.UpdatedAt, err
 }
 
 func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queries, w db.ChatWakeup, now time.Time) (*chatWakeupDecision, error) {
