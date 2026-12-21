@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
@@ -24,8 +25,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and main pushes use the same paths. Scheduled/manual runs validate all
-  # scopes, including platform stress tests, without charging every merge for them.
+  # PRs and main pushes use the same paths. Merge queue runs validate every
+  # product scope against the combined merge commit before landing on main.
+  # Scheduled/manual full runs also run daily platform stress tests and bypass
+  # Turbo cache replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -121,6 +124,9 @@ jobs:
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
       TURBO_CACHE_DIR: .turbo/cache
+      # Scheduled/manual full runs bypass Turbo cache replay so undeclared
+      # cache inputs cannot hide behind a stale hit.
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -191,6 +197,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -255,6 +262,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
