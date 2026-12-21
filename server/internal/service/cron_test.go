@@ -356,3 +356,47 @@ func TestNextOccurrencesUTCAcrossDaylightSaving(t *testing.T) {
 		})
 	}
 }
+
+func TestFixedCronKeepsValidSlotOnTransitionDate(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"Lord Howe spring", "0 8 * * *", "Australia/Lord_Howe", "2027-10-02T13:30:00Z", "2027-10-02T21:00:00Z"},
+		{"Lord Howe autumn", "0 8 * * *", "Australia/Lord_Howe", "2027-04-03T13:00:00Z", "2027-04-03T21:30:00Z"},
+		{"Chatham first valid time", "45 3 * * *", "Pacific/Chatham", "2027-09-25T11:15:00Z", "2027-09-25T14:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+			if err != nil || !next.Equal(want) {
+				t.Errorf("next = %v, err = %v, want %v", next, err, want)
+			}
+			preview, err := NextOccurrencesAfterUTC(tc.expr, tc.tz, after, 1)
+			if err != nil || len(preview) != 1 || !preview[0].Equal(want) {
+				t.Errorf("preview = %v, err = %v, want [%v]", preview, err, want)
+			}
+			due, err := NextOccurrencesUTC(tc.expr, tc.tz, after, want)
+			if err != nil || len(due) != 1 || !due[0].Equal(want) {
+				t.Errorf("due = %v, err = %v, want [%v]", due, err, want)
+			}
+		})
+	}
+}
+
+func TestFixedCronSearchHorizonStartsAtNextSecond(t *testing.T) {
+	// 2100 is excluded by the leap year rule. The search starts in 2099,
+	// so robfig can still find February 29 in 2104.
+	after := time.Date(2098, 12, 31, 23, 59, 59, 0, time.UTC)
+	want := time.Date(2104, 2, 29, 0, 0, 0, 0, time.UTC)
+	got, err := NextOccurrenceAfterUTC("0 0 29 2 *", "UTC", after)
+	if err != nil || !got.Equal(want) {
+		t.Fatalf("next = %v, err = %v, want %v", got, err, want)
+	}
+}
