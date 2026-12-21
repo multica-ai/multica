@@ -474,9 +474,7 @@ export function ChatPage() {
         {statusBanner}
       </CollapsibleSlot>
 
-      <div className="px-4">
-        <ChatAppRequests sessionId={c.activeSessionId} />
-      </div>
+      <ChatAppRequests sessionId={c.activeSessionId} />
 
       <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
         <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={wakeups} />

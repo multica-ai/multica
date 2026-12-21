@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import { getTestResources } from "../test/i18n";
 import enSettings from "../locales/en/settings.json";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
-import { InboxAppRequest, IssueAppRequests } from "./app-requests";
+import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
+import { ChatAppRequests, InboxAppRequest, IssueAppRequests } from "./app-requests";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@multica/core/api", () => ({
@@ -93,6 +94,43 @@ function renderCard() {
     </QueryClientProvider>,
   );
 }
+
+function renderChat() {
+  const navigation: NavigationAdapter = {
+    push: vi.fn(), replace: vi.fn(), back: vi.fn(),
+    pathname: "/ws/chat", searchParams: new URLSearchParams(), hash: "",
+    getShareableUrl: (p) => p,
+  };
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider locale="en" resources={getTestResources()}>
+        <NavigationProvider value={navigation}>
+          <ChatAppRequests sessionId="chat-1" />
+        </NavigationProvider>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Chat app requests", () => {
+  // MUL-11709: the card used its own px-4 wrapper and ran wider than the
+  // messages and composer; it must sit in the shared conversation column.
+  it("renders the card inside the shared chat gutter and reading column", async () => {
+    request = { ...request, issue_id: null, chat_session_id: "chat-1" };
+    const { container } = renderChat();
+    await screen.findByText("Ops Assistant wants to use Google Calendar");
+    const slot = container.querySelector('[data-slot="chat-app-requests"]');
+    expect(slot).toHaveClass(...CHAT_GUTTER.split(" "));
+    expect(slot?.firstElementChild).toHaveClass(...CHAT_COLUMN.split(" "));
+  });
+
+  it("renders nothing when no request is pending", async () => {
+    request = { ...request, issue_id: null, chat_session_id: "chat-1", status: "approved" };
+    const { container } = renderChat();
+    await waitFor(() => expect(api.listAppRequests).toHaveBeenCalled());
+    expect(container.querySelector('[data-slot="chat-app-requests"]')).toBeNull();
+  });
+});
 
 describe("App request card for a new app", () => {
   it("asks to use the app by name and says answering adds it to the agent", async () => {

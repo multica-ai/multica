@@ -278,7 +278,7 @@ DeepSeek's official API needs no extra setting. DeepSeek models think by default
 
 Two features use this layer, and each one sends chat content to the endpoint you configure:
 
-- **Chat auto-titling** — the first user message of a new chat session, sent verbatim. Attachments are never included.
+- **Chat auto-titling** — the first user message of a new chat session; a message over 2000 characters (runes) is cut to its first 1000 and last 1000. Attachments are never included.
 - **Follow-up questions** (the suggestion buttons under an agent reply) — the tail of the conversation: up to 6 messages, with the reply being answered capped at 3000 characters and each older message at 800.
 
 When both the API key and the base URL are empty, this layer is disabled and makes no upstream request at all — neither feature above sends anything. That is the supported configuration when your policy does not allow this layer to send chat content off the deployment: chat sessions keep the title the client derives from the first message, the follow-up question buttons do not appear, and everything else is unaffected.

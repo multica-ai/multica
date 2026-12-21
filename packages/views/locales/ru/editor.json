@@ -168,7 +168,10 @@
     "group_cancelled": "Отменено",
     "tab_all": "Все",
     "tab_people": "Участники",
-    "tab_objects": "Задачи и доки"
+    "tab_objects": "Задачи и доки",
+    "doc_badge": "Док",
+    "project_badge": "Проект",
+    "search_objects_hint": "Введите для поиска задач, проектов и документов"
   },
   "slash_command": {
     "no_skills_configured": "Навыки не настроены",

@@ -89,7 +89,7 @@ describe("SearchIndexHost", () => {
   it("syncs through an attached tab and answers its searches", async () => {
     const server = new FakeServer();
     server.apply({ kind: "issue", record: issueRecord(1, "Hosted issue") });
-    const { connect } = setup(server);
+    const { connect, stores } = setup(server);
     const tab = connect();
 
     expect(tab.received[0]).toEqual({ type: "hello" });
@@ -104,6 +104,22 @@ describe("SearchIndexHost", () => {
     const result = tab.last("search-result");
     expect(result?.id).toBe(7);
     expect(result?.result && "issues" in result.result ? result.result.issues.map((i) => i.id) : null).toEqual(["issue-1"]);
+
+    // Lite search answers straight from worker RAM without reading the store.
+    const store = stores.get("user:ws")!;
+    const getIssuesSpy = vi.spyOn(store, "getIssues");
+    const getCommentsSpy = vi.spyOn(store, "getComments");
+    tab.send({ type: "search", id: 8, kind: "issues-lite", params: { q: "hosted" } });
+    await settle();
+    const lite = tab.last("search-result");
+    expect(lite?.id).toBe(8);
+    expect(lite?.result).toEqual({
+      issues: [
+        expect.objectContaining({ id: "issue-1", identifier: "MUL-1", title: "Hosted issue" }),
+      ],
+    });
+    expect(getIssuesSpy).not.toHaveBeenCalled();
+    expect(getCommentsSpy).not.toHaveBeenCalled();
   });
 
   it("asks another tab when the one it asked goes silent", async () => {
@@ -263,5 +279,63 @@ describe("SearchIndexHost", () => {
     await settle();
 
     expect([...stores.keys()].sort()).toEqual(["user:joined-just-now", "user:ws"]);
+  });
+
+  it("answers issues-lite from RAM with zero store reads and hydrates a single full issue via get-issue", async () => {
+    const server = new FakeServer();
+    server.apply({
+      kind: "issue",
+      record: {
+        ...issueRecord(42, "Picker target"),
+        project_id: "proj-7",
+        parent_issue_id: "parent-3",
+        assignee_type: "agent",
+        assignee_id: "agent-9",
+      },
+    });
+    const { connect, stores } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target });
+    await settle();
+
+    const store = stores.get("user:ws")!;
+    const getIssuesSpy = vi.spyOn(store, "getIssues");
+
+    // Repeated typing via issues-lite reads zero records from the store.
+    for (const [id, q] of [
+      [101, "p"],
+      [102, "pi"],
+      [103, "pick"],
+    ] as const) {
+      tab.send({ type: "search", id, kind: "issues-lite", params: { q, include_closed: true } });
+    }
+    await settle();
+    expect(getIssuesSpy).toHaveBeenCalledTimes(0);
+    expect(tab.last("search-result")).toMatchObject({
+      id: 103,
+      result: {
+        issues: [
+          expect.objectContaining({
+            id: "issue-42",
+            project_id: "proj-7",
+            parent_issue_id: "parent-3",
+          }),
+        ],
+      },
+    });
+
+    // Selecting the item fetches just that single full record on demand.
+    tab.send({ type: "get-issue", id: 200, issueId: "issue-42" });
+    await settle();
+    expect(getIssuesSpy).toHaveBeenCalledTimes(1);
+    expect(getIssuesSpy).toHaveBeenCalledWith(["issue-42"]);
+    expect(tab.last("issue-result")).toMatchObject({
+      id: 200,
+      issue: expect.objectContaining({
+        id: "issue-42",
+        assignee_type: "agent",
+        assignee_id: "agent-9",
+      }),
+    });
   });
 });

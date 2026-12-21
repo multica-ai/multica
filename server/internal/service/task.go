@@ -7654,6 +7654,12 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 		return false, err
 	}
 
+	if created {
+		if err := ClearPendingIssueNotifyIfIdle(ctx, s.TxStarter, s.Queries, target.issue.ID, pgtype.UUID{}); err != nil {
+			slog.Warn("delegated failure exhaustion: clear pending issue notify failed",
+				"issue_id", util.UUIDToString(target.issue.ID), "error", err)
+		}
+	}
 	if created && s.Bus != nil {
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,

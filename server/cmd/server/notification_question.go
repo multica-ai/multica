@@ -15,7 +15,11 @@ import (
 const agentQuestionInboxType = "agent_question"
 
 // deliverAgentQuestion sends an agent question to the one member who should
-// answer it and returns that member's user id, or "" when nobody qualifies.
+// answer it and returns that member's user id alongside whether an
+// agent_question inbox item was inserted. Keeping recipient identification
+// separate from insertion success ensures a question addressed to a departed
+// or ineligible member still stays directed instead of spilling into quiet
+// bystanders' inboxes (MUL-11687).
 //
 // The recipient is whoever the agent is working for, in this order: the
 // member whose comment started the run (the question replies under it), the
@@ -30,22 +34,19 @@ func deliverAgentQuestion(
 	issueID, issueTitle, issueStatus, body string,
 	details []byte,
 	parentID, sourceTaskID string,
-) string {
-	recipient := agentQuestionRecipient(ctx, queries, e.WorkspaceID, issueID, parentID, sourceTaskID)
+) (recipient string, delivered bool) {
+	recipient = agentQuestionRecipient(ctx, queries, e.WorkspaceID, issueID, parentID, sourceTaskID)
 	if recipient == "" {
-		return ""
+		return "", false
 	}
 	_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipient,
 		e.WorkspaceID, issueID, issueStatus, agentQuestionInboxType, "action_required", issueTitle, body,
 		details, nil))
 	if err != nil {
 		slog.Error("agent question inbox creation failed", "issue_id", issueID, "recipient_id", recipient, "error", err)
-		return ""
+		return recipient, false
 	}
-	if !inserted {
-		return ""
-	}
-	return recipient
+	return recipient, inserted
 }
 
 func agentQuestionRecipient(ctx context.Context, queries *db.Queries, workspaceID, issueID, parentID, sourceTaskID string) string {

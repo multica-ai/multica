@@ -5389,7 +5389,7 @@ export const IssueWakeupSchema = z.object({
   filter_agent_name: z.string().nullable().optional(), last_task_status: z.string().nullable().optional(),
   expires_at: z.string().nullish(), expiry_seconds: z.number().nullish(),
   on_timeout: z.enum(["wake", "end"]).nullish().catch(null), timed_out_at: z.string().nullish(),
-  created_by_agent: z.boolean().optional(), created_by_name: z.string().nullish(),
+  created_by_agent: z.boolean().optional(), created_at: z.string().nullish(), created_by_name: z.string().nullish(),
   source_agent_id: z.string().nullish(), source_agent_name: z.string().nullish(),
   // An unknown condition shape from a newer server reads as "no condition".
   condition: WakeupConditionSchema.nullish().catch(null),
@@ -5419,7 +5419,23 @@ export const IssueWakeupSummaryRowSchema = IssueWakeupSchema.pick({
   event_types: true, filter_task_id: true, filter_agent_name: true, interval_seconds: true,
   filter_actor_type: true, filter_actor_id: true, filter_actor_name: true,
   cron_expression: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
+  created_by_agent: true, created_at: true,
 }).extend({ active_count: z.number().int().positive(), event_count: z.number().int().nonnegative() });
+
+export const IssueWaitingSummaryRowSchema = IssueWakeupSchema.pick({
+  id: true, issue_id: true, agent_name: true, kind: true, mode: true,
+  event_types: true, filter_task_id: true, filter_agent_name: true, interval_seconds: true,
+  filter_actor_type: true, filter_actor_id: true, filter_actor_name: true,
+  cron_expression: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
+  created_by_agent: true, created_at: true,
+}).extend({
+  // System rules (child_done, blockers_done) have no fixed agent_id.
+  agent_id: z.string().nullish().transform((v) => v ?? ""),
+  waiting_source: z.enum(["self", "child_done", "blockers_done"]).catch("self"),
+  // Latest wait boundary across all overlapping active continuations on the
+  // issue (null = unbounded, undefined = older server).
+  waiting_until: z.string().nullable().optional(),
+});
 
 export const WorkspaceWakeupPageSchema = z.object({
   items: z.array(IssueWakeupSchema.omit({ instruction: true }).extend({

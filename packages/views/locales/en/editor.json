@@ -154,7 +154,10 @@
     "group_cancelled": "Cancelled",
     "tab_all": "All",
     "tab_people": "People",
-    "tab_objects": "Issues & Docs"
+    "tab_objects": "Issues & Docs",
+    "doc_badge": "Doc",
+    "project_badge": "Project",
+    "search_objects_hint": "Type to search issues, projects, or docs"
   },
   "slash_command": {
     "no_skills_configured": "No skills configured",

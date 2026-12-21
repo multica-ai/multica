@@ -29,6 +29,7 @@ import type { AppRequest } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
+import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
 import { appAccountStatus } from "./app-status";
 import { ConnectAppDialog } from "./connect-app-dialog";
 
@@ -103,13 +104,24 @@ export function IssueAppRequests({
   return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
 }
 
-/** Pending app confirmations of a chat, shown above its input. */
+/**
+ * Pending app confirmations of a chat, shown above its input. Sits in the same
+ * gutter + reading column as the messages and composer so its edges line up.
+ */
 export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !!sessionId;
   const { data } = useQuery({ ...chatAppRequestsOptions(wsId, sessionId ?? ""), enabled });
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} />;
+  const pending = (data ?? []).filter((r) => r.status === "pending");
+  if (pending.length === 0) return null;
+  return (
+    <div data-slot="chat-app-requests" className={CHAT_GUTTER}>
+      <div className={CHAT_COLUMN}>
+        <AppRequestList requests={pending} />
+      </div>
+    </div>
+  );
 }
 
 /** One request, looked up from its chat or the caller's pending list (Inbox). */

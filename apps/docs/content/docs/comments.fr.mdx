@@ -138,7 +138,7 @@ Tapez `@` et choisissez une cible dans la liste :
 | **Projet** | Insère un lien vers un projet — aucune notification, aucun déclenchement d'agent. |
 | **@all** | Notifie tous les membres de l'espace de travail ; la mention elle-même ne lance aucun agent. Le commentaire d'un agent worker revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation, sauf si un agent ou un squad est explicitement mentionné. |
 
-Avant la saisie d'un terme de recherche, **Récents** affiche jusqu'à trois agents, squads ou membres sélectionnés en dernier dans cet espace de travail sur cet appareil. Les squads figurent sous **Agents**, pas sous **Membres**. À mesure que vous tapez, les groupes sont classés par pertinence.
+Avant la saisie d'un terme de recherche, la liste affiche d'abord jusqu'à trois agents, squads ou membres sélectionnés en dernier dans cet espace de travail sur cet appareil, puis les agents et squads séparés des membres par un filet. À mesure que vous tapez, les résultats (membres, agents, squads, documents, projets et tâches) sont classés par pertinence dans une liste unique.
 
 Taper `@name` en texte brut ne crée pas de mention ; choisissez dans la liste de suggestions de l'éditeur. Vous pouvez aussi taper `#` pour rechercher et lier rapidement une tâche, et taper un identifiant de tâche valide le convertit automatiquement en lien vers la tâche.
 
@@ -148,7 +148,7 @@ Taper `@name` en texte brut ne crée pas de mention ; choisissez dans la liste d
 
 ## Répondre à la question d'un agent
 
-Quand un agent a besoin d'une décision que seule une personne peut prendre, il s'arrête et pose la question au lieu de deviner. La question apparaît dans la discussion sous forme de carte : chaque question avec ses options, l'option recommandée par l'agent, et **Autre** pour une réponse libre. Une carte peut regrouper quelques questions liées ; répondez à chacune puis cliquez sur **Envoyer la réponse**. La touche du numéro d'une option la sélectionne, et Entrée passe à la suite.
+Quand le résultat dépend d'un choix qui vous revient, comme le périmètre, le comportement ou la formulation, l'agent vous le demande au lieu de deviner : il termine d'abord ce qui ne dépend pas de la réponse, puis s'arrête et pose la question. La question apparaît dans la discussion sous forme de carte : chaque question avec ses options, l'option recommandée par l'agent, et **Autre** pour une réponse libre. Une carte peut regrouper quelques questions liées ; répondez à chacune puis cliquez sur **Envoyer la réponse**. La touche du numéro d'une option la sélectionne, et Entrée passe à la suite.
 
 Votre réponse est publiée comme votre réponse sous la question et relance l'agent qui l'a posée, qui continue avec elle. La première réponse compte : une fois la question répondue, la carte se replie sur le choix retenu. Une réponse ordinaire dans la discussion fait partie de l'échange : elle ne répond pas à la carte et ne lance pas l'agent. Seule une personne autorisée à lancer l'agent peut répondre, et supprimer la réponse rouvre la question.
 
@@ -164,7 +164,7 @@ Ajoutez une réaction emoji à un commentaire pour montrer que vous l'avez lu, m
 
 ## Modifier et supprimer
 
-Les auteurs de commentaires peuvent modifier ou supprimer leurs propres commentaires ; les `owner` et `admin` de l'espace de travail peuvent aussi modifier et supprimer les commentaires de n'importe qui. Pour les commentaires publiés par des agents, l'interface propose uniquement la suppression, pas la modification.
+Seul l'auteur d'un commentaire peut le modifier. Les auteurs peuvent supprimer leurs propres commentaires, et les `owner` et `admin` de l'espace de travail peuvent aussi supprimer les commentaires de n'importe qui, y compris ceux publiés par des agents.
 
 Après la modification d'un commentaire, Multica recalcule les déclenchements à partir du nouveau contenu. Les @mentions ajoutées lors de la modification créent aussi des exécutions ; l'aperçu des déclenchements s'affiche sous le champ de saisie avant l'enregistrement.
 

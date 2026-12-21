@@ -147,7 +147,10 @@
     "group_cancelled": "已取消",
     "tab_all": "全部",
     "tab_people": "協作者",
-    "tab_objects": "任務/文件"
+    "tab_objects": "任務/文件",
+    "doc_badge": "文件",
+    "project_badge": "專案",
+    "search_objects_hint": "繼續輸入可搜尋任務、專案或文件"
   },
   "slash_command": {
     "no_skills_configured": "暫無配置的技能",

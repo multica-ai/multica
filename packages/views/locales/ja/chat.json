@@ -48,10 +48,6 @@
     "no_projects": "プロジェクトがまだありません",
     "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です",
     "queue_send_tooltip": "キューに追加",
-    "run_mode_aria": "実行中の送信モード",
-    "run_mode_steer": "割り込み",
-    "run_mode_steer_desc": "現在のステップの後に読み込まれ、元のタスクを継続します。",
-    "run_mode_queue": "キュー",
     "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
     "run_mode_queue_reason_unsupported": "この実行は割り込みに対応していないため、完了後に開始されます。"
   },

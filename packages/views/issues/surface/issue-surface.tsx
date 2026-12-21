@@ -14,7 +14,10 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
 import { useQuery } from "@tanstack/react-query";
-import { workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
+import {
+  workspaceWaitingSummariesOptions,
+  workspaceWakeupSummariesOptions,
+} from "@multica/core/issues/wakeups";
 import {
   useViewStore,
   ViewStoreProvider,
@@ -268,6 +271,7 @@ function IssueSurfaceContent({
   // Realtime refreshes the summary on wakeup activity, run ends and status
   // changes; the slow poll only catches what changes without them.
   useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
+  useQuery({ ...workspaceWaitingSummariesOptions(workspaceId), refetchInterval: 60_000 });
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({

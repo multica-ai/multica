@@ -4,6 +4,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,7 +20,7 @@ import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { searchIssues } from "@multica/core/search-index";
+import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
 import { isIssueDirectHit } from "@multica/core/search/cancelled-rank";
 import { isImeComposing } from "@multica/core/utils";
 import { isMentionBoundaryAfter } from "@multica/core/markdown";
@@ -39,7 +40,12 @@ import {
 import { useT } from "../../i18n";
 import { scoreText } from "../../search/matching";
 import { boostRecentlyVisitedIssues } from "../../search/recent-boost";
-import { matchesPinyin } from "./pinyin-match";
+import {
+  isExactIssueQuery,
+  isLikelyFullIdentifier,
+  MentionHighlight,
+} from "./mention-highlight";
+import { matchesPinyinForObject } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
   usePointerHoverGuard,
@@ -67,6 +73,7 @@ export interface IssueHashListRef {
 }
 
 const MAX_RESULTS = 10;
+const HASH_SEARCH_DEBOUNCE_MS = 120;
 
 function toHashItem(
   issue: Pick<Issue, "id" | "identifier" | "title" | "status"> &
@@ -97,28 +104,55 @@ function matchesIssueQuery(item: IssueHashItem, query: string): boolean {
   return (
     item.identifier.toLowerCase().includes(q) ||
     item.title.toLowerCase().includes(q) ||
-    matchesPinyin(item.title, q)
+    matchesPinyinForObject(item, item.title, q)
   );
+}
+
+function hashLifecycleTier(item: IssueHashItem, query: string): 0 | 1 | 2 {
+  if (query && isIssueDirectHit({ identifier: item.identifier, title: item.title }, query)) {
+    return 0;
+  }
+  if (item.statusCategory === "closed") return 2;
+  if (item.statusCategory === "done") return 1;
+  return 0;
+}
+
+function hashItemScore(item: IssueHashItem, qLower: string): number {
+  if (!qLower) return 0;
+  if (isIssueDirectHit({ identifier: item.identifier, title: item.title }, qLower)) return 100;
+  const idLower = item.identifier.toLowerCase();
+  const idScore = idLower.startsWith(qLower) ? 85 : idLower.includes(qLower) ? 70 : 0;
+  return Math.max(idScore, scoreText(item.title, qLower));
 }
 
 function sortIssueItems(
   items: IssueHashItem[],
   query: string,
   selectedKey: string | null,
+  options?: { rerankByQuery?: boolean; freshIds?: ReadonlySet<string> },
 ): IssueHashItem[] {
   const q = query.trim().toLowerCase();
-  const active: IssueHashItem[] = [];
-  const cancelled: IssueHashItem[] = [];
-
-  for (const item of items) {
-    const closed = item.statusCategory === "closed";
-    if (closed && !isIssueDirectHit({ identifier: item.identifier, title: item.title }, q)) {
-      cancelled.push(item);
-    } else {
-      active.push(item);
+  const ordered = [...items].sort((a, b) => {
+    if (q) {
+      const directDiff =
+        Number(isIssueDirectHit({ identifier: b.identifier, title: b.title }, q)) -
+        Number(isIssueDirectHit({ identifier: a.identifier, title: a.title }, q));
+      if (directDiff !== 0) return directDiff;
     }
-  }
-  const ordered = [...active, ...cancelled];
+    const tierDiff = hashLifecycleTier(a, q) - hashLifecycleTier(b, q);
+    if (tierDiff !== 0) return tierDiff;
+    if (options?.rerankByQuery && q) {
+      const scoreDiff = hashItemScore(b, q) - hashItemScore(a, q);
+      if (scoreDiff !== 0) return scoreDiff;
+      if (options.freshIds) {
+        const freshDiff =
+          Number(options.freshIds.has(b.id)) - Number(options.freshIds.has(a.id));
+        if (freshDiff !== 0) return freshDiff;
+      }
+    }
+    return 0;
+  });
+
   const sliced = ordered.slice(0, MAX_RESULTS);
   // Preserve an explicit selection on the same query even when async remote
   // results would push it past MAX_RESULTS, without reordering items that are
@@ -150,58 +184,168 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
       query: "",
       items: [],
     });
+    const [isSearching, setIsSearching] = useState(false);
     const trimmedQuery = query.trim();
     const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
     const handleRowMouseMove = usePointerHoverGuard();
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+    const listRef = useRef<HTMLDivElement>(null);
+    const lastListHeightRef = useRef(0);
 
     useEffect(() => {
       if (!trimmedQuery) {
         setRemoteState({ query: "", items: [] });
+        setIsSearching(false);
         return;
       }
-      if (!getCurrentWsId()) return;
+      if (!getCurrentWsId()) {
+        setRemoteState({ query: trimmedQuery, items: [] });
+        setIsSearching(false);
+        return;
+      }
       let cancelled = false;
-      const timer = setTimeout(() => {
-        void searchIssues({ q: trimmedQuery, limit: MAX_RESULTS, include_closed: true })
+      const controller = new AbortController();
+      setIsSearching(true);
+
+      const runSearch = () => {
+        void searchIssuesLite({
+          q: trimmedQuery,
+          limit: MAX_RESULTS,
+          include_closed: true,
+          signal: controller.signal,
+        })
           .then((found) => {
-            if (!cancelled) {
+            if (!cancelled && !controller.signal.aborted) {
               setRemoteState({ query: trimmedQuery, items: found.issues.map(toHashItem) });
+              setIsSearching(false);
             }
           })
           .catch(() => {
-            // Keep instant local cache results on transient search errors.
+            // Drop stale remote results and keep instant local cache results on transient errors.
+            if (!cancelled && !controller.signal.aborted) {
+              setRemoteState({ query: trimmedQuery, items: [] });
+              setIsSearching(false);
+            }
           });
-      }, 120);
+      };
+
+      const delay =
+        isLocalSearchReady() || isLikelyFullIdentifier(trimmedQuery)
+          ? 0
+          : HASH_SEARCH_DEBOUNCE_MS;
+
+      if (delay === 0) {
+        runSearch();
+        return () => {
+          cancelled = true;
+          controller.abort();
+        };
+      }
+
+      const timer = setTimeout(runSearch, delay);
       return () => {
         cancelled = true;
         clearTimeout(timer);
+        controller.abort();
       };
     }, [trimmedQuery]);
 
-    const visible = useMemo(() => {
-      const currentRemote = remoteState.query === trimmedQuery ? remoteState.items : [];
-      // Ranked searchIssues results lead over unranked list-cache fallbacks (MUL-11002).
-      const source = trimmedQuery && currentRemote.length > 0
-        ? [...currentRemote, ...items]
-        : [...items, ...currentRemote];
+    const isRefreshing =
+      Boolean(trimmedQuery) && (isSearching || remoteState.query !== trimmedQuery);
+
+    const rendered = useMemo<Array<{ item: IssueHashItem; staleDisabled: boolean }>>(() => {
+      if (!trimmedQuery) {
+        return sortIssueItems(items, "", selectedKey).map((item) => ({
+          item,
+          staleDisabled: false,
+        }));
+      }
+
+      const isFreshRemote = remoteState.query === trimmedQuery;
+      const awaitingExactIssue = isRefreshing && isExactIssueQuery(trimmedQuery);
+      if (isFreshRemote) {
+        // Ranked searchIssuesLite results lead over unranked list-cache fallbacks (MUL-11002).
+        const source =
+          remoteState.items.length > 0
+            ? [...remoteState.items, ...items]
+            : [...items];
+        const seen = new Set<string>();
+        const merged: IssueHashItem[] = [];
+        for (const item of source) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+        }
+        const boosted = boostRecentlyVisitedIssues(merged, recentIssueIds, trimmedQuery);
+        return sortIssueItems(boosted, trimmedQuery, selectedKey).map((item) => ({
+          item,
+          staleDisabled:
+            awaitingExactIssue &&
+            !isIssueDirectHit({ identifier: item.identifier, title: item.title }, trimmedQuery),
+        }));
+      }
+
+      // Stale remote results while the refined query is in flight:
+      // re-rank matching candidates against the current query (exact identifier
+      // first) and disable non-direct stale-only rows (and cached prefix rows
+      // during an exact-identifier query) so Enter never submits the wrong target.
+      const freshIds = new Set(items.map((item) => item.id));
+      const matchingStale = remoteState.items.filter((item) =>
+        matchesIssueQuery(item, trimmedQuery),
+      );
       const seen = new Set<string>();
       const merged: IssueHashItem[] = [];
-      for (const item of source) {
+      for (const item of [...items, ...matchingStale]) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
         merged.push(item);
       }
-      const boosted = boostRecentlyVisitedIssues(merged, recentIssueIds, trimmedQuery);
-      return sortIssueItems(boosted, query, selectedKey);
-    }, [items, query, recentIssueIds, remoteState, selectedKey, trimmedQuery]);
+
+      if (merged.length > 0) {
+        const sorted = sortIssueItems(merged, trimmedQuery, selectedKey, {
+          rerankByQuery: true,
+          freshIds,
+        });
+        return sorted.map((item) => {
+          const direct = isIssueDirectHit(
+            { identifier: item.identifier, title: item.title },
+            trimmedQuery,
+          );
+          return {
+            item,
+            staleDisabled:
+              (!freshIds.has(item.id) && !direct) || (awaitingExactIssue && !direct),
+          };
+        });
+      }
+
+      // Zero intersection with prior rows while refreshing: keep previous rows
+      // visible in disabled state so the popup never disappears mid-typing.
+      if (isRefreshing && remoteState.items.length > 0) {
+        return remoteState.items.slice(0, MAX_RESULTS).map((item) => ({
+          item,
+          staleDisabled: true,
+        }));
+      }
+
+      return [];
+    }, [isRefreshing, items, recentIssueIds, remoteState, selectedKey, trimmedQuery]);
+
+    useLayoutEffect(() => {
+      if (!isRefreshing && listRef.current) {
+        lastListHeightRef.current = listRef.current.offsetHeight;
+      }
+    }, [isRefreshing, rendered.length]);
 
     const selectedIndex = useMemo(() => {
-      if (visible.length === 0) return -1;
-      if (selectedKey === null) return 0;
-      const idx = visible.findIndex((item) => item.id === selectedKey);
-      return idx === -1 ? 0 : idx;
-    }, [visible, selectedKey]);
+      const firstSelectable = rendered.findIndex((entry) => !entry.staleDisabled);
+      if (firstSelectable === -1) return -1;
+      if (selectedKey === null) return firstSelectable;
+      const idx = rendered.findIndex(
+        (entry) => entry.item.id === selectedKey && !entry.staleDisabled,
+      );
+      return idx === -1 ? firstSelectable : idx;
+    }, [rendered, selectedKey]);
 
     useEffect(() => {
       if (selectedIndex >= 0) {
@@ -212,68 +356,110 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
         if (isImeComposing(event)) return false;
-        if (visible.length === 0) return false;
+        if (rendered.length === 0) return false;
         const direction = pickerNavigationDirection(event);
         if (direction !== null) {
-          const delta = direction === "next" ? 1 : visible.length - 1;
-          const next = ((selectedIndex < 0 ? 0 : selectedIndex) + delta) % visible.length;
-          setSelectedKey(visible[next]!.id);
+          const selectableIndexes = rendered.flatMap((entry, index) =>
+            entry.staleDisabled ? [] : [index],
+          );
+          if (selectableIndexes.length === 0) return true;
+          const current = selectableIndexes.indexOf(selectedIndex);
+          const delta = direction === "next" ? 1 : selectableIndexes.length - 1;
+          const next =
+            selectableIndexes[
+              ((current === -1 ? 0 : current) + delta) % selectableIndexes.length
+            ]!;
+          setSelectedKey(rendered[next]!.item.id);
           return true;
         }
         if (isPickerAcceptKey(event)) {
-          const item = visible[selectedIndex];
-          if (item) command(item);
+          if (selectedIndex < 0) return true;
+          const entry = rendered[selectedIndex];
+          if (entry && !entry.staleDisabled) command(entry.item);
           return true;
         }
         return false;
       },
     }));
 
-    if (visible.length === 0) return null;
+    if (rendered.length === 0) return null;
+
+    const preserveMinHeight =
+      isRefreshing && lastListHeightRef.current > 0
+        ? lastListHeightRef.current
+        : undefined;
 
     return (
       <div
+        ref={listRef}
         data-mc="editor-menu"
         data-kind="issue-hash-mention"
         role="listbox"
         aria-label={t(($) => $.mention.group_issues)}
-        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
+        aria-busy={isRefreshing || undefined}
+        style={preserveMinHeight ? { minHeight: preserveMinHeight } : undefined}
+        className="w-[360px] max-w-[calc(100vw-16px)] max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-menu border border-floating-border bg-popover p-1 shadow-menu"
       >
-        {visible.map((item, index) => {
-          const active = index === selectedIndex;
-          return (
-            <button
-              key={item.id}
-              ref={(el) => {
-                itemRefs.current[index] = el;
-              }}
-              type="button"
-              role="option"
-              aria-selected={active}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-body transition-colors",
-                active ? "bg-accent" : "hover:bg-accent/50",
-              )}
-              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => command(item)}
-            >
-              <StatusIcon
-                status={item.status}
-                color={statusColorOf(item.status)}
-                icon={statusIconOf(item.status)}
-                category={item.statusCategory}
-                className="size-3.5 shrink-0"
-              />
-              <span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground">
-                {item.identifier}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-label text-foreground">
-                {item.title}
-              </span>
-            </button>
-          );
-        })}
+        <div className="flex flex-col gap-px">
+          {rendered.map(({ item, staleDisabled }, index) => {
+            const active = index === selectedIndex;
+            const isDone = item.statusCategory === "done";
+            const isCancelled = item.statusCategory === "closed";
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={active}
+                aria-disabled={staleDisabled || undefined}
+                className={cn(
+                  "flex h-8 w-full items-center gap-2 rounded-menu-item px-2 text-left text-label transition-colors",
+                  active
+                    ? "bg-menu-item-hover text-menu-item-hover-foreground"
+                    : staleDisabled
+                      ? ""
+                      : "hover:bg-menu-item-hover/60",
+                  staleDisabled && "cursor-not-allowed opacity-45",
+                  !staleDisabled && isDone && "opacity-60",
+                  !staleDisabled && isCancelled && "opacity-55",
+                )}
+                onMouseMove={(event) =>
+                  handleRowMouseMove(event, () => {
+                    if (!staleDisabled) setSelectedKey(item.id);
+                  })
+                }
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  if (!staleDisabled) command(item);
+                }}
+              >
+                <span className="flex size-5 shrink-0 items-center justify-center">
+                  <StatusIcon
+                    status={item.status}
+                    color={statusColorOf(item.status)}
+                    icon={statusIconOf(item.status)}
+                    category={item.statusCategory}
+                    className="size-3.5"
+                  />
+                </span>
+                <span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground">
+                  <MentionHighlight text={item.identifier} query={trimmedQuery} />
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-foreground",
+                    isCancelled && "line-through",
+                  )}
+                >
+                  <MentionHighlight text={item.title} query={trimmedQuery} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   },
@@ -321,19 +507,31 @@ export function createIssueHashMentionSuggestion(
       const cached = cachedResponse ? flattenIssueBuckets(cachedResponse) : [];
       const q = query.trim().toLowerCase();
       return cached
-        .filter((issue) => matchesIssueQuery(toHashItem(issue), query))
+        .filter(
+          (issue) =>
+            !q ||
+            issue.identifier.toLowerCase().includes(q) ||
+            issue.title.toLowerCase().includes(q) ||
+            matchesPinyinForObject(issue, issue.title, q),
+        )
+        .map((issue) => {
+          const direct = q ? Number(isIssueDirectHit(issue, q)) : 0;
+          const titleHit = !q || issue.title.toLowerCase().includes(q);
+          return {
+            issue,
+            direct,
+            score: !q ? 0 : titleHit ? scoreText(issue.title, q) : 30,
+            time: issue.last_activity_at ?? issue.updated_at ?? "",
+          };
+        })
         .sort((a, b) => {
           if (q) {
-            const directDiff = Number(isIssueDirectHit(b, q)) - Number(isIssueDirectHit(a, q));
-            if (directDiff !== 0) return directDiff;
-            const scoreDiff = scoreText(b.title, q) - scoreText(a.title, q);
-            if (scoreDiff !== 0) return scoreDiff;
+            if (b.direct !== a.direct) return b.direct - a.direct;
+            if (b.score !== a.score) return b.score - a.score;
           }
-          const aTime = a.last_activity_at ?? a.updated_at ?? "";
-          const bTime = b.last_activity_at ?? b.updated_at ?? "";
-          return bTime.localeCompare(aTime);
+          return b.time.localeCompare(a.time);
         })
-        .map(toHashItem);
+        .map((entry) => toHashItem(entry.issue));
     },
     command: ({ editor, range, props }) => {
       editor
