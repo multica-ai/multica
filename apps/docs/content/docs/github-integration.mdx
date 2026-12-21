@@ -166,6 +166,7 @@ Repository permissions:
 | Checks | Read-only; used to show CI status. Also passed on to **Managed Bot identity** agent tokens so agents can read check runs |
 | Commit statuses | Read-only; used to aggregate legacy-status CI. Also passed on to **Managed Bot identity** agent tokens |
 | Actions | Optional, read-only or read and write; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
+| Workflows | Optional, Read and write; lets **Managed Bot identity** agents push branches that change files under `.github/workflows/`, which GitHub otherwise refuses. Agent tokens include it only when the installation grants it |
 
 Subscribe to these events:
 

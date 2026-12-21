@@ -166,6 +166,7 @@ Repository permissions：
 | Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
 | Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
 | Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
+| Workflows | 選用，Read and write；讓**託管 Bot 身分**的 AI 代理能推送修改 `.github/workflows/` 下檔案的分支，否則 GitHub 會拒絕推送。只有安裝授予了該權限，AI 代理權杖才會包含它 |
 
 訂閱以下事件：
 

@@ -1037,12 +1037,13 @@ var errGitHubAppPermissionsNotGranted = errors.New("github app installation has 
 // permission at the level the installation grants, capped at that ceiling.
 // Issues write lets agents comment on and close issues; the CI permissions
 // let Managed Bot agents see why their pull request's checks failed, and
-// Actions write also lets them re-run or cancel workflow runs. The Qoder
-// bridge keeps the issues-only set.
+// Actions write also lets them re-run or cancel workflow runs. Workflows
+// write lets them push branches that change .github/workflows files, which
+// GitHub refuses without it. The Qoder bridge keeps the issues-only set.
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
-	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"}
 )
 
 // installationPermissionsTimeout bounds the installation read so a slow reply
