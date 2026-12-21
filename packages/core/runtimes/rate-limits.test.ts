@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeRateLimitWindow } from "../types";
 import {
   describeRateLimitWindow,
+  rateLimitCustomBucketName,
+  rateLimitPoolName,
   runtimeReportsRateLimits,
+  sortRateLimitWindows,
   tightestRateLimitWindow,
 } from "./rate-limits";
 
@@ -120,5 +123,85 @@ describe("runtimeReportsRateLimits", () => {
     expect(runtimeReportsRateLimits("copilot")).toBe(false);
     expect(runtimeReportsRateLimits("kimi")).toBe(false);
     expect(runtimeReportsRateLimits("cursor")).toBe(false);
+  });
+});
+
+describe("rateLimitPoolName", () => {
+  it("uses explicit pool metadata and parses legacy Antigravity labels without matching unrelated labels", () => {
+    expect(rateLimitPoolName(session(1, { kind: "session", pool: "Gemini Models" }))).toBe("Gemini Models");
+    expect(
+      rateLimitPoolName(
+        session(1, { kind: "session", label: "Claude and GPT models · Five Hour Limit Remaining" }),
+      ),
+    ).toBe("Claude and GPT models");
+    expect(
+      rateLimitPoolName(
+        session(1, { kind: "weekly", label: "Gemini Models · Weekly Limit Remaining" }),
+      ),
+    ).toBe("Gemini Models");
+    expect(
+      rateLimitPoolName(
+        session(1, { kind: "session", label: "Gemini Models" }),
+        "antigravity",
+      ),
+    ).toBe("Gemini Models");
+    expect(
+      rateLimitPoolName(
+        session(1, { kind: "other", label: "Gemini Models · Experimental" }),
+        "antigravity",
+      ),
+    ).toBe("Gemini Models");
+    expect(
+      rateLimitCustomBucketName(
+        session(1, { kind: "other", label: "Gemini Models · Experimental" }),
+        "antigravity",
+      ),
+    ).toBe("Experimental");
+    expect(
+      rateLimitPoolName(session(1, { kind: "monthly", label: "Premium" }), "copilot"),
+    ).toBeUndefined();
+    expect(rateLimitPoolName(session(1))).toBeUndefined();
+  });
+});
+
+describe("sortRateLimitWindows", () => {
+  it("puts Gemini pools first and groups each pool contiguously for legacy snapshots", () => {
+    const windows: RuntimeRateLimitWindow[] = [
+      session(0, { kind: "session", label: "Claude and GPT models · Five Hour Limit Remaining" }),
+      session(10, { kind: "session", label: "Gemini Models · Five Hour Limit Remaining" }),
+      session(0, { kind: "weekly", window_minutes: 10080, label: "Claude and GPT models · Weekly Limit Remaining" }),
+      session(41, { kind: "weekly", window_minutes: 10080, label: "Gemini Models · Weekly Limit Remaining" }),
+    ];
+    expect(sortRateLimitWindows(windows, "antigravity").map((w) => w.label)).toEqual([
+      "Gemini Models · Five Hour Limit Remaining",
+      "Gemini Models · Weekly Limit Remaining",
+      "Claude and GPT models · Five Hour Limit Remaining",
+      "Claude and GPT models · Weekly Limit Remaining",
+    ]);
+  });
+
+  it("orders explicit pool snapshots Gemini-first and preserves non-Gemini first-seen order", () => {
+    const windows: RuntimeRateLimitWindow[] = [
+      session(0, { kind: "weekly", window_minutes: 10080, pool: "Claude and GPT models" }),
+      session(5, { kind: "session", pool: "Alpha Pool" }),
+      session(41, { kind: "weekly", window_minutes: 10080, pool: "Gemini Models" }),
+      session(10, { kind: "session", pool: "Gemini Models" }),
+      session(0, { kind: "session", pool: "Claude and GPT models" }),
+    ];
+    expect(sortRateLimitWindows(windows).map((w) => `${w.pool}:${w.kind}`)).toEqual([
+      "Gemini Models:session",
+      "Gemini Models:weekly",
+      "Claude and GPT models:session",
+      "Claude and GPT models:weekly",
+      "Alpha Pool:session",
+    ]);
+  });
+
+  it("keeps non-pooled snapshots in their original order", () => {
+    const windows: RuntimeRateLimitWindow[] = [
+      session(41, { kind: "weekly", window_minutes: 10080 }),
+      session(10, { kind: "session" }),
+    ];
+    expect(sortRateLimitWindows(windows, "claude")).toEqual(windows);
   });
 });

@@ -17,6 +17,128 @@ export function runtimeReportsRateLimits(provider: string): boolean {
   return RATE_LIMIT_PROVIDERS.has(provider);
 }
 
+const LEGACY_ANTIGRAVITY_BUCKET_RE =
+  /^(?:5h|5[- ]?hour(?: limit)?(?: remaining)?|five[- ]?hour(?: limit)?(?: remaining)?|weekly(?: limit)?(?: remaining)?|7d|7[- ]?day(?: limit)?(?: remaining)?|monthly(?: limit)?(?: remaining)?|30d)$/i;
+
+const RATE_LIMIT_WINDOW_ORDER: Record<RuntimeRateLimitWindow["kind"], number> = {
+  session: 0,
+  weekly: 1,
+  weekly_opus: 2,
+  weekly_sonnet: 3,
+  monthly: 4,
+  other: 5,
+};
+
+function splitPoolLabel(label: string): { head: string; tail: string } | undefined {
+  const sep = label.lastIndexOf(" · ");
+  if (sep <= 0) return undefined;
+  const head = label.slice(0, sep).trim();
+  const tail = label.slice(sep + 3).trim();
+  if (!head || !tail) return undefined;
+  return { head, tail };
+}
+
+/**
+ * The model pool a window meters, in the provider's own words, or undefined
+ * for a window that covers the whole plan.
+ */
+export function rateLimitPoolName(
+  window: RuntimeRateLimitWindow,
+  provider?: string,
+): string | undefined {
+  const explicit = window.pool?.trim();
+  if (explicit) return explicit;
+  const label = window.label?.trim();
+  if (!label) return undefined;
+  const parts = splitPoolLabel(label);
+  if (parts && (provider === "antigravity" || LEGACY_ANTIGRAVITY_BUCKET_RE.test(parts.tail))) {
+    return parts.head;
+  }
+  if (
+    provider === "antigravity" &&
+    (window.kind === "session" || window.kind === "weekly" || window.kind === "monthly")
+  ) {
+    return label;
+  }
+  return undefined;
+}
+
+/**
+ * For pooled `other` windows whose label was encoded as `<pool> · <bucket>`,
+ * returns the provider's bucket name when distinct from the pool header.
+ */
+export function rateLimitCustomBucketName(
+  window: RuntimeRateLimitWindow,
+  provider?: string,
+): string | undefined {
+  if (window.kind !== "other") return undefined;
+  const label = window.label?.trim();
+  if (!label) return undefined;
+  const parts = splitPoolLabel(label);
+  if (!parts) return undefined;
+  const pool = rateLimitPoolName(window, provider);
+  return pool && parts.head === pool ? parts.tail : undefined;
+}
+
+function isGeminiPool(pool: string | undefined): boolean {
+  return Boolean(pool?.toLowerCase().includes("gemini"));
+}
+
+/**
+ * Groups pooled rate-limit windows so Gemini pools appear first, followed by
+ * other pools in first-seen order without interleaving, and orders windows
+ * within each pool by window duration/kind. Non-pooled snapshots keep their
+ * original order.
+ */
+export function sortRateLimitWindows(
+  windows: readonly RuntimeRateLimitWindow[],
+  provider?: string,
+): RuntimeRateLimitWindow[] {
+  const entries = windows.map((window, index) => ({
+    window,
+    index,
+    pool: rateLimitPoolName(window, provider),
+  }));
+  if (!entries.some((entry) => entry.pool !== undefined)) {
+    return [...windows];
+  }
+  const poolFirstIndex = new Map<string, number>();
+  for (const entry of entries) {
+    if (!entry.pool) continue;
+    const key = entry.pool.toLowerCase();
+    if (!poolFirstIndex.has(key)) {
+      poolFirstIndex.set(key, entry.index);
+    }
+  }
+  entries.sort((a, b) => {
+    const aGemini = isGeminiPool(a.pool);
+    const bGemini = isGeminiPool(b.pool);
+    if (aGemini !== bGemini) return aGemini ? -1 : 1;
+
+    const aKey = a.pool?.toLowerCase() ?? "";
+    const bKey = b.pool?.toLowerCase() ?? "";
+    if (aKey !== bKey) {
+      const aIdx = poolFirstIndex.get(aKey);
+      const bIdx = poolFirstIndex.get(bKey);
+      if (aIdx !== undefined && bIdx !== undefined) {
+        if (aIdx !== bIdx) return aIdx - bIdx;
+      } else if (aIdx !== undefined || bIdx !== undefined) {
+        return aIdx !== undefined ? -1 : 1;
+      }
+    }
+
+    const orderDiff =
+      RATE_LIMIT_WINDOW_ORDER[a.window.kind] - RATE_LIMIT_WINDOW_ORDER[b.window.kind];
+    if (orderDiff !== 0) return orderDiff;
+
+    const minuteDiff = a.window.window_minutes - b.window.window_minutes;
+    if (minuteDiff !== 0) return minuteDiff;
+
+    return a.index - b.index;
+  });
+  return entries.map((entry) => entry.window);
+}
+
 export const RATE_LIMIT_WARNING_PERCENT = 70;
 export const RATE_LIMIT_CRITICAL_PERCENT = 90;
 /** Usage this many points ahead of the elapsed time counts as over pace. */

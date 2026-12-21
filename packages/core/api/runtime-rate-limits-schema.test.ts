@@ -33,6 +33,22 @@ describe("RuntimeRateLimitsResponseSchema", () => {
     expect(rl?.credits?.balance).toBe("240");
   });
 
+  it("passes optional pool metadata through and degrades malformed pool values", () => {
+    const parsed = RuntimeRateLimitsResponseSchema.parse({
+      rate_limits: {
+        windows: [
+          { kind: "session", window_minutes: 300, pool: "Gemini Models" },
+          { kind: "weekly", window_minutes: 10080, pool: 42 },
+        ],
+        observed_at: "2026-12-18T00:00:00Z",
+      },
+    });
+    expect(parsed.rate_limits?.windows.map((w) => w.pool)).toEqual([
+      "Gemini Models",
+      undefined,
+    ]);
+  });
+
   it("falls back to null when the snapshot itself is unusable", () => {
     expect(RuntimeRateLimitsResponseSchema.parse({ rate_limits: { windows: [] } })).toEqual({ rate_limits: null });
     expect(RuntimeRateLimitsResponseSchema.parse({ rate_limits: "nope" })).toEqual({ rate_limits: null });

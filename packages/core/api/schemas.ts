@@ -2500,6 +2500,7 @@ const RuntimeRateLimitWindowSchema = z.object({
     .enum(["session", "weekly", "weekly_opus", "weekly_sonnet", "monthly", "other"])
     .catch("other"),
   label: z.string().optional().catch(undefined),
+  pool: z.string().optional().catch(undefined),
   used_percent: z.number().optional().catch(undefined),
   window_minutes: z.number().default(0).catch(0),
   resets_at: z.string().optional().catch(undefined),

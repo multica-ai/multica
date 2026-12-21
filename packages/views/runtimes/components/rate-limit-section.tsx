@@ -18,7 +18,10 @@ import type {
 import { runtimeRateLimitsOptions } from "@multica/core/runtimes/queries";
 import {
   describeRateLimitWindow,
+  rateLimitCustomBucketName,
+  rateLimitPoolName,
   runtimeReportsRateLimits,
+  sortRateLimitWindows,
   tightestRateLimitWindow,
   type RateLimitTone,
   type RateLimitWindowView,
@@ -98,15 +101,21 @@ export function useRateLimitText() {
     });
   };
 
-  const windowLabel = (window: RuntimeRateLimitWindow) => {
-    if (window.label?.trim()) return window.label.trim();
+  /** The window's name, without the model pool it meters. */
+  const windowName = (window: RuntimeRateLimitWindow, provider?: string) => {
+    const pool = rateLimitPoolName(window, provider);
     switch (window.kind) {
       case "session":
+        if (pool && (window.window_minutes === 300 || window.window_minutes === 0)) {
+          return t(($) => $.rate_limits.window_five_hour_limit);
+        }
         return window.window_minutes > 0 && window.window_minutes % 60 === 0
           ? t(($) => $.rate_limits.window_session_hours, { hours: window.window_minutes / 60 })
           : t(($) => $.rate_limits.window_session);
       case "weekly":
-        return t(($) => $.rate_limits.window_weekly);
+        return pool
+          ? t(($) => $.rate_limits.window_weekly_limit)
+          : t(($) => $.rate_limits.window_weekly);
       case "weekly_opus":
         return t(($) => $.rate_limits.window_weekly_opus);
       case "weekly_sonnet":
@@ -114,11 +123,21 @@ export function useRateLimitText() {
       case "monthly":
         return t(($) => $.rate_limits.window_monthly);
       default:
-        return t(($) => $.rate_limits.window_generic);
+        return rateLimitCustomBucketName(window, provider) || t(($) => $.rate_limits.window_generic);
     }
   };
 
-  const shortLabel = (window: RuntimeRateLimitWindow) => {
+  /** The window's full name: its own name and, if any, the pool's (or provider label). */
+  const windowLabel = (window: RuntimeRateLimitWindow, provider?: string) => {
+    const pool = rateLimitPoolName(window, provider);
+    if (pool) return `${windowName(window, provider)} · ${pool}`;
+    if (window.label?.trim()) return window.label.trim();
+    return windowName(window, provider);
+  };
+
+  const shortLabel = (window: RuntimeRateLimitWindow, provider?: string) => {
+    const pool = rateLimitPoolName(window, provider);
+    if (pool) return pool;
     if (window.label?.trim()) return window.label.trim();
     switch (window.kind) {
       case "session":
@@ -178,16 +197,22 @@ export function useRateLimitText() {
     return null;
   };
 
-  return { t, windowLabel, shortLabel, reset, usage, usageShort, verdict, creditBalance };
+  return { t, windowName, windowLabel, shortLabel, reset, usage, usageShort, verdict, creditBalance };
 }
 
-export function useWindowViews(rateLimits: RuntimeRateLimits | null | undefined, now: number) {
+export function useWindowViews(
+  rateLimits: RuntimeRateLimits | null | undefined,
+  now: number,
+  provider?: string,
+) {
   return useMemo(
     () =>
       rateLimits
-        ? rateLimits.windows.map((w) => describeRateLimitWindow(w, rateLimits.observed_at, now))
+        ? sortRateLimitWindows(rateLimits.windows, provider).map((w) =>
+            describeRateLimitWindow(w, rateLimits.observed_at, now),
+          )
         : [],
-    [rateLimits, now],
+    [rateLimits, now, provider],
   );
 }
 
@@ -236,29 +261,48 @@ function Meter({
   );
 }
 
-function WindowRow({ view }: { view: RateLimitWindowView }) {
+function WindowRow({ view, provider }: { view: RateLimitWindowView; provider?: string }) {
   const text = useRateLimitText();
-  const label = text.windowLabel(view.window);
+  const label = text.windowLabel(view.window, provider);
+  const pool = rateLimitPoolName(view.window, provider);
   const verdict = text.verdict(view);
   const usage = text.usage(view);
   const reset = text.reset(view);
   return (
-    <div className="grid grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)_minmax(0,8.5rem)] items-center gap-x-5 px-4 py-3">
-      <span className="truncate text-label font-medium">{label}</span>
-      <div className="min-w-0 space-y-1.5">
+    <div className="grid grid-cols-[minmax(6.5rem,1fr)_auto] items-center gap-x-4 gap-y-2.5 px-4 py-3 @[36rem]/rate-limits:grid-cols-[minmax(0,10rem)_minmax(8rem,1fr)_minmax(0,12.5rem)]">
+      {pool ? (
+        // The pool goes on its own line: with the window name on one line
+        // the column would cut off the provider's pool name.
+        <span className="col-start-1 row-start-1 min-w-0">
+          <span className="block break-words text-label font-medium">
+            {text.windowName(view.window, provider)}
+          </span>
+          <span className="block text-caption break-words text-muted-foreground">{pool}</span>
+        </span>
+      ) : (
+        <span className="col-start-1 row-start-1 min-w-0 break-words text-label font-medium @[36rem]/rate-limits:truncate">
+          {label}
+        </span>
+      )}
+      <div className="col-span-2 row-start-2 min-w-0 space-y-1.5 @[36rem]/rate-limits:col-span-1 @[36rem]/rate-limits:col-start-2 @[36rem]/rate-limits:row-start-1">
         <Meter view={view} label={label} />
         {verdict && (
-          <p className={cn("truncate text-caption text-muted-foreground", TEXT_TONE[verdict.tone])}>
+          <p
+            className={cn(
+              "text-caption break-words text-muted-foreground @[36rem]/rate-limits:truncate",
+              TEXT_TONE[verdict.tone],
+            )}
+          >
             {verdict.text}
           </p>
         )}
       </div>
-      <div className="min-w-0 text-right">
-        <p className={cn("truncate text-body font-medium tabular-nums", TEXT_TONE[view.tone])}>
+      <div className="col-start-2 row-start-1 min-w-0 text-right @[36rem]/rate-limits:col-start-3">
+        <p className={cn("text-body font-medium tabular-nums", TEXT_TONE[view.tone])}>
           {usage ?? "—"}
         </p>
         {reset && (
-          <p className="truncate text-caption text-muted-foreground tabular-nums">{reset}</p>
+          <p className="text-caption break-words text-muted-foreground tabular-nums">{reset}</p>
         )}
       </div>
     </div>
@@ -271,7 +315,7 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   const now = useMinuteTick();
   const { data, isLoading } = useQuery(runtimeRateLimitsOptions(runtime.id));
   const rateLimits = data?.rate_limits ?? null;
-  const views = useWindowViews(rateLimits, now);
+  const views = useWindowViews(rateLimits, now, runtime.provider);
 
   if (isLoading) return <Skeleton className="h-32 w-full rounded-lg" />;
   if (!rateLimits || (views.length === 0 && !rateLimits.credits)) {
@@ -287,7 +331,7 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   const plan = planLabel(rateLimits.plan_type);
   const credits = rateLimits.credits;
   return (
-    <ObjectSectionCard>
+    <ObjectSectionCard className="@container/rate-limits">
       <div className="flex min-w-0 items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground">
         {plan && (
           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-foreground">
@@ -300,7 +344,7 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
         </span>
       </div>
       {views.map((view, index) => (
-        <WindowRow key={`${view.window.kind}-${index}`} view={view} />
+        <WindowRow key={`${view.window.kind}-${index}`} view={view} provider={runtime.provider} />
       ))}
       {credits && (
         <div className="flex items-center justify-between gap-4 px-4 py-3">
@@ -345,7 +389,7 @@ export function RateLimitCell({
     enabled: enabled && supported && !hasPrefetched,
   });
   const rateLimits = !enabled ? null : hasPrefetched ? prefetched : (data?.rate_limits ?? null);
-  const views = useWindowViews(rateLimits, now);
+  const views = useWindowViews(rateLimits, now, runtime.provider);
   const tightest = tightestRateLimitWindow(views);
   if (!enabled || !tightest) return <CollectionEmptyValue />;
 
@@ -356,7 +400,7 @@ export function RateLimitCell({
       ? text.t(($) => $.rate_limits.reset_short)
       : share !== undefined
         ? `${Math.round(share)}%`
-        : text.shortLabel(tightest.window);
+        : text.shortLabel(tightest.window, runtime.provider);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -401,7 +445,7 @@ export function RateLimitCell({
           const reset = text.reset(view);
           return (
             <p key={`${view.window.kind}-${index}`} className="tabular-nums">
-              {[text.windowLabel(view.window), usage, reset].filter(Boolean).join(" · ")}
+              {[text.windowLabel(view.window, runtime.provider), usage, reset].filter(Boolean).join(" · ")}
             </p>
           );
         })}

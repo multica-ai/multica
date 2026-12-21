@@ -5,11 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentRuntime, RuntimeRateLimitsResponse } from "@multica/core/types";
+import type { SupportedLocale } from "@multica/core/i18n";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
+import zhHansCommon from "../../locales/zh-Hans/common.json";
+import zhHansRuntimes from "../../locales/zh-Hans/runtimes.json";
+import frCommon from "../../locales/fr/common.json";
+import frRuntimes from "../../locales/fr/runtimes.json";
 
-const TEST_RESOURCES = { en: { common: enCommon, runtimes: enRuntimes } };
+const TEST_RESOURCES = {
+  en: { common: enCommon, runtimes: enRuntimes },
+  "zh-Hans": { common: zhHansCommon, runtimes: zhHansRuntimes },
+  fr: { common: frCommon, runtimes: frRuntimes },
+};
 
 const getRuntimeRateLimits = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/api", () => ({
@@ -56,11 +65,11 @@ const SNAPSHOT: RuntimeRateLimitsResponse = {
   },
 };
 
-function Wrapper({ children }: { children: ReactNode }) {
+function Wrapper({ children, locale = "en" }: { children: ReactNode; locale?: SupportedLocale }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <I18nProvider locale={locale} resources={TEST_RESOURCES}>
         {children}
       </I18nProvider>
     </QueryClientProvider>
@@ -167,6 +176,77 @@ describe("RateLimitSection", () => {
     render(<RateLimitSection runtime={{ ...RUNTIME, provider: "copilot" }} />, { wrapper: Wrapper });
     expect(await screen.findByText("Premium")).toBeInTheDocument();
     expect(screen.getByText("75% left")).toBeInTheDocument();
+  });
+
+  it("sorts structured and legacy Antigravity snapshots Gemini-first and localizes without truncation", async () => {
+    const antigravity: AgentRuntime = { ...RUNTIME, name: "Antigravity", provider: "antigravity" };
+    const structured: RuntimeRateLimitsResponse = {
+      rate_limits: {
+        plan_type: "",
+        status: "",
+        windows: [
+          { kind: "session", label: "Claude and GPT models · Five Hour Limit Remaining", pool: "Claude and GPT models", used_percent: 0, window_minutes: 300, status: "" },
+          { kind: "weekly", label: "Gemini Models · Weekly Limit Remaining", pool: "Gemini Models", used_percent: 41, window_minutes: 10080, resets_at: "2026-11-19T09:00:00Z", status: "" },
+          { kind: "weekly", label: "Claude and GPT models · Weekly Limit Remaining", pool: "Claude and GPT models", used_percent: 0, window_minutes: 10080, status: "" },
+          { kind: "session", label: "Gemini Models · Five Hour Limit Remaining", pool: "Gemini Models", used_percent: 10, window_minutes: 300, resets_at: "2026-11-16T14:00:00Z", status: "" },
+        ],
+        observed_at: "2026-11-16T11:44:00Z",
+      },
+    };
+    const legacy: RuntimeRateLimitsResponse = {
+      rate_limits: {
+        plan_type: "",
+        status: "",
+        windows: structured.rate_limits!.windows.map(({ pool: _pool, ...w }) => w),
+        observed_at: "2026-11-16T11:44:00Z",
+      },
+    };
+
+    for (const payload of [structured, legacy]) {
+      getRuntimeRateLimits.mockResolvedValue(payload);
+      const { unmount } = render(
+        <Wrapper locale="zh-Hans">
+          <RateLimitSection runtime={antigravity} />
+        </Wrapper>,
+      );
+      const meters = await screen.findAllByRole("meter");
+      expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+        "5 小时额度 · Gemini Models",
+        "每周额度 · Gemini Models",
+        "5 小时额度 · Claude and GPT models",
+        "每周额度 · Claude and GPT models",
+      ]);
+      expect(screen.getAllByText("5 小时额度")).toHaveLength(2);
+      expect(screen.getAllByText("每周额度")).toHaveLength(2);
+      expect(screen.getAllByText("Gemini Models")).toHaveLength(2);
+      expect(screen.getAllByText("Claude and GPT models")).toHaveLength(2);
+      expect(screen.queryByText(/Five Hour Limit Remaining|Weekly Limit Remaining/)).not.toBeInTheDocument();
+      for (const el of [...screen.getAllByText("5 小时额度"), ...screen.getAllByText("Claude and GPT models")]) {
+        expect(el).not.toHaveClass("truncate");
+      }
+      unmount();
+    }
+
+    getRuntimeRateLimits.mockResolvedValue(legacy);
+    render(
+      <Wrapper locale="fr">
+        <RateLimitSection runtime={antigravity} />
+      </Wrapper>,
+    );
+    const frMeters = await screen.findAllByRole("meter");
+    expect(frMeters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Limite de 5 heures · Gemini Models",
+      "Limite hebdomadaire · Gemini Models",
+      "Limite de 5 heures · Claude and GPT models",
+      "Limite hebdomadaire · Claude and GPT models",
+    ]);
+    for (const el of [
+      ...screen.getAllByText("Limite de 5 heures"),
+      ...screen.getAllByText("Limite hebdomadaire"),
+      ...screen.getAllByText("Claude and GPT models"),
+    ]) {
+      expect(el).not.toHaveClass("truncate");
+    }
   });
 });
 

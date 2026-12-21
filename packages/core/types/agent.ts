@@ -1193,6 +1193,11 @@ export interface RuntimeRateLimitWindow {
   kind: RuntimeRateLimitWindowKind;
   /** Optional provider-supplied bucket label (e.g. Antigravity pool or Copilot Premium). */
   label?: string;
+  /**
+   * The provider's own name for the model group the window meters, shown
+   * untranslated (Antigravity: "Gemini Models"). Absent when not reported.
+   */
+  pool?: string;
   /** 0-100; can run slightly past 100. Absent when the CLI did not say. */
   used_percent?: number;
   /** 0 when unknown. */

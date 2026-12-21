@@ -18,6 +18,8 @@ import {
 } from "@multica/core/runtimes";
 import {
   describeRateLimitWindow,
+  rateLimitPoolName,
+  sortRateLimitWindows,
   tightestRateLimitWindow,
   type RateLimitTone,
   type RateLimitWindowView,
@@ -175,7 +177,7 @@ export function partitionRuntimeQuotas(
   for (const runtime of runtimes) {
     const rateLimits = rateLimitsByRuntimeId[runtime.id];
     if (!rateLimits) continue;
-    const views = rateLimits.windows.map((w) =>
+    const views = sortRateLimitWindows(rateLimits.windows, runtime.provider).map((w) =>
       describeRateLimitWindow(w, rateLimits.observed_at, now),
     );
     if (views.length === 0 && !rateLimits.credits) continue;
@@ -215,13 +217,18 @@ export function partitionRuntimeQuotas(
 
 function PopoverWindowMeter({
   view,
+  provider,
+  pooled,
   muted,
 }: {
   view: RateLimitWindowView;
+  provider?: string;
+  pooled?: boolean;
   muted?: boolean;
 }) {
   const text = useRateLimitText();
-  const label = text.windowLabel(view.window);
+  const label = text.windowLabel(view.window, provider);
+  const displayLabel = pooled ? text.windowName(view.window, provider) : label;
   const usageShort = text.usageShort(view);
   const reset = view.hasReset ? null : text.reset(view);
   const verdict = !muted ? text.verdict(view) : null;
@@ -230,9 +237,20 @@ function PopoverWindowMeter({
 
   return (
     <div className="space-y-1">
-      <div className="flex items-baseline justify-between gap-2 text-caption">
-        <span className={cn("truncate", muted ? "text-muted-foreground" : "text-foreground")}>
-          {label}
+      <div
+        className={cn(
+          pooled
+            ? "flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-caption"
+            : "flex items-baseline justify-between gap-2 text-caption",
+        )}
+      >
+        <span
+          className={cn(
+            pooled ? "min-w-0 break-words" : "truncate",
+            muted ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {displayLabel}
         </span>
         <div className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
           <span
@@ -335,13 +353,34 @@ function PopoverRuntimeCard({
       </button>
 
       <div className="space-y-2 pl-[22px]">
-        {entry.views.map((view, idx) => (
-          <PopoverWindowMeter
-            key={`${view.window.kind}-${view.window.label ?? idx}`}
-            view={view}
-            muted={muted}
-          />
-        ))}
+        {entry.views.map((view, idx) => {
+          const pool = rateLimitPoolName(view.window, entry.runtime.provider);
+          const prevPool =
+            idx > 0
+              ? rateLimitPoolName(entry.views[idx - 1]!.window, entry.runtime.provider)
+              : undefined;
+          const showPoolHeader = pool !== undefined && pool !== prevPool;
+          return (
+            <div key={`${view.window.kind}-${view.window.pool ?? view.window.label ?? idx}`}>
+              {showPoolHeader && (
+                <p
+                  className={cn(
+                    "mb-1 text-micro font-medium break-words text-muted-foreground",
+                    idx > 0 && "pt-1",
+                  )}
+                >
+                  {pool}
+                </p>
+              )}
+              <PopoverWindowMeter
+                view={view}
+                provider={entry.runtime.provider}
+                pooled={pool !== undefined}
+                muted={muted}
+              />
+            </div>
+          );
+        })}
         {credits && (
           <div className="flex items-center justify-between text-caption text-muted-foreground">
             <span>{text.t(($) => $.rate_limits.credits)}</span>

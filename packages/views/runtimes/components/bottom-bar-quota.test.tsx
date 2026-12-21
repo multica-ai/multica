@@ -5,12 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentRuntime, RuntimeRateLimits } from "@multica/core/types";
+import type { SupportedLocale } from "@multica/core/i18n";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
+import zhHansCommon from "../../locales/zh-Hans/common.json";
+import zhHansRuntimes from "../../locales/zh-Hans/runtimes.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 
-const TEST_RESOURCES = { en: { common: enCommon, runtimes: enRuntimes } };
+const TEST_RESOURCES = {
+  en: { common: enCommon, runtimes: enRuntimes },
+  "zh-Hans": { common: zhHansCommon, runtimes: zhHansRuntimes },
+};
 
 const mocks = vi.hoisted(() => ({
   listRuntimes: vi.fn(),
@@ -91,7 +97,7 @@ function makeSnapshot(usedPercent: number, status: "" | "allowed" | "warning" | 
   };
 }
 
-function Wrapper({ children }: { children: ReactNode }) {
+function Wrapper({ children, locale = "en" }: { children: ReactNode; locale?: SupportedLocale }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const nav: NavigationAdapter = {
     push: mocks.push,
@@ -104,7 +110,7 @@ function Wrapper({ children }: { children: ReactNode }) {
   };
   return (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+      <I18nProvider locale={locale} resources={TEST_RESOURCES}>
         <NavigationProvider value={nav}>{children}</NavigationProvider>
       </I18nProvider>
     </QueryClientProvider>
@@ -304,5 +310,81 @@ describe("RuntimeQuotaStatus", () => {
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
     expect(mocks.listRuntimes).not.toHaveBeenCalled();
     expect(mocks.listRuntimeRateLimits).not.toHaveBeenCalled();
+  });
+
+  it("groups Antigravity pools Gemini-first with localized non-truncating window labels", async () => {
+    const agy = makeRuntime({
+      id: "rt-agy",
+      name: "Antigravity (MacBook)",
+      provider: "antigravity",
+    });
+    mocks.listRuntimes.mockResolvedValue([agy]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-agy": {
+          plan_type: "",
+          status: "",
+          windows: [
+            {
+              kind: "session",
+              label: "Claude and GPT models · Five Hour Limit Remaining",
+              used_percent: 0,
+              window_minutes: 300,
+              status: "allowed",
+            },
+            {
+              kind: "session",
+              label: "Gemini Models · Five Hour Limit Remaining",
+              used_percent: 10,
+              window_minutes: 300,
+              resets_at: new Date(NOW + 2 * 60 * 60_000).toISOString(),
+              status: "allowed",
+            },
+            {
+              kind: "weekly",
+              label: "Claude and GPT models · Weekly Limit Remaining",
+              used_percent: 0,
+              window_minutes: 10080,
+              status: "allowed",
+            },
+            {
+              kind: "weekly",
+              label: "Gemini Models · Weekly Limit Remaining",
+              used_percent: 41,
+              window_minutes: 10080,
+              resets_at: new Date(NOW + 72 * 60 * 60_000).toISOString(),
+              status: "allowed",
+            },
+          ],
+          observed_at: new Date(NOW - 60_000).toISOString(),
+        },
+      },
+    });
+
+    render(
+      <Wrapper locale="zh-Hans">
+        <RuntimeQuotaStatus wsId="ws-1" />
+      </Wrapper>,
+    );
+    const trigger = await screen.findByRole("button", { name: "运行时剩余用量" });
+    fireEvent.click(trigger);
+
+    const meters = await screen.findAllByRole("meter");
+    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "5 小时额度 · Gemini Models",
+      "每周额度 · Gemini Models",
+      "5 小时额度 · Claude and GPT models",
+      "每周额度 · Claude and GPT models",
+    ]);
+    expect(screen.getAllByText("Gemini Models")).toHaveLength(1);
+    expect(screen.getAllByText("Claude and GPT models")).toHaveLength(1);
+    expect(screen.getAllByText("5 小时额度")).toHaveLength(2);
+    expect(screen.getAllByText("每周额度")).toHaveLength(2);
+    expect(screen.getByText("Gemini Models")).not.toHaveClass("truncate");
+    expect(screen.getByText("Claude and GPT models")).not.toHaveClass("truncate");
+    for (const el of [...screen.getAllByText("5 小时额度"), ...screen.getAllByText("每周额度")]) {
+      expect(el).not.toHaveClass("truncate");
+    }
+    expect(screen.queryByText(/Five Hour Limit Remaining|Weekly Limit Remaining/)).not.toBeInTheDocument();
   });
 });
