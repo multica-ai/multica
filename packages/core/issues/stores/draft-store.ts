@@ -93,8 +93,6 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
     const shared = (d.shared && typeof d.shared === "object" ? d.shared : {}) as Record<string, unknown>;
     const manual = (d.manual && typeof d.manual === "object" ? d.manual : {}) as Record<string, unknown>;
     const agent = (d.agent && typeof d.agent === "object" ? d.agent : {}) as Record<string, unknown>;
-    const activeMode = d.activeMode === "agent" ? "agent" : "manual";
-
     const manualTitle = typeof manual.title === "string" ? manual.title : "";
     const manualDesc = typeof manual.description === "string" ? manual.description : "";
     const agentPrompt = typeof agent.prompt === "string" ? agent.prompt : "";
@@ -102,6 +100,15 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
     const hasManualTitle = manualTitle.trim() !== "";
     const hasManualDesc = manualDesc.trim() !== "";
     const hasAgentPrompt = agentPrompt.trim() !== "";
+
+    const activeMode =
+      d.activeMode === "agent"
+        ? "agent"
+        : d.activeMode === "manual"
+          ? "manual"
+          : !hasManualTitle && !hasManualDesc && hasAgentPrompt
+            ? "agent"
+            : "manual";
 
     let title: string;
     let description: string;
@@ -153,18 +160,25 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
       typeof agentActorId === "string" &&
       agentActorId !== "";
 
-    const useAgentActor =
-      hasValidAgentActor && (activeMode === "agent" || !hasValidManualAssignee);
-    const assigneeType = useAgentActor
-      ? agentActorType
-      : hasValidManualAssignee
-        ? manualAssigneeType
-        : undefined;
-    const assigneeId = useAgentActor
-      ? agentActorId
-      : hasValidManualAssignee
-        ? manualAssigneeId
-        : undefined;
+    // Strictly respect the last active mode's assignee: clearing the assignee
+    // in manual mode must stay unassigned instead of backfilling a stale actor
+    // from the agent slot (which could unexpectedly start an agent/squad run).
+    const assigneeType =
+      activeMode === "agent"
+        ? hasValidAgentActor
+          ? agentActorType
+          : undefined
+        : hasValidManualAssignee
+          ? manualAssigneeType
+          : undefined;
+    const assigneeId =
+      activeMode === "agent"
+        ? hasValidAgentActor
+          ? agentActorId
+          : undefined
+        : hasValidManualAssignee
+          ? manualAssigneeId
+          : undefined;
 
     const rawPick = manual.assigneePick as IssueCreateDraft["assigneePick"];
     const assigneePick =

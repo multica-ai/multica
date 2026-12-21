@@ -519,6 +519,83 @@ describe("issue draft store — legacy rehydrate", () => {
     expect(roundtrip.assigneeId).toBe("alice");
   });
 
+  it("keeps manual unassigned when user picked a squad in agent mode then switched to manual and cleared assignee", async () => {
+    localStorage.setItem(
+      "multica_issue_draft:manual-cleared-assignee",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { projectId: "proj-1", priority: "medium", dueDate: null, attachments: [] },
+            manual: {
+              title: "Draft without assignee",
+              description: "Wait before assigning",
+              status: "todo",
+              assigneeType: null,
+              assigneeId: null,
+              startDate: null,
+              labelIds: [],
+              propertyValues: {},
+            },
+            agent: {
+              prompt: "",
+              actorType: "squad",
+              actorId: "jsquad",
+            },
+            activeMode: "manual",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("manual-cleared-assignee", "ws_mca");
+    await flush();
+    await flush();
+
+    const { draft } = useIssueDraftStore.getState();
+    expect(draft.title).toBe("Draft without assignee");
+    expect(draft.description).toBe("Wait before assigning");
+    expect(draft.assigneeType).toBeUndefined();
+    expect(draft.assigneeId).toBeUndefined();
+    expect(draft.assigneePick).toBeUndefined();
+
+    // Same invariant in reverse: activeMode === "agent" with no agent actor must
+    // not backfill a stale manual assignee.
+    localStorage.setItem(
+      "multica_issue_draft:agent-empty-actor",
+      JSON.stringify({
+        state: {
+          draft: {
+            shared: { attachments: [] },
+            manual: {
+              title: "",
+              description: "",
+              assigneeType: "member",
+              assigneeId: "alice",
+            },
+            agent: {
+              prompt: "Draft prompt without picked actor",
+              actorType: undefined,
+              actorId: undefined,
+            },
+            activeMode: "agent",
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    setCurrentWorkspace("agent-empty-actor", "ws_aea");
+    await flush();
+    await flush();
+
+    const agentEmpty = useIssueDraftStore.getState().draft;
+    expect(agentEmpty.description).toBe("Draft prompt without picked actor");
+    expect(agentEmpty.assigneeType).toBeUndefined();
+    expect(agentEmpty.assigneeId).toBeUndefined();
+    expect(agentEmpty.assigneePick).toBeUndefined();
+  });
+
   it("normalizes pre-L2 nested attachments and drops stale uploading placeholders", async () => {
     localStorage.setItem(
       "multica_issue_draft:gamma",

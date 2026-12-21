@@ -19,10 +19,11 @@ import enCommon from "../locales/en/common.json";
 import enModals from "../locales/en/modals.json";
 import enEditor from "../locales/en/editor.json";
 import enIssues from "../locales/en/issues.json";
+import enBilling from "../locales/en/billing.json";
 
 const TEST_RESOURCES = {
   // `editor` carries the shared upload-gate copy ("Uploading...").
-  en: { common: enCommon, modals: enModals, editor: enEditor, issues: enIssues },
+  en: { common: enCommon, modals: enModals, editor: enEditor, issues: enIssues, billing: enBilling },
 };
 
 function I18nWrapper({ children }: { children: ReactNode }) {
@@ -65,10 +66,12 @@ const mockSetKeepOpen = vi.hoisted(() => vi.fn());
 const mockToastCustom = vi.hoisted(() => vi.fn());
 const mockToastDismiss = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
+const mockToastSuccess = vi.hoisted(() => vi.fn());
 // Uploads flow through the module-level coordinator, which calls
 // `api.uploadFile(file, ctx, signal)` (MUL-5181 L2). Tests drive uploads by
 // mocking that call; it resolves a plain server Attachment row.
 const mockApiUploadFile = vi.hoisted(() => vi.fn());
+const mockStartWorkspaceTrial = vi.hoisted(() => vi.fn());
 
 const sourceContextPanelData = () => ({
   anchor_comment_id: "comment-source",
@@ -214,14 +217,26 @@ vi.mock("../navigation/context", () => ({
   useOptionalNavigation: () => ({ push: mockPush }),
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
-  useCurrentWorkspace: () => ({ name: "Test Workspace" }),
-  useWorkspacePaths: () => ({
-    issueDetail: (id: string) => `/ws-test/issues/${id}`,
-    settings: () => "/ws-test/settings",
-  }),
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
+    useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
+    useWorkspaceSlug: () => "ws-test",
+    useWorkspacePaths: () => ({
+      issueDetail: (id: string) => `/ws-test/issues/${id}`,
+      settings: () => "/ws-test/settings",
+    }),
+  };
+});
+
+vi.mock("@multica/core/auth", () => {
+  const useAuthStore = (select: (state: { user: { id: string } }) => unknown) =>
+    select({ user: { id: "user-1" } });
+  useAuthStore.getState = () => ({ user: { id: "user-1" } });
+  return { useAuthStore };
+});
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-test",
@@ -348,6 +363,7 @@ vi.mock("@multica/core/api", async () => {
       listProjects: mockListProjects,
       setIssueProperty: mockSetIssueProperty,
       uploadFile: mockApiUploadFile,
+      startWorkspaceTrial: mockStartWorkspaceTrial,
     },
     ApiError,
     parseWithFallback,
@@ -665,6 +681,7 @@ vi.mock("sonner", () => ({
     custom: mockToastCustom,
     dismiss: mockToastDismiss,
     error: mockToastError,
+    success: mockToastSuccess,
   },
 }));
 
@@ -673,10 +690,12 @@ import {
   CreateIssuePanel,
 } from "./create-issue";
 
-function renderModal(element: React.ReactElement) {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderModal(element: React.ReactElement, queryClient?: QueryClient) {
+  const qc =
+    queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   return render(
     <I18nWrapper>
       <QueryClientProvider client={qc}>{element}</QueryClientProvider>
@@ -2205,6 +2224,131 @@ describe("CreateIssueModal", () => {
       fireEvent.keyDown(title, { key: "Enter", metaKey: true });
       await Promise.resolve();
       expect(mockCreateIssue).not.toHaveBeenCalled();
+    });
+
+    it("retries the refused original file through the description editor after starting the Business trial (MUL-10771)", async () => {
+      const user = userEvent.setup();
+      const { memberListOptions } = await import("@multica/core/workspace/queries");
+      const { workspaceSubscriptionSummaryOptions } = await import("@multica/core/billing");
+
+      const qc = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      qc.setQueryData(memberListOptions("ws-test").queryKey, [
+        {
+          id: "member-1",
+          workspace_id: "ws-test",
+          user_id: "user-1",
+          role: "owner",
+          created_at: "2026-06-01T00:00:00Z",
+          name: "Alice",
+          email: "alice@example.test",
+          avatar_url: null,
+        },
+      ]);
+      qc.setQueryData(workspaceSubscriptionSummaryOptions("ws-test").queryKey, {
+        entitlement: {
+          workspaceId: "ws-test",
+          plan: "free",
+          status: "active",
+          seats: 1,
+          limits: {
+            autopilotRuns: { mode: "limited", limit: 10 },
+            storageBytes: { mode: "limited", limit: 1_000_000_000 },
+          },
+          currentPeriodEnd: null,
+          snapshotExpiresAt: null,
+          version: 1,
+        },
+        billingInterval: null,
+        humanMembers: 1,
+        seatCapacity: null,
+        cancelAtPeriodEnd: false,
+        graceUntil: null,
+        hasStripeCustomer: false,
+        availableActions: {
+          checkout: true,
+          portal: false,
+          purchaseSeats: false,
+          changePlan: false,
+          checkPlanChange: false,
+          purchaseAutopilotRuns: false,
+          startTrial: true,
+        },
+        autopilotAddon: null,
+        planChange: null,
+        trial: null,
+      });
+
+      mockApiUploadFile
+        .mockRejectedValueOnce(
+          new ApiError("Storage limit reached", 403, "Forbidden", {
+            code: "storage_limit_reached",
+            used_bytes: 1_000_000_000,
+            limit_bytes: 1_000_000_000,
+          }),
+        )
+        .mockResolvedValueOnce({
+          id: "22222222-3333-4444-5555-666666666666",
+          workspace_id: "ws-test",
+          issue_id: null,
+          comment_id: null,
+          chat_session_id: null,
+          chat_message_id: null,
+          uploader_type: "member",
+          uploader_id: "user-1",
+          filename: "test.txt",
+          url: "https://cdn.example.test/test.txt",
+          download_url: "https://cdn.example.test/test.txt",
+          markdown_url:
+            "https://app.example.test/api/attachments/22222222-3333-4444-5555-666666666666/download",
+          content_type: "text/plain",
+          size_bytes: 4,
+          created_at: "2026-06-12T00:00:00Z",
+        });
+      mockStartWorkspaceTrial.mockResolvedValueOnce({
+        entitlement: {
+          plan: "business",
+          seats: 1,
+          limits: { storageBytes: { mode: "limited", limit: 50_000_000_000 } },
+        },
+        seatCapacity: null,
+        availableActions: { purchaseSeats: false, startTrial: false },
+      });
+
+      renderModal(
+        <CreateIssuePanel onClose={vi.fn()} isExpanded={false} setIsExpanded={vi.fn()} />,
+        qc,
+      );
+
+      await user.click(screen.getByRole("button", { name: "Upload file" }));
+
+      expect(await screen.findByText("test.txt wasn't uploaded")).toBeInTheDocument();
+      const firstFile = mockApiUploadFile.mock.calls[0]?.[0];
+      expect(firstFile).toBeInstanceOf(File);
+
+      await user.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      expect(await screen.findByText("Your Business trial has started")).toBeInTheDocument();
+      expect(mockStartWorkspaceTrial).toHaveBeenCalledWith("storage_limit");
+
+      await user.click(screen.getByRole("button", { name: "Upload again" }));
+
+      await waitFor(() => expect(mockApiUploadFile).toHaveBeenCalledTimes(2));
+      expect(mockApiUploadFile.mock.calls[1]?.[0]).toBe(firstFile);
+      await waitFor(() => {
+        expect(mockDraftStore.draft.attachments).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              status: "uploaded",
+              filename: "test.txt",
+              attachment: expect.objectContaining({
+                id: "22222222-3333-4444-5555-666666666666",
+              }),
+            }),
+          ]),
+        );
+      });
+      expect(screen.queryByText("Your Business trial has started")).not.toBeInTheDocument();
     });
   });
 
