@@ -3,7 +3,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, CheckCircle2, ChevronRight, CircleHelp, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
+import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -18,6 +18,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
+import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
 
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
 // comment carrying a structured `question`; this card is how people answer
@@ -90,6 +91,7 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
 function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const registerCard = useRegisterOpenQuestionCard(entry.id);
   const agentName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
   const answer = useAnswerCommentQuestion(issueId);
   const dismissal = useDismissCommentQuestion(issueId);
@@ -186,7 +188,9 @@ function AgentQuestionCard({ issueId, entry, question }: { issueId: string; entr
 
   return (
     <div
+      ref={registerCard}
       data-testid="agent-question-card"
+      data-open-question-id={entry.id}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       className="mt-2.5 overflow-hidden rounded-lg border border-border bg-background outline-none"
@@ -543,28 +547,5 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
         ))}
       </div>
     </div>
-  );
-}
-
-/**
- * Issue header chip while agent questions wait for an answer. Clicking it
- * jumps to the oldest one; it hides itself when none is open.
- */
-export function IssueQuestionHeaderChip({ timeline, onJump }: { timeline: TimelineEntry[]; onJump: (commentId: string) => void }) {
-  const { t } = useT("issues");
-  const open = useMemo(() => timeline.filter(isOpenQuestion), [timeline]);
-  if (open.length === 0) return null;
-  return (
-    <button
-      type="button"
-      data-testid="issue-question-header-chip"
-      aria-label={t(($) => $.comment.question.header_chip, { count: open.length })}
-      onClick={() => onJump(open[0]!.id)}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-brand/28 bg-brand/7 px-2 text-caption font-medium text-foreground transition-colors hover:bg-brand/12 dark:border-brand/45 dark:bg-brand/12"
-    >
-      <CircleHelp className="size-3.5 text-brand" />
-      <span className="hidden sm:inline">{t(($) => $.comment.question.header_chip, { count: open.length })}</span>
-      <span className="tabular-nums sm:hidden">{open.length}</span>
-    </button>
   );
 }
