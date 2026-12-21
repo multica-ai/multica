@@ -490,7 +490,6 @@
     "description_usage": "Использовано {{used}} из {{limit}}. Удалите старые вложения из завершённых или закрытых задач, чтобы освободить место.",
     "options_label": "Удалить вложения, загруженные раньше",
     "option_days": "{{days}} дн. назад",
-    "option_year": "1 год назад",
     "estimate_label": "Освободится",
     "attachments_count_one": "{{count}} вложение",
     "attachments_count_few": "{{count}} вложения",

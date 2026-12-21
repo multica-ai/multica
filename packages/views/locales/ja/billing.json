@@ -445,7 +445,6 @@
     "description_usage": "現在 {{used}} / {{limit}} を使用中です。完了またはクローズ済みのタスクの古い添付ファイルを削除して容量を空けます。",
     "options_label": "この時期より前の添付ファイルを削除",
     "option_days": "{{days}} 日前",
-    "option_year": "1 年前",
     "estimate_label": "解放できる容量",
     "attachments_count_other": "添付ファイル {{count}} 件",
     "issues_count_other": "完了またはクローズ済みのタスク {{count}} 件から",

@@ -460,7 +460,6 @@
     "description_usage": "Você está usando {{used}} de {{limit}}. Exclua anexos antigos de tarefas concluídas ou fechadas para liberar espaço.",
     "options_label": "Excluir anexos enviados antes de",
     "option_days": "Há {{days}} dias",
-    "option_year": "Há 1 ano",
     "estimate_label": "Espaço a liberar",
     "attachments_count_one": "{{count}} anexo",
     "attachments_count_other": "{{count}} anexos",

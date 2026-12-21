@@ -131,9 +131,7 @@ export function StorageCleanupDialog({
                         : "border-surface-border hover:bg-accent/50",
                     )}
                   >
-                    {days === 365
-                      ? t(($) => $.storage_cleanup.option_year)
-                      : t(($) => $.storage_cleanup.option_days, { days })}
+                    {t(($) => $.storage_cleanup.option_days, { days })}
                   </button>
                 );
               })}

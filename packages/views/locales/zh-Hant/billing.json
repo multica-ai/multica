@@ -445,7 +445,6 @@
     "description_usage": "目前已用 {{used}} / {{limit}}，依時間一鍵釋放歷史附件空間。",
     "options_label": "清理以下時間之前的附件",
     "option_days": "{{days}} 天前",
-    "option_year": "1 年前",
     "estimate_label": "預計釋放空間",
     "attachments_count_other": "共 {{count}} 個附件",
     "issues_count_other": "來自 {{count}} 個已完成或已關閉的任務",

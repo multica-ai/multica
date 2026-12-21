@@ -460,7 +460,6 @@
     "description_usage": "You're using {{used}} of {{limit}}. Delete old attachments from issues that are done or closed to free space.",
     "options_label": "Delete attachments uploaded before",
     "option_days": "{{days}} days ago",
-    "option_year": "1 year ago",
     "estimate_label": "Space to free",
     "attachments_count_one": "{{count}} attachment",
     "attachments_count_other": "{{count}} attachments",

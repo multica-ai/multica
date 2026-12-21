@@ -460,7 +460,6 @@
     "description_usage": "Estás usando {{used}} de {{limit}}. Elimina adjuntos antiguos de incidencias completadas o cerradas para liberar espacio.",
     "options_label": "Eliminar adjuntos subidos antes de",
     "option_days": "Hace {{days}} días",
-    "option_year": "Hace 1 año",
     "estimate_label": "Espacio a liberar",
     "attachments_count_one": "{{count}} adjunto",
     "attachments_count_other": "{{count}} adjuntos",

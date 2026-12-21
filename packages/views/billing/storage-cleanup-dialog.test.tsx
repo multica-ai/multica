@@ -21,10 +21,10 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 import { StorageCleanupDialog } from "./storage-cleanup-dialog";
 
 const BYTES_BY_DAYS: Record<number, number> = {
+  7: 5_000_000_000,
   30: 4_200_000_000,
   90: 1_500_000_000,
   180: 0,
-  365: 0,
 };
 
 function renderDialog(onOpenChange = vi.fn()) {
@@ -89,7 +89,7 @@ describe("StorageCleanupDialog", () => {
     const user = userEvent.setup();
     renderDialog();
 
-    await user.click(await screen.findByRole("radio", { name: "1 year ago" }));
+    await user.click(await screen.findByRole("radio", { name: "180 days ago" }));
     expect(await screen.findByText("Nothing to delete in this range.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Free up space" })).toBeDisabled();
   });

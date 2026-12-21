@@ -460,7 +460,6 @@
     "description_usage": "Vous utilisez {{used}} sur {{limit}}. Supprimez les anciennes pièces jointes des tickets terminés ou fermés pour libérer de l'espace.",
     "options_label": "Supprimer les pièces jointes ajoutées avant",
     "option_days": "Il y a {{days}} jours",
-    "option_year": "Il y a 1 an",
     "estimate_label": "Espace libéré",
     "attachments_count_one": "{{count}} pièce jointe",
     "attachments_count_other": "{{count}} pièces jointes",

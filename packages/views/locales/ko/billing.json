@@ -445,7 +445,6 @@
     "description_usage": "현재 {{used}} / {{limit}} 사용 중입니다. 완료되었거나 닫힌 이슈의 오래된 첨부 파일을 삭제해 공간을 확보합니다.",
     "options_label": "이 시점 이전에 업로드된 첨부 파일 삭제",
     "option_days": "{{days}}일 전",
-    "option_year": "1년 전",
     "estimate_label": "확보할 공간",
     "attachments_count_other": "첨부 파일 {{count}}개",
     "issues_count_other": "완료되었거나 닫힌 이슈 {{count}}개",

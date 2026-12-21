@@ -11,7 +11,7 @@ import { storageUsageKeys } from "./storage-limit";
  */
 
 /** The ages the cleanup offers, in days. */
-export const STORAGE_CLEANUP_AGE_OPTIONS = [30, 90, 180, 365] as const;
+export const STORAGE_CLEANUP_AGE_OPTIONS = [7, 30, 90, 180] as const;
 export type StorageCleanupAge = (typeof STORAGE_CLEANUP_AGE_OPTIONS)[number];
 
 export const storageCleanupKeys = {
