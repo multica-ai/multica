@@ -69,7 +69,9 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	// Fail closed whenever invoked inside a daemon task context: if the daemon
 	// auth endpoint rejects the task token or is unreachable, refuse to invoke
 	// host `gh` rather than silently borrowing personal credentials.
-	if daemonPort != "" || taskToken != "" || strings.TrimSpace(os.Getenv("MULTICA_GH_PATH")) != "" {
+	if daemonPort != "" || taskToken != "" ||
+		strings.TrimSpace(os.Getenv("MULTICA_GH_PATH")) != "" ||
+		strings.TrimSpace(os.Getenv("MULTICA_GH_PROXY")) == "1" {
 		if daemonPort == "" || taskToken == "" {
 			fmt.Fprintln(os.Stderr, "[multica] gh blocked: missing active task credential for managed gh proxy")
 			os.Exit(1)
@@ -148,9 +150,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 }
 
 func resolveRealGHExecutable() string {
-	if explicit := strings.TrimSpace(os.Getenv("MULTICA_REAL_GH_PATH")); explicit != "" {
-		if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
-			return explicit
+	for _, envKey := range []string{"MULTICA_REAL_GH_PATH", "MULTICA_GH_REAL_BIN"} {
+		if explicit := strings.TrimSpace(os.Getenv(envKey)); explicit != "" {
+			if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
+				return explicit
+			}
 		}
 	}
 	rawPath := os.Getenv("PATH")
@@ -224,7 +228,7 @@ func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
 	for _, kv := range base {
 		key, val, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if auth.Mode == "bot" && (upper == "GH_TOKEN" || upper == "GITHUB_TOKEN") {
+		if auth.Mode == "bot" && (upper == "GH_TOKEN" || upper == "GITHUB_TOKEN" || upper == "GH_ENTERPRISE_TOKEN" || upper == "GITHUB_ENTERPRISE_TOKEN") {
 			continue
 		}
 		if (auth.Mode == "host_fallback" || auth.Mode == "host") && upper == "GH_CONFIG_DIR" {

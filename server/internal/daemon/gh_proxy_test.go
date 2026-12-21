@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
@@ -619,5 +624,560 @@ func TestParseGHPRViewJSON_RollupAndCheckRuns(t *testing.T) {
 	}
 	if sItem.ChecksRollupState != "PENDING" {
 		t.Fatalf("unknown status context rollup = %q, want PENDING", sItem.ChecksRollupState)
+	}
+}
+
+func TestClearActiveRepoCheckoutTask_CleansGHTokenCacheAndLarkProxy(t *testing.T) {
+	d := New(Config{
+		ServerBaseURL:  "http://127.0.0.1:1",
+		WorkspacesRoot: t.TempDir(),
+	}, discardLogger())
+	defer d.closeLarkProxy()
+
+	taskCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.registerActiveRepoCheckoutTask("mat_cleanup_tok", activeRepoCheckoutTask{
+		WorkspaceID: "ws-clean",
+		TaskID:      "task-clean-1",
+		TaskCtx:     taskCtx,
+		turnCancel:  cancel,
+	})
+	d.storeGHRepoToken("task-clean-1", "https://github.com/org-a/repo-a", "ghs_cached_before_end")
+	if _, ok := d.cachedGHRepoToken("task-clean-1", "https://github.com/org-a/repo-a"); !ok {
+		t.Fatal("expected GH repo token to be cached before task cleanup")
+	}
+
+	binding, active, err := d.registerLarkProxyIfTaskActive("mat_cleanup_tok", "task-clean-1", "http://127.0.0.1:9999/api/apps/lark/proxy", "gw_tok_1")
+	if err != nil || !active || binding.ProxyAddress == "" {
+		t.Fatalf("registerLarkProxyIfTaskActive = (%+v, %v, %v), want active binding", binding, active, err)
+	}
+
+	d.clearActiveRepoCheckoutTask("mat_cleanup_tok")
+
+	if tok, ok := d.cachedGHRepoToken("task-clean-1", "https://github.com/org-a/repo-a"); ok {
+		t.Fatalf("expected GH repo token cache to be evicted on task end, got %q", tok)
+	}
+	if _, stillActive, regErr := d.registerLarkProxyIfTaskActive("mat_cleanup_tok", "task-clean-1", "http://127.0.0.1:9999/api/apps/lark/proxy", "gw_tok_1"); regErr != nil || stillActive {
+		t.Fatalf("expected inactive task after clearActiveRepoCheckoutTask, got active=%v err=%v", stillActive, regErr)
+	}
+	d.larkProxyMu.Lock()
+	proxy := d.larkProxy
+	d.larkProxyMu.Unlock()
+	if proxy == nil {
+		t.Fatal("expected daemon lark proxy to exist")
+	}
+	proxy.mu.Lock()
+	_, stillRegistered := proxy.routesByTask["task-clean-1"]
+	proxy.mu.Unlock()
+	if stillRegistered {
+		t.Fatal("expected Lark proxy route to be unregistered on task end")
+	}
+}
+
+// TestRunTaskUnifiedGHProxy_WarmReuseColdRepoSwitchRevokeAndPRSync verifies
+// end-to-end (with the real compiled `multica` CLI binary and a live localhost
+// daemon health server) that cold-start and warm-pooled sessions share the same
+// per-repo dynamic `gh` proxy without later shim/PATH writes overwriting it:
+//   - Warm-pooled Claude reuses the same PID across turns, switches repos
+//     within one turn via `"$MULTICA_GH_PATH"` and `"$MULTICA_CLI_PATH" gh`
+//     even after PATH reordering, falls back to personal local `gh` + syncs PRs
+//     for external repos, isolates bare `gh`, fails closed while parked/idle,
+//     evicts cached tokens on task end, and enforces revocation + cross-user
+//     blocking on Turn 2;
+//   - Cold non-pooled OpenCode with warmPool enabled uses the same per-repo
+//     proxy (not overwritten by PrepareColdManagedGHEnv);
+//   - Paused cross-user runs isolate all host credentials and emit the
+//     unavailable prompt;
+//   - Explicit `custom_env.GH_TOKEN` preserves static credentials, isolates
+//     ambient host credentials, omits MULTICA_GH_PATH/MULTICA_GH_PROXY, reuses
+//     warm PID, and emits the custom_env prompt.
+func TestRunTaskUnifiedGHProxy_WarmReuseColdRepoSwitchRevokeAndPRSync(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixtures")
+	}
+	home := t.TempDir()
+	redirectTestHome(t, home)
+
+	// Build the real multica CLI binary once so `multica repo gh-proxy` and
+	// `multica gh` execute the real overlay + dynamic proxy code end to end.
+	realMulticaBin := filepath.Join(t.TempDir(), "multica")
+	buildCmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", realMulticaBin, "../../cmd/multica")
+	buildCmd.Env = append(os.Environ(), testGoBuildCacheEnv...)
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build ../../cmd/multica: %v\n%s", err, out)
+	}
+	origResolve := resolveSelfExecutable
+	t.Cleanup(func() { resolveSelfExecutable = origResolve })
+	resolveSelfExecutable = func() (string, error) { return realMulticaBin, nil }
+
+	hostGHConfig := filepath.Join(t.TempDir(), "host-gh-config")
+	if err := os.MkdirAll(hostGHConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostGHConfig, "hosts.yml"), []byte("github.com:\n  oauth_token: ghp_host_cfg_secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_TOKEN", "ghp_host_gh_token")
+	t.Setenv("GITHUB_TOKEN", "ghp_host_github_token")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "ghp_host_ent_token")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "ghp_host_github_ent_token")
+	t.Setenv("GH_CONFIG_DIR", hostGHConfig)
+
+	realGHBinDir := t.TempDir()
+	realGH := filepath.Join(realGHBinDir, "gh")
+	writeTestExecutable(t, realGH, []byte(`#!/bin/sh
+has_host_cfg="no"
+if [ -n "$GH_CONFIG_DIR" ] && [ -f "$GH_CONFIG_DIR/hosts.yml" ]; then
+  has_host_cfg="yes"
+fi
+if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
+  if [ "$has_host_cfg" != "yes" ]; then
+    echo "missing host config" >&2
+    exit 1
+  fi
+  echo "https://github.com/ext/open-source/pull/77"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  for a in "$@"; do
+    if [ "$a" = "--json" ]; then
+      printf '{"number":77,"title":"External PR","state":"OPEN","isDraft":false,"url":"https://github.com/ext/open-source/pull/77","headRefOid":"sha77","createdAt":"2026-12-20T10:00:00Z","updatedAt":"2026-12-20T10:05:00Z","statusCheckRollup":[]}\n'
+      exit 0
+    fi
+  done
+fi
+printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
+  "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" "$has_host_cfg"
+`))
+	t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var repoARevoked atomic.Bool
+	var repoBSeq atomic.Int32
+	var syncMu sync.Mutex
+	var syncedPRs []SyncGitHubPRItem
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/github/repo-token"):
+			var req struct {
+				RepoURL string `json:"repo_url"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			switch strings.ToLower(req.RepoURL) {
+			case "https://github.com/org-a/repo-a":
+				if repoARevoked.Load() {
+					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_repo_a_t1"})
+			case "https://github.com/org-b/repo-b":
+				n := repoBSeq.Add(1)
+				tok := "ghs_repo_b_t1"
+				if n >= 2 {
+					tok = "ghs_repo_b_t2"
+				}
+				_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: tok})
+			default:
+				_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
+			}
+		case strings.Contains(r.URL.Path, "/github/sync-prs"):
+			var body struct {
+				PullRequests []SyncGitHubPRItem `json:"pull_requests"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			syncMu.Lock()
+			syncedPRs = append(syncedPRs, body.PullRequests...)
+			syncMu.Unlock()
+			_, _ = w.Write([]byte(`{"synced":1}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer apiSrv.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
+	defer pool.Close()
+
+	workspacesRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
+		workspacesRoot = resolved
+	}
+
+	captureDir := t.TempDir()
+	fakeClaude := filepath.Join(t.TempDir(), "fake-claude-unified.sh")
+	writeTestExecutable(t, fakeClaude, []byte(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "2.1.78 (Claude Code)"
+    exit 0
+  fi
+done
+turn=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  turn=$((turn + 1))
+  echo "$$" >> "`+captureDir+`/claude-pids.log"
+  printf '%s\n' "$line" > "`+captureDir+`/claude-prompt-${turn}.txt"
+  printf '%s' "$MULTICA_GH_PATH" > "`+captureDir+`/claude-gh-path-${turn}.txt"
+  printf '%s' "$MULTICA_GH_PROXY" > "`+captureDir+`/claude-gh-proxy-${turn}.txt"
+  printf '%s' "$MULTICA_CLI_PATH" > "`+captureDir+`/claude-cli-path.txt"
+  printf '%s' "$MULTICA_TASK_ENV_FILE" > "`+captureDir+`/claude-task-env-file.txt"
+  (
+    # Simulate a macOS login shell reordering PATH ahead of .multica-shims.
+    export PATH="`+realGHBinDir+`:$PATH"
+    if "$MULTICA_GH_PATH" pr view -R org-a/repo-a 10 > "`+captureDir+`/claude-repo-a-${turn}.txt" 2>&1; then
+      echo "ok" > "`+captureDir+`/claude-repo-a-${turn}.rc"
+    else
+      echo "blocked" > "`+captureDir+`/claude-repo-a-${turn}.rc"
+    fi
+    if "$MULTICA_CLI_PATH" gh pr view -R org-b/repo-b 20 > "`+captureDir+`/claude-repo-b-${turn}.txt" 2>&1; then
+      echo "ok" > "`+captureDir+`/claude-repo-b-${turn}.rc"
+    else
+      echo "blocked" > "`+captureDir+`/claude-repo-b-${turn}.rc"
+    fi
+    if "$MULTICA_GH_PATH" pr create -R ext/open-source --title "Fix" > "`+captureDir+`/claude-ext-pr-${turn}.txt" 2>&1; then
+      echo "ok" > "`+captureDir+`/claude-ext-pr-${turn}.rc"
+    else
+      echo "blocked" > "`+captureDir+`/claude-ext-pr-${turn}.rc"
+    fi
+    gh pr view -R org-a/repo-a 10 > "`+captureDir+`/claude-raw-gh-${turn}.txt" 2>&1
+  )
+  printf '{"type":"system","subtype":"init","session_id":"sess-unified-1"}\n'
+  printf '{"type":"result","subtype":"success","session_id":"sess-unified-1","result":"ok"}\n'
+done
+`))
+
+	fakeOpenCode := filepath.Join(t.TempDir(), "fake-opencode-unified.sh")
+	writeTestExecutable(t, fakeOpenCode, []byte(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "1.2.15"
+  exit 0
+fi
+cat > "`+captureDir+`/oc-prompt.txt"
+printf '%s' "$MULTICA_GH_PATH" > "`+captureDir+`/oc-gh-path.txt"
+printf '%s' "$MULTICA_GH_PROXY" > "`+captureDir+`/oc-gh-proxy.txt"
+(
+  export PATH="`+realGHBinDir+`:$PATH"
+  "$MULTICA_GH_PATH" pr view -R org-a/repo-a 10 > "`+captureDir+`/oc-repo-a.txt" 2>&1
+  "$MULTICA_CLI_PATH" gh pr view -R org-b/repo-b 20 > "`+captureDir+`/oc-repo-b.txt" 2>&1
+  gh pr view -R org-a/repo-a 10 > "`+captureDir+`/oc-raw-gh.txt" 2>&1
+)
+printf '{"type":"step_start","timestamp":1000,"sessionID":"ses_oc_u","part":{"type":"step-start"}}\n'
+printf '{"type":"text","timestamp":1001,"sessionID":"ses_oc_u","part":{"type":"text","text":"ok"}}\n'
+printf '{"type":"step_finish","timestamp":1002,"sessionID":"ses_oc_u","part":{"type":"step-finish","reason":"stop"}}\n'
+`))
+
+	fakeClaudeSimple := filepath.Join(t.TempDir(), "fake-claude-simple.sh")
+	writeTestExecutable(t, fakeClaudeSimple, []byte(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "2.1.78 (Claude Code)"
+    exit 0
+  fi
+done
+turn=0
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  turn=$((turn + 1))
+  tag="${TEST_CASE_TAG:-default}"
+  echo "$$" >> "`+captureDir+`/${tag}-pids.log"
+  printf '%s\n' "$line" > "`+captureDir+`/${tag}-prompt-${turn}.txt"
+  printf '%s' "$MULTICA_GH_PATH" > "`+captureDir+`/${tag}-gh-path-${turn}.txt"
+  printf '%s' "$MULTICA_GH_PROXY" > "`+captureDir+`/${tag}-gh-proxy-${turn}.txt"
+  if gh pr view -R org-a/repo-a 10 > "`+captureDir+`/${tag}-plain-gh-${turn}.txt" 2>&1; then
+    echo "ok" > "`+captureDir+`/${tag}-plain-gh-${turn}.rc"
+  else
+    echo "blocked" > "`+captureDir+`/${tag}-plain-gh-${turn}.rc"
+  fi
+  if [ -n "$MULTICA_GH_PATH" ]; then
+    if "$MULTICA_GH_PATH" pr view -R org-a/repo-a 10 >/dev/null 2>&1; then
+      echo "ok" > "`+captureDir+`/${tag}-managed-path-${turn}.rc"
+    else
+      echo "blocked" > "`+captureDir+`/${tag}-managed-path-${turn}.rc"
+    fi
+  fi
+  if "$MULTICA_CLI_PATH" gh pr view -R org-a/repo-a 10 >/dev/null 2>&1; then
+    echo "ok" > "`+captureDir+`/${tag}-cli-gh-${turn}.rc"
+  else
+    echo "blocked" > "`+captureDir+`/${tag}-cli-gh-${turn}.rc"
+  fi
+  printf '{"type":"system","subtype":"init","session_id":"sess-simple-%s"}\n' "$tag"
+  printf '{"type":"result","subtype":"success","session_id":"sess-simple-%s","result":"ok"}\n' "$tag"
+done
+`))
+
+	d := &Daemon{
+		client:          NewClient(apiSrv.URL),
+		logger:          logger,
+		warmPool:        pool,
+		sessionMCPProxy: newDaemonSessionMCPProxy(true, logger),
+		workspaces: map[string]*workspaceState{
+			"ws-u":      {settings: json.RawMessage(`{"agent_git_identity_mode":"bot"}`)},
+			"ws-paused": {settings: json.RawMessage(`{"agent_git_identity_mode":"bot","github_enabled":false}`)},
+		},
+		activeEnvRoots: make(map[string]int),
+	}
+	defer d.closeSessionMCPProxy()
+
+	healthMux := http.NewServeMux()
+	healthMux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
+	healthMux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthSrv := &http.Server{Handler: healthMux}
+	go func() { _ = healthSrv.Serve(ln) }()
+	defer healthSrv.Close()
+
+	healthPort := ln.Addr().(*net.TCPAddr).Port
+	d.cfg = Config{
+		WorkspacesRoot: workspacesRoot,
+		AgentTimeout:   20 * time.Second,
+		ServerBaseURL:  apiSrv.URL,
+		HealthPort:     healthPort,
+		Agents: map[string]AgentEntry{
+			"claude":   {Path: fakeClaude},
+			"opencode": {Path: fakeOpenCode},
+		},
+	}
+
+	readTrim := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(captureDir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+
+	// 1. Warm-pooled Claude Turn 1 (personal local runtime): multi-repo switch + external local fallback + PR sync.
+	t1 := Task{
+		ID:                   "u-t1",
+		AuthToken:            "mat_u_t1",
+		WorkspaceID:          "ws-u",
+		RuntimeID:            "rt-u",
+		RuntimeMode:          "local",
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "owner-1",
+		IssueID:              "issue-u",
+		AgentID:              "agent-u",
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{ID: "agent-u", Name: "BotAgent"},
+	}
+	res1, err := d.runTask(t.Context(), t1, "claude", 0, logger)
+	if err != nil || res1.Status != "completed" {
+		t.Fatalf("warm turn 1 failed: %q %v", res1.Status, err)
+	}
+	if got := readTrim("claude-gh-proxy-1.txt"); got != "1" {
+		t.Fatalf("turn 1 MULTICA_GH_PROXY = %q, want 1", got)
+	}
+	if !strings.Contains(readTrim("claude-gh-path-1.txt"), ghShimDirName) {
+		t.Fatalf("turn 1 MULTICA_GH_PATH was overwritten: %q", readTrim("claude-gh-path-1.txt"))
+	}
+	if got := readTrim("claude-repo-a-1.txt"); got != "GH_TOKEN=ghs_repo_a_t1|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("turn 1 repo-a = %q", got)
+	}
+	if got := readTrim("claude-repo-b-1.txt"); got != "GH_TOKEN=ghs_repo_b_t1|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("turn 1 repo-b = %q", got)
+	}
+	if got := readTrim("claude-ext-pr-1.rc"); got != "ok" {
+		t.Fatalf("turn 1 external PR fallback rc = %q (out=%q)", got, readTrim("claude-ext-pr-1.txt"))
+	}
+	syncMu.Lock()
+	if len(syncedPRs) != 1 || syncedPRs[0].RepoOwner != "ext" || syncedPRs[0].RepoName != "open-source" || syncedPRs[0].Number != 77 {
+		t.Fatalf("turn 1 syncedPRs = %+v, want ext/open-source#77", syncedPRs)
+	}
+	syncMu.Unlock()
+	if got := readTrim("claude-raw-gh-1.txt"); got != "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("turn 1 bare gh after PATH reorder leaked host creds: %q", got)
+	}
+	p1 := readTrim("claude-prompt-1.txt")
+	if !strings.Contains(p1, "MULTICA_GH_PATH") || !strings.Contains(p1, `MULTICA_CLI_PATH\" gh`) || !strings.Contains(p1, "fall back to local") {
+		t.Fatalf("turn 1 prompt missing unified proxy + fallback instructions:\n%s", p1)
+	}
+
+	// Between turns: cached tokens for u-t1 MUST be evicted, and idle MULTICA_GH_PATH / `multica gh` MUST fail closed.
+	if _, ok := d.cachedGHRepoToken("u-t1", "https://github.com/org-a/repo-a"); ok {
+		t.Fatal("task 1 GH token cache was not evicted after turn 1")
+	}
+	idleGHPath := readTrim("claude-gh-path-1.txt")
+	idleCLIPath := readTrim("claude-cli-path.txt")
+	idleEnvFile := readTrim("claude-task-env-file.txt")
+	for _, cmd := range []*exec.Cmd{
+		exec.Command(idleGHPath, "pr", "view", "-R", "org-a/repo-a", "10"),
+		exec.Command(idleCLIPath, "gh", "pr", "view", "-R", "org-a/repo-a", "10"),
+	} {
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"MULTICA_CLI_PATH=" + idleCLIPath,
+			"MULTICA_DAEMON_PORT=" + strings.TrimPrefix(ln.Addr().String(), "127.0.0.1:"),
+			agent.ManagedGHProxyEnv + "=1",
+			agent.ManagedGHPathEnv + "=" + idleGHPath,
+			agent.TaskEnvFileEnv + "=" + idleEnvFile,
+		}
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("idle %v must fail closed, got: %s", cmd.Args, out)
+		}
+	}
+
+	// 2. Warm-pooled Claude Turn 2 (SAME PID, cross-user initiator, org-a/repo-a revoked, org-b/repo-b rotated).
+	repoARevoked.Store(true)
+	t2 := Task{
+		ID:                   "u-t2",
+		AuthToken:            "mat_u_t2",
+		WorkspaceID:          "ws-u",
+		RuntimeID:            "rt-u",
+		RuntimeMode:          "local",
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "other-member-2",
+		IssueID:              "issue-u",
+		AgentID:              "agent-u",
+		PriorSessionID:       res1.SessionID,
+		PriorWorkDir:         res1.WorkDir,
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{ID: "agent-u", Name: "BotAgent"},
+	}
+	res2, err := d.runTask(t.Context(), t2, "claude", 0, logger)
+	if err != nil || res2.Status != "completed" {
+		t.Fatalf("warm turn 2 failed: %q %v", res2.Status, err)
+	}
+	pids := strings.Fields(readTrim("claude-pids.log"))
+	if len(pids) != 2 || pids[0] != pids[1] {
+		t.Fatalf("expected warm Claude PID reuse across dynamic proxy turns, got pids=%v", pids)
+	}
+	if got := readTrim("claude-repo-a-2.rc"); got != "blocked" {
+		t.Fatalf("turn 2 revoked repo-a must be blocked (no stale cache or host fallback), got rc=%q out=%q", got, readTrim("claude-repo-a-2.txt"))
+	}
+	if got := readTrim("claude-repo-b-2.txt"); got != "GH_TOKEN=ghs_repo_b_t2|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("turn 2 rotated repo-b = %q", got)
+	}
+	if got := readTrim("claude-ext-pr-2.rc"); got != "blocked" {
+		t.Fatalf("turn 2 cross-user external PR must be blocked, got rc=%q out=%q", got, readTrim("claude-ext-pr-2.txt"))
+	}
+	syncMu.Lock()
+	if len(syncedPRs) != 1 {
+		t.Fatalf("cross-user turn 2 must not trigger PR sync, syncedPRs=%+v", syncedPRs)
+	}
+	syncMu.Unlock()
+
+	// 3. Cold non-pooled OpenCode with warmPool enabled: same per-repo proxy (never overwritten by PrepareColdManagedGHEnv).
+	repoARevoked.Store(false)
+	ocTask := Task{
+		ID:                   "u-oc-1",
+		AuthToken:            "mat_u_oc_1",
+		WorkspaceID:          "ws-u",
+		RuntimeID:            "rt-u",
+		RuntimeMode:          "local",
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "owner-1",
+		IssueID:              "issue-oc",
+		AgentID:              "agent-oc",
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{ID: "agent-oc", Name: "BotAgent"},
+	}
+	resOC, err := d.runTask(t.Context(), ocTask, "opencode", 0, logger)
+	if err != nil || resOC.Status != "completed" {
+		t.Fatalf("cold opencode failed: %q %v", resOC.Status, err)
+	}
+	if got := readTrim("oc-gh-proxy.txt"); got != "1" {
+		t.Fatalf("opencode MULTICA_GH_PROXY = %q, want 1", got)
+	}
+	if !strings.Contains(readTrim("oc-gh-path.txt"), ghShimDirName) {
+		t.Fatalf("opencode MULTICA_GH_PATH overwritten: %q", readTrim("oc-gh-path.txt"))
+	}
+	if got := readTrim("oc-repo-a.txt"); got != "GH_TOKEN=ghs_repo_a_t1|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("opencode repo-a = %q", got)
+	}
+	if got := readTrim("oc-repo-b.txt"); got != "GH_TOKEN=ghs_repo_b_t2|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("opencode repo-b = %q", got)
+	}
+	if got := readTrim("oc-raw-gh.txt"); got != "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
+		t.Fatalf("opencode bare gh leaked host creds: %q", got)
+	}
+
+	// 4. Paused cross-user task (HealthPort > 0): fail-closed on every gh entry + unavailable prompt.
+	d.cfg.Agents["claude"] = AgentEntry{Path: fakeClaudeSimple}
+	pausedTask := Task{
+		ID:                   "u-paused-1",
+		AuthToken:            "mat_u_paused_1",
+		WorkspaceID:          "ws-paused",
+		RuntimeID:            "rt-u",
+		RuntimeMode:          "local",
+		RuntimeOwnerID:       "owner-1",
+		InitiatorID:          "other-member-2",
+		IssueID:              "issue-paused",
+		AgentID:              "agent-paused",
+		AgentGitIdentityMode: "bot",
+		Agent:                &AgentData{ID: "agent-paused", Name: "BotAgent", CustomEnv: map[string]string{"TEST_CASE_TAG": "paused"}},
+	}
+	resPaused, err := d.runTask(t.Context(), pausedTask, "claude", 0, logger)
+	if err != nil || resPaused.Status != "completed" {
+		t.Fatalf("paused cross-user task failed: %q %v", resPaused.Status, err)
+	}
+	for _, rcFile := range []string{"paused-plain-gh-1.rc", "paused-managed-path-1.rc", "paused-cli-gh-1.rc"} {
+		if got := readTrim(rcFile); got != "blocked" {
+			t.Fatalf("paused cross-user %s = %q, want blocked", rcFile, got)
+		}
+	}
+	pausedPrompt := readTrim("paused-prompt-1.txt")
+	if strings.Contains(pausedPrompt, "MULTICA_GH_PATH") || !strings.Contains(pausedPrompt, "unavailable") {
+		t.Fatalf("paused cross-user prompt mismatch:\n%s", pausedPrompt)
+	}
+
+	// 5. Explicit custom_env.GH_TOKEN (HealthPort > 0, warm reuse across 2 turns):
+	// preserves static token, strips ambient host creds, does not set proxy/MULTICA_GH_PATH.
+	makeCustomTask := func(id, priorSess, priorDir string) Task {
+		return Task{
+			ID:                   id,
+			AuthToken:            "mat_" + id,
+			WorkspaceID:          "ws-u",
+			RuntimeID:            "rt-u",
+			RuntimeMode:          "local",
+			RuntimeOwnerID:       "owner-1",
+			InitiatorID:          "other-member-2",
+			IssueID:              "issue-custom",
+			AgentID:              "agent-custom",
+			PriorSessionID:       priorSess,
+			PriorWorkDir:         priorDir,
+			AgentGitIdentityMode: "bot",
+			Agent: &AgentData{
+				ID:   "agent-custom",
+				Name: "BotAgent",
+				CustomEnv: map[string]string{
+					"TEST_CASE_TAG": "custom",
+					"GH_TOKEN":      "ghp_custom_explicit_777",
+				},
+			},
+		}
+	}
+	resC1, err := d.runTask(t.Context(), makeCustomTask("u-c1", "", ""), "claude", 0, logger)
+	if err != nil || resC1.Status != "completed" {
+		t.Fatalf("custom_env turn 1 failed: %q %v", resC1.Status, err)
+	}
+	resC2, err := d.runTask(t.Context(), makeCustomTask("u-c2", resC1.SessionID, resC1.WorkDir), "claude", 0, logger)
+	if err != nil || resC2.Status != "completed" {
+		t.Fatalf("custom_env turn 2 failed: %q %v", resC2.Status, err)
+	}
+	customPids := strings.Fields(readTrim("custom-pids.log"))
+	if len(customPids) != 2 || customPids[0] != customPids[1] {
+		t.Fatalf("expected warm PID reuse with custom_env.GH_TOKEN under HealthPort>0, got pids=%v", customPids)
+	}
+	wantCustomGH := "GH_TOKEN=ghp_custom_explicit_777|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no"
+	for _, turnNum := range []string{"1", "2"} {
+		if got := readTrim("custom-plain-gh-" + turnNum + ".txt"); got != wantCustomGH {
+			t.Fatalf("custom_env turn %s gh = %q, want %q", turnNum, got, wantCustomGH)
+		}
+		if got := readTrim("custom-gh-path-" + turnNum + ".txt"); got != "" {
+			t.Fatalf("custom_env turn %s must not set MULTICA_GH_PATH, got %q", turnNum, got)
+		}
+		if got := readTrim("custom-gh-proxy-" + turnNum + ".txt"); got != "" {
+			t.Fatalf("custom_env turn %s must not set MULTICA_GH_PROXY, got %q", turnNum, got)
+		}
+	}
+	customPrompt := readTrim("custom-prompt-1.txt")
+	if strings.Contains(customPrompt, "MULTICA_GH_PATH") || !strings.Contains(customPrompt, "configured environment credentials") {
+		t.Fatalf("custom_env prompt mismatch:\n%s", customPrompt)
 	}
 }
