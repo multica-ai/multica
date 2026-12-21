@@ -318,15 +318,23 @@ describe("Project Workbench 4-block redesign", () => {
     });
   });
 
-  it("Block 4: workbench storage persists expanded mode and active tab per project", () => {
-    expect(readSavedWorkbenchTab("proj-a")).toBe("overview");
+  it("Block 4: workbench storage defaults new projects to Issues while preserving prior tab and expanded choices per project", () => {
+    expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     expect(readSavedWorkbenchExpanded("proj-a")).toBe(false);
 
-    saveWorkbenchTab("proj-a", "issues");
+    // Selecting Overview on proj-a persists Overview for proj-a without affecting new proj-b.
+    saveWorkbenchTab("proj-a", "overview");
     saveWorkbenchExpanded("proj-a", true);
 
-    expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
+    expect(readSavedWorkbenchTab("proj-a")).toBe("overview");
+    expect(readSavedWorkbenchTab("proj-b")).toBe("issues");
     expect(readSavedWorkbenchExpanded("proj-a")).toBe(true);
     expect(readSavedWorkbenchExpanded("proj-b")).toBe(false);
+
+    // Switching back to Issues persists Issues; corrupted storage falls back to Issues.
+    saveWorkbenchTab("proj-a", "issues");
+    expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
+    window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
+    expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
   });
 });
