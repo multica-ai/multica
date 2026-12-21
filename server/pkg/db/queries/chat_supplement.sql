@@ -84,6 +84,14 @@ WHERE s.workspace_id = @workspace_id AND s.message_id = ANY(@message_ids::uuid[]
   AND s.status = 'delivered'
   AND t.session_id = @session_id AND t.runtime_id = @runtime_id;
 
+-- name: ListChatGuidanceDeliveredByOtherAgent :many
+SELECT DISTINCT s.message_id FROM chat_task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+WHERE s.workspace_id = @workspace_id
+  AND s.message_id = ANY(@message_ids::uuid[])
+  AND s.status = 'delivered'
+  AND t.agent_id <> @agent_id;
+
 -- name: DeleteChatTaskSupplementsByWorkspace :exec
 DELETE FROM chat_task_supplement WHERE workspace_id = $1;
 

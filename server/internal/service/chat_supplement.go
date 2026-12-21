@@ -320,6 +320,20 @@ func (s *TaskService) settleRetainedSupplementsWithoutRetryTx(
 	if err != nil {
 		return out, fmt.Errorf("load chat session for retained supplements: %w", err)
 	}
+	if IsProjectLeadClearedTask(task) {
+		for _, row := range rows {
+			dr, restoreErr := RestoreUndeliveredChatSupplementToDraftTx(
+				ctx, q, session.ID, task.ID, row.MessageID, row.AuthorID,
+			)
+			if restoreErr != nil {
+				return out, restoreErr
+			}
+			if dr != nil {
+				out.RestoredDrafts = append(out.RestoredDrafts, *dr)
+			}
+		}
+		return out, nil
+	}
 	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, s, q, session)
 	return handoffOrRestoreChatSupplementsTx(ctx, s, q, task, session, sessionActive, proj, hasProj, rows, true)
 }

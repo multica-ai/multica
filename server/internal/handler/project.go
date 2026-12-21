@@ -1167,6 +1167,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 									clearedCancelledTasks = cancelled
 									clearedSupplementSettlement = settlement
 								}
+								if _, markErr := qtx.MarkPendingReceiptsForLeadClear(r.Context(), sess.ID); markErr != nil {
+									writeError(w, http.StatusInternalServerError, "failed to mark pending project chat receipts for lead clear")
+									return
+								}
 							}
 							clearedChatSessionID = sess.ID
 						} else if !errors.Is(getErr, pgx.ErrNoRows) {

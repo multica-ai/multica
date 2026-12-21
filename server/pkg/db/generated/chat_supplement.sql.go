@@ -144,6 +144,41 @@ func (q *Queries) HasChatTaskAssistantOutcome(ctx context.Context, taskID pgtype
 	return exists, err
 }
 
+const listChatGuidanceDeliveredByOtherAgent = `-- name: ListChatGuidanceDeliveredByOtherAgent :many
+SELECT DISTINCT s.message_id FROM chat_task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+WHERE s.workspace_id = $1
+  AND s.message_id = ANY($2::uuid[])
+  AND s.status = 'delivered'
+  AND t.agent_id <> $3
+`
+
+type ListChatGuidanceDeliveredByOtherAgentParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	MessageIds  []pgtype.UUID `json:"message_ids"`
+	AgentID     pgtype.UUID   `json:"agent_id"`
+}
+
+func (q *Queries) ListChatGuidanceDeliveredByOtherAgent(ctx context.Context, arg ListChatGuidanceDeliveredByOtherAgentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listChatGuidanceDeliveredByOtherAgent, arg.WorkspaceID, arg.MessageIds, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var message_id pgtype.UUID
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatGuidanceInProviderSession = `-- name: ListChatGuidanceInProviderSession :many
 SELECT s.message_id FROM chat_task_supplement s
 JOIN agent_task_queue t ON t.id = s.task_id

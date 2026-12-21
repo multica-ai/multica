@@ -1135,6 +1135,37 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: MarkPendingReceiptsForLeadClear :many
+-- Stamps project_lead_cleared onto already-stopped or already-failed turns on
+-- a Project's main chat that are still awaiting a late daemon cancel-ack,
+-- supplement ack/reject, or retained-retry settlement. Even if the owner later
+-- re-binds Lead A or Lead B before that receipt arrives, undelivered
+-- supplements can only restore to draft once and delivered supplements stay in
+-- history without ever re-enqueueing.
+UPDATE agent_task_queue t
+SET context = COALESCE(t.context, '{}'::jsonb) || '{"project_lead_cleared": true}'::jsonb
+WHERE t.chat_session_id = $1
+  AND t.status IN ('cancelled', 'failed')
+  AND (
+      t.chat_finalize_deferred_at IS NOT NULL
+      OR EXISTS (
+          SELECT 1 FROM chat_task_supplement s
+          WHERE s.task_id = t.id
+            AND (
+                s.status IN ('pending', 'delivering')
+                OR (
+                    t.status = 'failed'
+                    AND s.status = 'withdrawn'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM agent_task_queue child
+                        WHERE child.retry_of_task_id = t.id
+                    )
+                )
+            )
+      )
+  )
+RETURNING *;
+
 -- name: GetAgentTask :one
 SELECT * FROM agent_task_queue
 WHERE id = $1;

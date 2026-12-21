@@ -1652,3 +1652,392 @@ func TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead(t *t
 		t.Fatalf("steer while A and B both running = %+v, want steered into taskB %s (not taskA %s)", steered, taskB, taskA)
 	}
 }
+
+// TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind
+// verifies Round 5 Must-fix #1 (P0): when the user clicks Stop on an active
+// turn that has a claimed-but-unacked ('delivering') supplement, THEN clears
+// Lead Agent, THEN re-binds Lead A or Lead B BEFORE late cancel-ack / reject /
+// delivered-ack arrives, stale instructions never re-enqueue: undelivered
+// guidance restores to draft exactly once and delivered guidance stays only in
+// history — matching the reverse order (receipt before re-bind).
+func TestProjectWorkbench_StopBeforeClearLead_BidirectionalLateReceiptsAndRebind(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	type tc struct {
+		name           string
+		rebindToB      bool
+		receiptBefore  bool
+		receiptPattern string // "cancel_ack", "reject_then_cancel_ack", "delivered_ack_then_cancel_ack"
+	}
+	cases := []tc{
+		{name: "stop_clear_rebindA_then_cancel_ack", rebindToB: false, receiptBefore: false, receiptPattern: "cancel_ack"},
+		{name: "stop_clear_rebindB_then_cancel_ack", rebindToB: true, receiptBefore: false, receiptPattern: "cancel_ack"},
+		{name: "stop_clear_rebindA_then_reject_and_cancel_ack", rebindToB: false, receiptBefore: false, receiptPattern: "reject_then_cancel_ack"},
+		{name: "stop_clear_rebindB_then_reject_and_cancel_ack", rebindToB: true, receiptBefore: false, receiptPattern: "reject_then_cancel_ack"},
+		{name: "stop_clear_rebindA_then_delivered_ack_and_cancel_ack", rebindToB: false, receiptBefore: false, receiptPattern: "delivered_ack_then_cancel_ack"},
+		{name: "stop_clear_rebindB_then_delivered_ack_and_cancel_ack", rebindToB: true, receiptBefore: false, receiptPattern: "delivered_ack_then_cancel_ack"},
+		{name: "stop_clear_cancel_ack_then_rebindB", rebindToB: true, receiptBefore: true, receiptPattern: "cancel_ack"},
+		{name: "stop_clear_reject_and_cancel_ack_then_rebindB", rebindToB: true, receiptBefore: true, receiptPattern: "reject_then_cancel_ack"},
+		{name: "stop_clear_delivered_ack_and_cancel_ack_then_rebindB", rebindToB: true, receiptBefore: true, receiptPattern: "delivered_ack_then_cancel_ack"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, _ := newWorkbenchHandler(t, true)
+			rtA := dbfx.Runtime(t, "r5-p0-rt-a-"+c.name, testutil.Cols{"provider": "codex"})
+			rtB := dbfx.Runtime(t, "r5-p0-rt-b-"+c.name, testutil.Cols{"provider": "codex"})
+			agentA := dbfx.Agent(t, "R5 P0 Lead A "+c.name, rtA)
+			agentB := dbfx.Agent(t, "R5 P0 Lead B "+c.name, rtB)
+
+			var proj ProjectResponse
+			testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+				"title":         "R5 P0 " + c.name,
+				"lead_agent_id": agentA,
+			}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+			cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+			sessionID := *proj.ChatSessionID
+
+			// Start a steerable running turn on A with an existing task_message
+			// so Stop keeps P0 in history and defers only supplement settlement.
+			taskID := dbfx.Task(t, agentA, testutil.Cols{
+				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
+			})
+			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+			dbfx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + c.name,
+			})
+			dbfx.Insert(t, "task_message", testutil.Cols{
+				"task_id": taskID, "seq": 1, "type": "assistant", "content": "working...",
+			})
+			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			}), "taskId", taskID)).Want(http.StatusOK)
+
+			// Steer S1 and have A claim it (status = 'delivering', not yet acked).
+			sup1Text := "Claimed unacked guidance S1 " + c.name
+			var sent1 SendChatMessageResponse
+			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+				"content": sup1Text, "steer": true,
+			}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent1)
+			if !sent1.Steered {
+				t.Fatalf("expected S1 to steer into %s", taskID)
+			}
+			var claimed struct {
+				MessageID string `json:"comment_id"`
+			}
+			testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskID)).Want(http.StatusOK).JSON(&claimed)
+			if claimed.MessageID != sent1.MessageID {
+				t.Fatalf("claimed = %q, want %q", claimed.MessageID, sent1.MessageID)
+			}
+
+			// For the delivered-ack case, also add a second un-claimed ('pending')
+			// supplement S2 so we prove S1 stays in history ONLY while S2 restores
+			// to draft exactly once.
+			sup2Text := "Unclaimed guidance S2 " + c.name
+			if c.receiptPattern == "delivered_ack_then_cancel_ack" {
+				var sent2 SendChatMessageResponse
+				testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+					"content": sup2Text, "steer": true,
+				}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent2)
+				if !sent2.Steered {
+					t.Fatalf("expected S2 to steer into %s", taskID)
+				}
+			}
+
+			// 1. User clicks Stop FIRST (task becomes cancelled, waiting for cancel-ack).
+			if _, err := h.TaskService.CancelTaskWithResult(ctx, parseUUID(taskID), service.CancelTaskOptions{
+				UserInitiated: true,
+				CancelledBy: service.TaskCancellationActor{
+					Type: "member",
+					ID:   parseUUID(testUserID),
+					Name: "Test User",
+				},
+				ClientSupportsDraftRestore: true,
+			}); err != nil {
+				t.Fatalf("CancelTaskWithResult: %v", err)
+			}
+
+			// 2. User clears Lead Agent AFTER Stop.
+			testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+				"lead_agent_id": nil,
+			}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+			targetLead := agentA
+			targetRT := rtA
+			if c.rebindToB {
+				targetLead = agentB
+				targetRT = rtB
+			}
+
+			rebind := func() {
+				testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+					"lead_agent_id": targetLead,
+				}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+			}
+			deliverReceipt := func() {
+				switch c.receiptPattern {
+				case "cancel_ack":
+					testutil.Call(t, h.AckTaskCancelled, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/cancel-ack", map[string]any{}), "taskId", taskID)).Want(http.StatusOK)
+				case "reject_then_cancel_ack":
+					testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": false}), "taskId", taskID, "commentId", sent1.MessageID)).Want(http.StatusOK)
+					testutil.Call(t, h.AckTaskCancelled, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/cancel-ack", map[string]any{}), "taskId", taskID)).Want(http.StatusOK)
+				case "delivered_ack_then_cancel_ack":
+					testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}), "taskId", taskID, "commentId", sent1.MessageID)).Want(http.StatusOK)
+					testutil.Call(t, h.AckTaskCancelled, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/cancel-ack", map[string]any{}), "taskId", taskID)).Want(http.StatusOK)
+				}
+			}
+
+			if c.receiptBefore {
+				deliverReceipt()
+				rebind()
+			} else {
+				rebind()
+				deliverReceipt()
+			}
+
+			// In EVERY order and receipt pattern, zero tasks may be queued or claimable.
+			var activeCount int
+			_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID).Scan(&activeCount)
+			if activeCount != 0 {
+				t.Fatalf("expected 0 queued/active tasks after stop->clear->rebind, got %d", activeCount)
+			}
+			var claimResp struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			testutil.Call(t, h.ClaimTaskByRuntime, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+targetRT+"/tasks/claim", nil), "runtimeId", targetRT)).Want(http.StatusOK).JSON(&claimResp)
+			if claimResp.Task != nil {
+				t.Fatalf("re-bound Lead claimed stale task %s (%q), want nil", claimResp.Task.ID, claimResp.Task.ChatMessage)
+			}
+
+			restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+			if err != nil {
+				t.Fatalf("list restores: %v", err)
+			}
+			var s1InHistory int
+			_ = testPool.QueryRow(ctx, `SELECT count(*) FROM chat_message WHERE id = $1`, sent1.MessageID).Scan(&s1InHistory)
+
+			if c.receiptPattern == "delivered_ack_then_cancel_ack" {
+				if s1InHistory != 1 {
+					t.Fatalf("delivered S1 must remain in chat_message history, count=%d", s1InHistory)
+				}
+				if len(restores) != 1 || restores[0].Content != sup2Text {
+					t.Fatalf("restores = %+v, want exactly 1 restore for unclaimed S2 (%q) and none for delivered S1", restores, sup2Text)
+				}
+			} else {
+				if s1InHistory != 0 {
+					t.Fatalf("undelivered S1 must be removed from chat_message after draft restore, count=%d", s1InHistory)
+				}
+				if len(restores) != 1 || restores[0].Content != sup1Text {
+					t.Fatalf("restores = %+v, want exactly 1 restore for undelivered S1 (%q)", restores, sup1Text)
+				}
+			}
+		})
+	}
+}
+
+// TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandoffHistory
+// verifies Round 5 Must-fix #2 (P1): when Lead A confirms S1 ('delivered') and
+// S2 is still unclaimed ('pending'), BOTH orders (swap B then disconnect; AND
+// disconnect creating retry then swap B) keep S1 in handoff history rather than
+// B's pending current-turn instructions, while a same-Lead cold start still
+// retains the full [P0, S1, S2] input context.
+func TestProjectWorkbench_DisconnectRetryAndLeadSwap_ConfirmedSupplementInHandoffHistory(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	const handoffEndMarker = "[End Handoff Context]"
+
+	splitHandoffAndPending := func(t *testing.T, msg string) (handoffPart, pendingPart string) {
+		t.Helper()
+		idx := strings.Index(msg, handoffEndMarker)
+		if idx < 0 {
+			return "", msg
+		}
+		return msg[:idx+len(handoffEndMarker)], msg[idx+len(handoffEndMarker):]
+	}
+
+	claimOnRuntime := func(t *testing.T, h *Handler, rtID string) *AgentTaskResponse {
+		t.Helper()
+		var body struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, h.ClaimTaskByRuntime, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+rtID+"/tasks/claim", nil), "runtimeId", rtID)).Want(http.StatusOK).JSON(&body)
+		return body.Task
+	}
+
+	setupConfirmedAndPending := func(t *testing.T, suffix string) (
+		h *Handler, proj ProjectResponse, sessionID, taskRoot, agentA, agentB, rtA, rtB, rootText, s1Text, s2Text string,
+	) {
+		t.Helper()
+		h, _ = newWorkbenchHandler(t, true)
+		rtA = dbfx.Runtime(t, "r5-p1-rt-a-"+suffix, testutil.Cols{"provider": "codex"})
+		rtB = dbfx.Runtime(t, "r5-p1-rt-b-"+suffix, testutil.Cols{"provider": "codex"})
+		agentA = dbfx.Agent(t, "R5 P1 Lead A "+suffix, rtA)
+		agentB = dbfx.Agent(t, "R5 P1 Lead B "+suffix, rtB)
+
+		testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+			"title":         "R5 P1 " + suffix,
+			"lead_agent_id": agentA,
+		}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+		cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+		sessionID = *proj.ChatSessionID
+
+		rootText = "Original request P0 " + suffix
+		s1Text = "Confirmed supplement S1 " + suffix
+		s2Text = "Unclaimed supplement S2 " + suffix
+
+		taskRoot = dbfx.Task(t, agentA, testutil.Cols{
+			"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
+			"attempt": 1, "max_attempts": 2,
+		})
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id, originator_user_id=$2, accountable_user_id=$2, initiator_user_id=$2, originator_source='direct_human' WHERE id=$1`, taskRoot, testUserID)
+		dbfx.Insert(t, "chat_message", testutil.Cols{
+			"chat_session_id": sessionID, "task_id": taskRoot, "role": "user", "content": rootText,
+		})
+		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+		}), "taskId", taskRoot)).Want(http.StatusOK)
+
+		// S1: steered, claimed, and CONFIRMED ('delivered') by A.
+		var sent1 SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": s1Text, "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent1)
+		var c1 struct {
+			MessageID string `json:"comment_id"`
+		}
+		testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskRoot)).Want(http.StatusOK).JSON(&c1)
+		testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}), "taskId", taskRoot, "commentId", sent1.MessageID)).Want(http.StatusOK)
+
+		// S2: steered, still UNCLAIMED ('pending').
+		var sent2 SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": s2Text, "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent2)
+		if !sent2.Steered {
+			t.Fatalf("expected S2 to steer into %s", taskRoot)
+		}
+		return
+	}
+
+	t.Run("swap_to_B_first_then_disconnect_puts_S1_in_handoff_and_S2_in_pending", func(t *testing.T) {
+		h, proj, _, taskRoot, _, agentB, rtA, rtB, _, s1Text, s2Text := setupConfirmedAndPending(t, "swap-then-drop")
+
+		// Swap A -> B first, then A disconnects.
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+
+		if gotA := claimOnRuntime(t, h, rtA); gotA != nil {
+			t.Fatalf("stale Lead A claimed %s, want nil", gotA.ID)
+		}
+		gotB := claimOnRuntime(t, h, rtB)
+		if gotB == nil {
+			t.Fatal("expected Lead B to claim migrated S2 task")
+		}
+		handoff, pending := splitHandoffAndPending(t, gotB.ChatMessage)
+		if !strings.Contains(handoff, s1Text) {
+			t.Fatalf("expected confirmed S1 in B handoff history, got handoff=%q", handoff)
+		}
+		if strings.Contains(pending, s1Text) {
+			t.Fatalf("confirmed S1 leaked into B pending instructions: pending=%q", pending)
+		}
+		if !strings.Contains(pending, s2Text) {
+			t.Fatalf("expected unclaimed S2 in B pending instructions, got pending=%q", pending)
+		}
+	})
+
+	t.Run("disconnect_retry_first_then_swap_to_B_puts_S1_in_handoff_and_keeps_P0_and_S2_in_pending", func(t *testing.T) {
+		h, proj, _, taskRoot, _, agentB, rtA, rtB, rootText, s1Text, s2Text := setupConfirmedAndPending(t, "drop-then-swap")
+
+		// Disconnect FIRST -> creates retry child on A with chat_input_task_id = taskRoot.
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		// Swap A -> B AFTER retry was created.
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		if gotA := claimOnRuntime(t, h, rtA); gotA != nil {
+			t.Fatalf("stale Lead A claimed %s, want nil", gotA.ID)
+		}
+		gotB := claimOnRuntime(t, h, rtB)
+		if gotB == nil {
+			t.Fatal("expected Lead B to claim reassigned retry task")
+		}
+		handoff, pending := splitHandoffAndPending(t, gotB.ChatMessage)
+		if !strings.Contains(handoff, s1Text) {
+			t.Fatalf("expected confirmed S1 in B handoff history, got full=%q", gotB.ChatMessage)
+		}
+		if strings.Contains(handoff, rootText) || strings.Contains(handoff, s2Text) {
+			t.Fatalf("pending P0/S2 must not duplicate in handoff history: handoff=%q", handoff)
+		}
+		if strings.Contains(pending, s1Text) {
+			t.Fatalf("confirmed S1 leaked into B pending current-turn instructions: pending=%q", pending)
+		}
+		if !strings.Contains(pending, rootText) || !strings.Contains(pending, s2Text) {
+			t.Fatalf("expected original P0 and unclaimed S2 in B pending instructions, got pending=%q", pending)
+		}
+	})
+
+	t.Run("same_lead_cold_start_retry_keeps_full_P0_S1_S2_context", func(t *testing.T) {
+		h, _, sessionID, taskRoot, _, _, rtA, _, rootText, s1Text, s2Text := setupConfirmedAndPending(t, "same-lead-cold")
+
+		// Fail with no saved provider session so same Lead A cold-starts on retry.
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "", "", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		dbfx.Exec(t, `UPDATE chat_session SET session_id = NULL, work_dir = NULL WHERE id = $1`, sessionID)
+
+		gotA := claimOnRuntime(t, h, rtA)
+		if gotA == nil {
+			t.Fatal("expected Lead A to claim its own cold-start retry")
+		}
+		_, pending := splitHandoffAndPending(t, gotA.ChatMessage)
+		if !strings.Contains(pending, rootText) || !strings.Contains(pending, s1Text) || !strings.Contains(pending, s2Text) {
+			t.Fatalf("same-Lead cold start must keep full [P0, S1, S2] context, got ChatMessage=%q", gotA.ChatMessage)
+		}
+	})
+
+	t.Run("cross_lead_B_to_A_to_B_with_saved_B_session_still_moves_A_confirmed_S1_to_handoff", func(t *testing.T) {
+		h, proj, sessionID, taskRoot, _, agentB, _, rtB, rootText, s1Text, s2Text := setupConfirmedAndPending(t, "b-a-b-prior")
+
+		// Seed prior saved session state for B (as if B led the project earlier).
+		dbfx.Exec(t, `
+			INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir)
+			VALUES ($1, $2, $3, 'sess-b-earlier', '/tmp/b-earlier')
+			ON CONFLICT (chat_session_id, agent_id) DO UPDATE SET runtime_id = EXCLUDED.runtime_id, session_id = EXCLUDED.session_id, work_dir = EXCLUDED.work_dir
+		`, sessionID, agentB, rtB)
+
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		gotB := claimOnRuntime(t, h, rtB)
+		if gotB == nil {
+			t.Fatal("expected Lead B to claim reassigned retry task")
+		}
+		handoff, pending := splitHandoffAndPending(t, gotB.ChatMessage)
+		if !strings.Contains(handoff, s1Text) {
+			t.Fatalf("expected A-confirmed S1 in handoff history even when B has prior session, got full=%q", gotB.ChatMessage)
+		}
+		if strings.Contains(pending, s1Text) {
+			t.Fatalf("A-confirmed S1 leaked into B pending instructions: pending=%q", pending)
+		}
+		if !strings.Contains(pending, rootText) || !strings.Contains(pending, s2Text) {
+			t.Fatalf("expected P0 and unclaimed S2 in B pending instructions, got pending=%q", pending)
+		}
+	})
+}

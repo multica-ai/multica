@@ -4592,17 +4592,55 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
 		}
 
-		parts := make([]string, 0, len(unanswered))
+		allMessageIDs := make([]pgtype.UUID, 0, len(unanswered))
+		for _, m := range unanswered {
+			allMessageIDs = append(allMessageIDs, m.ID)
+		}
+		var otherAgentDelivered map[pgtype.UUID]bool
+		currentTurnMessages := unanswered
+		if cs.IsProjectMain && task.RetryOfTaskID.Valid && len(allMessageIDs) > 0 {
+			// When a failed turn's retry is reassigned across Project Lead
+			// Agents (A -> B), mid-turn guidance already confirmed ('delivered')
+			// by the outgoing Lead belongs in handoff history rather than B's
+			// pending current-turn instructions. The original prompt and any
+			// undelivered supplements stay in B's current-turn input, while a
+			// same-Lead cold start (t.agent_id == task.AgentID) keeps the full
+			// input batch intact.
+			deliveredByOther, delErr := h.Queries.ListChatGuidanceDeliveredByOtherAgent(r.Context(), db.ListChatGuidanceDeliveredByOtherAgentParams{
+				WorkspaceID: cs.WorkspaceID,
+				MessageIds:  allMessageIDs,
+				AgentID:     task.AgentID,
+			})
+			if delErr != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, delErr, "cross-lead guidance receipts", uuidToString(task.ID))
+			}
+			if len(deliveredByOther) > 0 {
+				otherAgentDelivered = make(map[pgtype.UUID]bool, len(deliveredByOther))
+				for _, id := range deliveredByOther {
+					otherAgentDelivered[id] = true
+				}
+				filtered := make([]db.ChatMessage, 0, len(unanswered))
+				for _, m := range unanswered {
+					if !otherAgentDelivered[m.ID] {
+						filtered = append(filtered, m)
+					}
+				}
+				currentTurnMessages = filtered
+			}
+		}
+
+		parts := make([]string, 0, len(currentTurnMessages))
 		// Batch attachment lookups instead of one query per unanswered message
 		// (N+1). The batch orders globally by created_at, so grouping by
 		// chat_message_id keeps each message's attachments in created_at order,
-		// and iterating unanswered below in its original order reproduces the
-		// exact append order of the previous per-message loop.
-		messageIDs := make([]pgtype.UUID, 0, len(unanswered))
-		for _, m := range unanswered {
+		// and iterating currentTurnMessages below in its original order
+		// reproduces the exact append order of the previous per-message loop.
+		messageIDs := make([]pgtype.UUID, 0, len(currentTurnMessages))
+		for _, m := range currentTurnMessages {
 			messageIDs = append(messageIDs, m.ID)
 		}
-		attsByMessage := make(map[string][]db.Attachment, len(unanswered))
+		attsByMessage := make(map[string][]db.Attachment, len(currentTurnMessages))
 		if len(messageIDs) > 0 {
 			atts, attErr := h.Queries.ListAttachmentsByChatMessageIDs(r.Context(), db.ListAttachmentsByChatMessageIDsParams{
 				Column1:     messageIDs,
@@ -4631,7 +4669,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				attsByMessage[mid] = append(attsByMessage[mid], a)
 			}
 		}
-		for _, m := range unanswered {
+		for _, m := range currentTurnMessages {
 			if strings.TrimSpace(m.Content) != "" {
 				parts = append(parts, m.Content)
 			}
@@ -4646,10 +4684,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ChatMessage = strings.Join(parts, "\n\n")
 		// Project Lead Agent hot-swap continuity (MUL-11612): when this agent
 		// starts a fresh provider session inside a Project main chat that
-		// already has prior conversation history, prepend a concise recent
-		// transcript so the incoming Lead picks up seamlessly with zero amnesia.
-		if cs.IsProjectMain && resp.PriorSessionID == "" && !service.IsProjectKickoffTask(*task) {
-			if handoff := h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs); handoff != "" {
+		// already has prior conversation history — or inherits a retried turn
+		// with guidance already confirmed by the outgoing Lead — prepend a
+		// concise recent transcript so the incoming Lead picks up seamlessly
+		// with zero amnesia while keeping prior-Lead guidance in history.
+		var handoff string
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
+			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+			if handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
 				} else {
@@ -4657,7 +4699,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 		}
-		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
+		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, currentTurnMessages)
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
 			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
@@ -4665,7 +4707,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				content:  *resp.ChatSkillMessage,
 			})
 		}
-		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" {
+		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" && len(messageIDs) > 0 {
 			// Keep the full input for cold starts and the daemon's local fresh
 			// retry. Only a positively identified provider session can omit
 			// guidance whose injection it already acknowledged.
@@ -4682,13 +4724,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				for _, id := range rows {
 					delivered[id] = true
 				}
-				resumeParts := make([]string, 0, len(unanswered))
-				for _, m := range unanswered {
+				resumeParts := make([]string, 0, len(currentTurnMessages))
+				for _, m := range currentTurnMessages {
 					if !delivered[m.ID] && strings.TrimSpace(m.Content) != "" {
 						resumeParts = append(resumeParts, m.Content)
 					}
 				}
 				resume := strings.Join(resumeParts, "\n\n")
+				if handoff != "" {
+					if resume != "" {
+						resume = handoff + "\n\n" + resume
+					} else {
+						resume = handoff
+					}
+				}
 				resp.ChatResumeMessage = &resume
 			}
 		}

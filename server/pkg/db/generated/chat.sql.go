@@ -2992,6 +2992,12 @@ WHERE m.chat_session_id = $1
   AND m.message_kind IN ('message', 'project_notice')
   AND (
     m.role <> 'user'
+    OR EXISTS (
+      SELECT 1
+      FROM chat_task_supplement s
+      WHERE s.message_id = m.id
+        AND s.status = 'delivered'
+    )
     OR (
       m.task_id IS NOT NULL
       AND EXISTS (
@@ -3028,7 +3034,8 @@ type ListRecentChatMessagesForHandoffRow struct {
 // Only already-settled conversation messages belong in handoff history. A user
 // message whose owning task is still queued/in-flight/deferred (or cancelled
 // without completing) has not been processed yet and must NOT be injected into
-// an earlier turn such as kickoff or a hot-swapped Lead's first reply.
+// an earlier turn such as kickoff or a hot-swapped Lead's first reply — unless
+// it is a mid-turn supplement already acknowledged ('delivered') by a prior Lead.
 func (q *Queries) ListRecentChatMessagesForHandoff(ctx context.Context, arg ListRecentChatMessagesForHandoffParams) ([]ListRecentChatMessagesForHandoffRow, error) {
 	rows, err := q.db.Query(ctx, listRecentChatMessagesForHandoff, arg.ChatSessionID, arg.Limit)
 	if err != nil {

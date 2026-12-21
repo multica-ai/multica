@@ -6719,9 +6719,16 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		if _, lerr := qtx.LockChatSessionForRuntimeBind(ctx, parent.ChatSessionID); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("task auto-retry: lock chat session: %w", lerr)
 		}
-		allow, aerr := s.chatSessionAllowsAgentRetry(ctx, qtx, parent)
-		if aerr != nil {
-			return nil, fmt.Errorf("task auto-retry: check chat session: %w", aerr)
+		if freshParent, ferr := qtx.GetAgentTask(ctx, parent.ID); ferr == nil {
+			parent = freshParent
+		}
+		allow := !IsProjectLeadClearedTask(parent)
+		if allow {
+			var aerr error
+			allow, aerr = s.chatSessionAllowsAgentRetry(ctx, qtx, parent)
+			if aerr != nil {
+				return nil, fmt.Errorf("task auto-retry: check chat session: %w", aerr)
+			}
 		}
 		if !allow {
 			settlement, serr := s.settleRetainedSupplementsWithoutRetryTx(ctx, qtx, parent)
