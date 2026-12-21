@@ -425,6 +425,12 @@ export type {
   SquadHandoffMode,
   SquadBrief,
   SquadBriefsResponse,
+  SquadExportSummary,
+  SquadExportMember,
+  SquadExportSkill,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
 } from "./squad";
 export { SQUAD_HANDOFF_ROUND_LIMIT, SQUAD_HANDOFF_DAILY_LIMIT } from "./squad";
 export type {
