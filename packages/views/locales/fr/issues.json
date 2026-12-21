@@ -688,7 +688,7 @@
     "task_tree_retry": "Réessayer",
     "task_tree_failed_short": "Échec du chargement",
     "task_tree_truncated_nodes": "Arborescence volumineuse : affichage des {{count}} premières tâches incluant le chemin actuel",
-    "task_tree_truncated_depth": "L'arborescence dépasse {{depth}} niveaux : affichage centré sur le chemin actuel",
+    "task_tree_truncated_depth": "L'arborescence dépasse {{levels}} niveaux : affichage centré sur le chemin actuel",
     "task_tree_dismiss_notice": "Fermer l'avertissement",
     "task_tree_zoom_out": "Zoom arrière",
     "task_tree_zoom_in": "Zoom avant",

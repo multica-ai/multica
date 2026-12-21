@@ -688,7 +688,7 @@
     "task_tree_retry": "Retry",
     "task_tree_failed_short": "Load failed",
     "task_tree_truncated_nodes": "Tree is large - showing the first {{count}} issues including the current path",
-    "task_tree_truncated_depth": "Tree exceeds {{depth}} levels - showing the current path window",
+    "task_tree_truncated_depth": "Tree exceeds {{levels}} levels - showing the current path window",
     "task_tree_dismiss_notice": "Dismiss notice",
     "task_tree_zoom_out": "Zoom out",
     "task_tree_zoom_in": "Zoom in",

@@ -288,6 +288,23 @@ describe("IssueTreeDialog", () => {
     expect(screen.getByText("Current Task")).toBeInTheDocument();
   });
 
+  it("counts levels in the depth notice like the footer summary", async () => {
+    mockApiObj.getIssueTree.mockResolvedValue({
+      root_id: "cur-1",
+      current_id: "cur-1",
+      truncated: true,
+      truncated_reason: "depth",
+      max_depth: 20,
+      nodes: [makeNode("cur-1", "TES-11", "Deep Task", null, "todo", 11)],
+    });
+    renderTreeDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByText("Tree exceeds 21 levels - showing the current path window"),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("shows dismissible truncation notice when server truncates large tree", async () => {
     mockApiObj.getIssueTree.mockResolvedValue({
       root_id: "cur-1",

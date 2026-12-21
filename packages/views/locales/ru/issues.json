@@ -709,7 +709,7 @@
     "task_tree_retry": "Повторить",
     "task_tree_failed_short": "Ошибка загрузки",
     "task_tree_truncated_nodes": "Дерево слишком большое: показаны первые {{count}} задач, включая текущий путь",
-    "task_tree_truncated_depth": "Глубина дерева превышает {{depth}} уровней: показан фрагмент вокруг текущего пути",
+    "task_tree_truncated_depth": "Глубина дерева превышает {{levels}} уровней: показан фрагмент вокруг текущего пути",
     "task_tree_dismiss_notice": "Скрыть уведомление",
     "task_tree_zoom_out": "Уменьшить",
     "task_tree_zoom_in": "Увеличить",

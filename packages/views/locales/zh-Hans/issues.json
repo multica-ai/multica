@@ -677,7 +677,7 @@
     "task_tree_retry": "重试",
     "task_tree_failed_short": "加载失败",
     "task_tree_truncated_nodes": "任务树较大，仅展示含当前路径在内的前 {{count}} 个任务",
-    "task_tree_truncated_depth": "任务树超过 {{depth}} 层，仅展示当前路径上下文",
+    "task_tree_truncated_depth": "任务树超过 {{levels}} 层，仅展示当前路径上下文",
     "task_tree_dismiss_notice": "关闭提示",
     "task_tree_zoom_out": "缩小",
     "task_tree_zoom_in": "放大",

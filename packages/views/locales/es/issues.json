@@ -667,7 +667,7 @@
     "task_tree_retry": "Reintentar",
     "task_tree_failed_short": "Error al cargar",
     "task_tree_truncated_nodes": "El árbol es grande: mostrando las primeras {{count}} tareas incluida la ruta actual",
-    "task_tree_truncated_depth": "El árbol supera {{depth}} niveles: mostrando la ventana de la ruta actual",
+    "task_tree_truncated_depth": "El árbol supera {{levels}} niveles: mostrando la ventana de la ruta actual",
     "task_tree_dismiss_notice": "Ocultar aviso",
     "task_tree_zoom_out": "Alejar",
     "task_tree_zoom_in": "Acercar",

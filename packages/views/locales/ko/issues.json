@@ -677,7 +677,7 @@
     "task_tree_retry": "다시 시도",
     "task_tree_failed_short": "불러오기 실패",
     "task_tree_truncated_nodes": "트리가 커서 현재 경로를 포함한 상위 {{count}}개 태스크만 표시합니다",
-    "task_tree_truncated_depth": "트리가 {{depth}}단계를 초과하여 현재 경로 주변만 표시합니다",
+    "task_tree_truncated_depth": "트리가 {{levels}}단계를 초과하여 현재 경로 주변만 표시합니다",
     "task_tree_dismiss_notice": "안내 닫기",
     "task_tree_zoom_out": "축소",
     "task_tree_zoom_in": "확대",

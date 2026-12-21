@@ -279,13 +279,20 @@ const StaticTreeNode = memo(function StaticTreeNode(props: TreeNodeCardProps) {
   );
 });
 
-function edgeStrokeProps(edge: LayoutTreeEdge) {
+// Edges are drawn opaque inside a translucent group: where many edges share a
+// segment (a parent with hundreds of children) they blend once as a layer
+// instead of stacking their transparency into a solid line.
+const EDGE_LAYERS = [
+  { onCurrentPath: false, opacity: 0.14, strokeWidth: 1.5 },
+  { onCurrentPath: true, opacity: 0.42, strokeWidth: 2 },
+] as const;
+
+function edgeLayerProps(layer: (typeof EDGE_LAYERS)[number]) {
   return {
+    opacity: layer.opacity,
     fill: "none",
-    stroke: edge.onCurrentPath
-      ? "color-mix(in oklab, var(--foreground) 42%, transparent)"
-      : "color-mix(in oklab, var(--foreground) 14%, transparent)",
-    strokeWidth: edge.onCurrentPath ? 2 : 1.5,
+    stroke: "var(--foreground)",
+    strokeWidth: layer.strokeWidth,
     strokeLinecap: "round" as const,
   };
 }
@@ -735,35 +742,34 @@ export function IssueTreeDialog({
   const renderTreeStage = () => {
     if (!model || !layout) return null;
 
-    const svgEdges = enableMotionTree ? (
-      <AnimatePresence initial={false}>
-        {layout.edges.map((edge) => (
-          <motion.path
-            key={edge.id}
-            initial={animateBranch ? { opacity: 0, d: edge.pathD } : false}
-            animate={{ opacity: 1, d: edge.pathD }}
-            exit={{
-              opacity: 0,
-              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-            }}
-            transition={
-              animateBranch
-                ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
-                : { duration: 0 }
-            }
-            {...edgeStrokeProps(edge)}
-          />
-        ))}
-      </AnimatePresence>
-    ) : (
-      layout.edges.map((edge) => (
-        <path
-          key={edge.id}
-          d={edge.pathD}
-          {...edgeStrokeProps(edge)}
-        />
-      ))
-    );
+    const renderEdges = (edges: LayoutTreeEdge[]) =>
+      enableMotionTree ? (
+        <AnimatePresence initial={false}>
+          {edges.map((edge) => (
+            <motion.path
+              key={edge.id}
+              initial={animateBranch ? { opacity: 0, d: edge.pathD } : false}
+              animate={{ opacity: 1, d: edge.pathD }}
+              exit={{
+                opacity: 0,
+                transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+              }}
+              transition={
+                animateBranch
+                  ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
+                  : { duration: 0 }
+              }
+            />
+          ))}
+        </AnimatePresence>
+      ) : (
+        edges.map((edge) => <path key={edge.id} d={edge.pathD} />)
+      );
+    const svgEdges = EDGE_LAYERS.map((layer) => (
+      <g key={layer.onCurrentPath ? "current-path" : "rest"} {...edgeLayerProps(layer)}>
+        {renderEdges(layout.edges.filter((edge) => edge.onCurrentPath === layer.onCurrentPath))}
+      </g>
+    ));
 
     const renderedNodes = layout.nodes.map((layoutNode) => {
       const node = layoutNode.model.data;
@@ -934,7 +940,9 @@ export function IssueTreeDialog({
                     count: data.nodes.length,
                   })
                 : t(($) => $.detail.task_tree_truncated_depth, {
-                    depth: data.max_depth ?? 20,
+                    // max_depth counts edges below the root; levels count the
+                    // root too, like the summary in the footer.
+                    levels: (data.max_depth ?? 20) + 1,
                   })}
             </span>
             <IconButton

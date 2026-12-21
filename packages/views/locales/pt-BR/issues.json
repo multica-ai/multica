@@ -688,7 +688,7 @@
     "task_tree_retry": "Tentar novamente",
     "task_tree_failed_short": "Falha ao carregar",
     "task_tree_truncated_nodes": "Árvore grande: exibindo as primeiras {{count}} tarefas incluindo o caminho atual",
-    "task_tree_truncated_depth": "A árvore excede {{depth}} níveis: exibindo a janela do caminho atual",
+    "task_tree_truncated_depth": "A árvore excede {{levels}} níveis: exibindo a janela do caminho atual",
     "task_tree_dismiss_notice": "Dispensar aviso",
     "task_tree_zoom_out": "Reduzir zoom",
     "task_tree_zoom_in": "Aumentar zoom",
