@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "不明なプラン"
+      "unknown": "不明なプラン",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "未契約",
@@ -100,7 +101,10 @@
       "title_with_seats": "サブスクリプションと席数",
       "renews_on": "{{date}} に更新",
       "ends_on": "{{date}} に終了",
-      "dashboard_history_meta": "分析履歴 {{days}} 日間"
+      "dashboard_history_meta": "分析履歴 {{days}} 日間",
+      "unlimited_members": "メンバー無制限・定額プラン",
+      "scale_savings_title": "Scale でコストを削減",
+      "scale_savings_description": "{{members}}の場合、Scale は定額 {{scalePrice}} で {{plan}}（{{currentPrice}}）よりお得で、メンバー数も無制限です。"
     },
     "upgrade": {
       "title": "アップグレード",
@@ -130,8 +134,24 @@
         "business_app_calls": "メンバー 1 人あたり毎月 1,500 回のアプリ呼び出し",
         "business_storage": "メンバー 1 人あたり 100 GB の添付ファイル容量",
         "business_dashboard": "365 日間の分析履歴",
-        "business_secret_scanning": "コメントのシークレットスキャン"
-      }
+        "business_secret_scanning": "コメントのシークレットスキャン",
+        "scale_everything": "Business の全機能",
+        "scale_members": "メンバー数無制限（定額）",
+        "scale_autopilots": "月間 {{limit}} 回のオートパイロット実行（共有）",
+        "scale_app_calls": "月間 {{limit}} 回のアプリ呼び出し（共有）",
+        "scale_storage": "{{size}} の添付ファイルストレージ（共有）",
+        "scale_dashboard": "{{days}}日間の分析履歴",
+        "scale_autopilots_fallback": "ワークスペース共有の月間オートパイロット枠",
+        "scale_app_calls_fallback": "ワークスペース共有の月間アプリ呼び出し枠",
+        "scale_storage_fallback": "ワークスペース共有の添付ファイルストレージ"
+      },
+      "flat_price_month": "{{price}} / 月",
+      "flat_price_year_monthly": "{{price}} / 月（年払い）",
+      "flat_price_year": "{{price}} / 年",
+      "total_for_members": "{{members}} 合計 {{price}} / 月",
+      "total_for_members_year": "{{members}} 合計 {{price}} / 年",
+      "members_with_pending": "{{members}} + {{pending}}",
+      "flat_members_note": "メンバー無制限・定額"
     },
     "management": {
       "title": "サブスクリプション管理",
@@ -260,14 +280,27 @@
       "unresolved": "前回のプラン変更を確認できませんでした。プランを変更する前にサポートにお問い合わせください。",
       "check_failed": "プラン変更を確認できませんでした。再度お試しください。",
       "addon_downgrade_notice": "切り替え後、今月の上限は追加購入分を含めて {{limit}} 回になります。今月はすでに {{used}} 回使用しています。",
-      "addon_downgrade_notice_limit_only": "切り替え後、今月の上限は追加購入分を含めて {{limit}} 回になります。"
+      "addon_downgrade_notice_limit_only": "切り替え後、今月の上限は追加購入分を含めて {{limit}} 回になります。",
+      "unlimited_members": "メンバー無制限",
+      "immediate_description": "即時に有効になります。",
+      "credit_description": "即時に有効になります。未使用分の差額は次回請求に充当されます。",
+      "next_invoice_charge_description": "即時に有効になります。残期間の差額は次回請求に加算されます。",
+      "business_features_retained": "設定済みの Business 設定は引き続き有効で削除もできますが、新規追加には Business が必要です。",
+      "per_seat_resumes": "現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
+      "scale_to_business_note": "Business 機能はすべてそのまま利用でき、現在のメンバー数と保留中の招待数に基づくシート課金に戻ります。",
+      "scale_flat_note": "Business の全機能が含まれ、メンバー無制限の定額課金になります。",
+      "next_invoice_adjustment": "次回請求に加算"
     },
     "confirm": {
       "title": "Stripe Checkout に進みますか？",
       "description": "プラン: {{plan}}。請求期間: {{interval}}。席数: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
       "description_members": "プラン: {{plan}}。請求期間: {{interval}}。現在のユーザーメンバー: {{count}}。Stripe が席数を再集計し、お支払い前に最終金額を表示します。",
       "pending": "保留中の招待も有料の席を使います（現在 {{pending}} 件）。",
-      "held_invite": "{{email}} への招待用に有料席が 1 席追加されます。支払いが完了したら、請求とプランから招待を送信してください。"
+      "held_invite": "{{email}} への招待用に有料席が 1 席追加されます。支払いが完了したら、請求とプランから招待を送信してください。",
+      "description_scale": "プラン：{{plan}}。請求サイクル：{{interval}}。メンバー無制限の定額プランです（シート課金なし）。",
+      "estimated_total": "{{members}}の見積もり合計：{{price}}。",
+      "scale_cheaper_hint": "{{members}}の場合、Scale の方がお得です（定額 {{scalePrice}} vs {{planPrice}}）。",
+      "held_invite_scale": "お支払い完了後、「請求とプラン」から {{email}} への招待を送信してください。"
     },
     "held_invite": {
       "title": "ワークスペースは {{plan}} になりました",
@@ -355,7 +388,12 @@
       "keep_free": "Free のまま使う",
       "upgrade": "Business にアップグレード",
       "member_title": "このワークスペースは Free になりました",
-      "member_description": "既存の設定はそのまま使えます。さらに機能が必要な場合はワークスペースの管理者に相談してください。"
+      "member_description": "既存の設定はそのまま使えます。さらに機能が必要な場合はワークスペースの管理者に相談してください。",
+      "upgrade_to": "{{plan}} にアップグレード",
+      "scale_recommended_title": "{{members}}におすすめ：Scale · {{scalePrice}}",
+      "scale_recommended_body": "Business の全機能を定額でそのまま利用でき、{{members}}全員を維持できます（Business の {{businessPrice}} よりお得）。",
+      "team_prices_summary": "{{members}}の場合：Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "{{members}}の場合：Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business トライアル",
@@ -432,7 +470,10 @@
     "trial_started_body": "ファイルをもう一度追加するとアップロードできます。",
     "trial_started_copy_body": "サブタスクをもう一度作成すると添付ファイルをコピーできます。",
     "retry": "再アップロード",
-    "dismiss": "閉じる"
+    "dismiss": "閉じる",
+    "flat_plan": "メンバー無制限",
+    "business_seats_or_scale": "有料シートを 1 席追加するごとに {{storage}} 増えます（未使用シートは更新されません）。または Scale に切り替えて {{scaleStorage}} の共有容量を利用できます。",
+    "business_seats_or_scale_priced": "有料シートを 1 席追加するごとに {{storage}}（{{seatPrice}}）増えます。または Scale に切り替えて {{scaleStorage}} の共有容量（{{scalePrice}}）を利用できます。"
   },
   "autopilot_addon": {
     "title": "自動化の実行回数を追加購入",
