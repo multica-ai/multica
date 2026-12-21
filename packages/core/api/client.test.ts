@@ -2581,6 +2581,33 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false });
   });
 
+  // Detail caches are keyed by workspace; a read (or its retry) that goes out
+  // after a workspace switch must still ask the workspace that owns the key.
+  it("binds issue and project detail reads to the given workspace id", async () => {
+    setCurrentWorkspace("workspace-b", "ws-b");
+    try {
+      const issueMock = stubOk({
+        id: "issue-1", workspace_id: "ws-a", number: 1, identifier: "MUL-1", title: "Issue",
+        description: null, status: "todo", priority: "none", assignee_type: null, assignee_id: null,
+        creator_type: "member", creator_id: "user-1", parent_issue_id: null, project_id: null,
+        position: 0, start_date: null, due_date: null,
+        created_at: "2026-08-16T00:00:00Z", updated_at: "2026-08-16T00:00:00Z",
+      });
+      await new ApiClient("https://api.example.test").getIssue("issue-1", { workspace: { workspaceId: "ws-a" } });
+      const issueHeaders = issueMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(issueHeaders["X-Workspace-ID"]).toBe("ws-a");
+      expect(issueHeaders["X-Workspace-Slug"]).toBe("");
+
+      const projectMock = stubOk({ id: "project-1", title: "Roadmap" });
+      await new ApiClient("https://api.example.test").getProject("project-1", { workspaceId: "ws-a" });
+      const projectHeaders = projectMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(projectHeaders["X-Workspace-ID"]).toBe("ws-a");
+      expect(projectHeaders["X-Workspace-Slug"]).toBe("");
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+  });
+
   // The server counts a request against the workspace's rate limit by its id
   // (MUL-11336), so the ambient workspace sends both, and a per-call slug that
   // names another workspace does not carry the ambient id along.

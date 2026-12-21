@@ -67,7 +67,7 @@ export function ChatPage() {
     activeSessionId: c.activeSessionId,
     isActive: isSurfaceActive,
   });
-  const contextItems = useChatContextItems(c.wsId);
+  const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;

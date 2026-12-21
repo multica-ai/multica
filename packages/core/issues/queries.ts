@@ -492,7 +492,8 @@ export function sidebarIssuesOptions(
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
-    queryFn: () => api.getIssue(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
   });
 }
 

@@ -233,7 +233,7 @@ export function ProjectWorkbenchChat({
     }
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
 
-  const contextItems = useChatContextItems(wsId);
+  const contextItems = useChatContextItems(wsId, visible && present);
 
   return (
     <section
