@@ -314,7 +314,7 @@ func buildTwoFactorSetupCodeEmail(msg TwoFactorCodeEmail) (subject, body string)
 		emailBorder, emailCanvas, emailText, html.EscapeString(msg.Code))
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 28px 0;font-size:13px;line-height:20px;color:%s;text-align:center;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.codeHint, minutes)))
-	writeTwoFactorNotYou(&b, c.codeNotYouTitle, fmt.Sprintf(c.codeNotYouBody, accountSupportEmail))
+	writeTwoFactorNotYou(&b, c.codeNotYouTitle, fmt.Sprintf(c.codeNotYouBody, accountSupportEmail()))
 
 	return c.codeSubject, accountEmailLayout(c.lang, c.codePreheader, b.String(), html.EscapeString(c.codeFooter))
 }
@@ -341,7 +341,7 @@ func buildTwoFactorNoticeEmail(msg TwoFactorNoticeEmail) (subject, body string) 
 	}
 	fmt.Fprintf(&b, `<tr><td style="padding:0 0 24px 0;font-size:14px;line-height:22px;color:%s;">%s</td></tr>`,
 		emailSubtle, html.EscapeString(fmt.Sprintf(c.when, at.UTC().Format(c.timeLayout))))
-	writeTwoFactorNotYou(&b, c.noticeNotYou, fmt.Sprintf(c.noticeNotYouDo, accountSupportEmail))
+	writeTwoFactorNotYou(&b, c.noticeNotYou, fmt.Sprintf(c.noticeNotYouDo, accountSupportEmail()))
 
 	footer := html.EscapeString(fmt.Sprintf(c.noticeFooter, msg.To))
 	return notice.subject, accountEmailLayout(c.lang, notice.title, b.String(), footer)

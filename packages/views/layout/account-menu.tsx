@@ -50,6 +50,7 @@ import { useLogout } from "../auth";
 import { useLayoutTourStore } from "@multica/core/layout-tour";
 import { useWhatsNewMenuPanel, WhatsNewMenuPanel } from "../whats-new/whats-new-menu-panel";
 import { docsLocalePrefix } from "../common/docs-locale";
+import { useDocsBaseUrl, useOfficialLinksHidden } from "../common/public-links";
 import { useLanguageSwitch } from "../common/use-language-switch";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
@@ -57,7 +58,7 @@ import { isDesktopShell } from "../platform/local-directory";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
 import { useAppShell } from "./app-shell-context";
 import { DISCORD_URL, DiscordIcon } from "./discord";
-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+import { CHANGELOG_URL, DOWNLOAD_URL } from "./help-links";
 import { LanguageScene } from "./language-scene";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 
@@ -99,6 +100,8 @@ export function AccountMenu({
   className?: string;
 } = {}) {
   const { t, i18n } = useT("layout");
+  const docsBaseUrl = useDocsBaseUrl();
+  const officialLinksHidden = useOfficialLinksHidden();
   const user = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
   const logout = useLogout();
@@ -330,7 +333,7 @@ export function AccountMenu({
               />
             )}
             <ExternalItem
-              href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
+              href={`${docsBaseUrl}${docsLocalePrefix(i18n.language)}`}
               icon={<BookOpen />}
               label={t(($) => $.help.docs)}
             />
@@ -346,9 +349,13 @@ export function AccountMenu({
                 )}
               </DropdownMenuItem>
             )}
-            <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
-            <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
-            {!isDesktopShell() && (
+            {!officialLinksHidden && (
+              <>
+                <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
+                <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
+              </>
+            )}
+            {!isDesktopShell() && !officialLinksHidden && (
               <ExternalItem
                 href={DOWNLOAD_URL}
                 icon={<Download />}

@@ -16,7 +16,7 @@ import {
   initAnalytics,
 } from "../analytics";
 import { billingAvailabilityOptions } from "../billing/availability";
-import { configStore, featureFlagEnabled } from "../config";
+import { configStore, featureFlagEnabled, publicLinksFromConfig } from "../config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "../feature-flags";
 import { normalizeCommandURL } from "../runtimes/commands";
 import { workspaceListOptions } from "../workspace/queries";
@@ -144,6 +144,7 @@ export function AuthInitializer({
         configStore
           .getState()
           .setPasskeySignInAvailable(cfg.passkey_sign_in_available === true);
+        configStore.getState().setPublicLinks(publicLinksFromConfig(cfg));
         if (cfg.posthog_key) {
           initAnalytics({
             key: cfg.posthog_key,

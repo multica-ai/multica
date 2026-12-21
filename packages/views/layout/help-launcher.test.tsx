@@ -3,7 +3,7 @@ import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance, type ApiClient } from "@multica/core/api";
-import { configStore } from "@multica/core/config";
+import { configStore, DEFAULT_PUBLIC_LINKS } from "@multica/core/config";
 import { githubStarsOptions } from "@multica/core/github/stars";
 import {
   markStarPromptStarred,
@@ -176,10 +176,62 @@ beforeEach(() => {
 
 afterEach(() => {
   configStore.getState().setServerVersion("");
+  configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
+  configStore.getState().setConfigStatus("idle");
   setDesktopGithubBridge(undefined);
   useGithubStarLocalStore.getState().reset();
   vi.clearAllMocks();
   qc.clear();
+});
+
+describe("HelpLauncher self-hosted public links", () => {
+  it("links Docs to a same-origin docs root on web", () => {
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, docsUrl: "/docs" });
+    i18nState.language = "zh-Hans";
+    render(<HelpLauncher />);
+    expect(screen.getByRole("link", { name: /Documentation/ })).toHaveAttribute(
+      "href",
+      "/docs/zh",
+    );
+  });
+
+  it("hides download, changelog and Discord when official links are hidden", () => {
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, officialLinksHidden: true });
+    render(<HelpLauncher />);
+    expect(screen.queryByText("Desktop app")).not.toBeInTheDocument();
+    expect(screen.queryByText("Changelog")).not.toBeInTheDocument();
+    expect(screen.queryByText(enLayout.help.discord)).not.toBeInTheDocument();
+    expect(screen.getByText("Documentation")).toBeInTheDocument();
+  });
+
+  it("hides the feedback entry when feedback is disabled", () => {
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, feedbackDisabled: true });
+    render(<HelpLauncher />);
+    expect(screen.queryByText(enLayout.help.feedback)).not.toBeInTheDocument();
+  });
+
+  it("hides the star entry and never asks GitHub when stars are disabled", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    configStore.getState().setConfigStatus("ready");
+    configStore.getState().setPublicLinks({ ...DEFAULT_PUBLIC_LINKS, githubStarsDisabled: true });
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    expect(screen.queryByText(/Star on GitHub/)).not.toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("waits for the config before asking GitHub for the star count", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ stargazers_count: 5 })));
+    render(<HelpLauncher />);
+    fireEvent.mouseEnter(screen.getByTestId("mock-help-menu"));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    act(() => configStore.getState().setConfigStatus("ready"));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    fetchSpy.mockRestore();
+  });
 });
 
 describe("HelpLauncher", () => {

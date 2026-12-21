@@ -279,6 +279,22 @@ COMPOSE_PROFILES=collab
 
 Set them together. A secret with no running collab service leaves every editor waiting 8 seconds before it falls back to saving through the API. Run exactly one collab instance: each open doc lives in that one process's memory. Use a secret of its own for every deployment, and rotate it (restarting backend and collab together) whenever it may have leaked. Keep the collab service and the backend's callback port (`COLLAB_CALLBACK_ADDR`) off any network other than the one they share; the Helm chart can enforce that with `collab.networkPolicy.enabled`. A reverse proxy needs a `/collab` route next to `/ws` (see [Reverse Proxy](#reverse-proxy)).
 
+### Self-hosted Links and Entry Points (Optional)
+
+The backend serves these to the apps through `/api/config`, so changing them needs a backend restart but no frontend rebuild. Leaving them empty keeps the default links and entry points. Invalid values are ignored.
+
+| Variable | Description |
+|----------|-------------|
+| `MULTICA_DOCS_URL` | Docs root for in-app help links and docs links the server writes (for example in rate-limit errors): an absolute `http(s)` URL or a same-origin path such as `/docs`. Empty derives `/docs` when `DOCS_URL` (the frontend's `/docs` proxy to a docs site you run) is set. A same-origin path is sent as an absolute URL when `MULTICA_APP_URL` (or `FRONTEND_ORIGIN`) is set. |
+| `MULTICA_SUPPORT_EMAIL` | Contact address in account emails |
+| `MULTICA_FEEDBACK_URL` | Link shown in the feedback dialog instead of the public issue tracker |
+| `MULTICA_FEEDBACK_DISABLED` | `true` hides the feedback entry points |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `true` hides the official pricing, download, changelog and Discord entries |
+| `MULTICA_GITHUB_STARS_DISABLED` | `true` stops browsers from querying the GitHub API for the star count and hides the star prompts |
+| `MULTICA_LANDING_PAGE_DISABLED` | Frontend: `true` sends visitors of the marketing pages (`/`, pricing, download, terms and the rest, in every language) to `/login`; signed-in visitors at `/` still go to their last workspace |
+
+With Compose, `DOCS_URL` from `.env` reaches the backend as well. In the Helm chart these are `backend.config.publicLinks.*` and `frontend.config.landingPageDisabled`; `frontend.config.docsUrl` derives `/docs` the same way.
+
 ### Private CA Certificates (Optional)
 
 The backend checks the TLS certificates of the HTTPS services it calls against

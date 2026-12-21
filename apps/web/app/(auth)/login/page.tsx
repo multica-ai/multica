@@ -81,6 +81,10 @@ function LoginPageContent() {
     (state) => state.allowPrivateCliCallback,
   );
   const configStatus = useConfigStore((state) => state.configStatus);
+  // Self-hosted deployments can hide the official download entry.
+  const officialLinksHidden = useConfigStore(
+    (state) => state.publicLinks.officialLinksHidden,
+  );
   const user = useAuthStore((s) => s.user);
   const isLoading = useAuthStore((s) => s.isLoading);
   const searchParams = useSearchParams();
@@ -426,7 +430,7 @@ function LoginPageContent() {
                 {openNextTargetLabel}
               </button>
             </span>
-          ) : (
+          ) : officialLinksHidden ? undefined : (
             <span className="text-caption text-muted-foreground">
               {t(($) => $.web.prefer_desktop)}{" "}
               <Link

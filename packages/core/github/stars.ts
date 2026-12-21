@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { useConfigStore } from "../config";
 
 export const MULTICA_GITHUB_REPO = "multica-ai/multica";
 export const MULTICA_GITHUB_URL = `https://github.com/${MULTICA_GITHUB_REPO}`;
@@ -20,6 +21,17 @@ export async function fetchGithubStars(): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the app may ask GitHub for the star count and show star prompts.
+ * Waits for `/api/config` so a deployment that disabled them never sends the
+ * request, even before the config has arrived.
+ */
+export function useGithubStarsEnabled(): boolean {
+  return useConfigStore(
+    (s) => s.configStatus === "ready" && !s.publicLinks.githubStarsDisabled,
+  );
 }
 
 export function githubStarsOptions() {

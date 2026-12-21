@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/publiclinks"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -54,8 +55,9 @@ const (
 const (
 	// APIRateLimitCode is the stable error code of a 429 from this limiter.
 	APIRateLimitCode = "RATELIMITED"
-	// APIRateLimitDocsURL explains the limits and the alternatives to polling.
-	APIRateLimitDocsURL = "https://multica.ai/docs/auth-tokens#rate-limits"
+	// apiRateLimitDocsPage explains the limits and the alternatives to
+	// polling, relative to the deployment's docs root.
+	apiRateLimitDocsPage = "auth-tokens#rate-limits"
 
 	// apiRateLimitTimeout bounds the Redis round trips one request spends on
 	// the limiter. Past it the request is admitted: a slow Redis must not
@@ -85,6 +87,12 @@ const (
 
 	heavyCommentsEndpointScope = "issue_comments_large_read"
 )
+
+// APIRateLimitDocsURL is the rate-limit docs page on the deployment's docs
+// root (MULTICA_DOCS_URL / DOCS_URL), falling back to the official docs.
+func APIRateLimitDocsURL() string {
+	return publiclinks.DocsPage(apiRateLimitDocsPage)
+}
 
 // APIRateLimitConfig is the deployment's own configuration. Every limit is
 // requests per hour, and 0 leaves that class unlimited. With Multica Cloud
@@ -1120,10 +1128,10 @@ func writeAPIRateLimited(w http.ResponseWriter, b apiBucket, retryAfter time.Dur
 		msg = fmt.Sprintf("Too many failed authentication attempts from this address. Retry in %d seconds.", secs)
 	case b.scope == heavyCommentsEndpointScope:
 		msg = fmt.Sprintf("Rate limit exceeded: large comment list responses on one issue are limited to %d per hour (burst %d) for personal access tokens. Retry in %d seconds. Fetch only new comments with `multica issue comment list <issue-id> --since <RFC3339>`, or scan threads with `--roots-only --summary` and `--thread <comment-id> --tail 30`; see %s",
-			b.limit, b.effectiveBurst(), secs, APIRateLimitDocsURL)
+			b.limit, b.effectiveBurst(), secs, APIRateLimitDocsURL())
 	default:
 		msg = fmt.Sprintf("Rate limit exceeded: %s. Retry in %d seconds. Instead of polling, wait for changes with `multica issue wakeup` or the /ws event stream; see %s",
-			describeBucket(b), secs, APIRateLimitDocsURL)
+			describeBucket(b), secs, APIRateLimitDocsURL())
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	w.Header().Set("Content-Type", "application/json")

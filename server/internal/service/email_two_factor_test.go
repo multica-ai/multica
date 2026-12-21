@@ -154,3 +154,17 @@ func TestTwoFactorEmailsUseTheSenderOverride(t *testing.T) {
 		t.Fatalf("sent = %+v", sent)
 	}
 }
+
+func TestTwoFactorEmailsUseTheConfiguredSupportEmail(t *testing.T) {
+	t.Setenv("MULTICA_SUPPORT_EMAIL", "help@example.test")
+	_, codeBody := buildTwoFactorSetupCodeEmail(TwoFactorCodeEmail{To: "a@example.com", Code: "111111"})
+	_, noticeBody := buildTwoFactorNoticeEmail(TwoFactorNoticeEmail{To: "a@example.com", Event: TwoFactorEnabled})
+	for name, body := range map[string]string{"code": codeBody, "notice": noticeBody} {
+		if !strings.Contains(body, "help@example.test") {
+			t.Errorf("%s email should name the configured support address", name)
+		}
+		if strings.Contains(body, "support@multica.ai") {
+			t.Errorf("%s email should not mention the upstream support address", name)
+		}
+	}
+}

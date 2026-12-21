@@ -39,7 +39,10 @@ vi.mock("@multica/core/appearance", async () => {
   return { ...actual, prefersReducedMotion: () => h.reducedMotion };
 });
 
-vi.mock("@multica/core/config", () => ({ useFeatureEnabled: () => true }));
+vi.mock("@multica/core/config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/config")>()),
+  useFeatureEnabled: () => true,
+}));
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => h.workspace,
   useWorkspacePaths: () => ({

@@ -25,8 +25,9 @@ vi.mock("@multica/core/chat", () => ({
 }));
 
 vi.mock("@multica/core/config", () => ({
-  useConfigStore: (selector: (s: { themeStoreEnabled: boolean }) => unknown) =>
-    selector({ themeStoreEnabled: false }),
+  useConfigStore: (
+    selector: (s: { themeStoreEnabled: boolean; publicLinks: { feedbackDisabled: boolean } }) => unknown,
+  ) => selector({ themeStoreEnabled: false, publicLinks: { feedbackDisabled: false } }),
 }));
 
 vi.mock("@multica/core/inbox/mutations", () => ({

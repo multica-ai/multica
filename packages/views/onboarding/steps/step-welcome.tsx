@@ -13,6 +13,7 @@ import type { BuiltInIssueStatus } from "@multica/core/types";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useT } from "../../i18n";
+import { useOfficialLinksHidden } from "../../common/public-links";
 
 /**
  * Step 0 — the one-shot product intro shown on every onboarding
@@ -48,6 +49,8 @@ export function StepWelcome({
   isWeb?: boolean;
 }) {
   const { t } = useT("onboarding");
+  // Self-hosted deployments can hide the official desktop download.
+  const officialLinksHidden = useOfficialLinksHidden();
   // Tracks which button is mid-flight so we can show a per-button
   // spinner and disable both while one is in progress.
   const [pending, setPending] = useState<"next" | "skip" | null>(null);
@@ -106,25 +109,29 @@ export function StepWelcome({
             <div className="flex flex-wrap items-center gap-3">
               {isWeb ? (
                 <>
-                  {/* `<a>` rather than `<Button onClick={window.open}>`
-                      so middle-click / cmd-click / "Copy link" all
-                      behave and screen readers announce it as a link
-                      (it navigates; `Continue on web` is the button
-                      that mutates flow state). New tab preserves this
-                      onboarding tab in case the desktop install
-                      stalls and the user falls back here. */}
-                  <a
-                    href="/download"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={buttonVariants({ size: "lg" })}
-                  >
-                    <Download className="h-4 w-4" />
-                    {t(($) => $.welcome.download_desktop)}
-                  </a>
+                  {!officialLinksHidden && (
+                    <>
+                      {/* `<a>` rather than `<Button onClick={window.open}>`
+                          so middle-click / cmd-click / "Copy link" all
+                          behave and screen readers announce it as a link
+                          (it navigates; `Continue on web` is the button
+                          that mutates flow state). New tab preserves this
+                          onboarding tab in case the desktop install
+                          stalls and the user falls back here. */}
+                      <a
+                        href="/download"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={buttonVariants({ size: "lg" })}
+                      >
+                        <Download className="h-4 w-4" />
+                        {t(($) => $.welcome.download_desktop)}
+                      </a>
+                    </>
+                  )}
                   <Button
                     size="lg"
-                    variant="outline"
+                    variant={officialLinksHidden ? "default" : "outline"}
                     onClick={handleNext}
                     disabled={pending !== null}
                   >

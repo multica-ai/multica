@@ -55,3 +55,11 @@ describe("pickContentLang", () => {
     expect(pickContentLang("es-ES")).toBe("en");
   });
 });
+
+describe("getInstallRuntimeIssue docs root", () => {
+  it("points the persisted guide at a configured docs root", () => {
+    const { description } = getInstallRuntimeIssue("en", "https://app.example.com/docs");
+    expect(description).toContain("https://app.example.com/docs/install-agent-runtime");
+    expect(description).not.toContain("https://multica.ai/docs");
+  });
+});

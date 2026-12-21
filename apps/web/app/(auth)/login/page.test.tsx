@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api/errors";
-import { configStore } from "@multica/core/config";
+import { configStore, DEFAULT_PUBLIC_LINKS } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { peekGoogleOAuthState } from "@multica/views/auth";
 import enCommon from "@multica/views/locales/en/common.json";
@@ -101,6 +101,7 @@ describe("LoginPage", () => {
       configStatus: "ready",
       allowPrivateCliCallback: false,
       googleClientId: "",
+      publicLinks: DEFAULT_PUBLIC_LINKS,
     });
     searchParamsState.params = new URLSearchParams();
     authStateRef.state.user = null;
@@ -126,6 +127,19 @@ describe("LoginPage", () => {
       expect(mockReplace).not.toHaveBeenCalled();
     },
   );
+
+  it("offers the desktop download unless official links are hidden", () => {
+    const { unmount } = render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("href", "/download");
+    unmount();
+
+    configStore.setState({
+      publicLinks: { ...DEFAULT_PUBLIC_LINKS, officialLinksHidden: true },
+    });
+    render(<LoginPage />, { wrapper: createWrapper() });
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+  });
 
   it("blocks an explicitly empty CLI callback", () => {
     searchParamsState.params = new URLSearchParams({ cli_callback: "" });
