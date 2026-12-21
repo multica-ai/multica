@@ -10177,9 +10177,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		case "antigravity":
 			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
 		case "opencode":
-			// Decide with the launch facts the backend uses to pick its
-			// transport: an agent whose custom_env forces the run transport
-			// must not negotiate steering it can never deliver.
+			// Decide with the same launch facts as the managed MCP probe above,
+			// so steering is negotiated only for runs the backend starts on ACP.
 			supplementSupported = agent.OpenCodeSupportsTaskSupplement(agent.Config{
 				ExecutablePath: entry.Path,
 				LaunchPrefix:   profileFixedArgs,

@@ -10,7 +10,7 @@ import (
 
 // OpenCodeSupportsTaskSupplement excludes runs that use the non-steerable run
 // transport. The ACP handshake must additionally advertise steering support.
-// cfg.Env must carry the agent's custom_env: it can force the run transport.
+// cfg and opts must describe the launch the backend will make.
 func OpenCodeSupportsTaskSupplement(cfg Config, opts ExecOptions) bool {
 	acp, _ := opencodeUsesACP(cfg, opts)
 	return acp && SupportsTaskSupplement("opencode", cfg.CLIVersion)
