@@ -59,7 +59,8 @@ export interface UseChatFocusRedirectOptions {
  *   the composer automatically.
  * - Single Esc stop: stops an active run when no modal/menu/picker is open and
  *   the user is not editing an unrelated control (or the composer is empty).
- * - Alt+ArrowUp: pulls the latest queued follow-up into the composer for edit.
+ * - Alt+ArrowUp: opens in-place editing on the latest queued follow-up without
+ *   disturbing any active draft in the main composer.
  */
 export function useChatFocusRedirect({
   active,
@@ -99,7 +100,9 @@ export function useChatFocusRedirect({
       const insideComposer =
         target instanceof Node && Boolean(inputRef.current?.containsNode(target));
 
-      // Alt+ArrowUp: edit latest queued message when composer is empty.
+      // Alt+ArrowUp: edit latest queued message in place without disturbing
+      // any active draft in the main composer. Ignore non-composer editable
+      // targets (e.g. an open inline queue textarea or header rename input).
       if (
         event.altKey &&
         !event.metaKey &&
@@ -107,12 +110,10 @@ export function useChatFocusRedirect({
         !event.shiftKey &&
         event.key === "ArrowUp" &&
         onEditLatestQueued &&
-        (insideComposer || isOwnedTarget(target))
+        (insideComposer || (!isEditableShortcutTarget(target) && isOwnedTarget(target)))
       ) {
-        if (!inputRef.current?.hasDraft()) {
-          event.preventDefault();
-          onEditLatestQueued();
-        }
+        event.preventDefault();
+        onEditLatestQueued();
         return;
       }
 

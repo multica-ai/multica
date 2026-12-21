@@ -75,14 +75,21 @@ export function InlineChatQueue({
     if (!inlineEditRequest || !onUpdate) return;
     if (inlineEditRequest.nonce === lastEditRequestNonceRef.current) return;
     lastEditRequestNonceRef.current = inlineEditRequest.nonce;
-    const target = tasks.find(
-      (task) =>
-        task.task_id === inlineEditRequest.taskId &&
-        !task.wakeup_id &&
-        !task.task_id.startsWith("optimistic:"),
-    );
-    if (!target) return;
-    setInlineEditing({ taskId: target.task_id, draft: target.content ?? "" });
+    setInlineEditing((current) => {
+      // Never reset unsaved edits or switch away from an already-open inline editor.
+      if (current && tasks.some((task) => task.task_id === current.taskId)) {
+        editTextareaRef.current?.focus();
+        return current;
+      }
+      const target = tasks.find(
+        (task) =>
+          task.task_id === inlineEditRequest.taskId &&
+          !task.wakeup_id &&
+          !task.task_id.startsWith("optimistic:"),
+      );
+      if (!target) return current;
+      return { taskId: target.task_id, draft: target.content ?? "" };
+    });
   }, [inlineEditRequest, onUpdate, tasks]);
 
   const activeInlineEditTaskId = activeInlineEdit?.taskId ?? null;
@@ -229,6 +236,17 @@ export function InlineChatQueue({
                     }
                     onKeyDown={(e) => {
                       if (isImeComposing(e)) return;
+                      if (
+                        e.altKey &&
+                        !e.metaKey &&
+                        !e.ctrlKey &&
+                        !e.shiftKey &&
+                        e.key === "ArrowUp"
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                      }
                       if (e.key === "Escape") {
                         e.preventDefault();
                         e.stopPropagation();

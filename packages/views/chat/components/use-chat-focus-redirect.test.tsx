@@ -106,4 +106,33 @@ describe("useChatFocusRedirect", () => {
     fireEvent.keyDown(document.body, { key: "c" });
     expect(handle.focusAndInsertText).not.toHaveBeenCalled();
   });
+
+  it("fires Alt+ArrowUp even when the main composer has an active draft, but ignores other editable controls", () => {
+    const composerEl = document.createElement("div");
+    composerEl.setAttribute("contenteditable", "true");
+    const handle = makeHandle({
+      hasDraft: vi.fn(() => true),
+      containsNode: vi.fn((node) => node === composerEl),
+    });
+    const onEditLatestQueued = vi.fn();
+    const { getByTestId } = render(
+      <Harness handle={handle} onEditLatestQueued={onEditLatestQueued} />,
+    );
+    const stage = getByTestId("chat-stage");
+    stage.appendChild(composerEl);
+    const inlineTextarea = document.createElement("textarea");
+    stage.appendChild(inlineTextarea);
+
+    // Works from composer while composer has an active draft.
+    fireEvent.keyDown(composerEl, { key: "ArrowUp", altKey: true });
+    expect(onEditLatestQueued).toHaveBeenCalledTimes(1);
+
+    // Works from chat message area while composer has an active draft.
+    fireEvent.keyDown(getByTestId("message-area"), { key: "ArrowUp", altKey: true });
+    expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
+
+    // Ignored when focus sits inside a non-composer editable control (e.g. inline queue editor).
+    fireEvent.keyDown(inlineTextarea, { key: "ArrowUp", altKey: true });
+    expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
+  });
 });

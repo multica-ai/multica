@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -1297,4 +1298,165 @@ func TestUpdateQueuedChatTask_EditsContentInPlaceAndEnforcesGuards(t *testing.T)
 	if otherW.Code != http.StatusNotFound && otherW.Code != http.StatusForbidden {
 		t.Fatalf("expected 404/403 for cross-user edit, got %d: %s", otherW.Code, otherW.Body.String())
 	}
+}
+
+func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	ctx := context.Background()
+	hEnabled, _ := newWorkbenchHandler(t, true)
+	hDisabled, _ := newWorkbenchHandler(t, false)
+	agentID := createHandlerTestAgent(t, "ProjectQueueGuardAgent", []byte("[]"))
+
+	var proj ProjectResponse
+	testutil.Call(t, hEnabled.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":         "Guarded Project Chat",
+		"lead_agent_id": agentID,
+	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+	cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+	if proj.ChatSessionID == nil || *proj.ChatSessionID == "" {
+		t.Fatal("expected project main chat session to be created")
+	}
+	sessionID := *proj.ChatSessionID
+
+	// Clear any kickoff task seeded by CreateProject so only our test tasks exist.
+	if _, err := testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID); err != nil {
+		t.Fatalf("clear kickoff tasks: %v", err)
+	}
+	activeID := insertPendingChatTask(t, agentID, sessionID, "running")
+	q1ID, _, _ := insertQueuedChatInputWithAttachment(t, agentID, sessionID, "Project follow-up one")
+	q2ID, _, _ := insertQueuedChatInputWithAttachment(t, agentID, sessionID, "Project follow-up two")
+	for _, row := range []struct {
+		id        string
+		createdAt string
+	}{
+		{activeID, "2026-07-29T01:00:00Z"},
+		{q1ID, "2026-07-29T01:00:01Z"},
+		{q2ID, "2026-07-29T01:00:02Z"},
+	} {
+		if _, err := testPool.Exec(ctx, `
+			UPDATE agent_task_queue SET priority = 2, created_at = $2 WHERE id = $1
+		`, row.id, row.createdAt); err != nil {
+			t.Fatalf("stamp task %s: %v", row.id, err)
+		}
+	}
+
+	broadcasts := make(chan events.Event, 8)
+	watchBus := func(h *Handler) {
+		h.Bus.Subscribe(protocol.EventTaskQueued, func(event events.Event) {
+			payload, ok := event.Payload.(map[string]any)
+			if !ok || payload["chat_session_id"] != sessionID {
+				return
+			}
+			select {
+			case broadcasts <- event:
+			default:
+			}
+		})
+	}
+	watchBus(hEnabled)
+	watchBus(hDisabled)
+
+	assertUnchangedAndSilent := func(t *testing.T, label string) {
+		t.Helper()
+		pending, err := testHandler.Queries.ListPendingChatTasksForSession(ctx, parseUUID(sessionID))
+		if err != nil {
+			t.Fatalf("%s: list pending: %v", label, err)
+		}
+		if len(pending) != 3 ||
+			uuidToString(pending[0].ID) != activeID ||
+			uuidToString(pending[1].ID) != q1ID ||
+			pending[1].Content != "Project follow-up one" ||
+			uuidToString(pending[2].ID) != q2ID ||
+			pending[2].Content != "Project follow-up two" {
+			t.Fatalf("%s: queued tasks mutated unexpectedly: %+v", label, pending)
+		}
+		select {
+		case ev := <-broadcasts:
+			t.Fatalf("%s: unexpected task:queued broadcast after rejection: %+v", label, ev)
+		default:
+		}
+	}
+
+	// 1. Workbench feature flag disabled -> both reorder and edit return 403 feature_disabled.
+	reorderDisabledW := httptest.NewRecorder()
+	hDisabled.ReorderQueuedChatTasks(
+		reorderDisabledW,
+		chatPendingCtxAs(t, withURLParam(
+			newRequestAs(
+				testUserID,
+				http.MethodPost,
+				"/api/chat/sessions/"+sessionID+"/queued-tasks/reorder",
+				ReorderQueuedChatTasksRequest{TaskIDs: []string{q2ID, q1ID}},
+			),
+			"sessionId",
+			sessionID,
+		), testUserID),
+	)
+	if reorderDisabledW.Code != http.StatusForbidden || !strings.Contains(reorderDisabledW.Body.String(), "feature_disabled") {
+		t.Fatalf("flag-off reorder = %d %s, want 403 feature_disabled", reorderDisabledW.Code, reorderDisabledW.Body.String())
+	}
+
+	editDisabledW := httptest.NewRecorder()
+	hDisabled.UpdateQueuedChatTask(
+		editDisabledW,
+		chatPendingCtxAs(t, withURLParams(
+			newRequestAs(
+				testUserID,
+				http.MethodPatch,
+				"/api/chat/sessions/"+sessionID+"/queued-tasks/"+q1ID,
+				UpdateQueuedChatTaskRequest{Content: "Mutated while flag off"},
+			),
+			"sessionId", sessionID,
+			"taskId", q1ID,
+		), testUserID),
+	)
+	if editDisabledW.Code != http.StatusForbidden || !strings.Contains(editDisabledW.Body.String(), "feature_disabled") {
+		t.Fatalf("flag-off edit = %d %s, want 403 feature_disabled", editDisabledW.Code, editDisabledW.Body.String())
+	}
+	assertUnchangedAndSilent(t, "feature_disabled")
+
+	// 2. Project archived (flag enabled) -> both reorder and edit return 409 project_archived.
+	if _, err := testPool.Exec(ctx, `UPDATE project SET archived_at = NOW() WHERE id = $1`, proj.ID); err != nil {
+		t.Fatalf("archive project: %v", err)
+	}
+
+	reorderArchivedW := httptest.NewRecorder()
+	hEnabled.ReorderQueuedChatTasks(
+		reorderArchivedW,
+		chatPendingCtxAs(t, withURLParam(
+			newRequestAs(
+				testUserID,
+				http.MethodPost,
+				"/api/chat/sessions/"+sessionID+"/queued-tasks/reorder",
+				ReorderQueuedChatTasksRequest{TaskIDs: []string{q2ID, q1ID}},
+			),
+			"sessionId",
+			sessionID,
+		), testUserID),
+	)
+	if reorderArchivedW.Code != http.StatusConflict || !strings.Contains(reorderArchivedW.Body.String(), "project_archived") {
+		t.Fatalf("archived reorder = %d %s, want 409 project_archived", reorderArchivedW.Code, reorderArchivedW.Body.String())
+	}
+
+	editArchivedW := httptest.NewRecorder()
+	hEnabled.UpdateQueuedChatTask(
+		editArchivedW,
+		chatPendingCtxAs(t, withURLParams(
+			newRequestAs(
+				testUserID,
+				http.MethodPatch,
+				"/api/chat/sessions/"+sessionID+"/queued-tasks/"+q1ID,
+				UpdateQueuedChatTaskRequest{Content: "Mutated while archived"},
+			),
+			"sessionId", sessionID,
+			"taskId", q1ID,
+		), testUserID),
+	)
+	if editArchivedW.Code != http.StatusConflict || !strings.Contains(editArchivedW.Body.String(), "project_archived") {
+		t.Fatalf("archived edit = %d %s, want 409 project_archived", editArchivedW.Code, editArchivedW.Body.String())
+	}
+	assertUnchangedAndSilent(t, "project_archived")
 }

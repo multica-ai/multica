@@ -1984,6 +1984,14 @@ func (h *Handler) ReorderQueuedChatTasks(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "chat session is archived")
 		return
 	}
+	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load chat agent")
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -2146,6 +2154,9 @@ func (h *Handler) UpdateQueuedChatTask(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
+		return
+	}
+	if !h.requireActiveProjectMainChat(w, r, session, agent, userID) {
 		return
 	}
 

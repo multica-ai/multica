@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -8,6 +9,8 @@ import { ChatTurnMinimap } from "./chat-turn-minimap";
 import { InlineChatQueue } from "./chat-inline-queue";
 import { ChatWorkLog } from "./chat-worklog";
 import { resetChatViewMemory } from "./chat-view-memory";
+import { useChatFocusRedirect } from "./use-chat-focus-redirect";
+import type { ChatInputHandle } from "./chat-input";
 import {
   dedupeOptimisticQueuedTasks,
   mergeOptimisticMessages,
@@ -392,5 +395,94 @@ describe("Optimistic Steer/Queue deduplication (WS before HTTP race)", () => {
       new Map([["optimistic:q1", baseline]]),
     );
     expect(result.map((q) => q.task_id)).toEqual(["q-existing", "q-new"]);
+  });
+});
+
+describe("Alt+ArrowUp combined with active composer draft and inline queue edit", () => {
+  it("opens inline edit while keeping main composer draft and preserves unsaved edits across repeated Alt+ArrowUp", async () => {
+    const onUpdate = vi.fn<(taskId: string, content: string) => Promise<boolean>>().mockResolvedValue(true);
+
+    function CombinedHarness() {
+      const stageRef = useRef<HTMLDivElement>(null);
+      const composerRef = useRef<HTMLTextAreaElement>(null);
+      const [composerDraft, setComposerDraft] = useState("Active composer draft");
+      const [inlineEditRequest, setInlineEditRequest] = useState<{
+        taskId: string;
+        nonce: number;
+      } | null>(null);
+      const tasks = [
+        { task_id: "q1", status: "queued", created_at: "2026-12-21T00:00:01Z", content: "First queued" },
+        { task_id: "q2", status: "queued", created_at: "2026-12-21T00:00:02Z", content: "Second queued" },
+      ];
+      const inputRef = useRef<ChatInputHandle | null>({
+        hasDraft: () => composerDraft.trim().length > 0,
+        focus: () => composerRef.current?.focus(),
+        focusAndInsertText: vi.fn(),
+        uploadFiles: vi.fn(),
+        containsNode: (node) => Boolean(composerRef.current?.contains(node)),
+      });
+      inputRef.current!.hasDraft = () => composerDraft.trim().length > 0;
+
+      useChatFocusRedirect({
+        active: true,
+        canType: true,
+        allowBodyTarget: true,
+        containerRef: stageRef,
+        inputRef,
+        canStop: true,
+        onStop: vi.fn(),
+        onEditLatestQueued: () =>
+          setInlineEditRequest((prev) => ({
+            taskId: "q2",
+            nonce: (prev?.nonce ?? 0) + 1,
+          })),
+      });
+
+      return (
+        <div ref={stageRef}>
+          <InlineChatQueue
+            headStatus="running"
+            tasks={tasks}
+            inlineEditRequest={inlineEditRequest}
+            onSendNow={vi.fn()}
+            onEdit={vi.fn()}
+            onUpdate={onUpdate}
+            onRemove={vi.fn()}
+            onClear={vi.fn()}
+          />
+          <textarea
+            ref={composerRef}
+            aria-label="Main composer"
+            value={composerDraft}
+            onChange={(e) => setComposerDraft(e.target.value)}
+          />
+        </div>
+      );
+    }
+
+    render(wrap(<CombinedHarness />));
+
+    const composer = screen.getByRole("textbox", { name: "Main composer" });
+    expect(composer).toHaveValue("Active composer draft");
+
+    // 1. Pressing Alt+ArrowUp while main composer has a draft opens inline editor on q2.
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp", altKey: true });
+
+    const inlineEditor = await screen.findByRole("textbox", { name: enChat.queue.edit });
+    expect(inlineEditor).toHaveValue("Second queued");
+    expect(composer).toHaveValue("Active composer draft");
+
+    // 2. Edit inline text and press Alt+ArrowUp inside the inline editor -> unsaved edit stays intact.
+    fireEvent.change(inlineEditor, { target: { value: "WIP edited text" } });
+    fireEvent.keyDown(inlineEditor, { key: "ArrowUp", altKey: true });
+    expect(inlineEditor).toHaveValue("WIP edited text");
+
+    // 3. Focus back to composer and press Alt+ArrowUp again -> does not reset or discard WIP edit.
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp", altKey: true });
+    expect(screen.getByRole("textbox", { name: enChat.queue.edit })).toHaveValue("WIP edited text");
+    expect(screen.getByRole("textbox", { name: enChat.queue.edit })).toHaveFocus();
+    expect(composer).toHaveValue("Active composer draft");
   });
 });

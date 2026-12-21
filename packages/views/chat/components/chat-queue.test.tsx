@@ -248,4 +248,96 @@ describe("InlineChatQueue reorder and in-place edit", () => {
       expect(screen.getByRole("textbox", { name: "Edit queued message" })).toHaveValue("Fourth overflow");
     });
   });
+
+  it("does not reset unsaved inline edits or switch tasks on repeated Alt+ArrowUp / inlineEditRequest", async () => {
+    const onUpdate = vi.fn<(taskId: string, content: string) => Promise<boolean>>().mockResolvedValue(true);
+    const tasks = [
+      { task_id: "q1", status: "queued", content: "First queued", created_at: "2026-07-01T00:01:00Z" },
+      { task_id: "q2", status: "queued", content: "Second queued", created_at: "2026-07-01T00:02:00Z" },
+    ];
+    const parentKeyDown = vi.fn();
+
+    const { rerender } = render(
+      <div onKeyDown={parentKeyDown}>
+        <TooltipProvider>
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <InlineChatQueue
+              headStatus="running"
+              inlineEditRequest={{ taskId: "q2", nonce: 1 }}
+              tasks={tasks}
+              onSendNow={vi.fn()}
+              onEdit={vi.fn()}
+              onUpdate={onUpdate}
+              onRemove={vi.fn()}
+              onClear={vi.fn()}
+            />
+          </I18nProvider>
+        </TooltipProvider>
+      </div>,
+    );
+
+    const editor = await screen.findByRole("textbox", { name: "Edit queued message" });
+    expect(editor).toHaveValue("Second queued");
+
+    // User modifies text inside the inline editor.
+    fireEvent.change(editor, { target: { value: "Unsaved inline edits" } });
+    expect(editor).toHaveValue("Unsaved inline edits");
+
+    // Pressing Alt+ArrowUp inside the editor stops propagation and keeps edits intact.
+    fireEvent.keyDown(editor, { key: "ArrowUp", altKey: true });
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    expect(editor).toHaveValue("Unsaved inline edits");
+
+    // Even if a repeated inlineEditRequest arrives (e.g. Alt+ArrowUp pressed outside
+    // targeting the same or another queued task), unsaved edits are preserved and
+    // focus stays on the open editor without switching items.
+    rerender(
+      <div onKeyDown={parentKeyDown}>
+        <TooltipProvider>
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <InlineChatQueue
+              headStatus="running"
+              inlineEditRequest={{ taskId: "q1", nonce: 2 }}
+              tasks={tasks}
+              onSendNow={vi.fn()}
+              onEdit={vi.fn()}
+              onUpdate={onUpdate}
+              onRemove={vi.fn()}
+              onClear={vi.fn()}
+            />
+          </I18nProvider>
+        </TooltipProvider>
+      </div>,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Edit queued message" })).toHaveValue("Unsaved inline edits");
+    expect(screen.getByRole("textbox", { name: "Edit queued message" })).toHaveFocus();
+
+    // After cancelling, a subsequent inlineEditRequest opens normally again.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Edit queued message" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Edit queued message" })).not.toBeInTheDocument();
+
+    rerender(
+      <div onKeyDown={parentKeyDown}>
+        <TooltipProvider>
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <InlineChatQueue
+              headStatus="running"
+              inlineEditRequest={{ taskId: "q1", nonce: 3 }}
+              tasks={tasks}
+              onSendNow={vi.fn()}
+              onEdit={vi.fn()}
+              onUpdate={onUpdate}
+              onRemove={vi.fn()}
+              onClear={vi.fn()}
+            />
+          </I18nProvider>
+        </TooltipProvider>
+      </div>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Edit queued message" })).toHaveValue("First queued");
+    });
+  });
 });
