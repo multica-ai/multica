@@ -261,6 +261,25 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 Créer un réveil depuis un terminal en tant que membre demande `--agent-id` ; un agent qui en crée un pendant sa propre exécution se réveille lui-même par défaut.
 
+## Documents de la base de connaissances [#docs]
+
+Avec `doc create` et `doc update`, indiquez `--attachment <path>` pour chaque fichier local. Le CLI réécrit les liens et les images Markdown qui pointent vers ces fichiers et ajoute les références manquantes à la fin du texte. Utilisez `--allow-external-file` pour les pièces jointes situées hors du répertoire de travail.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png --attachment ./notes.txt
+multica doc get <doc-id>
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./checklist.txt
+```
+
+Si l’envoi d’un autre fichier échoue ou si le serveur refuse `doc create` avec un code HTTP 4xx, le CLI tente de supprimer les pièces jointes temporaires déjà envoyées. Si la création du document reste incertaine, le CLI conserve ces fichiers et affiche leurs identifiants pour que vous puissiez les vérifier avant de réessayer.
+
+Utilisez la valeur `revision` de `doc get` pour `--base-revision`. Si vous joignez des fichiers sans fournir de nouveau contenu, `doc update` vérifie cette révision avant l’envoi et conserve le texte actuel. Si la modification échoue après l’envoi, le CLI affiche les références Markdown sur stderr. Relisez le document et réutilisez ces références sans renvoyer les fichiers.
+
+`doc attachment upload` joint un fichier sans modifier le texte. Le résultat JSON contient `markdown` pour `doc edit` et `markdown_url` pour la cible d’un lien.
+
+Les pièces jointes restent liées au document après une modification ou la restauration d’une version. Multica applique la visibilité actuelle du document à leur consultation. Si vous passez le document en mode `private`, son propriétaire conserve l’accès. Supprimer le document supprime ses pièces jointes.
+
 ## Réveils de chat [#chat-wakeups]
 
 `chat wakeup` est réservé à un agent pendant une exécution de chat et vise la conversation en cours. Ces commandes ne prennent pas d’ID de session et ne fonctionnent ni depuis le terminal habituel d’un membre, ni pendant l’exécution d’une tâche. Les commandes côté utilisateur sont décrites dans [Recevoir un suivi plus tard](/chat#follow-up-later).
@@ -457,7 +476,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`, `property` | Gérer les étiquettes et les propriétés personnalisées de l'espace de travail |
 | `quick-action` | Gérer et exécuter les actions rapides de l'espace de travail |
 | `view` | Lire les vues enregistrées et lister les tâches qu'une vue affiche |
-| `doc` | Rechercher, lire et modifier les documents et dossiers de l'espace de travail ; répondre dans les discussions des documents ; consulter et restaurer l'historique |
+| `doc` | Gérer les documents et dossiers, joindre des fichiers, répondre aux discussions, consulter ou restaurer des versions |
 | `agent`, `skill`, `squad` | Gérer les agents, les skills et les squads |
 | `autopilot` | Gérer les automatisations, les déclencheurs et l'historique des exécutions |
 | `workspace` | Créer, consulter et changer d'espace de travail, et inviter des membres |
@@ -581,7 +600,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | Gérer et exécuter les [actions rapides](/quick-actions). Accepte un UUID, un préfixe d'UUID ou un nom exact ; les écritures de gestion sont réservées aux membres humains (`public` réservé aux propriétaires et administrateurs) | `list` : `--include-archived`, `--full-id` ; `create` / `update` : `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad` (`--clear-target` dans `update`), `--visibility` (`private` ou `public` ; `private` par défaut dans `create`), `--status` (`update`) ; `run <action> <issue>` : `--dry-run` affiche un aperçu sans publier |
 | `view` | `list/get/issues/create/update/duplicate/delete` | Lire les vues que vous pouvez ouvrir (les vôtres et celles partagées avec l'espace de travail) ; `issues` liste les tâches qu'une vue affiche, dans son ordre enregistré, avec tous ses filtres appliqués par le serveur. `create`, `update`, `duplicate` et `delete` enregistrent les vues au même format que l'application : elles apparaissent dans la barre latérale et restent modifiables dans l'application ; `update` ne change que ce que ses options nomment et refuse d'écraser une vue modifiée depuis sa lecture. Seul le propriétaire (et, pour une vue partagée, les propriétaires et administrateurs de l'espace de travail) peut modifier ou supprimer une vue. Pendant l'exécution de votre propre agent, les vues et les conditions « moi » sont les vôtres, quel que soit le propriétaire du runtime ; dans les autres exécutions, les conditions « moi » sont celles du propriétaire du runtime et seules les vues partagées sont visibles | `<view>` accepte un ID, un préfixe d'ID ou le nom exact ; `list` : `--scope` (`workspace`, `my`, `project`), `--project`, `--full-id` ; `issues` : `--limit` (100 au maximum), `--cursor` (le `next_cursor` de la page précédente), `--today` (le jour de référence des filtres de date relatifs ; aujourd'hui par défaut), `--timezone` (le fuseau dont les jours servent aux filtres de création et de mise à jour ; celui de cette machine par défaut), `--fields` (JSON uniquement), `--full-id` ; `create` : `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility` ; filtres de `create/update/duplicate` : `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--property "Name=Value"`, `--negate <filter>`, `--created` / `--updated` (`today`, `last_3_days`, `last_7_days`, un jour ou `FROM..TO`), etc. ; affichage : `--view-mode`, `--grouping`, `--sort`, `--direction`, `--show-sub-issues`, etc. ; `--definition-file`, `--clear-filters`, `--dry-run` |
 | `doc` | `list/search/get` | Lister les documents et dossiers, chercher dans les titres et le contenu, ou lire un document avec sa révision actuelle. Voir [Documents de l'espace de travail](/workspace-docs) | `list` / `search` : `--scope` (`workspace`, `private`, `all` ; `workspace` par défaut dans les exécutions d'agent) ; `search` : `--limit` ; `get` : `--output content` (Markdown seul) |
-| | `create/update/edit` | Créer un document, remplacer son titre ou tout son contenu, ou remplacer un texte cité. `edit` ne demande pas de révision et reste sûr pendant que d'autres modifient le document | `create` : `--title`, `--folder`, `--visibility` (`workspace` ou `private`), `--content` / `--content-file` / `--content-stdin`, `--message` ; `update` : `--base-revision` (obligatoire, issu de `doc get`) ; `edit` : `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `create/update/edit` | Créer un document, remplacer son titre ou tout son contenu, ou remplacer un texte cité. `edit` ne demande pas de révision et reste sûr pendant que d'autres modifient le document | `create` : `--title`, `--folder`, `--visibility` (`workspace` ou `private`), `--content` / `--content-file` / `--content-stdin`, `--message`, `--attachment <path>`, `--allow-external-file` ; `update` : `--base-revision` (obligatoire, issu de `doc get`), `--attachment <path>`, `--allow-external-file` ; `edit` : `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `attachment upload <doc-id> <path>` | Joindre un fichier et renvoyer sa référence Markdown au format JSON | `--allow-external-file` |
 | | `move <doc-id>` | Déplacer un document dans un dossier, au niveau racine ou entre portées de visibilité | `--folder` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
 | | `history/restore <doc-id>` | Lister les versions ou en afficher une ; restaurer une version antérieure comme nouvelle version | `history` : `--version` ; `restore` : `--version`, `--base-revision` (tous deux obligatoires) |
 | | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |

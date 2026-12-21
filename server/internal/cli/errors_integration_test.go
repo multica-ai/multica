@@ -105,22 +105,47 @@ func TestDownloadFileBodyTimeoutIsClassified(t *testing.T) {
 	}
 }
 
+func TestDocUploadRequiresAttachmentID(t *testing.T) {
+	for _, docID := range []string{"", "doc-1"} {
+		t.Run(docID, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"url":"https://example.test/file"}`)
+			}))
+			defer server.Close()
+			client := NewAPIClient(server.URL, "ws-1", "test-token")
+			if _, err := client.UploadDocAttachment(context.Background(), []byte("file"), "file.txt", docID); err == nil || !strings.Contains(err.Error(), "missing attachment id") {
+				t.Fatalf("doc upload without ID = %v", err)
+			}
+		})
+	}
+}
+
 func TestUploadResponseErrorsAreClassified(t *testing.T) {
 	withLang(t, "en_US.UTF-8")
 	helpers := []struct {
 		name string
+		path string
 		call func(*APIClient) (string, string, error)
 	}{
-		{"issue", func(c *APIClient) (string, string, error) {
+		{"issue", "/api/upload-file", func(c *APIClient) (string, string, error) {
 			att, err := c.UploadIssueAttachment(context.Background(), []byte("file"), "file.txt", "issue-1")
 			return att.ID, att.URL, err
 		}},
-		{"chat", func(c *APIClient) (string, string, error) {
+		{"chat", "/api/upload-file", func(c *APIClient) (string, string, error) {
 			att, err := c.UploadChatAttachment(context.Background(), []byte("file"), "file.txt", "task-1")
 			return att.ID, att.URL, err
 		}},
-		{"avatar", func(c *APIClient) (string, string, error) {
+		{"avatar", "/api/upload-file", func(c *APIClient) (string, string, error) {
 			return c.UploadFileWithURL(context.Background(), []byte("file"), "file.txt")
+		}},
+		{"doc draft", "/api/docs/attachments", func(c *APIClient) (string, string, error) {
+			att, err := c.UploadDocAttachment(context.Background(), []byte("file"), "file.txt", "")
+			return att.ID, att.URL, err
+		}},
+		{"doc", "/api/docs/doc-1/attachments", func(c *APIClient) (string, string, error) {
+			att, err := c.UploadDocAttachment(context.Background(), []byte("file"), "file.txt", "doc-1")
+			return att.ID, att.URL, err
 		}},
 	}
 	cases := []struct {
@@ -143,7 +168,7 @@ func TestUploadResponseErrorsAreClassified(t *testing.T) {
 				var requests atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					requests.Add(1)
-					if r.Method != http.MethodPost || r.URL.Path != "/api/upload-file" {
+					if r.Method != http.MethodPost || r.URL.Path != h.path {
 						t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 					}
 					_, _ = io.Copy(io.Discard, r.Body)

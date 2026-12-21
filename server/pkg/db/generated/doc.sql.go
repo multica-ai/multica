@@ -303,10 +303,45 @@ func (q *Queries) DeleteDocFolder(ctx context.Context, arg DeleteDocFolderParams
 	return err
 }
 
+const deletePrivateDocAttachments = `-- name: DeletePrivateDocAttachments :many
+DELETE FROM attachment
+WHERE workspace_id = $1 AND doc_id = ANY($2::uuid[])
+RETURNING url
+`
+
+type DeletePrivateDocAttachmentsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	DocIds      []pgtype.UUID `json:"doc_ids"`
+}
+
+// Run in a separate statement after deleting the docs, in the same transaction.
+// An upload holding the doc lock can commit while the delete waits. The next
+// statement sees its attachment, while later uploads find the doc gone.
+func (q *Queries) DeletePrivateDocAttachments(ctx context.Context, arg DeletePrivateDocAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deletePrivateDocAttachments, arg.WorkspaceID, arg.DocIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deletePrivateDocsByOwner = `-- name: DeletePrivateDocsByOwner :many
 WITH target_docs AS (
     SELECT id FROM doc
     WHERE doc.workspace_id = $1 AND doc.visibility = 'private' AND doc.owner_id = $2
+    ORDER BY id FOR UPDATE
 ),
 v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = $1 AND doc_version.doc_id IN (SELECT id FROM target_docs)),
 c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = $1 AND doc_comment.doc_id IN (SELECT id FROM target_docs)),

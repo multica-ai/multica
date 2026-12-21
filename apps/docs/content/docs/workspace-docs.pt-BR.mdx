@@ -75,15 +75,19 @@ Vincule um documento em uma tarefa ou comentário e diga ao agente o que mudar e
 
 ```bash
 multica doc search "onboarding"
+multica doc get <doc-id>
 multica doc get <doc-id> --output content
 multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
 multica doc update <doc-id> --base-revision <revision> --content-file ./doc.md
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc move <doc-id> --folder root
 multica doc folder create --title "Runbooks"
 ```
 
 - `doc edit` substitui o trecho que você cita e não precisa de revisão, então é seguro mesmo com outras pessoas editando. Prefira-o para mudanças pequenas.
-- `doc update` substitui o documento inteiro. Passe a revisão obtida com `doc get` em `--base-revision`. Com coedição ao vivo, edições salvas nesse meio-tempo são mescladas, a menos que tenham alterado o mesmo parágrafo; sem ela, qualquer salvamento mais recente faz a atualização ser recusada. Se for recusada, execute `doc get` de novo e refaça sua alteração sobre o conteúdo atual.
+- Quando você fornece conteúdo, `doc update` substitui todo o corpo do documento. Passe a revisão obtida com `doc get` em `--base-revision`. Com coedição ao vivo, edições salvas nesse meio-tempo são mescladas, a menos que tenham alterado o mesmo parágrafo; sem ela, qualquer salvamento mais recente faz a atualização ser recusada. Se for recusada, execute `doc get` de novo e refaça sua alteração sobre o conteúdo atual.
+- Use `--attachment <path>` para cada arquivo em `doc create` ou `doc update`. Para anexar arquivos ao texto atual, omita o novo conteúdo. Para inserir um arquivo com `doc edit`, use o campo `markdown` retornado por [`doc attachment upload`](/cli#docs).
+- No Multica, esses arquivos seguem a visibilidade do documento. O proprietário mantém o acesso quando o documento passa a ser privado. Editar ou restaurar versões preserva os arquivos. Excluir o documento também os exclui.
 - `doc list`, `doc search` e `doc folder list` aceitam `--scope workspace|private|all`. Execuções de agentes usam `workspace` por padrão para não puxar rascunhos privados sem pedido explícito.
 - `doc create` e `doc folder create` aceitam `--visibility workspace|private`. Quando nem pasta nem visibilidade são informadas, execuções de agentes em chats privados e discussões de documentos privados usam `private` por padrão, enquanto tarefas, documentos do espaço de trabalho e chamadas humanas usam `workspace` (pessoas também podem alterar a visibilidade com `doc move` / `doc folder move --visibility`).
 - `doc history` e `doc restore` consultam e restauram versões. `doc comment list` e `doc comment add` leem as discussões de um documento e respondem nelas.

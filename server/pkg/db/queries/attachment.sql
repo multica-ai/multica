@@ -11,12 +11,12 @@
 -- wait there.
 WITH inserted AS (
   INSERT INTO attachment (
-    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
+    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id, doc_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
   SELECT
-    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id),
+    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id), sqlc.narg(doc_id),
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
@@ -27,6 +27,13 @@ WITH inserted AS (
          OR EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.narg(issue_id) FOR KEY SHARE))
     AND (sqlc.narg(comment_id)::uuid IS NULL
          OR EXISTS (SELECT 1 FROM comment WHERE comment.id = sqlc.narg(comment_id) FOR KEY SHARE))
+    -- FOR SHARE also conflicts with moves that change a doc's visibility.
+    AND (sqlc.narg(doc_id)::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM doc d
+      WHERE d.id = sqlc.narg(doc_id) AND d.workspace_id = $2
+        AND (d.visibility = 'workspace' OR d.owner_id = sqlc.narg(doc_viewer_id)::uuid)
+      FOR SHARE
+    ))
   RETURNING *
 ), bumped_issue AS (
   UPDATE issue
@@ -129,6 +136,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
     AND uploader_id = sqlc.arg(uploader_id)
   ))
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[]);
 
@@ -152,6 +160,7 @@ issue_id = CASE
   ELSE issue_id
 END
 WHERE issue_id = $2
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     (comment_id = $1 AND NOT id = ANY(sqlc.arg(attachment_ids)::uuid[]))
@@ -172,6 +181,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = sqlc.arg(uploader_type)
   AND uploader_id = sqlc.arg(uploader_id);
@@ -187,6 +197,7 @@ WHERE attachment.workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     chat_session_id IS NULL
@@ -226,6 +237,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL;
 
 -- name: BindChatAttachmentsToMessage :many
@@ -241,6 +253,7 @@ WHERE attachment.workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND EXISTS (
     SELECT 1 FROM chat_message WHERE chat_message.id = sqlc.arg(chat_message_id) FOR KEY SHARE
@@ -278,6 +291,7 @@ ORDER BY created_at ASC;
 SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
 ORDER BY id
@@ -295,6 +309,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = sqlc.arg(uploader_type)
   AND uploader_id = sqlc.arg(uploader_id)
@@ -322,6 +337,7 @@ SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id = sqlc.arg(issue_id)
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
 ORDER BY id
@@ -346,6 +362,7 @@ WITH linked AS (
   SET issue_id = sqlc.arg(issue_id)
   WHERE attachment.workspace_id = sqlc.arg(workspace_id)
     AND attachment.issue_id IS NULL
+    AND attachment.doc_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
     AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg(issue_id) FOR KEY SHARE)
@@ -367,6 +384,7 @@ FROM linked;
 WITH deleted AS (
   DELETE FROM attachment
   WHERE attachment.id = $1 AND attachment.workspace_id = $2
+    AND attachment.doc_id IS NULL
     AND attachment.source_context_id IS NULL
   RETURNING issue_id, comment_id
 ), bumped_issue AS (
@@ -437,3 +455,38 @@ WHERE workspace_id = sqlc.arg(workspace_id);
 SELECT * FROM attachment
 WHERE comment_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC;
+
+-- name: BindUploaderDraftAttachmentsToDoc :many
+UPDATE attachment SET doc_id = sqlc.arg(doc_id)
+WHERE workspace_id = sqlc.arg(workspace_id)
+  AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+  AND uploader_type = sqlc.arg(uploader_type)
+  AND uploader_id = sqlc.arg(uploader_id)
+RETURNING id;
+
+-- name: DeleteDocAttachments :many
+DELETE FROM attachment
+WHERE workspace_id = sqlc.arg(workspace_id) AND doc_id = sqlc.arg(doc_id)
+RETURNING url;
+
+-- name: DiscardDocAttachmentDraft :one
+-- A different writer may have adopted the upload before cleanup started.
+DELETE FROM attachment
+WHERE id = sqlc.arg(id) AND workspace_id = sqlc.arg(workspace_id)
+  AND uploader_type = sqlc.arg(uploader_type)
+  AND uploader_id = sqlc.arg(uploader_id)
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+RETURNING url;

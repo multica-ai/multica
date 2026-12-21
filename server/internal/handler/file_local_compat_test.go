@@ -20,10 +20,12 @@ func TestLocalAttachmentResponseCompatibility(t *testing.T) {
 		if resp.URL != raw || resp.MarkdownURL != want {
 			t.Fatalf("unbound avatar upload must retain storage URL and durable API markdown: %+v", resp)
 		}
-		for _, binding := range []string{"issue", "comment", "chat_session", "chat_message", "task"} {
+		for _, binding := range []string{"issue", "comment", "chat_session", "chat_message", "task", "doc"} {
 			t.Run(binding, func(t *testing.T) {
 				bound := unbound
 				switch binding {
+				case "doc":
+					bound.DocID = parseUUID(id)
 				case "issue":
 					bound.IssueID = parseUUID(id)
 				case "comment":

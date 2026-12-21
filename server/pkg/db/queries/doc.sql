@@ -270,6 +270,7 @@ DELETE FROM doc WHERE doc.workspace_id = @workspace_id;
 WITH target_docs AS (
     SELECT id FROM doc
     WHERE doc.workspace_id = @workspace_id AND doc.visibility = 'private' AND doc.owner_id = @owner_id
+    ORDER BY id FOR UPDATE
 ),
 v AS (DELETE FROM doc_version WHERE doc_version.workspace_id = @workspace_id AND doc_version.doc_id IN (SELECT id FROM target_docs)),
 c AS (DELETE FROM doc_comment WHERE doc_comment.workspace_id = @workspace_id AND doc_comment.doc_id IN (SELECT id FROM target_docs)),
@@ -279,6 +280,14 @@ f AS (DELETE FROM doc_folder WHERE doc_folder.workspace_id = @workspace_id AND d
 DELETE FROM doc
 WHERE doc.workspace_id = @workspace_id AND doc.id IN (SELECT id FROM target_docs)
 RETURNING doc.id;
+
+-- name: DeletePrivateDocAttachments :many
+-- Run in a separate statement after deleting the docs, in the same transaction.
+-- An upload holding the doc lock can commit while the delete waits. The next
+-- statement sees its attachment, while later uploads find the doc gone.
+DELETE FROM attachment
+WHERE workspace_id = @workspace_id AND doc_id = ANY(@doc_ids::uuid[])
+RETURNING url;
 
 -- name: ListDocComments :many
 SELECT * FROM doc_comment

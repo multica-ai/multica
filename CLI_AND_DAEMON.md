@@ -1533,6 +1533,11 @@ multica doc create --title "Runbook" --folder <folder-id> --visibility workspace
 multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
 multica doc update <doc-id> --base-revision <revision> --content-file ./runbook.md
 
+# Attach local files or get a Markdown reference for a later edit
+multica doc create --title "Release notes" --content-file ./notes.md --attachment ./chart.png --attachment ./report.pdf
+multica doc update <doc-id> --base-revision <revision> --attachment ./diagram.png
+multica doc attachment upload <doc-id> ./checklist.txt
+
 # Move a doc into a folder, back to the top level, or switch visibility (publish / reclaim)
 multica doc move <doc-id> --folder <folder-id> [--visibility workspace|private]
 multica doc move <doc-id> --folder root [--visibility workspace|private]
@@ -1554,6 +1559,16 @@ multica doc folder move <folder-id> --parent <folder-id>|root [--visibility work
 ```
 
 `doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all` (agent runs default to `workspace` unless explicitly requesting `private` or `all`). `doc create`, `doc move`, `doc folder create`, and `doc folder move` accept `--visibility workspace|private` (changing visibility via `doc move` / `doc folder move` is human-only). `doc edit` accepts `--old` / `--old-file`, `--new` / `--new-file`, and `--replace-all` without requiring `--base-revision`, making it safe while people are editing. `doc update` and `doc restore` require `--base-revision` from `doc get`. Starting, resolving, or deleting doc discussions, and deleting docs or folders, are done in the app rather than from the CLI.
+
+On `doc create` and `doc update`, pass `--attachment <path>` once per local file. The CLI rewrites matching inline Markdown links and images in place and appends references for any remaining files. Use `--allow-external-file` for attachments outside the working directory.
+
+If a later upload fails or the server rejects `doc create` with HTTP 4xx, the CLI tries to delete earlier draft uploads. If it can’t confirm whether the doc was created, it keeps the uploads and prints their IDs so you can check them before retrying.
+
+Run `doc get` to find the `revision` for `--base-revision`. With attachments and no new body, `doc update` checks that revision before uploading and keeps the current text. If the edit fails after upload, the CLI prints the Markdown references on stderr. Read the doc again and reuse those references without uploading the files again.
+
+`doc attachment upload` attaches one file without changing the text. Its JSON output includes `markdown` for use with `doc edit` and `markdown_url` for a link destination.
+
+Files attached this way stay with the doc across edits and version restores. Multica checks the doc’s current visibility when serving them. If you move the doc to `private`, its owner keeps access. Deleting the doc removes its attachments.
 
 A workspace doc can hold **262,144 characters** (Unicode code points). `doc create`, `doc update`, `doc edit`, and `doc restore` reject longer writes with HTTP 413 (`field_too_long`). If a stored doc already exceeds the limit, you can keep its length or shorten it, but not make it longer. Above **65,536 characters**, edits use the revision-checked API instead of live co-editing.
 

@@ -19,6 +19,7 @@ WHERE attachment.workspace_id = $2
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND EXISTS (
     SELECT 1 FROM chat_message WHERE chat_message.id = $1 FOR KEY SHARE
@@ -57,6 +58,56 @@ func (q *Queries) BindChatAttachmentsToMessage(ctx context.Context, arg BindChat
 	return items, nil
 }
 
+const bindUploaderDraftAttachmentsToDoc = `-- name: BindUploaderDraftAttachmentsToDoc :many
+UPDATE attachment SET doc_id = $1
+WHERE workspace_id = $2
+  AND id = ANY($3::uuid[])
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+  AND uploader_type = $4
+  AND uploader_id = $5
+RETURNING id
+`
+
+type BindUploaderDraftAttachmentsToDocParams struct {
+	DocID         pgtype.UUID   `json:"doc_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	UploaderType  string        `json:"uploader_type"`
+	UploaderID    pgtype.UUID   `json:"uploader_id"`
+}
+
+func (q *Queries) BindUploaderDraftAttachmentsToDoc(ctx context.Context, arg BindUploaderDraftAttachmentsToDocParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, bindUploaderDraftAttachmentsToDoc,
+		arg.DocID,
+		arg.WorkspaceID,
+		arg.AttachmentIds,
+		arg.UploaderType,
+		arg.UploaderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const bindUploaderDraftAttachmentsToIssue = `-- name: BindUploaderDraftAttachmentsToIssue :execrows
 UPDATE attachment
 SET issue_id = $1
@@ -67,6 +118,7 @@ WHERE workspace_id = $2
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = $4
   AND uploader_id = $5
@@ -105,6 +157,7 @@ WHERE workspace_id = $1
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
 `
 
@@ -126,14 +179,14 @@ func (q *Queries) CountUnboundChatAttachmentsForTask(ctx context.Context, arg Co
 const createAttachment = `-- name: CreateAttachment :one
 WITH inserted AS (
   INSERT INTO attachment (
-    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
+    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id, doc_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
   SELECT
-    $1, $2, $9, $10, $11, $12, $13,
+    $1, $2, $9, $10, $11, $12, $13, $14,
     $3, $4, $5, $6, $7, $8,
-    $14, $15
+    $15, $16
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
     AND ($11::uuid IS NULL OR EXISTS (
       SELECT 1 FROM chat_session WHERE chat_session.id = $11 FOR KEY SHARE
@@ -142,7 +195,14 @@ WITH inserted AS (
          OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $9 FOR KEY SHARE))
     AND ($10::uuid IS NULL
          OR EXISTS (SELECT 1 FROM comment WHERE comment.id = $10 FOR KEY SHARE))
-  RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+    -- FOR SHARE also conflicts with moves that change a doc's visibility.
+    AND ($14::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM doc d
+      WHERE d.id = $14 AND d.workspace_id = $2
+        AND (d.visibility = 'workspace' OR d.owner_id = $17::uuid)
+      FOR SHARE
+    ))
+  RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id
 ), bumped_issue AS (
   UPDATE issue
   SET revision = revision + 1
@@ -154,7 +214,7 @@ WITH inserted AS (
   WHERE id IN (SELECT comment_id FROM inserted WHERE comment_id IS NOT NULL)
   RETURNING revision
 )
-SELECT inserted.id, inserted.workspace_id, inserted.issue_id, inserted.comment_id, inserted.uploader_type, inserted.uploader_id, inserted.filename, inserted.url, inserted.content_type, inserted.size_bytes, inserted.created_at, inserted.chat_session_id, inserted.chat_message_id, inserted.task_id, inserted.source_context_id, inserted.width, inserted.height,
+SELECT inserted.id, inserted.workspace_id, inserted.issue_id, inserted.comment_id, inserted.uploader_type, inserted.uploader_id, inserted.filename, inserted.url, inserted.content_type, inserted.size_bytes, inserted.created_at, inserted.chat_session_id, inserted.chat_message_id, inserted.task_id, inserted.source_context_id, inserted.width, inserted.height, inserted.doc_id,
        COALESCE((SELECT revision FROM bumped_issue), 0)::bigint AS issue_revision,
        COALESCE((SELECT revision FROM bumped_comment), 0)::bigint AS comment_revision
 FROM inserted
@@ -174,8 +234,10 @@ type CreateAttachmentParams struct {
 	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
 	TaskID          pgtype.UUID `json:"task_id"`
 	SourceContextID pgtype.UUID `json:"source_context_id"`
+	DocID           pgtype.UUID `json:"doc_id"`
 	Width           pgtype.Int4 `json:"width"`
 	Height          pgtype.Int4 `json:"height"`
+	DocViewerID     pgtype.UUID `json:"doc_viewer_id"`
 }
 
 type CreateAttachmentRow struct {
@@ -196,6 +258,7 @@ type CreateAttachmentRow struct {
 	SourceContextID pgtype.UUID        `json:"source_context_id"`
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
+	DocID           pgtype.UUID        `json:"doc_id"`
 	IssueRevision   int64              `json:"issue_revision"`
 	CommentRevision int64              `json:"comment_revision"`
 }
@@ -225,8 +288,10 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		arg.ChatSessionID,
 		arg.TaskID,
 		arg.SourceContextID,
+		arg.DocID,
 		arg.Width,
 		arg.Height,
+		arg.DocViewerID,
 	)
 	var i CreateAttachmentRow
 	err := row.Scan(
@@ -247,6 +312,7 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 		&i.SourceContextID,
 		&i.Width,
 		&i.Height,
+		&i.DocID,
 		&i.IssueRevision,
 		&i.CommentRevision,
 	)
@@ -263,7 +329,7 @@ SELECT
   $4, $5, $6,
   $7, $8, $9
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
-RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id
 `
 
 type CreateSourceContextAttachmentParams struct {
@@ -310,6 +376,7 @@ func (q *Queries) CreateSourceContextAttachment(ctx context.Context, arg CreateS
 		&i.SourceContextID,
 		&i.Width,
 		&i.Height,
+		&i.DocID,
 	)
 	return i, err
 }
@@ -318,6 +385,7 @@ const deleteAttachment = `-- name: DeleteAttachment :one
 WITH deleted AS (
   DELETE FROM attachment
   WHERE attachment.id = $1 AND attachment.workspace_id = $2
+    AND attachment.doc_id IS NULL
     AND attachment.source_context_id IS NULL
   RETURNING issue_id, comment_id
 ), bumped_issue AS (
@@ -358,7 +426,7 @@ const deleteAttachmentsBySourceContext = `-- name: DeleteAttachmentsBySourceCont
 DELETE FROM attachment
 WHERE workspace_id = $1
   AND source_context_id = $2
-RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id
 `
 
 type DeleteAttachmentsBySourceContextParams struct {
@@ -393,6 +461,7 @@ func (q *Queries) DeleteAttachmentsBySourceContext(ctx context.Context, arg Dele
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -471,6 +540,37 @@ func (q *Queries) DeleteCommentAttachments(ctx context.Context, arg DeleteCommen
 	return items, nil
 }
 
+const deleteDocAttachments = `-- name: DeleteDocAttachments :many
+DELETE FROM attachment
+WHERE workspace_id = $1 AND doc_id = $2
+RETURNING url
+`
+
+type DeleteDocAttachmentsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+}
+
+func (q *Queries) DeleteDocAttachments(ctx context.Context, arg DeleteDocAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteDocAttachments, arg.WorkspaceID, arg.DocID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteSourceContextAttachmentsByWorkspace = `-- name: DeleteSourceContextAttachmentsByWorkspace :exec
 DELETE FROM attachment
 WHERE workspace_id = $1
@@ -488,7 +588,7 @@ SET chat_message_id = NULL
 WHERE chat_message_id IN (
   SELECT id FROM chat_message WHERE chat_message.task_id = $1 AND role = 'user'
 )
-RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id
 `
 
 // When an empty chat task is cancelled, its user message is deleted, and the
@@ -523,6 +623,7 @@ func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -534,8 +635,43 @@ func (q *Queries) DetachAttachmentsFromUserChatMessageByTask(ctx context.Context
 	return items, nil
 }
 
+const discardDocAttachmentDraft = `-- name: DiscardDocAttachmentDraft :one
+DELETE FROM attachment
+WHERE id = $1 AND workspace_id = $2
+  AND uploader_type = $3
+  AND uploader_id = $4
+  AND doc_id IS NULL
+  AND issue_id IS NULL
+  AND comment_id IS NULL
+  AND chat_session_id IS NULL
+  AND chat_message_id IS NULL
+  AND task_id IS NULL
+  AND source_context_id IS NULL
+RETURNING url
+`
+
+type DiscardDocAttachmentDraftParams struct {
+	ID           pgtype.UUID `json:"id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	UploaderType string      `json:"uploader_type"`
+	UploaderID   pgtype.UUID `json:"uploader_id"`
+}
+
+// A different writer may have adopted the upload before cleanup started.
+func (q *Queries) DiscardDocAttachmentDraft(ctx context.Context, arg DiscardDocAttachmentDraftParams) (string, error) {
+	row := q.db.QueryRow(ctx, discardDocAttachmentDraft,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.UploaderType,
+		arg.UploaderID,
+	)
+	var url string
+	err := row.Scan(&url)
+	return url, err
+}
+
 const getAttachment = `-- name: GetAttachment :one
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -565,12 +701,13 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 		&i.SourceContextID,
 		&i.Width,
 		&i.Height,
+		&i.DocID,
 	)
 	return i, err
 }
 
 const getAttachmentByIDOnly = `-- name: GetAttachmentByIDOnly :one
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE id = $1
 `
 
@@ -601,6 +738,7 @@ func (q *Queries) GetAttachmentByIDOnly(ctx context.Context, id pgtype.UUID) (At
 		&i.SourceContextID,
 		&i.Width,
 		&i.Height,
+		&i.DocID,
 	)
 	return i, err
 }
@@ -613,6 +751,7 @@ WHERE attachment.workspace_id = $3
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     chat_session_id IS NULL
@@ -683,6 +822,7 @@ WHERE workspace_id = $3
     AND uploader_id = $5
   ))
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY($6::uuid[])
 `
@@ -717,6 +857,7 @@ WITH linked AS (
   SET issue_id = $1
   WHERE attachment.workspace_id = $2
     AND attachment.issue_id IS NULL
+    AND attachment.doc_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY($3::uuid[])
     AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
@@ -799,7 +940,7 @@ func (q *Queries) ListAttachmentURLsByIssueOrComments(ctx context.Context, issue
 }
 
 const listAttachmentsByChatMessage = `-- name: ListAttachmentsByChatMessage :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE chat_message_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -836,6 +977,7 @@ func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAtta
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -848,7 +990,7 @@ func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAtta
 }
 
 const listAttachmentsByChatMessageIDs = `-- name: ListAttachmentsByChatMessageIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE chat_message_id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -885,6 +1027,7 @@ func (q *Queries) ListAttachmentsByChatMessageIDs(ctx context.Context, arg ListA
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -897,7 +1040,7 @@ func (q *Queries) ListAttachmentsByChatMessageIDs(ctx context.Context, arg ListA
 }
 
 const listAttachmentsByComment = `-- name: ListAttachmentsByComment :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE comment_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -934,6 +1077,7 @@ func (q *Queries) ListAttachmentsByComment(ctx context.Context, arg ListAttachme
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -946,7 +1090,7 @@ func (q *Queries) ListAttachmentsByComment(ctx context.Context, arg ListAttachme
 }
 
 const listAttachmentsByCommentIDs = `-- name: ListAttachmentsByCommentIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -983,6 +1127,7 @@ func (q *Queries) ListAttachmentsByCommentIDs(ctx context.Context, arg ListAttac
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -995,7 +1140,7 @@ func (q *Queries) ListAttachmentsByCommentIDs(ctx context.Context, arg ListAttac
 }
 
 const listAttachmentsByIDs = `-- name: ListAttachmentsByIDs :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE id = ANY($1::uuid[]) AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -1032,6 +1177,7 @@ func (q *Queries) ListAttachmentsByIDs(ctx context.Context, arg ListAttachmentsB
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -1044,7 +1190,7 @@ func (q *Queries) ListAttachmentsByIDs(ctx context.Context, arg ListAttachmentsB
 }
 
 const listAttachmentsByIssue = `-- name: ListAttachmentsByIssue :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE issue_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC
 `
@@ -1081,6 +1227,7 @@ func (q *Queries) ListAttachmentsByIssue(ctx context.Context, arg ListAttachment
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -1093,7 +1240,7 @@ func (q *Queries) ListAttachmentsByIssue(ctx context.Context, arg ListAttachment
 }
 
 const listAttachmentsBySourceContext = `-- name: ListAttachmentsBySourceContext :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE workspace_id = $1
   AND source_context_id = $2
 ORDER BY created_at ASC, id ASC
@@ -1131,6 +1278,7 @@ func (q *Queries) ListAttachmentsBySourceContext(ctx context.Context, arg ListAt
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -1205,7 +1353,7 @@ func (q *Queries) ListSourceContextAttachmentURLsByWorkspace(ctx context.Context
 }
 
 const listSourceContextCommentAttachments = `-- name: ListSourceContextCommentAttachments :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE workspace_id = $1
   AND issue_id = $2
   AND comment_id = ANY($3::uuid[])
@@ -1248,6 +1396,7 @@ func (q *Queries) ListSourceContextCommentAttachments(ctx context.Context, arg L
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -1260,7 +1409,7 @@ func (q *Queries) ListSourceContextCommentAttachments(ctx context.Context, arg L
 }
 
 const listSourceContextIssueAttachments = `-- name: ListSourceContextIssueAttachments :many
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE workspace_id = $1
   AND issue_id = $2
   AND comment_id IS NULL
@@ -1303,6 +1452,7 @@ func (q *Queries) ListSourceContextIssueAttachments(ctx context.Context, arg Lis
 			&i.SourceContextID,
 			&i.Width,
 			&i.Height,
+			&i.DocID,
 		); err != nil {
 			return nil, err
 		}
@@ -1315,7 +1465,7 @@ func (q *Queries) ListSourceContextIssueAttachments(ctx context.Context, arg Lis
 }
 
 const lockAttachmentRow = `-- name: LockAttachmentRow :one
-SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
+SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height, doc_id FROM attachment
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -1350,6 +1500,7 @@ func (q *Queries) LockAttachmentRow(ctx context.Context, arg LockAttachmentRowPa
 		&i.SourceContextID,
 		&i.Width,
 		&i.Height,
+		&i.DocID,
 	)
 	return i, err
 }
@@ -1359,6 +1510,7 @@ SELECT id FROM attachment
 WHERE workspace_id = $1
   AND issue_id = $2
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY($3::uuid[])
 ORDER BY id
@@ -1402,6 +1554,7 @@ const lockAttachmentsForIssueLink = `-- name: LockAttachmentsForIssueLink :many
 SELECT id FROM attachment
 WHERE workspace_id = $1
   AND issue_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY($2::uuid[])
 ORDER BY id
@@ -1447,6 +1600,7 @@ WHERE workspace_id = $1
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND uploader_type = $2
   AND uploader_id = $3
@@ -1508,6 +1662,7 @@ issue_id = CASE
   ELSE issue_id
 END
 WHERE issue_id = $2
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND (
     (comment_id = $1 AND NOT id = ANY($3::uuid[]))

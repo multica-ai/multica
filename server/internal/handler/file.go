@@ -189,7 +189,7 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 	}
 	// Installed clients recognize this API shape and fetch private image bytes
 	// with credentials. Keep unbound upload URLs intact for avatar setters.
-	if _, local := h.Storage.(*storage.LocalStorage); local && attachmentIsBound(a) {
+	if _, local := h.Storage.(*storage.LocalStorage); a.DocID.Valid || (local && attachmentIsBound(a)) {
 		resp.URL = resp.MarkdownURL
 	}
 	// Only CloudFront mode overrides the stable path here; the presign and proxy
@@ -254,17 +254,15 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 //     already broken before MUL-3192 and stay broken here, but we
 //     don't make them worse.
 func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
-	relPath := util.AttachmentDownloadPath(id)
-	publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
-
-	if h.storageURLIsPubliclyReadable(a.Url) {
+	// Docs can move between workspace and private scopes after upload.
+	if !a.DocID.Valid && h.storageURLIsPubliclyReadable(a.Url) {
 		return a.Url
 	}
+	return h.attachmentAPIURL(id)
+}
 
-	if publicURL != "" {
-		return publicURL + relPath
-	}
-	return relPath
+func (h *Handler) attachmentAPIURL(id string) string {
+	return strings.TrimRight(h.cfg.PublicURL, "/") + util.AttachmentDownloadPath(id)
 }
 
 // storageURLIsPubliclyReadable returns true when the deployment has signaled
@@ -398,6 +396,53 @@ func (h *Handler) groupChatMessageAttachments(ctx context.Context, workspaceID s
 // UploadFile — POST /api/upload-file
 
 func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
+	h.uploadFile(w, r, false)
+}
+
+// UploadDocAttachment uses the doc route as the only source of ownership.
+// Uploads without a doc ID are drafts adopted in CreateDoc's transaction.
+func (h *Handler) UploadDocAttachment(w http.ResponseWriter, r *http.Request) {
+	if _, _, _, ok := h.docWorkspace(w, r); !ok {
+		return
+	}
+	h.uploadFile(w, r, true)
+}
+
+// DiscardDocAttachmentDraft removes only the caller's still-unbound upload.
+// A concurrent create or another owner binding wins if it commits first.
+func (h *Handler) DiscardDocAttachmentDraft(w http.ResponseWriter, r *http.Request) {
+	userID, wsUUID, workspaceID, ok := h.docWorkspace(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "attachment id")
+	if !ok {
+		return
+	}
+	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
+	if err != nil || projectaccess.IsGuestRole(member.Role) {
+		writeError(w, http.StatusForbidden, "cannot discard doc uploads")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	link, err := wakeupWrite(h, r, func(q *db.Queries) (string, error) {
+		return q.DiscardDocAttachmentDraft(r.Context(), db.DiscardDocAttachmentDraftParams{
+			ID: id, WorkspaceID: wsUUID, UploaderType: actorType, UploaderID: parseUUID(actorID),
+		})
+	})
+	if isNotFound(err) {
+		writeError(w, http.StatusNotFound, "draft attachment not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to discard draft attachment")
+		return
+	}
+	h.deleteS3Object(r.Context(), link)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) uploadFile(w http.ResponseWriter, r *http.Request, docUpload bool) {
 	r = h.withWakeupActor(r)
 	if h.Storage == nil {
 		writeFeatureDisabled(w, "file_upload_not_configured", "file upload not configured")
@@ -429,6 +474,15 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid multipart form")
 		}
 		return
+	}
+
+	if docUpload {
+		for _, field := range []string{"doc_id", "issue_id", "comment_id", "chat_session_id", "task_id"} {
+			if r.FormValue(field) != "" {
+				writeError(w, http.StatusBadRequest, "doc uploads cannot specify another attachment owner")
+				return
+			}
+		}
 	}
 
 	file, header, err := r.FormFile("file")
@@ -497,6 +551,20 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:    int64(len(data)),
 		}
 
+		if docUpload {
+			if projectaccess.IsGuestRole(member.Role) {
+				writeError(w, http.StatusForbidden, "guests cannot upload doc files")
+				return
+			}
+			if chi.URLParam(r, "id") != "" {
+				doc, ok := h.loadDoc(w, r, params.WorkspaceID)
+				if !ok {
+					return
+				}
+				params.DocID = doc.ID
+				params.DocViewerID = h.docViewerID(r)
+			}
+		}
 		if issueID := r.FormValue("issue_id"); issueID != "" {
 			issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
 			if !ok {
@@ -663,6 +731,17 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
+			if docUpload {
+				// The document may have been moved or deleted during storage
+				// upload. Only remove bytes if the insert definitely wrote no row.
+				if errors.Is(err, pgx.ErrNoRows) {
+					h.deleteS3Objects(r.Context(), []string{link})
+					writeError(w, http.StatusNotFound, "doc not found")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to attach doc file")
+				return
+			}
 			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
 				// The chat was deleted while the file uploaded (its owner, or
 				// their account, deleted it), or its whole workspace was:
@@ -700,7 +779,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
-			writeJSON(w, http.StatusOK, h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r)))
+			response := h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r))
+			if docUpload && !att.DocID.Valid {
+				// The CLI embeds the draft link before the doc adopts it.
+				response.MarkdownURL = h.attachmentAPIURL(response.ID)
+				response.URL = response.MarkdownURL
+			}
+			writeJSON(w, http.StatusOK, response)
 			return
 		}
 
@@ -1654,9 +1739,9 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAttachmentVisible(w, r, workspaceID, att) {
 		return
 	}
-	// Captured-context attachments are immutable historical copies. They are
-	// deleted only with their target issue, workspace, or abandoned context.
-	if att.SourceContextID.Valid {
+	// Captured contexts and doc versions retain their files until the
+	// owning context or doc is deleted.
+	if att.SourceContextID.Valid || att.DocID.Valid {
 		writeError(w, http.StatusNotFound, "attachment not found")
 		return
 	}
@@ -1690,13 +1775,18 @@ func (h *Handler) DeleteAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete attachment")
 		return
 	}
-	if deleted.Changed && att.IssueID.Valid {
+	// A draft may have been adopted by a doc while the delete waited.
+	if !deleted.Changed {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	if att.IssueID.Valid {
 		h.publish(protocol.EventIssueAttachmentsChanged, workspaceID, "member", userID, map[string]any{
 			"issue_id":       uuidToString(att.IssueID),
 			"issue_revision": deleted.IssueRevision,
 		})
 	}
-	if deleted.Changed && att.CommentID.Valid {
+	if att.CommentID.Valid {
 		if comment, loadErr := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{
 			ID:          att.CommentID,
 			WorkspaceID: att.WorkspaceID,

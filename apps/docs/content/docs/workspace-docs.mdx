@@ -75,15 +75,19 @@ Link a doc in an issue or comment, and tell the agent what to change and what to
 
 ```bash
 multica doc search "onboarding"
+multica doc get <doc-id>
 multica doc get <doc-id> --output content
 multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
 multica doc update <doc-id> --base-revision <revision> --content-file ./doc.md
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
 multica doc move <doc-id> --folder root
 multica doc folder create --title "Runbooks"
 ```
 
 - `doc edit` replaces text you quote and needs no revision, so it is safe while people are editing. Prefer it for small changes.
-- `doc update` replaces the whole doc. Pass the revision from `doc get` as `--base-revision`. With live co-editing, edits saved since then are merged in unless they changed the same paragraph; without it, any newer save refuses the update. If it is refused, run `doc get` again and redo your change on the current content.
+- When you supply content, `doc update` replaces the whole body. Pass the revision from `doc get` as `--base-revision`. With live co-editing, edits saved since then are merged in unless they changed the same paragraph; without it, any newer save refuses the update. If it is refused, run `doc get` again and redo your change on the current content.
+- Use `--attachment <path>` once per file on `doc create` or `doc update`. Omit the new body to add files to the current text. To insert a file with `doc edit`, use the `markdown` field from [`doc attachment upload`](/cli#docs).
+- These files follow the doc’s visibility in Multica. The owner keeps access when the doc becomes private. Edits and version restores keep the files. Deleting the doc removes them.
 - `doc list`, `doc search`, and `doc folder list` accept `--scope workspace|private|all`. Agent runs default to `workspace` so private drafts are not pulled into shared tasks unless explicitly requested.
 - `doc create` and `doc folder create` accept `--visibility workspace|private`. When neither folder nor visibility is specified, agent runs in 1-on-1 chats and private doc discussions default to `private`, while issues, workspace docs, and human calls default to `workspace` (human callers can also switch visibility via `doc move` / `doc folder move --visibility`).
 - `doc history` and `doc restore` read and restore versions. `doc comment list` and `doc comment add` read a doc's discussions and reply in them.

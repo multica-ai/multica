@@ -261,6 +261,25 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 ターミナルからメンバーとして作成するときは `--agent-id` が必要です。エージェントが自分の実行の中で作成した場合は、既定でそのエージェント自身を起こします。
 
+## ナレッジベースの文書 [#docs]
+
+`doc create` と `doc update` では、ローカルファイルごとに `--attachment <path>` を指定します。CLI は該当する Markdown のインラインリンクや画像の参照先を書き換え、参照のないファイルは末尾に追加します。作業ディレクトリ外のファイルを添付するには `--allow-external-file` を指定します。
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png --attachment ./notes.txt
+multica doc get <doc-id>
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./checklist.txt
+```
+
+`doc create` で次のファイルのアップロードに失敗した場合や、サーバーが作成を拒否した場合（HTTP 4xx）、CLI は一時保存した添付ファイルの削除を試みます。ドキュメントが作成されたかどうか確認できない場合は、ファイルを残し、再試行前に確認できるように ID を表示します。
+
+`--base-revision` には `doc get` で取得した `revision` を指定します。本文を指定せずにファイルを添付すると、`doc update` はアップロード前に revision を確認し、現在の本文を保持します。アップロード後に編集が失敗した場合、CLI は Markdown の参照を標準エラー出力に表示します。ドキュメントを読み直し、ファイルを再送せずにその参照を使ってください。
+
+`doc attachment upload` は本文を変更せずにファイルを 1 つ添付します。出力される JSON には、`doc edit` で使える `markdown` と、リンク先に使える `markdown_url` が含まれます。
+
+編集やバージョンの復元を行っても添付ファイルは残ります。Multica ではファイルへのアクセスにドキュメントの現在の公開範囲が適用されます。`private` に移動しても所有者は引き続きアクセスできます。ドキュメントを削除すると添付ファイルも削除されます。
+
 ## チャットのウェイクアップ [#chat-wakeups]
 
 `chat wakeup` はチャット実行中のエージェント専用で、対象は現在の会話です。セッション ID は指定できず、通常のメンバーの端末やタスクの実行からは使えません。ユーザー向けの操作は[後で報告してもらう](/chat#follow-up-later)を参照してください。
@@ -457,7 +476,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`、`property` | ワークスペースのラベルとカスタムプロパティを管理 |
 | `quick-action` | ワークスペースのクイックアクションを管理・実行 |
 | `view` | 保存したビューを読み取り、ビューに表示されるタスクを一覧 |
-| `doc` | ワークスペースのドキュメントとフォルダを検索・閲覧・編集し、ドキュメントの議論に返信し、履歴を確認・復元 |
+| `doc` | ドキュメントやフォルダの管理、ファイルの添付、議論への返信、履歴の確認と復元 |
 | `agent`、`skill`、`squad` | エージェント、スキル、スクワッドを管理 |
 | `autopilot` | オートパイロット、トリガー、実行履歴を管理 |
 | `workspace` | ワークスペースの作成、表示、切り替えとメンバーの招待 |
@@ -573,7 +592,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | [クイックアクション](/quick-actions)を管理・実行。UUID、UUID プレフィックス、または完全な名前を指定可能。作成・更新・アーカイブ・削除はメンバーのみ（`public` は owner / admin 専用） | `list`: `--include-archived`、`--full-id`；`create` / `update`: `--name`、`--description`、`--prompt` / `--prompt-file` / `--prompt-stdin`、`--agent` / `--squad`（`update` では `--clear-target` も可）、`--visibility`（`private` または `public`、`create` の既定は `private`）、`--status`（`update`）；`run <action> <issue>`: `--dry-run` で投稿せずにプレビュー |
 | `view` | `list/get/issues/create/update/duplicate/delete` | 開けるビュー（自分のものとワークスペースで共有されたもの）を読み取り、`issues` でビューに表示されるタスクを保存された並び順で一覧（保存されたフィルターはすべてサーバー側で適用）。`create`・`update`・`duplicate`・`delete` はアプリと同じ形式でビューを書き込むため、サイドバーに表示され、アプリで引き続き編集できます。`update` は指定した項目だけを変更し、読み取り後に他の人が変更したビューは上書きせずに拒否します。変更・削除できるのは所有者（共有ビューはワークスペースのオーナーと管理者も）だけです。自分のエージェントの実行中は、ランタイムの所有者が誰であっても、ビューと「自分」の条件はあなたのものになります。それ以外の実行では「自分」の条件はランタイム所有者のもので、共有ビューだけが見えます | `<view>` は ID、ID プレフィックス、または完全な名前を受け付けます；`list`: `--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`: `--limit`（最大 100）、`--cursor`（前のページの `next_cursor`）、`--today`（相対的な日付フィルターの基準日、既定は今日）、`--timezone`（作成日・更新日フィルターが使う暦日のタイムゾーン、既定はこのマシン）、`--fields`（JSON のみ）、`--full-id`；`create`: `--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` のフィルター: `--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、日付、または `FROM..TO`）など；表示: `--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` など；`--definition-file`、`--clear-filters`、`--dry-run` |
 | `doc` | `list/search/get` | ドキュメントとフォルダを一覧、タイトルと本文で検索、またはドキュメントを現在の revision とともに取得。[ドキュメント](/workspace-docs)を参照 | `list` / `search`: `--scope`（`workspace`、`private`、`all`。エージェント実行時は既定で `workspace`）；`search`: `--limit`；`get`: `--output content`（Markdown のみ） |
-| | `create/update/edit` | ドキュメントの作成、タイトルや本文全体の置き換え、引用したテキストの置き換え。`edit` は revision 不要で、ほかの人が編集中でも安全 | `create`: `--title`、`--folder`、`--visibility`（`workspace` または `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`: `--base-revision`（必須、`doc get` の値）；`edit`: `--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `create/update/edit` | ドキュメントの作成、タイトルや本文全体の置き換え、引用したテキストの置き換え。`edit` は revision 不要で、ほかの人が編集中でも安全 | `create`: `--title`、`--folder`、`--visibility`（`workspace` または `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`、`--attachment <path>`、`--allow-external-file`；`update`: `--base-revision`（必須、`doc get` の値）、`--attachment <path>`、`--allow-external-file`；`edit`: `--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `attachment upload <doc-id> <path>` | ファイルを 1 つ添付し、Markdown の参照を JSON で返す | `--allow-external-file` |
 | | `move <doc-id>` | ドキュメントをフォルダまたは最上位に移動、あるいは公開範囲を変更 | `--folder`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
 | | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
 | | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |

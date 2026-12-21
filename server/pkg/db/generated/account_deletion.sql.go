@@ -218,6 +218,7 @@ WHERE id = $1
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
 `
 
@@ -346,7 +347,7 @@ func (q *Queries) DeletePersonalAccessTokensByUser(ctx context.Context, userID p
 	return items, nil
 }
 
-const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :exec
+const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :many
 WITH pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
@@ -382,6 +383,7 @@ client_usage AS (
 ),
 private_doc_ids AS (
     SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
+    ORDER BY workspace_id, id FOR UPDATE
 ),
 private_doc_versions AS (
     DELETE FROM doc_version WHERE doc_id IN (SELECT id FROM private_doc_ids)
@@ -399,21 +401,47 @@ private_doc_folders AS (
     DELETE FROM doc_folder WHERE owner_id = $1 AND visibility = 'private'
 ),
 private_docs AS (
-    DELETE FROM doc WHERE owner_id = $1 AND visibility = 'private'
+    DELETE FROM doc WHERE id IN (SELECT id FROM private_doc_ids)
+    RETURNING workspace_id, id
+),
+cancelled_task_names AS (
+    UPDATE agent_task_queue SET cancelled_by_name = NULL
+    WHERE cancelled_by_id = $1
+      AND cancelled_by_name IS NOT NULL
 )
-UPDATE agent_task_queue SET cancelled_by_name = NULL
-WHERE cancelled_by_id = $1
-  AND cancelled_by_name IS NOT NULL
+SELECT workspace_id, array_agg(id)::uuid[] AS doc_ids
+FROM private_docs
+GROUP BY workspace_id
 `
+
+type DeletePersonalDataByUserRow struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	DocIds      []pgtype.UUID `json:"doc_ids"`
+}
 
 // Rows that only ever belonged to the account, in every workspace it ever
 // joined: leaving a workspace keeps pins, unread markers and preferences, so
 // the current memberships do not find them all, so every table is matched by
 // user alone, each through an index that leads with the user (MUL-10631).
 // cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
-func (q *Queries) DeletePersonalDataByUser(ctx context.Context, cancelledByID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deletePersonalDataByUser, cancelledByID)
-	return err
+func (q *Queries) DeletePersonalDataByUser(ctx context.Context, userID pgtype.UUID) ([]DeletePersonalDataByUserRow, error) {
+	rows, err := q.db.Query(ctx, deletePersonalDataByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeletePersonalDataByUserRow{}
+	for rows.Next() {
+		var i DeletePersonalDataByUserRow
+		if err := rows.Scan(&i.WorkspaceID, &i.DocIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteTaskTokensByUser = `-- name: DeleteTaskTokensByUser :exec

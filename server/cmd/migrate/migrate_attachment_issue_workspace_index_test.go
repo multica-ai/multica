@@ -39,6 +39,7 @@ func TestAttachmentIssueWorkspaceIndexMigrationsAndPlans(t *testing.T) {
 			issue_id UUID,
 			comment_id UUID,
 			source_context_id UUID,
+			doc_id UUID,
 			uploader_type TEXT NOT NULL DEFAULT 'member',
 			uploader_id UUID NOT NULL,
 			url TEXT NOT NULL,

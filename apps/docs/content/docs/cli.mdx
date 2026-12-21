@@ -261,6 +261,25 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 Creating one from a terminal as a member requires `--agent-id`; an agent creating one inside its own run wakes itself by default.
 
+## Knowledge base docs [#docs]
+
+On `doc create` and `doc update`, pass `--attachment <path>` once per local file. The CLI rewrites matching inline Markdown links and images in place and appends references for any remaining files. Use `--allow-external-file` for attachments outside the working directory.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png --attachment ./notes.txt
+multica doc get <doc-id>
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./checklist.txt
+```
+
+If a later upload fails or the server rejects `doc create` with HTTP 4xx, the CLI tries to delete earlier draft uploads. If it can’t confirm whether the doc was created, it keeps the uploads and prints their IDs so you can check them before retrying.
+
+Run `doc get` to find the `revision` for `--base-revision`. With attachments and no new body, `doc update` checks that revision before uploading and keeps the current text. If the edit fails after upload, the CLI prints the Markdown references on stderr. Read the doc again and reuse those references without uploading the files again.
+
+`doc attachment upload` attaches one file without changing the text. Its JSON output includes `markdown` for use with `doc edit` and `markdown_url` for a link destination.
+
+Files attached this way stay with the doc across edits and version restores. Multica checks the doc’s current visibility when serving them. If you move the doc to `private`, its owner keeps access. Deleting the doc removes its attachments.
+
 ## Chat wakeups [#chat-wakeups]
 
 Only an agent inside a chat run can use `chat wakeup`; the current conversation is implicit. These commands do not accept a session ID and cannot be used from an ordinary member terminal or an issue run. See [Follow up later](/chat#follow-up-later) for the user controls.
@@ -466,7 +485,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`, `property` | Manage workspace labels and custom properties |
 | `quick-action` | Manage and run workspace quick actions |
 | `view` | Read saved issue views and list the issues a view shows |
-| `doc` | Search, read, and edit workspace docs and folders; reply in doc discussions; view and restore history |
+| `doc` | Manage docs and folders, upload files, reply in discussions, and view or restore versions |
 | `agent`, `skill`, `squad` | Manage agents, skills, and squads |
 | `autopilot` | Manage automations, triggers, and run history |
 | `workspace` | Create, view, and switch workspaces, and invite members |
@@ -590,7 +609,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | Manage and run [quick actions](/quick-actions). References accept a UUID, UUID prefix, or exact name; management writes require a human member (`public` requires workspace owner/admin) | `list`: `--include-archived`, `--full-id`; `create` / `update`: `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad` (or `--clear-target` on `update`), `--visibility` (`private` or `public`; default `private` on `create`), `--status` (`update`); `run <action> <issue>`: `--dry-run` previews without posting |
 | `view` | `list/get/issues/create/update/duplicate/delete` | Read the saved views you can open (your own and workspace-shared ones); `issues` lists what a view shows, in its saved order, with every saved filter applied by the server. `create`, `update`, `duplicate` and `delete` write views exactly as the app saves them, so they show in the sidebar and stay editable there; `update` changes only what its flags name and refuses to overwrite a view that changed since it was read. Only the owner, or a workspace owner/admin for a shared view, can change or delete one. In a run of your own agent, the views and any "my" conditions are yours, whoever owns the runtime; in other runs, "my" conditions are the runtime owner's and only shared views are visible | `<view>` accepts an ID, ID prefix, or exact name; `list`: `--scope` (`workspace`, `my`, `project`), `--project`, `--full-id`; `issues`: `--limit` (at most 100), `--cursor` (the previous page's `next_cursor`), `--today` (the day relative date filters resolve against; default today), `--timezone` (whose calendar days the created and updated date filters use; default this machine's), `--fields` (JSON only), `--full-id`; `create`: `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility`; `create/update/duplicate` filters: `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--project-status`, `--relation`, `--due`, `--property "Name=Value"`, `--negate <filter>`, `--include-no-assignee`, `--include-no-project`, `--agent-running`, `--agent-idle`, `--unread`, `--created` / `--updated` (`today`, `last_3_days`, `last_7_days`, a day, or `FROM..TO`; one date condition per view); display: `--view-mode`, `--grouping`, `--table-grouping`, `--swimlane-grouping`, `--gantt-zoom`, `--sort`, `--direction`, `--show-sub-issues`; `--definition-file` (JSON `query`/`display`, e.g. edited `view get` output), `--clear-filters` (update/duplicate), `--dry-run` |
 | `doc` | `list/search/get` | List docs and folders, search titles and content, or read a doc with its current revision. See [Workspace docs](/workspace-docs) | `list` / `search`: `--scope` (`workspace`, `private`, `all`; agent runs default to `workspace`); `search`: `--limit`; `get`: `--output content` (Markdown only) |
-| | `create/update/edit` | Create a doc, replace its title or whole content, or replace quoted text. `edit` needs no revision and is safe while people are editing | `create`: `--title`, `--folder`, `--visibility` (`workspace` or `private`), `--content` / `--content-file` / `--content-stdin`, `--message`; `update`: `--base-revision` (required, from `doc get`); `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `create/update/edit` | Create a doc, replace its title or whole content, or replace quoted text. `edit` needs no revision and is safe while people are editing | `create`: `--title`, `--folder`, `--visibility` (`workspace` or `private`), `--content` / `--content-file` / `--content-stdin`, `--message`, `--attachment <path>`, `--allow-external-file`; `update`: `--base-revision` (required, from `doc get`), `--attachment <path>`, `--allow-external-file`; `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `attachment upload <doc-id> <path>` | Upload one file and return its Markdown reference as JSON | `--allow-external-file` |
 | | `move <doc-id>` | Move a doc into a folder, to the top level, or across visibility scopes | `--folder` (folder ID or `root`), `--visibility` (`workspace` or `private`, human-only) |
 | | `history/restore <doc-id>` | List versions or show one; restore an earlier version as a new version | `history`: `--version`; `restore`: `--version`, `--base-revision` (both required) |
 | | `comment list/add <doc-id>` | Read a doc's discussions and reply in one. Starting, resolving, and deleting discussions are left to people | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (required), `--content` / `--content-file` / `--content-stdin` |

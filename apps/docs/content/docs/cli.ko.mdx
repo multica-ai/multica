@@ -261,6 +261,25 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 터미널에서 멤버로 만들 때는 `--agent-id`가 필요합니다. 에이전트가 자기 실행 안에서 만들면 기본적으로 자기 자신을 깨웁니다.
 
+## 지식 기반 문서 [#docs]
+
+`doc create`와 `doc update`에서 로컬 파일마다 `--attachment <path>`를 지정하세요. CLI는 해당 파일을 가리키는 Markdown 인라인 링크와 이미지 경로를 바꾸고, 링크가 없는 파일은 본문 끝에 추가합니다. 작업 디렉터리 밖의 파일을 첨부하려면 `--allow-external-file`을 사용하세요.
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png --attachment ./notes.txt
+multica doc get <doc-id>
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./checklist.txt
+```
+
+`doc create`에서 다음 파일을 업로드하지 못하거나 서버가 문서 생성을 거부하면(HTTP 4xx) CLI는 이미 업로드한 임시 첨부 파일의 삭제를 시도합니다. 문서 생성 여부를 확인할 수 없으면 파일을 그대로 두고 재시도 전에 확인할 수 있도록 파일 ID를 표시합니다.
+
+`doc get`이 반환한 `revision`을 `--base-revision`에 지정하세요. 새 본문 없이 파일을 첨부하면 `doc update`는 업로드 전에 revision을 확인하고 현재 본문을 유지합니다. 업로드 후 편집에 실패하면 CLI가 Markdown 참조를 표준 오류로 출력합니다. 문서를 다시 읽고 파일을 다시 올리지 않고도 이 참조를 사용할 수 있습니다.
+
+`doc attachment upload`는 본문을 바꾸지 않고 파일 하나를 첨부합니다. JSON 출력에는 `doc edit`에 사용할 `markdown`과 링크 대상인 `markdown_url`이 포함됩니다.
+
+문서를 편집하거나 이전 버전을 복원해도 첨부 파일은 유지됩니다. Multica는 문서의 현재 공개 범위에 따라 파일 접근을 관리합니다. 문서를 `private`으로 옮겨도 소유자는 계속 파일을 열 수 있습니다. 문서를 삭제하면 첨부 파일도 삭제됩니다.
+
 ## 채팅 웨이크업 [#chat-wakeups]
 
 `chat wakeup`은 채팅 실행 중인 에이전트만 사용할 수 있으며 현재 대화가 대상입니다. 세션 ID를 받지 않으며 일반 멤버 터미널이나 태스크 실행에서는 사용할 수 없습니다. 사용자 조작은 [나중에 결과 받기](/chat#follow-up-later)를 참고하세요.
@@ -457,7 +476,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`, `property` | 워크스페이스 라벨과 사용자 지정 속성 관리 |
 | `quick-action` | 워크스페이스 퀵 액션 관리 및 실행 |
 | `view` | 저장된 뷰를 읽고 뷰에 보이는 태스크 나열 |
-| `doc` | 워크스페이스 문서와 폴더를 검색, 조회, 편집하고 문서 토론에 답글을 달며 기록을 확인하고 복원 |
+| `doc` | 문서와 폴더 관리, 파일 첨부, 토론 답글 작성, 버전 조회 및 복원 |
 | `agent`, `skill`, `squad` | 에이전트, 스킬, 스쿼드 관리 |
 | `autopilot` | 자동화, 트리거, 실행 기록 관리 |
 | `workspace` | 워크스페이스 생성, 확인, 전환 및 멤버 초대 |
@@ -573,7 +592,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | [퀵 액션](/quick-actions) 관리 및 실행. UUID, UUID 접두사 또는 정확한 이름 지원. 생성·수정·보관·삭제는 멤버 전용(`public`은 owner/admin 전용) | `list`: `--include-archived`, `--full-id`. `create` / `update`: `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad`(`update`는 `--clear-target` 지원), `--visibility`(`private` 또는 `public`, `create` 기본값 `private`), `--status`(`update`). `run <action> <issue>`: `--dry-run`은 게시 없이 미리보기 |
 | `view` | `list/get/issues/create/update/duplicate/delete` | 열 수 있는 뷰(내 뷰와 워크스페이스에 공유된 뷰)를 읽고, `issues`로 뷰에 보이는 태스크를 저장된 정렬 순서대로 나열(저장된 필터는 모두 서버에서 적용). `create`, `update`, `duplicate`, `delete`는 앱과 같은 형식으로 뷰를 저장하므로 사이드바에 보이고 앱에서 계속 편집할 수 있음. `update`는 지정한 항목만 바꾸며, 읽은 뒤 다른 사람이 바꾼 뷰는 덮어쓰지 않고 거부함. 소유자(공유 뷰는 워크스페이스 소유자와 관리자도)만 수정하거나 삭제할 수 있음. 내 에이전트 실행 중에는 런타임 소유자와 관계없이 뷰와 '나' 조건이 내 기준. 다른 실행에서는 '나' 조건이 런타임 소유자 기준이며 공유 뷰만 보임 | `<view>`는 ID, ID 접두사 또는 정확한 이름을 받음. `list`: `--scope`(`workspace`, `my`, `project`), `--project`, `--full-id`. `issues`: `--limit`(최대 100), `--cursor`(이전 페이지의 `next_cursor`), `--today`(상대 날짜 필터의 기준일, 기본값은 오늘), `--timezone`(생성일·수정일 필터가 따르는 시간대, 기본값은 이 기기), `--fields`(JSON 전용), `--full-id`. `create`: `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility`. `create/update/duplicate` 필터: `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--property "Name=Value"`, `--negate <filter>`, `--created` / `--updated`(`today`, `last_3_days`, `last_7_days`, 날짜 또는 `FROM..TO`) 등. 표시: `--view-mode`, `--grouping`, `--sort`, `--direction`, `--show-sub-issues` 등. `--definition-file`, `--clear-filters`, `--dry-run` |
 | `doc` | `list/search/get` | 문서와 폴더 나열, 제목과 본문 검색, 또는 현재 revision과 함께 문서 조회. [문서](/workspace-docs) 참고 | `list` / `search`: `--scope`(`workspace`, `private`, `all`; 에이전트 실행은 기본 `workspace`); `search`: `--limit`; `get`: `--output content`(Markdown만 출력) |
-| | `create/update/edit` | 문서 만들기, 제목이나 전체 내용 바꾸기, 인용한 텍스트 바꾸기. `edit`는 revision이 필요 없고 다른 사람이 편집 중이어도 안전 | `create`: `--title`, `--folder`, `--visibility`(`workspace` 또는 `private`), `--content` / `--content-file` / `--content-stdin`, `--message`; `update`: `--base-revision`(필수, `doc get` 값); `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `create/update/edit` | 문서 만들기, 제목이나 전체 내용 바꾸기, 인용한 텍스트 바꾸기. `edit`는 revision이 필요 없고 다른 사람이 편집 중이어도 안전 | `create`: `--title`, `--folder`, `--visibility`(`workspace` 또는 `private`), `--content` / `--content-file` / `--content-stdin`, `--message`, `--attachment <path>`, `--allow-external-file`; `update`: `--base-revision`(필수, `doc get` 값), `--attachment <path>`, `--allow-external-file`; `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `attachment upload <doc-id> <path>` | 파일 하나를 첨부하고 Markdown 참조를 JSON으로 반환 | `--allow-external-file` |
 | | `move <doc-id>` | 문서를 폴더나 최상위로 이동하거나 공개 범위 전환 | `--folder`(폴더 ID 또는 `root`), `--visibility`(`workspace` 또는 `private`, 사람 전용) |
 | | `history/restore <doc-id>` | 버전 나열 또는 하나 보기, 이전 버전을 새 버전으로 복원 | `history`: `--version`; `restore`: `--version`, `--base-revision`(둘 다 필수) |
 | | `comment list/add <doc-id>` | 문서 토론을 읽고 답글 달기. 토론 시작, 해결, 삭제는 사람이 함 | `list`: `--thread`, `--include-resolved`; `add`: `--parent`(필수), `--content` / `--content-file` / `--content-stdin` |

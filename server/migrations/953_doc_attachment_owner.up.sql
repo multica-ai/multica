@@ -1,0 +1,1 @@
+ALTER TABLE attachment ADD COLUMN IF NOT EXISTS doc_id UUID;

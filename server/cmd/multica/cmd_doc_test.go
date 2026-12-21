@@ -19,7 +19,7 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	expected := map[string]bool{
 		"list": true, "search": true, "get": true, "create": true,
 		"edit": true, "update": true, "move": true, "history": true,
-		"restore": true, "comment": true, "folder": true,
+		"restore": true, "comment": true, "folder": true, "attachment": true,
 	}
 	for _, command := range docCmd.Commands() {
 		if !expected[command.Name()] {

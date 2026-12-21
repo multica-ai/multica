@@ -252,6 +252,25 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 在終端裡以成員身份建立時需要 `--agent-id`；AI 代理在自己的執行中建立時預設喚醒它自己。
 
+## 知識庫文件 [#docs]
+
+使用 `doc create` 或 `doc update` 時，每個本機檔案都要分別指定 `--attachment <path>`。CLI 會直接替換 Markdown 中指向這些檔案的行內連結和圖片網址，並將未引用的檔案附加到內文末尾。若要加入工作目錄以外的附件，請使用 `--allow-external-file`。
+
+```bash
+multica doc create --title "Runbook" --content-file ./runbook.md --attachment ./diagram.png --attachment ./notes.txt
+multica doc get <doc-id>
+multica doc update <doc-id> --base-revision <revision> --attachment ./report.pdf
+multica doc attachment upload <doc-id> ./checklist.txt
+```
+
+使用 `doc create` 時，如果後續檔案上傳失敗，或伺服器拒絕建立文件（HTTP 4xx），CLI 會嘗試刪除已上傳的暫存附件。如果無法確認文件是否已建立，CLI 會保留這些檔案並顯示檔案 ID，方便你在重試前核對。
+
+將 `doc get` 傳回的 `revision` 傳給 `--base-revision`。只加入附件、未提供新內文時，`doc update` 會在上傳前核對版本並保留目前的內文。若上傳成功但編輯失敗，CLI 會將 Markdown 參照寫入標準錯誤輸出。重新讀取文件後，直接使用這些參照即可，無須重新上傳。
+
+`doc attachment upload` 一次上傳一個附件，保留原文不變。傳回的 JSON 中，`markdown` 可用於 `doc edit`，`markdown_url` 可作為連結目標。
+
+編輯文件或還原歷史版本時，附件都會保留。Multica 根據文件目前的可見性控制附件的存取權。將文件移到 `private` 後，擁有者仍可存取附件。刪除文件時也會刪除附件。
+
 ## 聊天喚醒 [#chat-wakeups]
 
 `chat wakeup` 僅供聊天執行中的 AI 代理使用，目標就是目前對話。不接受工作階段 ID，也不能從一般成員終端或任務執行中使用。使用者入口見[稍後跟進](/chat#follow-up-later)。
@@ -448,7 +467,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `label`、`property` | 管理工作區標籤和自定義屬性 |
 | `quick-action` | 管理並執行工作區快捷操作 |
 | `view` | 讀取儲存的檢視，列出檢視裡的任務 |
-| `doc` | 搜尋、讀取和編輯知識庫中的文件和資料夾；在文件討論裡回覆；查看和還原歷史版本 |
+| `doc` | 管理文件和資料夾、上傳附件、回覆討論、查看或還原歷史版本 |
 | `agent`、`skill`、`squad` | 管理 AI 代理、skill 和小隊 |
 | `autopilot` | 管理自動化、觸發器和執行歷史 |
 | `workspace` | 建立、檢視、切換工作區和邀請成員 |
@@ -564,7 +583,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | 管理並執行[快捷操作](/quick-actions)。接受 UUID、UUID 字首或完整名稱；建立/修改/歸檔/刪除需由成員執行（`public` 需擁有者或管理員權限） | `list`：`--include-archived`、`--full-id`；`create` / `update`：`--name`、`--description`、`--prompt` / `--prompt-file` / `--prompt-stdin`、`--agent` / `--squad`（`update` 支援 `--clear-target`）、`--visibility`（`private` 或 `public`，`create` 預設 `private`）、`--status`（`update`）；`run <action> <issue>`：`--dry-run` 僅預覽不傳送 |
 | `view` | `list/get/issues/create/update/duplicate/delete` | 讀取你能開啟的檢視（自己的和工作區共享的）；`issues` 按檢視儲存的排序列出檢視裡的任務，檢視儲存的全部篩選條件都由服務端執行。`create`、`update`、`duplicate`、`delete` 按應用儲存檢視的同一格式寫入，檢視會出現在側邊欄並可繼續在應用裡編輯；`update` 只改傳入的參數，檢視在讀取後被他人改過時拒絕覆寫。只有擁有者（共享檢視還包括工作區擁有者和管理員）能修改或刪除檢視。在你自己的 AI 代理的執行中，看到的檢視和其中「我的」條件都屬於你，不論執行時歸誰；其他執行中，「我的」條件屬於執行時的所有者，且只能看到共享檢視 | `<view>` 接受 ID、ID 字首或完整名稱；`list`：`--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`：`--limit`（最多 100）、`--cursor`（上一頁的 `next_cursor`）、`--today`（相對日期篩選按哪一天計算，預設今天）、`--timezone`（建立時間和更新時間篩選按哪個時區劃分日期，預設本機）、`--fields`（僅 JSON）、`--full-id`；`create`：`--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` 篩選：`--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、某一天或 `FROM..TO`）等；顯示：`--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` 等；`--definition-file`、`--clear-filters`、`--dry-run` |
 | `doc` | `list/search/get` | 列出文件和資料夾，依標題和內文搜尋，或讀取文件及其目前 revision。見[知識庫](/workspace-docs) | `list` / `search`：`--scope`（`workspace`、`private`、`all`；AI 代理執行預設 `workspace`）；`search`：`--limit`；`get`：`--output content`（只輸出 Markdown） |
-| | `create/update/edit` | 建立文件、取代標題或整份內容，或取代引用的文字。`edit` 不需要 revision，別人正在編輯時也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，來自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `create/update/edit` | 建立文件、取代標題或整份內容，或取代引用的文字。`edit` 不需要 revision，別人正在編輯時也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`、`--attachment <path>`、`--allow-external-file`；`update`：`--base-revision`（必填，來自 `doc get`）、`--attachment <path>`、`--allow-external-file`；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
+| | `attachment upload <doc-id> <path>` | 上傳一個附件，並以 JSON 格式傳回 Markdown 參照 | `--allow-external-file` |
 | | `move <doc-id>` | 把文件移到某個資料夾、最上層，或切換可見範圍 | `--folder`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |

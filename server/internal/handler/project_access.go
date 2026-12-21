@@ -310,9 +310,25 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 	return !hidden.CanSeeProject(projectID), nil
 }
 
-// requireAttachmentVisible 404s an attachment on an issue (or a comment on an
-// issue) in a project the caller cannot see.
+// requireAttachmentVisible hides attachments whose owner is outside the
+// caller's current project or document access.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
+	if att.DocID.Valid {
+		// Avoid fetching a potentially large document body for each image.
+		docs, err := h.Queries.ListDocVisibilityByIDs(r.Context(), db.ListDocVisibilityByIDsParams{
+			WorkspaceID: att.WorkspaceID, Ids: []pgtype.UUID{att.DocID},
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve doc access")
+			return false
+		}
+		if len(docs) == 0 || h.isGuest(r, workspaceID, requestUserID(r)) ||
+			!canAccessDoc(docs[0].Visibility, docs[0].OwnerID, h.docViewerID(r)) {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return false
+		}
+		return true
+	}
 	if !att.IssueID.Valid && !att.CommentID.Valid {
 		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
 		// outside its projects, except what it uploaded itself, such as an
