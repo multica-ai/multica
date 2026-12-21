@@ -106,6 +106,9 @@ const BRIDGE_SCRIPT = [
   "if(t&&t!==document.body)t.scrollIntoView({block:'nearest',behavior:'instant'})}});",
   "var failed=false;",
   "window.addEventListener('error',function(e){if(failed)return;var t=e.target;",
+  // During reflow the browser can defer observer notifications to its next
+  // frame. Don't replace a working preview or consume its first script error.
+  "if(t===window&&!e.error&&e.message&&e.message.startsWith('ResizeObserver loop'))return;",
   "if(t&&t!==window&&t.tagName){if(t.tagName!=='SCRIPT')return;failed=true;",
   "post({type:'error',message:'Failed to load '+(t.getAttribute('src')||'a script'),line:0});return}",
   "failed=true;post({type:'error',message:String(e.message||'Script error'),line:e.lineno||0})},true);",

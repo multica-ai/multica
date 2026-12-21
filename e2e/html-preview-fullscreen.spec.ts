@@ -237,6 +237,29 @@ test.describe("HTML preview fullscreen", () => {
     await expect(last).toHaveValue("Keep me");
   });
 
+  test("an expanded preview keeps its input and disclosure state across column reflow", async ({ page }) => {
+    const issue = await api.createIssue("Responsive report");
+    const source = `<style>body{margin:0}main{height:567px}@media(max-width:450px){main{height:880px}}</style>
+      <main><input aria-label="Notes"></main>`;
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    const iframe = block.locator("iframe");
+    const input = iframe.contentFrame().getByLabel("Notes");
+    await expect(iframe).toHaveCSS("height", "567px");
+    const resize = (width: string) => block.evaluate((el, w) => { el.style.width = w; }, width);
+    await resize("390px");
+    await input.fill("Keep me");
+    await block.getByRole("button", { name: "Show all" }).click();
+    await expect(block.getByRole("button", { name: "Show less" })).toBeVisible();
+    await resize("");
+    await expect(iframe).toHaveCSS("height", "567px");
+    await resize("390px");
+    await expect(iframe).toHaveCSS("height", "880px");
+    await expect(block.getByRole("button", { name: "Show less" })).toBeVisible();
+    await expect(input).toHaveValue("Keep me");
+  });
+
   test("a live preview follows equal batches, stops viewport feedback and recovers", async ({ page }) => {
     const issue = await api.createIssue("Changing report height");
     const source = `<style>body{margin:0}</style><main style="height:220px"></main>`;

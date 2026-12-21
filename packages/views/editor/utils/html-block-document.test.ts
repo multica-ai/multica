@@ -70,6 +70,17 @@ describe("HTML block bridge", () => {
     };
   }
 
+  it("ignores deferred resize notifications without swallowing the first script error", () => {
+    const { listeners, parent, window } = bridge();
+    const onError = listeners.get("error")!;
+    onError({ target: window, message: "ResizeObserver loop completed with undelivered notifications." });
+    expect(parent.postMessage).toHaveBeenCalledTimes(1);
+    onError({ target: window, message: "Chart failed", lineno: 3, error: new Error("Chart failed") });
+    expect(parent.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "error", message: "Chart failed", line: 3 }), "*",
+    );
+  });
+
   it("repeats an unchanged height only when its parent requests a measurement", () => {
     const { listeners, parent } = bridge();
     const height = { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "height", height: 200, reset: true };
