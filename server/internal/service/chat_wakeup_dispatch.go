@@ -181,8 +181,11 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return false, fmt.Errorf("load chat wakeup: %w", err)
 		}
+		// An automatic retry inherits the original check-in until Finish.
+		// Its own check-in always keeps the turn quiet.
+		finished := w.Status == "fired" && w.EndReason.String == "finished"
 		silent = err == nil && w.LastCheckinTaskID.Valid &&
-			(w.LastCheckinTaskID == task.ID || w.LastCheckinTaskID == chatInputOwnerID(task))
+			(w.LastCheckinTaskID == task.ID || (!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
 	}
 	if !silent {
 		return false, nil
