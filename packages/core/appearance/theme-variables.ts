@@ -256,7 +256,7 @@ const NAVIGATION: Entry[] = [
   ["page-radius", "Corners of the page card inside the frame.", "calc(var(--radius) * 1.5)"],
   ["page-border-color", "Hairline around the page card.", "var(--surface-border)"],
   ["page-shadow", "Shadow of the page card.", "0 0 #0000"],
-  ["rail-item-radius", "Space buttons in the rail.", "calc(var(--radius) * 1.5)"],
+  ["rail-item-radius", "Space buttons in the rail.", "var(--radius)"],
   ["rail-item-color", "Rail button icon and label.", "var(--muted-foreground)"],
   ["rail-item-hover-background", "Rail button hover.", "color-mix(in oklab, var(--sidebar-accent) 60%, transparent)"],
   ["rail-item-active-background", "The current space.", "var(--sidebar-accent)"],

@@ -776,7 +776,7 @@ and dark differ, both defaults are given.
 | `--page-radius` | `calc(var(--radius) * 1.5)` | Corners of the page card inside the frame. |
 | `--page-border-color` | `var(--surface-border)` | Hairline around the page card. |
 | `--page-shadow` | `0 0 #0000` | Shadow of the page card. |
-| `--rail-item-radius` | `calc(var(--radius) * 1.5)` | Space buttons in the rail. |
+| `--rail-item-radius` | `var(--radius)` | Space buttons in the rail. |
 | `--rail-item-color` | `var(--muted-foreground)` | Rail button icon and label. |
 | `--rail-item-hover-background` | `color-mix(in oklab, var(--sidebar-accent) 60%, transparent)` | Rail button hover. |
 | `--rail-item-active-background` | `var(--sidebar-accent)` | The current space. |

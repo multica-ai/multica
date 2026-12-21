@@ -21,7 +21,7 @@
     --radius-button-sm: var(--button-radius-sm, calc(var(--radius) * 0.75));
     --radius-avatar: var(--avatar-radius, calc(infinity * 1px));
     --radius-nav-item: var(--nav-item-radius, var(--radius));
-    --radius-rail-item: var(--rail-item-radius, calc(var(--radius) * 1.5));
+    --radius-rail-item: var(--rail-item-radius, var(--radius));
     --radius-label: var(--label-radius, calc(infinity * 1px));
     --radius-issue-group-header: var(--issue-group-header-radius, var(--radius));
     --radius-board-column: var(--board-column-radius, calc(var(--radius) * 1.5));
