@@ -1,6 +1,7 @@
-import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
-import type { Issue, IssueBlocker, IssueDuplicates, IssueUpdatedPayload } from "../types";
+import { projectKeys } from "../projects/queries";
+import type { Issue, IssueBlocker, IssueDuplicates, IssueUpdatedPayload, Project } from "../types";
 import {
   bucketedListEntries,
   flatListEntries,
@@ -82,17 +83,40 @@ function refreshIssueRelations(qc: QueryClient, wsId: string, change: RelationCh
   }
   for (const id of blocking) stale.add(hashKey(issueKeys.detail(wsId, id)));
 
-  markForCoalescedRefresh(qc, wsId, [
-    { queryKey: issueKeys.all(wsId), predicate: (query) => stale.has(query.queryHash) },
+  const filters: QueryFilters[] = [];
+  if (stale.size > 0) {
+    filters.push({ queryKey: issueKeys.all(wsId), predicate: (query) => stale.has(query.queryHash) });
+  }
+  if (cited.size > 0) {
     // The duplicate banner shows the original's status.
-    {
+    filters.push({
       queryKey: issueKeys.duplicatesAll(wsId),
       predicate: (query) => {
         const data = query.state.data as IssueDuplicates | undefined;
         return !!data && [data.duplicate_of, ...data.duplicates].some((issue) => !!issue && cited.has(issue.id));
       },
-    },
-  ]);
+    });
+  }
+  markForCoalescedRefresh(qc, wsId, filters);
+}
+
+/**
+ * Loaded details of issues in private projects other than `issue`'s. A
+ * broadcast leaves those out of `issue.blocked_by` (publicBlockerResponse),
+ * so any of them may be a blocker the write added. Without a loaded project
+ * list, every other project counts.
+ */
+function hiddenBlockerDetails(qc: QueryClient, wsId: string, issue: Partial<Issue>): string[] {
+  const projects = qc.getQueryData<{ projects?: Project[] }>(projectKeys.list(wsId))?.projects;
+  const isPrivate = (projectId: string) =>
+    !projects || projects.some((project) => project.id === projectId && project.visibility === "private");
+  return qc
+    .getQueriesData<Issue>({ queryKey: [...issueKeys.all(wsId), "detail"] })
+    .flatMap(([key, cached]) =>
+      cached && key[3] === cached.id && cached.project_id && cached.project_id !== issue.project_id && isPrivate(cached.project_id)
+        ? [cached.id]
+        : [],
+    );
 }
 
 /**
@@ -116,7 +140,7 @@ export function refreshRelationsAfterIssueUpdated(
     // Blockers it now waits on list it under `blocking`; the ones it stopped
     // waiting on still cite it, which `citedIds` finds.
     blockingIds: blockersChanged
-      ? [...(payload.blockers_added ?? []), ...(issue.blocked_by ?? []).map((ref) => ref.id)]
+      ? [...(issue.blocked_by ?? []).map((ref) => ref.id), ...hiddenBlockerDetails(qc, wsId, issue)]
       : [],
     citedIds: [issue.id],
     stageParentIds: hierarchyChanged ? [issue.parent_issue_id, payload.prev_parent_issue_id] : [],

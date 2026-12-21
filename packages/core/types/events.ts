@@ -147,8 +147,6 @@ export interface IssueUpdatedPayload {
   // A blocker edge was added or removed; the issue at its other end lists
   // this one under `blocking`, so the change reaches past this issue.
   blockers_changed?: boolean;
-  // The blockers the write added, which the event's blocked_by can leave out.
-  blockers_added?: string[];
   prev_parent_issue_id?: string | null;
   // Both ends of a duplicate-mark change (MUL-7349). The mark is not on Issue,
   // so these tell the realtime layer whose duplicate relations to refresh.

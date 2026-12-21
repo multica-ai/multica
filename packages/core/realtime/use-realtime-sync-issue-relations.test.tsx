@@ -9,6 +9,7 @@ import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
 import { issueKeys } from "../issues/queries";
+import { projectKeys } from "../projects/queries";
 import type { Issue, IssueBlocker, ListIssuesCache } from "../types";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -295,10 +296,8 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
     const fetchUnrelated = mount(issueKeys.detail(WS, "unrelated"), issue("unrelated"));
 
     emit("issue:updated", {
-      // A broadcast leaves out the private blockers of other projects.
-      issue: { ...changed, blocked_by: [], blocked_count: 1, revision: 2 },
+      issue: { ...changed, blocked_by: [ref(added)], blocked_count: 1, revision: 2 },
       blockers_changed: true,
-      blockers_added: [added.id],
     });
     await advance();
 
@@ -308,6 +307,44 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
     expect(fetchListWithAdded).not.toHaveBeenCalled();
     expect(fetchUnrelated).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { projectsLoaded: true, refetchesPublicElsewhere: 0 },
+    { projectsLoaded: false, refetchesPublicElsewhere: 1 },
+  ])(
+    "refreshes a private blocker in another project, which the broadcast leaves out (project list loaded: $projectsLoaded)",
+    async ({ projectsLoaded, refetchesPublicElsewhere }) => {
+      if (projectsLoaded) {
+        qc.setQueryData(projectKeys.list(WS), {
+          projects: [
+            { id: "secret", visibility: "private" },
+            { id: "public", visibility: "workspace" },
+            { id: "public-2", visibility: "workspace" },
+          ],
+          total: 3,
+        });
+      }
+      const changed = issue("changed", { project_id: "public" });
+      const fetchHidden = mount(issueKeys.detail(WS, "hidden"), { ...issue("hidden", { project_id: "secret" }), blocking: [] });
+      const fetchElsewhere = mount(issueKeys.detail(WS, "elsewhere"), issue("elsewhere", { project_id: "public-2" }));
+      const fetchSameProject = mount(issueKeys.detail(WS, "same"), issue("same", { project_id: "public" }));
+      const fetchNoProject = mount(issueKeys.detail(WS, "loose"), issue("loose"));
+
+      // What the server sends when the added blocker sits in a private
+      // project other than the issue's: its blocked_by leaves it out and no
+      // other key names it.
+      emit("issue:updated", {
+        issue: { ...changed, blocked_by: [], blocked_count: 1, revision: 2 },
+        blockers_changed: true,
+      });
+      await advance();
+
+      expect(fetchHidden).toHaveBeenCalledTimes(1);
+      expect(fetchElsewhere).toHaveBeenCalledTimes(refetchesPublicElsewhere);
+      expect(fetchSameProject).not.toHaveBeenCalled();
+      expect(fetchNoProject).not.toHaveBeenCalled();
+    },
+  );
 
   it("refreshes the staged siblings and the blockers of a new sub-issue", async () => {
     const blocker = issue("blocker");
