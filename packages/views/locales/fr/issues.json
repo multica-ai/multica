@@ -1095,7 +1095,6 @@
     "is_working_round": "{{label}} · tour {{round}}",
     "is_queued": "{{name}} est en file d'attente",
     "is_finished": "{{name}} a terminé",
-    "live_step": "En cours",
     "round_badge": "Tour {{round}}",
     "running_and_queued": "{{running}} en cours · {{queued}} en attente",
     "jump_to_thread": "Aller à l'exécution",

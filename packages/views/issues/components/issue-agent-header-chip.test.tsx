@@ -28,10 +28,6 @@ vi.mock("@multica/core/api", () => ({
   errorCode: () => undefined,
 }));
 
-vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "workspace-1",
-}));
-
 vi.mock("@multica/core/appearance", () => ({
   useReducedMotion: () => mockState.reducedMotion,
 }));
@@ -77,17 +73,6 @@ vi.mock("./switch-queued-agent-picker", () => ({
       Switch agent
     </button>
   ),
-}));
-
-vi.mock("./wakeup-source-chip", () => ({
-  WakeupRunLabel: ({
-    task,
-    render,
-  }: {
-    task: AgentTask;
-    fallback: string;
-    render: (label: string) => React.ReactNode;
-  }) => render(`Wakeup · ${task.wakeup_id ?? "rule"}`),
 }));
 
 vi.mock("@multica/ui/components/ui/popover", async () => {
@@ -158,7 +143,11 @@ vi.mock("@tanstack/react-query", async () => {
   };
 });
 
-import { COMPLETED_LINGER_MS, IssueAgentHeaderChip } from "./issue-agent-header-chip";
+import {
+  COMPLETED_LINGER_MS,
+  formatCompactClock,
+  IssueAgentHeaderChip,
+} from "./issue-agent-header-chip";
 
 const listTaskMessages = vi.mocked(api.listTaskMessages);
 const cancelTask = vi.mocked(api.cancelTask);
@@ -244,6 +233,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("formatCompactClock", () => {
+  it("formats m:ss and h:mm:ss durations cleanly", () => {
+    const base = Date.parse("2026-06-08T08:00:00Z");
+    expect(formatCompactClock("2026-06-08T08:00:00Z", base + 5_000)).toBe("0:05");
+    expect(formatCompactClock("2026-06-08T08:00:00Z", base + 84_000)).toBe("1:24");
+    expect(formatCompactClock("2026-06-08T08:00:00Z", base + 3_665_000)).toBe("1:01:05");
+    expect(formatCompactClock("2026-06-08T08:00:00Z", base - 5_000)).toBe("0:00");
+    expect(formatCompactClock(null, base)).toBe("");
+  });
+});
+
 describe("IssueAgentHeaderChip", () => {
   it("lists pending threads oldest first after the running task in the multi-run panel", () => {
     mockState.tasks = [
@@ -263,51 +263,85 @@ describe("IssueAgentHeaderChip", () => {
     ).toEqual(["running", "beginner", "dlc"]);
   });
 
-  it("shows live step headline, compact clock, and spinner ring for a single running agent without border beam", async () => {
+  it("shows only status, elapsed clock, and spinner ring for a single running agent without fetching task messages", () => {
+    mockState.popoverOpen = true;
     const qc = newClient();
-    const steps: TaskMessagePayload[] = [
-      msg(1, { tool: "grep_search", input: { query: "header chip" } }),
-      msg(2, { type: "tool_result", tool: "grep_search", output: "2 hits", created_at: "2026-06-08T08:00:02Z" }),
-      msg(3, { tool: "read_file", input: { path: "packages/views/issues/components/issue-detail.tsx" } }),
-    ];
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID })];
-    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), steps);
-    listTaskMessages.mockResolvedValue(steps);
+    const cachedSteps = [msg(1, { tool: "read_file", input: { path: "src/secret-step.ts" } })];
+    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), cachedSteps);
+    mockState.tasks = [makeTask({ id: LIVE_TASK_ID, trigger_summary: "Trigger summary text" })];
 
     renderChip({ qc });
 
-    const button = screen.getByRole("button", { name: /Walt is working: .*issue-detail\.tsx/ });
+    const button = screen.getByRole("button", { name: "Walt is working" });
     expect(button).toBeInTheDocument();
     expect(button.querySelector(".border-beam-ring")).toBeNull();
     expect(button.querySelector("[data-slot='spinner']")).not.toBeNull();
     expect(screen.getByTestId("agent-chip-clock")).toBeInTheDocument();
 
-    // Expanded single-run panel shows real recent steps and real actions (no Pause).
-    const stepList = screen.getByTestId("island-steps-list");
-    expect(stepList.querySelectorAll("li")).toHaveLength(2);
+    // Neither collapsed nor expanded surfaces intermediate steps or trigger excerpts.
+    expect(screen.queryByText(/secret-step\.ts/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Trigger summary text/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "View transcript" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /pause/i })).not.toBeInTheDocument();
+
+    // Zero task-message subscriptions or fetches before explicitly opening Full log.
+    expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+    expect(listTaskMessages).not.toHaveBeenCalled();
   });
 
-  it("falls back to agent working copy before any step messages arrive", () => {
-    mockState.tasks = [makeTask({})];
-
-    renderChip();
-
-    expect(screen.getByRole("button", { name: "Walt is working" })).toBeInTheDocument();
-    expect(screen.getByText("Walt is working")).toBeInTheDocument();
-  });
-
-  it("shows a static queued pill without spinning indicator or message fetches", () => {
+  it("shows a static queued pill with switch picker and waiting_local_directory status without message fetches", () => {
+    mockState.popoverOpen = true;
     mockState.tasks = [makeTask({ status: "queued" })];
 
-    renderChip();
+    const { unmount } = renderChip();
 
     const queued = screen.getByRole("button", { name: "Walt is queued" });
     expect(queued.querySelector("[data-slot='spinner']")).toBeNull();
     expect(screen.queryByTestId("agent-chip-clock")).not.toBeInTheDocument();
+    expect(screen.getByTestId(`switch-queued-${LIVE_TASK_ID}`)).toBeInTheDocument();
+    expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
     expect(listTaskMessages).not.toHaveBeenCalled();
+    unmount();
+
+    mockState.tasks = [makeTask({ status: "waiting_local_directory" })];
+    renderChip();
+    expect(screen.getByRole("button", { name: "Walt is queued" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Waiting for another run to release the working directory."),
+    ).toBeInTheDocument();
+    expect(listTaskMessages).not.toHaveBeenCalled();
+  });
+
+  it("never fetches task messages in multi-agent or squad views whether collapsed or expanded", () => {
+    mockState.popoverOpen = true;
+    mockState.tasks = [
+      makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1", squad_id: "squad-1" }),
+      makeTask({ id: LIVE_TASK_ID_2, agent_id: "agent-2", squad_id: "squad-1", status: "queued" }),
+    ];
+
+    renderChip();
+
+    expect(screen.getByRole("button", { name: "JSquad is working" })).toBeInTheDocument();
+    expect(screen.getAllByTestId("active-task-row")).toHaveLength(2);
+    expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+    expect(listTaskMessages).not.toHaveBeenCalled();
+  });
+
+  it("keeps squad name and handoff round visible in both the pill and expanded panel", () => {
+    mockState.tasks = [
+      makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1", squad_id: "squad-1" }),
+    ];
+
+    renderChip({
+      locale: "zh-Hans",
+      handoffRound: { agentId: "agent-1", round: 2 },
+    });
+
+    expect(screen.getByRole("button", { name: "JSquad 在工作 · 第 2 轮" })).toBeInTheDocument();
+    expect(screen.getByText("JSquad 在工作 · 第 2 轮")).toBeInTheDocument();
+    expect(screen.getByTestId("single-run-island-panel").textContent).toContain("JSquad");
+    expect(screen.getByTestId("single-run-island-panel").textContent).toContain("第 2 轮");
   });
 
   it("hands the clicked action's task to the jump handler in single and multi-run panels", () => {
@@ -353,13 +387,14 @@ describe("IssueAgentHeaderChip", () => {
     });
   });
 
-  it("keeps the live transcript open after the clicked task row disappears from the active list", async () => {
+  it("fetches messages only when Full log is opened, and keeps the transcript open after the run leaves active list", async () => {
     const qc = newClient();
     mockState.tasks = [makeTask({ id: LIVE_TASK_ID })];
     qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), [msg(1)]);
     listTaskMessages.mockResolvedValue([msg(1)]);
 
     const { rerender } = renderChip({ qc });
+    expect(listTaskMessages).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
 
@@ -369,6 +404,7 @@ describe("IssueAgentHeaderChip", () => {
     await waitFor(() => {
       expect(screen.getAllByTestId("event")).toHaveLength(1);
     });
+    expect(listTaskMessages).toHaveBeenCalledWith(LIVE_TASK_ID);
 
     mockState.tasks = [];
     rerender(
@@ -393,9 +429,8 @@ describe("IssueAgentHeaderChip", () => {
     fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(listTaskMessages).toHaveBeenCalledTimes(1);
     });
-    const callsBeforeComplete = listTaskMessages.mock.calls.length;
 
     mockState.tasks = [
       makeTask({
@@ -411,7 +446,7 @@ describe("IssueAgentHeaderChip", () => {
     );
 
     await waitFor(() => {
-      expect(listTaskMessages.mock.calls.length).toBeGreaterThan(callsBeforeComplete);
+      expect(listTaskMessages).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -424,7 +459,7 @@ describe("IssueAgentHeaderChip", () => {
     expect(screen.getByRole("button", { name: "Walt is working" })).toBeInTheDocument();
   });
 
-  it("uses the concise multi-agent working label and avoids fetching messages while collapsed", () => {
+  it("uses the concise multi-agent working label", () => {
     mockState.tasks = [
       makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1" }),
       makeTask({ id: LIVE_TASK_ID_2, agent_id: "agent-2" }),
@@ -434,29 +469,6 @@ describe("IssueAgentHeaderChip", () => {
 
     expect(screen.getByRole("button", { name: "2 active agents" })).toBeInTheDocument();
     expect(screen.getAllByTestId("active-task-row")).toHaveLength(2);
-    expect(listTaskMessages).not.toHaveBeenCalled();
-  });
-
-  it("loads live current step per running row when the multi-agent panel is open", async () => {
-    mockState.popoverOpen = true;
-    const qc = newClient();
-    const m1 = [msg(1, { task_id: LIVE_TASK_ID, tool: "run_command", input: { command: "pnpm test" } })];
-    const m2 = [msg(1, { task_id: LIVE_TASK_ID_2, tool: "read_file", input: { path: "src/app.tsx" } })];
-    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), m1);
-    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID_2), m2);
-    listTaskMessages.mockImplementation(async (id) => (id === LIVE_TASK_ID ? m1 : m2));
-
-    mockState.tasks = [
-      makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1" }),
-      makeTask({ id: LIVE_TASK_ID_2, agent_id: "agent-2" }),
-    ];
-
-    renderChip({ qc });
-
-    await waitFor(() => {
-      expect(screen.getByText("pnpm test")).toBeInTheDocument();
-      expect(screen.getByText("src/app.tsx")).toBeInTheDocument();
-    });
   });
 
   it("uses the requested Chinese single-agent copy", () => {
@@ -476,9 +488,9 @@ describe("IssueAgentHeaderChip", () => {
     expect(trigger.querySelector("[data-slot='avatar']")).not.toBeNull();
     expect(trigger.className).toContain("h-9 min-w-9");
     expect(trigger.className).toContain("md:h-7 md:min-w-0");
-    const labelContainer = screen.getByText("Walt is queued").parentElement;
-    expect(labelContainer?.className).toContain("hidden");
-    expect(labelContainer?.className).toContain("md:inline-flex");
+    const label = screen.getByText("Walt is queued");
+    expect(label.className).toContain("hidden");
+    expect(label.className).toContain("md:inline");
   });
 
   it("does not render DOM nodes when the issue starts with only terminal tasks", () => {
@@ -501,74 +513,6 @@ describe("IssueAgentHeaderChip", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("highlights the same unfinished parallel call in both the pill and expanded steps without checking it off", () => {
-    const qc = newClient();
-    const parallelMessages: TaskMessagePayload[] = [
-      msg(1, {
-        tool: "run_command",
-        call_id: "call-test",
-        input: { command: "pnpm test" },
-        created_at: "2026-06-08T08:00:01Z",
-      }),
-      msg(2, {
-        tool: "read_file",
-        call_id: "call-read",
-        input: { path: "src/header.tsx" },
-        created_at: "2026-06-08T08:00:02Z",
-      }),
-      msg(3, {
-        type: "tool_result",
-        tool: "read_file",
-        call_id: "call-read",
-        output: "ok",
-        created_at: "2026-06-08T08:00:03Z",
-      }),
-    ];
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID })];
-    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), parallelMessages);
-    listTaskMessages.mockResolvedValue(parallelMessages);
-
-    renderChip({ qc });
-
-    // Pill headline shows the still-running test command.
-    expect(screen.getByRole("button", { name: /Walt is working: .*pnpm test/ })).toBeInTheDocument();
-
-    // Expanded panel marks the unfinished test command active (never done) and the finished read done (not active).
-    const items = Array.from(screen.getByTestId("island-steps-list").querySelectorAll("li"));
-    expect(items).toHaveLength(2);
-    expect(items[0]).toHaveAttribute("data-active-step", "true");
-    expect(items[0]).not.toHaveAttribute("data-step-done");
-    expect(items[0]?.textContent).toContain("pnpm test");
-    expect(items[1]).toHaveAttribute("data-step-done", "true");
-    expect(items[1]).not.toHaveAttribute("data-active-step");
-    expect(items[1]?.textContent).toContain("src/header.tsx");
-  });
-
-  it("keeps fixed desktop width while running and preserves visible squad name and handoff round on live steps", () => {
-    const qc = newClient();
-    const steps: TaskMessagePayload[] = [
-      msg(1, { tool: "read_file", input: { path: "src/chip.tsx" } }),
-    ];
-    mockState.tasks = [
-      makeTask({ id: LIVE_TASK_ID, agent_id: "agent-1", squad_id: "squad-1" }),
-    ];
-    qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), steps);
-    listTaskMessages.mockResolvedValue(steps);
-
-    renderChip({
-      qc,
-      locale: "zh-Hans",
-      handoffRound: { agentId: "agent-1", round: 2 },
-    });
-
-    const trigger = screen.getByTestId("agent-header-chip");
-    expect(trigger.className).toContain("md:w-[18rem]");
-    expect(trigger.className).toContain("shrink-0");
-    expect(screen.getByTestId("agent-chip-squad")).toHaveTextContent("JSquad");
-    expect(screen.getByTestId("agent-chip-round")).toHaveTextContent("第 2 轮");
-    expect(screen.getByTestId("agent-chip-step")).toHaveTextContent("src/chip.tsx");
-  });
-
   it("keeps squad group natural height inside the outer scroll area when 6 tasks are queued", () => {
     mockState.tasks = Array.from({ length: 6 }, (_, i) =>
       makeTask({
@@ -587,38 +531,6 @@ describe("IssueAgentHeaderChip", () => {
     expect(scrollArea.className).not.toContain("flex-col");
     expect(screen.getAllByTestId("active-task-row")).toHaveLength(6);
     expect(screen.getAllByRole("button", { name: "Cancel run" })).toHaveLength(6);
-  });
-
-  it("preserves coalesced comment coverage and wakeup rule condition in single and multi-run panels", () => {
-    const wakeupTask = makeTask({
-      id: "task-wakeup",
-      status: "queued",
-      wakeup_id: "ci-finished",
-      trigger_comment_id: "c1",
-      coalesced_comment_ids: ["c2", "c3"],
-    });
-    mockState.tasks = [wakeupTask];
-
-    const { unmount } = renderChip();
-    expect(screen.getByText("Wakeup · ci-finished")).toBeInTheDocument();
-    expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
-    unmount();
-
-    mockState.tasks = [
-      makeTask({
-        id: "task-run",
-        status: "running",
-        wakeup_id: "pr-checks",
-        trigger_comment_id: "c1",
-        delivered_comment_ids: ["c1", "c2"],
-      }),
-      wakeupTask,
-    ];
-    renderChip();
-    expect(screen.getByText("Wakeup · pr-checks")).toBeInTheDocument();
-    expect(screen.getByText("Includes 2 comments")).toBeInTheDocument();
-    expect(screen.getByText("Wakeup · ci-finished")).toBeInTheDocument();
-    expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
   });
 
   it("shows a transient completed pill for 4s when an active run finishes, then clears automatically", () => {
@@ -677,7 +589,6 @@ describe("IssueAgentHeaderChip", () => {
     expect(screen.queryByTestId("agent-completed-chip")).not.toBeInTheDocument();
     unmount();
 
-    // Switching to another issue while a run finishes does not flash the previous issue's pill.
     mockState.tasks = [makeTask({ id: LIVE_TASK_ID, status: "running" })];
     const second = renderChip({ qc, issueId: "issue-1" });
     mockState.tasks = [makeTask({ id: LIVE_TASK_ID, status: "completed" })];

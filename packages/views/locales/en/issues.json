@@ -1095,7 +1095,6 @@
     "is_working_round": "{{label}} · round {{round}}",
     "is_queued": "{{name}} is queued",
     "is_finished": "{{name}} finished",
-    "live_step": "Live",
     "round_badge": "Round {{round}}",
     "running_and_queued": "{{running}} running · {{queued}} queued",
     "jump_to_thread": "Jump to run",

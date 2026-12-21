@@ -1046,7 +1046,6 @@
     "is_working_round": "{{label}} · {{round}}회차",
     "is_queued": "{{name}} 대기 중",
     "is_finished": "{{name}} 완료됨",
-    "live_step": "실시간",
     "round_badge": "{{round}}회차",
     "running_and_queued": "{{running}}개 실행 중 · {{queued}}개 대기",
     "jump_to_thread": "실행으로 이동",

@@ -1192,7 +1192,6 @@
     "is_working_round": "{{label}} · раунд {{round}}",
     "is_queued": "{{name}} в очереди",
     "is_finished": "{{name}} завершил работу",
-    "live_step": "Сейчас",
     "round_badge": "Раунд {{round}}",
     "running_and_queued": "{{running}} в работе · {{queued}} в очереди",
     "jump_to_thread": "Перейти",
