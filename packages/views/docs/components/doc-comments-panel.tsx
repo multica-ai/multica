@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -103,12 +103,14 @@ function Composer({
   placeholder,
   submitLabel,
   defaultValue = "",
+  pending: controlledPending,
   autoFocus,
   focusRequest = 0,
   visible = true,
   quote,
   onClearQuote,
   onDraftChange,
+  registerClearer,
   onSubmit,
   onCancel,
   className = "mt-3",
@@ -116,12 +118,16 @@ function Composer({
   placeholder: string;
   submitLabel: string;
   defaultValue?: string;
+  /** Caller-owned in-flight state so a composer that unmounts and remounts cannot double-submit. */
+  pending?: boolean;
   autoFocus?: boolean;
   focusRequest?: number;
   visible?: boolean;
   quote?: string;
   onClearQuote?: () => void;
   onDraftChange?: (markdown: string) => void;
+  /** Registers a clearer for caller-owned submission lifecycles (e.g. reply drafts surviving fold/reopen). */
+  registerClearer?: (clearIfMatches: (expectedContent: string) => void) => () => void;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
   className?: string;
@@ -130,9 +136,9 @@ function Composer({
   const reduceMotion = useReducedMotion();
   const ref = useRef<ContentEditorRef>(null);
   const handledFocusRef = useRef(0);
-  const latestMarkdownRef = useRef(defaultValue);
   const [empty, setEmpty] = useState(!defaultValue.trim());
-  const [pending, setPending] = useState(false);
+  const [localPending, setLocalPending] = useState(false);
+  const isPending = controlledPending ?? localPending;
   useEffect(() => {
     if (autoFocus && visible) ref.current?.focus();
   }, [autoFocus, visible]);
@@ -142,33 +148,39 @@ function Composer({
       ref.current?.focus();
     }
   }, [visible, focusRequest]);
+  useEffect(() => {
+    if (!registerClearer) return;
+    return registerClearer((expectedContent) => {
+      if ((ref.current?.getMarkdown().trim() ?? "") === expectedContent) {
+        ref.current?.clearContent();
+        setEmpty(true);
+      }
+    });
+  }, [registerClearer]);
   const submit = () => {
     const submitted = ref.current?.getMarkdown() ?? "";
     const content = submitted.trim();
-    if (!content || pending) return;
-    latestMarkdownRef.current = submitted;
-    setPending(true);
+    if (!content || isPending) return;
+    if (controlledPending !== undefined) {
+      void onSubmit(content);
+      return;
+    }
+    setLocalPending(true);
     onSubmit(content).then(
       () => {
-        // The editor stays writable while the request is in flight (and a
-        // reply composer may even unmount if its card folds before completion).
-        if (ref.current) {
-          if (ref.current.getMarkdown() === submitted) {
-            ref.current.clearContent();
-            latestMarkdownRef.current = "";
-            setEmpty(true);
-            onDraftChange?.("");
-          }
-        } else if (latestMarkdownRef.current === submitted) {
+        // The editor stays writable while the request is in flight.
+        if (ref.current?.getMarkdown() === submitted) {
+          ref.current.clearContent();
+          setEmpty(true);
           onDraftChange?.("");
         }
-        setPending(false);
+        setLocalPending(false);
       },
       (err: unknown) => {
         // A refused request carries the server's reason; say it.
         const reason = clientErrorMessage(err);
         toast.error(t(($) => $.comments.errors.save), reason ? { description: reason } : undefined);
-        setPending(false);
+        setLocalPending(false);
       },
     );
   };
@@ -200,7 +212,6 @@ function Composer({
           mentionHideGuests
           mentionHideSquads
           onUpdate={(md) => {
-            latestMarkdownRef.current = md;
             setEmpty(!md.trim());
             onDraftChange?.(md);
           }}
@@ -217,7 +228,7 @@ function Composer({
           className={QUIET_SEND_CLASS}
           onClick={submit}
           disabled={empty}
-          loading={pending}
+          loading={isPending}
           ariaLabel={submitLabel}
           tooltip={
             <>
@@ -422,7 +433,10 @@ function ThreadCard({
   active,
   missing,
   replyDraft,
+  replyPending,
   onReplyDraftChange,
+  registerReplyClearer,
+  onSubmitReply,
   onActivate,
   onDeactivate,
   onResolvedChange,
@@ -434,7 +448,10 @@ function ThreadCard({
   active: boolean;
   missing: boolean;
   replyDraft: string;
+  replyPending: boolean;
   onReplyDraftChange: (markdown: string) => void;
+  registerReplyClearer: (threadId: string, clearIfMatches: (expectedContent: string) => void) => () => void;
+  onSubmitReply: (content: string) => Promise<unknown>;
   onActivate: () => void;
   onDeactivate: () => void;
   onResolvedChange: (resolved: boolean) => void;
@@ -443,12 +460,16 @@ function ThreadCard({
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
   const userId = useAuthStore((s) => s.user?.id);
-  const reply = useCreateDocComment(docId);
   const resolve = useSetDocCommentResolved(docId);
   const remove = useDeleteDocComment(docId);
   const ref = useRef<HTMLDivElement>(null);
   const resolved = !!thread.root.resolvedAt;
   const hasQuote = thread.root.anchorQuote.trim().length > 0;
+  const registerClearer = useCallback(
+    (clearIfMatches: (expectedContent: string) => void) =>
+      registerReplyClearer(thread.root.id, clearIfMatches),
+    [registerReplyClearer, thread.root.id],
+  );
   const scrollIntoView = () => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -567,10 +588,12 @@ function ThreadCard({
         <Reveal show={active} onShown={scrollIntoView}>
           <Composer
             defaultValue={replyDraft}
+            pending={replyPending}
             onDraftChange={onReplyDraftChange}
+            registerClearer={registerClearer}
             placeholder={t(($) => $.comments.reply_placeholder)}
             submitLabel={t(($) => $.comments.reply)}
-            onSubmit={(content) => reply.mutateAsync({ content, parentId: thread.root.id })}
+            onSubmit={onSubmitReply}
           />
         </Reveal>
       )}
@@ -652,14 +675,93 @@ export function DocCommentsPanel({
   const wsId = useWorkspaceId();
   const { data: runs = NO_RUNS } = useQuery(docTaskRunsOptions(wsId, docId));
   const [tab, setTab] = useState<"open" | "resolved">("open");
-  // Unsent replies survive folding a card (e.g. pressing the new-comment
-  // shortcut or peeking at another discussion) until sent or the doc changes.
+  // Per-thread reply drafts and in-flight state live on the panel rather than
+  // on the reply Composer, which unmounts whenever a card folds and remounts
+  // on reopen. A monotonic edit revision per thread lets a settling request
+  // clear only the exact draft it submitted — never a newer edit written while
+  // it was in flight — and blocks duplicate sends across fold/reopen.
   const replyDraftsRef = useRef(new Map<string, string>());
+  const replyDraftRevRef = useRef(new Map<string, number>());
+  const replyClearersRef = useRef(new Map<string, (expectedContent: string) => void>());
+  const pendingReplyIdsRef = useRef(new Set<string>());
+  const [pendingReplyIds, setPendingReplyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const draftDocRef = useRef(docId);
   if (draftDocRef.current !== docId) {
     draftDocRef.current = docId;
     replyDraftsRef.current.clear();
+    replyDraftRevRef.current.clear();
+    replyClearersRef.current.clear();
+    pendingReplyIdsRef.current.clear();
   }
+  useEffect(() => {
+    setPendingReplyIds(new Set());
+  }, [docId]);
+  const createRef = useRef(create);
+  createRef.current = create;
+  const registerReplyClearer = useCallback(
+    (threadId: string, clearIfMatches: (expectedContent: string) => void) => {
+      replyClearersRef.current.set(threadId, clearIfMatches);
+      return () => {
+        // Only remove our own registration so an exiting Composer's unmount
+        // cannot wipe a freshly reopened Composer's clearer.
+        if (replyClearersRef.current.get(threadId) === clearIfMatches) {
+          replyClearersRef.current.delete(threadId);
+        }
+      };
+    },
+    [],
+  );
+  const updateReplyDraft = useCallback((threadId: string, md: string) => {
+    const prev = replyDraftsRef.current.get(threadId) ?? "";
+    if (md === prev) return;
+    if (md.trim()) replyDraftsRef.current.set(threadId, md);
+    else replyDraftsRef.current.delete(threadId);
+    replyDraftRevRef.current.set(threadId, (replyDraftRevRef.current.get(threadId) ?? 0) + 1);
+  }, []);
+  const submitReply = useCallback(
+    (threadId: string, content: string) => {
+      if (!content || pendingReplyIdsRef.current.has(threadId)) return Promise.resolve();
+      const originDocId = docId;
+      const prev = replyDraftsRef.current.get(threadId) ?? "";
+      if (prev.trim() !== content) {
+        replyDraftsRef.current.set(threadId, content);
+      }
+      const submittedRev = replyDraftRevRef.current.get(threadId) ?? 0;
+      pendingReplyIdsRef.current.add(threadId);
+      setPendingReplyIds(new Set(pendingReplyIdsRef.current));
+      return createRef.current
+        .mutateAsync({ content, parentId: threadId })
+        .then(
+          () => {
+            if (!mountedRef.current || draftDocRef.current !== originDocId) return;
+            if ((replyDraftRevRef.current.get(threadId) ?? 0) === submittedRev) {
+              replyDraftsRef.current.delete(threadId);
+              replyClearersRef.current.get(threadId)?.(content);
+            }
+          },
+          (err: unknown) => {
+            const reason = clientErrorMessage(err);
+            toast.error(
+              t(($) => $.comments.errors.save),
+              reason ? { description: reason } : undefined,
+            );
+          },
+        )
+        .finally(() => {
+          if (!mountedRef.current || draftDocRef.current !== originDocId) return;
+          pendingReplyIdsRef.current.delete(threadId);
+          setPendingReplyIds(new Set(pendingReplyIdsRef.current));
+        });
+    },
+    [docId, t],
+  );
   const open = threads.filter((th) => !th.root.resolvedAt);
   const resolved = threads.filter((th) => th.root.resolvedAt);
   const activeResolved = !!activeId && resolved.some((th) => th.root.id === activeId);
@@ -734,10 +836,10 @@ export function DocCommentsPanel({
                 active={thread.root.id === activeId}
                 missing={missing.has(thread.root.id)}
                 replyDraft={replyDraftsRef.current.get(thread.root.id) ?? ""}
-                onReplyDraftChange={(md) => {
-                  if (md.trim()) replyDraftsRef.current.set(thread.root.id, md);
-                  else replyDraftsRef.current.delete(thread.root.id);
-                }}
+                replyPending={pendingReplyIds.has(thread.root.id)}
+                onReplyDraftChange={(md) => updateReplyDraft(thread.root.id, md)}
+                registerReplyClearer={registerReplyClearer}
+                onSubmitReply={(content) => submitReply(thread.root.id, content)}
                 onActivate={() => onActivate(thread.root.id)}
                 onDeactivate={onDeactivate}
                 onResolvedChange={(resolved) => {

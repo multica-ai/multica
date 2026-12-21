@@ -461,3 +461,170 @@ it("passes the originally submitted draft to onDraftDone even if a newer selecti
   expect(onDraftDone).toHaveBeenCalledWith("c-first", alpha);
   expect((box as HTMLTextAreaElement).value).toBe("Second on Beta");
 });
+
+it("blocks duplicate reply sends across fold/reopen while in flight and clears the reopened input when the reply settles", async () => {
+  let resolveReply!: (value: DocComment) => void;
+  createMock.mockReturnValueOnce(new Promise<DocComment>((resolve) => { resolveReply = resolve; }));
+  const threads = discussion();
+  const { rerender, qc } = mount({ threads, activeId: "c1" });
+  const renderWithActive = (activeId: string | null) =>
+    rerender(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+          <DocCommentsPanel
+            docId="d1"
+            threads={threads}
+            missing={new Set()}
+            activeId={activeId}
+            draft={null}
+            onActivate={vi.fn()}
+            onDeactivate={vi.fn()}
+            onDraftDone={vi.fn()}
+            onClearDraft={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply, or @ someone..." }), {
+    target: { value: "Reply A" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  expect(createMock).toHaveBeenCalledTimes(1);
+
+  // Fold and reopen the same card while Reply A is still in flight.
+  renderWithActive(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+  renderWithActive("c1");
+
+  const reopenedBox = screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement;
+  const reopenedBtn = screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement;
+  expect(reopenedBox.value).toBe("Reply A");
+  expect(reopenedBtn.disabled).toBe(true);
+  expect(reopenedBtn.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(reopenedBtn);
+  expect(createMock).toHaveBeenCalledTimes(1);
+
+  // Once Reply A succeeds, the reopened composer clears instead of leaving Reply A behind.
+  await act(async () => {
+    resolveReply(comment("r-a", { parentId: "c1", content: "Reply A" }));
+  });
+  expect(reopenedBox.value).toBe("");
+  expect(reopenedBtn.getAttribute("aria-busy")).toBeNull();
+});
+
+it("preserves a newer reply draft edited across fold/reopen when the earlier in-flight reply settles", async () => {
+  let resolveFirst!: (value: DocComment) => void;
+  createMock
+    .mockReturnValueOnce(new Promise<DocComment>((resolve) => { resolveFirst = resolve; }))
+    .mockResolvedValueOnce(comment("r-b", { parentId: "c1", content: "Reply B" }));
+  const threads = discussion();
+  const { rerender, qc } = mount({ threads, activeId: "c1" });
+  const renderWithActive = (activeId: string | null) =>
+    rerender(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+          <DocCommentsPanel
+            docId="d1"
+            threads={threads}
+            missing={new Set()}
+            activeId={activeId}
+            draft={null}
+            onActivate={vi.fn()}
+            onDeactivate={vi.fn()}
+            onDraftDone={vi.fn()}
+            onClearDraft={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+  // Send Reply A, fold, reopen, rewrite to Reply B, and fold again before A settles.
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply, or @ someone..." }), {
+    target: { value: "Reply A" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  renderWithActive(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+  renderWithActive("c1");
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply, or @ someone..." }), {
+    target: { value: "Reply B" },
+  });
+  renderWithActive(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+
+  // Reopening before A settles shows Reply B (still waiting on A).
+  renderWithActive("c1");
+  expect((screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement).value).toBe("Reply B");
+  expect((screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement).disabled).toBe(true);
+  renderWithActive(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+
+  // Reply A settles while folded — Reply B must survive and be sendable on reopen.
+  await act(async () => {
+    resolveFirst(comment("r-a", { parentId: "c1", content: "Reply A" }));
+  });
+  renderWithActive("c1");
+  const restored = screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement;
+  const replyBtn = screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement;
+  expect(restored.value).toBe("Reply B");
+  expect(replyBtn.disabled).toBe(false);
+
+  fireEvent.click(replyBtn);
+  await waitFor(() => expect(createMock).toHaveBeenCalledTimes(2));
+  expect(createMock).toHaveBeenLastCalledWith({ content: "Reply B", parentId: "c1" });
+});
+
+it("keeps a reply draft and unlocks retry if the in-flight request fails while the card is folded", async () => {
+  let rejectReply!: (err: unknown) => void;
+  createMock.mockReturnValueOnce(new Promise<DocComment>((_resolve, reject) => { rejectReply = reject; }));
+  const threads = discussion();
+  const { rerender, qc } = mount({ threads, activeId: "c1" });
+  const renderWithActive = (activeId: string | null) =>
+    rerender(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+          <DocCommentsPanel
+            docId="d1"
+            threads={threads}
+            missing={new Set()}
+            activeId={activeId}
+            draft={null}
+            onActivate={vi.fn()}
+            onDeactivate={vi.fn()}
+            onDraftDone={vi.fn()}
+            onClearDraft={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply, or @ someone..." }), {
+    target: { value: "Retry me" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  renderWithActive(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Reply, or @ someone..." })).toBeNull(),
+  );
+
+  await act(async () => {
+    rejectReply(new ApiError("boom", 500, "Internal Server Error"));
+  });
+  expect(toastError).toHaveBeenCalledTimes(1);
+
+  renderWithActive("c1");
+  expect((screen.getByRole("textbox", { name: "Reply, or @ someone..." }) as HTMLTextAreaElement).value).toBe("Retry me");
+  expect((screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement).disabled).toBe(false);
+});
