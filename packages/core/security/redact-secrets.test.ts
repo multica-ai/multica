@@ -15,7 +15,7 @@ describe("redactSecrets", () => {
     const once = redactSecrets("npm token " + tok);
     expect(redactSecrets(once)).toBe(once);
     const assignment = redactSecrets("NPM_TOKEN=" + tok);
-    expect(assignment).toBe("NPM_TOKEN=[REDACTED NPM TOKEN]");
+    expect(assignment).toBe("NPM_TOKEN=[REDACTED_NPM_TOKEN]");
     expect(redactSecrets(assignment)).toBe(assignment);
   });
 
@@ -27,10 +27,17 @@ describe("redactSecrets", () => {
     }
   });
 
+  it("keeps the whole assigned value redacted when it contains an npm token", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    const once = redactSecrets("DB_PASSWORD=pre-" + tok + "-tail");
+    expect(once).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    expect(redactSecrets(once)).toBe(once);
+  });
+
   it("redacts npm tokens after JSON control escapes and keeps the escape", () => {
     const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
     expect(redactSecrets(String.raw`{"value":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
-      String.raw`{"value":"line1\n[REDACTED NPM TOKEN]\t[REDACTED NPM TOKEN]"}`,
+      String.raw`{"value":"line1\n[REDACTED_NPM_TOKEN]\t[REDACTED_NPM_TOKEN]"}`,
     );
   });
 
@@ -206,7 +213,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });

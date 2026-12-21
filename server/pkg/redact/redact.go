@@ -174,12 +174,14 @@ var patterns = []secretPattern{
 	// It runs after the connection-string rule so a token inside a password
 	// does not split that password and leave the rest of it in the clear, and
 	// like the Multica token rule it keeps a short JSON control escape that
-	// acts as the separator before the token.
+	// acts as the separator before the token. The placeholder has no spaces so
+	// a token glued inside an assigned value (PASSWORD=pre-npm_...-tail) is
+	// still covered as one value by the credential-assignment rule.
 	{
 		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>npm_[0-9A-Za-z]{36})\b`),
-		replacement: "${1}[REDACTED NPM TOKEN]",
+		replacement: "${1}[REDACTED_NPM_TOKEN]",
 		rule:        RuleNPMToken,
-		placeholder: "[REDACTED NPM TOKEN]",
+		placeholder: "[REDACTED_NPM_TOKEN]",
 		literals:    []string{"npm_"},
 	},
 
@@ -528,7 +530,7 @@ func Mask(m Match) string {
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|NPM TOKEN|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN)?\]))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN)?\]))(\S*)|\S+)`,
 )
 
 // maxRedactDepth bounds the walk in redactValue. Tool inputs are decoded from

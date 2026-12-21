@@ -92,7 +92,7 @@ func TestRedactNPMAccessTokenAfterJSONEscape(t *testing.T) {
 	t.Parallel()
 	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
 	input := `{"value":"line1\n` + tok + `\t` + tok + `"}`
-	want := `{"value":"line1\n[REDACTED NPM TOKEN]\t[REDACTED NPM TOKEN]"}`
+	want := `{"value":"line1\n[REDACTED_NPM_TOKEN]\t[REDACTED_NPM_TOKEN]"}`
 	if got := Text(input); got != want {
 		t.Errorf("Text() = %q, want %q", got, want)
 	}
@@ -111,5 +111,27 @@ func TestRedactNPMAccessTokenAfterJSONEscape(t *testing.T) {
 	}
 	if got := Replace(input, ms); got != want {
 		t.Errorf("Replace() = %q, want %q", got, want)
+	}
+}
+
+// A token glued inside an assigned value must not leave the rest of the value
+// visible: the placeholder has no spaces, so the assignment rule still covers
+// the whole value.
+func TestRedactNPMAccessTokenInsideAssignedValue(t *testing.T) {
+	t.Parallel()
+	tok := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	once := Text("DB_PASSWORD=pre-" + tok + "-tail")
+	if once != "DB_PASSWORD=[REDACTED CREDENTIAL]" {
+		t.Errorf("first pass = %q", once)
+	}
+	if twice := Text(once); twice != once {
+		t.Errorf("second pass changed %q to %q", once, twice)
+	}
+	assigned := Text("NPM_TOKEN=" + tok)
+	if assigned != "NPM_TOKEN=[REDACTED_NPM_TOKEN]" {
+		t.Errorf("assignment = %q", assigned)
+	}
+	if twice := Text(assigned); twice != assigned {
+		t.Errorf("second pass changed %q to %q", assigned, twice)
 	}
 }
