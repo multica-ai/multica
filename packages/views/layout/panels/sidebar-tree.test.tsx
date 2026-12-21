@@ -11,6 +11,7 @@ import { workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
 import type { AgentTask, Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { PanelBody } from "../panel-nav";
 import { SidebarIssueList, TreeRow } from "./sidebar-tree";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -156,9 +157,65 @@ describe("SidebarIssueList", () => {
     expect(rows()).toHaveLength(15);
     fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
     expect(rows()).toHaveLength(18);
+    expect(screen.getByRole("button", { name: "Show less" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(rows()).toHaveLength(5);
+  });
+
+  it("pulls scroll back into view when Show less collapses a scrolled list inside PanelBody", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const all = issues(18);
+    for (const limit of [5, 15, 25]) {
+      qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, limit), { issues: all.slice(0, limit), total: 18 });
+    }
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <PanelBody>
+            <SidebarIssueList
+              id="list"
+              wsId="ws-1"
+              source={SOURCE}
+              params={PARAMS}
+              activeIssueId="issue-2"
+              onCollapse={vi.fn()}
+            />
+          </PanelBody>
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+
+    const scroller = container.firstElementChild as HTMLElement;
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    const showLess = screen.getByRole("button", { name: "Show less" });
+    expect(showLess.parentElement!.tagName).toBe("LI");
+    expect(showLess.parentElement!.className).toContain("-ml-[9px]");
+
+    scroller.scrollTop = 600;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 240, width: 240, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    Object.defineProperty(list, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: -400, bottom: -250, height: 150, left: 0, right: 240, width: 240, x: 0, y: -400, toJSON: () => ({}) }),
+    });
+
+    fireEvent.click(showLess);
+    expect(rows()).toHaveLength(5);
+    // nextTop = 600 + (-250 - 300) + 16 = 66
+    expect(scroller.scrollTop).toBe(66);
   });
 
   it("offers neither control when everything fits", () => {

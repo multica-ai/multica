@@ -87,6 +87,7 @@ import {
   PanelLink,
   PanelList,
   PanelSection,
+  PanelStickyCollapse,
   panelRowAnchor,
   panelRowStateClass,
   usePanelScrollRef,
@@ -596,16 +597,11 @@ export function InboxSection({
           />
         )}
         {tab === "inbox" && all.length > limit && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded
-              ? t(($) => $.sidebar.show_fewer_pins)
-              : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
-          </button>
+          <SectionMoreButton
+            expanded={expanded}
+            hidden={all.length - limit}
+            onToggle={() => setExpanded(!expanded)}
+          />
         )}
         {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
         {isCompact && (
@@ -1362,14 +1358,16 @@ function useSectionLimit<T>(rows: readonly T[], limit: number, openIndex = -1) {
 function SectionMoreButton({ expanded, hidden, onToggle }: { expanded: boolean; hidden: number; onToggle: () => void }) {
   const { t } = useT("layout");
   return (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-      onClick={onToggle}
-    >
-      {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
-    </button>
+    <PanelStickyCollapse active={expanded}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+        onClick={onToggle}
+      >
+        {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
+      </button>
+    </PanelStickyCollapse>
   );
 }
 
