@@ -1,7 +1,6 @@
 package realtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,16 +105,28 @@ func redisString(v any) string {
 	}
 }
 
-var (
-	eventIDKeyBytes     = []byte(`"event_id"`)
-	eventIDPrefixBytes  = []byte(`{"event_id":`)
-	accountDeletedBytes = []byte(EventAccountDeleted)
-)
+// Removal notices can close connections that left a room but still hold
+// resource subscriptions. Both local writes and Redis delivery must let
+// those notices reach the hub even when the room is empty.
+func (h *Hub) needsLocalDelivery(scope, id string, contains func(string) bool) bool {
+	if h.HasLocalSubscribers(scope, id) {
+		return true
+	}
+	switch scope {
+	case ScopeWorkspace:
+		return hasMemberRemovalMarker(contains)
+	case ScopeUser:
+		return contains(EventAccountDeleted)
+	default:
+		return false
+	}
+}
 
 func deliverEnvelope(hub *Hub, daemonRuntime DaemonRuntimeDeliverer, wecomOutbound WecomOutboundDeliverer, ev envelope) {
 	if ev.PayloadJSON == "" {
 		return
 	}
+	contains := func(marker string) bool { return strings.Contains(ev.PayloadJSON, marker) }
 	switch ev.Scope {
 	case ScopeDaemonRuntime:
 		if daemonRuntime == nil {
@@ -135,21 +146,16 @@ func deliverEnvelope(hub *Hub, daemonRuntime DaemonRuntimeDeliverer, wecomOutbou
 		}
 		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
 		hub.fanoutAllDedup(frame, "", ev.EventID)
-	case ScopeUser:
-		if hub == nil {
-			return
-		}
-		if !hub.HasLocalSubscribers(ScopeUser, ev.ScopeID) && !bytes.Contains([]byte(ev.PayloadJSON), accountDeletedBytes) {
-			return
-		}
-		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
-		hub.fanoutUser(ev.ScopeID, frame, ev.WorkspaceID, ev.EventID)
 	default:
-		if hub == nil || !hub.HasLocalSubscribers(ev.Scope, ev.ScopeID) {
+		if hub == nil || !hub.needsLocalDelivery(ev.Scope, ev.ScopeID, contains) {
 			return
 		}
 		frame := injectEventID([]byte(ev.PayloadJSON), ev.EventID)
-		hub.BroadcastToScopeDedup(ev.Scope, ev.ScopeID, frame, ev.EventID)
+		if ev.Scope == ScopeUser {
+			hub.fanoutUser(ev.ScopeID, frame, ev.WorkspaceID, ev.EventID)
+		} else {
+			hub.BroadcastToScopeDedup(ev.Scope, ev.ScopeID, frame, ev.EventID)
+		}
 	}
 }
 
@@ -655,32 +661,9 @@ func injectEventID(frame []byte, eventID string) []byte {
 	if eventID == "" || len(frame) == 0 || frame[0] != '{' {
 		return frame
 	}
-	if bytes.HasPrefix(frame, eventIDPrefixBytes) {
-		return frame
-	}
-	// Fast path: when `"event_id"` does not appear anywhere in a valid JSON
-	// object frame, splice `"event_id":<id>` right after `{` without
-	// unmarshaling or re-marshaling the entire payload.
-	if !bytes.Contains(frame, eventIDKeyBytes) && json.Valid(frame) {
-		idJSON, err := json.Marshal(eventID)
-		if err != nil {
-			return frame
-		}
-		rest := bytes.TrimSpace(frame[1:])
-		if len(rest) == 1 && rest[0] == '}' {
-			out := make([]byte, 0, len(eventIDPrefixBytes)+len(idJSON)+1)
-			out = append(out, eventIDPrefixBytes...)
-			out = append(out, idJSON...)
-			out = append(out, '}')
-			return out
-		}
-		out := make([]byte, 0, len(eventIDPrefixBytes)+len(idJSON)+1+len(frame)-1)
-		out = append(out, eventIDPrefixBytes...)
-		out = append(out, idJSON...)
-		out = append(out, ',')
-		out = append(out, frame[1:]...)
-		return out
-	}
+	// Decode-encode round-trip is simplest and avoids edge cases with
+	// trailing whitespace / nested escapes. A few extra allocations per
+	// message are fine relative to the network cost.
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(frame, &obj); err != nil {
 		return frame
@@ -724,7 +707,7 @@ func (d *DualWriteBroadcaster) BroadcastToScope(scopeType, scopeID string, messa
 	id := ulid.Make().String()
 	// Local fast path: BroadcastToScopeDedup marks each client as having
 	// seen `id`, so the Redis loopback for the same id will be ignored.
-	if d.local.HasLocalSubscribers(scopeType, scopeID) {
+	if d.local.needsLocalDelivery(scopeType, scopeID, frameContains(message)) {
 		frame := injectEventID(message, id)
 		d.local.BroadcastToScopeDedup(scopeType, scopeID, frame, id)
 	}
@@ -741,7 +724,7 @@ func (d *DualWriteBroadcaster) SendToUser(userID string, message []byte, exclude
 		exclude = excludeWorkspace[0]
 	}
 	id := ulid.Make().String()
-	if d.local.HasLocalSubscribers(ScopeUser, userID) || bytes.Contains(message, accountDeletedBytes) {
+	if d.local.needsLocalDelivery(ScopeUser, userID, frameContains(message)) {
 		frame := injectEventID(message, id)
 		d.local.fanoutUser(userID, frame, exclude, id)
 	}

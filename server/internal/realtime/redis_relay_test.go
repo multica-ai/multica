@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -283,7 +284,7 @@ func (p *localFirstPublisher) PublishWithID(scopeType, scopeID, exclude string, 
 	return nil
 }
 
-func TestInjectEventIDFastPathAndFallbacks(t *testing.T) {
+func TestInjectEventIDPreservesExistingKeys(t *testing.T) {
 	cases := []struct {
 		name    string
 		frame   string
@@ -292,7 +293,7 @@ func TestInjectEventIDFastPathAndFallbacks(t *testing.T) {
 		rawSame bool
 	}{
 		{
-			name:    "normal object splices event_id without re-encoding",
+			name:    "normal object",
 			frame:   `{"type":"issue:updated","payload":{"id":"1"}}`,
 			eventID: "01TESTID",
 			wantID:  "01TESTID",
@@ -310,14 +311,20 @@ func TestInjectEventIDFastPathAndFallbacks(t *testing.T) {
 			wantID:  "01SPACE",
 		},
 		{
-			name:    "already prefixed returns original slice",
+			name:    "escaped event_id key",
+			frame:   `{"event\u005fid":"existing","type":"issue:updated"}`,
+			eventID: "01NEW",
+			rawSame: true,
+		},
+		{
+			name:    "existing first event_id",
 			frame:   `{"event_id":"existing","type":"issue:updated"}`,
 			eventID: "01NEW",
 			wantID:  "existing",
 			rawSame: true,
 		},
 		{
-			name:    "existing non-first event_id preserved via fallback",
+			name:    "existing non-first event_id",
 			frame:   `{"type":"issue:updated","event_id":"existing"}`,
 			eventID: "01NEW",
 			wantID:  "existing",
@@ -405,5 +412,64 @@ func TestDeliverEnvelopeSkipsUnsubscribedScopes(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected subscribed client to receive delivered envelope")
+	}
+}
+
+func TestDeliverEnvelopeFiltersSpacedTaskMessage(t *testing.T) {
+	hub := NewHub()
+	client := attachRealtimeTestClient(hub, ScopeWorkspace, "ws")
+	client.subscribedTaskMessages = true
+	ev := envelope{EventID: "first", Scope: ScopeWorkspace, ScopeID: "ws",
+		PayloadJSON: `{"type": "task:message", "payload": {"task_id":"run","issue_id":"issue"}}`}
+	deliverEnvelope(hub, nil, nil, ev)
+	if len(client.send) != 0 {
+		t.Fatal("received a message without a task subscription")
+	}
+	client.subscriptions[sk(ScopeTask, "run")] = true
+	ev.EventID = "second"
+	deliverEnvelope(hub, nil, nil, ev)
+	if len(client.send) != 1 {
+		t.Fatal("missing message after subscribing")
+	}
+}
+
+func BenchmarkDeliverEmptyWorkspace(b *testing.B) {
+	hub := NewHub()
+	ev := envelope{EventID: "event", Scope: ScopeWorkspace, ScopeID: "ws",
+		PayloadJSON: `{"type":"task:message","payload":{"content":"` + strings.Repeat("x", 64<<10) + `"}}`}
+	b.ReportAllocs()
+	for b.Loop() {
+		deliverEnvelope(hub, nil, nil, ev)
+	}
+}
+
+func TestDualWriteEmptyRoomStillPublishes(t *testing.T) {
+	hub := NewHub()
+	relay := &recordingManagedRelay{}
+	message := []byte(`{"type":"issue:updated"}`)
+	if hub.needsLocalDelivery(ScopeWorkspace, "empty", frameContains(message)) {
+		t.Fatal("ordinary frame should skip the empty local room")
+	}
+	newDualWriteBroadcaster(hub, relay).BroadcastToWorkspace("empty", message)
+	if len(relay.calls) != 1 || relay.calls[0].frame != string(message) || relay.calls[0].eventID == "" {
+		t.Fatal("expected one relay publish with the original frame and an event ID")
+	}
+}
+
+func TestAccountDeletionWithoutUserRoom(t *testing.T) {
+	for _, via := range []string{"redis", "dual-write"} {
+		t.Run(via, func(t *testing.T) {
+			hub := NewHub()
+			client := attachRealtimeTestClient(hub, ScopeWorkspace, "workspace-1")
+			frame := AccountDeletedFrame(client.userID)
+			if via == "redis" {
+				deliverEnvelope(hub, nil, nil, envelope{Scope: ScopeUser, ScopeID: client.userID, EventID: "delete", PayloadJSON: string(frame)})
+			} else {
+				newDualWriteBroadcaster(hub, &recordingManagedRelay{}).SendToUser(client.userID, frame)
+			}
+			if !client.stopped.Load() {
+				t.Fatal("connection remained open after account deletion")
+			}
+		})
 	}
 }
