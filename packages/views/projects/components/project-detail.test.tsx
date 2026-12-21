@@ -77,9 +77,10 @@ vi.mock("./project-workbench-lead-picker", () => ({
 }));
 
 vi.mock("./project-checkin-control", () => ({
-  ProjectCheckinMenuItem: () => (
-    <div data-testid="project-checkin-menu-item">Proactive check-in</div>
+  ProjectCheckinMenuItem: ({ onOpen }: { onOpen: () => void }) => (
+    <button data-testid="project-checkin-menu-item" onClick={onOpen}>Project check-in</button>
   ),
+  ProjectCheckinDialog: ({ open }: { open: boolean }) => open ? <div>Run now</div> : null,
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -942,6 +943,24 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(screen.queryByTestId("project-checkin-menu-item")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
+  });
+
+  it("opens the owner’s check-in panel from the compact project menu", async () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { project_workbench_v0: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+      checkin_enabled: false,
+    });
+    renderProjectDetail();
+    expect(screen.queryByTestId("project-workbench")).toBeNull();
+    await userEvent.click(await screen.findByTestId("project-checkin-menu-item"));
+    expect(screen.getByText("Run now")).toBeInTheDocument();
   });
 
   it("renders ProjectWorkbench for the chat owner when the workspace flag is enabled", async () => {

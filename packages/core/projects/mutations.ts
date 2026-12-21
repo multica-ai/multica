@@ -29,6 +29,25 @@ export function useCreateProject() {
   });
 }
 
+export function useRunProjectCheckin(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: () => api.runProjectCheckin(id),
+    // A run is an explicit request for now. Never replay it on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: async (run) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData(queryKey, run);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
 export function useUpdateProject() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();

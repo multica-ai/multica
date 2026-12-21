@@ -563,7 +563,7 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 // EditProjectDescription applies targeted old_string -> new_string edits to a
 // project's Overview/Brief under row lock + optional description revision check.
 func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
+	if !h.requireProjectWorkbenchEnabled(w, r) || !h.allowCheckinWrite(w, r) {
 		return
 	}
 	id := chi.URLParam(r, "id")
@@ -678,7 +678,79 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// RecordProjectCheckinSilent lets a Lead Agent running a scheduled proactive
+// A manual review authorizes advice only. A subsequent confirmation is a
+// separate chat turn with its own task token. Inspect the authenticated task,
+// never a project ID or an agent-supplied flag in the write payload.
+func (h *Handler) allowCheckinWrite(w http.ResponseWriter, r *http.Request) bool {
+	if !isTaskTokenRequest(r) {
+		return true
+	}
+	taskID, ok := parseUUIDOrBadRequest(w, r.Header.Get("X-Task-ID"), "task id")
+	if !ok {
+		return false
+	}
+	advisory, err := h.Queries.IsManualProjectCheckinTask(r.Context(), taskID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify check-in task")
+		return false
+	}
+	if advisory {
+		writeErrorCode(w, http.StatusForbidden, "checkin_advisory_only", "Propose this change in the check-in brief and wait for the user to confirm it.")
+		return false
+	}
+	return true
+}
+
+// ProjectCheckin serves the owner's private status and the explicit Run now action.
+func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	ws, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
+	if !ok {
+		return
+	}
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	user, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	_, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: ws})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if !h.requireProjectVisible(w, r, workspaceID, id, http.StatusNotFound, "project not found") {
+		return
+	}
+	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Method == http.MethodPost)
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, status)
+	case errors.Is(err, service.ErrCheckinForbidden):
+		writeErrorCode(w, http.StatusForbidden, "checkin_forbidden", err.Error())
+	case errors.Is(err, service.ErrCheckinBusy):
+		writeErrorCode(w, http.StatusConflict, "chat_busy", err.Error())
+	case errors.Is(err, service.ErrCheckinOffline):
+		writeErrorCode(w, http.StatusConflict, "lead_offline", err.Error())
+	case errors.Is(err, service.ErrCheckinUnavailable):
+		writeErrorCode(w, http.StatusConflict, "checkin_unavailable", err.Error())
+	default:
+		slog.Error("project check-in failed", "project_id", id, "error", err)
+		writeError(w, http.StatusInternalServerError, "project check-in failed")
+	}
+}
+
+// RecordProjectCheckinSilent lets the Lead Agent running a
 // project check-in exit silently when nothing needs the user's attention.
 func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Request) {
 	task, ok := h.chatTurnTask(w, r)

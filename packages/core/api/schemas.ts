@@ -2004,6 +2004,17 @@ export const ListProjectsResponseSchema = z.object({
   total: z.number().default(0),
 }).loose();
 
+export const ProjectCheckinStatusSchema = z.object({
+  status: z.enum(["idle", "running", "silent", "reported", "failed", "timeout", "offline", "cancelled", "unknown"]).catch("unknown"),
+  manual: z.boolean().catch(false),
+  failure_reason: z.string().optional().catch(undefined),
+  at: z.string().optional().catch(undefined),
+  message_id: z.string().optional().catch(undefined),
+  brief: z.string().optional().catch(undefined),
+  next_at: z.string().optional().catch(undefined),
+  overdue: z.boolean().catch(false),
+});
+
 export const ProjectProgressDetailSchema = z.object({
   progress: ProjectProgressSchema,
   by_assignee: z.array(z.object({

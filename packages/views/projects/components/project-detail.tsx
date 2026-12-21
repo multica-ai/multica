@@ -90,7 +90,7 @@ import {
 } from "./project-archive";
 import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 import { OBJECT_PAGE_BODY } from "../../layout/object-page";
-import { ProjectCheckinMenuItem } from "./project-checkin-control";
+import { ProjectCheckinDialog, ProjectCheckinMenuItem } from "./project-checkin-control";
 
 export const PROJECT_DETAIL_LAYOUT_ID = "multica_project_detail_layout";
 
@@ -363,6 +363,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const sidebarOpen = !breakpointReady ? false : isMobile ? mobileSidebarOpen : desktopSidebarOpen;
+  const [checkinOpen, setCheckinOpen] = useState(false);
   const [workflowSheetOpen, setWorkflowSheetOpen] = useState(false);
   // The flow panel is its own modal sheet; it can't stack over the mobile sidebar sheet.
   const openWorkflowSheet = useCallback(() => {
@@ -573,11 +574,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
           {workbenchEnabled && !showWorkbench && canUseProjectChat && (
-            <ProjectCheckinMenuItem
-              project={project}
-              disabled={archived}
-              onUpdate={handleUpdateField}
-            />
+            <ProjectCheckinMenuItem disabled={archived} onOpen={() => setCheckinOpen(true)} />
           )}
           <DropdownMenuSeparator />
           {archived ? (
@@ -780,6 +777,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <>
     {projectPage}
 
+      {workbenchEnabled && !showWorkbench && !guest && canUseProjectChat && (
+        <ProjectCheckinDialog project={project} open={checkinOpen} onOpenChange={setCheckinOpen} />
+      )}
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}
 

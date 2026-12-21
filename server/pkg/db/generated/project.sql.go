@@ -274,6 +274,49 @@ func (q *Queries) GetProjectByChatSessionID(ctx context.Context, arg GetProjectB
 	return i, err
 }
 
+const getProjectCheckinRun = `-- name: GetProjectCheckinRun :one
+SELECT root.context, root.created_at, t.status, t.completed_at, t.failure_reason,
+       (SELECT m.id FROM chat_message m
+        WHERE m.task_id = t.id AND m.chat_session_id = t.chat_session_id
+          AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS message_id
+FROM agent_task_queue root
+JOIN agent_task_queue t ON t.chat_session_id = root.chat_session_id
+  AND (t.id = root.id OR t.chat_input_task_id = root.id)
+WHERE root.id = $1 AND root.chat_session_id = $2
+ORDER BY t.created_at DESC, t.id DESC
+LIMIT 1
+`
+
+type GetProjectCheckinRunParams struct {
+	TaskID        pgtype.UUID `json:"task_id"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+type GetProjectCheckinRunRow struct {
+	Context       []byte             `json:"context"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Status        string             `json:"status"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	MessageID     pgtype.UUID        `json:"message_id"`
+}
+
+// Retries share the original input. Read the snapshot from that input's
+// owner and the committed outcome from the latest attempt.
+func (q *Queries) GetProjectCheckinRun(ctx context.Context, arg GetProjectCheckinRunParams) (GetProjectCheckinRunRow, error) {
+	row := q.db.QueryRow(ctx, getProjectCheckinRun, arg.TaskID, arg.ChatSessionID)
+	var i GetProjectCheckinRunRow
+	err := row.Scan(
+		&i.Context,
+		&i.CreatedAt,
+		&i.Status,
+		&i.CompletedAt,
+		&i.FailureReason,
+		&i.MessageID,
+	)
+	return i, err
+}
+
 const getProjectInWorkspace = `-- name: GetProjectInWorkspace :one
 SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash FROM project
 WHERE id = $1 AND workspace_id = $2
@@ -396,6 +439,24 @@ func (q *Queries) GetProjectIssueStats(ctx context.Context, arg GetProjectIssueS
 	return items, nil
 }
 
+const isManualProjectCheckinTask = `-- name: IsManualProjectCheckinTask :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue t
+    JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
+    WHERE t.id = $1 AND t.chat_session_id = root.chat_session_id
+      AND root.context @> '{"project_checkin":true,"manual":true}'::jsonb
+) AS advisory_only
+`
+
+// A retry still acts on the original, advisory-only request.
+func (q *Queries) IsManualProjectCheckinTask(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isManualProjectCheckinTask, id)
+	var advisory_only bool
+	err := row.Scan(&advisory_only)
+	return advisory_only, err
+}
+
 const isProjectCheckinSilentTask = `-- name: IsProjectCheckinSilentTask :one
 SELECT EXISTS(
     SELECT 1 FROM project
@@ -424,6 +485,14 @@ WHERE checkin_enabled = TRUE
   AND chat_session_id IS NOT NULL
   AND checkin_next_at IS NOT NULL
   AND checkin_next_at <= now()
+  -- Leave a due slot intact while a check-in is in flight. Don't let a
+  -- batch of long-running reviews starve other projects in the meantime.
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.chat_session_id = project.chat_session_id
+      AND (t.id = project.checkin_last_task_id OR t.chat_input_task_id = project.checkin_last_task_id)
+      AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  )
 ORDER BY checkin_next_at ASC
 LIMIT $1
 `
@@ -963,8 +1032,7 @@ const recordProjectCheckinSilent = `-- name: RecordProjectCheckinSilent :one
 UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
     checkin_last_note = $3,
-    checkin_last_silent_task_id = $4,
-    checkin_last_checked_at = COALESCE(checkin_last_checked_at, now())
+    checkin_last_silent_task_id = $4
 WHERE id = $1 AND workspace_id = $2
 RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash
 `
