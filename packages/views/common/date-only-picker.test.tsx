@@ -49,6 +49,8 @@ describe("date picker progressive disclosure", () => {
 
     expect(first.querySelector("svg.icon-corner-down-left")).toBeNull();
     expect(second.querySelector("svg.icon-corner-down-left")).toBeNull();
+    expect(first.className).not.toMatch(/\bhover:bg-/);
+    expect(second.className).not.toMatch(/\bhover:bg-/);
     expect(first).toHaveClass("bg-accent");
     expect(second).not.toHaveClass("bg-accent");
 
@@ -58,11 +60,27 @@ describe("date picker progressive disclosure", () => {
     expect(firstNote.parentElement).toBe(first);
     expect(secondNote.parentElement).toBe(second);
 
-    fireEvent.mouseEnter(second);
+    // Pointer rests on first candidate, then ArrowDown moves Enter target to second
+    // without leaving a stale hover highlight on the first row.
+    fireEvent.mouseEnter(first, { clientX: 10, clientY: 10 });
+    expect(first).toHaveClass("bg-accent");
+    expect(second).not.toHaveClass("bg-accent");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(first).not.toHaveClass("bg-accent");
     expect(second).toHaveClass("bg-accent");
-    expect(second.querySelector("svg.icon-corner-down-left")).toBeNull();
 
+    // Stationary mouseMove does not steal highlight back; genuine movement does.
+    fireEvent.mouseMove(first, { clientX: 10, clientY: 10 });
+    expect(second).toHaveClass("bg-accent");
+    fireEvent.mouseMove(first, { clientX: 14, clientY: 10 });
+    expect(first).toHaveClass("bg-accent");
+    expect(second).not.toHaveClass("bg-accent");
+
+    // ArrowDown + Enter commits the second candidate ("2026-12-28").
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(first).not.toHaveClass("bg-accent");
+    expect(second).toHaveClass("bg-accent");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("2026-12-28");
   });

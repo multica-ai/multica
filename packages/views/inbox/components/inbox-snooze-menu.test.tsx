@@ -235,11 +235,13 @@ describe("InboxSnoozeMenu", () => {
     const items = screen.getAllByRole("menuitem");
     expect(items.length).toBeGreaterThan(2);
 
-    // Every row keeps its primary label single-line truncated and renders no
-    // trailing Enter icon (highlight alone indicates the active choice).
+    // Every row keeps its primary label single-line truncated, omits trailing
+    // Enter icons, and carries no independent CSS hover background (only the
+    // active Enter target highlights).
     for (const item of items) {
       expect(item.querySelector("svg.icon-corner-down-left")).toBeNull();
       expect(item.querySelector(".truncate")).not.toBeNull();
+      expect(item.className).not.toMatch(/\bhover:bg-/);
     }
 
     // Hovering a row only toggles the active background class without
@@ -268,5 +270,48 @@ describe("InboxSnoozeMenu", () => {
     expect(typedItems[0]).not.toHaveClass("bg-menu-item-hover");
     expect(typedItems[1]).toHaveClass("bg-menu-item-hover");
     expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).toBeNull();
+  });
+
+  it("keeps a single active highlight when moving with arrow keys while the pointer stays on a row", async () => {
+    renderWithI18n(<Harness />);
+    const input = await screen.findByRole("textbox");
+    const items = screen.getAllByRole("menuitem");
+
+    // Pointer hovers row 0 ("An hour from now"), then ArrowDown moves Enter target to row 1 ("In 3 hours").
+    fireEvent.mouseEnter(items[0]!, { clientX: 20, clientY: 20 });
+    expect(items.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([items[0]]);
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(items.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([items[1]]);
+
+    // Stationary mouseMove at the same coordinates does not steal highlight back; genuine movement does.
+    fireEvent.mouseMove(items[0]!, { clientX: 20, clientY: 20 });
+    expect(items.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([items[1]]);
+
+    fireEvent.mouseMove(items[0]!, { clientX: 24, clientY: 20 });
+    expect(items.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([items[0]]);
+
+    // ArrowDown + Enter commits row 1 ("In 3 hours" -> 17:20).
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(items.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([items[1]]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 17, 20));
+    await vi.waitUntil(() => !screen.queryByRole("menu"));
+
+    // Reopen: pointer hovers row 1 ("In 3 hours"), then ArrowUp + Enter commits row 0 ("An hour from now" -> 15:20).
+    onSnooze.mockReset();
+    vi.setSystemTime(new Date(2026, 10, 16, 14, 20));
+    fireEvent.click(screen.getByText("Open from outside"));
+    const reopenedInput = await screen.findByRole("textbox");
+    const reopenedItems = screen.getAllByRole("menuitem");
+    fireEvent.mouseEnter(reopenedItems[1]!, { clientX: 20, clientY: 50 });
+    expect(reopenedItems.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([reopenedItems[1]]);
+
+    fireEvent.keyDown(reopenedInput, { key: "ArrowUp" });
+    expect(reopenedItems.filter((el) => el.classList.contains("bg-menu-item-hover"))).toEqual([reopenedItems[0]]);
+    fireEvent.keyDown(reopenedInput, { key: "Enter" });
+    expect(onSnooze).toHaveBeenCalledTimes(1);
+    expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 10, 16, 15, 20));
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   toDateOnly,
   dateOnlyToLocalDate,
@@ -117,6 +117,7 @@ export function DateOnlyPopoverBody({
     query: "",
     index: 0,
   });
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [month, setMonth] = useState<Date | undefined>(() => date);
 
   const trimmed = query.trim();
@@ -223,10 +224,19 @@ export function DateOnlyPopoverBody({
                 <button
                   key={candidate.dateOnly}
                   type="button"
-                  onMouseEnter={() => setNavState({ query, index })}
+                  onMouseEnter={(event) => {
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    setNavState({ query, index });
+                  }}
+                  onMouseMove={(event) => {
+                    const last = lastPointerRef.current;
+                    if (last && last.x === event.clientX && last.y === event.clientY) return;
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    if (activeIndex !== index) setNavState({ query, index });
+                  }}
                   onClick={() => onSelect(candidate.dateOnly)}
                   className={`flex w-full flex-col rounded-md px-2 py-1 text-left text-body transition-colors ${
-                    isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+                    isActive ? "bg-accent text-accent-foreground" : ""
                   }`}
                 >
                   <span className="flex w-full items-center gap-2">
