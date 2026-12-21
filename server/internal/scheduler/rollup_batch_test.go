@@ -428,3 +428,234 @@ func TestRollupTaskUsageHourlyQueuesWindowOverflow(t *testing.T) {
 		}
 	}
 }
+
+// drainOneRollupBatch runs exactly one rollup_task_usage_hourly_drain() batch,
+// as a scheduler run whose budget fits only one batch after its tick. A call
+// that lost advisory lock 4246 to a parallel test binary returns NULL while
+// rows are still eligible, and is retried.
+func drainOneRollupBatch(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	for attempt := 0; attempt < 50; attempt++ {
+		var drained *int64
+		if err := pool.QueryRow(ctx, `SELECT rollup_task_usage_hourly_drain()`).Scan(&drained); err != nil {
+			t.Fatalf("rollup drain: %v", err)
+		}
+		if drained != nil {
+			return
+		}
+		var pending bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM task_usage_hourly_dirty d, task_usage_hourly_rollup_state s
+				 WHERE s.id = 1 AND d.enqueued_at < s.watermark_at
+			)
+		`).Scan(&pending); err != nil {
+			t.Fatalf("check drainable rows: %v", err)
+		}
+		if !pending {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("rollup drain never acquired advisory lock 4246")
+}
+
+// startOverloadedRollupRun puts the task's usage rows inside the next tick's
+// window, as a task that reports usage every 30 s does, and parks the
+// watermark just before them.
+func startOverloadedRollupRun(t *testing.T, pool *pgxpool.Pool, task string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		UPDATE task_usage SET input_tokens = input_tokens + 1, updated_at = now() - interval '8 minutes'
+		 WHERE task_id = $1
+	`, task); err != nil {
+		t.Fatalf("touch live usage: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE task_usage_hourly_rollup_state SET watermark_at = now() - interval '10 minutes' WHERE id = 1
+	`); err != nil {
+		t.Fatalf("park watermark: %v", err)
+	}
+}
+
+// TestRollupTaskUsageHourlyOldBacklogProgressesUnderLoad pins MUL-11714: a
+// historical backlog (a task moved to another runtime) must keep draining
+// while newer hours are dirtied in every window. Each run here fits one drain
+// batch after its tick, and the live hours alone fill both: 907 picked the
+// newest hours first, so the backlog never moved. Every run must now take some
+// of the backlog, in the tick as well as in the drain, until it is gone.
+func TestRollupTaskUsageHourlyOldBacklogProgressesUnderLoad(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	lockRollupSingleton(t, pool)
+
+	ws, rt1, agent, oldTask := seedRollupFixture(t, pool)
+	t.Cleanup(func() { cleanupRollupBatchFixture(t, pool, ws) })
+	base, total := seedRollupHistory(t, pool, oldTask, "")
+	if _, err := pool.Exec(ctx, `SELECT rollup_task_usage_hourly_window($1, $2)`,
+		base, base.Add(rollupBacklogHours*time.Hour)); err != nil {
+		t.Fatalf("initial rollup: %v", err)
+	}
+
+	// Twelve recent hours of a second task, updated in every run's window:
+	// twice what a tick recomputes, so each run's tick and drain batch could
+	// be spent on them alone.
+	const liveHours = 12
+	var liveTask string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id) VALUES ($1, $2) RETURNING id
+	`, agent, rt1).Scan(&liveTask); err != nil {
+		t.Fatalf("seed live task: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO task_usage (task_id, provider, model, input_tokens, created_at, updated_at)
+		SELECT $1, 'openai', 'live-model-' || n, 100, h, h
+		  FROM generate_series(1, $2::int) n,
+		       LATERAL (SELECT date_trunc('hour', now()) - interval '2 days'
+		                       + n * interval '1 hour' + interval '10 minutes' AS h) x
+	`, liveTask, liveHours); err != nil {
+		t.Fatalf("seed live usage: %v", err)
+	}
+
+	// Drain whatever other tests left on the shared queue, so the backlog
+	// below is the longest-waiting work in it. The next test does the same.
+	if _, err := makeTaskUsageHourlyHandler(pool)(ctx, HandlerInput{}); err != nil {
+		t.Fatalf("pre-drain: %v", err)
+	}
+
+	var rt2 string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (
+			workspace_id, daemon_id, name, runtime_mode, provider, status,
+			device_info, metadata, last_seen_at
+		)
+		VALUES ($1, NULL, $2, 'cloud', 'p', 'online', '{}'::jsonb, '{}'::jsonb, now())
+		RETURNING id
+	`, ws, "rt2-"+uniqueSuffix()).Scan(&rt2); err != nil {
+		t.Fatalf("seed second runtime: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET runtime_id = $1 WHERE id = $2`, rt2, oldTask); err != nil {
+		t.Fatalf("move task to second runtime: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - interval '1 hour' WHERE workspace_id = $1
+	`, ws); err != nil {
+		t.Fatalf("backdate queue rows: %v", err)
+	}
+
+	queuedOld := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(DISTINCT bucket_hour)::int FROM task_usage_hourly_dirty
+			 WHERE workspace_id = $1 AND model LIKE 'batch-model-%'
+		`, ws).Scan(&n); err != nil {
+			t.Fatalf("count queued backlog hours: %v", err)
+		}
+		return n
+	}
+	queued := queuedOld()
+	if queued != rollupBacklogHours {
+		t.Fatalf("queued backlog hours after the move = %d, want %d", queued, rollupBacklogHours)
+	}
+
+	// Two batches a run, each giving the backlog half its hours: four runs.
+	const maxRuns = 6
+	for run := 1; queued > 0; run++ {
+		if run > maxRuns {
+			t.Fatalf("%d backlog hours still queued after %d runs", queued, maxRuns)
+		}
+		startOverloadedRollupRun(t, pool, liveTask)
+		tickRollup(t, pool)
+		afterTick := queuedOld()
+		if afterTick >= queued {
+			t.Fatalf("run %d: the tick left the backlog at %d queued hours (was %d)", run, afterTick, queued)
+		}
+		drainOneRollupBatch(t, pool)
+		queued = queuedOld()
+		if queued > 0 && queued >= afterTick {
+			t.Fatalf("run %d: the drain batch left the backlog at %d queued hours (was %d)", run, queued, afterTick)
+		}
+	}
+
+	var movedHours int
+	var movedTokens int64
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT bucket_hour)::int, COALESCE(SUM(input_tokens), 0)::bigint
+		  FROM task_usage_hourly
+		 WHERE workspace_id = $1 AND runtime_id = $2 AND model LIKE 'batch-model-%'
+	`, ws, rt2).Scan(&movedHours, &movedTokens); err != nil {
+		t.Fatalf("read moved backlog: %v", err)
+	}
+	if movedHours != rollupBacklogHours || movedTokens != total {
+		t.Fatalf("backlog under the new runtime: %d hours / %d tokens, want %d / %d",
+			movedHours, movedTokens, rollupBacklogHours, total)
+	}
+}
+
+// TestRollupTaskUsageHourlyKeepsEveryActiveHourCurrent is the other shape of
+// MUL-11714: more hours are updated in every window than one run recomputes,
+// so the queue never empties. Each run fits one drain batch after its tick.
+// 907 recomputed the newest hours every run and left the oldest ones at their
+// first value forever. Every hour must now be recomputed within a few runs.
+func TestRollupTaskUsageHourlyKeepsEveryActiveHourCurrent(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	lockRollupSingleton(t, pool)
+
+	ws, _, _, task := seedRollupFixture(t, pool)
+	t.Cleanup(func() { cleanupRollupBatchFixture(t, pool, ws) })
+	base, _ := seedRollupHistory(t, pool, task, "")
+	if _, err := pool.Exec(ctx, `SELECT rollup_task_usage_hourly_window($1, $2)`,
+		base, base.Add(rollupBacklogHours*time.Hour)); err != nil {
+		t.Fatalf("initial rollup: %v", err)
+	}
+	if _, err := makeTaskUsageHourlyHandler(pool)(ctx, HandlerInput{}); err != nil {
+		t.Fatalf("pre-drain: %v", err)
+	}
+
+	// Every run updates every hour once, so an hour's lag behind its raw
+	// usage counts the runs since it was last recomputed. A run recomputes
+	// 12 of the 20 hours, so some lag is unavoidable; it must stay bounded.
+	// It settles at 2 on an idle database; the slack absorbs usage rows that
+	// other packages write into the same windows of the shared database. 907
+	// fell one run further behind on its oldest hours every run.
+	const runs = 10
+	const maxLagRuns = 4
+	for run := 1; run <= runs; run++ {
+		startOverloadedRollupRun(t, pool, task)
+		tickRollup(t, pool)
+		drainOneRollupBatch(t, pool)
+
+		rows, err := pool.Query(ctx, `
+			SELECT tu.model, tu.input_tokens - COALESCE(h.input_tokens, 0)
+			  FROM task_usage tu
+			  LEFT JOIN task_usage_hourly h
+			    ON h.workspace_id = $1 AND h.model = tu.model
+			 WHERE tu.task_id = $2
+			 ORDER BY tu.model
+		`, ws, task)
+		if err != nil {
+			t.Fatalf("run %d: read lag: %v", run, err)
+		}
+		for rows.Next() {
+			var model string
+			var lag int64
+			if err := rows.Scan(&model, &lag); err != nil {
+				t.Fatalf("run %d: scan lag: %v", run, err)
+			}
+			if lag > maxLagRuns {
+				t.Errorf("run %d: hour of %s is %d runs behind its raw usage, want at most %d",
+					run, model, lag, maxLagRuns)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("run %d: iterate lag: %v", run, err)
+		}
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+}

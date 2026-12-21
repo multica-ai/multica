@@ -20,6 +20,10 @@ const JobNameRollupTaskUsageHourly = "rollup_task_usage_hourly"
 // batches after its tick. Each batch is its own short transaction, so stopping
 // leaves nothing half done; the rest of the queue waits for the next run. The
 // budget leaves the last batch room to finish inside RunTimeout.
+//
+// The budget counts the tick as well. A run whose tick spends all of it still
+// moves the queue: every batch, the tick's included, gives half its hours to
+// the queued hours that have waited longest (MUL-11714).
 const taskUsageDrainBudget = 2 * time.Minute
 
 // TaskUsageHourlyJob returns the JobSpec that drives the
