@@ -11601,6 +11601,8 @@ func (d *Daemon) repairWorktreeDelivery(ctx context.Context, backend agent.Backe
 	// ends, so its receipt honestly reads "run ended before delivery" and the
 	// author can resend it (MUL-8139 review).
 	opts.EnableTaskSupplement = false
+	// A skill invocation can replace the repair prompt with the original task.
+	opts.SkillInvocation = nil
 	if opts.Timeout <= 0 || opts.Timeout > worktreeRepairTimeout {
 		opts.Timeout = worktreeRepairTimeout
 	}

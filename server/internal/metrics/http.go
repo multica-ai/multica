@@ -52,6 +52,7 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/issues/{id}/pull-requests":  {},
 	"/api/issues/table/rows":          {},
 	"/api/issue-wakeup-summaries":     {},
+	"/api/issue-waiting-summaries":    {},
 	// Agent and runtime reads that realtime events refetch in every open tab.
 	"/api/agents":              {},
 	"/api/runtimes":            {},

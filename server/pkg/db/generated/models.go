@@ -1373,6 +1373,13 @@ type IssueNotifyCursor struct {
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
+type IssueNotifySweepState struct {
+	Singleton         bool               `json:"singleton"`
+	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
+	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
 type IssuePrAutomation struct {
 	IssueID              pgtype.UUID        `json:"issue_id"`
 	WorkspaceID          pgtype.UUID        `json:"workspace_id"`

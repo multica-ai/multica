@@ -209,6 +209,56 @@ func TestEnvironmentLogs_AreReadOnDemandAndRedacted(t *testing.T) {
 	}
 }
 
+func TestEnvironmentLogs_AcceptAFullLogThatEscapesHeavily(t *testing.T) {
+	f := newEnvironmentControlFixture(t)
+	f.report(t, true, webEnvironment("running"))
+	web := f.env(t, "web")
+
+	var queued IssueEnvironmentCommandResponse
+	f.commandAs(t, testUserID, "logs", web.ID).Want(http.StatusAccepted).JSON(&queued)
+	f.claim(t)
+	// Every byte of a full-size log encodes as \u003c, six times its size.
+	output := strings.Repeat("<", maxEnvironmentLogBytes)
+	f.result(t, queued.ID, EnvironmentCommandResultRequest{OK: true, Output: &output}).Want(http.StatusOK)
+
+	got := f.getCommand(t, queued.ID)
+	if got.Status != "succeeded" || got.Output == nil || *got.Output != output {
+		t.Fatalf("log read = status %q, output kept %v", got.Status, got.Output != nil && *got.Output == output)
+	}
+}
+
+// A NUL in a log line must not fail the write: PostgreSQL rejects it in text
+// columns, which would lose the whole log read.
+func TestEnvironmentLogs_DropNULBytes(t *testing.T) {
+	f := newEnvironmentControlFixture(t)
+	f.report(t, true, webEnvironment("running"))
+	web := f.env(t, "web")
+
+	var queued IssueEnvironmentCommandResponse
+	f.commandAs(t, testUserID, "logs", web.ID).Want(http.StatusAccepted).JSON(&queued)
+	f.claim(t)
+	output := "boot\nbinary\x00frame\nready\n"
+	f.result(t, queued.ID, EnvironmentCommandResultRequest{OK: true, Output: &output}).Want(http.StatusOK)
+
+	got := f.getCommand(t, queued.ID)
+	if got.Status != "succeeded" || got.Output == nil || *got.Output != "boot\nbinaryframe\nready\n" {
+		t.Fatalf("log read = status %q, output %v", got.Status, got.Output)
+	}
+}
+
+// A crash excerpt with a NUL must not fail the whole snapshot, which would
+// leave the environment looking alive.
+func TestEnvironmentCrashExcerptDropsNULBytes(t *testing.T) {
+	f := newEnvironmentControlFixture(t)
+	crashed := webEnvironment("exited")
+	crashed["excerpt"] = "fatal\x00 error\nexit"
+	f.report(t, true, crashed)
+	web := f.env(t, "web")
+	if web.State != "exited" || web.Excerpt != "fatal error\nexit" {
+		t.Fatalf("environment = state %q, excerpt %q", web.State, web.Excerpt)
+	}
+}
+
 func TestEnvironmentCrashExcerptIsRedacted(t *testing.T) {
 	f := newEnvironmentControlFixture(t)
 	crashed := webEnvironment("exited")

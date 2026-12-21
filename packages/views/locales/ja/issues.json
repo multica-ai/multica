@@ -1627,6 +1627,7 @@
       "property": "{{property}} = {{value}} 待ち",
       "children_all": "サブタスク待ち",
       "children_stage": "ステージ {{stage}} 待ち",
+      "blockers_done": "ブロッカー待ち",
       "pr_checks": "CI 待ち",
       "pr_merged": "PR のマージ待ち",
       "pr_conflicts": "マージコンフリクトを監視中",
