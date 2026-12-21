@@ -70,8 +70,12 @@ import {
   recordMentionUsage,
   sortUserItemsByRecency,
 } from "./mention-recency";
-import { matchesPinyin } from "./pinyin-match";
 import {
+  isPinyinQuery,
+  matchesPinyinForObject,
+} from "./pinyin-match";
+import {
+  isExactIssueQuery,
   isLikelyFullIdentifier,
   MentionHighlight,
 } from "./mention-highlight";
@@ -191,18 +195,10 @@ function mentionItemKey(item: MentionItem): string {
 function mentionItemScore(item: MentionItem, q: string): number {
   if (!q) return 0;
   if (item.type === "all") {
-    // Explicit `@all` / `@all members` wins; partial prefixes like `@a` or `@al`
-    // stay strictly below specific collaborators (80/60) so pressing Enter never
-    // accidentally broadcasts to the workspace.
-    if (isExplicitAllQuery(item, q)) return 100;
-    if (
-      "all".startsWith(q) ||
-      "all members".startsWith(q) ||
-      item.label.trim().toLowerCase().startsWith(q)
-    ) {
-      return 50;
-    }
-    return Math.min(scoreText(item.label, q), 40);
+    // Explicit `@all` / `@all members` wins; non-explicit prefixes like `@a` or
+    // `@al` score strictly below every specific collaborator match (substring 40,
+    // pinyin 30, fuzzy 12-24) so pressing Enter never accidentally broadcasts.
+    return isExplicitAllQuery(item, q) ? 100 : 1;
   }
   if (item.type === "issue") {
     if (isIssueDirectHit({ identifier: item.label, title: item.description }, q)) return 100;
@@ -914,11 +910,27 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       }
 
       const computeStaleDisabledKeys = (list: MentionItem[]): Set<string> => {
-        if (!isStaleRemote) return new Set<string>();
+        const awaitingExactIssue = isRefreshing && isExactIssueQuery(normalizedQuery);
+        if (!isStaleRemote && !awaitingExactIssue) return new Set<string>();
         const disabled = new Set<string>();
         for (const item of list) {
           const key = mentionItemKey(item);
-          if (!freshKeys.has(key) && !isPinnedAboveTruncation(item, normalizedQuery)) {
+          if (
+            isStaleRemote &&
+            !freshKeys.has(key) &&
+            !isPinnedAboveTruncation(item, normalizedQuery)
+          ) {
+            disabled.add(key);
+            continue;
+          }
+          // While a full-identifier / issue-number search is in flight, a cached
+          // prefix row (e.g. MUL-120 for query MUL-12) must not accept Enter
+          // until the exact target arrives or the search settles without it.
+          if (
+            awaitingExactIssue &&
+            item.type === "issue" &&
+            !isIssueDirectHit({ identifier: item.label, title: item.description }, normalizedQuery)
+          ) {
             disabled.add(key);
           }
         }
@@ -1478,31 +1490,45 @@ export function matchDocMentions(
   },
 ): MentionItem[] {
   const q = query.trim().toLowerCase();
+  const canMatchPinyin = isPinyinQuery(q);
   const titled = docs.filter(
     (d) => d.title.trim() !== "" && d.visibility !== "private",
   );
-  const picked = q
-    ? titled
-        .filter((d) => d.title.toLowerCase().includes(q) || matchesPinyin(d.title, q))
-        .map((d) => ({
-          doc: d,
-          score: withRecentVisitBonus(
-            scoreText(d.title, q),
-            options?.recentDocIds?.has(d.id) ?? false,
-          ),
-          mentionedAt: options?.recency?.[`doc:${d.id}`] ?? 0,
-        }))
-        .sort(
-          (a, b) =>
-            b.score - a.score ||
-            b.mentionedAt - a.mentionedAt ||
-            b.doc.updatedAt.localeCompare(a.doc.updatedAt),
-        )
-        .slice(0, MATCHED_DOC_ITEMS)
-        .map((entry) => entry.doc)
-    : [...titled]
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, RECENT_DOC_ITEMS);
+  let picked: Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">[];
+  if (q) {
+    const scored: Array<{
+      doc: Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">;
+      score: number;
+      mentionedAt: number;
+    }> = [];
+    for (const d of titled) {
+      const substringMatch = d.title.toLowerCase().includes(q);
+      const pinyinMatch = !substringMatch && canMatchPinyin && matchesPinyinForObject(d, d.title, q);
+      if (!substringMatch && !pinyinMatch) continue;
+      // Avoid calling scoreText() on pinyin-only hits so we never touch the
+      // bounded string pinyin cache when scanning 5,000+ docs.
+      const baseScore = pinyinMatch ? 30 : scoreText(d.title, q);
+      scored.push({
+        doc: d,
+        score: withRecentVisitBonus(
+          baseScore,
+          options?.recentDocIds?.has(d.id) ?? false,
+        ),
+        mentionedAt: options?.recency?.[`doc:${d.id}`] ?? 0,
+      });
+    }
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.mentionedAt - a.mentionedAt ||
+        b.doc.updatedAt.localeCompare(a.doc.updatedAt),
+    );
+    picked = scored.slice(0, MATCHED_DOC_ITEMS).map((entry) => entry.doc);
+  } else {
+    picked = [...titled]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, RECENT_DOC_ITEMS);
+  }
   return picked.map((d) => ({ id: d.id, label: d.title, type: "doc" as const }));
 }
 
@@ -1518,12 +1544,12 @@ function matchesMentionQuery(item: MentionItem, query: string): boolean {
     return (
       item.label.toLowerCase().includes(q) ||
       item.description?.toLowerCase().includes(q) === true ||
-      (item.description ? matchesPinyin(item.description, q) : false)
+      (item.description ? matchesPinyinForObject(item, item.description, q) : false)
     );
   }
   return (
     item.label.toLowerCase().includes(q) ||
-    matchesPinyin(item.label, q)
+    matchesPinyinForObject(item, item.label, q)
   );
 }
 
@@ -1573,7 +1599,7 @@ export function createMentionSuggestion(
 
     const memberItems: MentionItem[] = members
       .filter((m) => !(options.hideGuests && m.role === "guest"))
-      .filter((m) => m.name.toLowerCase().includes(q) || matchesPinyin(m.name, q))
+      .filter((m) => m.name.toLowerCase().includes(q) || matchesPinyinForObject(m, m.name, q))
       .map((m) => ({
         id: m.user_id,
         label: m.name,
@@ -1585,7 +1611,7 @@ export function createMentionSuggestion(
         (a) =>
           !guest &&
           !a.archived_at &&
-          (a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q)) &&
+          (a.name.toLowerCase().includes(q) || matchesPinyinForObject(a, a.name, q)) &&
           canAssignAgentToIssue(a, { userId, role: myRole }).allowed,
       )
       .map((a) => ({
@@ -1608,7 +1634,7 @@ export function createMentionSuggestion(
           !guest &&
           !options.hideSquads &&
           !s.archived_at &&
-          (s.name.toLowerCase().includes(q) || matchesPinyin(s.name, q)),
+          (s.name.toLowerCase().includes(q) || matchesPinyinForObject(s, s.name, q)),
       )
       .map((s) => ({
         id: s.id,
@@ -1635,14 +1661,18 @@ export function createMentionSuggestion(
           !trimmedQ ||
           i.identifier.toLowerCase().includes(trimmedQ) ||
           i.title.toLowerCase().includes(trimmedQ) ||
-          matchesPinyin(i.title, trimmedQ),
+          matchesPinyinForObject(i, i.title, trimmedQ),
       )
-      .map((issue) => ({
-        issue,
-        direct: trimmedQ ? Number(isIssueDirectHit(issue, trimmedQ)) : 0,
-        score: trimmedQ ? scoreText(issue.title, trimmedQ) : 0,
-        time: issue.last_activity_at ?? issue.updated_at ?? "",
-      }))
+      .map((issue) => {
+        const direct = trimmedQ ? Number(isIssueDirectHit(issue, trimmedQ)) : 0;
+        const titleHit = !trimmedQ || issue.title.toLowerCase().includes(trimmedQ);
+        return {
+          issue,
+          direct,
+          score: !trimmedQ ? 0 : titleHit ? scoreText(issue.title, trimmedQ) : 30,
+          time: issue.last_activity_at ?? issue.updated_at ?? "",
+        };
+      })
       .sort((a, b) => {
         if (trimmedQ) {
           if (b.direct !== a.direct) return b.direct - a.direct;
@@ -1658,7 +1688,7 @@ export function createMentionSuggestion(
       .filter(
         (p) =>
           !p.archived_at &&
-          (p.title.toLowerCase().includes(q) || matchesPinyin(p.title, q)),
+          (p.title.toLowerCase().includes(q) || matchesPinyinForObject(p, p.title, q)),
       )
       .map(projectToMention);
 

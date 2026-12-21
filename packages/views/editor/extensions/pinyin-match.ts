@@ -1,1 +1,5 @@
-export { matchesPinyin } from "@multica/core/search/pinyin";
+export {
+  isPinyinQuery,
+  matchesPinyin,
+  matchesPinyinForObject,
+} from "@multica/core/search/pinyin";

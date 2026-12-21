@@ -570,16 +570,24 @@ export class SearchIndexEngine {
       const recencyScore = 30 / (1 + ageSeconds / RECENCY_HALF_LIFE_SECONDS);
       const statusBonus = statusBonusForCategory(issue.statusCategory);
 
+      const isDirect = titleExact || numberExact || identifierExact;
+      // Tier active matches ahead of completed (`done`) and cancelled issues
+      // BEFORE TopK truncation so recent completed work never crowds out older
+      // active tasks, while direct hits stay exempt at tier 0.
+      const lifecycleRank = isDirect
+        ? 0
+        : issue.status === "cancelled" || issue.statusCategory === "closed"
+          ? 2
+          : issue.statusCategory === "done"
+            ? 1
+            : 0;
+
       top.offer({
         id: issue.id,
         entry: issue,
         matchSource: "title",
         snippetCommentId: null,
-        cancelledRank:
-          (issue.status === "cancelled" || issue.statusCategory === "closed") &&
-          !(titleExact || numberExact || identifierExact)
-            ? 1
-            : 0,
+        cancelledRank: lifecycleRank,
         directRank,
         searchScore: matchScore + recencyScore + statusBonus,
         activityAt: issue.activityAt,
@@ -660,11 +668,30 @@ export class SearchIndexEngine {
       else if (pinyinHit) relevance = 4;
       else if (descriptionPhrase) relevance = 4;
 
+      // In title-only lite search, stratify active > completed > cancelled > archived
+      // BEFORE applying the result limit so recent completed projects cannot crowd out
+      // active projects (exact titles stay exempt at tier 0). Full-text Cmd+K search
+      // keeps exact server parity (archived below cancelled, completed with live).
+      const cancelledRank = titleExact
+        ? 0
+        : titleOnly
+          ? project.archived
+            ? 3
+            : project.status === "cancelled"
+              ? 2
+              : project.status === "completed"
+                ? 1
+                : 0
+          : project.archived
+            ? 2
+            : project.status === "cancelled"
+              ? 1
+              : 0;
+
       candidates.push({
         project,
         matchSource: titlePhrase || titleAllTerms || pinyinHit ? "title" : "description",
-        // Mirrors the server: archived sinks below cancelled, exact titles excepted.
-        cancelledRank: titleExact ? 0 : project.archived ? 2 : project.status === "cancelled" ? 1 : 0,
+        cancelledRank,
         relevance,
         updatedAt: project.updatedAt,
       });

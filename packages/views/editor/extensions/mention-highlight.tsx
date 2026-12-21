@@ -105,3 +105,13 @@ export function MentionHighlight({ text, query }: { text: string; query: string 
 export function isLikelyFullIdentifier(q: string): boolean {
   return /^[a-z][a-z0-9]*-\d{1,9}$/i.test(q);
 }
+
+/**
+ * Matches a query that targets a specific issue by full identifier (`MUL-12`)
+ * or bare issue number (`12`). Used while a search refresh is in flight to
+ * prevent a prefix-matching cached row (`MUL-120`) from hijacking Enter before
+ * the exact target returns.
+ */
+export function isExactIssueQuery(q: string): boolean {
+  return isLikelyFullIdentifier(q) || /^\d{1,9}$/.test(q);
+}

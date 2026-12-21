@@ -29,6 +29,8 @@ export interface PinyinEntry {
 }
 
 const pinyinCache = new Map<string, PinyinEntry>();
+const objectPinyinCache = new WeakMap<object, { text: string; entry: PinyinEntry | null }>();
+let pinyinComputeCount = 0;
 
 /**
  * Computes a compact pinyin representation for a CJK string, or `null` when
@@ -39,6 +41,7 @@ const pinyinCache = new Map<string, PinyinEntry>();
 export function buildPinyinEntry(text: string): PinyinEntry | null {
   if (!CJK_RE.test(text)) return null;
 
+  pinyinComputeCount += 1;
   const raw = pinyin(text, { toneType: "none", type: "array", v: true });
   const syllables: string[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -172,7 +175,43 @@ export function matchesPinyin(name: string, query: string): boolean {
   return entry !== null && matchesPinyinEntry(entry, q);
 }
 
+/**
+ * Matches a data object's text field via pinyin while storing the prepared
+ * `PinyinEntry` on the object itself via a `WeakMap`.
+ *
+ * Unlike the bounded string cache in `matchesPinyin`, this never evicts or
+ * thrashes when scanning >4,096 sync items (such as a large workspace's doc
+ * tree), automatically invalidates if `text` changes, and lets V8 garbage-
+ * collect the entry as soon as the backing object leaves cache.
+ */
+export function matchesPinyinForObject(
+  owner: object,
+  text: string,
+  query: string,
+): boolean {
+  if (!query) return true;
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (!isPinyinQuery(q)) return false;
+
+  const cached = objectPinyinCache.get(owner);
+  let entry: PinyinEntry | null;
+  if (cached && cached.text === text) {
+    entry = cached.entry;
+  } else {
+    entry = buildPinyinEntry(text);
+    objectPinyinCache.set(owner, { text, entry });
+  }
+  return entry !== null && matchesPinyinEntry(entry, q);
+}
+
 /** Exposed for tests to verify caching behavior cleanly. */
 export function clearPinyinCacheForTest(): void {
   pinyinCache.clear();
+  pinyinComputeCount = 0;
+}
+
+/** Exposed for tests to assert exact `pinyin()` invocation counts. */
+export function getPinyinComputeCountForTest(): number {
+  return pinyinComputeCount;
 }

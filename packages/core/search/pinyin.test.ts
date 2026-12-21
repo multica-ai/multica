@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { clearPinyinCacheForTest, matchesPinyin } from "./pinyin";
+import {
+  clearPinyinCacheForTest,
+  getPinyinComputeCountForTest,
+  matchesPinyin,
+  matchesPinyinForObject,
+} from "./pinyin";
 
 describe("matchesPinyin", () => {
   it("matches full pinyin, initials, partial prefixes, and hybrid forms", () => {
@@ -35,5 +40,31 @@ describe("matchesPinyin", () => {
     const start = performance.now();
     expect(matchesPinyin(longRepeated, "yiyiyiyiyiyiyiyiyiyiyiyiyiyix")).toBe(false);
     expect(performance.now() - start).toBeLessThan(20);
+  });
+
+  it("reuses object-bound pinyin across >4,096 distinct Chinese items with zero recomputes on consecutive queries", () => {
+    const docs = Array.from({ length: 5_000 }, (_, i) => ({
+      id: `doc-${i}`,
+      title: i === 4_999 ? `搜索性能设计文档 ${i}` : `工作区规范目录文档 ${i}`,
+    }));
+
+    const before = getPinyinComputeCountForTest();
+    // First ASCII query prepares WeakMap entries once per object.
+    const firstHits = docs.filter((d) => matchesPinyinForObject(d, d.title, "s"));
+    expect(firstHits.some((d) => d.id === "doc-4999")).toBe(true);
+    const afterFirst = getPinyinComputeCountForTest();
+    expect(afterFirst - before).toBe(5_000);
+
+    // Consecutive keystrokes do zero pinyin() recomputations despite >4,096 unique titles.
+    for (const q of ["ss", "ssx", "ssxn"]) {
+      const hits = docs.filter((d) => matchesPinyinForObject(d, d.title, q));
+      expect(hits.map((d) => d.id)).toEqual(["doc-4999"]);
+    }
+    expect(getPinyinComputeCountForTest()).toBe(afterFirst);
+
+    // Mutating a title invalidates that single object's WeakMap entry cleanly.
+    docs[4_999]!.title = "全新索引架构";
+    expect(matchesPinyinForObject(docs[4_999]!, docs[4_999]!.title, "qxsy")).toBe(true);
+    expect(getPinyinComputeCountForTest()).toBe(afterFirst + 1);
   });
 });

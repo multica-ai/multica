@@ -650,4 +650,93 @@ describe("SearchIndexEngine lightweight title/identifier search (MUL-11685)", ()
       spy.mockRestore();
     }
   });
+
+  it("stratifies active ahead of done/completed and cancelled BEFORE TopK limit in lite search, keeping direct hits exempt", () => {
+    const recentDoneIssues = Array.from({ length: 20 }, (_, i) =>
+      issue({
+        id: `done-${i}`,
+        number: 500 + i,
+        identifier: `MUL-${500 + i}`,
+        title: `AI completed task ${i}`,
+        status: "done",
+        status_category: "done",
+        last_activity_at: "2026-12-20T12:00:00Z",
+        updated_at: "2026-12-20T12:00:00Z",
+      }),
+    );
+    const olderActiveIssue = issue({
+      id: "active-old",
+      number: 12,
+      identifier: "MUL-12",
+      title: "AI older active todo",
+      status: "todo",
+      status_category: "unstarted",
+      last_activity_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    const cancelledIssue = issue({
+      id: "cancelled-new",
+      number: 600,
+      identifier: "MUL-600",
+      title: "AI cancelled task",
+      status: "cancelled",
+      status_category: "closed",
+      last_activity_at: "2026-12-21T00:00:00Z",
+      updated_at: "2026-12-21T00:00:00Z",
+    });
+
+    const engine = engineWith([...recentDoneIssues, olderActiveIssue, cancelledIssue]);
+    const issueHits = engine.searchIssuesLite(
+      { q: "AI", limit: 20, include_closed: true },
+      Date.parse("2026-12-21T00:00:00Z"),
+    );
+    expect(issueHits).toHaveLength(20);
+    // Older active todo MUST rank first instead of being crowded out by 20 recent done issues.
+    expect(issueHits[0]!.id).toBe("active-old");
+    expect(issueHits.some((h) => h.id === "cancelled-new")).toBe(false);
+
+    // Direct hit on a done/cancelled issue stays exempt at index 0.
+    const directDone = engine.searchIssuesLite({ q: "MUL-500", limit: 5, include_closed: true });
+    expect(directDone[0]!.id).toBe("done-0");
+    const directCancelled = engine.searchIssuesLite({ q: "MUL-600", limit: 5, include_closed: true });
+    expect(directCancelled[0]!.id).toBe("cancelled-new");
+
+    // Same lifecycle stratification for searchProjectsLite: 8 recent completed projects
+    // must never crowd out an older active project under limit=8.
+    for (let i = 0; i < 8; i++) {
+      engine.upsertProject(
+        project({
+          id: `proj-done-${i}`,
+          title: `AI Completed Project ${i}`,
+          status: "completed",
+          updated_at: "2026-12-20T12:00:00Z",
+        }),
+      );
+    }
+    engine.upsertProject(
+      project({
+        id: "proj-active-old",
+        title: "AI Active Roadmap",
+        status: "in_progress",
+        updated_at: "2026-01-01T00:00:00Z",
+      }),
+    );
+    const projectHits = engine.searchProjectsLite({
+      q: "AI",
+      limit: 8,
+      include_closed: true,
+      include_archived: true,
+    });
+    expect(projectHits).toHaveLength(8);
+    expect(projectHits[0]!.id).toBe("proj-active-old");
+
+    // Direct title hit on a completed project stays exempt at index 0.
+    const directProj = engine.searchProjectsLite({
+      q: "AI Completed Project 0",
+      limit: 8,
+      include_closed: true,
+      include_archived: true,
+    });
+    expect(directProj[0]!.id).toBe("proj-done-0");
+  });
 });

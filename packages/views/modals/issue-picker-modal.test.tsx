@@ -313,4 +313,112 @@ describe("IssuePickerModal fast search (MUL-11685)", () => {
       resolveSpy.mockRestore();
     }
   });
+
+  it("ignores stale hydration after close/reopen and re-checks isSelectable on hydrated full record (MUL-11685)", async () => {
+    const mod = await import("@multica/core/search-index");
+    const issueA = issue({ id: "i-a", identifier: "MUL-10", title: "Parent candidate A" });
+    const issueB = issue({ id: "i-b", identifier: "MUL-20", title: "Parent candidate B" });
+    const staleBecameDup = issue({
+      id: "i-dup-now",
+      identifier: "MUL-30",
+      title: "Became duplicate on server",
+    });
+
+    let resolveA!: (val: Issue | null) => void;
+    let resolveB!: (val: Issue | null) => void;
+    const resolveSpy = vi
+      .spyOn(mod, "resolveSearchIssue")
+      .mockImplementationOnce(
+        () =>
+          new Promise<Issue | null>((resolve) => {
+            resolveA = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Issue | null>((resolve) => {
+            resolveB = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...staleBecameDup,
+        status: "cancelled",
+        duplicate_of: { id: "i-orig", identifier: "MUL-1", title: "Orig", status: "todo" },
+      });
+
+    localSearchReady.mockReturnValue(true);
+    searchIssues.mockResolvedValue({ issues: [issueA, issueB, staleBecameDup] });
+    const onSelect = vi.fn();
+
+    try {
+      const { rerender } = renderWithI18n(
+        <IssuePickerModal
+          open
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          isSelectable={(c) => !c.duplicate_of}
+          onSelect={onSelect}
+        />,
+      );
+
+      // 1. Pick A (slow hydration), close modal, reopen, pick B (fast hydration).
+      fireEvent.change(screen.getByPlaceholderText("Search issues..."), { target: { value: "Parent" } });
+      await screen.findByText("Parent candidate A");
+      fireEvent.click(screen.getByText("Parent candidate A"));
+
+      rerender(
+        <IssuePickerModal
+          open={false}
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          isSelectable={(c) => !c.duplicate_of}
+          onSelect={onSelect}
+        />,
+      );
+      rerender(
+        <IssuePickerModal
+          open
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          isSelectable={(c) => !c.duplicate_of}
+          onSelect={onSelect}
+        />,
+      );
+
+      fireEvent.change(screen.getByPlaceholderText("Search issues..."), { target: { value: "Parent" } });
+      await screen.findByText("Parent candidate B");
+      fireEvent.click(screen.getByText("Parent candidate B"));
+
+      await act(async () => {
+        resolveB(issueB);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        resolveA(issueA);
+        await Promise.resolve();
+      });
+
+      // Only B was submitted; stale A resolution was dropped cleanly.
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith(issueB);
+
+      // 2. Candidate that became a duplicate upon full hydration is rejected before onSelect.
+      onSelect.mockClear();
+      fireEvent.change(screen.getByPlaceholderText("Search issues..."), { target: { value: "Became" } });
+      await screen.findByText("Became duplicate on server");
+      fireEvent.click(screen.getByText("Became duplicate on server"));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(onSelect).not.toHaveBeenCalled();
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
 });

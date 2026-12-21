@@ -12,7 +12,7 @@ import {
   type SearchIssueLite,
 } from "@multica/core/search-index";
 import { isIssueDirectHit } from "@multica/core/search/cancelled-rank";
-import { matchesPinyin } from "@multica/core/search/pinyin";
+import { matchesPinyinForObject } from "@multica/core/search/pinyin";
 import { isLikelyFullIdentifier } from "../editor/extensions/mention-highlight";
 import { scoreText } from "../search/matching";
 import {
@@ -83,7 +83,7 @@ function matchesPickerQuery(issue: IssuePickerCandidate, trimmedQuery: string): 
   return (
     issue.identifier.toLowerCase().includes(qLower) ||
     issue.title.toLowerCase().includes(qLower) ||
-    matchesPinyin(issue.title, qLower)
+    matchesPinyinForObject(issue, issue.title, qLower)
   );
 }
 
@@ -120,6 +120,7 @@ export function IssuePickerModal({
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const abortRef = useRef<AbortController>(undefined);
   const mountedRef = useRef(true);
+  const selectSeqRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const lastListHeightRef = useRef(0);
 
@@ -127,6 +128,7 @@ export function IssuePickerModal({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      selectSeqRef.current += 1;
     };
   }, []);
 
@@ -134,6 +136,15 @@ export function IssuePickerModal({
     (issue: IssuePickerCandidate) => !excludeIds.includes(issue.id) && (isSelectable?.(issue) ?? true),
     [excludeIds, isSelectable],
   );
+  const selectableRef = useRef(selectable);
+  selectableRef.current = selectable;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const closeOnSelectRef = useRef(closeOnSelect);
+  closeOnSelectRef.current = closeOnSelect;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
   const suggestionGroups = useMemo(
     () =>
       (suggestions ?? [])
@@ -146,6 +157,7 @@ export function IssuePickerModal({
     if (!open) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (abortRef.current) abortRef.current.abort();
+      selectSeqRef.current += 1;
       setResolvingId(null);
     }
     return () => {
@@ -279,6 +291,8 @@ export function IssuePickerModal({
 
   const handleSelectSuggestion = (issue: Issue) => {
     if (pending || resolvingId) return;
+    if (!selectableRef.current(issue)) return;
+    selectSeqRef.current += 1;
     setSelectedId(issue.id);
     onSelect(issue);
     if (closeOnSelect) onOpenChange(false);
@@ -286,14 +300,19 @@ export function IssuePickerModal({
 
   const handleSelectLite = (candidate: SearchIssueLite, staleDisabled: boolean) => {
     if (pending || resolvingId || staleDisabled) return;
+    const seq = ++selectSeqRef.current;
     setSelectedId(candidate.id);
     setResolvingId(candidate.id);
     void resolveSearchIssue(candidate).then((full) => {
-      if (!mountedRef.current) return;
+      // Ignore stale completions after close, reopen, unmount, or a newer pick.
+      if (!mountedRef.current || selectSeqRef.current !== seq) return;
       setResolvingId(null);
       if (!full) return;
-      onSelect(full);
-      if (closeOnSelect) onOpenChange(false);
+      // Re-validate the hydrated full record against the latest caller rules
+      // (e.g. if it became a duplicate or moved projects since indexing).
+      if (!selectableRef.current(full)) return;
+      onSelectRef.current(full);
+      if (closeOnSelectRef.current) onOpenChangeRef.current(false);
     });
   };
 
@@ -341,6 +360,7 @@ export function IssuePickerModal({
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
+          selectSeqRef.current += 1;
           setQuery("");
           setResultsState({ query: "", issues: [] });
           setIsLoading(false);

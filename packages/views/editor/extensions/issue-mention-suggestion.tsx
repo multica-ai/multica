@@ -40,8 +40,12 @@ import {
 import { useT } from "../../i18n";
 import { scoreText } from "../../search/matching";
 import { boostRecentlyVisitedIssues } from "../../search/recent-boost";
-import { isLikelyFullIdentifier, MentionHighlight } from "./mention-highlight";
-import { matchesPinyin } from "./pinyin-match";
+import {
+  isExactIssueQuery,
+  isLikelyFullIdentifier,
+  MentionHighlight,
+} from "./mention-highlight";
+import { matchesPinyinForObject } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
   usePointerHoverGuard,
@@ -100,7 +104,7 @@ function matchesIssueQuery(item: IssueHashItem, query: string): boolean {
   return (
     item.identifier.toLowerCase().includes(q) ||
     item.title.toLowerCase().includes(q) ||
-    matchesPinyin(item.title, q)
+    matchesPinyinForObject(item, item.title, q)
   );
 }
 
@@ -258,6 +262,7 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
       }
 
       const isFreshRemote = remoteState.query === trimmedQuery;
+      const awaitingExactIssue = isRefreshing && isExactIssueQuery(trimmedQuery);
       if (isFreshRemote) {
         // Ranked searchIssuesLite results lead over unranked list-cache fallbacks (MUL-11002).
         const source =
@@ -274,14 +279,16 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
         const boosted = boostRecentlyVisitedIssues(merged, recentIssueIds, trimmedQuery);
         return sortIssueItems(boosted, trimmedQuery, selectedKey).map((item) => ({
           item,
-          staleDisabled: false,
+          staleDisabled:
+            awaitingExactIssue &&
+            !isIssueDirectHit({ identifier: item.identifier, title: item.title }, trimmedQuery),
         }));
       }
 
       // Stale remote results while the refined query is in flight:
       // re-rank matching candidates against the current query (exact identifier
-      // first) and disable non-direct stale-only rows so Enter never submits
-      // the wrong target.
+      // first) and disable non-direct stale-only rows (and cached prefix rows
+      // during an exact-identifier query) so Enter never submits the wrong target.
       const freshIds = new Set(items.map((item) => item.id));
       const matchingStale = remoteState.items.filter((item) =>
         matchesIssueQuery(item, trimmedQuery),
@@ -299,12 +306,17 @@ export const IssueHashList = forwardRef<IssueHashListRef, IssueHashListProps>(
           rerankByQuery: true,
           freshIds,
         });
-        return sorted.map((item) => ({
-          item,
-          staleDisabled:
-            !freshIds.has(item.id) &&
-            !isIssueDirectHit({ identifier: item.identifier, title: item.title }, trimmedQuery),
-        }));
+        return sorted.map((item) => {
+          const direct = isIssueDirectHit(
+            { identifier: item.identifier, title: item.title },
+            trimmedQuery,
+          );
+          return {
+            item,
+            staleDisabled:
+              (!freshIds.has(item.id) && !direct) || (awaitingExactIssue && !direct),
+          };
+        });
       }
 
       // Zero intersection with prior rows while refreshing: keep previous rows
@@ -495,13 +507,23 @@ export function createIssueHashMentionSuggestion(
       const cached = cachedResponse ? flattenIssueBuckets(cachedResponse) : [];
       const q = query.trim().toLowerCase();
       return cached
-        .filter((issue) => matchesIssueQuery(toHashItem(issue), query))
-        .map((issue) => ({
-          issue,
-          direct: q ? Number(isIssueDirectHit(issue, q)) : 0,
-          score: q ? scoreText(issue.title, q) : 0,
-          time: issue.last_activity_at ?? issue.updated_at ?? "",
-        }))
+        .filter(
+          (issue) =>
+            !q ||
+            issue.identifier.toLowerCase().includes(q) ||
+            issue.title.toLowerCase().includes(q) ||
+            matchesPinyinForObject(issue, issue.title, q),
+        )
+        .map((issue) => {
+          const direct = q ? Number(isIssueDirectHit(issue, q)) : 0;
+          const titleHit = !q || issue.title.toLowerCase().includes(q);
+          return {
+            issue,
+            direct,
+            score: !q ? 0 : titleHit ? scoreText(issue.title, q) : 30,
+            time: issue.last_activity_at ?? issue.updated_at ?? "",
+          };
+        })
         .sort((a, b) => {
           if (q) {
             if (b.direct !== a.direct) return b.direct - a.direct;

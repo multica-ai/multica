@@ -2378,6 +2378,134 @@ describe("MentionList cancelled demotion", () => {
         ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
       });
       expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "all", type: "all" }));
+
+      // Substring ("Sally") and pinyin ("艾琳") specific collaborators must ALSO beat non-explicit @al.
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[
+              { id: "all", label: "All members", type: "all" },
+              { id: "m-sally", label: "Sally", type: "member" },
+            ]}
+            query="al"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["Sally", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m-sally", type: "member" }));
+
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[
+              { id: "all", label: "All members", type: "all" },
+              { id: "m-ailin", label: "艾琳", type: "member" },
+            ]}
+            query="al"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["艾琳", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m-ailin", type: "member" }));
+    });
+
+    it("blocks Enter on a cached prefix row MUL-120 during exact MUL-12 refresh until resolved, then commits MUL-12 (MUL-11685)", async () => {
+      localSearchReadyMock.mockReturnValue(true);
+      let resolveMul12!: (val: { issues: unknown[]; total: number }) => void;
+      searchIssuesMock
+        .mockResolvedValueOnce({
+          issues: [{ id: "i-120", identifier: "MUL-120", title: "Cached prefix task", status: "todo" }],
+          total: 1,
+        })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveMul12 = resolve;
+            }),
+        );
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const cachedPrefix: MentionItem[] = [
+        { id: "i-120", label: "MUL-120", description: "Cached prefix task", type: "issue", status: "todo" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={cachedPrefix} query="MUL-1" command={command} />
+        </I18nWrapper>,
+      );
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-120"]);
+      });
+
+      // Refine to exact MUL-12 while pending: cached MUL-120 stays visible but disabled so Enter won't submit it.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={cachedPrefix} query="MUL-12" command={command} />
+        </I18nWrapper>,
+      );
+      const pendingBtn = document.querySelector<HTMLButtonElement>("button")!;
+      expect(pendingBtn.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+
+      // Once MUL-12 arrives, it leads and Enter commits MUL-12.
+      await waitFor(() => {
+        expect(resolveMul12).toBeTypeOf("function");
+      });
+      await act(async () => {
+        resolveMul12({
+          issues: [{ id: "i-12", identifier: "MUL-12", title: "Exact target", status: "todo" }],
+          total: 1,
+        });
+      });
+      await waitFor(() => {
+        expect(rowLabels()[0]).toBe("MUL-12");
+      });
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-12", label: "MUL-12" }));
+    });
+
+    it("reuses object-bound pinyin across 5,000 Chinese docs on consecutive keystrokes without cache thrashing (MUL-11685)", async () => {
+      const { getPinyinComputeCountForTest } = await import("@multica/core/search/pinyin");
+      const docs = Array.from({ length: 5_000 }, (_, i) => ({
+        id: `doc-${i}`,
+        title: i === 4_999 ? `搜索性能设计文档 ${i}` : `工作区规范文档 ${i}`,
+        updatedAt: "2026-12-20T00:00:00Z",
+        visibility: "workspace" as const,
+      }));
+
+      const before = getPinyinComputeCountForTest();
+      // First keystroke builds WeakMap pinyin entries once per doc object.
+      const first = matchDocMentions(docs, "s");
+      expect(first.length).toBeGreaterThan(0);
+      const afterFirst = getPinyinComputeCountForTest();
+      expect(afterFirst - before).toBe(5_000);
+
+      // Consecutive keystrokes perform zero pinyin() recomputations across all 5,000 docs.
+      for (const q of ["ss", "ssx", "ssxn"]) {
+        const hits = matchDocMentions(docs, q);
+        expect(hits.map((d) => d.id)).toEqual(["doc-4999"]);
+      }
+      expect(getPinyinComputeCountForTest()).toBe(afterFirst);
     });
 
     it("pins recently mentioned human member ahead of agents on empty @ without section headers (MUL-11685)", () => {
