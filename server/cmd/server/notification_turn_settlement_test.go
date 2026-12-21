@@ -2546,3 +2546,171 @@ func TestTurnSettlement_DeferredReconnectRetryHoldsPending(t *testing.T) {
 		})
 	}
 }
+
+type retryExpiryOverlapTracer struct {
+	issue  pgtype.UUID
+	before bool
+	expire func()
+	fired  bool
+}
+
+type retryExpiryOverlapCtxKey struct{}
+
+func (tr *retryExpiryOverlapTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if tr.fired || len(d.Args) != 1 || d.Args[0] != tr.issue || !strings.Contains(d.SQL, "ListAbortedTasksForIssue") {
+		return ctx
+	}
+	tr.fired = true
+	if tr.before {
+		tr.expire()
+		return ctx
+	}
+	return context.WithValue(ctx, retryExpiryOverlapCtxKey{}, true)
+}
+
+func (tr *retryExpiryOverlapTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(retryExpiryOverlapCtxKey{}) != nil {
+		tr.expire()
+	}
+}
+
+// TestTurnSettlement_OverlappingReconnectRetryExpiry verifies that a reconnect
+// retry transitioning from deferred -> failed (runtime_reconnect_timeout)
+// either just before or just after ListAbortedTasksForIssue cannot slip
+// between READ COMMITTED snapshots and settle an interim progress comment
+// (MUL-11687).
+func TestTurnSettlement_OverlappingReconnectRetryExpiry(t *testing.T) {
+	ctx := context.Background()
+	q := db.New(testPool)
+
+	userEmail := "turn-r5-overlap-subscriber@multica.ai"
+	userID := createNotificationMember(t, userEmail)
+	t.Cleanup(func() { cleanupTestUser(t, userEmail) })
+
+	for _, mode := range []string{"author_before_read", "author_after_read", "leader_before_read", "leader_after_read"} {
+		t.Run(mode, func(t *testing.T) {
+			fx := newTurnSettlementFixture(t)
+			f := fx.f
+			bus := newTurnTestBus(t)
+			svc := service.NewTaskService(q, testPool, nil, bus)
+
+			issueID := f.Issue(t, t.Name(), testutil.Cols{
+				"assignee_type": "squad", "assignee_id": fx.squadID, "status": "in_progress",
+			})
+			addTestSubscriber(t, issueID, "member", userID, "manual")
+			t.Cleanup(func() {
+				cleanupInboxForIssue(t, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_unread WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM issue_notify_cursor WHERE issue_id = $1`, issueID)
+				_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND retry_of_task_id IS NOT NULL`, issueID)
+			})
+
+			root := f.Comment(t, issueID, "Review this change", testutil.Cols{"author_id": userID})
+			worker := f.Task(t, fx.workerA, testutil.Cols{
+				"issue_id": issueID, "trigger_comment_id": root,
+				"runtime_id": fx.onlineRuntime, "status": "running",
+				"attempt": 1, "max_attempts": 2,
+			})
+			interim := f.Comment(t, issueID, "Review in progress, waiting on CI", testutil.Cols{
+				"author_type": "agent", "author_id": fx.workerA, "source_task_id": worker, "parent_id": root,
+			})
+			publishAgentCommentEvent(bus, issueID, interim, fx.workerA, "Review in progress, waiting on CI", "comment", &worker)
+
+			parent := worker
+			if strings.HasPrefix(mode, "leader") {
+				parent = f.Task(t, fx.leaderID, testutil.Cols{
+					"issue_id": issueID, "trigger_comment_id": interim,
+					"runtime_id": fx.onlineRuntime, "status": "running",
+					"attempt": 1, "max_attempts": 2, "is_leader_task": true, "squad_id": fx.squadID,
+				})
+				f.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, worker)
+				publishTaskCompletedEvent(bus, issueID, fx.workerA, worker)
+			}
+
+			setAgentRuntimeOffline(t, fx.workerA, defaultRuntimeReconnectGrace+time.Minute)
+			sweepOfflineRuntimeTasks(ctx, q, svc, defaultRuntimeReconnectGrace)
+
+			var retry string
+			if err := testPool.QueryRow(ctx, `
+				SELECT r.id::text
+				FROM agent_task_queue r
+				JOIN agent_task_queue p ON p.id = r.retry_of_task_id
+				JOIN agent_runtime rt ON rt.id = r.runtime_id
+				WHERE p.id = $1 AND p.issue_id = $2
+				  AND p.status = 'failed' AND p.failure_reason = 'runtime_offline'
+				  AND r.status = 'deferred' AND rt.status = 'offline'
+			`, parent, issueID).Scan(&retry); err != nil {
+				t.Fatalf("expected reconnect retry: %v", err)
+			}
+			t.Cleanup(func() {
+				_, _ = testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1 AND source_task_id = $2`, issueID, retry)
+			})
+
+			f.Exec(t, `UPDATE agent_task_queue SET fire_at = now() - make_interval(secs => $2) WHERE id = $1`,
+				retry, (defaultRuntimeReconnectGrace + time.Minute).Seconds())
+
+			runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			expired := false
+			cfg := testPool.Config()
+			tracer := &retryExpiryOverlapTracer{
+				issue:  parseUUID(issueID),
+				before: strings.Contains(mode, "before"),
+				expire: func() {
+					go func() {
+						defer close(done)
+						sweepExpiredRuntimeReconnectRetries(runCtx, q, svc, defaultRuntimeReconnectGrace)
+					}()
+					tick := time.NewTicker(time.Millisecond)
+					defer tick.Stop()
+					for {
+						row, err := q.GetAgentTask(runCtx, parseUUID(retry))
+						if err != nil {
+							return
+						}
+						if row.Status == "failed" && row.FailureReason.String == "runtime_reconnect_timeout" {
+							expired = true
+							return
+						}
+						select {
+						case <-runCtx.Done():
+							return
+						case <-tick.C:
+						}
+					}
+				},
+			}
+			cfg.ConnConfig.Tracer = tracer
+			tracedPool, err := pgxpool.NewWithConfig(runCtx, cfg)
+			if err != nil {
+				t.Fatalf("create traced pool: %v", err)
+			}
+			defer tracedPool.Close()
+			tracedQ := db.New(tracedPool)
+
+			_, sweepErr := sweepPendingIssueNotifications(runCtx, tracedPool, tracedQ, dbreader.NewPrimaryOnly(tracedQ), bus)
+			if tracer.fired {
+				<-done
+			}
+			if sweepErr != nil || !tracer.fired || !expired || runCtx.Err() != nil {
+				t.Fatalf("%s: overlap failed sweepErr=%v fired=%v expired=%v ctxErr=%v",
+					mode, sweepErr, tracer.fired, expired, runCtx.Err())
+			}
+
+			if _, err := sweepPendingIssueNotifications(ctx, testPool, q, dbreader.NewPrimaryOnly(q), bus); err != nil {
+				t.Fatalf("follow-up sweep: %v", err)
+			}
+			cur, err := q.GetIssueNotifyCursor(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatalf("get cursor: %v", err)
+			}
+			gotComments := countInboxRowsByType(t, userID, issueID, "new_comment")
+			gotFailures := countInboxRowsByType(t, userID, issueID, "task_failed")
+			if cur.LastSettledCommentID == parseUUID(interim) || cur.PendingCommentID.Valid || gotComments != 0 || gotFailures != 1 {
+				t.Fatalf("%s: settledInterim=%v pending=%v new_comment=%d (want 0) task_failed=%d (want 1)",
+					mode, cur.LastSettledCommentID == parseUUID(interim), cur.PendingCommentID.Valid, gotComments, gotFailures)
+			}
+		})
+	}
+}

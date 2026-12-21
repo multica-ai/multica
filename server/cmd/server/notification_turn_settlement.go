@@ -368,9 +368,9 @@ func taskAbortedBeforeComment(abortedTask db.AgentTaskQueue, comment db.Comment)
 	return abortedTask.CreatedAt.Time.Before(comment.CreatedAt.Time)
 }
 
-// taskAbortsPending reports whether a failed or cancelled task aborted the turn
-// that produced pending (MUL-11687).
-func taskAbortsPending(
+// taskMatchesAbortedPending reports whether abortedTask belongs to the turn
+// that produced pending (ignoring whether a failed attempt spawned a retry).
+func taskMatchesAbortedPending(
 	ctx context.Context,
 	q *db.Queries,
 	wsUUID pgtype.UUID,
@@ -379,17 +379,6 @@ func taskAbortsPending(
 ) bool {
 	if taskAbortedBeforeComment(abortedTask, pending) {
 		return false
-	}
-
-	// An intermediate failure that spawned an automatic retry is never the
-	// terminal outcome of its retry chain; the retry descendant decides.
-	if abortedTask.Status == "failed" {
-		if hasRetry, err := q.TaskHasRetryAttempt(ctx, db.TaskHasRetryAttemptParams{
-			IssueID: pending.IssueID,
-			TaskID:  abortedTask.ID,
-		}); err == nil && hasRetry {
-			return false
-		}
 	}
 
 	if taskBelongsToPendingChain(ctx, q, wsUUID, abortedTask, pending) {
@@ -429,6 +418,33 @@ func taskAbortsPending(
 		CommentID:     pending.ID,
 	}); err == nil && handled {
 		return false
+	}
+
+	return true
+}
+
+// taskAbortsPending reports whether a failed or cancelled task aborted the turn
+// that produced pending (MUL-11687).
+func taskAbortsPending(
+	ctx context.Context,
+	q *db.Queries,
+	wsUUID pgtype.UUID,
+	abortedTask db.AgentTaskQueue,
+	pending db.Comment,
+) bool {
+	if !taskMatchesAbortedPending(ctx, q, wsUUID, abortedTask, pending) {
+		return false
+	}
+
+	// An intermediate failure that spawned an automatic retry is never the
+	// terminal outcome of its retry chain; the retry descendant decides.
+	if abortedTask.Status == "failed" {
+		if hasRetry, err := q.TaskHasRetryAttempt(ctx, db.TaskHasRetryAttemptParams{
+			IssueID: pending.IssueID,
+			TaskID:  abortedTask.ID,
+		}); err == nil && hasRetry {
+			return false
+		}
 	}
 
 	return true
@@ -477,31 +493,50 @@ func checkAbortedTurnForPending(
 		}
 	}
 
-	abortedTasks, err := q.ListAbortedTasksForIssue(ctx, issueID)
+	// Read terminally aborted tasks and non-terminal automatic retries in a
+	// single SQL statement (one PostgreSQL MVCC snapshot) so a retry
+	// transitioning from deferred/queued to failed/cancelled cannot slip
+	// between two reads and cause premature settlement (MUL-11687).
+	tasks, err := q.ListAbortedTasksForIssue(ctx, issueID)
 	if err != nil {
 		return abortedPendingNone, err
 	}
-	for _, t := range abortedTasks {
-		if !taskAbortsPending(ctx, q, wsUUID, t, pending) {
-			continue
-		}
-		if dec, evalErr := evaluate(t); evalErr != nil || dec != abortedPendingNone {
-			return dec, evalErr
+	pendingHold := false
+	for _, t := range tasks {
+		switch t.Status {
+		case "failed", "cancelled":
+			if !taskMatchesAbortedPending(ctx, q, wsUUID, t, pending) {
+				continue
+			}
+			if t.Status == "failed" {
+				if hasRetry, retryErr := q.TaskHasRetryAttempt(ctx, db.TaskHasRetryAttemptParams{
+					IssueID: pending.IssueID,
+					TaskID:  t.ID,
+				}); retryErr == nil && hasRetry {
+					// A retry was spawned after our snapshot; hold rather than
+					// clearing or settling before the retry resolves.
+					pendingHold = true
+					continue
+				}
+			}
+			dec, evalErr := evaluate(t)
+			if evalErr != nil {
+				return abortedPendingNone, evalErr
+			}
+			switch dec {
+			case abortedPendingClear:
+				return abortedPendingClear, nil
+			case abortedPendingHold:
+				pendingHold = true
+			}
+		default:
+			if t.RetryOfTaskID.Valid && taskBelongsToPendingChain(ctx, q, wsUUID, t, pending) {
+				pendingHold = true
+			}
 		}
 	}
-
-	// Keep the pending deliverable held while an automatic retry in its own
-	// causal lineage is still undecided (for example a runtime_offline retry
-	// waiting in deferred while its runtime is offline), without letting
-	// unrelated offline tasks block other tracks on the same issue (MUL-11687).
-	inFlightRetries, err := q.ListInFlightRetryTasksForIssue(ctx, issueID)
-	if err != nil {
-		return abortedPendingNone, err
-	}
-	for _, r := range inFlightRetries {
-		if taskBelongsToPendingChain(ctx, q, wsUUID, r, pending) {
-			return abortedPendingHold, nil
-		}
+	if pendingHold {
+		return abortedPendingHold, nil
 	}
 	return abortedPendingNone, nil
 }

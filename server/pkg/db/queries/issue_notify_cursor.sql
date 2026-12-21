@@ -283,27 +283,43 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: ListAbortedTasksForIssue :many
--- Lists recent terminally failed/cancelled tasks on @issue_id so turn
--- settlement can check inside the advisory lock whether the pending comment's
--- own task chain ended in failure or cancellation without conflating unrelated
--- parallel tracks on the same issue. Failed attempts that spawned an automatic
--- retry (retry_of_task_id) are intermediate attempts whose outcome is decided
--- by the retry chain's final task (MUL-11687).
-SELECT t.*
-FROM agent_task_queue t
-WHERE t.issue_id = @issue_id::uuid
-  AND t.status IN ('failed', 'cancelled')
-  AND NOT (
-      t.status = 'failed'
-      AND EXISTS (
-          SELECT 1
-          FROM agent_task_queue r
-          WHERE r.issue_id = t.issue_id
-            AND r.retry_of_task_id = t.id
+-- Lists in a single MVCC snapshot both:
+--   1. Recent terminally failed/cancelled tasks on @issue_id (excluding
+--      intermediate failed attempts that already spawned an automatic retry
+--      via retry_of_task_id), and
+--   2. Non-terminal automatic retry attempts (retry_of_task_id IS NOT NULL)
+--      whose outcome is still undecided (for example a runtime_offline retry
+--      waiting in deferred while its runtime is offline).
+-- Reading both sets in one statement guarantees that a retry transitioning
+-- from deferred/queued to failed/cancelled cannot slip between two READ
+-- COMMITTED snapshots and cause premature turn settlement (MUL-11687).
+(
+    SELECT t.*
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND t.status IN ('failed', 'cancelled')
+      AND NOT (
+          t.status = 'failed'
+          AND EXISTS (
+              SELECT 1
+              FROM agent_task_queue r
+              WHERE r.issue_id = t.issue_id
+                AND r.retry_of_task_id = t.id
+          )
       )
-  )
-ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
-LIMIT 50;
+    ORDER BY COALESCE(t.completed_at, t.created_at) DESC, t.id DESC
+    LIMIT 50
+)
+UNION ALL
+(
+    SELECT t.*
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id::uuid
+      AND t.retry_of_task_id IS NOT NULL
+      AND t.status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory')
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT 50
+);
 
 -- name: TaskHasRetryAttempt :one
 -- Reports whether @task_id spawned an automatic retry attempt on @issue_id.
@@ -313,20 +329,6 @@ SELECT EXISTS (
     WHERE r.issue_id = @issue_id::uuid
       AND r.retry_of_task_id = @task_id::uuid
 )::boolean AS has_retry;
-
--- name: ListInFlightRetryTasksForIssue :many
--- Lists non-terminal automatic retry attempts (retry_of_task_id IS NOT NULL)
--- on @issue_id. While a retry belonging to a pending comment's causal chain is
--- still undecided (for example a runtime_offline retry waiting in deferred
--- while its runtime is offline), turn settlement holds the pending deliverable
--- without letting unrelated offline queued tasks block other tracks (MUL-11687).
-SELECT t.*
-FROM agent_task_queue t
-WHERE t.issue_id = @issue_id::uuid
-  AND t.retry_of_task_id IS NOT NULL
-  AND t.status IN ('queued', 'dispatched', 'deferred', 'running', 'waiting_local_directory')
-ORDER BY t.created_at DESC, t.id DESC
-LIMIT 50;
 
 -- name: HasTrackedTaskForComment :one
 -- Reports whether any live or completed task on @issue_id (other than
