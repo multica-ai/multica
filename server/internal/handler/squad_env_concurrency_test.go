@@ -23,19 +23,32 @@ import (
 // follows a t.Fatal cannot queue forever behind the abandoned lock.
 func awaitBackendBlockedByUs(t *testing.T, tx pgx.Tx) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	// The deadline rides the test's own context: a failing test tree gets
+	// its cleanup back promptly instead of after a fixed wall-clock wait.
+	queryCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for {
 		var blocked int
-		if err := testPool.QueryRow(context.Background(),
+		err := testPool.QueryRow(queryCtx,
 			`SELECT count(*) FROM pg_stat_activity a
 			 WHERE a.pid <> pg_backend_pid()
-			   AND $1::int4 = ANY(pg_blocking_pids(a.pid))`, txConnPID(tx)).Scan(&blocked); err == nil && blocked > 0 {
+			   AND $1::int4 = ANY(pg_blocking_pids(a.pid))`, txConnPID(tx)).Scan(&blocked)
+		if err != nil {
+			// A failing probe must not read as "not blocked yet": roll the
+			// fixture back and report the raw error.
+			_ = tx.Rollback(context.Background())
+			t.Fatalf("check for a backend blocked on the test transaction: %v", err)
+		}
+		if blocked > 0 {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-queryCtx.Done():
+			_ = tx.Rollback(context.Background())
+			t.Fatal("no backend ever waited on the test transaction's lock")
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
-	_ = tx.Rollback(context.Background())
-	t.Fatal("no backend ever waited on the test transaction's lock")
 }
 
 // txConnPID reads the backend pid of an open pgx transaction without issuing

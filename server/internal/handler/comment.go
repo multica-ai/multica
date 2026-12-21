@@ -3959,7 +3959,12 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 		// the claim would otherwise all carry the assigned squad and inject its
 		// member env instead. An agent the leader names from outside its squad
 		// keeps whatever role the issue gives it, and the leader is never its
-		// own delegate.
+		// own delegate. A member naming its own squad's leader is NOT handled
+		// here: that hand-back goes through applyDirectSquadHandoff's verified
+		// member author, which stamps the leader role of the delegating squad.
+		// Deciding it from the delegating squad alone would also catch a LEADER
+		// run naming itself across issues, and overlay the delegating squad on
+		// a run whose role the target issue already settles.
 		if delegated := resolveDelegatingSquad(); delegated != nil && agentUUID != delegated.LeaderID {
 			if memberSquadID, ok := h.squadOfLiveAgentMember(ctx, issue, delegated.ID, agentUUID); ok {
 				trigger = commentAgentTrigger{
@@ -3968,19 +3973,6 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 					MemberSquadID:  memberSquadID,
 					AlreadyPending: hasPending,
 				}
-			}
-		} else if delegated := resolveDelegatingSquad(); delegated != nil && agentUUID == delegated.LeaderID && delegated.HandoffMode == service.SquadHandoffModeDirect {
-			// A member run of a direct-mode squad naming that squad's own
-			// current leader hands the work back to the leader of the squad
-			// that delegated the run. The role comes from the run's own squad,
-			// so the hand-back cannot fold into the leader's queued work for
-			// ANOTHER squad, and the member role is cleared: the leader runs
-			// as the leader, with that squad's briefing.
-			trigger = commentAgentTrigger{
-				Agent:          agent,
-				Source:         commentTriggerSourceMentionAgent,
-				Squad:          delegated,
-				AlreadyPending: hasPending,
 			}
 		}
 		add(trigger)

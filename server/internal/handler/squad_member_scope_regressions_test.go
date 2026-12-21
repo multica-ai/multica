@@ -670,3 +670,146 @@ func TestCreateComment_CrossIssueHandbackToOwnLeader(t *testing.T) {
 		}
 	})
 }
+
+// A leader run that names ITSELF on another issue keeps the role the target
+// issue gives it. The delegating squad must not overlay the run: a leader task
+// of squad A mentioning its own agent on the parent issues as a plain run when
+// the parent is individually assigned, and as the leader of the squad the
+// parent is assigned to when it leads that one — the same as before member
+// hand-backs learned to cross issues.
+func TestCreateComment_LeaderSelfMentionKeepsTargetIssueRole(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	type selfMentionFixture struct {
+		l, squadA, parent, lRun, lRuntime, root string
+	}
+	newSelfMentionFixture := func(t *testing.T, handoffMode string) selfMentionFixture {
+		t.Helper()
+		l := createHandlerTestAgent(t, "self mention leader", nil)
+		lRuntime := dbfx.Runtime(t, "self mention leader runtime")
+		dbfx.Exec(t, `UPDATE agent SET runtime_id=$1 WHERE id=$2`, lRuntime, l)
+		squadA := dbfx.Squad(t, "Self mention squad A", l, testutil.Cols{"handoff_mode": handoffMode})
+		dbfx.SquadMember(t, squadA, "agent", l, testutil.Cols{"role": "leader", "custom_env": []byte(`{"SCOPE":"A"}`)})
+
+		parent := dbfx.Issue(t, "self mention parent")
+		creating := dbfx.Task(t, l, testutil.Cols{
+			"runtime_id": lRuntime, "issue_id": parent, "status": "completed",
+			"is_leader_task": true, "squad_id": squadA,
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+		child := dbfx.Issue(t, "self mention child", testutil.Cols{
+			"assignee_type": "squad", "assignee_id": squadA,
+			"origin_type": "agent_create", "origin_id": creating,
+		})
+		// The child's leader run: what claiming a squad-assigned child gives L.
+		lRun := dbfx.Task(t, l, testutil.Cols{
+			"runtime_id": lRuntime, "issue_id": child, "status": "running",
+			"is_leader_task": true, "squad_id": squadA,
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+		root := dbfx.Comment(t, parent, "root of the parent thread", testutil.Cols{
+			"author_type": "member", "author_id": testUserID,
+		})
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = ANY($1)`, []string{parent, child})
+			testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = ANY($1)`, []string{parent, child})
+		})
+		return selfMentionFixture{l: l, squadA: squadA, parent: parent, lRun: lRun, lRuntime: lRuntime, root: root}
+	}
+
+	postSelfMention := func(t *testing.T, f selfMentionFixture) CommentResponse {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.parent+"/comments", map[string]any{
+			"content": squadDelegationMention(f.l, "noting this for my next run"), "parent_id": f.root,
+		}), "id", f.parent)
+		req.Header.Set("X-Agent-ID", f.l)
+		req.Header.Set("X-Task-ID", f.lRun)
+		var resp CommentResponse
+		postSquadDelegationComment(t, req, &resp)
+		return resp
+	}
+
+	t.Run("individually assigned parent keeps a plain run", func(t *testing.T) {
+		f := newSelfMentionFixture(t, "direct")
+		dbfx.Exec(t, `UPDATE issue SET assignee_type='agent', assignee_id=$1 WHERE id=$2`, f.l, f.parent)
+
+		resp := postSelfMention(t, f)
+
+		var isLeader bool
+		var squadID *string
+		dbfx.QueryRow(t, `
+			SELECT is_leader_task, squad_id::text FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, f.parent, f.l).Scan(&isLeader, &squadID)
+		if isLeader || squadID != nil {
+			t.Fatalf("self-mention task = (leader %v, squad %v), want a plain run", isLeader, squadID)
+		}
+		// The leader's child run finished posting; freeing its claim capacity
+		// lets the follow-up run take the work, as a daemon would.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, f.lRun)
+		taskID, leader, env := claimSquadMemberEnvForTest(t, f.lRuntime)
+		if leader || env["SCOPE"] != "" {
+			t.Fatalf("claim = (leader %v, scope %q), want the agent's global environment", leader, env["SCOPE"])
+		}
+		row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uuidToString(row.TriggerCommentID) != resp.ID {
+			t.Fatalf("claimed run's trigger = %s, want the self-mention comment %s", uuidToString(row.TriggerCommentID), resp.ID)
+		}
+	})
+
+	t.Run("squad-assigned parent keeps that squad's leader role", func(t *testing.T) {
+		f := newSelfMentionFixture(t, "direct")
+		leaderB := createHandlerTestAgent(t, "self mention B leader", nil)
+		squadB := dbfx.Squad(t, "Self mention squad B", f.l)
+		dbfx.SquadMember(t, squadB, "agent", f.l, testutil.Cols{"role": "leader", "custom_env": []byte(`{"SCOPE":"B"}`)})
+		dbfx.SquadMember(t, squadB, "agent", leaderB)
+		dbfx.Exec(t, `UPDATE issue SET assignee_type='squad', assignee_id=$1 WHERE id=$2`, squadB, f.parent)
+
+		resp := postSelfMention(t, f)
+
+		var isLeader bool
+		var squadID *string
+		dbfx.QueryRow(t, `
+			SELECT is_leader_task, squad_id::text FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, f.parent, f.l).Scan(&isLeader, &squadID)
+		if !isLeader || squadID == nil || *squadID != squadB {
+			t.Fatalf("self-mention task = (leader %v, squad %v), want squad B's leader run", isLeader, squadID)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, f.lRun)
+		taskID, leader, env := claimSquadMemberEnvForTest(t, f.lRuntime)
+		if !leader || env["SCOPE"] != "B" {
+			t.Fatalf("claim = (leader %v, scope %q), want squad B's leader run with its variables", leader, env["SCOPE"])
+		}
+		row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uuidToString(row.TriggerCommentID) != resp.ID {
+			t.Fatalf("claimed run's trigger = %s, want the self-mention comment %s", uuidToString(row.TriggerCommentID), resp.ID)
+		}
+	})
+
+	t.Run("leader-coordination keeps the same roles", func(t *testing.T) {
+		f := newSelfMentionFixture(t, "leader")
+		dbfx.Exec(t, `UPDATE issue SET assignee_type='agent', assignee_id=$1 WHERE id=$2`, f.l, f.parent)
+
+		postSelfMention(t, f)
+
+		var isLeader bool
+		var squadID *string
+		dbfx.QueryRow(t, `
+			SELECT is_leader_task, squad_id::text FROM agent_task_queue
+			WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, f.parent, f.l).Scan(&isLeader, &squadID)
+		if isLeader || squadID != nil {
+			t.Fatalf("leader-mode self-mention task = (leader %v, squad %v), want a plain run", isLeader, squadID)
+		}
+	})
+}
