@@ -312,6 +312,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Report runner CPU
@@ -354,7 +355,12 @@ jobs:
         run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.full }}" != "true" ]; then
+            node scripts/run-views-tests-pr.mjs --shard "${{ matrix.index }}/${{ matrix.total }}" --base HEAD^1
+          else
+            pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+          fi
 
       - name: Prune turbo cache to this run's entries
         id: turboprune
