@@ -79,10 +79,12 @@ export function ListColumn({
       <aside
         ref={ref}
         data-slot="list-column"
+        data-mc="sidebar"
         data-state={collapsed ? "collapsed" : "expanded"}
         inert={collapsed && !peeking}
         className={cn(
           "relative flex h-full shrink-0 justify-end",
+          !floating && PANEL_SURFACE_CLASS,
           NAV_COLUMN_MOTION_CLASS,
           collapsed ? "w-0" : WIDTH_CLASS[width],
           !floating && "overflow-hidden",
@@ -101,7 +103,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("border-r", PANEL_SURFACE_CLASS, innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("border-r", innerClassName),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}

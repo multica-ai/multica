@@ -260,12 +260,14 @@ export function SettingsPage({
     <li key={item.value}>
       <AppLink
         href={href(item.value)}
+        data-mc="nav-item"
+        data-active={active.value === item.value ? "true" : "false"}
         aria-current={active.value === item.value ? "page" : undefined}
         className={cn(
-          "flex min-h-8 items-center gap-2.5 rounded-lg px-3 py-1.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+          "flex min-h-8 items-center gap-2.5 rounded-nav-item px-3 py-1.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-ring",
           active.value === item.value
-            ? "bg-surface-selected text-surface-selected-foreground hover:bg-surface-selected"
-            : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+            ? "bg-nav-item-active text-nav-item-active-foreground hover:bg-nav-item-active"
+            : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
         )}
       >
         <item.icon className="size-4 shrink-0" aria-hidden="true" />
