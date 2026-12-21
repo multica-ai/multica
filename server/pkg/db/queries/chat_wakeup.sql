@@ -158,7 +158,8 @@ SET last_check_note = @note,
     last_checked_at = now(),
     last_checkin_task_id = @task_id,
     updated_at = now()
-WHERE id = @id AND kind = 'check'
+WHERE id = @id AND kind = 'check' AND status = 'active'
+  AND last_task_id = @expected_last_task_id
 RETURNING *;
 
 -- name: EndActiveChatWakeupsForSession :many

@@ -18,18 +18,25 @@ SET last_check_note = $1,
     last_checked_at = now(),
     last_checkin_task_id = $2,
     updated_at = now()
-WHERE id = $3 AND kind = 'check'
+WHERE id = $3 AND kind = 'check' AND status = 'active'
+  AND last_task_id = $4
 RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
 `
 
 type CheckInChatWakeupParams struct {
-	Note   pgtype.Text `json:"note"`
-	TaskID pgtype.UUID `json:"task_id"`
-	ID     pgtype.UUID `json:"id"`
+	Note               pgtype.Text `json:"note"`
+	TaskID             pgtype.UUID `json:"task_id"`
+	ID                 pgtype.UUID `json:"id"`
+	ExpectedLastTaskID pgtype.UUID `json:"expected_last_task_id"`
 }
 
 func (q *Queries) CheckInChatWakeup(ctx context.Context, arg CheckInChatWakeupParams) (ChatWakeup, error) {
-	row := q.db.QueryRow(ctx, checkInChatWakeup, arg.Note, arg.TaskID, arg.ID)
+	row := q.db.QueryRow(ctx, checkInChatWakeup,
+		arg.Note,
+		arg.TaskID,
+		arg.ID,
+		arg.ExpectedLastTaskID,
+	)
 	var i ChatWakeup
 	err := row.Scan(
 		&i.ID,
