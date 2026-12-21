@@ -549,8 +549,20 @@ export function AgentTranscriptDialog({
   // ── Derived model ────────────────────────────────────────────────────────
 
   // One step per tool call, with its result folded in — see build-steps.ts for
-  // why the pairing is positional.
+  // why the pairing is positional. Determine which prose row is actively
+  // streaming from the raw `items` tail BEFORE `buildSteps` folds a trailing
+  // `tool_result` back into an earlier `tool_use` step: in a sequence
+  // `tool_use → text(unclosed) → tool_result`, the trailing result proves the
+  // prose row already finished (MUL-11654).
   const steps = useMemo(() => buildSteps(items), [items]);
+  const streamingProseSeq = useMemo(() => {
+    if (!isLive) return null;
+    let latest: TimelineItem | null = null;
+    for (const item of items) {
+      if (!latest || item.seq > latest.seq) latest = item;
+    }
+    return latest?.type === "text" ? latest.seq : null;
+  }, [isLive, items]);
   const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
 
   // A facet reads as what its rows look like: the glyph the rows carry, and the
@@ -1468,6 +1480,7 @@ export function AgentTranscriptDialog({
                     runStartMs={runStartMs}
                     offsetChars={offsetChars}
                     isLive={isLive}
+                    streamingProseSeq={streamingProseSeq}
                     entering={isLive && enteringKeys.has(transcriptRowKey(row))}
                     selectedSeq={selectedSeq}
                     expanded={row.kind === "group" && expandedGroups.has(row.seq)}
@@ -1670,6 +1683,7 @@ interface TranscriptRowProps {
   runStartMs?: number;
   offsetChars: number;
   isLive: boolean;
+  streamingProseSeq: number | null;
   entering?: boolean;
   selectedSeq: number | null;
   expanded: boolean;
@@ -1811,7 +1825,12 @@ function StepDuration({
  * identity — the glyph says "the agent's own words", which is what the facet
  * selects, and it says it in 12px without a repeated string.
  */
-function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TraceMessageStep }) {
+function ProseRow({
+  row,
+  runStartMs,
+  offsetChars,
+  streamingProseSeq,
+}: TranscriptRowProps & { row: TraceMessageStep }) {
   return (
     <div className="group flex items-start gap-2 px-4 py-2.5">
       <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
@@ -1821,6 +1840,7 @@ function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
         <RichContent
           content={row.item.content ?? ""}
           density="compact"
+          phase={streamingProseSeq !== null && row.seq === streamingProseSeq ? "streaming" : "settled"}
           className="transcript-prose max-w-[62rem]"
         />
       </div>

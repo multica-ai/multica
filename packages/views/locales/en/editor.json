@@ -183,6 +183,8 @@
     "copy_source": "Copy source",
     "show_all": "Show all",
     "rendering": "Rendering...",
+    "generating_html": "Generating HTML preview...",
+    "generating_mermaid": "Generating Mermaid diagram...",
     "error_html": "The preview hit a script error",
     "error_mermaid": "Couldn't draw this diagram",
     "error_at_line": "{{message}} (line {{line}})",

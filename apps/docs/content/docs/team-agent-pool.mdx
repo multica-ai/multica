@@ -7,7 +7,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 This guide is for a team of several developers who want to share AI coding agents instead of each person running their own in a terminal. It strings together features documented on separate pages: [roles](/members-roles), agent [Access](/agents#permissions-and-access), [runtime sharing](/daemon-runtimes#private-and-public-runtimes), [squads](/squads), and [workflows](/workflows).
 
-In a Multica workspace, members and agents work from the same issues. Any issue can be assigned to a person, an agent, or a squad; agents post progress as comments, move the issue to `in_review` when they deliver, and every run is recorded on the issue.
+In a Multica workspace, members and agents work from the same issues. Any issue can be assigned to a person, an agent, or a squad. Each run is recorded on the issue. Follow progress in the [execution log](/tasks) and read the result in the comments.
 
 ## What each part does
 
@@ -62,7 +62,7 @@ Private projects add a second boundary. A private project is visible only to peo
 
 Assignment and comments carry the handoff, and the issue keeps the context between steps:
 
-1. **Agent writes the code.** Assign the issue to an agent. It sets `in_progress` when it starts, comments as it goes, and sets `in_review` when it delivers, usually with a pull request.
+1. **Agent writes the code.** Assign the issue to an agent. By default, it sets `in_progress` when it starts. When it delivers, it posts a comment, usually with a pull request, and sets `in_review`.
 2. **A teammate reviews it.** The reviewer reads the run's execution log and the linked PR on the issue. With the [GitHub integration](/github-integration), the issue shows PR state, CI results, and conflicts.
 3. **An agent fixes the review comments.** The reviewer replies on the issue and @-mentions the agent, or another agent, with what to change. The mentioned agent picks up the same issue with the whole discussion. If it is still working, the reply can [join its current run](/mentioning-agents#steer-a-running-agent).
 4. **The work closes.** By default, agents stop at `in_review`; `done` is left to a person, or to the GitHub integration, which by default moves the issue to `done` once every linked PR is merged.

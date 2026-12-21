@@ -212,6 +212,8 @@
     "copy_source": "Copiar fuente",
     "show_all": "Mostrar todo",
     "rendering": "Renderizando...",
+    "generating_html": "Generando vista previa HTML...",
+    "generating_mermaid": "Generando diagrama Mermaid...",
     "error_html": "La vista previa encontró un error de script",
     "error_mermaid": "No se ha podido dibujar este diagrama",
     "error_at_line": "{{message}} (línea {{line}})",

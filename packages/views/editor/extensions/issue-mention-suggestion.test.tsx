@@ -1,11 +1,13 @@
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
+import { act, render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
 import { searchIssues } from "@multica/core/search-index";
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
+import { IssueHashList, type IssueHashItem, type IssueHashListRef } from "./issue-mention-suggestion";
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentWsId: () => "ws-1",
@@ -225,5 +227,76 @@ describe("# issue quick mention", () => {
       expect(options[0]).toContain("MUL-10999");
       expect(options[1]).toContain("MUL-10001");
     });
+  });
+
+  it("resets selection on query change, preserves explicit pick across async arrival, and ignores stationary hover", async () => {
+    vi.mocked(searchIssues).mockClear();
+    let resolveSearch!: (value: { issues: Issue[]; total: number }) => void;
+    vi.mocked(searchIssues).mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSearch = resolve;
+      }) as never,
+    );
+
+    const items: IssueHashItem[] = [
+      { id: "iss-1", identifier: "MUL-1", title: "Alpha bug", status: "todo" },
+      { id: "iss-2", identifier: "MUL-2", title: "Alpha follow-up", status: "todo" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<IssueHashListRef>();
+
+    const { rerender } = render(
+      <IssueHashList ref={ref} items={items} query="alpha" command={command} />,
+    );
+
+    const selectedText = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+        (el) => el.getAttribute("aria-selected") === "true",
+      )?.textContent ?? "";
+
+    expect(selectedText()).toContain("MUL-1");
+
+    // Stationary mouseEnter / initial mouseMove must not hijack default row 0.
+    const secondOption = document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]!;
+    fireEvent.mouseEnter(secondOption, { clientX: 120, clientY: 120 });
+    fireEvent.mouseMove(secondOption, { clientX: 120, clientY: 120 });
+    expect(selectedText()).toContain("MUL-1");
+
+    // Explicit keyboard selection stays pinned to MUL-2 even when 10 remote results arrive and would push it past MAX_RESULTS.
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+    });
+    expect(selectedText()).toContain("MUL-2");
+
+    await vi.waitFor(() => {
+      expect(searchIssues).toHaveBeenCalled();
+    });
+    await act(async () => {
+      resolveSearch({
+        issues: Array.from({ length: 10 }, (_, idx) =>
+          makeIssue(`iss-remote-${idx}`, `MUL-${500 + idx}`, `Alpha remote hit ${idx}`),
+        ),
+        total: 10,
+      });
+    });
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(10);
+    expect(selectedText()).toContain("MUL-2");
+
+    // Tab commits the preserved cached selection rather than the newly arrived top remote item.
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Tab" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-2", identifier: "MUL-2" }));
+
+    // Typing a new query synchronously resets selection back to the first row.
+    rerender(
+      <IssueHashList ref={ref} items={items} query="alpha b" command={command} />,
+    );
+    expect(selectedText()).toContain("MUL-1");
+    command.mockClear();
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-1", identifier: "MUL-1" }));
   });
 });

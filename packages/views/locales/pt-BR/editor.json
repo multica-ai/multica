@@ -183,6 +183,8 @@
     "copy_source": "Copiar código-fonte",
     "show_all": "Mostrar tudo",
     "rendering": "Renderizando...",
+    "generating_html": "Gerando visualização HTML...",
+    "generating_mermaid": "Gerando diagrama Mermaid...",
     "error_html": "A visualização encontrou um erro de script",
     "error_mermaid": "Não foi possível desenhar este diagrama",
     "error_at_line": "{{message}} (linha {{line}})",

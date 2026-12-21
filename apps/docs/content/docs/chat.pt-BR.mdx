@@ -92,15 +92,19 @@ Se a sessão local não existir mais, o contexto não puder ser continuado ou o 
 
 Enquanto o agente executa, a interface exibe a fase atual e a atividade de ferramentas. Expanda **Ver detalhes** para inspecionar a execução completa.
 
+Na web e no Desktop, o chat e a [transcrição da execução](/tasks) reservam espaço enquanto o agente escreve um bloco `html` ou `mermaid`. A prévia aparece ali assim que o bloco é fechado, mesmo que a resposta continue. Se a resposta parar no meio do bloco, você pode copiar o código-fonte incompleto.
+
 Para interromper, clique no botão de parar ao lado do campo de entrada (exibido enquanto o campo está vazio). O conteúdo já retornado à conversa é mantido.
 
 Se o agente ainda não tiver produzido nada, a mensagem que você acabou de enviar é retirada da conversa e devolvida ao campo de entrada, incluindo anexos, para que você possa editar e reenviar. Parar às vezes leva um instante para concluir; atualizar a página ou fechar a janela nesse meio-tempo não perde a mensagem, e ela volta ao campo de entrada na próxima vez que você abrir aquela conversa. Se o campo já contiver outro rascunho, a mensagem aguarda até que você o limpe.
 
 ## Enviar mensagens enquanto uma resposta está em andamento [#send-messages-while-a-reply-is-in-progress]
 
-Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Guiar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Fila** (guarda a mensagem para um novo turno após o término da resposta atual). Atualize seu daemon para habilitar este recurso.
+Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Guiar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
 
-Defina seu padrão pessoal em **Configurações → Preferências → Comentários e chat → Ao responder a um agente em execução** (salvo por dispositivo e compartilhado com os comentários de tarefas neste dispositivo, padrão **Adicionar à execução atual**; configurado separadamente nas configurações do app mobile). Na web e no desktop, um seletor compacto **Guiar | Fila** aparece no canto inferior esquerdo do campo de entrada durante uma execução compatível; alterá-lo vale apenas para a mensagem atual e volta ao padrão em seguida. Pressione **Option / Alt + seu atalho de envio** para enviar uma única mensagem no modo oposto sem trocar o seletor. No mobile, o padrão daquele dispositivo fica no botão principal de envio e o outro modo permanece ao lado com um toque.
+Na web e no Desktop, **Configurações → Preferências → Comentários e chat → Ao responder a um agente em execução** define o padrão para o chat e os comentários de tarefas neste dispositivo. A opção inicial é **Adicionar à execução atual**. Escolha **Guiar** ou **Fila** no canto inferior esquerdo da caixa de texto para alterar só esta mensagem. Segure `Option` / `Alt` ao usar o atalho de envio para enviar uma vez pelo outro modo.
+
+No celular, abra **More**, toque no seu perfil e configure **Preferences → When replying to a running agent** em cada aparelho. Quando os dois modos estão disponíveis, o botão principal usa o padrão do aparelho e o botão ao lado usa o outro modo.
 
 Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
 
