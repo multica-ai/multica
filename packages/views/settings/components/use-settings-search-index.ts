@@ -436,6 +436,12 @@ export function useSettingsSearchIndex(
         title: t(($) => $.page.tabs.multica_mcp),
         description: t(($) => $.multica_mcp.description),
       },
+      // Device (desktop only; dropped on web when not in `pages`)
+      {
+        tab: "storage",
+        title: t(($) => $.desktop.storage.title),
+        description: t(($) => $.desktop.storage.description),
+      },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the
     // page entry so each page is indexed once, with its description.
