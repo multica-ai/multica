@@ -537,7 +537,7 @@ function BillingTabContent() {
   const [storageCleanupOpen, setStorageCleanupOpen] = useState(false);
   // Freeing storage deletes files across the workspace, so it is offered to
   // owners and admins only; the server checks the role again (MUL-11338).
-  const { role: currentRole } = useCurrentMember(wsId);
+  const { role: currentRole, isLoading: memberLoading } = useCurrentMember(wsId);
   const canCleanUpStorage = currentRole === "owner" || currentRole === "admin";
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
@@ -859,6 +859,19 @@ function BillingTabContent() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the summary is known
   }, [upgradeRequest, summaryQuery.dataUpdatedAt]);
+
+  // A full workspace's storage toast links here with `?cleanup=storage` to
+  // open the storage cleanup once the caller's role is known; a member just
+  // lands on billing.
+  const cleanupRequest = navigation.searchParams.get("cleanup");
+  useEffect(() => {
+    if (cleanupRequest === null || memberLoading) return;
+    const params = new URLSearchParams(navigation.searchParams);
+    params.delete("cleanup");
+    navigation.replace(`${navigation.pathname}?${params.toString()}`);
+    if (cleanupRequest === "storage" && canCleanUpStorage) setStorageCleanupOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the role is known
+  }, [cleanupRequest, memberLoading]);
 
   const planLabel = (plan: string) => {
     switch (plan) {

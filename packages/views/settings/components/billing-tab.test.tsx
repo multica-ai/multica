@@ -598,6 +598,21 @@ describe("BillingTab", () => {
       expect(screen.queryByRole("button", { name: "Free up space" })).not.toBeInTheDocument();
     });
 
+    it("opens the storage cleanup a full-storage toast links to, for admins only (MUL-11338)", () => {
+      mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
+      navigationState.search = "tab=billing&cleanup=storage";
+      const { unmount } = renderWithI18n(<BillingTab />);
+      expect(screen.getByRole("dialog", { name: "Free up attachment storage" })).toBeInTheDocument();
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+      unmount();
+
+      navigationState.replace.mockClear();
+      mocks.memberRole = "member";
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByRole("dialog", { name: "Free up attachment storage" })).not.toBeInTheDocument();
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    });
+
     it("reports enforced full storage as reached, and hides storage without a limit", () => {
       mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
       const { unmount } = renderWithI18n(<BillingTab />);
