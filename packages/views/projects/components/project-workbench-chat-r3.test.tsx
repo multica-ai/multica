@@ -314,15 +314,15 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     renderWorkbenchChat(qc);
     const editor = screen.getByTestId("workbench-chat-editor");
 
-    // 1. Send follows the steer default -> queue is undefined (steers into the running turn).
+    // 1. Send follows the steer default -> queue is false (steers into the running turn).
     fireEvent.change(editor, { target: { value: "Steer now" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Steer" }));
     await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
     expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
       SESSION_ID,
       "Steer now",
       undefined,
-      { queue: undefined, workspace: { workspaceId: "ws-1" } },
+      { queue: false, preserveOrder: true, workspace: { workspaceId: "ws-1" } },
     );
 
     // 2. One-shot alternate shortcut (Alt+Send) while steering -> { queue: true }.
@@ -335,7 +335,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       SESSION_ID,
       "Queue via Alt+Enter",
       undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
     );
 
     // 3. With queue as the default, the button queues -> { queue: true }.
@@ -349,7 +349,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       SESSION_ID,
       "Queue via button",
       undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
     );
 
     // 4. ...and so does the primary shortcut -> { queue: true }.
@@ -362,7 +362,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       SESSION_ID,
       "Queue via Enter",
       undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
     );
   });
 

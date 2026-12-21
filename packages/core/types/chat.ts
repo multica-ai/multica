@@ -198,7 +198,14 @@ export interface ChatMessagesPage {
   next_cursor?: ChatMessagesCursor | null;
 }
 
+export interface ChatSendOptions {
+  queue?: boolean;
+  /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
+  preserveOrder?: boolean;
+}
+
 export interface SendChatMessageResponse {
+  queue_after_task_id?: string;
   /** Accepted into the running reply without creating another turn. */
   steered?: boolean;
   message_created_at?: string;
@@ -293,6 +300,8 @@ export interface ChatDraftRestoresResponse {
  * so the timer survives refresh / reopen without "resetting to 0s".
  */
 export interface ChatQueuedTask {
+  /** Automatic queue batch, scoped to the turn it must not overtake. */
+  queue_after_task_id?: string;
   task_id: string;
   status: string;
   created_at: string;

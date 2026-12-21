@@ -47,9 +47,11 @@
     "remove_project_context": "プロジェクトコンテキストを削除",
     "no_projects": "プロジェクトがまだありません",
     "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です",
+    "steer": "割り込み",
+    "queue": "キュー",
     "queue_send_tooltip": "キューに追加",
     "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
-    "run_mode_queue_reason_unsupported": "この実行は割り込みに対応していないため、完了後に開始されます。"
+    "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",

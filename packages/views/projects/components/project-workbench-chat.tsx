@@ -28,9 +28,10 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
-import type { Attachment, ChatDraftRestore, ChatMessage, ChatQueuedTask, Project } from "@multica/core/types";
+import type { Attachment, ChatDraftRestore, ChatMessage, ChatQueuedTask, ChatSendOptions, Project } from "@multica/core/types";
 import { ChatWindowMessages } from "../../chat/components/chat-window-messages";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
+import { hasOrderedFollowUps } from "@multica/core/chat/pending";
 import { ChatInput, type ChatInputHandle } from "../../chat/components/chat-input";
 import { useChatDraftRestore } from "../../chat/components/use-chat-draft-restore";
 import { useAppForeground } from "../../common/use-app-foreground";
@@ -344,7 +345,7 @@ export function ProjectWorkbenchChat({
       attachmentIds?: string[],
       commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
       draftAttachments: Attachment[] = [],
-      options?: { queue?: boolean },
+      options?: ChatSendOptions,
     ): Promise<boolean> => {
       if (!sessionId || !leadAgent) return false;
       if (isAgentArchived || !runtimeBound) return false;
@@ -353,7 +354,7 @@ export function ProjectWorkbenchChat({
       let result;
       try {
         result = await api.sendChatMessage(sessionId, content, attachmentIds, {
-          queue: options?.queue,
+          ...options,
           workspace: { workspaceId: wsId },
         });
       } catch (err) {
@@ -388,6 +389,7 @@ export function ProjectWorkbenchChat({
           content,
           supports_queue: result.supports_queue,
           queued: result.queued,
+          queue_after_task_id: result.queue_after_task_id,
         });
       }
       commitInput?.({ clearEditor: true });
@@ -608,6 +610,7 @@ export function ProjectWorkbenchChat({
         isRunning={Boolean(pendingTaskId)}
         allowSubmitWhileRunning={pendingTask?.supports_queue === true}
         canSteerWhileRunning={pendingTask?.can_supplement}
+        hasOrderedFollowUps={hasOrderedFollowUps(pendingTask)}
         disabled={inputDisabled}
         noAgent={!leadAgent}
         agentArchived={isAgentArchived}

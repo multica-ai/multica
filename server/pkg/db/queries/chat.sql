@@ -1616,18 +1616,31 @@ SELECT EXISTS (
     AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 ) AS has_active;
 
--- name: HasPendingChatTurnForSession :one
--- Position-only check for a direct send. Unlike GetPendingChatTask this is an
--- EXISTS query and includes deferred retries: a new user turn must remain a
--- follow-up while an older retry waits for its backoff, otherwise promotion of
--- that retry would make the new message disappear from the visible transcript.
--- Background quick-action regeneration owns no visible turn and is excluded.
-SELECT EXISTS (
-  SELECT 1 FROM agent_task_queue
-  WHERE chat_session_id = $1
-    AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-    AND regenerate_quick_actions_for IS NULL
-) AS has_pending;
+-- name: GetChatSendPosition :one
+-- Match ListPendingChatTasksForSession's visible head, including deferred
+-- retries. Only automatic follow-ups behind this exact turn block overtaking.
+WITH head AS (
+    SELECT id
+    FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND regenerate_quick_actions_for IS NULL
+    ORDER BY
+        CASE
+            WHEN status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+            WHEN status = 'deferred' THEN 1
+            ELSE 2
+        END,
+        priority DESC, created_at ASC, id ASC
+    LIMIT 1
+)
+SELECT head.id, EXISTS (
+    SELECT 1 FROM agent_task_queue AS followup
+    WHERE followup.chat_session_id = $1
+      AND followup.status = 'queued'
+      AND followup.context->>'queue_after_task_id' = head.id::text
+) AS keep_order
+FROM head;
 
 -- name: GetPendingChatTask :one
 -- Returns the most recent in-flight task for a chat session, if any.
@@ -1664,6 +1677,7 @@ SELECT
     -- renderer reads it only for the waiting one.
     task.wait_reason,
     task.autopilot_run_id,
+    COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,

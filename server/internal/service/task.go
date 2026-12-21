@@ -2696,6 +2696,7 @@ func (s *TaskService) PromoteDeferredChannelIssueTask(ctx context.Context, taskI
 // persisted, so the handler can broadcast the user message and shape its
 // response without re-reading them.
 type DirectChatSendResult struct {
+	QueueAfterTaskID   string
 	Replayed           bool
 	Acceptance         *ChatSubmissionResponse
 	Task               db.AgentTaskQueue
@@ -2728,9 +2729,13 @@ func (s *TaskService) SendDirectChatMessage(
 	attachmentIDs []pgtype.UUID,
 	uploaderType string,
 	uploaderID pgtype.UUID,
-	steer ...bool,
+	modes ...ChatSendMode,
 ) (*DirectChatSendResult, error) {
-	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, len(steer) > 0 && steer[0])
+	var mode ChatSendMode
+	if len(modes) > 0 {
+		mode = modes[0]
+	}
+	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, mode)
 }
 
 func (s *TaskService) sendDirectChatMessage(
@@ -2743,7 +2748,7 @@ func (s *TaskService) sendDirectChatMessage(
 	uploaderType string,
 	uploaderID pgtype.UUID,
 	submission *chatSubmission,
-	steer bool,
+	mode ChatSendMode,
 ) (*DirectChatSendResult, error) {
 	// Build the per-task Composio overlay before the transaction — it can do
 	// network I/O and must not run with a DB transaction open.
@@ -2840,11 +2845,11 @@ func (s *TaskService) sendDirectChatMessage(
 		// is already ahead of it. Deferred retries count because they resume an
 		// older turn before this one. The session + agent locks serialize sibling
 		// sends, retries, terminal writes, and claims around this read.
-		queued, err := qtx.HasPendingChatTurnForSession(ctx, session.ID)
-		if err != nil {
+		position, err := qtx.GetChatSendPosition(ctx, session.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("check direct chat queue position: %w", err)
 		}
-		out.Queued = queued
+		out.Queued = position.ID.Valid
 
 		// Plain human messages use the text-only supplement transport, minus
 		// a member's explicit skill selection: the injection cannot invoke a
@@ -2854,7 +2859,11 @@ func (s *TaskService) sendDirectChatMessage(
 		// like any channel-ingested message. Locking the turn serializes the
 		// binding with every terminal transition.
 		var task db.AgentTaskQueue
-		if steer && uploaderType == "member" && !util.HasActiveSkillRef(content) {
+		canSteer := uploaderType == "member" && !util.HasActiveSkillRef(content)
+		// Recheck order under the session lock even when the sending window
+		// hasn't seen the queued follow-up yet. Explicit steering bypasses it.
+		preserveOrder := mode.PreserveOrder && canSteer
+		if mode.Steer && canSteer && !(preserveOrder && position.KeepOrder) {
 			task, err = qtx.LockRunningChatTaskForSupplement(ctx, session.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
@@ -2873,7 +2882,12 @@ func (s *TaskService) sendDirectChatMessage(
 			// using the chat API can have a human originator too. Old tasks without
 			// this stamp keep text-only skill hints. Retries copy the task context.
 			// A string-to-string map has no fallible JSON encoders.
-			chatContext, _ := json.Marshal(map[string]string{"chat_input_actor_type": uploaderType})
+			fields := map[string]string{"chat_input_actor_type": uploaderType}
+			if out.Queued && preserveOrder {
+				out.QueueAfterTaskID = util.UUIDToString(position.ID)
+				fields["queue_after_task_id"] = out.QueueAfterTaskID
+			}
+			chatContext, _ := json.Marshal(fields)
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 				Context:              chatContext,
 				ID:                   dbid.NewV7(),
