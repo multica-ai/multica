@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/multica-ai/multica/server/internal/taskusagebackfill"
 )
 
 // rollupBatchHours mirrors the per-transaction hour cap that migration 907
@@ -151,16 +153,14 @@ func drainRollupFixture(t *testing.T, pool *pgxpool.Pool, ws string) int {
 	return 0
 }
 
-// TestRollupTaskUsageHourlyBoundsQueuedBacklog pins MUL-11591: a trigger that
-// re-dirties a task's whole history must not be recomputed in one transaction.
-// Moving a task to another runtime queues every hour it has usage in, under
-// both runtimes. One tick recomputes at most rollupBatchHours of them and
-// leaves the rest queued; the handler's drain batches then finish the job, and
-// the result matches the raw usage.
-func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
-	pool := integrationPool(t)
+// seedMovedRollupBacklog rolls up rollupBacklogHours of a fresh fixture task's
+// history under its runtime, then moves the task to a second runtime: the
+// trigger queues every hour under both runtimes, and only those queue rows say
+// the hours must move. It returns the workspace, both runtimes and the total
+// input tokens, and leaves the queue rows enqueued `waited` ago.
+func seedMovedRollupBacklog(t *testing.T, pool *pgxpool.Pool, waited string) (ws, rt1, rt2 string, total int64) {
+	t.Helper()
 	ctx := context.Background()
-	lockRollupSingleton(t, pool)
 
 	ws, rt1, _, task := seedRollupFixture(t, pool)
 	t.Cleanup(func() { cleanupRollupBatchFixture(t, pool, ws) })
@@ -176,9 +176,6 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 			st.hoursPerRuntime, st.tokens, rollupBacklogHours, total, rt1)
 	}
 
-	// Move the task to a second runtime: the trigger queues every hour under
-	// both runtimes. Backdate the queue rows so the next tick may drain them.
-	var rt2 string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO agent_runtime (
 			workspace_id, daemon_id, name, runtime_mode, provider, status,
@@ -193,18 +190,39 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 		t.Fatalf("move task to second runtime: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - interval '1 hour' WHERE workspace_id = $1
-	`, ws); err != nil {
+		UPDATE task_usage_hourly_dirty SET enqueued_at = now() - $2::interval WHERE workspace_id = $1
+	`, ws, waited); err != nil {
 		t.Fatalf("backdate queue rows: %v", err)
 	}
 	if st := readRollupBatchState(t, pool, ws); st.queuedHours != rollupBacklogHours {
 		t.Fatalf("queued hours after the move = %d, want %d", st.queuedHours, rollupBacklogHours)
 	}
-	if _, err := pool.Exec(ctx, `
-		UPDATE task_usage_hourly_rollup_state SET watermark_at = now() - interval '10 minutes' WHERE id = 1
-	`); err != nil {
+	return ws, rt1, rt2, total
+}
+
+// parkRollupWatermark moves the shared watermark to `behind` before now().
+func parkRollupWatermark(t *testing.T, pool *pgxpool.Pool, behind string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE task_usage_hourly_rollup_state SET watermark_at = now() - $1::interval WHERE id = 1
+	`, behind); err != nil {
 		t.Fatalf("park watermark: %v", err)
 	}
+}
+
+// TestRollupTaskUsageHourlyBoundsQueuedBacklog pins MUL-11591: a trigger that
+// re-dirties a task's whole history must not be recomputed in one transaction.
+// Moving a task to another runtime queues every hour it has usage in, under
+// both runtimes. One tick recomputes at most rollupBatchHours of them and
+// leaves the rest queued; the handler's drain batches then finish the job, and
+// the result matches the raw usage.
+func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
+	pool := integrationPool(t)
+	lockRollupSingleton(t, pool)
+
+	// The queue rows waited an hour, so the next tick may drain them.
+	ws, rt1, rt2, total := seedMovedRollupBacklog(t, pool, "1 hour")
+	parkRollupWatermark(t, pool, "10 minutes")
 
 	// One tick: bounded. Before 907 it recomputed and drained every queued hour.
 	tickRollup(t, pool)
@@ -233,6 +251,93 @@ func TestRollupTaskUsageHourlyBoundsQueuedBacklog(t *testing.T) {
 	if st.hoursPerRuntime[rt1] != 0 || st.hoursPerRuntime[rt2] != rollupBacklogHours || st.tokens != total {
 		t.Fatalf("after draining: hours per runtime %v tokens %d, want %d hours / %d tokens under %s only",
 			st.hoursPerRuntime, st.tokens, rollupBacklogHours, total, rt2)
+	}
+}
+
+// TestRollupTaskUsageHourlyKeepsAgedQueueRows pins MUL-11713. The tick ended
+// with prune_task_usage_hourly_dirty(), which deletes every queue row enqueued
+// more than 7 days ago. Once 907 capped a tick at rollupBatchHours, that
+// included rows whose hours had not been recomputed yet. A queue row is the
+// only record of a change such as this runtime move, so the hours it named
+// stayed under the old runtime for good. However long a row has waited and
+// however far behind the watermark is, it may leave the queue only with its
+// hour's recompute.
+func TestRollupTaskUsageHourlyKeepsAgedQueueRows(t *testing.T) {
+	cases := []struct {
+		name      string
+		waited    string // how long the queue rows have waited
+		watermark string // how far behind the watermark is
+	}{
+		// A backlog that outlived the 7-day retention, with a current watermark.
+		{name: "aged backlog", waited: "7 days 1 hour", watermark: "10 minutes"},
+		// A scheduler that stopped for 10 days and catches up a day per tick.
+		{name: "catch-up", waited: "8 days", watermark: "10 days"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := integrationPool(t)
+			lockRollupSingleton(t, pool)
+			// Runs before the guard is released; the catch-up case can stop
+			// with the watermark days behind.
+			t.Cleanup(func() { parkRollupWatermark(t, pool, "10 minutes") })
+
+			ws, rt1, rt2, total := seedMovedRollupBacklog(t, pool, tc.waited)
+			parkRollupWatermark(t, pool, tc.watermark)
+
+			drainRollupFixture(t, pool, ws)
+			st := readRollupBatchState(t, pool, ws)
+			if st.hoursPerRuntime[rt1] != 0 || st.hoursPerRuntime[rt2] != rollupBacklogHours || st.tokens != total {
+				t.Fatalf("after draining: hours per runtime %v tokens %d, want %d hours / %d tokens under %s only",
+					st.hoursPerRuntime, st.tokens, rollupBacklogHours, total, rt2)
+			}
+		})
+	}
+}
+
+// TestTaskUsageHourlyHandlerReportsQueueBacklog checks that a run records what
+// it left on the queue, so a backlog that is not draining can be alerted on
+// (MUL-11713). Another writer holds 4246 for the whole run, so the fixture's
+// rows are all still queued when the run reports.
+func TestTaskUsageHourlyHandlerReportsQueueBacklog(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	lockRollupSingleton(t, pool)
+
+	ws, _, _, _ := seedMovedRollupBacklog(t, pool, "2 days")
+	var fixtureOldest time.Time
+	if err := pool.QueryRow(ctx, `
+		SELECT MIN(enqueued_at) FROM task_usage_hourly_dirty WHERE workspace_id = $1
+	`, ws).Scan(&fixtureOldest); err != nil {
+		t.Fatalf("read fixture's oldest queue row: %v", err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin lock holder: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, taskusagebackfill.AdvisoryLockKey); err != nil {
+		t.Fatalf("hold 4246: %v", err)
+	}
+	res, err := makeTaskUsageHourlyHandler(pool)(ctx, HandlerInput{})
+	if err != nil {
+		t.Fatalf("rollup handler: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("release 4246: %v", err)
+	}
+
+	// The queue is shared with other tests, so check bounds the fixture sets.
+	if hours, _ := res.Result["queue_hours"].(int64); hours < rollupBacklogHours {
+		t.Fatalf("queue_hours = %v, want at least the fixture's %d queued hours", res.Result["queue_hours"], rollupBacklogHours)
+	}
+	oldestText, _ := res.Result["queue_oldest_enqueued_at"].(string)
+	oldest, err := time.Parse(time.RFC3339, oldestText)
+	if err != nil {
+		t.Fatalf("queue_oldest_enqueued_at = %v: %v", res.Result["queue_oldest_enqueued_at"], err)
+	}
+	if oldest.After(fixtureOldest) {
+		t.Fatalf("queue_oldest_enqueued_at = %s, want no later than the fixture's oldest row %s", oldest, fixtureOldest)
 	}
 }
 

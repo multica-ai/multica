@@ -65,7 +65,7 @@ func TaskUsageHourlyJob(pool *pgxpool.Pool) JobSpec {
 
 // makeTaskUsageHourlyHandler runs one rollup tick, then drains the dirty-hour
 // queue, and reads the watermark before/after so the audit row records whether
-// business state advanced.
+// business state advanced, plus the queue backlog the run left behind.
 //
 // The tick (`rollup_task_usage_hourly()`) advances the watermark and
 // recomputes at most a fixed number of hours; the rest stays on
@@ -112,6 +112,18 @@ func makeTaskUsageHourlyHandler(pool *pgxpool.Pool) Handler {
 			return HandlerResult{}, fmt.Errorf("read watermark after: %w", err)
 		}
 
+		// What the run left on the queue. Queue rows are no longer pruned by
+		// age (MUL-11713), so a backlog that is not draining shows up here as
+		// a growing hour count and an old oldest row.
+		var queueHours int64
+		var queueOldest *time.Time
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(DISTINCT bucket_hour), MIN(enqueued_at)
+			  FROM task_usage_hourly_dirty
+		`).Scan(&queueHours, &queueOldest); err != nil {
+			return HandlerResult{}, fmt.Errorf("read queue backlog: %w", err)
+		}
+
 		// Light heartbeat at the end keeps stale_after fresh for jobs
 		// that ran much shorter than HeartbeatInterval.
 		if in.Heartbeat != nil {
@@ -121,6 +133,10 @@ func makeTaskUsageHourlyHandler(pool *pgxpool.Pool) Handler {
 		result := map[string]any{
 			"advisory_lock_id": taskusagebackfill.AdvisoryLockKey,
 			"drain_batches":    drainBatches,
+			"queue_hours":      queueHours,
+		}
+		if queueOldest != nil {
+			result["queue_oldest_enqueued_at"] = queueOldest.UTC().Format(time.RFC3339)
 		}
 		if !watermarkBefore.IsZero() {
 			result["watermark_before"] = watermarkBefore.UTC().Format(time.RFC3339)
