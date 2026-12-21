@@ -427,7 +427,6 @@
     "admin_body": "O armazenamento de anexos está cheio ({{used}} / {{limit}}). Os anexos existentes não foram afetados.",
     "admin_body_no_figures": "O armazenamento de anexos está cheio. Os anexos existentes não foram afetados.",
     "business_seats": "Cada assento pago acrescenta {{storage}}. Assentos que ninguém usa não são renovados, então esse espaço extra termina na renovação.",
-    "pro_seats": "Você também pode adicionar assentos: cada assento pago acrescenta {{storage}}, e assentos que ninguém usa não são renovados.",
     "member_body": "O armazenamento de anexos está cheio. Peça mais espaço a um administrador.",
     "dismiss": "Dispensar"
   },

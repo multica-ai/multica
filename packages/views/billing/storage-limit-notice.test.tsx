@@ -119,12 +119,14 @@ describe("StorageLimitNotice", () => {
     expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=seats");
   });
 
-  it("tells a Pro admin who can add seats what a seat adds, keeping Business as the action", () => {
+  it("only offers a Pro admin the Business upgrade, even when seats could be added", () => {
     h.plan = "pro";
     h.purchased = 2;
     h.canAddSeats = true;
     renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
-    expect(screen.getByText(/You can also add seats instead: each paid seat adds 25 GB/)).toBeTruthy();
+    expect(screen.getByText("Attachment storage is full. Existing attachments aren't affected.")).toBeTruthy();
+    expect(screen.queryByText(/add seats/i)).toBeNull();
+    expect(screen.queryByText(/each paid seat adds/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
     expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=business");
   });
