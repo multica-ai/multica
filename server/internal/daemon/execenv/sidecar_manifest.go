@@ -252,12 +252,12 @@ func writeSidecarManifest(envRoot string, m *sidecarManifest) error {
 // An empty envRoot or missing manifest is a no-op. Pair with CleanupRuntimeConfig,
 // which restores the runtime brief; this function handles the sidecar tree.
 func CleanupSidecars(envRoot string) error {
-	return cleanupSidecars(envRoot, "")
+	return cleanupSidecars(envRoot, "", "")
 }
 
 // A skills parent identifies a managed reuse. In-place teardown deliberately
 // has a separate scope: the user's workdir is outside the scratch directory.
-func cleanupSidecars(envRoot, skillsParent string) error {
+func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
 	if envRoot == "" {
 		return nil
 	}
@@ -291,29 +291,48 @@ func cleanupSidecars(envRoot, skillsParent string) error {
 		return err
 	}
 	defer root.Close()
+
+	// Prepare writes under the configured workspaces root, while Reuse gets
+	// the canonical workdir. Verify the alias once against the open directory.
+	// Never resolve a manifest entry itself: a replacement link does not give
+	// us ownership of the file it points to.
+	prefixes := []string{envRoot, resolved}
+	if workspacesRoot != "" {
+		base, err := util.ResolveSymlinks(workspacesRoot)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(base, resolved)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return fmt.Errorf("reused environment is outside the workspaces root")
+		}
+		alias := filepath.Join(workspacesRoot, rel)
+		if alias != envRoot && alias != resolved {
+			opened, err := root.Stat(".")
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(alias)
+			if err != nil || !os.SameFile(opened, info) {
+				return fmt.Errorf("workspace alias %q does not identify the reused environment", alias)
+			}
+			prefixes = append(prefixes, alias)
+		}
+	}
+
 	for _, paths := range []*[]string{&m.Files, &m.Dirs} {
 		local := (*paths)[:0]
 		for _, path := range *paths {
 			if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 				return fmt.Errorf("invalid sidecar path %q", path)
 			}
-			rel, err := filepath.Rel(envRoot, path)
-			if err != nil || !filepath.IsLocal(rel) {
-				rel, err = filepath.Rel(resolved, path)
-			}
-			if err != nil || !filepath.IsLocal(rel) {
-				// Prepare may have recorded the environment under a link
-				// spelling the caller has since resolved. Follow the entry's
-				// links: only a path that lands inside this environment stays
-				// ours, and every removal below remains confined to root.
-				if real, rerr := util.ResolveSymlinksBestEffort(path); rerr == nil {
-					rel, err = filepath.Rel(resolved, real)
+			for _, prefix := range prefixes {
+				rel, err := filepath.Rel(prefix, path)
+				if err == nil && filepath.IsLocal(rel) && rel != "." {
+					local = append(local, rel)
+					break
 				}
 			}
-			if err != nil || !filepath.IsLocal(rel) || rel == "." {
-				continue
-			}
-			local = append(local, rel)
 		}
 		*paths = local
 	}

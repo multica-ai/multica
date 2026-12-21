@@ -1104,8 +1104,10 @@ func assertReuseThroughLinkedRootRefreshesSkills(t *testing.T, link func(t *test
 	linkedRoot := filepath.Join(base, "linked")
 	link(t, linkedRoot, realRoot)
 	task := TaskContextForEnv{
-		IssueID:     "reuse-linked-root",
-		AgentSkills: []SkillContextForEnv{{Name: "Issue Review", Content: "First."}},
+		IssueID:      "reuse-linked-root",
+		ProjectID:    "project",
+		ProjectTitle: "Original",
+		AgentSkills:  []SkillContextForEnv{{Name: "Issue Review", Content: "First."}},
 	}
 	env, err := Prepare(PrepareParams{
 		WorkspacesRoot: linkedRoot,
@@ -1126,12 +1128,39 @@ func assertReuseThroughLinkedRootRefreshesSkills(t *testing.T, link func(t *test
 	if resolvedWorkDir == env.WorkDir {
 		t.Fatalf("workdir %s was not prepared through the link", env.WorkDir)
 	}
-	task.AgentSkills[0].Content = "Refreshed."
-	if Reuse(ReuseParams{WorkDir: resolvedWorkDir, Provider: "cursor", Task: task}, testLogger()) == nil {
-		t.Fatal("Reuse returned nil")
+	skillsDir := skillsDirPath(resolvedWorkDir, "cursor")
+	skill := filepath.Join(skillsDir, "issue-review", "SKILL.md")
+	// An agent may replace a managed file with a link to its own draft.
+	// The manifest still owns the entry, never the draft.
+	draft := filepath.Join(resolvedWorkDir, "my-project", "review.md")
+	const original = "my draft\r\nwith trailing spaces  \n"
+	writeTestFile(t, draft, original)
+	if err := os.Symlink(draft, skill+".link"); err == nil {
+		if err := os.Rename(skill+".link", skill); err != nil {
+			t.Fatal(err)
+		}
+	} else if runtime.GOOS == "windows" {
+		// Junctions work without the file symlink privilege. Still exercise
+		// the original skill and resource refresh on those machines.
+		t.Logf("file symlink unavailable: %v", err)
+	} else {
+		t.Fatal(err)
 	}
 
-	skillsDir := skillsDirPath(resolvedWorkDir, "cursor")
+	task.AgentSkills[0].Content = "Refreshed."
+	task.ProjectTitle = "Refreshed"
+	if Reuse(ReuseParams{WorkspacesRoot: linkedRoot, WorkDir: resolvedWorkDir, Provider: "cursor", Task: task}, testLogger()) == nil {
+		t.Fatal("Reuse returned nil")
+	}
+	if got := readFile(t, draft); got != original {
+		t.Fatalf("project draft changed: %q", got)
+	}
+	var resources projectResourceFile
+	raw := readFile(t, filepath.Join(resolvedWorkDir, ".multica", "project", "resources.json"))
+	if err := json.Unmarshal([]byte(raw), &resources); err != nil || resources.ProjectTitle != task.ProjectTitle {
+		t.Fatalf("resources not refreshed: %s (%v)", raw, err)
+	}
+
 	entries, err := os.ReadDir(skillsDir)
 	if err != nil {
 		t.Fatalf("read skills dir: %v", err)
@@ -1143,7 +1172,7 @@ func assertReuseThroughLinkedRootRefreshesSkills(t *testing.T, link func(t *test
 	if len(names) != 1 || names[0] != "issue-review" {
 		t.Fatalf("skills dir = %v, want exactly [issue-review]", names)
 	}
-	body, err := os.ReadFile(filepath.Join(skillsDir, "issue-review", "SKILL.md"))
+	body, err := os.ReadFile(skill)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1266,7 +1295,7 @@ func TestReuseSkillRefreshIsCanonicalAcrossProviders(t *testing.T) {
 
 			// Second dispatch: same rollback + refresh sequence Reuse runs.
 			task.AgentSkills[0].Content = "v2"
-			if err := cleanupSidecars(envRoot, skillsDirPath(workDir, provider)); err != nil {
+			if err := cleanupSidecars(envRoot, skillsDirPath(workDir, provider), ""); err != nil {
 				t.Fatalf("cleanupSidecars: %v", err)
 			}
 			m2 := &sidecarManifest{}

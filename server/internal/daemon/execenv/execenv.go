@@ -967,7 +967,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	// A prior manifest may include paths outside the environment. Reclaim
 	// only managed entries, falling back to fresh preparation on uncertainty.
 	if env.RootDir != "" {
-		if err := cleanupSidecars(env.RootDir, skillsDirPath(params.WorkDir, params.Provider)); err != nil {
+		if err := cleanupSidecars(env.RootDir, skillsDirPath(params.WorkDir, params.Provider), params.WorkspacesRoot); err != nil {
 			logger.Warn("execenv: cannot safely clean prior sidecars; forcing fresh prepare", "error", err)
 			return nil
 		}
