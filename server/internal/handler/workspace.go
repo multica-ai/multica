@@ -102,6 +102,7 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
 type WorkspaceResponse struct {
+	ViewerRole  string  `json:"viewer_role,omitempty"`
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	Slug        string  `json:"slug"`
@@ -160,6 +161,7 @@ var guestWorkspaceSettings = []string{
 // The fields stay present, empty, so every client parses the same shape.
 func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceResponse {
 	resp := h.workspaceToResponse(w)
+	resp.ViewerRole = role
 	if !projectaccess.IsGuestRole(role) {
 		return resp
 	}

@@ -1632,6 +1632,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.createAgent(w, r, workspaceID, req, rawFields, nil)
+}
+
+func (h *Handler) createAgent(w http.ResponseWriter, r *http.Request, workspaceID string, req CreateAgentRequest, rawFields map[string]json.RawMessage, copyCheck *agentCopyCheck) {
 	ownerID, ok := requireUserID(w, r)
 	if !ok {
 		return
@@ -1698,6 +1702,13 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	if !h.canUseRuntimeForAgent(r, member, runtime) {
 		writeError(w, http.StatusForbidden, "this runtime is private; ask its owner to grant you access before creating agents")
 		return
+	}
+
+	if copyCheck != nil {
+		if runtime.Provider != "qoder_cloud" && req.RuntimeConfig != nil {
+			writeError(w, http.StatusBadRequest, "runtime configuration cannot be copied")
+			return
+		}
 	}
 
 	if err := agent.ValidateCustomArgs(runtime.Provider, req.CustomArgs); err != nil {
@@ -1881,6 +1892,16 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check the locked row, since a runtime may go offline after preflight.
+	if copyCheck != nil && runtime.Status != "online" {
+		writeError(w, http.StatusBadRequest, "choose an online runtime")
+		return
+	}
+
+	if copyCheck != nil && !copyCheck.validate(w, r, qtx) {
+		return
+	}
+
 	created, err := qtx.CreateAgent(r.Context(), db.CreateAgentParams{
 		WorkspaceID:              wsUUID,
 		Name:                     req.Name,
@@ -1916,6 +1937,16 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("create agent failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to create agent")
 		return
+	}
+	// Preserve restricted run logs before the copy becomes visible.
+	if copyCheck != nil && copyCheck.source.ToolDetailsVisibility == "restricted" {
+		created, err = qtx.UpdateAgent(r.Context(), db.UpdateAgentParams{
+			ID: created.ID, ToolDetailsVisibility: pgtype.Text{String: "restricted", Valid: true},
+		})
+		if err != nil {
+			writeError(w, 500, "failed to preserve tool details visibility")
+			return
+		}
 	}
 	if err := replaceInvocationTargetsWithQueries(r.Context(), qtx, created.ID, parseUUID(ownerID), perm.targets); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save agent access")
@@ -2210,6 +2241,10 @@ func (h *Handler) canManageAgent(w http.ResponseWriter, r *http.Request, agent d
 	if !ok {
 		return false
 	}
+	return h.canManageAgentAsMember(w, r, agent, member)
+}
+
+func (h *Handler) canManageAgentAsMember(w http.ResponseWriter, r *http.Request, agent db.Agent, member db.Member) bool {
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
 	isAgentOwner := h.requestIsUser(r, agent.OwnerID)
 	if !isAdmin && !isAgentOwner {

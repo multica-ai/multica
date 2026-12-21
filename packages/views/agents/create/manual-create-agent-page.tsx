@@ -21,6 +21,7 @@ import { useBackOrReplace, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { splitRuntimeName } from "../../runtimes/components/runtime-machines";
+import { WorkspaceCopyPage } from "./workspace-copy-page";
 import { AgentConfigurationPanel } from "./agent-configuration-panel";
 import { CreateAgentFooter } from "./create-agent-footer";
 import { AgentCreateChip, AgentCreateShell } from "./create-shell";
@@ -43,6 +44,14 @@ import {
  * inline runtime picker, since its runtime comes from the source agent.
  */
 export function ManualCreateAgentPage() {
+  const { searchParams } = useNavigation();
+  const agentId = searchParams.get("copyFrom");
+  const source = searchParams.get("sourceWorkspace");
+  if (agentId && source) return <WorkspaceCopyPage source={source} agentId={agentId} />;
+  return <ManualAgentForm />;
+}
+
+function ManualAgentForm() {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();

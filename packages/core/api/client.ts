@@ -373,6 +373,8 @@ import {
   CommentTriggerPreviewSchema,
   IssueTriggerPreviewSchema,
   AgentBuilderRuntimeSwitchSchema,
+  AgentCopyPreviewSchema,
+  AgentCopyResultSchema,
   AgentBuilderSessionSchema,
   AgentBuilderSessionListSchema,
   AgentAvatarSuggestionSchema,
@@ -2586,6 +2588,35 @@ export class ApiClient {
 
   async getAgent(id: string): Promise<Agent> {
     return this.fetch(`/api/agents/${id}`);
+  }
+
+  async previewAgentCopy(source: string, id: string, target: string) {
+    const endpoint = `/api/agents/${encodeURIComponent(id)}/copy-preview`;
+    const raw = await this.fetch<unknown>(endpoint + "?source_workspace_id=" + encodeURIComponent(source), {
+      method: "POST",
+      readOnly: true,
+      headers: workspaceHeader({ workspaceId: target }),
+    });
+    const parsed = parseWithFallback<ReturnType<typeof AgentCopyPreviewSchema.parse> | null>(
+      raw, AgentCopyPreviewSchema, null, { endpoint },
+    );
+    if (!parsed) throw new Error("Invalid agent copy preview");
+    return parsed;
+  }
+
+  async copyAgentToWorkspace(source: string, id: string, target: string, data: CreateAgentRequest & { source_version: string }) {
+    assertAgentConversationStartersWriteSupported(data);
+    const endpoint = `/api/agents/${encodeURIComponent(id)}/copy-to-workspace`;
+    const raw = await this.fetch<unknown>(endpoint + "?source_workspace_id=" + encodeURIComponent(source), {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId: target }),
+      body: JSON.stringify(data),
+    });
+    const parsed = parseWithFallback<ReturnType<typeof AgentCopyResultSchema.parse> | null>(
+      raw, AgentCopyResultSchema, null, { endpoint },
+    );
+    if (!parsed || parsed.workspace_id !== target) throw new Error("Invalid agent copy result");
+    return parsed;
   }
 
   async suggestAgentAvatar(): Promise<string | null> {

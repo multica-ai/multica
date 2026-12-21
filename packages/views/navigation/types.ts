@@ -1,4 +1,10 @@
 export interface NavigationAdapter {
+  /** Desktop history entry identity for memory-only state across tab switches. */
+  pageSession?: object;
+  /** Check at settlement time, before navigating after an asynchronous write. */
+  isCurrentPage?: () => boolean;
+  /** Replace the captured page without activating it. Dismiss standalone tabs on cancel. */
+  finishPageSession?: (path: string, opts?: { dismiss?: boolean }) => void;
   push(path: string): void;
   replace(path: string): void;
   back(): void;

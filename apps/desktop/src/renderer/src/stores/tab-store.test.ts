@@ -57,6 +57,18 @@ describe("sanitizeTabPath", () => {
 });
 
 describe("resourceKeyForUrl", () => {
+  it("opens separate workspace copy tabs and resumes the same source", () => {
+    const path = "/target/agents/new/manual";
+    const first = path + "?copyFrom=a&sourceWorkspace=origin";
+    const second = path + "?copyFrom=b&sourceWorkspace=origin";
+    for (const url of [path, first, second, first]) {
+      useTabStore.getState().switchWorkspace("other");
+      useTabStore.getState().switchWorkspace("target", url);
+    }
+    expect(useTabStore.getState().byWorkspace.target.tabs).toHaveLength(3);
+    expect(getActiveTab(useTabStore.getState())?.url).toBe(first);
+  });
+
   it("is the pathname — search and hash are view state, not identity", () => {
     expect(resourceKeyForUrl("/acme/issues")).toBe("/acme/issues");
     expect(resourceKeyForUrl("/acme/issues?filter=a")).toBe("/acme/issues");
