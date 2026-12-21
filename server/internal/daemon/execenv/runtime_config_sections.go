@@ -1010,6 +1010,9 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	} else {
 		b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
 	}
+	if askQuestionsInBrief(ctx) {
+		b.WriteString(askQuestionStep4Line)
+	}
 	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
 		b.WriteString("5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.\n\n")
 		writeIssueStatusRulesForStatusMap(b, ctx)
