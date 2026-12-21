@@ -60,6 +60,10 @@ vi.mock("../../editor", async () => ({
 
 import { CommentCard } from "./comment-card";
 import { resetRememberedThreadRowHeights } from "./virtual-thread-row";
+import {
+  recordCommittedCommentId,
+  usePendingCommentsStore,
+} from "@multica/core/issues/stores/pending-comments-store";
 
 // Nothing intersects until a test says so: virtualized rows start as
 // placeholders, and `intersectAll` reports every observed row in view.
@@ -78,7 +82,11 @@ const intersectAll = () => act(() => {
     if (node) callback([{ target: node, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
   }
 });
-afterEach(() => { vi.unstubAllGlobals(); resetRememberedThreadRowHeights(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetRememberedThreadRowHeights();
+  usePendingCommentsStore.getState().reset();
+});
 
 function comment(
   id: string,
@@ -171,5 +179,77 @@ describe("CommentCard — reply virtualization", () => {
     const { container } = renderThread(longReplies(), null);
     expect(container.querySelector("[data-virtual-thread-row]")).toBeNull();
     expect(screen.getByText(/^report 2/)).toBeInTheDocument();
+  });
+
+  it("mounts a newly sent optimistic reply immediately and keeps it mounted across pending -> committed reconciliation", () => {
+    const initial = longReplies();
+    const pendingReply: TimelineEntry = {
+      ...comment("pending-comment-42", "root", "Fresh local reply", {
+        actor_type: "member",
+        actor_id: "user-1",
+      }),
+      optimistic_status: "pending",
+    };
+    const result = renderThread([...initial, pendingReply], document.body);
+
+    // Existing off-screen rows remain placeholders, while the new optimistic
+    // reply mounts immediately without a 320px blank placeholder frame.
+    expect(result.container.querySelector("#comment-reply-1")?.getAttribute("data-virtual-thread-mounted")).toBe("false");
+    const pendingRow = result.container.querySelector("#comment-pending-comment-42");
+    expect(pendingRow?.getAttribute("data-virtual-thread-mounted")).toBe("true");
+    expect(screen.getByText("Fresh local reply")).toBeInTheDocument();
+
+    // Server confirmation swaps the id under the same stable key: the exact DOM
+    // wrapper stays mounted with zero placeholder flash.
+    recordCommittedCommentId("pending-comment-42", "server-reply-42");
+    const confirmedReply = comment("server-reply-42", "root", "Fresh local reply", {
+      actor_type: "member",
+      actor_id: "user-1",
+    });
+    result.update([...initial, confirmedReply]);
+
+    const confirmedRow = result.container.querySelector("#comment-server-reply-42");
+    expect(confirmedRow).toBe(pendingRow);
+    expect(confirmedRow?.getAttribute("data-virtual-thread-mounted")).toBe("true");
+    expect(screen.getByText("Fresh local reply")).toBeInTheDocument();
+  });
+
+  it("reserves the resting reply footer height on pending top-level comments and omits it on failed sends", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderRoot = (optimisticStatus?: "pending" | "failed") => (
+      <QueryClientProvider client={qc}>
+        <CommentCard
+          issueId="issue-1"
+          replyScrollParent={document.body}
+          entry={{
+            ...comment("pending-comment-7", null, "Top-level message", {
+              actor_type: "member",
+              actor_id: "user-1",
+            }),
+            optimistic_status: optimisticStatus,
+          }}
+          replies={[]}
+          currentUserId="user-1"
+          onReply={vi.fn().mockResolvedValue(true)}
+          onEdit={vi.fn().mockResolvedValue(undefined)}
+          onDelete={vi.fn()}
+          onToggleReaction={vi.fn()}
+          onCopyLink={vi.fn()}
+          onCreateSubIssue={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+
+    const view = renderWithI18n(renderRoot("pending"));
+    expect(screen.getByTestId("pending-reply-placeholder")).toBeInTheDocument();
+    expect(screen.queryByTestId("reply-composer-shell")).toBeNull();
+
+    view.rerender(renderRoot("failed"));
+    expect(screen.queryByTestId("pending-reply-placeholder")).toBeNull();
+    expect(screen.getByTestId("pending-comment-failed")).toBeInTheDocument();
+
+    view.rerender(renderRoot(undefined));
+    expect(screen.queryByTestId("pending-reply-placeholder")).toBeNull();
+    expect(screen.getByTestId("reply-composer-shell")).toBeInTheDocument();
   });
 });
