@@ -8,11 +8,12 @@ import type { DocComment } from "@multica/core/types";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
 import enDocs from "../../locales/en/docs.json";
 
-const { createMock, resolveMock, removeMock, toastError } = vi.hoisted(() => ({
+const { createMock, resolveMock, removeMock, toastError, focusMock } = vi.hoisted(() => ({
   createMock: vi.fn(),
   resolveMock: vi.fn(),
   removeMock: vi.fn(),
   toastError: vi.fn(),
+  focusMock: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
@@ -45,7 +46,7 @@ vi.mock("../../editor", () => ({
       useImperativeHandle(ref, () => ({
         getMarkdown: () => value,
         clearContent: () => setValue(""),
-        focus: () => {},
+        focus: () => focusMock(placeholder),
       }));
       return (
         <textarea
@@ -84,9 +85,15 @@ const discussion = (rootExtra: Partial<DocComment> = {}) =>
   ]);
 
 function mount(props: Partial<Parameters<typeof DocCommentsPanel>[0]> = {}) {
-  const handlers = { onActivate: vi.fn(), onDeactivate: vi.fn(), onDraftDone: vi.fn(), onClose: vi.fn() };
+  const handlers = {
+    onActivate: vi.fn(),
+    onDeactivate: vi.fn(),
+    onDraftDone: vi.fn(),
+    onClearDraft: vi.fn(),
+    onClose: vi.fn(),
+  };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
         <DocCommentsPanel
@@ -101,7 +108,7 @@ function mount(props: Partial<Parameters<typeof DocCommentsPanel>[0]> = {}) {
       </I18nProvider>
     </QueryClientProvider>,
   );
-  return handlers;
+  return { ...handlers, ...view, qc };
 }
 
 it("folds a discussion that is not selected to its first message and a reply count", () => {
@@ -230,4 +237,114 @@ it("keeps the general message when the server fails without a reason for the wri
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 
   await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not post the comment", undefined));
+});
+
+it("renders document-level threads without a quote bar or Text changed tag and resolves from the author row", async () => {
+  resolveMock.mockResolvedValue({});
+  const docLevel = groupDocThreads([
+    comment("doc-c1", { anchorQuote: "", content: "Overall roadmap looks solid" }),
+    comment("doc-c2", { parentId: "doc-c1", authorType: "agent", authorId: "agent-1", anchorQuote: "" }),
+  ]);
+  const { onDeactivate } = mount({
+    threads: docLevel,
+    // Even if passed in missing defensively, a doc-level comment never renders Quote/Text changed.
+    missing: new Set(["doc-c1"]),
+    activeId: "doc-c1",
+  });
+
+  const group = screen.getByRole("group", { name: "Document comment" });
+  expect(group.textContent).toContain("Overall roadmap looks solid");
+  expect(screen.queryByText("Text changed")).toBeNull();
+  expect(group.querySelector(".bg-warning")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(resolveMock).toHaveBeenCalledWith({ commentId: "doc-c1", resolved: true }));
+  await waitFor(() => expect(onDeactivate).toHaveBeenCalled());
+});
+
+it("posts a document-level comment directly from the docked bottom composer, including from an empty panel", async () => {
+  createMock.mockResolvedValue(comment("new-doc-c1", { anchorQuote: "" }));
+  const { onDraftDone } = mount({ threads: [], focusRequest: 1 });
+
+  expect(screen.getByText(/Comment on this doc below/)).toBeTruthy();
+  expect(focusMock).toHaveBeenCalledWith("Comment on this doc, or @ someone...");
+
+  const box = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
+  fireEvent.change(box, { target: { value: "Add pricing tiers to section 3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+  await waitFor(() =>
+    expect(createMock).toHaveBeenCalledWith({ content: "Add pricing tiers to section 3" }),
+  );
+  await waitFor(() => expect(onDraftDone).toHaveBeenCalledWith("new-doc-c1"));
+});
+
+it("attaches a selection quote to the unified composer and preserves typed text when clearing the quote", () => {
+  const draft = { quote: QUOTE, prefix: "before ", suffix: " after" };
+  const { onClearDraft, rerender, qc } = mount({ threads: [], draft });
+
+  expect(screen.getByText(QUOTE)).toBeTruthy();
+  const box = screen.getByRole("textbox", { name: "Add a comment, or @ someone..." });
+  fireEvent.change(box, { target: { value: "Actually this applies to the whole doc" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove quote" }));
+  expect(onClearDraft).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={[]}
+          missing={new Set()}
+          activeId={null}
+          draft={null}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onDraftDone={vi.fn()}
+          onClearDraft={onClearDraft}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  // Typed text survives detaching the quote because it stays the same mounted composer.
+  const docBox = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
+  expect((docBox as HTMLTextAreaElement).value).toBe("Actually this applies to the whole doc");
+});
+
+it("hides the docked composer on Resolved while keeping an in-progress draft and refocuses on focusRequest", () => {
+  const { rerender, qc } = mount({ threads: [] });
+  const box = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
+  fireEvent.change(box, { target: { value: "Draft kept across tab switch" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Resolved 0" }));
+  expect(screen.queryByRole("textbox", { name: "Comment on this doc, or @ someone..." })).toBeNull();
+
+  focusMock.mockClear();
+  rerender(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocCommentsPanel
+          docId="d1"
+          threads={[]}
+          missing={new Set()}
+          activeId={null}
+          draft={null}
+          focusRequest={1}
+          onActivate={vi.fn()}
+          onDeactivate={vi.fn()}
+          onDraftDone={vi.fn()}
+          onClearDraft={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  // focusRequest flips back to Open, restores the composer with its draft intact, and focuses once visible.
+  const restored = screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." });
+  expect((restored as HTMLTextAreaElement).value).toBe("Draft kept across tab switch");
+  expect(focusMock).toHaveBeenCalledTimes(1);
 });

@@ -85,7 +85,8 @@
     "current": "Actuelle",
     "restore": "Restaurer cette version",
     "loading": "Chargement...",
-    "from_discussion": "Depuis le commentaire : {{quote}}"
+    "from_discussion": "Depuis le commentaire : {{quote}}",
+    "from_doc_discussion": "Depuis un commentaire du document"
   },
   "not_found": {
     "title": "Document introuvable",
@@ -105,6 +106,9 @@
     "quote_changed": "Texte modifié",
     "reply_placeholder": "Répondre, ou mentionner avec @…",
     "new_placeholder": "Ajouter un commentaire, ou @ pour mentionner quelqu'un...",
+    "doc_placeholder": "Commenter ce document, ou @ pour mentionner...",
+    "clear_quote": "Retirer la citation",
+    "doc_comment_label": "Commentaire du document",
     "submit": "Commenter",
     "reply": "Répondre",
     "cancel": "Annuler",
@@ -114,7 +118,7 @@
     "resolved_by": "Résolu par {{name}}",
     "replies_one": "{{count}} réponse",
     "replies_other": "{{count}} réponses",
-    "empty_open": "Aucun commentaire ouvert. Sélectionnez du texte et choisissez Commenter pour en lancer un.",
+    "empty_open": "Aucun commentaire ouvert pour l'instant. Commentez ce document ci-dessous ou sélectionnez du texte pour commenter un passage.",
     "empty_resolved": "Aucun commentaire résolu.",
     "errors": {
       "save": "Impossible de publier le commentaire",
@@ -148,7 +152,7 @@
       },
       "agents": {
         "title": "@ un agent pour continuer",
-        "description": "Commentez un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
+        "description": "Commentez le document ou un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
       },
       "history": {
         "title": "Chaque changement se restaure",

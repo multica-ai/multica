@@ -48,26 +48,95 @@ export function groupDocThreads(comments: readonly DocComment[]): DocThread[] {
   return [...threads.values()];
 }
 
+function DraftQuoteBar({
+  quote,
+  reduceMotion,
+  onClear,
+}: {
+  quote: string;
+  reduceMotion: boolean;
+  onClear: () => void;
+}) {
+  const { t } = useT("docs");
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      data-composer-quote
+      inert={!isPresent || undefined}
+      initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        transitionEnd: { overflow: "visible" },
+      }}
+      exit={
+        reduceMotion
+          ? undefined
+          : {
+              opacity: 0,
+              height: 0,
+              overflow: "hidden",
+              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+            }
+      }
+      transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+    >
+      <div className="mb-1 flex items-center gap-2 border-b border-border/70 pb-1.5 pt-1">
+        <span aria-hidden className="my-0.5 w-0.5 shrink-0 self-stretch rounded-full bg-warning" />
+        <p className="min-w-0 flex-1 line-clamp-2 text-caption text-muted-foreground">{quote}</p>
+        <IconButton
+          size="icon-xs"
+          variant="ghost"
+          label={t(($) => $.comments.clear_quote)}
+          className="shrink-0 text-muted-foreground"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onClear}
+        >
+          <X />
+        </IconButton>
+      </div>
+    </motion.div>
+  );
+}
+
 function Composer({
   placeholder,
   submitLabel,
   autoFocus,
+  focusRequest = 0,
+  visible = true,
+  quote,
+  onClearQuote,
   onSubmit,
   onCancel,
+  className = "mt-3",
 }: {
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
+  focusRequest?: number;
+  visible?: boolean;
+  quote?: string;
+  onClearQuote?: () => void;
   onSubmit: (content: string) => Promise<unknown>;
   onCancel?: () => void;
+  className?: string;
 }) {
   const { t } = useT("docs");
+  const reduceMotion = useReducedMotion();
   const ref = useRef<ContentEditorRef>(null);
+  const handledFocusRef = useRef(0);
   const [empty, setEmpty] = useState(true);
   const [pending, setPending] = useState(false);
   useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+    if (autoFocus && visible) ref.current?.focus();
+  }, [autoFocus, visible]);
+  useEffect(() => {
+    if (visible && focusRequest > handledFocusRef.current) {
+      handledFocusRef.current = focusRequest;
+      ref.current?.focus();
+    }
+  }, [visible, focusRequest]);
   const submit = () => {
     const submitted = ref.current?.getMarkdown() ?? "";
     const content = submitted.trim();
@@ -91,36 +160,56 @@ function Composer({
     );
   };
   return (
-    <div className="mt-3 flex items-end gap-1 rounded-lg border border-input bg-background py-1 pr-1 pl-2.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 motion-reduce:transition-none">
-      <ContentEditor
-        ref={ref}
-        defaultValue=""
-        placeholder={placeholder}
-        mentionHideGuests
-        mentionHideSquads
-        onUpdate={(md) => setEmpty(!md.trim())}
-        onSubmit={submit}
-        debounceMs={0}
-        className="max-h-48 min-h-7 min-w-0 flex-1 overflow-y-auto py-1 text-body"
-      />
-      {onCancel && (
-        <Button size="xs" variant="ghost" className="mb-0.5" onClick={onCancel}>
-          {t(($) => $.comments.cancel)}
-        </Button>
+    <div
+      className={cn(
+        "rounded-lg border border-input bg-background py-1 pr-1 pl-2.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 motion-reduce:transition-none",
+        className,
       )}
-      <SubmitButton
-        className={QUIET_SEND_CLASS}
-        onClick={submit}
-        disabled={empty}
-        loading={pending}
-        ariaLabel={submitLabel}
-        tooltip={
-          <>
-            {submitLabel}
-            <ActionShortcutKeycaps action="send" />
-          </>
-        }
-      />
+    >
+      <AnimatePresence initial={false}>
+        {quote && onClearQuote && (
+          <DraftQuoteBar
+            key="draft-quote"
+            quote={quote}
+            reduceMotion={reduceMotion}
+            onClear={() => {
+              onClearQuote();
+              ref.current?.focus();
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <div className="flex items-end gap-1">
+        <ContentEditor
+          ref={ref}
+          defaultValue=""
+          placeholder={placeholder}
+          mentionHideGuests
+          mentionHideSquads
+          onUpdate={(md) => setEmpty(!md.trim())}
+          onSubmit={submit}
+          debounceMs={0}
+          className="max-h-48 min-h-7 min-w-0 flex-1 overflow-y-auto py-1 text-body"
+        />
+        {onCancel && (
+          <Button size="xs" variant="ghost" className="mb-0.5" onClick={onCancel}>
+            {t(($) => $.comments.cancel)}
+          </Button>
+        )}
+        <SubmitButton
+          className={QUIET_SEND_CLASS}
+          onClick={submit}
+          disabled={empty}
+          loading={pending}
+          ariaLabel={submitLabel}
+          tooltip={
+            <>
+              {submitLabel}
+              <ActionShortcutKeycaps action="send" />
+            </>
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -128,12 +217,15 @@ function Composer({
 function Message({
   comment,
   clamp,
+  actions,
   onDelete,
   className,
 }: {
   comment: DocComment;
   /** A folded discussion shows the start of its first message only. */
   clamp?: boolean;
+  /** Thread-level actions placed on the author row when the discussion has no quote header. */
+  actions?: ReactNode;
   onDelete?: () => void;
   className?: string;
 }) {
@@ -144,23 +236,28 @@ function Message({
     <div className={cn("group/message", className)}>
       <div className="flex h-5 items-center gap-2">
         <ActorAvatar actorType={comment.authorType} actorId={comment.authorId} size="sm" />
-        <span className="truncate text-label font-medium text-foreground">
+        <span className="min-w-0 truncate text-label font-medium text-foreground">
           {getActorName(comment.authorType, comment.authorId)}
         </span>
         <span className="shrink-0 text-caption text-muted-foreground">{timeAgo(comment.createdAt)}</span>
-        {onDelete && (
-          <IconButton
-            size="icon-xs"
-            variant="ghost"
-            label={t(($) => $.comments.delete)}
-            className="-mr-1 ml-auto text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/message:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-          >
-            <Trash2 />
-          </IconButton>
+        {(onDelete || actions) && (
+          <div className="-mr-1 ml-auto flex shrink-0 items-center gap-0.5">
+            {onDelete && (
+              <IconButton
+                size="icon-xs"
+                variant="ghost"
+                label={t(($) => $.comments.delete)}
+                className="text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/message:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete();
+                }}
+              >
+                <Trash2 />
+              </IconButton>
+            )}
+            {actions}
+          </div>
         )}
       </div>
       <div className={cn("mt-0.5 pl-7 text-body", clamp && "line-clamp-2")}>
@@ -296,6 +393,7 @@ function ThreadCard({
   const remove = useDeleteDocComment(docId);
   const ref = useRef<HTMLDivElement>(null);
   const resolved = !!thread.root.resolvedAt;
+  const hasQuote = thread.root.anchorQuote.trim().length > 0;
   const scrollIntoView = () => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -349,7 +447,7 @@ function ThreadCard({
     <div
       ref={ref}
       role="group"
-      aria-label={thread.root.anchorQuote}
+      aria-label={hasQuote ? thread.root.anchorQuote : t(($) => $.comments.doc_comment_label)}
       data-thread-id={thread.root.id}
       tabIndex={active ? undefined : 0}
       // Clicks inside the open discussion (its reply box, its buttons) must not
@@ -369,12 +467,15 @@ function ThreadCard({
         active ? "border-input shadow-menu" : "cursor-pointer hover:border-input",
       )}
     >
-      <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
-        {action}
-      </Quote>
+      {hasQuote && (
+        <Quote text={thread.root.anchorQuote} missing={missing} painted={!resolved || active}>
+          {action}
+        </Quote>
+      )}
       <Message
         comment={thread.root}
         clamp={!active}
+        actions={hasQuote ? undefined : action}
         onDelete={own(thread.root) ? () => void del(thread.root) : undefined}
       />
       <Reveal show={active} onShown={scrollIntoView}>
@@ -418,8 +519,9 @@ const NO_RUNS: DocTaskRun[] = [];
 
 /**
  * The doc's discussions, beside the text. Open and resolved discussions sit
- * on separate tabs; a discussion being started from a selection appears on
- * top until it is sent or cancelled. Only the selected discussion unfolds.
+ * on separate tabs; the docked composer at the bottom starts a document-level
+ * discussion or attaches a selected passage when one was quoted. Only the
+ * selected discussion unfolds.
  */
 function ThreadPresenceSlot({
   children,
@@ -461,9 +563,11 @@ export function DocCommentsPanel({
   missing,
   activeId,
   draft,
+  focusRequest = 0,
   onActivate,
   onDeactivate,
   onDraftDone,
+  onClearDraft,
   onClose,
 }: {
   docId: string;
@@ -471,9 +575,11 @@ export function DocCommentsPanel({
   missing: ReadonlySet<string>;
   activeId: string | null;
   draft: DocAnchor | null;
+  focusRequest?: number;
   onActivate: (id: string) => void;
   onDeactivate: () => void;
   onDraftDone: (createdId: string | null) => void;
+  onClearDraft?: () => void;
   onClose: () => void;
 }) {
   const { t } = useT("docs");
@@ -492,7 +598,11 @@ export function DocCommentsPanel({
   useEffect(() => {
     if (draft) setTab("open");
   }, [draft]);
+  useEffect(() => {
+    if (focusRequest > 0) setTab("open");
+  }, [focusRequest]);
   const shown = tab === "open" ? open : resolved;
+  const clearDraft = onClearDraft ?? (() => onDraftDone(null));
   return (
     <aside
       aria-label={t(($) => $.comments.title)}
@@ -537,31 +647,13 @@ export function DocCommentsPanel({
           <X />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel [--sb-pad:0.75rem] py-3">
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel [--sb-pad:0.75rem] py-3",
+          shown.length === 0 ? "flex flex-col items-center justify-center" : "space-y-2.5",
+        )}
+      >
         <AnimatePresence initial={false}>
-          {draft && tab === "open" && (
-            <ThreadPresenceSlot key="doc-comment-draft" reduceMotion={reduceMotion}>
-              <div className="rounded-lg border border-input bg-card px-3 py-2.5 shadow-menu">
-                <Quote text={draft.quote} />
-                <Composer
-                  autoFocus
-                  placeholder={t(($) => $.comments.new_placeholder)}
-                  submitLabel={t(($) => $.comments.submit)}
-                  onCancel={() => onDraftDone(null)}
-                  onSubmit={(content) =>
-                    create
-                      .mutateAsync({
-                        content,
-                        anchorQuote: draft.quote,
-                        anchorPrefix: draft.prefix,
-                        anchorSuffix: draft.suffix,
-                      })
-                      .then((c) => onDraftDone(c.id))
-                  }
-                />
-              </div>
-            </ThreadPresenceSlot>
-          )}
           {shown.map((thread) => (
             <ThreadPresenceSlot key={thread.root.id} reduceMotion={reduceMotion}>
               <ThreadCard
@@ -585,11 +677,40 @@ export function DocCommentsPanel({
             </ThreadPresenceSlot>
           ))}
         </AnimatePresence>
-        {!draft && shown.length === 0 && (
-          <p className="px-1 py-6 text-center text-caption text-muted-foreground">
+        {shown.length === 0 && (
+          <p className="max-w-[260px] px-2 py-6 text-center text-caption leading-relaxed text-muted-foreground">
             {tab === "open" ? t(($) => $.comments.empty_open) : t(($) => $.comments.empty_resolved)}
           </p>
         )}
+      </div>
+      {/* Keep the composer mounted while peeking at Resolved so an in-progress draft survives tab switches. */}
+      <div hidden={tab !== "open"} data-doc-comment-composer className="shrink-0 border-t bg-background p-3">
+        <Composer
+          className=""
+          autoFocus={!!draft}
+          focusRequest={focusRequest}
+          visible={tab === "open"}
+          quote={draft?.quote}
+          onClearQuote={clearDraft}
+          placeholder={
+            draft ? t(($) => $.comments.new_placeholder) : t(($) => $.comments.doc_placeholder)
+          }
+          submitLabel={t(($) => $.comments.submit)}
+          onSubmit={(content) =>
+            create
+              .mutateAsync(
+                draft
+                  ? {
+                      content,
+                      anchorQuote: draft.quote,
+                      anchorPrefix: draft.prefix,
+                      anchorSuffix: draft.suffix,
+                    }
+                  : { content },
+              )
+              .then((c) => onDraftDone(c.id))
+          }
+        />
       </div>
     </aside>
   );

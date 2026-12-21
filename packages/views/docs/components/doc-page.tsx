@@ -48,6 +48,12 @@ import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWS } from "@multica/core/realtime";
 import { useWorkspacePaths } from "@multica/core/paths";
+import {
+  createShortcutChord,
+  isPortalLayerShortcutTarget,
+  isShortcutRecorderTarget,
+  shortcutMatchesEvent,
+} from "@multica/core/shortcuts";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { isImeComposing } from "@multica/core/utils";
 import type { Doc } from "@multica/core/types";
@@ -58,6 +64,7 @@ import {
   type ContentEditorRef,
 } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
@@ -302,6 +309,8 @@ function DocPageSkeleton({
 // Count Unicode code points just like fieldlimit.DocLiveMaxChars. Most
 // drafts fit even in UTF-16 units, so they need no scan.
 const LIVE_MAX_CHARS = 65_536;
+const DOC_COMMENT_SHORTCUT = createShortcutChord("M", { primary: true, alt: true });
+const DRAFT_HIGHLIGHT_ID = "__doc_comment_draft__";
 function overLiveLimit(text: string) {
   if (text.length <= LIVE_MAX_CHARS) return false;
   let count = 0;
@@ -414,25 +423,42 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const [commentsOpen, setCommentsOpen] = useState(!!linkedThread);
   const [activeThread, setActiveThread] = useState<string | null>(linkedThread);
   const [newAnchor, setNewAnchor] = useState<DocAnchor | null>(null);
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   useEffect(() => {
     if (!linkedThread) return;
     setCommentsOpen(true);
     setActiveThread(linkedThread);
   }, [linkedThread]);
   const openThreads = threads.filter((th) => !th.root.resolvedAt);
-  const anchored = useMemo(
-    () =>
-      threads
-        .filter((th) => !th.root.resolvedAt || th.root.id === activeThread)
-        .map((th) => ({
-          id: th.root.id,
-          quote: th.root.anchorQuote,
-          prefix: th.root.anchorPrefix,
-          suffix: th.root.anchorSuffix,
-        })),
-    [threads, activeThread],
+  const anchored = useMemo(() => {
+    const list = threads
+      .filter(
+        (th) =>
+          th.root.anchorQuote.trim().length > 0 &&
+          (!th.root.resolvedAt || th.root.id === activeThread),
+      )
+      .map((th) => ({
+        id: th.root.id,
+        quote: th.root.anchorQuote,
+        prefix: th.root.anchorPrefix,
+        suffix: th.root.anchorSuffix,
+      }));
+    if (newAnchor) {
+      list.push({
+        id: DRAFT_HIGHLIGHT_ID,
+        quote: newAnchor.quote,
+        prefix: newAnchor.prefix,
+        suffix: newAnchor.suffix,
+      });
+    }
+    return list;
+  }, [threads, activeThread, newAnchor]);
+  const highlights = useDocCommentHighlights(
+    bodyRef,
+    anchored,
+    newAnchor ? DRAFT_HIGHLIGHT_ID : activeThread,
+    bodyKey,
   );
-  const highlights = useDocCommentHighlights(bodyRef, anchored, activeThread, bodyKey);
   const activateThread = (id: string) => {
     setActiveThread(id);
     setCommentsOpen(true);
@@ -453,18 +479,50 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
         setNewAnchor(anchor);
         setActiveThread(null);
         setCommentsOpen(true);
+        setComposerFocusRequest((n) => n + 1);
         return true;
       },
     }),
     [t],
   );
+  // Mod+Alt+M starts a comment anywhere on the doc: attaches the current text
+  // selection when present, or focuses the document-level composer otherwise.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        isImeComposing(event) ||
+        isShortcutRecorderTarget(event.target) ||
+        isPortalLayerShortcutTarget(event.target)
+      ) {
+        return;
+      }
+      if (!shortcutMatchesEvent(DOC_COMMENT_SHORTCUT, event)) return;
+      event.preventDefault();
+      const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
+      const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
+      if (anchor) {
+        if (docAnchorTooLong(anchor)) {
+          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+          return;
+        }
+        window.getSelection()?.collapseToEnd();
+        setNewAnchor(anchor);
+      }
+      setActiveThread(null);
+      setCommentsOpen(true);
+      setComposerFocusRequest((n) => n + 1);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [t]);
   // A click inside highlighted text opens its discussion; a click anywhere
   // else in the text lets go of the open one.
   const onBodyClick = () => {
     const selection = window.getSelection();
     if (!selection?.isCollapsed || !selection.anchorNode) return;
     const id = highlights.threadAt(selection.anchorNode, selection.anchorOffset);
-    if (id) {
+    if (id && id !== DRAFT_HIGHLIGHT_ID) {
       setActiveThread(id);
       setCommentsOpen(true);
     } else {
@@ -535,7 +593,11 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
             </span>
             )}
             {isPrivate && <DocVisibilityPopover docId={doc.id} />}
-            <TooltipHint label={t(($) => $.comments.title)} side="bottom">
+            <TooltipHint
+              label={t(($) => $.comments.title)}
+              shortcut={<ShortcutKeycaps shortcut={DOC_COMMENT_SHORTCUT} className="ml-1.5" />}
+              side="bottom"
+            >
               <Button
                 size={openThreads.length > 0 ? "sm" : "icon-sm"}
                 variant="ghost"
@@ -545,7 +607,16 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                   openThreads.length > 0 && "px-2",
                   commentsOpen && "bg-surface-selected text-foreground",
                 )}
-                onClick={() => setCommentsOpen((open) => !open)}
+                onClick={() => {
+                  const next = !commentsOpen;
+                  setCommentsOpen(next);
+                  if (!next) {
+                    setNewAnchor(null);
+                    setComposerFocusRequest(0);
+                  } else if (openThreads.length === 0) {
+                    setComposerFocusRequest((n) => n + 1);
+                  }
+                }}
               >
                 <MessageSquare className="size-4" />
                 <span className="sr-only">{t(($) => $.comments.title)}</span>
@@ -798,15 +869,18 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
               missing={highlights.missing}
               activeId={activeThread}
               draft={newAnchor}
+              focusRequest={composerFocusRequest}
               onActivate={activateThread}
               onDeactivate={() => setActiveThread(null)}
               onDraftDone={(id) => {
                 setNewAnchor(null);
                 if (id) setActiveThread(id);
               }}
+              onClearDraft={() => setNewAnchor(null)}
               onClose={() => {
                 setCommentsOpen(false);
                 setNewAnchor(null);
+                setComposerFocusRequest(0);
               }}
             />
           </DocCommentsDrawer>

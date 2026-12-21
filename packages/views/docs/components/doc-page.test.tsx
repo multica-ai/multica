@@ -1,8 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useDocDraftStore } from "@multica/core/docs";
+import { getShortcutPlatform } from "@multica/core/shortcuts";
 import type { Doc } from "@multica/core/types";
 import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
 import {
@@ -15,12 +17,13 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live, collabState, editorProps, toastError } = vi.hoisted(() => ({
+const { apiMock, live, collabState, editorProps, toastError, composerFocusCalls } = vi.hoisted(() => ({
   editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
   toastError: vi.fn(),
+  composerFocusCalls: [] as string[],
   apiMock: {
     getDoc: vi.fn(), listDocTree: vi.fn(),
-    listDocComments: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
+    listDocComments: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
   },
   live: { answer: undefined as unknown },
   collabState: { value: { mode: "checking" } as Record<string, unknown> },
@@ -53,21 +56,30 @@ vi.mock("../../navigation", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock("../../editor", () => ({
-  ContentEditor: ({ value, onUpdate, selectionAction }: {
-    value: string;
-    onUpdate: (value: string) => void;
+  ContentEditor: forwardRef<unknown, {
+    value?: string;
+    placeholder?: string;
+    onUpdate?: (value: string) => void;
     selectionAction?: { onSelect: () => boolean | void };
-  }) => {
-    editorProps.selectionAction = selectionAction;
-    return (
-      <>
-        <textarea aria-label="Body" value={value} onChange={(event) => onUpdate(event.target.value)} />
-        <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
-          <p>{value}</p>
-        </div>
-      </>
-    );
-  },
+  }>(function ContentEditor({ value = "", placeholder, onUpdate, selectionAction }, ref) {
+    useImperativeHandle(ref, () => ({
+      getMarkdown: () => value,
+      clearContent: () => {},
+      focus: () => composerFocusCalls.push(placeholder ?? ""),
+    }));
+    if (selectionAction) {
+      editorProps.selectionAction = selectionAction;
+      return (
+        <>
+          <textarea aria-label="Body" value={value} onChange={(event) => onUpdate?.(event.target.value)} />
+          <div className="ProseMirror" contentEditable suppressContentEditableWarning data-testid="prose">
+            <p>{value}</p>
+          </div>
+        </>
+      );
+    }
+    return <textarea aria-label={placeholder ?? "Editor"} defaultValue={value} onChange={(e) => onUpdate?.(e.target.value)} />;
+  }),
   ReadonlyContent: ({ content }: { content: string }) => <div data-testid="readonly">{content}</div>,
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
@@ -105,12 +117,14 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
+  composerFocusCalls.length = 0;
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
   collabState.value = { mode: "checking" };
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
   apiMock.listDocComments.mockResolvedValue([]);
+  apiMock.listDocTaskRuns.mockResolvedValue([]);
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
@@ -309,4 +323,75 @@ it("shows Saved and data-doc-mode=solo when editing solo", async () => {
   const { container } = mount(doc.content);
   expect(await screen.findByText("Saved")).toBeTruthy();
   expect(container.querySelector('[data-doc-mode="solo"]')).not.toBeNull();
+});
+
+it("auto-focuses the docked composer when opening an empty comments panel and leaves focus alone when open comments exist", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  mount(doc.content);
+  await screen.findByTestId("prose");
+
+  fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+  await screen.findByRole("complementary", { name: "Comments" });
+  expect(composerFocusCalls).toContain("Comment on this doc, or @ someone...");
+
+  cleanup();
+  composerFocusCalls.length = 0;
+  apiMock.listDocComments.mockResolvedValue([
+    {
+      id: "c-doc",
+      docId: doc.id,
+      parentId: null,
+      authorType: "member",
+      authorId: "reviewer",
+      content: "Whole doc feedback",
+      anchorQuote: "",
+      anchorPrefix: "",
+      anchorSuffix: "",
+      resolvedAt: null,
+      resolvedByType: null,
+      resolvedById: null,
+      createdAt: "2026-11-18T00:00:00Z",
+      updatedAt: "2026-11-18T00:00:00Z",
+    },
+  ]);
+
+  mount(doc.content);
+  await screen.findByRole("button", { name: /Comments/ });
+  await waitFor(() => expect(screen.getByRole("button", { name: /Comments/ }).textContent).toContain("1"));
+
+  fireEvent.click(screen.getByRole("button", { name: /Comments/ }));
+  const card = await screen.findByRole("group", { name: "Document comment" });
+  expect(card.textContent).toContain("Whole doc feedback");
+  expect(screen.queryByText("Text changed")).toBeNull();
+  expect(composerFocusCalls).toHaveLength(0);
+});
+
+it("handles Mod+Alt+M to open the doc-level composer without a selection and attach a quote with a selection", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+
+  mount("Release steps for Q2");
+  const paragraph = (await screen.findByTestId("prose")).querySelector("p")!;
+  window.getSelection()!.removeAllRanges();
+
+  const primaryMod = getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+
+  // Without selection: opens panel and focuses document-level composer.
+  fireEvent.keyDown(window, { key: "m", code: "KeyM", ...primaryMod, altKey: true });
+  await screen.findByRole("complementary", { name: "Comments" });
+  expect(screen.getByRole("textbox", { name: "Comment on this doc, or @ someone..." })).toBeTruthy();
+  expect(composerFocusCalls.at(-1)).toBe("Comment on this doc, or @ someone...");
+
+  // With selection inside the doc body: attaches the selected text to the same bottom composer.
+  const range = document.createRange();
+  range.setStart(paragraph.firstChild!, 0);
+  range.setEnd(paragraph.firstChild!, "Release steps".length);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+
+  fireEvent.keyDown(window, { key: "m", code: "KeyM", ...primaryMod, altKey: true });
+  await waitFor(() => expect(screen.getByText("Release steps")).toBeTruthy());
+  expect(screen.getByRole("textbox", { name: "Add a comment, or @ someone..." })).toBeTruthy();
 });
