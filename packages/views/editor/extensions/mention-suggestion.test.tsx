@@ -2300,5 +2300,283 @@ describe("MentionList cancelled demotion", () => {
       });
       expect(command).not.toHaveBeenCalled();
     });
+
+    it("resets selection to the first item when typing narrows the query and never lets async results resurrect an earlier pick (MUL-11660)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-101", identifier: "MUL-101", title: "Investigate sync retry", status: "in_progress" },
+          { id: "i-202", identifier: "MUL-202", title: "Refresh onboarding copy", status: "done" },
+          { id: "i-303", identifier: "MUL-303", title: "Update export layout", status: "done" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const initialItems: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "Investigate sync retry", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Refresh onboarding copy", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={initialItems} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Simulate selecting MUL-202 while the empty `@` list is open.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+
+      // User types "xeo": sync matches only Xeon; MUL-202 returns asynchronously from server search.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "a-xeon", label: "Xeon", type: "agent" }]}
+            query="xeo"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      // Once async server search brings MUL-202 back into the list, Xeon MUST stay selected.
+      await waitFor(() => {
+        expect(screen.getByText("MUL-202")).toBeInTheDocument();
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("does not resurrect a previous query selection when backspacing back to that query", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "Xeon task", type: "issue", status: "in_progress" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-101");
+
+      // Type "n" ("xeon"), then backspace back to "xeo".
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeon" command={command} />
+        </I18nWrapper>,
+      );
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("resets selection across trailing-space edits and backspace so a filtered-out actor never reclaims highlight", () => {
+      const bothActors: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "a-xeonic", label: "Xeonic", type: "agent" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeonic");
+
+      // Typing a trailing space narrows sync actor filtering so Xeonic leaves the list.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "i-101", label: "MUL-101", description: "xeo follow-up", type: "issue", status: "todo" }]}
+            query="xeo "
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      // Backspacing to "xeo" brings Xeonic back, but selection MUST stay on the first item (Xeon).
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("resets selection to the first item when re-clicking the already active category tab", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-101");
+
+      // Re-clicking the active "All" tab resets selection back to the first item.
+      const allTab = screen.getByRole("tab", { name: /^All$/i });
+      expect(allTab).toHaveAttribute("aria-selected", "true");
+      fireEvent.click(allTab);
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("ignores synthetic mouseenter and stationary mousemove, selecting on hover only after real pointer movement (MUL-11660)", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      const selectedText = () =>
+        rowButtons().find((b) => b.dataset.selected === "true")?.textContent ?? "";
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+
+      expect(selectedText()).toContain("Xeon");
+
+      // Synthetic mouseenter (e.g. popup opens/expands under a stationary cursor) must NOT steal selection.
+      fireEvent.mouseEnter(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // First stationary mousemove (e.g. Blink's fake mousemove with zero displacement) establishes baseline only.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Repeated identical-coordinate mousemove (e.g. async popup growth) stays ignored.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Genuine pointer movement selects the hovered row.
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-202");
+
+      // Keyboard navigation is not hijacked by a subsequent stationary mousemove under the cursor.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowUp" }) });
+      });
+      expect(selectedText()).toContain("MUL-101");
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-101");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-101", label: "MUL-101" }));
+    });
+
+    it("selects immediately on the first mousemove into a row when the browser reports real pointer displacement", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Pointer started 1px outside the popup before open and moved 1px directly into row 3.
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      const moveEvent = new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: 200,
+        clientY: 300,
+      });
+      Object.defineProperty(moveEvent, "movementX", { value: 1 });
+      Object.defineProperty(moveEvent, "movementY", { value: 0 });
+      fireEvent(row202, moveEvent);
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-202", label: "MUL-202" }));
+    });
+
+    it("selects on the first mousemove inside a row when the pointer moved from outside the popup", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="xeo" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      // Pointer moves outside the popup first, then enters row 202.
+      fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+    });
   });
 });

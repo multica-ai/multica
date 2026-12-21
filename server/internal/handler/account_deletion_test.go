@@ -897,7 +897,7 @@ func TestChatRunLogBatchCannotOutliveThePurge(t *testing.T) {
 			return
 		}
 		defer tx.Rollback(ctx)
-		if _, err := deleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
+		if _, err := service.DeleteChatSessionRows(ctx, testHandler.Queries.WithTx(tx), session); err != nil {
 			purged <- err
 			return
 		}

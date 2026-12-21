@@ -3054,6 +3054,16 @@ func TestCodexTurnInput(t *testing.T) {
 	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
 	}
+
+	// When a fresh fallback baseline is provided, resume fallback switches to
+	// the full baseline prompt while a successful resume keeps the slim prompt.
+	const fullBaseline = "do the task\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, false, chatNotice)); got != chatNotice+fullBaseline {
+		t.Errorf("codexTurnInputWithFallback on fallback = %q, want %q", got, chatNotice+fullBaseline)
+	}
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, true, chatNotice)); got != prompt {
+		t.Errorf("codexTurnInputWithFallback on resumed = %q, want %q", got, prompt)
+	}
 }
 
 // TestCodexTurnInputNoticeMatchesWhatTheSurfaceLost is the MUL-5722 half of the

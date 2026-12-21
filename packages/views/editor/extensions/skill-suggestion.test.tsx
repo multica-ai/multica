@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
@@ -13,6 +13,7 @@ import {
   createSkillSuggestionExtension,
   isDollarBoundary,
   SkillPickerList,
+  type SkillPickerListRef,
 } from "./skill-suggestion";
 import {
   armSuggestionTrigger,
@@ -100,6 +101,44 @@ describe("SkillPickerList modes", () => {
       </I18nWrapper>,
     );
     expect(screen.getByText(enEditor.skill_picker.group_workspace_reference)).toBeInTheDocument();
+  });
+
+  it("resets selection on query change and ignores stationary hover", () => {
+    const multiItems = [
+      { id: "s1", label: "pr-review", description: "Review", group: "agent" as const },
+      { id: "s4", label: "ui-design-mocks", description: "Mocks", group: "workspace" as const },
+    ];
+    const command = vi.fn();
+    const ref = createRef<SkillPickerListRef>();
+    const { container, rerender } = render(
+      <I18nWrapper>
+        <SkillPickerList ref={ref} items={multiItems} query="" command={command} mode="execute" />
+      </I18nWrapper>,
+    );
+
+    const selectedText = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.dataset.selected === "true",
+      )?.textContent ?? "";
+
+    const secondBtn = container.querySelectorAll<HTMLButtonElement>("button")[1]!;
+    fireEvent.mouseEnter(secondBtn, { clientX: 60, clientY: 60 });
+    fireEvent.mouseMove(secondBtn, { clientX: 60, clientY: 60 });
+    expect(selectedText()).toContain("$pr-review");
+
+    fireEvent.mouseMove(secondBtn, { clientX: 65, clientY: 60 });
+    expect(selectedText()).toContain("$ui-design-mocks");
+
+    rerender(
+      <I18nWrapper>
+        <SkillPickerList ref={ref} items={multiItems} query="pr" command={command} mode="execute" />
+      </I18nWrapper>,
+    );
+    expect(selectedText()).toContain("$pr-review");
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", label: "pr-review" }));
   });
 });
 

@@ -135,13 +135,27 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 次に DNS を設定し、Caddy でローカルポートをプロキシします。Caddy が TLS 証明書を取得し、WebSocket を転送します。
 
+どちらの例でもブラウザーはアプリのドメインでログインします。クライアント IP ごとにログイン試行を制限するには、`app.example.com` または `multica.example.com` のサイトブロック内で、残りのパスを処理する `handle` の前に次の設定を追加します。`POST /auth/*` はバックエンドに直接届き、`GET /auth/callback` はフロントエンドが処理します。
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+さらに `.env` の [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) に、バックエンドから見た信頼できるプロキシのアドレスを設定します（単一の IPv4 なら `/32`、IPv6 なら `/128`）。未設定だと Redis がなくてもプロキシ配下の全員に同じ上限が適用されます。例の `/collab` はドキュメントの共同編集に使います。
+
 <Tabs items={["2 つのドメイン", "単一オリジン"]}>
 <Tab value="2 つのドメイン">
 
 ```text
 app.example.com {
     # ブラウザの WebSocket は backend へ直接渡す
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +187,8 @@ multica.example.com {
     }
 
     # ブラウザの realtime WebSocket。web イメージは WS アップグレードを proxy できないため backend へ直接
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }

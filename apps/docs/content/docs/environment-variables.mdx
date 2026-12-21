@@ -250,7 +250,7 @@ Run exactly one collab instance: each open doc lives in that process's memory. K
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab integration switch; enabled by default in compose |
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Base64-encoded 32-byte key (`openssl rand -base64 32`) for [Git connections](/vcs-integration) and webhooks. Without a valid key, the integration can appear with **Connect** disabled. |
 | Key rotation | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Optional previous base64-encoded 32-byte key for zero-downtime rotation of `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Servers seal with the current key and open values sealed under either key |
-| Theme store | `MULTICA_THEME_REGISTRY_URL` | Another registry's `index.json`, such as a fork of the official one; see [Themes and appearance](/themes#self-hosting) |
+| Theme store | `MULTICA_THEME_REGISTRY_URL` | Absolute HTTP or HTTPS URL of the registry’s `index.json`. Leave empty for the official registry. An invalid URL disables the store. See [Themes and appearance](/themes#self-hosting) |
 
 To rotate an integration key without breaking stored connections, deploy the new key in `MULTICA_<NAME>_SECRET_KEY` with the retiring key in `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, re-seal stored rows using `server/cmd/rekey_secrets` (see `server/cmd/rekey_secrets/README.md`), and remove `*_PREVIOUS` after the verification run exits 0.
 

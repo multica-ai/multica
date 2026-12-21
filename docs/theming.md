@@ -10,8 +10,8 @@ Appearance → Theme options**. Themes never run JavaScript.
 > API. They may change without notice until it is declared stable; check
 > this page when a theme stops looking right after an update.
 
-**Settings → Appearance → Manage** lists the themes installed on the device
-and the community theme store; the built-in themes are in the theme picker. Install a theme from the
+**Settings → Appearance → Theme store** lists the themes installed on the device
+and the official and community themes in the store; Default is always in the theme picker. Install a theme from the
 store there, or with **Import theme**, from a `.zip` of the folder or from the
 folder itself, including a theme `.zip` downloaded from a chat or comment
 attachment. Themes are saved on the device, like every other Appearance
@@ -19,10 +19,10 @@ setting; **Remove** on a theme's card deletes it, and goes back to Default
 when it was in use. **Check for updates** looks for new releases of the
 themes installed from the store.
 
-The built-in themes compile to exactly this format and live in
-`packages/core/appearance/built-in-themes.ts`: Pop shows options and CSS,
-GitHub, Blueprint and Notion show fonts, content styling and anchor CSS.
-Duplicating one turns it into a folder you can edit; see
+Official themes such as Pop, GitHub, Blueprint and Notion are published to the
+theme store in this same format: Pop shows options and CSS, while GitHub,
+Blueprint and Notion show fonts, content styling and anchor CSS.
+Duplicating any active theme turns it into a folder you can edit; see
 [Writing a theme](#writing-a-theme).
 
 ## The folder
@@ -61,7 +61,7 @@ most 1 MB.
 | Field | Rules |
 | --- | --- |
 | `apiVersion` | Must be `1`. |
-| `id` | 1–40 characters of `a-z`, `0-9` and `-`. Built-in ids (`default`, `pop`, `github`, `blueprint`, `notion`) are reserved. Importing a theme with an installed id replaces it. |
+| `id` | 1–40 characters of `a-z`, `0-9` and `-`. The built-in id (`default`) is reserved. Importing a theme with an installed id replaces it. |
 | `name` | Required, at most 40 characters. |
 | `author`, `version`, `description` | Optional, shown when installing. |
 | `options` | Up to 24; see [Options](#options). |
@@ -421,9 +421,9 @@ back on.
 
 ## Writing a theme
 
-Start from a built-in theme: pick it in **Settings → Appearance**, then
+Start from Default or an installed theme: pick it in **Settings → Appearance**, then
 choose **Duplicate “…” as a new theme** from the **Import theme** menu. The
-copy gets its own id (`pop-copy`, `pop-copy-2`, …), a manifest with the
+copy gets its own id (`default-copy`, `default-copy-2`, …), a manifest with the
 theme's options, and a `theme.css` with one declaration per line. Importing
 the copy unchanged looks exactly like the original.
 
@@ -439,7 +439,7 @@ Duplicating on Desktop writes the copy straight into this folder and
 opens it. A symlinked folder works too, so a theme can live in its own git
 repository. If a file stops passing its checks, the last version that did
 stays in use and the Appearance page lists the problem. To remove a theme
-from the folder, delete its folder. The folder wins over an imported theme
+from the folder, move its directory or `.zip` elsewhere. The folder wins over an imported theme
 with the same id whenever it is read: on a change and at every start.
 
 ### On the web
@@ -530,7 +530,7 @@ Popover lists (property pickers, search, editor suggestions) highlight the
 selected and hovered row with `--accent` on `--popover`. When the two are
 closer than 1.05:1, the check warns with
 `Popover highlight, dark mode: …`: the selected row would look like every
-other row. The built-in themes keep `--accent` one step off `--popover`,
+other row. The built-in Default theme keeps `--accent` one step off `--popover`,
 with `--surface-hover` set to the same value.
 
 Rules on a slot are applied by specificity, then order, as the browser
@@ -574,11 +574,14 @@ sanitizer as an imported theme.
 
 Each store card shows how many times the theme was downloaded from the
 Multica server it lists on: every install and every update counts once.
-Themes not yet installed are listed most downloaded first. A self-hosted
-server counts its own downloads.
+The store sorts installed and available themes together by download count.
+A self-hosted server counts its own downloads.
 
 A self-hosted server reads the official registry by default.
-`MULTICA_THEME_REGISTRY_URL` points it at another registry's `index.json`.
+Set `MULTICA_THEME_REGISTRY_URL` to the absolute HTTP or HTTPS URL of another
+registry's `index.json` to override it. If the URL is malformed, the server
+starts with the store disabled and logs `theme store: turned off`. Correct
+or clear the variable and restart the server with the new configuration.
 
 ## Variable reference
 

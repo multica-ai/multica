@@ -23,7 +23,7 @@ The same issue can be handed to different agents in turn, or run again after a f
 
 ## Trigger sources
 
-Each of the following triggers a run:
+These actions and events can start a run.
 
 - Assigning an issue to an agent or a squad.
 - Mentioning an agent in a comment.
@@ -31,7 +31,9 @@ Each of the following triggers a run:
 - An Autopilot firing on a schedule or from an external event.
 - An [issue wakeup](/issue-wakeups) firing on its event, time, or condition.
 
-The agent gets different context depending on the entry point, but execution works the same way: Multica creates a run, a runtime claims it, and the runtime invokes the AI coding tool the agent is configured with.
+If the agent is already working, a [comment](/mentioning-agents) or [chat message](/chat) can join the current run. In Chat, **Steer** adds guidance to that run. **Queue** saves the message for a new run after the current reply ends.
+
+For a new run, Multica passes along the context from the trigger. A runtime claims the run and invokes the agent’s configured AI coding tool.
 
 ## Execution lifecycle
 

@@ -220,7 +220,6 @@
       "title": "Tema",
       "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
       "default": "Padrão",
-      "pop": "Pop",
       "built_in": "Integrado",
       "installed": "Instalado",
       "remove": "Remover {{name}}",
@@ -254,8 +253,10 @@
     },
     "store": {
       "manage": "Gerenciar",
+      "open": "Loja de temas",
+      "browse": "Explorar loja de temas...",
       "title": "Temas",
-      "description": "Os temas que você instalou e os temas criados pela comunidade.",
+      "description": "Os temas que você instalou, além de temas oficiais e da comunidade.",
       "description_local": "Os temas que você instalou.",
       "search": "Buscar temas",
       "installed_only": "Mostrar apenas instalados",
@@ -283,7 +284,7 @@
       "installed_toast": "“{{name}}” instalado.",
       "updated": "“{{name}}” atualizado para {{version}}.",
       "install_failed": "Não foi possível instalar “{{name}}”",
-      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
+      "warning": "Temas podem alterar o estilo de qualquer página, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente antes de serem listados."
     },
     "updates": {
       "title": "Temas da loja",
@@ -1307,7 +1308,7 @@
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
       "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
     },
-    "feature_co_author_bot_description": "No modo Bot gerenciado, o agente é o autor principal do commit e adiciona quem acionou em Co-authored-by (omitido sem vínculo ou em execuções autônomas)."
+    "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente."
   },
   "vcs": {
     "section_title": "Git auto-hospedado",

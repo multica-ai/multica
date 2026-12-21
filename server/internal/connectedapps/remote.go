@@ -622,25 +622,30 @@ func (s *Service) ListRemoteTools(ctx context.Context, workspaceID, viewer pgtyp
 }
 
 func (s *Service) resolveRemoteAccount(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, error) {
+	acct, _, err := s.resolveRemoteConnection(ctx, workspaceID, triggeredBy, slug, scope)
+	return acct, err
+}
+
+func (s *Service) resolveRemoteConnection(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, db.RemoteAppConnection, error) {
 	owner := workspaceID
 	if scope != ScopeTeam {
 		if !triggeredBy.Valid {
-			return account{}, ErrAccountMissing
+			return account{}, db.RemoteAppConnection{}, ErrAccountMissing
 		}
 		owner = triggeredBy
 	}
 	row, err := s.q.GetActiveRemoteAppConnection(ctx, db.GetActiveRemoteAppConnectionParams{AppSlug: slug, Scope: scope, OwnerID: owner, WorkspaceID: workspaceID})
 	if isNoRows(err) {
-		return account{}, ErrAccountMissing
+		return account{}, db.RemoteAppConnection{}, ErrAccountMissing
 	}
 	if err != nil {
-		return account{}, err
+		return account{}, db.RemoteAppConnection{}, err
 	}
 	acct := account{scope: scope, connectionID: row.ID, remote: true}
 	if scope != ScopeTeam {
 		acct.owner = triggeredBy
 	}
-	return acct, nil
+	return acct, row, nil
 }
 
 // classifyRemote is classify for a remote tool: the workspace's correction,

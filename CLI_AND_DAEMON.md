@@ -355,8 +355,8 @@ does not clear those blocks or establish that earlier background processes exite
 
 ### How It Works
 
-1. On start, the daemon detects installed agent CLIs and registers a runtime for each agent in each watched workspace
-2. The server pushes a wake signal over the WebSocket connection when work is waiting, and the daemon claims across all of its runtimes in one batch. A periodic poll (default: 30s) runs as the catch-up path — a wake signal cuts the wait short, so this interval puts no floor under normal task pickup; it bounds how long work can sit when a signal is missed or the connection is down
+1. In each watched workspace, the daemon registers a runtime for each supported CLI it detects on the computer. While running, it checks for newly installed tools every two minutes.
+2. A WebSocket signal wakes the daemon to claim work across its runtimes in one batch. After a successful WebSocket claim with polling hints, the next safety poll normally follows in 2m30s–2m45s by default. Without that support, the fallback interval defaults to 30s. A new signal can wake the daemon earlier.
 3. When a task arrives, it creates an isolated workspace directory, spawns the agent CLI, and streams results back
 4. The daemon sends heartbeats (default: every 15s). If WebSocket acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can lengthen the interval between HTTP rounds, but not shorten the configured interval.
 5. On shutdown, all runtimes are deregistered
@@ -1091,12 +1091,41 @@ The `usage` command returns the aggregated token usage for an issue, summed acro
 
 The `runs` command shows all past and current executions for an issue, including running tasks. Table output uses short task UUID prefixes by default; pass `--full-id` to print canonical task UUIDs. The `run-messages` command accepts full task UUIDs directly; copied short task prefixes must be scoped with `--issue <issue-id>` so the CLI only checks that issue's runs. It shows the detailed message log (tool calls, thinking, text, errors) for a single run. Use `--since` for efficient polling of in-progress runs.
 
+### Issue wakeups
+
+To have an agent check status changes on an issue, use a repeating event rule.
+Set `AGENT_ID` to the agent's UUID and replace `OPS-56` with your issue key.
+The rule can fire up to five times within 24 hours.
+
+```bash
+multica issue wakeup events
+multica issue wakeup create OPS-56 --agent-id "$AGENT_ID" \
+  --event issue.status_changed --mode continuous --max-fires 5 --expires-in 24h \
+  --instruction "Check for new blockers and report any that need attention"
+multica issue wakeup list OPS-56
+```
+
+Use the rule ID from `list` to see each run and its notes with
+`multica issue wakeup runs OPS-56 <wakeup-id>`.
+
+When the run brief offers a silent check and there is nothing to report,
+the agent can use `multica issue wakeup checkin OPS-56 <wakeup-id> --note "No new blockers"`.
+The note (1–500 characters) appears on the timeline and in the rule's history.
+Only an active run started by a scheduled check (`every` or `cron`) or a
+continuous `--event` rule can do this. A one-time rule, a platform condition
+(`--until-*`), a system rule or a timeout wake requires a comment. The agent
+also needs to comment if another wakeup joins, a comment is added to the
+running turn, or `update` replaces the rule before check-in.
+
+See [Issue wakeups](https://multica.ai/docs/issue-wakeups) for filters, conditions
+and scheduling options.
+
 ## Inbox reminders
 
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
 
 ```bash
-multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, fri 3pm, next week, dec 25, 2026-12-25, 3h, 1d, RFC 3339
+multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, "fri 3pm", "next week", "dec 25", YYYY-MM-DD, 3h, 1d, RFC 3339
 multica inbox list --snoozed
 ```
 

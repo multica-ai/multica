@@ -23,6 +23,14 @@ type Backend interface {
 	Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error)
 }
 
+// SessionMCPBinding holds the process-bound local MCP config and cleanup hooks
+// returned by ExecOptions.PrepareSessionMCP for one provider process launch.
+type SessionMCPBinding struct {
+	McpConfig json.RawMessage
+	Unbind    func()
+	Finish    func(parked bool, sessionID string)
+}
+
 // ExecOptions configures a single execution.
 type ExecOptions struct {
 	// SkillInvocation is set only for validated member-authored skill selections.
@@ -103,6 +111,26 @@ type ExecOptions struct {
 	// knows the resume is gone, and the backend covers only the case the daemon
 	// cannot see — a live resume RPC rejected mid-run.
 	ResumeContinuityNotice string
+	// FreshFallbackPrompt optionally holds the full Turn-1 prompt (with complete
+	// On Behalf Of, Managed Git Identity, and Connected Apps baselines) when the
+	// primary prompt omitted or delta-compressed them for an expected resume.
+	// Backends that fall back to a brand-new thread/session mid-run (e.g. Codex
+	// thread/resume -> thread/start, Hermes session/load fallback) send this
+	// instead of the deduplicated prompt so the fresh thread never loses identity
+	// or app context (MUL-11662).
+	FreshFallbackPrompt string
+	// SessionMCPBinding tracks one process launch's daemon session MCP proxy
+	// binding. PrepareSessionMCP invokes it only once a backend has confirmed
+	// whether it is reusing a checked-out parked warm process (warmHit=true) or
+	// spawning a brand-new process (warmHit=false, including internal startup
+	// retries such as Codex initialize/model-catalog retries).
+	//
+	// Lifecycle invariant:
+	//   1. Unbind revokes active turn credentials (strictly BEFORE WarmPool.Park).
+	//   2. Finish(true, sessionID) attaches the idle slot to the parked process
+	//      (called right before WarmPool.Park); if Park returns false or the
+	//      process closes without parking, Finish(false, "") destroys the slot.
+	PrepareSessionMCP func(warmHit bool) (*SessionMCPBinding, error)
 	// TaskToken is the task-scoped Multica API credential (mat_...) the server
 	// mints at claim time. CLI backends receive it as MULTICA_TOKEN in the
 	// subprocess environment. Backends that delegate remotely (museapp) forward
@@ -389,6 +417,14 @@ type Result struct {
 	// requested session from future lookups. Backends must not set this together
 	// with ResumeRejected; the latter means the session is permanently unusable.
 	ResumeRejectedTransient bool
+	// Parked reports that this turn's provider process was parked alive in the
+	// WarmSessionPool under SessionID for reuse by a matching resumed turn.
+	Parked bool
+	// ContextCompacted reports that the provider compacted conversation history
+	// during this turn (e.g. Codex thread/compacted, Claude compact_boundary),
+	// signalling the daemon to re-deliver per-turn baseline context on the next
+	// resumed turn rather than assuming earlier turns remain verbatim.
+	ContextCompacted bool
 	// codexInitializeRetrySafe is provider-internal evidence that an
 	// initialize timeout happened before semantic activity and after the
 	// process tree was reaped. It is intentionally not part of the public

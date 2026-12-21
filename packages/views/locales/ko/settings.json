@@ -219,7 +219,6 @@
       "title": "테마",
       "description": "앱 전체의 색상, 테두리, 그림자, 모서리.",
       "default": "기본",
-      "pop": "팝",
       "built_in": "기본 제공",
       "installed": "설치됨",
       "remove": "{{name}} 제거",
@@ -251,8 +250,10 @@
     },
     "store": {
       "manage": "관리",
+      "open": "테마 스토어",
+      "browse": "테마 스토어 둘러보기...",
       "title": "테마",
-      "description": "설치한 테마와 커뮤니티가 만든 테마입니다.",
+      "description": "설치한 테마와 공식 및 커뮤니티 테마입니다.",
       "description_local": "설치한 테마입니다.",
       "search": "테마 검색",
       "installed_only": "설치된 테마만 보기",
@@ -278,7 +279,7 @@
       "installed_toast": "“{{name}}”을(를) 설치했습니다.",
       "updated": "“{{name}}”을(를) {{version}}(으)로 업데이트했습니다.",
       "install_failed": "“{{name}}”을(를) 설치하지 못했습니다",
-      "warning": "테마는 대화 상자와 경고를 포함한 모든 페이지의 스타일을 바꿀 수 있습니다. 스토어 테마는 자동으로 검사되지만 커뮤니티가 만든 것입니다."
+      "warning": "테마는 대화상자와 경고를 포함해 모든 페이지의 스타일을 바꿀 수 있습니다. 스토어 테마는 등록 전에 자동으로 검사됩니다."
     },
     "updates": {
       "title": "스토어 테마",
@@ -1297,7 +1298,7 @@
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
       "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
     },
-    "feature_co_author_bot_description": "관리형 Bot 모드에서는 에이전트가 주 작성자가 되며 트리거한 사용자를 Co-authored-by로 추가합니다(미연결 또는 자동 실행 시 생략)."
+    "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",

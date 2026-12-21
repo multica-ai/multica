@@ -447,7 +447,7 @@ func TestSmallAggregateDeletes_ReturnEveryFileURL(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					out, err := deleteChatSessionRows(ctx, q, s)
+					out, err := service.DeleteChatSessionRows(ctx, q, s)
 					urls = out.AttachmentURLs
 					return err
 				}); err != nil {

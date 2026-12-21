@@ -219,7 +219,6 @@
       "title": "主題",
       "description": "全域的顏色、邊框、陰影和圓角。",
       "default": "預設",
-      "pop": "普普",
       "built_in": "內建",
       "installed": "已安裝",
       "remove": "移除 {{name}}",
@@ -251,8 +250,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主題商店",
+      "browse": "瀏覽主題商店...",
       "title": "主題",
-      "description": "你安裝的主題，以及社群製作的主題。",
+      "description": "你安裝的主題，以及官方與社群製作的主題。",
       "description_local": "你安裝的主題。",
       "search": "搜尋主題",
       "installed_only": "只看已安裝",
@@ -278,7 +279,7 @@
       "installed_toast": "已安裝「{{name}}」。",
       "updated": "已將「{{name}}」更新至 {{version}}。",
       "install_failed": "無法安裝「{{name}}」",
-      "warning": "主題可以改變每個頁面的樣式，包括對話框與警告。商店主題會經過自動檢查，但皆由社群製作。"
+      "warning": "主題可以改變每個頁面的樣式，包括對話框和警告。商店主題上架前都會經過自動檢查。"
     },
     "updates": {
       "title": "商店主題",
@@ -1297,7 +1298,7 @@
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
       "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
     },
-    "feature_co_author_bot_description": "託管 Bot 模式下智能體擔任 commit 主作者，自動附加觸發者的 Co-authored-by 署名（未綁定身分或無人值守任務時省略）。"
+    "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。"
   },
   "vcs": {
     "section_title": "自託管 Git",

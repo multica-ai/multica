@@ -10,6 +10,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/service"
 )
 
 type bulkDeleteFixture struct {
@@ -115,9 +116,9 @@ func TestDeleteWorkspace_InterruptedDeleteKeepsWorkspaceAndResumes(t *testing.T)
 	}
 	ctx := context.Background()
 	setWorkspaceDeleteLockTimeoutForTest(t, 300*time.Millisecond)
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	f := newBulkDeleteFixture(t, "handler-tests-delete-bulk-resume")
 

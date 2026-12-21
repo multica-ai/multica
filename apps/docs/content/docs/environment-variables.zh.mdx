@@ -250,7 +250,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | 自托管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 集成开关，compose 默认开启 |
 | 自托管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 连接](/vcs-integration)和 Webhook 使用的 32 字节密钥，以 Base64 编码（`openssl rand -base64 32`）。缺少有效密钥时，集成入口仍可显示，但**连接**按钮不可用。 |
 | 密钥轮换 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可选的旧版 base64 编码 32 字节密钥，用于不停机轮换 `MULTICA_<NAME>_SECRET_KEY`（支持 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服务端使用新密钥加密，并同时解密新旧两把密钥的密文 |
-| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他仓库的 `index.json`，比如官方仓库的 fork；见 [主题与外观](/themes#自托管) |
+| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 主题源 `index.json` 的完整 HTTP 或 HTTPS 地址。留空使用官方主题源，地址格式无效会关闭商店。见 [主题与外观](/themes#自托管) |
 
 如需在不中断已有连接的情况下轮换集成密钥，先将新密钥写入 `MULTICA_<NAME>_SECRET_KEY`、旧密钥写入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 并部署，随后运行 `server/cmd/rekey_secrets` 重新加密存量数据（步骤见 `server/cmd/rekey_secrets/README.md`），待校验命令以退出码 0 完成后再移除 `*_PREVIOUS`。
 
