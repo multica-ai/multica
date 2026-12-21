@@ -345,7 +345,7 @@ export function createZhDict(): LandingDict {
           "Windows 开机自启的守护进程会写入 daemon.log，启动失败时有据可查。",
           "远程 MCP、钉钉和 MCP 登录回调地址的校验更严格。",
           "在手机和平板上，Web 端会隐藏底部状态栏，节省空间。",
-          "修复 GitHub App 设置、Issue 描述草稿、小队指令、聊天滚动、CLI、Antigravity、Codex 和守护进程的小问题。",
+          "修复 GitHub App 设置、Issue 描述草稿、小队指令、聊天滚动、CLI、Antigravity、Codex、守护进程和 lark-cli 检测的小问题。",
         ],
       },
       {

@@ -114,7 +114,7 @@ export function createJaDict(): LandingDict {
             "Windows でログイン時に起動したデーモンも daemon.log に記録され、起動に失敗した原因を追えます。",
             "リモート MCP、DingTalk、MCP のサインインのリダイレクト先がより厳密にチェックされます。",
             "スマートフォンとタブレットでは、Web アプリの下部のステータスバーを隠して画面を広く使えます。",
-            "GitHub App の設定、Issue の説明の下書き、スクワッドの指示、チャットのスクロール、CLI、Antigravity、Codex、デーモンの小さな問題を修正しました。",
+            "GitHub App の設定、Issue の説明の下書き、スクワッドの指示、チャットのスクロール、CLI、Antigravity、Codex、デーモン、lark-cli の検出の小さな問題を修正しました。",
           ],
         },
         {

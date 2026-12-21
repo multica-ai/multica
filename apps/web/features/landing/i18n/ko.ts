@@ -114,7 +114,7 @@ export function createKoDict(): LandingDict {
             "Windows에서 로그인할 때 시작된 데몬도 daemon.log에 기록되어, 시작 실패 원인을 확인할 수 있습니다.",
             "원격 MCP, DingTalk, MCP 로그인 리디렉션 주소를 더 엄격하게 검사합니다.",
             "휴대폰과 태블릿에서는 웹 앱이 하단 상태 표시줄을 숨겨 화면을 넓게 씁니다.",
-            "GitHub App 설정, Issue 설명 초안, 스쿼드 지시, 채팅 스크롤, CLI, Antigravity, Codex, 데몬의 작은 문제를 고쳤습니다.",
+            "GitHub App 설정, Issue 설명 초안, 스쿼드 지시, 채팅 스크롤, CLI, Antigravity, Codex, 데몬, lark-cli 감지의 작은 문제를 고쳤습니다.",
           ],
         },
         {

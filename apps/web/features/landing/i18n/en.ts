@@ -360,7 +360,7 @@ export function createEnDict(): LandingDict {
           "On Windows, a daemon that starts at login writes to daemon.log, so a failed start can be diagnosed.",
           "Remote MCP, DingTalk, and MCP sign-in redirect addresses are checked more strictly.",
           "On phones and tablets, the web app hides the bottom status bar to save space.",
-          "Smaller fixes to GitHub App setup, Issue description drafts, squad instructions, chat scrolling, the CLI, Antigravity, Codex, and the daemon.",
+          "Smaller fixes to GitHub App setup, Issue description drafts, squad instructions, chat scrolling, CLI, Antigravity, Codex, daemon, and lark-cli detection.",
         ],
       },
       {
