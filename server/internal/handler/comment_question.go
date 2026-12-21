@@ -330,9 +330,14 @@ func questionDismissed(c db.Comment) bool {
 // header and inbox reminders go away, and the discussion carries on in
 // comments, which start agents the usual way.
 //
-// The same people who may answer may dismiss. When the asking agent is gone
-// or archived, nobody can answer and any member who can see the issue may
-// dismiss, so a question nobody can act on never stays open for good.
+// The same people who may answer may dismiss, also while the asking agent is
+// archived. Once the agent is deleted nobody can answer, and any member who
+// can see the issue may dismiss, so such a question never stays open for good.
+//
+// Closing the question and retiring its reminder commit together. The
+// question row serializes this with a concurrent answer delete, which reopens
+// the question and restores the reminder in its own transaction: whichever
+// commits last decides both, so the reminder never outlives a closed question.
 func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -375,13 +380,18 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 		h.writeQuestionAlreadyAnswered(w, r, question)
 		return
 	}
+	// Dismissing cannot be undone, so while the agent's record exists the
+	// caller needs the same invoke permission an answer needs, even when the
+	// agent is archived: archiving can be undone, and a member who could not
+	// have answered must not close the question for its owner. Only a deleted
+	// agent opens it to any member who can see the issue.
 	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
 		ID:          question.AuthorID,
 		WorkspaceID: issue.WorkspaceID,
 	})
 	switch {
 	case err == nil:
-		if question.AuthorType == "agent" && !agent.ArchivedAt.Valid {
+		if question.AuthorType == "agent" {
 			originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
 			if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID) {
 				h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
@@ -394,9 +404,28 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	dismissed, err := h.Queries.DismissCommentQuestion(r.Context(), db.DismissCommentQuestionParams{
-		ID:          question.ID,
-		WorkspaceID: question.WorkspaceID,
+	type written struct {
+		question db.Comment
+		archived []db.ArchiveInboxByIssueTypeAndCommentRow
+	}
+	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
+		dismissed, err := q.DismissCommentQuestion(r.Context(), db.DismissCommentQuestionParams{
+			ID:          question.ID,
+			WorkspaceID: question.WorkspaceID,
+		})
+		if err != nil {
+			return written{}, err
+		}
+		archived, err := q.ArchiveInboxByIssueTypeAndComment(r.Context(), db.ArchiveInboxByIssueTypeAndCommentParams{
+			WorkspaceID: dismissed.WorkspaceID,
+			IssueID:     dismissed.IssueID,
+			Type:        agentQuestionInboxType,
+			CommentID:   uuidToString(dismissed.ID),
+		})
+		if err != nil {
+			return written{}, err
+		}
+		return written{question: dismissed, archived: archived}, nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Answered, dismissed or deleted between the read above and this write.
@@ -421,9 +450,9 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 	// client goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
 	defer cancel()
-	resp := h.questionCommentResponse(r.WithContext(ctx), dismissed)
+	resp := h.questionCommentResponse(r.WithContext(ctx), result.question)
 	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
-	h.archiveQuestionReminder(ctx, dismissed)
+	h.publishArchivedQuestionReminder(result.question, result.archived)
 
 	slog.Info("question dismissed", append(logger.RequestAttrs(r),
 		"question_comment_id", uuidToString(question.ID),
@@ -432,22 +461,15 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// archiveQuestionReminder retires the "Waiting for your answer" inbox items of
-// a question that closed without an answer comment, which would otherwise
-// retire them as it is delivered.
-func (h *Handler) archiveQuestionReminder(ctx context.Context, question db.Comment) {
+// agentQuestionInboxType is the inbox item an agent question leaves for the
+// member it is addressed to (MUL-7067).
+const agentQuestionInboxType = "agent_question"
+
+// publishArchivedQuestionReminder tells each member whose "Waiting for your
+// answer" item a committed dismissal retired.
+func (h *Handler) publishArchivedQuestionReminder(question db.Comment, rows []db.ArchiveInboxByIssueTypeAndCommentRow) {
 	workspaceID := uuidToString(question.WorkspaceID)
 	issueID := uuidToString(question.IssueID)
-	rows, err := h.Queries.ArchiveInboxByIssueTypeAndComment(ctx, db.ArchiveInboxByIssueTypeAndCommentParams{
-		WorkspaceID: question.WorkspaceID,
-		IssueID:     question.IssueID,
-		Type:        "agent_question",
-		CommentID:   uuidToString(question.ID),
-	})
-	if err != nil {
-		slog.Warn("archive question reminder failed", "comment_id", uuidToString(question.ID), "error", err)
-		return
-	}
 	counts := map[string]int64{}
 	for _, row := range rows {
 		if row.RecipientType == "member" {
@@ -541,8 +563,13 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
-		if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		var deleted commentDeletion
+		deleted, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
+		if err == nil {
+			h.publishRestoredQuestionReminders(deleted.RestoredReminders)
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if errors.Is(err, errAnswerTaken) {
@@ -552,34 +579,40 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 	return err
 }
 
-// announceReopenedQuestion tells clients a question is open again after its
-// answer was deleted, and brings back its reminder. The reopen itself was
-// committed with the delete; this is the notification side.
-func (h *Handler) announceReopenedQuestion(r *http.Request, question db.Comment, actorType, actorID string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
-	defer cancel()
-	workspaceID := uuidToString(question.WorkspaceID)
-	h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{
-		"comment": h.questionCommentResponse(r.WithContext(ctx), question),
-	})
-	rows, err := h.Queries.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
-		WorkspaceID: question.WorkspaceID,
-		IssueID:     question.IssueID,
-		Type:        "agent_question",
-		CommentID:   uuidToString(question.ID),
-	})
-	if err != nil {
-		slog.Warn("restore question reminder failed", "comment_id", uuidToString(question.ID), "error", err)
+// announceReopenedQuestions tells clients about the questions a committed
+// delete opened again and the reminders it brought back with them. Both were
+// written in the delete's transaction; this is only the notification side, so
+// it can never restore a reminder a later dismissal has retired.
+func (h *Handler) announceReopenedQuestions(r *http.Request, deleted commentDeletion, actorType, actorID string) {
+	if len(deleted.ReopenedQuestions) == 0 {
 		return
 	}
-	for _, row := range rows {
-		if row.RecipientType != "member" {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
+	defer cancel()
+	for _, question := range deleted.ReopenedQuestions {
+		h.publish(protocol.EventCommentUpdated, uuidToString(question.WorkspaceID), actorType, actorID, map[string]any{
+			"comment": h.questionCommentResponse(r.WithContext(ctx), question),
+		})
+	}
+	h.publishRestoredQuestionReminders(deleted.RestoredReminders)
+}
+
+// restoredQuestionReminder is a "Waiting for your answer" inbox item a delete
+// brought back when it reopened the item's question.
+type restoredQuestionReminder struct {
+	Question db.Comment
+	Row      db.UnarchiveInboxByIssueTypeAndCommentRow
+}
+
+func (h *Handler) publishRestoredQuestionReminders(reminders []restoredQuestionReminder) {
+	for _, reminder := range reminders {
+		if reminder.Row.RecipientType != "member" {
 			continue
 		}
-		h.publish(protocol.EventInboxUnarchived, workspaceID, "member", uuidToString(row.RecipientID), map[string]any{
-			"item_id":      uuidToString(row.ID),
-			"issue_id":     uuidToString(question.IssueID),
-			"recipient_id": uuidToString(row.RecipientID),
+		h.publish(protocol.EventInboxUnarchived, uuidToString(reminder.Question.WorkspaceID), "member", uuidToString(reminder.Row.RecipientID), map[string]any{
+			"item_id":      uuidToString(reminder.Row.ID),
+			"issue_id":     uuidToString(reminder.Question.IssueID),
+			"recipient_id": uuidToString(reminder.Row.RecipientID),
 		})
 	}
 }

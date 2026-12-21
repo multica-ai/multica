@@ -4372,9 +4372,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, deleted.CancelledTasks, comment.ID)
 	}
-	for _, question := range deleted.ReopenedQuestions {
-		h.announceReopenedQuestion(r, question, actorType, actorID)
-	}
+	h.announceReopenedQuestions(r, deleted, actorType, actorID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -4398,6 +4396,9 @@ type commentDeletion struct {
 	// ReopenedQuestions holds the agent question the deleted comment had
 	// answered, opened again in the same transaction.
 	ReopenedQuestions []db.Comment
+	// RestoredReminders are the reopened questions' "Waiting for your answer"
+	// inbox items, brought back in the same transaction.
+	RestoredReminders []restoredQuestionReminder
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4633,6 +4634,23 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 			return out, err
 		}
 		out.ReopenedQuestions = reopened
+		// The reminder comes back in the same commit, under the question
+		// row's lock, so a dismissal that follows this delete retires it
+		// again instead of being undone by a late restore (MUL-11760).
+		for _, question := range reopened {
+			rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
+				WorkspaceID: question.WorkspaceID,
+				IssueID:     question.IssueID,
+				Type:        agentQuestionInboxType,
+				CommentID:   uuidToString(question.ID),
+			})
+			if err != nil {
+				return out, err
+			}
+			for _, row := range rows {
+				out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
+			}
+		}
 	}
 
 	// The comment's content is gone whether it was removed or tombstoned, so a

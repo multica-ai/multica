@@ -429,20 +429,42 @@ function useTimelineEntry(issueId: string, id: string | null | undefined): Timel
   return data;
 }
 
-/** A dismissed question collapses to one line naming what it asked. */
+/**
+ * A dismissed question collapses to one line naming what it asked. It opens,
+ * read-only, to each question's options, so the discussion that follows can
+ * still refer to them.
+ */
 function DismissedQuestion({ question }: { question: AgentQuestion }) {
   const { t } = useT("issues");
+  const [open, setOpen] = useState(false);
   return (
-    <div
-      data-testid="agent-question-dismissed"
-      className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-label text-muted-foreground"
-    >
-      <CircleSlash className="size-3.5 shrink-0" />
-      <span className="truncate">
-        {t(($) => $.comment.question.dismissed)}
-        {" · "}
-        {question.questions.map((q) => q.title).join(" · ")}
-      </span>
+    <div data-testid="agent-question-dismissed" className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
+      >
+        <CircleSlash className="size-3.5 shrink-0" />
+        <span className="truncate">
+          {t(($) => $.comment.question.dismissed)}
+          {" · "}
+          {question.questions.map((q) => q.title).join(" · ")}
+        </span>
+        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+      </button>
+      {open && (
+        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
+          {question.questions.map((q) => (
+            <div key={q.id} className="contents">
+              <dt className="text-label text-muted-foreground">{q.title}</dt>
+              <dd className="text-label text-foreground">
+                {q.options.map((o) => o.label).join(t(($) => $.comment.question.list_separator))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }
