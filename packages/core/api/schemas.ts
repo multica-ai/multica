@@ -4210,6 +4210,12 @@ export const WorkspaceSubscriptionSummarySchema = z
     entitlement: WorkspaceSubscriptionEntitlementsSchema,
     billing_interval: WorkspaceSubscriptionIntervalSchema.nullable(),
     human_members: z.number().int().nonnegative(),
+    storage_upgrade: z.object({
+      seats: z.number().int().positive(),
+      pro_bytes: z.number().int().positive(),
+      business_bytes: z.number().int().positive(),
+      trial_bytes: z.number().int().positive().nullish(),
+    }).loose().nullish().catch(null),
     seat_capacity: z
       .object({
         purchased: z.number().int().positive(),
@@ -4297,6 +4303,14 @@ export const WorkspaceSubscriptionSummarySchema = z
       entitlement: value.entitlement,
       billingInterval: value.billing_interval,
       humanMembers: value.human_members,
+      storageUpgrade: value.storage_upgrade
+        ? {
+            seats: value.storage_upgrade.seats,
+            proBytes: value.storage_upgrade.pro_bytes,
+            businessBytes: value.storage_upgrade.business_bytes,
+            trialBytes: value.storage_upgrade.trial_bytes ?? null,
+          }
+        : null,
       seatCapacity: value.seat_capacity
         ? {
             purchased: value.seat_capacity.purchased,

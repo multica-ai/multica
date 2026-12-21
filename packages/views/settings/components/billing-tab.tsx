@@ -102,6 +102,7 @@ import { formatStripeMinorAmount } from "./billing-format";
 import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
+import { readStorageUpload, StorageReviewPanel, useStorageReview } from "../../billing/storage-upgrade";
 import { StorageCleanupDialog } from "../../billing/storage-cleanup-dialog";
 import { BillingTrialNotice } from "./billing-trial-section";
 import { BillingPlanCard } from "./billing-plan-card";
@@ -375,6 +376,7 @@ function BillingTabContent() {
     seatPreviewCapacityRetryRef.current = null;
     planChangeIntentRef.current = null;
     planChangePreviewKeyRef.current = "";
+    setCheckoutConfirmOpen(false);
     setPlanChangeTarget(null);
     setPlanChangePreview(null);
     setPlanChangeError(null);
@@ -456,6 +458,11 @@ function BillingTabContent() {
           : false,
   });
   const refetchSummary = summaryQuery.refetch;
+  const storage = useStorageReview(wsId, refetchSummary, storageUsageQuery.refetch);
+  const consumedUpload = useRef<string | null>(null);
+  useEffect(() => {
+    consumedUpload.current = null;
+  }, [wsId]);
   // Checkout charges a seat for every pending member or admin invitation
   // (MUL-10573), so the confirmation has to count them. Only people who can
   // check out read the list; it is admin-only on the server.
@@ -834,13 +841,33 @@ function BillingTabContent() {
     const summary = summaryQuery.data;
     if (upgradeRequest === null || !summary) return;
     const params = new URLSearchParams(navigation.searchParams);
+    const token = params.get("storage_upload");
+    if (token !== null && consumedUpload.current === token) return;
+    params.delete("storage_upload");
     params.delete("upgrade");
     params.delete("held_invite");
     navigation.replace(`${navigation.pathname}?${params.toString()}`);
+    if (token !== null) {
+      consumedUpload.current = token;
+      const item = readStorageUpload(token, wsId, upgradeRequest);
+      if (!item || heldInviteToken) return;
+      if (item.changePlan) {
+        if (resolvePlanChangeTarget(summary) !== item.plan) return;
+        handlePlanChangeOpenChange(true, item.plan);
+      } else {
+        if (!summary.availableActions.checkout) return;
+        setHeldInvite(null);
+        checkoutIntentRef.current = null;
+        openCheckoutConfirm(item.plan);
+      }
+      storage.open(item);
+      return;
+    }
     const held =
       heldInviteToken && workspaceSlug
         ? readUpgradeInvite(workspaceSlug, heldInviteToken)
         : null;
+    storage.open(null);
     if (upgradeRequest === "pro" && summary.availableActions.checkout === true) {
       setHeldInvite(held);
       openCheckoutConfirm("pro");
@@ -932,6 +959,7 @@ function BillingTabContent() {
   };
 
   const handleCheckout = async () => {
+    if (storage.upload && !(await storage.verify())) return;
     setActionError(null);
     const existing = checkoutIntentRef.current;
     // A retry reuses the key only for the same checkout: same plan, interval
@@ -958,6 +986,7 @@ function BillingTabContent() {
         interval: intent.interval,
         idempotencyKey: intent.key,
         ...(heldInvite ? { additionalSeats: 1 } : {}),
+        ...(storage.review ? { expectedStorageBytes: storage.review.limit } : {}),
         ...(billingTriggerSource ? { triggerSource: billingTriggerSource } : {}),
       });
       if (!response?.url) {
@@ -991,7 +1020,9 @@ function BillingTabContent() {
       }
       if (error instanceof ApiError && error.status === 409) {
         checkoutIntentRef.current = null;
-        setActionError(t(($) => $.workspace.errors.already_subscribed));
+        setActionError(storage.upload && errorCode(error) === "seat_capacity_changed"
+          ? t(($) => $.storage_limit.unverified)
+          : t(($) => $.workspace.errors.already_subscribed));
         await summaryQuery.refetch();
         return;
       }
@@ -1002,6 +1033,7 @@ function BillingTabContent() {
   const handleCheckoutConfirmOpenChange = (open: boolean) => {
     setCheckoutConfirmOpen(open);
     if (open) return;
+    storage.open(null);
     checkoutIntentRef.current = null;
     // Cancelled before any checkout: the held invitation goes with it, so a
     // later upgrade from this page does not buy a seat for it.
@@ -1015,6 +1047,7 @@ function BillingTabContent() {
   // held invitation an earlier checkout from this page was opened for.
   const openPlainCheckoutConfirm = (plan: WorkspaceSubscriptionPaidPlan) => {
     setHeldInvite(null);
+    storage.open(null);
     openCheckoutConfirm(plan);
   };
 
@@ -1031,6 +1064,7 @@ function BillingTabContent() {
     target: WorkspaceSubscriptionPaidPlan | null = null,
   ) => {
     if (!open && changePlanMutation.isPending) return;
+    storage.open(null);
     planChangeIntentRef.current = null;
     setPlanChangeError(null);
     setPlanChangeQuoteChanged(false);
@@ -1049,6 +1083,7 @@ function BillingTabContent() {
   const handlePlanChange = async () => {
     const preview = planChangePreview;
     if (!preview) return;
+    if (storage.upload && (storage.review?.seats !== preview.seats || !(await storage.verify()))) return;
     setPlanChangeError(null);
     const existing = planChangeIntentRef.current;
     // A retry of the same quote reuses its key, so an ambiguous failure can
@@ -2046,6 +2081,12 @@ function BillingTabContent() {
             </DialogDescription>
           </DialogHeader>
           <AnimatedHeight contentClassName="space-y-4">
+            {storage.upload && (
+              <StorageReviewPanel
+                review={planChangePreview && storage.review?.seats !== planChangePreview.seats ? null : storage.review}
+                checking={storage.checking}
+              />
+            )}
             {planChangeQuoteChanged ? (
               <Alert>
                 <AlertCircle />
@@ -2182,6 +2223,8 @@ function BillingTabContent() {
               type="button"
               disabled={
                 !planChangePreview ||
+                storage.blocked ||
+                (storage.upload !== null && storage.review?.seats !== planChangePreview.seats) ||
                 formattedPlanChangeProration === null ||
                 formattedPlanChangeNextInvoice === null ||
                 previewPlanChangeMutation.isPending ||
@@ -2213,10 +2256,22 @@ function BillingTabContent() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t(($) => $.workspace.confirm.title)}
+              {storage.upload
+                ? t(($) => $.workspace.actions.upgrade_to, { plan: planLabel(checkoutPlan) })
+                : t(($) => $.workspace.confirm.title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingSeatInvitations === null
+              {storage.upload ? (
+                <>
+                  {workspace?.name} · {interval === "month" ? t(($) => $.workspace.upgrade.monthly) : t(($) => $.workspace.upgrade.yearly)}
+                  {storage.review && <> · {t(($) => $.workspace.seats.seat_count, { count: storage.review.seats })}</>}
+                  {storage.review?.pending ? (
+                    <span className="mt-2 block">
+                      {t(($) => $.workspace.confirm.pending, { pending: storage.review.pending })}
+                    </span>
+                  ) : null}
+                </>
+              ) : pendingSeatInvitations === null
                 ? t(($) => $.workspace.confirm.description_members, {
                     plan: planLabel(checkoutPlan),
                     interval:
@@ -2234,7 +2289,7 @@ function BillingTabContent() {
                     count:
                       actualSeats + pendingSeatInvitations + (heldInvite ? 1 : 0),
                   })}
-              {pendingSeatInvitations ? (
+              {!storage.upload && pendingSeatInvitations ? (
                 <span className="mt-2 block">
                   {t(($) => $.workspace.confirm.pending, {
                     pending: pendingSeatInvitations,
@@ -2250,6 +2305,14 @@ function BillingTabContent() {
               ) : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {storage.upload && (
+            <>
+              <StorageReviewPanel review={storage.review} checking={storage.checking} />
+              {storage.review?.fits && (
+                <p className="text-label leading-relaxed text-muted-foreground">{t(($) => $.storage_limit.checkout_note)}</p>
+              )}
+            </>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel
               disabled={checkoutMutation.isPending}
@@ -2257,7 +2320,7 @@ function BillingTabContent() {
               {t(($) => $.workspace.actions.cancel)}
             </AlertDialogCancel>
             <AlertDialogAction
-              disabled={checkoutMutation.isPending}
+              disabled={checkoutMutation.isPending || storage.blocked}
               onClick={() => void handleCheckout()}
             >
               {checkoutMutation.isPending ? (

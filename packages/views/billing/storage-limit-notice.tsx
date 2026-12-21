@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleCheck, Paperclip, X } from "@multica/ui/icons";
+import { CircleAlert, CircleCheck, Paperclip, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
@@ -19,7 +19,8 @@ import {
   type StorageLimitReached,
 } from "@multica/core/billing";
 import { useOptionalNavigation } from "../navigation";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
+import { StorageComparison, storageUpgradeHref, type StorageUpload } from "./storage-upgrade";
 import { StorageCleanupDialog } from "./storage-cleanup-dialog";
 import { LAUNCH_TRIAL_DAYS, useStartTrialAction } from "./launch-offer";
 
@@ -43,40 +44,49 @@ export function storageLimitRefusal(
 }
 
 type UpgradeAction =
-  | { kind: "upgrade_pro" | "upgrade_business" | "manage" | "view_plans"; href: string }
-  // A Free workspace that may still start its Business trial (MUL-10771).
-  // `href` is Billing, whose trial card comes first; `upgradeHref` is the
-  // Pro checkout the notice still offers next to the trial.
-  | { kind: "start_trial"; href: string; upgradeHref: string }
-  | { kind: "add_seats"; href: string; bytesPerSeat: number };
+  | { kind: "manage" | "view_plans"; href: string }
+  | { kind: "add_seats"; href: string; bytesPerSeat: number }
+  | {
+      kind: "start_trial" | "upgrade_pro" | "upgrade_business";
+      href: string;
+      upgradeHref: string;
+      upload: StorageUpload;
+      comparison?: WorkspaceSubscriptionSummary["storageUpgrade"];
+    };
 
-/**
- * What an admin can do about a full workspace (MUL-9489). Storage grows with
- * seats, so a Business workspace adds seats in billing; Pro upgrades to
- * Business (MUL-11338: a seat is a person, so a Pro workspace is not told to
- * buy seats for storage); Free starts its Business trial while it still may,
- * and otherwise upgrades. Members, and anyone outside a workspace, get no
- * action: they ask an admin.
- */
 function storageLimitAction(
   workspaceSlug: string | null,
   role: string | null,
   summary: WorkspaceSubscriptionSummary | null | undefined,
+  refusal: StorageLimitRefusal,
 ): UpgradeAction | null {
   if (!workspaceSlug || (role !== "owner" && role !== "admin")) return null;
   const billing = `${paths.workspace(workspaceSlug).settings()}?tab=billing`;
   switch (summary?.entitlement.plan) {
     case "free":
-      if (summary.availableActions.startTrial) {
-        return {
-          kind: "start_trial",
-          href: `${billing}&from=storage_limit`,
-          upgradeHref: `${billing}&upgrade=pro`,
-        };
-      }
-      return { kind: "upgrade_pro", href: `${billing}&upgrade=pro` };
-    case "pro":
-      return { kind: "upgrade_business", href: `${billing}&upgrade=business` };
+    case "pro": {
+      const changePlan = summary.entitlement.plan === "pro";
+      const allowed = changePlan ? summary.availableActions.changePlan : summary.availableActions.checkout;
+      const limits = summary.storageUpgrade;
+      const bytes = refusal.requestedBytes ?? refusal.file?.size;
+      const plans = { kind: "view_plans", href: `${billing}&from=storage_limit` } as const;
+      if (!allowed || !limits || bytes == null || refusal.usedBytes == null) return plans;
+      const required = refusal.usedBytes + bytes;
+      const plan = !changePlan && required <= limits.proBytes ? "pro" : "business";
+      if (plan === "business" && required > limits.businessBytes) return plans;
+
+      // Pending invitations count at checkout but not for a no-card trial.
+      const trial = !changePlan && summary.availableActions.startTrial &&
+        limits.trialBytes != null && required <= limits.trialBytes;
+      const upgradeHref = `${billing}&upgrade=${plan}`;
+      return {
+        kind: trial ? "start_trial" : plan === "pro" ? "upgrade_pro" : "upgrade_business",
+        href: trial ? plans.href : upgradeHref,
+        upgradeHref,
+        upload: { workspaceId: summary.entitlement.workspaceId, plan, filename: refusal.filename, bytes, changePlan },
+        comparison: !changePlan && plan === "business" ? limits : null,
+      };
+    }
     case "business": {
       // Trial workspaces also report Business; they have no purchased seats.
       const bytesPerSeat = purchasableBytesPerSeat(summary);
@@ -147,7 +157,9 @@ function useStorageLimitCopy() {
       const upgradeProLabel = t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.pro) });
       const label = action
         ? {
-            start_trial: t(($) => $.storage_limit.start_trial, { count: LAUNCH_TRIAL_DAYS }),
+            start_trial: action.kind === "start_trial" && action.comparison
+              ? t(($) => $.launch.trial_title, { count: LAUNCH_TRIAL_DAYS })
+              : t(($) => $.storage_limit.start_trial, { count: LAUNCH_TRIAL_DAYS }),
             upgrade_pro: upgradeProLabel,
             upgrade_business: t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan.business) }),
             add_seats: t(($) => $.workspace.actions.add_seats),
@@ -158,8 +170,9 @@ function useStorageLimitCopy() {
       // Admins can also free space, by deleting old attachments of closed
       // issues, instead of buying more (MUL-11338).
       const cleanupLabel = action ? t(($) => $.storage_cleanup.action) : null;
-      // The trial comes first; Pro stays one click away beside it.
-      const upgradeLabel = action?.kind === "start_trial" ? upgradeProLabel : null;
+      const upgradeLabel = action?.kind === "start_trial"
+        ? t(($) => $.workspace.actions.upgrade_to, { plan: t(($) => $.workspace.plan[action.upload.plan]) })
+        : null;
       return { title, body, label, upgradeLabel, cleanupLabel };
     },
     [locale, t],
@@ -167,7 +180,7 @@ function useStorageLimitCopy() {
 }
 
 /** The current user's admin action, from live queries. */
-function useStorageLimitAction(): UpgradeAction | null {
+function useStorageLimitAction(refusal: StorageLimitRefusal): UpgradeAction | null {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const userId = useAuthStore((state) => state.user?.id ?? null);
@@ -175,7 +188,7 @@ function useStorageLimitAction(): UpgradeAction | null {
   const role = members.data?.find((m) => m.user_id === userId)?.role ?? null;
   const isAdmin = role === "owner" || role === "admin";
   const summary = useQuery({ ...workspaceSubscriptionSummaryOptions(wsId), enabled: isAdmin });
-  return storageLimitAction(workspace?.slug ?? null, role, summary.data);
+  return storageLimitAction(workspace?.slug ?? null, role, summary.data, refusal);
 }
 
 /**
@@ -202,7 +215,6 @@ export function StorageLimitNotice({
   const workspace = useCurrentWorkspace();
   const navigation = useOptionalNavigation();
   const describe = useStorageLimitCopy();
-  const planAction = useStorageLimitAction();
   const trackedRef = useRef<StorageLimitRefusal | null>(null);
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const { start: startTrial, isPending: trialPending } = useStartTrialAction(
@@ -211,20 +223,23 @@ export function StorageLimitNotice({
   );
   const [lastAttempt, setAttempt] = useState<{
     refusal: StorageLimitRefusal;
-    result: "started" | "unavailable";
+    result: "started" | "unavailable" | "cleaned";
+    freedBytes?: number;
+    trialRefused?: boolean;
     settledAt: number;
   } | null>(null);
   const attempt = lastAttempt?.refusal === refusal ? lastAttempt : null;
   // Another admin may have changed plans. Check the actual upload budget
   // before offering a retry, even if a previous usage read is cached.
+  const checkSpace = attempt?.result === "unavailable" || attempt?.result === "cleaned";
   const usage = useQuery({
     ...storageUsageOptions(workspace?.id ?? ""),
-    enabled: attempt?.result === "unavailable" && !!workspace,
+    enabled: checkSpace && !!workspace,
     staleTime: 0,
   });
   // Ignore pre-conflict cache entries, but keep confirmed usage during background refreshes.
   const current =
-    attempt?.result === "unavailable" && usage.isSuccess && usage.dataUpdatedAt >= attempt.settledAt
+    checkSpace && usage.isSuccess && usage.dataUpdatedAt >= attempt.settledAt
       ? usage.data
       : null;
   const fileFits =
@@ -232,15 +247,17 @@ export function StorageLimitNotice({
     current?.usedBytes != null &&
     current.limitBytes != null &&
     current.usedBytes + refusal.file.size <= current.limitBytes;
+  const effective = current ? { ...refusal, usedBytes: current.usedBytes, limitBytes: current.limitBytes } : refusal;
+  const planAction = useStorageLimitAction(effective);
+  const trialRefused = attempt?.result === "unavailable" || attempt?.trialRefused;
   // Don't offer the refused trial again if the summary refresh fails.
   const action: UpgradeAction | null =
-    attempt?.result === "unavailable" && planAction?.kind === "start_trial"
+    trialRefused && planAction?.kind === "start_trial"
       ? { kind: "view_plans", href: planAction.href }
       : planAction;
-  const { title, body, label, upgradeLabel, cleanupLabel } = describe(
-    current ? { ...refusal, usedBytes: current.usedBytes, limitBytes: current.limitBytes } : refusal,
-    action,
-  );
+  const { title, body, label, upgradeLabel, cleanupLabel } = describe(effective, action);
+  const comparison = action && "comparison" in action && action.comparison;
+  const locale = useLocale();
 
   useEffect(() => {
     if (trackedRef.current === refusal) return;
@@ -285,7 +302,14 @@ export function StorageLimitNotice({
               : t(($) => $.storage_limit.space_available)}
           </p>
           <p className="text-caption text-muted-foreground">
-            {retryFile
+            {retryFile && attempt?.result === "cleaned" && current?.limitBytes != null && current.usedBytes != null
+              ? t(($) => $.storage_limit.cleaned, {
+                  freed: formatStorageBytes(attempt.freedBytes ?? 0, locale),
+                  available: formatStorageBytes(current.limitBytes - current.usedBytes, locale),
+                  filename: retryFile.name,
+                  size: formatStorageBytes(retryFile.size, locale),
+                })
+              : retryFile
               ? t(($) => $.storage_limit.trial_started_retry_body, { filename: refusal.filename })
               : refusal.kind === "copy"
                 ? t(($) => $.storage_limit.trial_started_copy_body)
@@ -324,24 +348,36 @@ export function StorageLimitNotice({
           },
         }
       : action && label && navigation
-        ? { label, onClick: () => navigation.push(action.href) }
+        ? { label, onClick: () => navigation.push(actionHref(action)) }
         : null;
   const upgrade =
     action?.kind === "start_trial" && upgradeLabel && navigation
-      ? { label: upgradeLabel, onClick: () => navigation.push(action.upgradeHref) }
+      ? { label: upgradeLabel, onClick: () => navigation.push(storageUpgradeHref(action.upgradeHref, action.upload)) }
       : null;
   return (
     <div
       role="alert"
       className={cn(
-        "flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2",
+        "flex items-start gap-3 rounded-md border px-3 py-2",
+        comparison ? "bg-muted/40" : "border-destructive/30 bg-destructive/5",
         className,
       )}
     >
-      <Paperclip className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      {comparison ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden /> :
+        <Paperclip className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
       <div className="min-w-0 flex-1">
         <p className="truncate text-body font-medium text-foreground">{title}</p>
-        <p className="text-caption text-muted-foreground">{body}</p>
+        {comparison && effective.usedBytes != null ? (
+          <>
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.storage_limit.compare, {
+                used: formatStorageBytes(effective.usedBytes, locale),
+                size: formatStorageBytes(action.upload.bytes, locale),
+              })}
+            </p>
+            <StorageComparison limits={comparison} required={effective.usedBytes + action.upload.bytes} />
+          </>
+        ) : <p className="text-caption text-muted-foreground">{body}</p>}
         {/* Actions sit under the copy so a narrow composer keeps it readable. */}
         {(cleanupLabel && workspace) || primary ? (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -382,7 +418,17 @@ export function StorageLimitNotice({
       </div>
       {dismissButton}
       {cleanupOpen && workspace ? (
-        <StorageCleanupDialog wsId={workspace.id} open={cleanupOpen} onOpenChange={setCleanupOpen} />
+        <StorageCleanupDialog
+          wsId={workspace.id}
+          open={cleanupOpen}
+          onOpenChange={setCleanupOpen}
+          onCleaned={(freedBytes) => {
+            setAttempt({ refusal, result: "cleaned", freedBytes, trialRefused, settledAt: Date.now() });
+            // A second cleanup leaves the query enabled. Join its invalidation
+            // request, or read again if that request already finished.
+            if (checkSpace) void usage.refetch({ cancelRefetch: false });
+          }}
+        />
       ) : null}
     </div>
   );
@@ -412,13 +458,13 @@ export function useStorageLimitToast() {
         state: "reached",
         triggerSource: "storage_limit",
       });
-      void resolveAction(client, slug).then((action) => {
+      void resolveAction(client, slug, refusal).then((action) => {
         const { title, body, label, cleanupLabel } = describe(refusal, action);
         toast.error(title, {
           description: body,
           action:
             action && label && navigation
-              ? { label, onClick: () => navigation.push(action.href) }
+              ? { label, onClick: () => navigation.push(actionHref(action)) }
               : undefined,
           cancel:
             cleanupLabel && slug && navigation
@@ -432,7 +478,13 @@ export function useStorageLimitToast() {
   );
 }
 
-async function resolveAction(client: QueryClient, slug: string | null): Promise<UpgradeAction | null> {
+function actionHref(action: UpgradeAction) {
+  return action.kind === "upgrade_pro" || action.kind === "upgrade_business"
+    ? storageUpgradeHref(action.href, action.upload)
+    : action.href;
+}
+
+async function resolveAction(client: QueryClient, slug: string | null, refusal: StorageLimitRefusal): Promise<UpgradeAction | null> {
   if (!slug) return null;
   try {
     const workspace = client
@@ -446,7 +498,7 @@ async function resolveAction(client: QueryClient, slug: string | null): Promise<
     const summary = await client
       .ensureQueryData(workspaceSubscriptionSummaryOptions(workspace.id))
       .catch(() => undefined);
-    return storageLimitAction(slug, role, summary);
+    return storageLimitAction(slug, role, summary, refusal);
   } catch {
     return null;
   }

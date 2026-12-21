@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   plan: "free" as string | undefined,
   purchased: 0,
   canAddSeats: false,
+  trialBytes: 200_000_000_000,
+  projection: true,
   canStartTrial: false,
   push: vi.fn(),
   toastError: vi.fn(),
@@ -24,18 +26,24 @@ const h = vi.hoisted(() => ({
 
 function summary() {
   return {
+    storageUpgrade: h.projection ? {
+      seats: 2, proBytes: 20_000_000_000, businessBytes: 200_000_000_000, trialBytes: h.trialBytes,
+    } : null,
     entitlement: {
+      workspaceId: "ws-1",
       plan: h.plan,
       seats: 1,
       limits: { storageBytes: { mode: "limited", limit: 50_000_000_000 } },
     },
     seatCapacity: h.purchased ? { purchased: h.purchased } : null,
-    availableActions: { purchaseSeats: h.canAddSeats, startTrial: h.canStartTrial },
+    availableActions: { checkout: h.plan === "free", changePlan: h.plan === "pro", purchaseSeats: h.canAddSeats, startTrial: h.canStartTrial },
   };
 }
 
 beforeEach(() => {
   h.purchased = 0;
+  h.trialBytes = 200_000_000_000;
+  h.projection = true;
   h.canAddSeats = false;
   h.canStartTrial = false;
   h.startTrial.mockReset();
@@ -88,18 +96,21 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   useStartWorkspaceTrial: () => ({ mutateAsync: h.startTrial, isPending: false }),
 }));
 vi.mock("./storage-cleanup-dialog", () => ({
-  StorageCleanupDialog: ({ wsId, open }: { wsId: string; open: boolean }) =>
-    open ? <div role="dialog" aria-label={`Free up attachment storage in ${wsId}`} /> : null,
+  StorageCleanupDialog: ({ wsId, open, onCleaned }: { wsId: string; open: boolean; onCleaned: (bytes: number) => void }) =>
+    open ? <div role="dialog" aria-label={`Free up attachment storage in ${wsId}`}>
+      <button onClick={() => onCleaned(25)}>Confirm cleanup</button>
+    </div> : null,
 }));
 vi.mock("../navigation", () => ({
   useOptionalNavigation: () => ({ pathname: "/acme/issues", push: h.push }),
 }));
 
-const refusal = { filename: "design-v3.fig", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000 };
+const refusal = { requestedBytes: 2, filename: "design-v3.fig", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000 };
 
 function storageError() {
   return new ApiError("full", 403, "Forbidden", {
     code: "storage_limit_reached",
+    requested_bytes: 2,
     used_bytes: 1_000_000_000,
     limit_bytes: 1_000_000_000,
   });
@@ -127,7 +138,65 @@ describe("StorageLimitNotice", () => {
       screen.getByText("Attachment storage is full (1 GB / 1 GB). Existing attachments aren't affected."),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(h.push).toHaveBeenCalledWith(href);
+    expect(h.push).toHaveBeenCalledWith(plan === "business" ? href : expect.stringContaining(href + "&storage_upload="));
+  });
+
+  it("compares two seats, including the new bytes, and only offers a plan that fits", () => {
+    h.canStartTrial = true;
+    const large = { ...refusal, usedBytes: 24_000_000_000, requestedBytes: 15_000_000 };
+    renderWithI18n(<StorageLimitNotice refusal={large} onDismiss={vi.fn()} />);
+    expect(screen.getByText("4.015 GB short")).toBeTruthy();
+    expect(screen.getByText("200 GB")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try Business free for 14 days" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upgrade to Pro" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+    expect(h.push).toHaveBeenCalledWith(expect.stringContaining("upgrade=business&storage_upload="));
+    expect(h.push.mock.calls[0]![0]).not.toContain(large.filename);
+  });
+
+  it("keeps Pro when the upload exactly fills its capacity", () => {
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: 20e9 - 2 }} onDismiss={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Upgrade to Pro" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upgrade to Business" })).toBeNull();
+  });
+
+  it("does not offer a trial when only the paid reservation fits", () => {
+    h.canStartTrial = true;
+    h.trialBytes = 100_000_000_000;
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: h.trialBytes }} onDismiss={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /Try .*free/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Upgrade to Business" })).toBeTruthy();
+  });
+
+  it.each([
+    ["unknown usage", { usedBytes: null }],
+    ["missing size", { requestedBytes: undefined }],
+    ["both too small", { usedBytes: 200_000_000_000 }],
+    ["old cloud", {}],
+  ] as const)("keeps plan selection manual for %s", (scenario, overrides) => {
+    h.projection = scenario !== "old cloud";
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, ...overrides }} onDismiss={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "View plans" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Upgrade to/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Free up space" })).toBeTruthy();
+  });
+
+  it.each([98, 99])("checks actual usage after cleanup before offering an explicit retry (%i)", (usedBytes) => {
+    const file = new File(["xx"], "design-v3.fig");
+    const onRetry = vi.fn();
+    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, file }} onRetry={onRetry} onDismiss={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Free up space" }));
+    h.usage = { usedBytes, limitBytes: 100 };
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cleanup" }));
+    expect(onRetry).not.toHaveBeenCalled();
+    const retry = screen.queryByRole("button", { name: "Upload again" });
+    if (usedBytes === 99) {
+      expect(retry).toBeNull();
+    } else {
+      expect(screen.getByText(/Freed 25 B. 2 B available/)).toBeTruthy();
+      fireEvent.click(retry!);
+      expect(onRetry).toHaveBeenCalledWith(file);
+    }
   });
 
   it("uses purchased seats for the Business storage increment and links to a quote", () => {
@@ -145,12 +214,12 @@ describe("StorageLimitNotice", () => {
     h.plan = "pro";
     h.purchased = 2;
     h.canAddSeats = true;
-    renderWithI18n(<StorageLimitNotice refusal={{ ...refusal, usedBytes: null }} onDismiss={() => {}} />);
-    expect(screen.getByText("Attachment storage is full. Existing attachments aren't affected.")).toBeTruthy();
+    renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+    expect(screen.getByText(/Existing attachments aren't affected/)).toBeTruthy();
     expect(screen.queryByText(/add seats/i)).toBeNull();
     expect(screen.queryByText(/each paid seat adds/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
-    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=business");
+    expect(h.push).toHaveBeenCalledWith(expect.stringContaining("/acme/settings?tab=billing&upgrade=business&storage_upload="));
   });
 
   it("keeps the billing fallback when a Business subscription cannot add seats", () => {
@@ -196,7 +265,7 @@ describe("StorageLimitNotice", () => {
       expect(screen.getByText(/Existing attachments aren't affected\. Try Business free for 14 days for more storage, with no card\./)).toBeTruthy();
       expect(screen.getByRole("button", { name: "Free up space" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
-      expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=pro");
+      expect(h.push).toHaveBeenCalledWith(expect.stringContaining("/acme/settings?tab=billing&upgrade=pro&storage_upload="));
       expect(h.startTrial).not.toHaveBeenCalled();
     });
 
@@ -344,6 +413,7 @@ describe("storageLimitRefusal", () => {
     expect(storageLimitRefusal(new ApiError("too big", 413, "Too Large", {}), "a.png")).toBeNull();
     expect(storageLimitRefusal(storageError(), "a.png")).toEqual({
       filename: "a.png",
+      requestedBytes: 2,
       usedBytes: 1_000_000_000,
       limitBytes: 1_000_000_000,
     });
