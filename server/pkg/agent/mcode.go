@@ -160,6 +160,22 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		return b.executeWarmMcode(ctx, execPath, prompt, opts)
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	releaseMCP := func() { releaseSessionMCPBinding(mcpBinding) }
+	defer func() {
+		if releaseMCP != nil {
+			releaseMCP()
+		}
+	}()
+
 	mcpServers, err := buildACPMcpServers(opts.McpConfig, b.cfg.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("mcode: invalid mcp_config: %w", err)
@@ -288,6 +304,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// failACPRunOnStopReason once every more specific outcome check ran.
 		var promptStopReason string
 		var sessionID string
+		var resumeLanded bool
 		var resumeRejected bool
 
 		initResult, err := c.request(runCtx, "initialize", map[string]any{
@@ -358,7 +375,13 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				}
 				return
 			}
-			sessionID, _ = resolveResumedSessionID(opts.ResumeSessionID, result)
+			var changed bool
+			sessionID, changed = resolveResumedSessionID(opts.ResumeSessionID, result)
+			resumeLanded = !changed
+			if changed {
+				b.cfg.Logger.Warn("mcode returned a different session id on resume; continuing with the new id",
+					"requested", opts.ResumeSessionID, "actual", sessionID)
+			}
 			sessionOptions = result
 		} else {
 			if err := mcodeWaitForSessionStartup(runCtx); err != nil {
@@ -442,10 +465,11 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
 		// finished turn.
+		turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt + mcpDropNotice},
+				{"type": "text", "text": turnPrompt + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -510,7 +534,9 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		session.Supplement = supplements.send
 		session.SupplementReady = supplements.ready
 	}
-	return session, nil
+	cleanup := releaseMCP
+	releaseMCP = nil
+	return wrapSessionCleanup(session, cleanup), nil
 }
 
 // looksLikeMcodeModelID reports whether a model string can be a MCode model

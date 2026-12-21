@@ -169,15 +169,17 @@ func mcodeWarmEnvSliceToMap(env []string) map[string]string {
 // message stream directly; its Result is synthesized here so the park
 // decision happens before the caller learns the turn ended.
 func (b *mcodeBackend) executeWarmMcode(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
-	proc, warmHit, err := b.acquireWarmMcode(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmMcode(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -186,14 +188,31 @@ func (b *mcodeBackend) executeWarmMcode(ctx context.Context, execPath, prompt st
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("mcode", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("mcode finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -207,9 +226,10 @@ func (b *mcodeBackend) executeWarmMcode(ctx context.Context, execPath, prompt st
 }
 
 // acquireWarmMcode checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *mcodeBackend) acquireWarmMcode(execPath string, opts ExecOptions) (*mcodeWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *mcodeBackend) acquireWarmMcode(execPath string, opts ExecOptions) (*mcodeWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap := b.mcodeWarmLaunchEnv()
 	fingerprint := b.mcodeWarmFingerprint(execPath, opts, envMap)
 
@@ -218,9 +238,24 @@ func (b *mcodeBackend) acquireWarmMcode(execPath string, opts ExecOptions) (*mco
 			if proc, ok := acquired.(*mcodeWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm mcode: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("mcode", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("mcode warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("mcode", opts.ResumeSessionID)
+					} else {
+						return proc, binding, opts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -230,11 +265,24 @@ func (b *mcodeBackend) acquireWarmMcode(execPath string, opts ExecOptions) (*mco
 		}
 	}
 
-	proc, err := b.spawnWarmMcode(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = b.mcodeWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmMcode(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // mcodeWarmProcess is one pooled `mcode acp` process holding a live ACP
@@ -404,25 +452,10 @@ func (b *mcodeBackend) spawnWarmMcode(execPath string, opts ExecOptions, envMap 
 		return nil, fmt.Errorf("mcode working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-mcode-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("mcode", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm mcode session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm mcode temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm mcode task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	args := b.mcodeWarmArgs(opts)
 	p := &mcodeWarmProcess{
@@ -561,6 +594,7 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := !firstTurn
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -652,7 +686,12 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 				p.Close()
 				return result(status, errText, "", rejected), nil
 			}
-			resolved, _ := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
+			if changed {
+				p.cfg.Logger.Warn("mcode returned a different session id on resume; continuing with the new id",
+					"requested", opts.ResumeSessionID, "actual", resolved)
+			}
 			sessionID = p.storeSessionID(resolved)
 			sessionOptions = loaded
 		} else {
@@ -769,12 +808,13 @@ func (p *mcodeWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 			}
 		})
 
+		turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		type promptOutcome struct{ err error }
 		promptCh := make(chan promptOutcome, 1)
 		go func() {
 			_, err := p.client.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt}},
 			}, func() { p.promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()

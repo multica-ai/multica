@@ -172,15 +172,17 @@ func qwenpawWarmEnvSliceToMap(env []string) map[string]string {
 // message stream directly; its Result is synthesized here so the park
 // decision happens before the caller learns the turn ended.
 func (b *qwenpawBackend) executeWarmQwenpaw(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
-	proc, warmHit, err := b.acquireWarmQwenpaw(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmQwenpaw(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -189,14 +191,31 @@ func (b *qwenpawBackend) executeWarmQwenpaw(ctx context.Context, execPath, promp
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("qwenpaw", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("qwenpaw finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -210,9 +229,10 @@ func (b *qwenpawBackend) executeWarmQwenpaw(ctx context.Context, execPath, promp
 }
 
 // acquireWarmQwenpaw checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *qwenpawBackend) acquireWarmQwenpaw(execPath string, opts ExecOptions) (*qwenpawWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *qwenpawBackend) acquireWarmQwenpaw(execPath string, opts ExecOptions) (*qwenpawWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap := b.qwenpawWarmLaunchEnv()
 	fingerprint := b.qwenpawWarmFingerprint(execPath, opts, envMap)
 
@@ -221,9 +241,24 @@ func (b *qwenpawBackend) acquireWarmQwenpaw(execPath string, opts ExecOptions) (
 			if proc, ok := acquired.(*qwenpawWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm qwenpaw: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("qwenpaw", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("qwenpaw warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("qwenpaw", opts.ResumeSessionID)
+					} else {
+						return proc, binding, opts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -233,11 +268,24 @@ func (b *qwenpawBackend) acquireWarmQwenpaw(execPath string, opts ExecOptions) (
 		}
 	}
 
-	proc, err := b.spawnWarmQwenpaw(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = b.qwenpawWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmQwenpaw(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // qwenpawWarmProcess is one pooled `qwenpaw acp` process holding a live ACP
@@ -391,25 +439,10 @@ func (b *qwenpawBackend) spawnWarmQwenpaw(execPath string, opts ExecOptions, env
 		return nil, fmt.Errorf("qwenpaw working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-qwenpaw-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("qwenpaw", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm qwenpaw session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm qwenpaw temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm qwenpaw task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	args := b.qwenpawWarmArgs(opts)
 	p := &qwenpawWarmProcess{
@@ -562,6 +595,7 @@ func (p *qwenpawWarmProcess) runTurn(ctx context.Context, prompt string, opts Ex
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := !firstTurn
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -640,6 +674,7 @@ func (p *qwenpawWarmProcess) runTurn(ctx context.Context, prompt string, opts Ex
 				return result("failed", errText, "", rejected), nil
 			}
 			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
 			if changed {
 				p.cfg.Logger.Warn("qwenpaw returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
@@ -722,9 +757,9 @@ func (p *qwenpawWarmProcess) runTurn(ctx context.Context, prompt string, opts Ex
 			}
 		})
 
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if firstTurn && opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		type promptOutcome struct{ err error }

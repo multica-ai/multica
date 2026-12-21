@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -959,5 +960,200 @@ func TestMcodeWarmFingerprintTracksModelAndThinking(t *testing.T) {
 	if !strings.Contains(string(reqsRaw), `"configId":"thinkingEffort","sessionId":"ses-cfg-1","value":"high"`) ||
 		!strings.Contains(string(reqsRaw), `"configId":"model","sessionId":"ses-cfg-1","value":"`+m3+`"`) {
 		t.Fatalf("reconfigured model/thinking payloads missing:\n%s", string(reqsRaw))
+	}
+}
+
+func TestMcodeWarmGHShimPrepareSessionMCPAndFreshFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	newLog := filepath.Join(dir, "session-new.log")
+	realGHDir := filepath.Join(dir, "real-gh")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+printf 'arg1=%s arg2=%s env_gh=%s\n' "$1" "$2" "${tok:-EMPTY}"
+`))
+	fakeMcode := filepath.Join(dir, "mcode")
+	writeTestExecutable(t, fakeMcode, []byte(`#!/bin/sh
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mc-1"}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mc-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      shim_out=$("$MULTICA_GH_PATH" auth status 2>&1)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-mc-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s|static_gh=%s|shim=%s"}}}}\n' "$turn" "${GH_TOKEN:-EMPTY}" "$shim_out"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	var evictedMu sync.Mutex
+	var evicted []string
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnEvict: func(provider, sessionID string) {
+			evictedMu.Lock()
+			evicted = append(evicted, provider+":"+sessionID)
+			evictedMu.Unlock()
+		},
+	})
+	t.Cleanup(func() { pool.Close() })
+	t.Setenv("GH_TOKEN", "ghp_host_leak")
+	t.Setenv("GH_CONFIG_DIR", "/host/gh-config")
+	t.Setenv("PATH", realGHDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var events []string
+	var prepareHits []bool
+	run := func(p *WarmSessionPool, tok, ghToken, resumeID, briefHash string, cfg json.RawMessage) Result {
+		t.Helper()
+		b, err := New("mcode", Config{
+			ExecutablePath: fakeMcode,
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			BuiltinRuntime: true,
+			WarmPool:       p,
+			Env: map[string]string{
+				"MULTICA_TOKEN":    "mat_" + tok,
+				"MULTICA_CLI_PATH": fakeCLI,
+				ManagedGHAuthEnv:   "1",
+				"GH_TOKEN":         ghToken,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "hi", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   resumeID,
+			WarmPoolBriefHash: briefHash,
+			McpConfig:         cfg,
+			PrepareSessionMCP: func(warmHit bool) (*SessionMCPBinding, error) {
+				prepareHits = append(prepareHits, warmHit)
+				return &SessionMCPBinding{
+					McpConfig: json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/` + tok + `/apps"}}}`),
+					Unbind:    func() { events = append(events, "unbind:"+tok) },
+					Finish: func(parked bool, sid string) {
+						events = append(events, fmt.Sprintf("finish:%t:%s:%s", parked, sid, tok))
+					},
+				}, nil
+			},
+			Timeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		return <-sess.Result
+	}
+
+	pendingCfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+	tok1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/tok-1/apps"}}}`)
+	r1 := run(pool, "tok-1", "ghs_mc1", "", "b1", pendingCfg)
+	if r1.Status != "completed" || !r1.Parked || !strings.Contains(r1.Output, "static_gh=EMPTY|") || !strings.Contains(r1.Output, "env_gh=ghs_mc1") {
+		t.Fatalf("turn 1 = %+v", r1)
+	}
+	r2 := run(pool, "tok-1", "ghs_mc2", "ses-mc-1", "b1", tok1Cfg)
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "turn=2|") || !strings.Contains(r2.Output, "env_gh=ghs_mc2") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	r3 := run(pool, "tok-2", "ghs_mc3", "ses-mc-1", "b2", tok1Cfg)
+	if r3.Status != "completed" || !r3.Parked || !strings.Contains(r3.Output, "turn=1|") {
+		t.Fatalf("turn 3 = %+v", r3)
+	}
+	rCold := run(nil, "tok-cold", "ghs_cold", "", "b2", pendingCfg)
+	if rCold.Status != "completed" || rCold.Parked {
+		t.Fatalf("cold turn = %+v", rCold)
+	}
+	if got := fmt.Sprint(prepareHits); got != "[false true false false]" {
+		t.Fatalf("prepareHits = %s, want [false true false false]", got)
+	}
+	evictedMu.Lock()
+	gotEvicted := append([]string(nil), evicted...)
+	evictedMu.Unlock()
+	if len(gotEvicted) != 1 || gotEvicted[0] != "mcode:ses-mc-1" {
+		t.Fatalf("evicted = %v, want [mcode:ses-mc-1]", gotEvicted)
+	}
+	newRaw, _ := os.ReadFile(newLog)
+	if strings.Contains(string(newRaw), "/s/pending/") || !strings.Contains(string(newRaw), "/s/tok-1/apps") || !strings.Contains(string(newRaw), "/s/tok-2/apps") || !strings.Contains(string(newRaw), "/s/tok-cold/apps") {
+		t.Fatalf("session/new log = %s", newRaw)
+	}
+	if !strings.Contains(strings.Join(events, ","), "unbind:tok-cold,finish:false::tok-cold") {
+		t.Fatalf("events = %v", events)
+	}
+
+	// Silent rebind on warm and cold paths swaps in FreshFallbackPrompt.
+	for _, warm := range []bool{true, false} {
+		capture := filepath.Join(dir, fmt.Sprintf("mc-prompt-%t.json", warm))
+		rebindBin := filepath.Join(dir, fmt.Sprintf("mcode-rebind-%t", warm))
+		writeTestExecutable(t, rebindBin, []byte(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id" ;;
+    *'"method":"session/load"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-rebound"}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s' "$line" > '`+capture+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-rebound","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+  esac
+done
+`))
+		var p *WarmSessionPool
+		if warm {
+			p = pool
+		}
+		b, err := New("mcode", Config{ExecutablePath: rebindBin, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), BuiltinRuntime: true, WarmPool: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+			Cwd: dir, ResumeSessionID: "ses-old", ResumeExpected: true,
+			ResumeContinuityNotice: "[notice] ", FreshFallbackPrompt: "FULL_BASELINE", Timeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		if res := <-sess.Result; res.Status != "completed" {
+			t.Fatalf("rebind warm=%t result = %+v", warm, res)
+		}
+		raw, _ := os.ReadFile(capture)
+		var frame struct {
+			Params struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if got := frame.Params.Prompt[0].Text; got != "[notice] FULL_BASELINE" {
+			t.Fatalf("warm=%t prompt = %q, want [notice] FULL_BASELINE", warm, got)
+		}
 	}
 }

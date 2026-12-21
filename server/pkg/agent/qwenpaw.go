@@ -67,6 +67,22 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		return b.executeWarmQwenpaw(ctx, execPath, prompt, opts)
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	releaseMCP := func() { releaseSessionMCPBinding(mcpBinding) }
+	defer func() {
+		if releaseMCP != nil {
+			releaseMCP()
+		}
+	}()
+
 	mcpServers, err := buildACPMcpServers(opts.McpConfig, b.cfg.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("qwenpaw: invalid mcp_config: %w", err)
@@ -196,6 +212,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		// failACPRunOnStopReason once every more specific outcome check ran.
 		var promptStopReason string
 		var sessionID string
+		var resumeLanded bool
 		var resumeRejected bool
 
 		// 1. Initialize handshake.
@@ -247,6 +264,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			}
 			var changed bool
 			sessionID, changed = resolveResumedSessionID(opts.ResumeSessionID, result)
+			resumeLanded = !changed
 			if changed {
 				b.cfg.Logger.Warn("agent returned a different session id on resume — original was likely lost; continuing with the new id",
 					"backend", "qwenpaw",
@@ -301,9 +319,9 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		b.cfg.Logger.Info("qwenpaw session created", "session_id", sessionID)
 
 		// 3. Build the prompt content. If we have a system prompt, prepend it.
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		// 4. Send the prompt and wait for PromptResponse.
@@ -380,5 +398,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	cleanup := releaseMCP
+	releaseMCP = nil
+	return wrapSessionCleanup(&Session{Messages: msgCh, Result: resCh}, cleanup), nil
 }

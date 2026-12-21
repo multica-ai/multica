@@ -127,9 +127,16 @@ func (b *qoderBackend) qoderWarmArgs(opts ExecOptions) []string {
 // have used (buildEnv's filtered merge of the daemon environment), before the
 // pooled overlay repointing — volatile keys and the overlay path itself are
 // excluded by computeWarmSessionFingerprint.
+func (b *qoderBackend) providerName() string {
+	if b.defaultExecutable == "qoderclicn" {
+		return "qoderclicn"
+	}
+	return "qoder"
+}
+
 func (b *qoderBackend) qoderWarmFingerprint(execPath string, opts ExecOptions, envMap map[string]string) string {
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
-		Provider:   "qoder",
+		Provider:   b.providerName(),
 		Executable: execPath,
 		Args:       b.qoderWarmArgs(opts),
 		Cwd:        opts.Cwd,
@@ -165,15 +172,18 @@ func qoderWarmEnvSliceToMap(env []string) map[string]string {
 // message stream directly; its Result is synthesized here so the park
 // decision happens before the caller learns the turn ended.
 func (b *qoderBackend) executeWarmQoder(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
-	proc, warmHit, err := b.acquireWarmQoder(execPath, opts)
+	providerKey := b.providerName()
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmQoder(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -182,15 +192,33 @@ func (b *qoderBackend) executeWarmQoder(ctx context.Context, execPath, prompt st
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
-			parked = b.cfg.WarmPool.Park("qoder", res.SessionID, proc)
-		}
-		if !parked {
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
+			parked = b.cfg.WarmPool.Park(providerKey, res.SessionID, proc)
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("qoder finished",
+			"provider", providerKey,
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
 			"warm_parked", parked,
@@ -203,20 +231,38 @@ func (b *qoderBackend) executeWarmQoder(ctx context.Context, execPath, prompt st
 }
 
 // acquireWarmQoder checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *qoderBackend) acquireWarmQoder(execPath string, opts ExecOptions) (*qoderWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *qoderBackend) acquireWarmQoder(execPath string, opts ExecOptions) (*qoderWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
+	providerKey := b.providerName()
 	envMap := b.qoderWarmLaunchEnv()
 	fingerprint := b.qoderWarmFingerprint(execPath, opts, envMap)
 
 	if opts.ResumeSessionID != "" {
-		if acquired := b.cfg.WarmPool.Acquire("qoder", opts.ResumeSessionID, fingerprint); acquired != nil {
+		if acquired := b.cfg.WarmPool.Acquire(providerKey, opts.ResumeSessionID, fingerprint); acquired != nil {
 			if proc, ok := acquired.(*qoderWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm qoder: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict(providerKey, opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("qoder warm MCP slot unavailable; spawning a fresh process",
+							"provider", providerKey,
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict(providerKey, opts.ResumeSessionID)
+					} else {
+						return proc, binding, opts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -226,11 +272,24 @@ func (b *qoderBackend) acquireWarmQoder(execPath string, opts ExecOptions) (*qod
 		}
 	}
 
-	proc, err := b.spawnWarmQoder(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = b.qoderWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmQoder(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // qoderWarmProcess is one pooled Qoder ACP process holding a live ACP
@@ -398,25 +457,10 @@ func (b *qoderBackend) spawnWarmQoder(execPath string, opts ExecOptions, envMap 
 		return nil, fmt.Errorf("qoder working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-qoder-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir(b.providerName(), envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm qoder session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm qoder temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm qoder task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	args := b.qoderWarmArgs(opts)
 	p := &qoderWarmProcess{
@@ -548,6 +592,7 @@ func (p *qoderWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := !firstTurn
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -628,6 +673,7 @@ func (p *qoderWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 				return result(status, errText, "", rejected), nil
 			}
 			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
 			if changed {
 				p.cfg.Logger.Warn("qoder returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
@@ -736,9 +782,9 @@ func (p *qoderWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 			}
 		})
 
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if firstTurn && opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		type promptOutcome struct{ err error }

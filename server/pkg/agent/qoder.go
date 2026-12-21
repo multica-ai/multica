@@ -93,6 +93,22 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		return b.executeWarmQoder(ctx, execPath, prompt, opts)
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	releaseMCP := func() { releaseSessionMCPBinding(mcpBinding) }
+	defer func() {
+		if releaseMCP != nil {
+			releaseMCP()
+		}
+	}()
+
 	// Translate the agent's mcp_config (Claude-style object of objects) into
 	// the array shape ACP session/new and session/resume expect. Reuse the
 	// shared converter so remote MCP `headers` (e.g. Authorization) survive as
@@ -233,6 +249,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// failACPRunOnStopReason once every more specific outcome check ran.
 		var promptStopReason string
 		var sessionID string
+		var resumeLanded bool
 		// Set when the ACP runtime refuses the session we asked to
 		// resume. Only that is curable by starting a fresh session, so
 		// handshake/network failures below must leave it false.
@@ -284,6 +301,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			}
 			var changed bool
 			sessionID, changed = resolveResumedSessionID(opts.ResumeSessionID, result)
+			resumeLanded = !changed
 			if changed {
 				b.cfg.Logger.Warn("agent returned a different session id on resume — original was likely lost; continuing with the new id",
 					"backend", "qoder",
@@ -354,9 +372,9 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			b.cfg.Logger.Info("qoder session model set", "model", opts.Model)
 		}
 
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		// Flip just before session/prompt so history replay flushed during setup
@@ -469,7 +487,9 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 
-	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+	cleanup := releaseMCP
+	releaseMCP = nil
+	return wrapSessionCleanup(&Session{Messages: msgStream.ch, Result: resCh}, cleanup), nil
 }
 
 // QoderConfigDir resolves the native Qoder config directory the way the CLI

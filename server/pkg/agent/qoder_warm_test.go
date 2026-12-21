@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -745,5 +746,276 @@ func TestQoderWarmSetModelRunsOncePerProcess(t *testing.T) {
 	}
 	if pool.Len() != 1 {
 		t.Fatalf("pool.Len() after a set_model failure = %d, want 1 (r3's process; the failed turn's own process is closed)", pool.Len())
+	}
+}
+
+func TestQoderWarmGHShimPrepareSessionMCPAndQoderCNIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	spawnLog := filepath.Join(dir, "spawns.log")
+	newLog := filepath.Join(dir, "session-new.log")
+	realGHDir := filepath.Join(dir, "real-gh")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+printf 'arg1=%s arg2=%s env_gh=%s\n' "$1" "$2" "${tok:-EMPTY}"
+`))
+	fakeQoder := filepath.Join(dir, "qodercli")
+	writeTestExecutable(t, fakeQoder, []byte(`#!/bin/sh
+printf '%s\n' "$$" >> '`+spawnLog+`'
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-qoder-1"}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-qoder-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      shim_out=$("$MULTICA_GH_PATH" auth status 2>&1)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-qoder-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s|static_gh=%s|cfg=%s|shim=%s"}}}}\n' "$turn" "${GH_TOKEN:-EMPTY}" "${GH_CONFIG_DIR:-EMPTY}" "$shim_out"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	var evictedMu sync.Mutex
+	var evicted []string
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnEvict: func(provider, sessionID string) {
+			evictedMu.Lock()
+			evicted = append(evicted, provider+":"+sessionID)
+			evictedMu.Unlock()
+		},
+	})
+	t.Cleanup(func() { pool.Close() })
+
+	t.Setenv("GH_TOKEN", "ghp_host_leak")
+	t.Setenv("GH_CONFIG_DIR", "/host/gh-config")
+	t.Setenv("PATH", realGHDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var events []string
+	var prepareHits []bool
+	run := func(provider string, p *WarmSessionPool, tok, ghToken, resumeID, briefHash string, tentativeCfg json.RawMessage) Result {
+		t.Helper()
+		b, err := New(provider, Config{
+			ExecutablePath: fakeQoder,
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			BuiltinRuntime: true,
+			WarmPool:       p,
+			Env: map[string]string{
+				"MULTICA_TOKEN":    "mat_" + tok,
+				"MULTICA_CLI_PATH": fakeCLI,
+				ManagedGHAuthEnv:   "1",
+				"GH_TOKEN":         ghToken,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "hi", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   resumeID,
+			WarmPoolBriefHash: briefHash,
+			McpConfig:         tentativeCfg,
+			PrepareSessionMCP: func(warmHit bool) (*SessionMCPBinding, error) {
+				prepareHits = append(prepareHits, warmHit)
+				return &SessionMCPBinding{
+					McpConfig: json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/` + tok + `/apps"}}}`),
+					Unbind:    func() { events = append(events, "unbind:"+tok) },
+					Finish: func(parked bool, sid string) {
+						events = append(events, fmt.Sprintf("finish:%t:%s:%s", parked, sid, tok))
+					},
+				}, nil
+			},
+			Timeout: 10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		return <-sess.Result
+	}
+
+	pendingCfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+	tok1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/tok-1/apps"}}}`)
+
+	r1 := run("qoder", pool, "tok-1", "ghs_q1", "", "b1", pendingCfg)
+	if r1.Status != "completed" || !r1.Parked || !strings.Contains(r1.Output, "static_gh=EMPTY|") || strings.Contains(r1.Output, "/host/gh-config") || !strings.Contains(r1.Output, "arg1="+GHRelayHelperArg+" arg2="+realGH+" env_gh=ghs_q1") {
+		t.Fatalf("turn 1 = %+v", r1)
+	}
+	pool.mu.Lock()
+	envFile := pool.entries[warmPoolKey{provider: "qoder", sessionID: "ses-qoder-1"}].proc.(*qoderWarmProcess).taskEnvFile
+	pool.mu.Unlock()
+	t.Setenv(TaskEnvFileEnv, envFile)
+	if code := RunGHRelay([]string{realGH, "auth", "status"}); code == 0 {
+		t.Fatal("RunGHRelay must fail closed while qoder process is idle")
+	}
+
+	// Rotating GH_TOKEN hits the same warm process.
+	r2 := run("qoder", pool, "tok-1", "ghs_q2", "ses-qoder-1", "b1", tok1Cfg)
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "turn=2|") || !strings.Contains(r2.Output, "env_gh=ghs_q2") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	// qoderclicn must NOT share qoder's pool entry.
+	rCN := run("qoderclicn", pool, "tok-cn", "ghs_cn", "ses-qoder-1", "b1", tok1Cfg)
+	if rCN.Status != "completed" || !rCN.Parked || !strings.Contains(rCN.Output, "turn=1|") {
+		t.Fatalf("qoderclicn turn = %+v", rCN)
+	}
+	if pool.Len() != 2 {
+		t.Fatalf("expected separate pool keys for qoder and qoderclicn, pool.Len=%d", pool.Len())
+	}
+	// Brief change evicts qoder (not qoderclicn) and fires OnEvict.
+	r3 := run("qoder", pool, "tok-2", "ghs_q3", "ses-qoder-1", "b2", tok1Cfg)
+	if r3.Status != "completed" || !r3.Parked || !strings.Contains(r3.Output, "turn=1|") {
+		t.Fatalf("turn 3 = %+v", r3)
+	}
+	rCold := run("qoder", nil, "tok-cold", "ghs_cold", "", "b2", pendingCfg)
+	if rCold.Status != "completed" || rCold.Parked {
+		t.Fatalf("cold turn = %+v", rCold)
+	}
+
+	if got := fmt.Sprint(prepareHits); got != "[false true false false false]" {
+		t.Fatalf("prepareHits = %s, want [false true false false false]", got)
+	}
+	evictedMu.Lock()
+	gotEvicted := append([]string(nil), evicted...)
+	evictedMu.Unlock()
+	if len(gotEvicted) != 1 || gotEvicted[0] != "qoder:ses-qoder-1" {
+		t.Fatalf("evicted = %v, want [qoder:ses-qoder-1]", gotEvicted)
+	}
+	newRaw, _ := os.ReadFile(newLog)
+	newText := string(newRaw)
+	if strings.Contains(newText, "/s/pending/") {
+		t.Fatalf("session/new leaked pending placeholder:\n%s", newText)
+	}
+	for _, want := range []string{"/s/tok-1/apps", "/s/tok-cn/apps", "/s/tok-2/apps", "/s/tok-cold/apps"} {
+		if !strings.Contains(newText, want) {
+			t.Fatalf("session/new missing %q:\n%s", want, newText)
+		}
+	}
+	joined := strings.Join(events, ",")
+	for _, seq := range []string{
+		"unbind:tok-1,finish:true:ses-qoder-1:tok-1",
+		"unbind:tok-cn,finish:true:ses-qoder-1:tok-cn",
+		"unbind:tok-cold,finish:false::tok-cold",
+	} {
+		if !strings.Contains(joined, seq) {
+			t.Fatalf("events = %v, missing %q", events, seq)
+		}
+	}
+}
+
+func TestQoderFreshFallbackPromptOnSilentRebind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		warm     bool
+		servedID string
+		wantText string
+	}{
+		{name: "warm silent rebind", warm: true, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "warm landed resume", warm: true, servedID: "ses-old", wantText: "delta prompt"},
+		{name: "cold silent rebind", warm: false, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "cold landed resume", warm: false, servedID: "ses-old", wantText: "delta prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			capture := filepath.Join(dir, "prompt.json")
+			fakeQoder := filepath.Join(dir, "qodercli")
+			writeTestExecutable(t, fakeQoder, []byte(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"`+tc.servedID+`"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s' "$line" > '`+capture+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+tc.servedID+`","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+			var pool *WarmSessionPool
+			if tc.warm {
+				pool = NewWarmSessionPool(WarmSessionPoolConfig{
+					IdleTTL: 30 * time.Second,
+					MaxIdle: 4,
+					Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+				})
+				t.Cleanup(func() { pool.Close() })
+			}
+			b, err := New("qoder", Config{
+				ExecutablePath: fakeQoder,
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				BuiltinRuntime: true,
+				WarmPool:       pool,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+				Cwd:                    dir,
+				ResumeSessionID:        "ses-old",
+				ResumeExpected:         true,
+				ResumeContinuityNotice: "[notice] ",
+				FreshFallbackPrompt:    "FULL_BASELINE",
+				Timeout:                10 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range sess.Messages {
+			}
+			if res := <-sess.Result; res.Status != "completed" {
+				t.Fatalf("result = %+v", res)
+			}
+			raw, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var frame struct {
+				Params struct {
+					Prompt []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if got := frame.Params.Prompt[0].Text; got != tc.wantText {
+				t.Fatalf("prompt text = %q, want %q", got, tc.wantText)
+			}
+		})
 	}
 }
