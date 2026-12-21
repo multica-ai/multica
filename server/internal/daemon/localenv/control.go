@@ -152,7 +152,10 @@ func readTail(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	offset := int64(0)
-	if info.Size() > max {
+	truncated := info.Size() > max
+	if truncated {
+		// Include the preceding byte so a newline there preserves the first full line.
+		max++
 		offset = info.Size() - max
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
@@ -162,10 +165,12 @@ func readTail(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if offset > 0 {
-		// Drop the partial first line.
+	if truncated && len(data) > 0 {
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			data = data[i+1:]
+		} else {
+			// Keep the bounded suffix of an unterminated line.
+			data = data[1:]
 		}
 	}
 	return data, nil
