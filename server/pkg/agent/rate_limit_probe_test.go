@@ -31,6 +31,25 @@ func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
 	}
 }
 
+func TestSupportsAntigravityRateLimits(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		builtin bool
+		want    bool
+	}{
+		{"1.5.28", true, true},
+		{"1.6.0", true, true},
+		{"agy 1.5.29 (build 3)", true, true},
+		{"1.5.27", true, false}, // unknown quota still read as 0 remaining
+		{"", true, false},
+		{"1.5.29", false, false}, // a wrapper may treat `usage` as a prompt
+	} {
+		if got := SupportsAntigravityRateLimits(Config{CLIVersion: tc.version, BuiltinRuntime: tc.builtin}); got != tc.want {
+			t.Errorf("version %q builtin %v = %v, want %v", tc.version, tc.builtin, got, tc.want)
+		}
+	}
+}
+
 func TestParseAntigravityUsageStdout(t *testing.T) {
 	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
 	stdout := []byte("debug log line\n" + `{
@@ -40,17 +59,18 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 			"data": {
 				"groups": [
 					{
-						"name": "Gemini Pro",
+						"name": "Claude and GPT models",
 						"buckets": [
-							{"id": "gem-5h", "name": "5h", "window": "5h", "remaining_fraction": 0.65, "reset_time": "2026-12-18T05:00:00Z"},
-							{"id": "gem-7d", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.20, "reset_time": "2026-12-23T00:00:00Z"},
-							{"id": "gem-off", "name": "Off", "window": "5h", "remaining_fraction": 1.0, "disabled": true}
+							{"id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-23T00:00:00Z"},
+							{"id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h"}
 						]
 					},
 					{
-						"name": "Claude / GPT",
+						"name": "Gemini Models",
 						"buckets": [
-							{"id": "3p-5h", "window": "5h", "remaining_fraction": 0.0, "reset_time": "2026-12-18T03:00:00Z"}
+							{"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.20, "reset_time": "2026-12-23T00:00:00Z"},
+							{"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.65, "reset_time": "2026-12-18T05:00:00Z"},
+							{"id": "gem-off", "name": "Off", "window": "5h", "remaining_fraction": 1.0, "disabled": true}
 						]
 					},
 					{
@@ -73,27 +93,60 @@ func TestParseAntigravityUsageStdout(t *testing.T) {
 	if err != nil || ranTurn {
 		t.Fatalf("err=%v ranTurn=%v", err, ranTurn)
 	}
-	if snap == nil || len(snap.Windows) != 5 {
+	if snap == nil || len(snap.Windows) != 6 {
 		t.Fatalf("snap = %+v", snap)
 	}
-	// Disabled bucket must be excluded; remaining_fraction 0.0 becomes 100% used rejected;
-	// zero/epoch timestamps normalize to nil so unused 100%-remaining windows do not appear reset.
-	foundRejected := false
-	foundUnusedNilReset := false
-	foundEpochNilReset := false
-	for _, w := range snap.Windows {
-		if w.Label == "Claude / GPT" && *w.UsedPercent == 100 && w.Status == RateLimitStatusRejected {
-			foundRejected = true
-		}
-		if w.Label == "Unused Model" && *w.UsedPercent == 0 && w.ResetsAt == nil {
-			foundUnusedNilReset = true
-		}
-		if w.Label == "Epoch Model" && *w.UsedPercent == 0 && w.ResetsAt == nil {
-			foundEpochNilReset = true
+	// Disabled bucket must be excluded; Gemini Models sorts before non-Gemini pools
+	// even when Claude and GPT models appears first in JSON; within each pool, session
+	// precedes weekly; omitted remaining_fraction stays nil (unknown) and does not
+	// turn into 0%; remaining_fraction 0.0 becomes 100% used rejected; zero/epoch
+	// timestamps normalize to nil.
+	wantOrder := []struct {
+		pool string
+		kind string
+	}{
+		{"Gemini Models", RateLimitWindowSession},
+		{"Gemini Models", RateLimitWindowWeekly},
+		{"Claude and GPT models", RateLimitWindowSession},
+		{"Claude and GPT models", RateLimitWindowWeekly},
+		{"Unused Model", RateLimitWindowSession},
+		{"Epoch Model", RateLimitWindowSession},
+	}
+	for i, want := range wantOrder {
+		got := snap.Windows[i]
+		if got.Pool != want.pool || got.Kind != want.kind {
+			t.Fatalf("window[%d] = (pool=%q, kind=%q), want (pool=%q, kind=%q); all=%+v", i, got.Pool, got.Kind, want.pool, want.kind, snap.Windows)
 		}
 	}
-	if !foundRejected || !foundUnusedNilReset || !foundEpochNilReset {
-		t.Fatalf("expected rejected + nil-reset unused/epoch buckets in %+v", snap.Windows)
+	if snap.Windows[2].UsedPercent != nil || snap.Windows[2].Status != "" {
+		t.Fatalf("omitted remaining_fraction = %+v, want nil UsedPercent and empty status", snap.Windows[2])
+	}
+	if snap.Windows[3].UsedPercent == nil || *snap.Windows[3].UsedPercent != 100 || snap.Windows[3].Status != RateLimitStatusRejected {
+		t.Fatalf("3p weekly = %+v, want 100%% used rejected", snap.Windows[3])
+	}
+	if snap.Windows[4].UsedPercent == nil || *snap.Windows[4].UsedPercent != 0 || snap.Windows[4].ResetsAt != nil {
+		t.Fatalf("unused = %+v, want 0%% used and nil reset", snap.Windows[4])
+	}
+	if snap.Windows[5].UsedPercent == nil || *snap.Windows[5].UsedPercent != 0 || snap.Windows[5].ResetsAt != nil {
+		t.Fatalf("epoch = %+v, want 0%% used and nil reset", snap.Windows[5])
+	}
+
+	// Fallback group name and window kind from bucket ID when group name and window are omitted.
+	fallbackID := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"3p-weekly","remaining_fraction":0.5},{"id":"gemini-5h","remaining_fraction":0.8}]}]}}}`)
+	snap, ranTurn, err = parseAntigravityUsageStdout(fallbackID, now)
+	if err != nil || ranTurn || snap == nil || len(snap.Windows) != 2 {
+		t.Fatalf("bucket-id fallback = (%+v, ranTurn=%v, err=%v)", snap, ranTurn, err)
+	}
+	if snap.Windows[0].Pool != "Gemini Models" || snap.Windows[0].Kind != RateLimitWindowSession ||
+		snap.Windows[1].Pool != "Claude and GPT models" || snap.Windows[1].Kind != RateLimitWindowWeekly {
+		t.Fatalf("bucket-id fallback windows = %+v", snap.Windows)
+	}
+
+	// All-unknown or out-of-range fractions yield nil snapshot instead of empty/0% limits.
+	allUnknown := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h"},{"id":"gemini-weekly","window":"weekly","remaining_fraction":1.5}]}]}}}`)
+	snap, ranTurn, err = parseAntigravityUsageStdout(allUnknown, now)
+	if err != nil || ranTurn || snap != nil {
+		t.Fatalf("all-unknown/invalid = (%+v, ranTurn=%v, err=%v), want (nil, false, nil)", snap, ranTurn, err)
 	}
 
 	// Safety guard: any conversation_id or num_turns must trigger ranTurn.
@@ -196,7 +249,7 @@ func TestProbeAntigravityRateLimits_OverflowTriggersPermanentSkip(t *testing.T) 
 	script := filepath.Join(t.TempDir(), "fake-agy")
 	body := fmt.Sprintf(`#!/bin/sh
 if [ "$1" = "--version" ]; then
-  echo "agy 1.5.22"
+  echo "agy 1.5.28"
   exit 0
 fi
 printf '%%s\n' '%s'
@@ -248,8 +301,8 @@ exit 1
 		return script
 	}
 
-	// Any agy < 1.5.22 (built-in or wrapped) must skip permanently with zero `-p` calls.
-	for _, ver := range []string{"1.1.11", "1.2.11", "1.5.21"} {
+	// Any agy < 1.5.28 (built-in or wrapped) must skip permanently with zero `-p` calls.
+	for _, ver := range []string{"1.1.11", "1.2.11", "1.5.21", "1.5.22", "1.5.27"} {
 		t.Run("legacy_"+ver+"_skipped_with_zero_prompt_calls", func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
@@ -267,22 +320,22 @@ exit 1
 		})
 	}
 
-	// 1.5.22+ uses the dedicated `agy usage --output-format json` subcommand
+	// 1.5.28+ uses the dedicated `agy usage --output-format json` subcommand
 	// cleanly even with --disable-slash-commands and settings.json disabled.
-	t.Run("1.5.22+_uses_native_usage_subcommand", func(t *testing.T) {
+	t.Run("1.5.28+_uses_native_usage_subcommand", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		marker := filepath.Join(t.TempDir(), "prompt-called")
-		script := makeFakeAgy(t, "agy", "1.5.22", marker)
+		script := makeFakeAgy(t, "agy", "1.5.28", marker)
 		snap, err := probeAntigravityRateLimits(context.Background(), Command{
 			Path:   script,
 			Prefix: []string{"--disable-slash-commands=true"},
 		})
 		if err != nil || snap == nil || len(snap.Windows) != 1 {
-			t.Fatalf("1.5.22+ = (%+v, %v), want 1 window", snap, err)
+			t.Fatalf("1.5.28+ = (%+v, %v), want 1 window", snap, err)
 		}
 		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-			t.Fatalf("1.5.22+ must use `usage` subcommand, not `-p`")
+			t.Fatalf("1.5.28+ must use `usage` subcommand, not `-p`")
 		}
 	})
 }
@@ -366,18 +419,19 @@ func TestParseAntigravityUsageStdout_TruncatesLabelsOnUTF8Boundary(t *testing.T)
 	wantWindows := []struct {
 		kind  string
 		label string
+		pool  string
 	}{
-		{RateLimitWindowSession, group62},
-		{RateLimitWindowSession, group61},
-		{RateLimitWindowSession, group60},
-		{RateLimitWindowSession, group59},
-		{RateLimitWindowSession, group50 + " · 五小时"},
-		{RateLimitWindowSession, strings.Repeat("模", 21)},
-		{RateLimitWindowWeekly, group62},
-		{RateLimitWindowWeekly, group61},
-		{RateLimitWindowWeekly, group60},
-		{RateLimitWindowWeekly, group59},
-		{RateLimitWindowWeekly, group50 + " · 每周限"},
+		{RateLimitWindowSession, group62, group62},
+		{RateLimitWindowWeekly, group62, group62},
+		{RateLimitWindowSession, group61, group61},
+		{RateLimitWindowWeekly, group61, group61},
+		{RateLimitWindowSession, group60, group60},
+		{RateLimitWindowWeekly, group60, group60},
+		{RateLimitWindowSession, group59, group59},
+		{RateLimitWindowWeekly, group59, group59},
+		{RateLimitWindowSession, group50 + " · 五小时", group50},
+		{RateLimitWindowWeekly, group50 + " · 每周限", group50},
+		{RateLimitWindowSession, strings.Repeat("模", 21), strings.Repeat("模", 21)},
 	}
 
 	snap, ranTurn, err := parseAntigravityUsageStdout(payload, now)
@@ -396,24 +450,22 @@ func TestParseAntigravityUsageStdout_TruncatesLabelsOnUTF8Boundary(t *testing.T)
 
 	for i, w := range snap.Windows {
 		want := wantWindows[i]
-		if w.Kind != want.kind || w.Label != want.label {
-			t.Errorf("window[%d] = (%q, %q), want (%q, %q)", i, w.Kind, w.Label, want.kind, want.label)
+		if w.Kind != want.kind || w.Label != want.label || w.Pool != want.pool {
+			t.Errorf("window[%d] = (%q, %q, %q), want (%q, %q, %q)", i, w.Kind, w.Label, w.Pool, want.kind, want.label, want.pool)
 		}
-		if !utf8.ValidString(w.Label) {
-			t.Errorf("window[%d] raw label is invalid UTF-8: %q", i, w.Label)
+		if !utf8.ValidString(w.Label) || !utf8.ValidString(w.Pool) {
+			t.Errorf("window[%d] invalid UTF-8: label=%q pool=%q", i, w.Label, w.Pool)
 		}
-		if len(w.Label) > 64 {
-			t.Errorf("window[%d] raw label exceeds 64 bytes: %d (%q)", i, len(w.Label), w.Label)
+		if len(w.Label) > 64 || len(w.Pool) > 64 {
+			t.Errorf("window[%d] exceeds 64 bytes: label=%d pool=%d", i, len(w.Label), len(w.Pool))
 		}
 		rtLabel := roundTripped.Windows[i].Label
-		if rtLabel != want.label {
-			t.Errorf("window[%d] JSON round-tripped label = %q, want %q", i, rtLabel, want.label)
+		rtPool := roundTripped.Windows[i].Pool
+		if rtLabel != want.label || rtPool != want.pool {
+			t.Errorf("window[%d] JSON round-trip = (%q, %q), want (%q, %q)", i, rtLabel, rtPool, want.label, want.pool)
 		}
-		if len(rtLabel) > 64 {
-			t.Errorf("window[%d] JSON round-tripped label exceeds 64 bytes: %d (%q)", i, len(rtLabel), rtLabel)
-		}
-		if strings.ContainsRune(rtLabel, utf8.RuneError) {
-			t.Errorf("window[%d] JSON round-tripped label contains replacement rune: %q", i, rtLabel)
+		if strings.ContainsRune(rtLabel, utf8.RuneError) || strings.ContainsRune(rtPool, utf8.RuneError) {
+			t.Errorf("window[%d] JSON round-trip contains replacement rune: label=%q pool=%q", i, rtLabel, rtPool)
 		}
 	}
 }

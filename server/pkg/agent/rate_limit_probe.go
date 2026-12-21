@@ -31,7 +31,7 @@ import (
 //     CLI handle its own authentication.
 //   - Strictly bounded: every subprocess runs in an owned process tree with an
 //     explicit timeout and stdout byte limit.
-//   - Zero billed prompts: Antigravity requires >= 1.5.22 (`agy usage --output-format json`,
+//   - Zero billed prompts: Antigravity requires >= 1.5.28 (`agy usage --output-format json`,
 //     never `-p`), rejects truncated output (fail-closed on stdout overflow), and
 //     permanently skips if any output envelope reports model-turn evidence; API-key
 //     sessions skip cleanly.
@@ -83,9 +83,56 @@ func ProbeRateLimits(ctx context.Context, provider string, cmd Command) (*RateLi
 	}
 }
 
+// SupportsAntigravityRateLimits reports whether the configured runtime can be
+// asked with `agy usage`. Anything uncertain answers no, because an executable
+// without the subcommand may take the words as a prompt and start a paid turn:
+// that covers older and unparseable versions, and custom profile commands,
+// which need not forward subcommands to agy.
+func SupportsAntigravityRateLimits(cfg Config) bool {
+	if !cfg.BuiltinRuntime {
+		return false
+	}
+	return semverAtLeast(cfg.CLIVersion, 1, 5, 28)
+}
+
+func isGeminiRateLimitPool(pool string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(pool)), "gemini")
+}
+
 func sortRateLimitWindows(windows []RateLimitWindow) {
+	hasPools := false
+	poolFirstIndex := make(map[string]int)
+	for i, w := range windows {
+		key := strings.ToLower(strings.TrimSpace(w.Pool))
+		if key == "" {
+			continue
+		}
+		hasPools = true
+		if _, seen := poolFirstIndex[key]; !seen {
+			poolFirstIndex[key] = i
+		}
+	}
 	sort.SliceStable(windows, func(i, j int) bool {
 		a, b := windows[i], windows[j]
+		if hasPools {
+			aKey := strings.ToLower(strings.TrimSpace(a.Pool))
+			bKey := strings.ToLower(strings.TrimSpace(b.Pool))
+			aGemini := isGeminiRateLimitPool(a.Pool)
+			bGemini := isGeminiRateLimitPool(b.Pool)
+			if aGemini != bGemini {
+				return aGemini
+			}
+			if aKey != bKey {
+				aIdx, aOk := poolFirstIndex[aKey]
+				bIdx, bOk := poolFirstIndex[bKey]
+				if aOk != bOk {
+					return aOk
+				}
+				if aIdx != bIdx {
+					return aIdx < bIdx
+				}
+			}
+		}
 		if rateLimitWindowOrder[a.Kind] != rateLimitWindowOrder[b.Kind] {
 			return rateLimitWindowOrder[a.Kind] < rateLimitWindowOrder[b.Kind]
 		}
@@ -432,7 +479,7 @@ type antigravityEnvelope struct {
 	} `json:"command"`
 }
 
-func antigravityWindowKindAndMinutes(window string) (string, int64) {
+func antigravityWindowKindAndMinutes(window, bucketID string) (string, int64) {
 	w := strings.ToLower(strings.TrimSpace(window))
 	switch {
 	case w == "5h" || w == "5_hour" || w == "five_hour" || w == "session":
@@ -440,6 +487,15 @@ func antigravityWindowKindAndMinutes(window string) (string, int64) {
 	case w == "weekly" || w == "7d" || w == "7_day" || w == "seven_day" || w == "week":
 		return RateLimitWindowWeekly, weeklyWindowMinutes
 	case w == "monthly" || w == "30d" || w == "month":
+		return RateLimitWindowMonthly, monthlyWindowMinutes
+	}
+	id := strings.ToLower(strings.TrimSpace(bucketID))
+	switch {
+	case strings.HasSuffix(id, "-5h") || strings.HasSuffix(id, "_5h"):
+		return RateLimitWindowSession, sessionWindowMinutes
+	case strings.HasSuffix(id, "-weekly") || strings.HasSuffix(id, "_weekly"):
+		return RateLimitWindowWeekly, weeklyWindowMinutes
+	case strings.HasSuffix(id, "-monthly") || strings.HasSuffix(id, "_monthly"):
 		return RateLimitWindowMonthly, monthlyWindowMinutes
 	default:
 		return RateLimitWindowOther, 0
@@ -492,44 +548,69 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 			continue
 		}
 		var windows []RateLimitWindow
+		hasKnown := false
 		for _, g := range env.Command.Data.Groups {
 			groupName := strings.TrimSpace(g.Name)
-			if groupName == "" {
-				continue
-			}
 			var enabled []antigravityRawBucket
 			for _, b := range g.Buckets {
-				if !b.Disabled && strings.TrimSpace(b.ID) != "" && b.RemainingFraction != nil {
+				if !b.Disabled && strings.TrimSpace(b.ID) != "" {
 					enabled = append(enabled, b)
 				}
 			}
 			for _, b := range enabled {
-				used := clampPercent((1 - *b.RemainingFraction) * 100)
-				if used == nil {
+				poolName := groupName
+				if poolName == "" {
+					idLower := strings.ToLower(strings.TrimSpace(b.ID))
+					switch {
+					case strings.HasPrefix(idLower, "gemini-"):
+						poolName = "Gemini Models"
+					case strings.HasPrefix(idLower, "3p-"):
+						poolName = "Claude and GPT models"
+					}
+				}
+				if poolName == "" {
 					continue
 				}
-				kind, mins := antigravityWindowKindAndMinutes(b.Window)
-				label := groupName
+				var used *float64
+				status := ""
+				if b.RemainingFraction != nil {
+					f := *b.RemainingFraction
+					if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1 {
+						continue
+					}
+					used = clampPercent((1 - f) * 100)
+					if used == nil {
+						continue
+					}
+					hasKnown = true
+					status = RateLimitStatusAllowed
+					if *used >= 100 {
+						status = RateLimitStatusRejected
+					} else if *used >= 70 {
+						status = RateLimitStatusWarning
+					}
+				}
+				kind, mins := antigravityWindowKindAndMinutes(b.Window, b.ID)
+				pool := poolName
+				if len(pool) > 64 {
+					pool = strings.TrimSpace(truncateUTF8(pool, 64))
+				}
+				label := poolName
 				bucketName := strings.TrimSpace(b.Name)
 				hasBucket := len(enabled) > 1 && bucketName != ""
 				if hasBucket {
-					label = groupName + " · " + bucketName
+					label = poolName + " · " + bucketName
 				}
 				if len(label) > 64 {
 					label = strings.TrimSpace(truncateUTF8(label, 64))
-					if hasBucket && label == groupName+" ·" {
-						label = groupName
+					if hasBucket && label == poolName+" ·" {
+						label = poolName
 					}
-				}
-				status := RateLimitStatusAllowed
-				if *used >= 100 {
-					status = RateLimitStatusRejected
-				} else if *used >= 70 {
-					status = RateLimitStatusWarning
 				}
 				windows = append(windows, RateLimitWindow{
 					Kind:          kind,
 					Label:         label,
+					Pool:          pool,
 					UsedPercent:   used,
 					WindowMinutes: mins,
 					ResetsAt:      parseFlexibleTimestamp(b.ResetTime),
@@ -537,7 +618,7 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 				})
 			}
 		}
-		if len(windows) == 0 {
+		if len(windows) == 0 || !hasKnown {
 			return nil, false, nil
 		}
 		sortRateLimitWindows(windows)
@@ -564,10 +645,10 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 		return nil, err
 	}
 	verStr := strings.TrimSpace(string(verOut))
-	// Require >= 1.5.22 so background probing only ever uses the dedicated
-	// read-only `agy usage` subcommand and never risks sending `-p /usage` as a
-	// billed prompt when a wrapper or config disables slash commands.
-	if !semverAtLeast(verStr, 1, 5, 22) {
+	// Require >= 1.5.28 so background probing only uses `agy usage` builds
+	// whose unknown remaining quota is not reported as 0, and never risks
+	// sending `-p /usage` as a billed prompt when slash commands are disabled.
+	if !semverAtLeast(verStr, 1, 5, 28) {
 		return nil, ErrRateLimitProbePermanentSkip
 	}
 	stdout, _, err := runProbeCommand(probeCtx, antigravityUsageTimeout, env, probeCmd, "usage", "--output-format", "json")

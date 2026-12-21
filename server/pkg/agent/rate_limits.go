@@ -37,7 +37,13 @@ type RateLimitWindow struct {
 	UsedPercent   *float64   `json:"used_percent,omitempty"`
 	WindowMinutes int64      `json:"window_minutes,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
-	Status        string     `json:"status,omitempty"`
+	// Status is the provider's verdict for this window: allowed, warning or rejected.
+	Status string `json:"status,omitempty"`
+	// Pool is the provider's own name for the group of models the window
+	// meters, for providers that meter groups separately (Antigravity:
+	// "Gemini Models"). It is shown as reported, untranslated. Empty when the
+	// provider does not name it.
+	Pool string `json:"pool,omitempty"`
 }
 
 // RateLimitCredits is a prepaid balance that keeps the agent running after

@@ -148,7 +148,7 @@ case "$name" in
   agy)
     for a in "$@"; do
       if [ "$a" = "--version" ]; then
-        echo "agy 1.5.22"
+        echo "agy 1.5.28"
         exit 0
       fi
     done

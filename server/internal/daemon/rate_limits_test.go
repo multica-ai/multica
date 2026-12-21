@@ -487,7 +487,7 @@ func TestProbeRateLimitsRestoresWeeklyAfterOutOfOrderTaskReport(t *testing.T) {
 	}
 }
 
-func TestProbeRateLimitsRound_AntigravityRequires1522AndDeduplicatesSharedCommand(t *testing.T) {
+func TestProbeRateLimitsRound_AntigravityRequires1528AndDeduplicatesSharedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX env/wrapper shell script test")
 	}
@@ -597,9 +597,9 @@ exit 1
 		}, promptLog, usageCountFile, fractionFile
 	}
 
-	// Legacy versions (1.2.11 and 1.5.21): built-in PATH/env wrapper and custom
+	// Legacy versions (1.2.11, 1.5.21, 1.5.27): built-in PATH/env wrapper and custom
 	// profiles ALL have ZERO `-p` invocations from round 1 onward.
-	for _, ver := range []string{"1.2.11", "1.5.21"} {
+	for _, ver := range []string{"1.2.11", "1.5.21", "1.5.27"} {
 		t.Run("legacy_"+ver+"_zero_prompt_calls_builtin_and_custom", func(t *testing.T) {
 			d, getPosted, promptLog, _, _ := setupCase(t, ver)
 			state := newRateLimitProbeState()
@@ -615,12 +615,12 @@ exit 1
 		})
 	}
 
-	// Modern version (1.5.22+): built-in and custom profile sharing the exact
+	// Modern version (1.5.28+): built-in and custom profile sharing the exact
 	// same command deduplicate to 1 probe per round (2 probes across 2 rounds for
 	// the shared target + 2 for the distinct env-HOME target = 4 total, NOT 6)
 	// and fan out reports to all 3 runtimes.
-	t.Run("modern_1.5.22_deduplicates_shared_builtin_and_custom_command", func(t *testing.T) {
-		d, getPosted, promptLog, usageCountFile, fractionFile := setupCase(t, "1.5.22")
+	t.Run("modern_1.5.28_deduplicates_shared_builtin_and_custom_command", func(t *testing.T) {
+		d, getPosted, promptLog, usageCountFile, fractionFile := setupCase(t, "1.5.28")
 		state := newRateLimitProbeState()
 
 		// Round 1 (fraction = 0.8)
@@ -632,7 +632,7 @@ exit 1
 		d.probeRateLimitsRound(context.Background(), state)
 
 		if data, err := os.ReadFile(promptLog); err == nil {
-			t.Fatalf("modern agy 1.5.22 invoked -p:\n%s", string(data))
+			t.Fatalf("modern agy 1.5.28 invoked -p:\n%s", string(data))
 		}
 		rawCalls, err := os.ReadFile(usageCountFile)
 		if err != nil {

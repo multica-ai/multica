@@ -109,6 +109,34 @@ func TestRuntimeRateLimits_ReportThenRead(t *testing.T) {
 	}
 }
 
+func TestRuntimeRateLimits_KeepsAntigravityPools(t *testing.T) {
+	runtimeID, taskID := rateLimitFixture(t, "agy-pools")
+	reportRateLimits(t, taskID, map[string]any{
+		"windows": []map[string]any{
+			{"kind": "session", "label": "Gemini Models · Five Hour Limit Remaining", "pool": "Gemini Models", "used_percent": 13, "window_minutes": 300},
+			{"kind": "weekly", "label": "Gemini Models · Weekly Limit Remaining", "pool": "Gemini Models", "used_percent": 41, "window_minutes": 10080},
+			{"kind": "session", "label": "Claude and GPT models · Five Hour Limit Remaining", "pool": "Claude and GPT models", "window_minutes": 300},
+			{"kind": "weekly", "label": "Claude and GPT models · Weekly Limit Remaining", "pool": strings.Repeat("p", maxRateLimitString+1), "used_percent": 0, "window_minutes": 10080},
+		},
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano),
+	}).Want(http.StatusNoContent)
+
+	got := getRateLimits(t, runtimeID).RateLimits
+	if got == nil || len(got.Windows) != 4 {
+		t.Fatalf("rate limits = %+v, want four windows", got)
+	}
+	if w := got.Windows[0]; w.Kind != "session" || w.Pool != "Gemini Models" {
+		t.Fatalf("gemini session = %+v", w)
+	}
+	if w := got.Windows[2]; w.Kind != "session" || w.Pool != "Claude and GPT models" || w.UsedPercent != nil {
+		t.Fatalf("third-party session = %+v", w)
+	}
+	// An oversized pool name is cleared instead of rejecting the snapshot.
+	if w := got.Windows[3]; w.Kind != "weekly" || w.Pool != "" || w.UsedPercent == nil || *w.UsedPercent != 0 {
+		t.Fatalf("oversized pool = %+v", w)
+	}
+}
+
 func TestRuntimeRateLimits_FutureObservationIsClamped(t *testing.T) {
 	runtimeID, taskID := rateLimitFixture(t, "clock skew")
 	reportRateLimits(t, taskID, sampleRateLimits(time.Now().Add(48*time.Hour), 50)).Want(http.StatusNoContent)
