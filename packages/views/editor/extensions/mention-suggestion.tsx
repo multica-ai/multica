@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -142,9 +143,11 @@ interface MentionGroup {
 
 const SERVER_ONLY_SCORE = 10;
 const MAX_ITEMS = 20;
+const RECENT_MENTION_LIMIT = 3;
 const EMPTY_QUERY_AGENT_QUOTA = 4;
 const RESERVED_AGENT_SLOTS = 4;
 const RESERVED_MEMBER_SLOTS = 4;
+const RESERVED_ISSUE_SLOTS = 5;
 const RESERVED_PROJECT_SLOTS = 5;
 const RESERVED_DOC_SLOTS = 5;
 /** Docs offered before anything is typed (used in context search & non-collaborator fallback). */
@@ -159,6 +162,14 @@ function isAiActor(item: MentionItem): boolean {
   return item.type === "agent" || item.type === "squad";
 }
 
+function isRecentMentionCandidate(item: MentionItem): boolean {
+  return (
+    !item.group &&
+    !item.disabledReason &&
+    (item.type === "member" || item.type === "agent" || item.type === "squad")
+  );
+}
+
 function isCollaboratorItem(item: MentionItem): boolean {
   return (
     !item.group &&
@@ -169,6 +180,10 @@ function isCollaboratorItem(item: MentionItem): boolean {
   );
 }
 
+function isExplicitAllQuery(item: MentionItem, q: string): boolean {
+  return q === "all" || q === "all members" || item.label.trim().toLowerCase() === q;
+}
+
 function mentionItemKey(item: MentionItem): string {
   return `${item.type}:${item.id}`;
 }
@@ -176,20 +191,50 @@ function mentionItemKey(item: MentionItem): string {
 function mentionItemScore(item: MentionItem, q: string): number {
   if (!q) return 0;
   if (item.type === "all") {
-    if (q === "all" || q === "all members") return 100;
-    if ("all".startsWith(q) || "all members".startsWith(q)) return 80;
-    return scoreText(item.label, q);
+    // Explicit `@all` / `@all members` wins; partial prefixes like `@a` or `@al`
+    // stay strictly below specific collaborators (80/60) so pressing Enter never
+    // accidentally broadcasts to the workspace.
+    if (isExplicitAllQuery(item, q)) return 100;
+    if (
+      "all".startsWith(q) ||
+      "all members".startsWith(q) ||
+      item.label.trim().toLowerCase().startsWith(q)
+    ) {
+      return 50;
+    }
+    return Math.min(scoreText(item.label, q), 40);
   }
   if (item.type === "issue") {
     if (isIssueDirectHit({ identifier: item.label, title: item.description }, q)) return 100;
     const idLower = item.label.toLowerCase();
-    const idScore = idLower.startsWith(q) ? 80 : idLower.includes(q) ? 70 : 0;
+    const idScore = idLower.startsWith(q) ? 85 : idLower.includes(q) ? 70 : 0;
     return Math.max(idScore, scoreText(item.description ?? "", q), SERVER_ONLY_SCORE);
   }
   if (item.type === "project") {
     return Math.max(scoreText(item.label, q), SERVER_ONLY_SCORE);
   }
   return scoreText(item.label, q);
+}
+
+/**
+ * Lifecycle tier for ranking:
+ * - 0: active / live items (plus direct hits, which are always exempt)
+ * - 1: done issues and completed projects
+ * - 2: cancelled issues/projects and archived projects
+ */
+function lifecycleTier(item: MentionItem, query: string): 0 | 1 | 2 {
+  if (isPinnedAboveTruncation(item, query)) return 0;
+  if (item.type === "issue") {
+    if (item.statusCategory === "closed") return 2;
+    if (item.statusCategory === "done") return 1;
+    return 0;
+  }
+  if (item.type === "project") {
+    if (item.projectStatus === "cancelled" || item.projectArchived) return 2;
+    if (item.projectStatus === "completed") return 1;
+    return 0;
+  }
+  return 0;
 }
 
 function mergeMentionItems(...itemGroups: MentionItem[][]): MentionItem[] {
@@ -246,36 +291,45 @@ function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
     return item.label.trim().toLowerCase() === q;
   }
   if (item.type === "all") {
-    return q === "all" || q === "all members";
+    return isExplicitAllQuery(item, q);
   }
   return false;
 }
 
 /**
- * Stable three-tier partition applied BEFORE MAX_ITEMS truncation:
- *   pinned (curated context + direct hits) -> live -> cancelled
+ * Stable partition applied BEFORE MAX_ITEMS truncation (used by context mode):
+ *   pinned (curated context + direct hits) -> active -> done -> cancelled
  */
-function demoteCancelledItems(items: MentionItem[], query: string): MentionItem[] {
+function demoteByLifecycle(items: MentionItem[], query: string): MentionItem[] {
   const pinned: MentionItem[] = [];
-  const live: MentionItem[] = [];
+  const active: MentionItem[] = [];
+  const done: MentionItem[] = [];
   const cancelled: MentionItem[] = [];
 
   for (const item of items) {
-    if (isPinnedAboveTruncation(item, query)) pinned.push(item);
-    else if (isDemotedCancelled(item, query)) cancelled.push(item);
-    else live.push(item);
+    if (isPinnedAboveTruncation(item, query)) {
+      pinned.push(item);
+    } else {
+      const tier = lifecycleTier(item, query);
+      if (tier === 2) cancelled.push(item);
+      else if (tier === 1) done.push(item);
+      else active.push(item);
+    }
   }
 
-  return pinned.length > 0 || cancelled.length > 0
-    ? [...pinned, ...live, ...cancelled]
+  return pinned.length > 0 || done.length > 0 || cancelled.length > 0
+    ? [...pinned, ...active, ...done, ...cancelled]
     : items;
 }
 
 /**
  * Prepares the Option A empty-query collaborator list:
- * focuses on collaborators (runnable AI actors first capped at EMPTY_QUERY_AGENT_QUOTA,
- * followed by a hairline divider and human members + @all) so the popup opens
- * calm, compact, and immediately scannable without section headers or tabs.
+ * - Cross-type recent mentions (up to 3 runnable agents, squads, or members)
+ *   stay at the top without section headers so `@` + Enter repeats the last
+ *   collaborator you mentioned.
+ * - Remaining AI actors (respecting EMPTY_QUERY_AGENT_QUOTA across total AI
+ *   actors) appear next, separated from human members + `@all` by a 1px
+ *   hairline divider.
  *
  * When a caller supplies only non-collaborator objects (no people/agents), falls
  * back to showing those objects instead of an empty box.
@@ -286,7 +340,7 @@ function buildEmptyQueryFlatItems(
   selectedKey: string | null,
 ): {
   items: MentionItem[];
-  dividerBeforeIndex: number | null;
+  dividerBeforeIndexes: number[];
   hasCollaborators: boolean;
 } {
   const collaborators = items.filter(isCollaboratorItem);
@@ -299,24 +353,37 @@ function buildEmptyQueryFlatItems(
         else kept.push(selected);
       }
     }
-    return { items: kept, dividerBeforeIndex: null, hasCollaborators: false };
+    return { items: kept, dividerBeforeIndexes: [], hasCollaborators: false };
   }
 
+  // 1. Cross-type recency: most recently mentioned runnable collaborators first
+  //    (never includes `@all` or runtime-unbound agents).
+  const recentPicked = collaborators
+    .filter((item) => isRecentMentionCandidate(item) && (recency[mentionItemKey(item)] ?? 0) > 0)
+    .sort((a, b) => (recency[mentionItemKey(b)] ?? 0) - (recency[mentionItemKey(a)] ?? 0))
+    .slice(0, RECENT_MENTION_LIMIT);
+  const recentKeys = new Set(recentPicked.map(mentionItemKey));
+
+  // 2. Remaining AI actors, keeping total AI count within EMPTY_QUERY_AGENT_QUOTA
+  //    so large agent rosters never crowd out members.
+  const recentAiCount = recentPicked.filter(isAiActor).length;
+  const remainingAiQuota = Math.max(0, EMPTY_QUERY_AGENT_QUOTA - recentAiCount);
   const aiPool = sortUserItemsByRecency(
-    collaborators.filter(isAiActor),
+    collaborators.filter((item) => isAiActor(item) && !recentKeys.has(mentionItemKey(item))),
     recency,
     { runnableFirst: true },
   );
   const runnableAi = aiPool.filter((item) => !item.disabledReason);
   const disabledAi = aiPool.filter((item) => Boolean(item.disabledReason));
-  const pickedAi = [...runnableAi, ...disabledAi].slice(0, EMPTY_QUERY_AGENT_QUOTA);
+  const pickedAi = [...runnableAi, ...disabledAi].slice(0, remainingAiQuota);
 
+  // 3. Remaining human members + `@all` at the bottom.
   const memberPool = sortUserItemsByRecency(
-    collaborators.filter((item) => item.type === "member"),
+    collaborators.filter((item) => item.type === "member" && !recentKeys.has(mentionItemKey(item))),
     recency,
   );
   const allRows = collaborators.filter((item) => item.type === "all");
-  const humanBudget = Math.max(0, MAX_ITEMS - pickedAi.length);
+  const humanBudget = Math.max(0, MAX_ITEMS - recentPicked.length - pickedAi.length);
   const pickedHuman =
     memberPool.length + allRows.length <= humanBudget
       ? [...memberPool, ...allRows]
@@ -325,7 +392,7 @@ function buildEmptyQueryFlatItems(
           ...allRows.slice(0, humanBudget),
         ];
 
-  const ordered = [...pickedAi, ...pickedHuman];
+  const ordered = [...recentPicked, ...pickedAi, ...pickedHuman];
   if (selectedKey && !ordered.some((item) => mentionItemKey(item) === selectedKey)) {
     const selected = collaborators.find((item) => mentionItemKey(item) === selectedKey);
     if (selected) {
@@ -337,16 +404,23 @@ function buildEmptyQueryFlatItems(
     }
   }
 
-  const dividerBeforeIndex =
-    pickedAi.length > 0 && pickedHuman.length > 0 ? pickedAi.length : null;
-  return { items: ordered, dividerBeforeIndex, hasCollaborators: true };
+  const dividerBeforeIndexes: number[] = [];
+  if (recentPicked.length > 0 && (pickedAi.length > 0 || pickedHuman.length > 0)) {
+    dividerBeforeIndexes.push(recentPicked.length);
+  }
+  if (pickedAi.length > 0 && pickedHuman.length > 0) {
+    dividerBeforeIndexes.push(recentPicked.length + pickedAi.length);
+  }
+  return { items: ordered, dividerBeforeIndexes, hasCollaborators: true };
 }
 
 /**
- * Cuts a non-empty search list to MAX_ITEMS independently of `selectedKey`,
- * preserving direct hits first, allocating round-robin per-pool reservations,
- * and swapping out only the single lowest-priority row if a late async result
- * would displace an already-highlighted `selectedKey` (MUL-11155).
+ * Cuts a ranked non-empty search list to MAX_ITEMS independently of `selectedKey`,
+ * preserving direct hits first, allocating round-robin per-pool reservations
+ * across active entity types (so no single large pool starves others), then
+ * filling the remaining slots in ranked order. Only swaps out the single
+ * lowest-priority row if a late async result would displace an already-highlighted
+ * `selectedKey` (MUL-11155).
  */
 function truncateMentionItems(
   items: MentionItem[],
@@ -376,7 +450,13 @@ function truncateMentionItems(
     cursor: number;
   }> = [
     {
-      items: items.filter((item) => item.type === "project" && !isDemotedCancelled(item, query)),
+      items: items.filter((item) => item.type === "issue" && lifecycleTier(item, query) === 0),
+      cap: RESERVED_ISSUE_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => item.type === "project" && lifecycleTier(item, query) === 0),
       cap: RESERVED_PROJECT_SLOTS,
       taken: 0,
       cursor: 0,
@@ -439,46 +519,34 @@ function truncateMentionItems(
   return items.filter((item) => kept.has(item));
 }
 
-/**
- * K-way relevance merge for Option A's flat non-empty search list.
- *
- * Each entity pool keeps its own authoritative internal order (so server/local
- * issue and project ranking + recent-visit boost are NEVER reordered within a
- * type), while cross-type order cleanly puts the strongest match first
- * (`direct hit -> score DESC -> type tie-break`) and demoted cancelled rows last.
- */
-function orderFlatSearchItems(items: MentionItem[], query: string): MentionItem[] {
+function mergeTierFlatSearchItems(
+  items: MentionItem[],
+  query: string,
+  rerankStaleResources: boolean,
+): MentionItem[] {
+  if (items.length <= 1) return items;
   const q = query.trim().toLowerCase();
-  const allPool: MentionItem[] = [];
   const aiPool: MentionItem[] = [];
   const memberPool: MentionItem[] = [];
   const docPool: MentionItem[] = [];
   const projectPool: MentionItem[] = [];
   const issuePool: MentionItem[] = [];
-  const cancelled: MentionItem[] = [];
+  const allPool: MentionItem[] = [];
 
   for (const item of items) {
-    if (isDemotedCancelled(item, query)) {
-      cancelled.push(item);
-    } else if (item.type === "all") {
-      allPool.push(item);
-    } else if (isAiActor(item)) {
-      aiPool.push(item);
-    } else if (item.type === "member") {
-      memberPool.push(item);
-    } else if (item.type === "doc") {
-      docPool.push(item);
-    } else if (item.type === "project") {
-      projectPool.push(item);
-    } else {
-      issuePool.push(item);
-    }
+    if (item.type === "all") allPool.push(item);
+    else if (isAiActor(item)) aiPool.push(item);
+    else if (item.type === "member") memberPool.push(item);
+    else if (item.type === "doc") docPool.push(item);
+    else if (item.type === "project") projectPool.push(item);
+    else issuePool.push(item);
   }
 
-  const sortActorPool = (pool: MentionItem[], runnableFirst: boolean) => {
+  const sortPool = (pool: MentionItem[], runnableFirst: boolean) => {
     if (pool.length <= 1) return;
     pool.sort((a, b) => {
-      const pinDiff = Number(isPinnedAboveTruncation(b, query)) - Number(isPinnedAboveTruncation(a, query));
+      const pinDiff =
+        Number(isPinnedAboveTruncation(b, query)) - Number(isPinnedAboveTruncation(a, query));
       if (pinDiff !== 0) return pinDiff;
       const scoreDiff = mentionItemScore(b, q) - mentionItemScore(a, q);
       if (scoreDiff !== 0) return scoreDiff;
@@ -490,17 +558,37 @@ function orderFlatSearchItems(items: MentionItem[], query: string): MentionItem[
     });
   };
 
-  sortActorPool(aiPool, true);
-  sortActorPool(memberPool, false);
+  sortPool(aiPool, true);
+  sortPool(memberPool, false);
 
-  // Tie-break order across pools when scores match.
+  // Within issue/project pools: always pin direct hits ahead of non-direct hits;
+  // when remote results are stale from a prior query, re-score against the
+  // current query so an exact identifier/prefix match moves ahead immediately.
+  const sortResourcePool = (pool: MentionItem[]) => {
+    if (pool.length <= 1) return;
+    pool.sort((a, b) => {
+      const pinDiff =
+        Number(isPinnedAboveTruncation(b, query)) - Number(isPinnedAboveTruncation(a, query));
+      if (pinDiff !== 0) return pinDiff;
+      if (rerankStaleResources) {
+        return mentionItemScore(b, q) - mentionItemScore(a, q);
+      }
+      return 0;
+    });
+  };
+  sortResourcePool(docPool);
+  sortResourcePool(issuePool);
+  sortResourcePool(projectPool);
+
+  // Specific collaborators always beat `@all` on non-explicit prefix ties;
+  // explicit `@all` is pinned (`pinned = 1`, score `100`) so it still leads.
   const pools: Array<{ priority: number; items: MentionItem[]; cursor: number }> = [
-    { priority: 0, items: allPool, cursor: 0 },
-    { priority: 1, items: aiPool, cursor: 0 },
-    { priority: 2, items: memberPool, cursor: 0 },
-    { priority: 3, items: docPool, cursor: 0 },
-    { priority: 4, items: projectPool, cursor: 0 },
-    { priority: 5, items: issuePool, cursor: 0 },
+    { priority: 0, items: aiPool, cursor: 0 },
+    { priority: 1, items: memberPool, cursor: 0 },
+    { priority: 2, items: docPool, cursor: 0 },
+    { priority: 3, items: projectPool, cursor: 0 },
+    { priority: 4, items: issuePool, cursor: 0 },
+    { priority: 5, items: allPool, cursor: 0 },
   ].filter((p) => p.items.length > 0);
 
   const merged: MentionItem[] = [];
@@ -538,7 +626,39 @@ function orderFlatSearchItems(items: MentionItem[], query: string): MentionItem[
     merged.push(bestPool.items[bestPool.cursor++]!);
   }
 
-  return cancelled.length > 0 ? [...merged, ...cancelled] : merged;
+  return merged;
+}
+
+/**
+ * K-way relevance merge for Option A's flat non-empty search list.
+ *
+ * Partitions candidates into lifecycle tiers (`active/direct -> done -> cancelled`)
+ * and merges across entity pools within each tier so the strongest active match
+ * always ranks ahead of completed/cancelled work and ahead of weaker substring
+ * hits from other types — applied BEFORE MAX_ITEMS truncation.
+ */
+function orderFlatSearchItems(
+  items: MentionItem[],
+  query: string,
+  options?: { rerankStaleResources?: boolean },
+): MentionItem[] {
+  const tier0: MentionItem[] = [];
+  const tier1: MentionItem[] = [];
+  const tier2: MentionItem[] = [];
+
+  for (const item of items) {
+    const tier = lifecycleTier(item, query);
+    if (tier === 0) tier0.push(item);
+    else if (tier === 1) tier1.push(item);
+    else tier2.push(item);
+  }
+
+  const rerank = options?.rerankStaleResources ?? false;
+  return [
+    ...mergeTierFlatSearchItems(tier0, query, rerank),
+    ...mergeTierFlatSearchItems(tier1, query, rerank),
+    ...mergeTierFlatSearchItems(tier2, query, rerank),
+  ];
 }
 
 /**
@@ -600,6 +720,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     });
     const [isSearching, setIsSearching] = useState(false);
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const lastScrollHeightRef = useRef(0);
     const normalizedQuery = query.trim();
     const handleRowMouseMove = usePointerHoverGuard();
     // Selection is tracked by item identity within the current raw query scope
@@ -699,28 +821,28 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       [contextSearch, items],
     );
 
+    const isRefreshing =
+      Boolean(normalizedQuery) && (isSearching || remoteState.query !== normalizedQuery);
+    const isStaleRemote = Boolean(normalizedQuery) && remoteState.query !== normalizedQuery;
+
     const {
       orderedItems,
       contextGroups,
-      emptyDividerIndex,
+      emptyDividerIndexes,
       showEmptyObjectHint,
+      staleDisabledKeys,
     } = useMemo(() => {
-      const currentRemoteItems = !normalizedQuery
-        ? []
-        : remoteState.query === normalizedQuery
-          ? remoteState.items
-          : remoteState.items.filter((item) => matchesMentionQuery(item, normalizedQuery));
-
       if (!normalizedQuery) {
-        const demoted = demoteCancelledItems(items, "");
+        const demoted = demoteByLifecycle(items, "");
         if (hasContextGroups) {
           const truncated = demoted.slice(0, MAX_ITEMS);
           const groups = groupContextItems(truncated, "");
           return {
             orderedItems: groups.flatMap((g) => g.items),
             contextGroups: groups,
-            emptyDividerIndex: null,
+            emptyDividerIndexes: new Set<number>(),
             showEmptyObjectHint: false,
+            staleDisabledKeys: new Set<string>(),
           };
         }
 
@@ -729,8 +851,9 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         return {
           orderedItems: empty.items,
           contextGroups: null,
-          emptyDividerIndex: empty.dividerBeforeIndex,
+          emptyDividerIndexes: new Set<number>(empty.dividerBeforeIndexes),
           showEmptyObjectHint: empty.hasCollaborators,
+          staleDisabledKeys: new Set<string>(),
         };
       }
 
@@ -740,7 +863,9 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       const contextAndPeople: MentionItem[] = [];
       const syncDocs: MentionItem[] = [];
       const cachedResources: MentionItem[] = [];
+      const freshKeys = new Set<string>();
       for (const item of items) {
+        freshKeys.add(mentionItemKey(item));
         if (item.group === "current" || item.group === "recent") {
           contextAndPeople.push(item);
         } else if (item.type === "doc") {
@@ -752,6 +877,10 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         }
       }
 
+      const currentRemoteItems = !isStaleRemote
+        ? remoteState.items
+        : remoteState.items.filter((item) => matchesMentionQuery(item, normalizedQuery));
+
       const merged = mergeMentionItems(
         contextAndPeople,
         syncDocs,
@@ -759,29 +888,78 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         cachedResources,
       );
 
-      const demoted = demoteCancelledItems(merged, normalizedQuery);
-      const boosted = boostMentionIssueRows(demoted, recentIssueIds, normalizedQuery);
-      const truncated = truncateMentionItems(boosted, normalizedQuery, selectedKey);
-
-      if (hasContextGroups) {
-        const groups = groupContextItems(truncated, normalizedQuery);
+      // Zero intersection with prior results while a new search is in flight:
+      // keep previous remote rows visible in disabled state so list height stays
+      // steady and never collapses/flashes back to "Searching...".
+      if (merged.length === 0 && isRefreshing && remoteState.items.length > 0) {
+        const staleFallback = remoteState.items.slice(0, MAX_ITEMS);
+        const disabledKeys = new Set(staleFallback.map(mentionItemKey));
+        if (hasContextGroups) {
+          const groups = groupContextItems(staleFallback, normalizedQuery);
+          return {
+            orderedItems: groups.flatMap((g) => g.items),
+            contextGroups: groups,
+            emptyDividerIndexes: new Set<number>(),
+            showEmptyObjectHint: false,
+            staleDisabledKeys: disabledKeys,
+          };
+        }
         return {
-          orderedItems: groups.flatMap((g) => g.items),
-          contextGroups: groups,
-          emptyDividerIndex: null,
+          orderedItems: staleFallback,
+          contextGroups: null,
+          emptyDividerIndexes: new Set<number>(),
           showEmptyObjectHint: false,
+          staleDisabledKeys: disabledKeys,
         };
       }
 
+      const computeStaleDisabledKeys = (list: MentionItem[]): Set<string> => {
+        if (!isStaleRemote) return new Set<string>();
+        const disabled = new Set<string>();
+        for (const item of list) {
+          const key = mentionItemKey(item);
+          if (!freshKeys.has(key) && !isPinnedAboveTruncation(item, normalizedQuery)) {
+            disabled.add(key);
+          }
+        }
+        return disabled;
+      };
+
+      const boosted = boostMentionIssueRows(merged, recentIssueIds, normalizedQuery);
+
+      if (hasContextGroups) {
+        const demoted = demoteByLifecycle(boosted, normalizedQuery);
+        const truncated = truncateMentionItems(demoted, normalizedQuery, selectedKey);
+        const groups = groupContextItems(truncated, normalizedQuery);
+        const flat = groups.flatMap((g) => g.items);
+        return {
+          orderedItems: flat,
+          contextGroups: groups,
+          emptyDividerIndexes: new Set<number>(),
+          showEmptyObjectHint: false,
+          staleDisabledKeys: computeStaleDisabledKeys(flat),
+        };
+      }
+
+      // Rank BEFORE truncating so strong active matches across any entity type
+      // (e.g. AI-prefixed issues) are never crowded out by weaker substring hits
+      // (e.g. 20 OpenAI agents) or completed/cancelled rows.
+      const ranked = orderFlatSearchItems(boosted, normalizedQuery, {
+        rerankStaleResources: isStaleRemote,
+      });
+      const truncated = truncateMentionItems(ranked, normalizedQuery, selectedKey);
       return {
-        orderedItems: orderFlatSearchItems(truncated, normalizedQuery),
+        orderedItems: truncated,
         contextGroups: null,
-        emptyDividerIndex: null,
+        emptyDividerIndexes: new Set<number>(),
         showEmptyObjectHint: false,
+        staleDisabledKeys: computeStaleDisabledKeys(truncated),
       };
     }, [
       contextSearch,
       hasContextGroups,
+      isRefreshing,
+      isStaleRemote,
       items,
       normalizedQuery,
       recentIssueIds,
@@ -790,12 +968,26 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       wsId,
     ]);
 
+    useLayoutEffect(() => {
+      if (!isRefreshing && scrollRef.current) {
+        lastScrollHeightRef.current = scrollRef.current.offsetHeight;
+      }
+    }, [isRefreshing, orderedItems.length]);
+
+    const isItemDisabled = useCallback(
+      (item: MentionItem | undefined): boolean =>
+        !item ||
+        Boolean(item.disabledReason) ||
+        staleDisabledKeys.has(mentionItemKey(item)),
+      [staleDisabledKeys],
+    );
+
     const selectedIndex = useMemo(() => {
-      const firstSelectable = orderedItems.findIndex((item) => !item.disabledReason);
+      const firstSelectable = orderedItems.findIndex((item) => !isItemDisabled(item));
       if (selectedKey === null) return firstSelectable;
       const i = orderedItems.findIndex((it) => mentionItemKey(it) === selectedKey);
-      return i === -1 || orderedItems[i]?.disabledReason ? firstSelectable : i;
-    }, [orderedItems, selectedKey]);
+      return i === -1 || isItemDisabled(orderedItems[i]) ? firstSelectable : i;
+    }, [isItemDisabled, orderedItems, selectedKey]);
 
     useEffect(() => {
       if (selectedIndex >= 0) {
@@ -805,12 +997,12 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
 
     const selectItem = useCallback(
       (item: MentionItem | undefined) => {
-        if (!item || item.disabledReason) return;
+        if (!item || isItemDisabled(item)) return;
         const currentWsId = getCurrentWsId();
         if (currentWsId) recordMentionUsage(currentWsId, item);
         command(item);
       },
-      [command],
+      [command, isItemDisabled],
     );
 
     useImperativeHandle(ref, () => ({
@@ -820,7 +1012,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         if (direction !== null) {
           if (orderedItems.length === 0) return false;
           const selectableIndexes = orderedItems.flatMap((item, index) =>
-            item.disabledReason ? [] : [index],
+            isItemDisabled(item) ? [] : [index],
           );
           if (selectableIndexes.length === 0) return true;
           const current = selectableIndexes.indexOf(selectedIndex);
@@ -843,17 +1035,13 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     }));
 
     if (orderedItems.length === 0) {
-      const isWaitingForServer =
-        normalizedQuery !== "" &&
-        (isSearching || remoteState.query !== normalizedQuery);
-
       return (
         <div
           data-mc="editor-menu"
           data-kind="mention"
           className="rounded-menu border border-floating-border bg-popover px-3 py-2 text-caption text-muted-foreground shadow-menu"
         >
-          {isWaitingForServer
+          {isRefreshing
             ? t(($) => $.mention.searching)
             : t(($) => $.mention.no_results)}
         </div>
@@ -868,29 +1056,38 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       return label;
     };
 
-    const renderRow = (item: MentionItem, idx: number): ReactNode => (
-      <MentionRow
-        key={`${item.type}-${item.id}`}
-        item={item}
-        query={normalizedQuery}
-        statusIcon={item.type === "issue" && item.status ? statusIconOf(item.status) : null}
-        statusColor={item.type === "issue" && item.status ? statusColorOf(item.status) : null}
-        selected={idx === selectedIndex}
-        onHover={(event) => {
-          handleRowMouseMove(event, () => {
-            if (!item.disabledReason) setSelectedKey(mentionItemKey(item));
-          });
-        }}
-        onSelect={() => selectItem(item)}
-        buttonRef={(el) => {
-          itemRefs.current[idx] = el;
-        }}
-      />
-    );
+    const renderRow = (item: MentionItem, idx: number): ReactNode => {
+      const staleDisabled = staleDisabledKeys.has(mentionItemKey(item));
+      return (
+        <MentionRow
+          key={`${item.type}-${item.id}`}
+          item={item}
+          query={normalizedQuery}
+          statusIcon={item.type === "issue" && item.status ? statusIconOf(item.status) : null}
+          statusColor={item.type === "issue" && item.status ? statusColorOf(item.status) : null}
+          selected={idx === selectedIndex}
+          staleDisabled={staleDisabled}
+          onHover={(event) => {
+            handleRowMouseMove(event, () => {
+              if (!isItemDisabled(item)) setSelectedKey(mentionItemKey(item));
+            });
+          }}
+          onSelect={() => selectItem(item)}
+          buttonRef={(el) => {
+            itemRefs.current[idx] = el;
+          }}
+        />
+      );
+    };
 
     const hasObjectRow = orderedItems.some(
       (item) => item.type === "issue" || item.type === "project" || item.type === "doc",
     );
+
+    const preserveMinHeight =
+      isRefreshing && lastScrollHeightRef.current > 0
+        ? lastScrollHeightRef.current
+        : undefined;
 
     let globalIndex = 0;
 
@@ -898,6 +1095,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       <div
         data-mc="editor-menu"
         data-kind="mention"
+        aria-busy={isRefreshing || undefined}
         className={cn(
           "flex flex-col overflow-hidden rounded-menu border border-floating-border bg-popover shadow-menu",
           hasContextGroups
@@ -908,7 +1106,11 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
               ),
         )}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+        <div
+          ref={scrollRef}
+          style={preserveMinHeight ? { minHeight: preserveMinHeight } : undefined}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+        >
           {contextGroups ? (
             <div className="flex flex-col gap-px">
               {contextGroups.map((group, groupIndex) => (
@@ -930,7 +1132,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
             <div className="flex flex-col gap-px">
               {orderedItems.map((item, idx) => (
                 <Fragment key={`${item.type}-${item.id}`}>
-                  {emptyDividerIndex === idx && (
+                  {emptyDividerIndexes.has(idx) && (
                     <div role="separator" className="mx-1 my-1 h-px bg-border" />
                   )}
                   {renderRow(item, idx)}
@@ -963,6 +1165,7 @@ function MentionRow({
   statusColor,
   statusIcon,
   selected,
+  staleDisabled = false,
   onHover,
   onSelect,
   buttonRef,
@@ -972,6 +1175,7 @@ function MentionRow({
   statusColor?: string | null;
   statusIcon?: string | null;
   selected: boolean;
+  staleDisabled?: boolean;
   onHover: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   onSelect: () => void;
   buttonRef: (el: HTMLButtonElement | null) => void;
@@ -986,12 +1190,18 @@ function MentionRow({
       <button
         type="button"
         data-selected={selected || undefined}
+        aria-disabled={staleDisabled || undefined}
         ref={buttonRef}
         className={cn(
           ROW_BASE_CLASS,
-          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/60",
-          isDone && "opacity-60",
-          isCancelled && "opacity-55",
+          selected
+            ? "bg-menu-item-hover text-menu-item-hover-foreground"
+            : staleDisabled
+              ? ""
+              : "hover:bg-menu-item-hover/60",
+          staleDisabled && "cursor-not-allowed opacity-45",
+          !staleDisabled && isDone && "opacity-60",
+          !staleDisabled && isCancelled && "opacity-55",
         )}
         onMouseDown={(e) => e.preventDefault()}
         onMouseMove={onHover}
@@ -1032,15 +1242,23 @@ function MentionRow({
 
   if (item.type === "project") {
     const isCancelled = item.projectStatus === "cancelled";
+    const isCompleted = item.projectStatus === "completed";
     return (
       <button
         type="button"
         data-selected={selected || undefined}
+        aria-disabled={staleDisabled || undefined}
         ref={buttonRef}
         className={cn(
           ROW_BASE_CLASS,
-          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/60",
-          isCancelled && "opacity-55",
+          selected
+            ? "bg-menu-item-hover text-menu-item-hover-foreground"
+            : staleDisabled
+              ? ""
+              : "hover:bg-menu-item-hover/60",
+          staleDisabled && "cursor-not-allowed opacity-45",
+          !staleDisabled && isCompleted && "opacity-60",
+          !staleDisabled && isCancelled && "opacity-55",
         )}
         onMouseDown={(e) => e.preventDefault()}
         onMouseMove={onHover}
@@ -1071,10 +1289,16 @@ function MentionRow({
       <button
         type="button"
         data-selected={selected || undefined}
+        aria-disabled={staleDisabled || undefined}
         ref={buttonRef}
         className={cn(
           ROW_BASE_CLASS,
-          selected ? "bg-menu-item-hover text-menu-item-hover-foreground" : "hover:bg-menu-item-hover/60",
+          selected
+            ? "bg-menu-item-hover text-menu-item-hover-foreground"
+            : staleDisabled
+              ? ""
+              : "hover:bg-menu-item-hover/60",
+          staleDisabled && "cursor-not-allowed opacity-45",
         )}
         onMouseDown={(e) => e.preventDefault()}
         onMouseMove={onHover}
@@ -1101,21 +1325,23 @@ function MentionRow({
     : null;
   const labelText =
     item.type === "all" ? t(($) => $.mention.all_members) : item.label;
+  const rowDisabled = Boolean(disabledMessage) || staleDisabled;
   const button = (
     <button
       type="button"
       data-selected={selected || undefined}
       ref={buttonRef}
-      aria-disabled={disabledMessage ? true : undefined}
+      aria-disabled={rowDisabled ? true : undefined}
       aria-label={disabledMessage ? `${item.label}: ${disabledMessage}` : undefined}
       className={cn(
         ROW_BASE_CLASS,
         selected
           ? "bg-menu-item-hover text-menu-item-hover-foreground"
-          : disabledMessage
+          : rowDisabled
             ? ""
             : "hover:bg-menu-item-hover/60",
         disabledMessage && "cursor-not-allowed opacity-50",
+        !disabledMessage && staleDisabled && "cursor-not-allowed opacity-45",
       )}
       onMouseDown={(e) => e.preventDefault()}
       onMouseMove={onHover}
@@ -1445,7 +1671,7 @@ export function createMentionSuggestion(
       docItems = matchDocMentions(docTree?.docs ?? [], query, { recency, recentDocIds });
     }
 
-    return [...allItem, ...rankedAiItems, ...rankedMemberItems, ...docItems, ...projectItems, ...issueItems];
+    return [...rankedAiItems, ...rankedMemberItems, ...allItem, ...docItems, ...projectItems, ...issueItems];
   }
 
   function withCachedDocs(items: MentionItem[], query: string): MentionItem[] {

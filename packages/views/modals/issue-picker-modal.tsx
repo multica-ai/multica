@@ -3,11 +3,18 @@
 import { issueStatusCategory } from "@multica/core/issues";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { Issue } from "@multica/core/types";
-import { isLocalSearchReady, searchIssues } from "@multica/core/search-index";
+import {
+  isLocalSearchReady,
+  resolveSearchIssue,
+  searchIssuesLite,
+  type SearchIssueLite,
+} from "@multica/core/search-index";
+import { isIssueDirectHit } from "@multica/core/search/cancelled-rank";
 import { matchesPinyin } from "@multica/core/search/pinyin";
 import { isLikelyFullIdentifier } from "../editor/extensions/mention-highlight";
+import { scoreText } from "../search/matching";
 import {
   Command,
   CommandDialog,
@@ -18,8 +25,17 @@ import {
   CommandItem,
 } from "@multica/ui/components/ui/command";
 import { Spinner } from "@multica/ui/components/ui/spinner";
+import { cn } from "@multica/ui/lib/utils";
 import { StatusIcon } from "../issues/components/status-icon";
 import { useT } from "../i18n";
+
+/** Minimal issue fields available on both RAM search candidates and full suggestions. */
+export type IssuePickerCandidate = Pick<Issue, "id" | "identifier" | "title" | "status"> & {
+  status_category?: Issue["status_category"];
+  project_id?: Issue["project_id"];
+  parent_issue_id?: Issue["parent_issue_id"];
+  duplicate_of?: Issue["duplicate_of"];
+};
 
 /** Issues offered before the user types, under a heading. */
 export interface IssuePickerSuggestionGroup {
@@ -42,7 +58,33 @@ interface IssuePickerModalProps {
   /** Shown while the query is empty; groups without issues are skipped. */
   suggestions?: IssuePickerSuggestionGroup[];
   /** Drops issues from results and suggestions alike; excludeIds always applies. */
-  isSelectable?: (issue: Issue) => boolean;
+  isSelectable?: (issue: IssuePickerCandidate) => boolean;
+}
+
+const MAX_PICKER_RESULTS = 20;
+
+function pickerLifecycleTier(issue: IssuePickerCandidate, query: string): 0 | 1 | 2 {
+  if (isIssueDirectHit(issue, query)) return 0;
+  const cat = issueStatusCategory(issue);
+  if (cat === "closed") return 2;
+  if (cat === "done") return 1;
+  return 0;
+}
+
+function pickerStaleScore(issue: IssuePickerCandidate, qLower: string): number {
+  if (isIssueDirectHit(issue, qLower)) return 100;
+  const idLower = issue.identifier.toLowerCase();
+  const idScore = idLower.startsWith(qLower) ? 85 : idLower.includes(qLower) ? 70 : 0;
+  return Math.max(idScore, scoreText(issue.title, qLower));
+}
+
+function matchesPickerQuery(issue: IssuePickerCandidate, trimmedQuery: string): boolean {
+  const qLower = trimmedQuery.toLowerCase();
+  return (
+    issue.identifier.toLowerCase().includes(qLower) ||
+    issue.title.toLowerCase().includes(qLower) ||
+    matchesPinyin(issue.title, qLower)
+  );
 }
 
 export function IssuePickerModal({
@@ -62,28 +104,49 @@ export function IssuePickerModal({
   const { t } = useT("modals");
   const { colorOf, iconOf } = useIssueStatuses(useWorkspaceId());
   const [query, setQuery] = useState("");
-  const [resultsState, setResultsState] = useState<{ query: string; issues: Issue[] }>({
+  const [resultsState, setResultsState] = useState<{ query: string; issues: SearchIssueLite[] }>({
     query: "",
     issues: [],
   });
   const [isLoading, setIsLoading] = useState(false);
-  // The row whose write is in flight, so a picker that stays open on select
-  // shows where the click landed until the caller closes it.
+  // The row whose write or on-demand hydration is in flight, so a picker that
+  // stays open on select shows where the click landed until the caller closes it.
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [activeSelection, setActiveSelection] = useState<{ query: string; value: string }>({
+    query: "",
+    value: "",
+  });
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const abortRef = useRef<AbortController>(undefined);
+  const mountedRef = useRef(true);
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastListHeightRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const selectable = useCallback(
-    (issue: Issue) => !excludeIds.includes(issue.id) && (isSelectable?.(issue) ?? true),
+    (issue: IssuePickerCandidate) => !excludeIds.includes(issue.id) && (isSelectable?.(issue) ?? true),
     [excludeIds, isSelectable],
   );
-  const suggestionGroups = (suggestions ?? [])
-    .map((group) => ({ ...group, issues: group.issues.filter(selectable) }))
-    .filter((group) => group.issues.length > 0);
+  const suggestionGroups = useMemo(
+    () =>
+      (suggestions ?? [])
+        .map((group) => ({ ...group, issues: group.issues.filter(selectable) }))
+        .filter((group) => group.issues.length > 0),
+    [suggestions, selectable],
+  );
 
   useEffect(() => {
     if (!open) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (abortRef.current) abortRef.current.abort();
+      setResolvingId(null);
     }
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -108,11 +171,10 @@ export function IssuePickerModal({
         const controller = new AbortController();
         abortRef.current = controller;
         try {
-          const res = await searchIssues({
+          const res = await searchIssuesLite({
             q: trimmed,
-            limit: 20,
+            limit: MAX_PICKER_RESULTS,
             include_closed: true,
-            scope: "title",
             signal: controller.signal,
           });
           if (!controller.signal.aborted) {
@@ -140,28 +202,117 @@ export function IssuePickerModal({
   );
 
   const trimmedQuery = query.trim();
-  const visibleResults = !trimmedQuery
-    ? []
-    : resultsState.query === trimmedQuery
-      ? resultsState.issues
-      : resultsState.issues.filter((issue) => {
-          const qLower = trimmedQuery.toLowerCase();
-          return (
-            issue.identifier.toLowerCase().includes(qLower) ||
-            issue.title.toLowerCase().includes(qLower) ||
-            matchesPinyin(issue.title, qLower)
-          );
-        });
+  const isRefreshing = Boolean(trimmedQuery) && (isLoading || resultsState.query !== trimmedQuery);
 
-  const row = (issue: Issue) => (
+  const renderedResults = useMemo<Array<{ issue: SearchIssueLite; staleDisabled: boolean }>>(() => {
+    if (!trimmedQuery) return [];
+    if (resultsState.query === trimmedQuery) {
+      // Fresh response for current query: keep exact direct hits first and demote
+      // done/cancelled behind active rows while preserving engine order within tiers.
+      const sorted = [...resultsState.issues].sort((a, b) => {
+        const directDiff =
+          Number(isIssueDirectHit(b, trimmedQuery)) - Number(isIssueDirectHit(a, trimmedQuery));
+        if (directDiff !== 0) return directDiff;
+        return pickerLifecycleTier(a, trimmedQuery) - pickerLifecycleTier(b, trimmedQuery);
+      });
+      return sorted.slice(0, MAX_PICKER_RESULTS).map((issue) => ({ issue, staleDisabled: false }));
+    }
+
+    // Stale response from an earlier query while the refined query is in flight:
+    // re-rank matching rows against the current query (exact identifier first)
+    // and disable non-direct stale rows so Enter never submits the wrong issue.
+    const qLower = trimmedQuery.toLowerCase();
+    const matched = resultsState.issues
+      .filter((issue) => matchesPickerQuery(issue, trimmedQuery))
+      .sort((a, b) => {
+        const directDiff =
+          Number(isIssueDirectHit(b, trimmedQuery)) - Number(isIssueDirectHit(a, trimmedQuery));
+        if (directDiff !== 0) return directDiff;
+        const tierDiff = pickerLifecycleTier(a, trimmedQuery) - pickerLifecycleTier(b, trimmedQuery);
+        if (tierDiff !== 0) return tierDiff;
+        return pickerStaleScore(b, qLower) - pickerStaleScore(a, qLower);
+      })
+      .slice(0, MAX_PICKER_RESULTS);
+
+    if (matched.length > 0) {
+      return matched.map((issue) => ({
+        issue,
+        staleDisabled: !isIssueDirectHit(issue, trimmedQuery),
+      }));
+    }
+
+    // Zero intersection with prior rows while refreshing: keep previous rows
+    // visible in disabled state so list height stays steady without flashing "Searching...".
+    if (isRefreshing && resultsState.issues.length > 0) {
+      return resultsState.issues
+        .slice(0, MAX_PICKER_RESULTS)
+        .map((issue) => ({ issue, staleDisabled: true }));
+    }
+
+    return [];
+  }, [isRefreshing, resultsState, trimmedQuery]);
+
+  const selectableIds = useMemo(() => {
+    if (trimmedQuery) {
+      return renderedResults.filter((r) => !r.staleDisabled).map((r) => r.issue.id);
+    }
+    return suggestionGroups.flatMap((g) => g.issues.map((i) => i.id));
+  }, [renderedResults, suggestionGroups, trimmedQuery]);
+
+  const activeValue = useMemo(() => {
+    if (
+      activeSelection.query === trimmedQuery &&
+      activeSelection.value &&
+      selectableIds.includes(activeSelection.value)
+    ) {
+      return activeSelection.value;
+    }
+    return selectableIds[0] ?? "";
+  }, [activeSelection, selectableIds, trimmedQuery]);
+
+  // Capture settled list height so narrowing/refreshing keeps layout steady.
+  useLayoutEffect(() => {
+    if (!isRefreshing && listRef.current) {
+      lastListHeightRef.current = listRef.current.offsetHeight;
+    }
+  }, [isRefreshing, renderedResults.length, suggestionGroups.length]);
+
+  const handleSelectSuggestion = (issue: Issue) => {
+    if (pending || resolvingId) return;
+    setSelectedId(issue.id);
+    onSelect(issue);
+    if (closeOnSelect) onOpenChange(false);
+  };
+
+  const handleSelectLite = (candidate: SearchIssueLite, staleDisabled: boolean) => {
+    if (pending || resolvingId || staleDisabled) return;
+    setSelectedId(candidate.id);
+    setResolvingId(candidate.id);
+    void resolveSearchIssue(candidate).then((full) => {
+      if (!mountedRef.current) return;
+      setResolvingId(null);
+      if (!full) return;
+      onSelect(full);
+      if (closeOnSelect) onOpenChange(false);
+    });
+  };
+
+  const busy = pending || resolvingId !== null;
+
+  const renderRow = (
+    issue: IssuePickerCandidate,
+    onPick: () => void,
+    staleDisabled = false,
+  ) => (
     <CommandItem
       key={issue.id}
       value={issue.id}
+      disabled={staleDisabled}
+      aria-disabled={staleDisabled || undefined}
+      className={cn(staleDisabled && "pointer-events-none opacity-45")}
       onSelect={() => {
-        if (pending) return;
-        setSelectedId(issue.id);
-        onSelect(issue);
-        if (closeOnSelect) onOpenChange(false);
+        if (staleDisabled) return;
+        onPick();
       }}
     >
       <StatusIcon
@@ -173,9 +324,16 @@ export function IssuePickerModal({
       />
       <span className="text-muted-foreground shrink-0">{issue.identifier}</span>
       <span className="truncate">{issue.title}</span>
-      {pending && selectedId === issue.id && <Spinner className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
+      {busy && selectedId === issue.id && (
+        <Spinner className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+      )}
     </CommandItem>
   );
+
+  const preserveMinHeight =
+    isRefreshing && renderedResults.length > 0 && lastListHeightRef.current > 0
+      ? lastListHeightRef.current
+      : undefined;
 
   return (
     <CommandDialog
@@ -187,13 +345,20 @@ export function IssuePickerModal({
           setResultsState({ query: "", issues: [] });
           setIsLoading(false);
           setSelectedId(null);
+          setResolvingId(null);
+          setActiveSelection({ query: "", value: "" });
+          lastListHeightRef.current = 0;
         }
         onOpenChangeComplete?.(nextOpen);
       }}
       title={title}
       description={description}
     >
-      <Command shouldFilter={false}>
+      <Command
+        shouldFilter={false}
+        value={activeValue}
+        onValueChange={(v) => setActiveSelection({ query: trimmedQuery, value: v })}
+      >
         <CommandInput
           placeholder={t(($) => $.issue_picker.search_placeholder)}
           value={query}
@@ -203,27 +368,39 @@ export function IssuePickerModal({
           }}
         />
         {error && <p role="alert" className="px-3 py-2 text-caption text-destructive">{error}</p>}
-        <CommandList aria-busy={pending || undefined}>
-          {isLoading && visibleResults.length === 0 && (
+        <CommandList
+          ref={listRef}
+          aria-busy={busy || isRefreshing || undefined}
+          style={preserveMinHeight ? { minHeight: preserveMinHeight } : undefined}
+        >
+          {isRefreshing && renderedResults.length === 0 && (
             <div className="py-6 text-center text-body text-muted-foreground">
               {t(($) => $.issue_picker.searching)}
             </div>
           )}
-          {!isLoading && trimmedQuery && visibleResults.length === 0 && (
+          {!isRefreshing && trimmedQuery && renderedResults.length === 0 && (
             <CommandEmpty>{t(($) => $.issue_picker.no_results)}</CommandEmpty>
           )}
-          {!isLoading && !trimmedQuery && suggestionGroups.length === 0 && (
+          {!isRefreshing && !trimmedQuery && suggestionGroups.length === 0 && (
             <div className="py-6 text-center text-body text-muted-foreground">
               {t(($) => $.issue_picker.prompt_to_search)}
             </div>
           )}
-          {!isLoading && !trimmedQuery &&
+          {!isRefreshing && !trimmedQuery &&
             suggestionGroups.map((group) => (
               <CommandGroup key={group.key} heading={group.heading}>
-                {group.issues.map(row)}
+                {group.issues.map((issue) =>
+                  renderRow(issue, () => handleSelectSuggestion(issue)),
+                )}
               </CommandGroup>
             ))}
-          {visibleResults.length > 0 && <CommandGroup>{visibleResults.map(row)}</CommandGroup>}
+          {renderedResults.length > 0 && (
+            <CommandGroup>
+              {renderedResults.map(({ issue, staleDisabled }) =>
+                renderRow(issue, () => handleSelectLite(issue, staleDisabled), staleDisabled),
+              )}
+            </CommandGroup>
+          )}
         </CommandList>
       </Command>
     </CommandDialog>

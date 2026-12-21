@@ -137,6 +137,9 @@ export class SearchIndexHost {
       case "search":
         void this.search(entry, message.id, message.kind, message.params);
         return;
+      case "get-issue":
+        void this.getIssue(entry, message.id, message.issueId);
+        return;
       case "fetch-result": {
         const pending = this.pending.get(message.id);
         if (!pending) return;
@@ -236,6 +239,19 @@ export class SearchIndexHost {
       result = null;
     }
     entry.port.postMessage({ type: "search-result", id, result });
+  }
+
+  private async getIssue(entry: PortEntry, id: number, issueId: string): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    let issue = null;
+    try {
+      if (indexEntry) {
+        issue = await indexEntry.index.getIssue(issueId);
+      }
+    } catch {
+      issue = null;
+    }
+    entry.port.postMessage({ type: "issue-result", id, issue });
   }
 
   private async wipe(entry: PortEntry, id: number): Promise<void> {

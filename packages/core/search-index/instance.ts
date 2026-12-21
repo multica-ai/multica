@@ -1,5 +1,6 @@
 import { api } from "../api";
 import type {
+  Issue,
   IssueStatus,
   ProjectStatus,
   SearchDocsResponse,
@@ -8,12 +9,14 @@ import type {
 } from "../types";
 import { LocalSearchIndexClient, startSearchIndexWorker } from "./client";
 import type {
+  SearchIssueLite,
   SearchIssuesLiteResponse,
   SearchProjectsLiteResponse,
   SearchScope,
 } from "./engine";
 
 let client: LocalSearchIndexClient | null = null;
+const fullIssueByLite = new WeakMap<SearchIssueLite, Issue>();
 
 /** The tab-wide local search index (MUL-7754). */
 export function getLocalSearchIndex(): LocalSearchIndexClient {
@@ -57,16 +60,45 @@ export async function searchIssuesLite(params: SearchParams): Promise<SearchIssu
   const { scope: _scope, ...apiParams } = params;
   const remote = await api.searchIssues(apiParams);
   return {
-    issues: remote.issues.map((issue) => ({
-      id: issue.id,
-      identifier: issue.identifier,
-      number: issue.number,
-      title: issue.title,
-      status: issue.status as IssueStatus,
-      ...(issue.status_category ? { status_category: issue.status_category } : {}),
-      ...(issue.match_source ? { match_source: issue.match_source } : {}),
-    })),
+    issues: remote.issues.map((issue) => {
+      const lite: SearchIssueLite = {
+        id: issue.id,
+        identifier: issue.identifier,
+        number: issue.number,
+        title: issue.title,
+        status: issue.status as IssueStatus,
+        ...(issue.status_category ? { status_category: issue.status_category } : {}),
+        project_id: issue.project_id ?? null,
+        parent_issue_id: issue.parent_issue_id ?? null,
+        duplicate_of: issue.duplicate_of ?? null,
+        ...(issue.match_source ? { match_source: issue.match_source } : {}),
+      };
+      fullIssueByLite.set(lite, issue);
+      return lite;
+    }),
   };
+}
+
+/**
+ * Resolves a full `Issue` for a `SearchIssueLite` candidate on demand (e.g.
+ * when the user confirms a row in `IssuePickerModal`).
+ * - Server fallback rows already carry their full `Issue` via WeakMap (0 I/O).
+ * - Local RAM hits perform a single targeted IndexedDB read in the worker (0 network).
+ * - Falls back to `api.getIssue(id)` if the record is missing from the local store.
+ */
+export async function resolveSearchIssue(candidate: SearchIssueLite): Promise<Issue | null> {
+  const cached = fullIssueByLite.get(candidate);
+  if (cached) return cached;
+  const local = await getLocalSearchIndex().getIssue(candidate.id);
+  if (local) return local;
+  if (typeof api.getIssue === "function") {
+    try {
+      return await api.getIssue(candidate.id);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**

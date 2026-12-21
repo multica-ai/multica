@@ -1,4 +1,4 @@
-import type { SearchIssuesResponse, SearchProjectsResponse } from "../types";
+import type { SearchIndexIssue, SearchIssuesResponse, SearchProjectsResponse } from "../types";
 import type {
   IssueSearchParams,
   SearchIssuesLiteResponse,
@@ -37,6 +37,7 @@ export type TabMessage =
   | { type: "poke" }
   | { type: "ping" }
   | { type: "search"; id: number; kind: SearchKind; params: IssueSearchParams }
+  | { type: "get-issue"; id: number; issueId: string }
   | { type: "fetch-result"; id: number; ok: true; data: unknown }
   | { type: "fetch-result"; id: number; ok: false; status?: number; code?: string; message: string }
   | { type: "wipe"; id: number }
@@ -56,4 +57,5 @@ export type WorkerMessage =
       params: { afterNumber?: number; cursor?: string; limit?: number };
     }
   | { type: "search-result"; id: number; result: SearchResultPayload }
+  | { type: "issue-result"; id: number; issue: SearchIndexIssue | null }
   | { type: "wiped"; id: number };

@@ -1683,7 +1683,7 @@ describe("MentionList cancelled demotion", () => {
     it("places ranked searchIssues results ahead of unranked cached list issues", async () => {
       searchIssuesMock.mockResolvedValue({
         issues: [
-          { id: "i-fresh", identifier: "MUL-99", title: "Recent search fix", status: "done" },
+          { id: "i-fresh", identifier: "MUL-99", title: "Recent search fix", status: "in_progress" },
         ],
         total: 1,
       });
@@ -1937,14 +1937,14 @@ describe("MentionList cancelled demotion", () => {
       );
 
       expect(headings()).toEqual([]);
-      // Top runnable AI actors ordered by recency: Xeon, JSquad, then alphabetical runnable Lambda, Mika.
-      // Human members right after the hairline divider led by recently mentioned Emily Zhou.
+      // Cross-type recency tops empty `@` (Xeon -> Emily Zhou -> JSquad), followed
+      // by remaining AI quota (Lambda, Mika) and remaining members, with no headers.
       expect(rowLabels().slice(0, 6)).toEqual([
         "Xeon",
+        "Emily Zhou",
         "JSquad",
         "Lambda",
         "Mika",
-        "Emily Zhou",
         "Member 00",
       ]);
       // Deduplicated: each actor appears once; offline agent never steals a runnable quota slot.
@@ -2343,6 +2343,201 @@ describe("MentionList cancelled demotion", () => {
 
       expect(screen.queryByText("Searching...")).not.toBeInTheDocument();
       expect(rowLabels()).toEqual(["MUL-11685"]);
+    });
+
+    it("prioritizes specific collaborators over @all on prefix queries while keeping explicit @all first (MUL-11685)", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        { id: "a-atlas", label: "Atlas", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="a" command={command} />
+        </I18nWrapper>,
+      );
+
+      // @a must select Atlas (not broadcast @all).
+      expect(rowLabels()).toEqual(["Atlas", "Alice", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a-atlas", type: "agent" }));
+
+      // Explicit @all still pins All members to the top.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="all" command={command} />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()[0]).toBe("All members");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "all", type: "all" }));
+    });
+
+    it("pins recently mentioned human member ahead of agents on empty @ without section headers (MUL-11685)", () => {
+      localStorage.clear();
+      recordMentionUsage("ws-1", { id: "m-alice", type: "member" });
+      const items: MentionItem[] = [
+        { id: "a-atlas", label: "Atlas", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+        { id: "all", label: "All members", type: "all" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["Alice", "Atlas", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "m-alice", type: "member" }));
+    });
+
+    it("ranks across entity types BEFORE MAX_ITEMS truncation and demotes done/cancelled behind active (MUL-11685)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+          { id: "i-todo", identifier: "MUL-21", title: "AI roadmap", status: "todo" },
+          { id: "i-cancel", identifier: "MUL-22", title: "AI dropped spike", status: "cancelled" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const twentyOpenAiAgents: MentionItem[] = Array.from({ length: 20 }, (_, i) => ({
+        id: `a-oai-${i}`,
+        label: `OpenAI Worker ${i}`,
+        type: "agent" as const,
+      }));
+
+      render(
+        <I18nWrapper>
+          <MentionList items={twentyOpenAiAgents} query="ai" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-21");
+      });
+      const labels = rowLabels();
+      // Active prefix-matched issue ("AI roadmap") beats all 20 substring-matched "OpenAI" agents.
+      expect(labels[0]).toBe("MUL-21");
+      // With 21 active matches (1 active issue + 20 active agents), done/cancelled stay behind active.
+      expect(labels).not.toContain("MUL-20");
+      expect(labels).not.toContain("MUL-22");
+    });
+
+    it("ranks active issues ahead of done and cancelled on equal match tier, while pinning direct hits (MUL-11685)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-cancel", identifier: "MUL-22", title: "AI dropped spike", status: "cancelled" },
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+          { id: "i-todo", identifier: "MUL-21", title: "AI roadmap", status: "todo" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList items={[]} query="ai" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-21", "MUL-20", "MUL-22"]);
+      });
+
+      // Exact direct hit on a done issue still pins to the top.
+      searchIssuesMock.mockResolvedValueOnce({
+        issues: [
+          { id: "i-todo", identifier: "MUL-200", title: "Active sibling", status: "todo" },
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+        ],
+        total: 2,
+      });
+      rerender(
+        <I18nWrapper>
+          <MentionList items={[]} query="MUL-20" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-20", "MUL-200"]);
+      });
+    });
+
+    it("re-ranks exact identifiers and disables invalidated stale rows during in-flight refresh (MUL-11685)", async () => {
+      localSearchReadyMock.mockReturnValue(true);
+      searchIssuesMock
+        .mockResolvedValueOnce({
+          issues: [
+            { id: "i-120", identifier: "MUL-120", title: "Search batching", status: "todo" },
+            { id: "i-12", identifier: "MUL-12", title: "Search cache", status: "todo" },
+          ],
+          total: 2,
+        })
+        // Refined MUL-12 query stays in flight
+        .mockImplementationOnce(() => new Promise(() => {}))
+        // Zero-intersection Search re query stays in flight
+        .mockImplementationOnce(() => new Promise(() => {}));
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="MUL-1" command={command} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-120", "MUL-12"]);
+      });
+
+      // Narrowing to MUL-12 while pending re-ranks exact MUL-12 to row #1 and disables stale MUL-120.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="MUL-12" command={command} />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["MUL-12", "MUL-120"]);
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+      expect(buttons[0]!.getAttribute("aria-disabled")).toBeNull();
+      expect(buttons[1]!.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-12", label: "MUL-12" }));
+
+      // Narrowing to a 0-intersection query while pending keeps prior rows visible (no "Searching..." flash)
+      // and disables all invalidated rows so Enter cannot submit a wrong target.
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="Search re" command={command} />
+        </I18nWrapper>,
+      );
+      expect(screen.queryByText("Searching...")).not.toBeInTheDocument();
+      expect(rowLabels()).toEqual(["MUL-120", "MUL-12"]);
+      for (const btn of document.querySelectorAll<HTMLButtonElement>("button")) {
+        expect(btn.getAttribute("aria-disabled")).toBe("true");
+      }
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
     });
 
     it("does not prefetch workspace docs for a guest user", () => {

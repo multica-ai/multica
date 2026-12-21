@@ -193,4 +193,124 @@ describe("IssuePickerModal fast search (MUL-11685)", () => {
     expect(screen.getByText("Tap targets too small")).toBeTruthy();
     expect(screen.queryByText("Tap layout shift")).toBeNull();
   });
+
+  it("re-ranks exact MUL-12 ahead of stale MUL-120 and disables stale non-direct rows on Enter (MUL-11685)", async () => {
+    localSearchReady.mockReturnValue(true);
+    const mul120 = issue({ id: "i-120", identifier: "MUL-120", title: "Bulk import" });
+    const mul12 = issue({ id: "i-12", identifier: "MUL-12", title: "Original bug" });
+    searchIssues
+      .mockResolvedValueOnce({ issues: [mul120, mul12] })
+      // MUL-12 search stays in flight
+      .mockImplementationOnce(() => new Promise(() => {}))
+      // Zero-intersection Search re stays in flight
+      .mockImplementationOnce(() => new Promise(() => {}));
+
+    const onSelect = vi.fn();
+    renderWithI18n(
+      <IssuePickerModal
+        open
+        onOpenChange={() => {}}
+        title="Mark as duplicate"
+        description="Pick the original"
+        excludeIds={[]}
+        onSelect={onSelect}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText("Search issues...");
+    fireEvent.change(input, { target: { value: "MUL-1" } });
+    await screen.findByText("MUL-120");
+
+    // Narrow to MUL-12 while pending: MUL-12 moves to row 0 and Enter selects MUL-12 (not MUL-120).
+    fireEvent.change(input, { target: { value: "MUL-12" } });
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options[0]!.textContent).toContain("MUL-12");
+    expect(options[1]!.textContent).toContain("MUL-120");
+    expect(options[1]!.getAttribute("aria-disabled")).toBe("true");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => {
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "i-12", identifier: "MUL-12" }));
+    });
+
+    // Zero-intersection query while pending keeps prior rows disabled instead of flashing Searching.
+    onSelect.mockClear();
+    fireEvent.change(input, { target: { value: "Search re" } });
+    expect(screen.queryByText("Searching...")).toBeNull();
+    const staleOptions = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(staleOptions.length).toBeGreaterThan(0);
+    for (const opt of staleOptions) {
+      expect(opt.getAttribute("aria-disabled")).toBe("true");
+    }
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("uses RAM searchIssuesLite during typing and resolves full issue only on select (MUL-11685)", async () => {
+    const mod = await import("@multica/core/search-index");
+    const liteSpy = vi.spyOn(mod, "searchIssuesLite");
+    const resolveSpy = vi.spyOn(mod, "resolveSearchIssue");
+    const parentFiltered = issue({
+      id: "i-child",
+      identifier: "MUL-50",
+      title: "Search child task",
+      parent_issue_id: "parent-1",
+    });
+    const projectFiltered = issue({
+      id: "i-same-proj",
+      identifier: "MUL-51",
+      title: "Search same project",
+      project_id: "proj-1",
+    });
+    const valid = issue({
+      id: "i-valid",
+      identifier: "MUL-52",
+      title: "Search valid target",
+      assignee_type: "agent",
+      assignee_id: "agent-9",
+    });
+    searchIssues.mockResolvedValue({ issues: [parentFiltered, projectFiltered, valid] });
+    localSearchReady.mockReturnValue(true);
+
+    const onSelect = vi.fn();
+    try {
+      renderWithI18n(
+        <IssuePickerModal
+          open
+          onOpenChange={() => {}}
+          title="Pick an issue"
+          description="Choose one"
+          excludeIds={[]}
+          isSelectable={(c) => c.parent_issue_id !== "parent-1" && c.project_id !== "proj-1"}
+          onSelect={onSelect}
+        />,
+      );
+
+      const input = screen.getByPlaceholderText("Search issues...");
+      fireEvent.change(input, { target: { value: "s" } });
+      fireEvent.change(input, { target: { value: "se" } });
+      fireEvent.change(input, { target: { value: "sea" } });
+
+      await screen.findByText("Search valid target");
+      expect(screen.queryByText("Search child task")).toBeNull();
+      expect(screen.queryByText("Search same project")).toBeNull();
+      expect(liteSpy).toHaveBeenCalledTimes(3);
+      expect(resolveSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText("Search valid target"));
+      await waitFor(() => {
+        expect(resolveSpy).toHaveBeenCalledTimes(1);
+        expect(onSelect).toHaveBeenCalledWith(
+          expect.objectContaining({
+            id: "i-valid",
+            assignee_type: "agent",
+            assignee_id: "agent-9",
+          }),
+        );
+      });
+    } finally {
+      liteSpy.mockRestore();
+      resolveSpy.mockRestore();
+    }
+  });
 });

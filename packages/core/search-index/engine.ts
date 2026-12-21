@@ -1,8 +1,14 @@
 // Import only dependency-free modules: this file runs inside the search index
 // worker, and the issues/search barrels pull in React and the API client.
 import { BUILT_IN_STATUS_CATEGORY, normalizeIssueStatusCategory } from "../issues/config/status";
-import { containsCjk, isPinyinQuery, matchesPinyin } from "../search/pinyin";
+import {
+  buildPinyinEntry,
+  isPinyinQuery,
+  matchesPinyinEntry,
+  type PinyinEntry,
+} from "../search/pinyin";
 import type {
+  Issue,
   IssueStatus,
   IssueStatusCategory,
   ProjectStatus,
@@ -55,6 +61,9 @@ export interface SearchIssueLite {
   title: string;
   status: IssueStatus;
   status_category?: IssueStatusCategory;
+  project_id?: string | null;
+  parent_issue_id?: string | null;
+  duplicate_of?: Issue["duplicate_of"];
   match_source?: SearchIssueResult["match_source"];
 }
 
@@ -96,9 +105,12 @@ interface IssueEntry {
   status: IssueStatus;
   statusCategory: IssueStatusCategory | null;
   terminal: boolean;
+  projectId: string | null;
+  parentIssueId: string | null;
+  duplicateOf: Issue["duplicate_of"];
   rawTitle: string;
   title: string;
-  hasCjk: boolean;
+  pinyin: PinyinEntry | null;
   description: string;
   activityAt: number;
   bytes: number;
@@ -120,7 +132,7 @@ interface ProjectEntry {
   icon: string | null;
   rawTitle: string;
   title: string;
-  hasCjk: boolean;
+  pinyin: PinyinEntry | null;
   description: string;
   updatedAt: number;
   bytes: number;
@@ -234,6 +246,11 @@ export class SearchIndexEngine {
     const description = issue.description ?? "";
     const statusCategory = resolveStatusCategory(issue);
     const identifier = issue.identifier ?? "";
+    const prev = this.issues.get(issue.id);
+    const pinyin =
+      prev && prev.rawTitle === issue.title
+        ? prev.pinyin
+        : buildPinyinEntry(issue.title);
     const entry: IssueEntry = {
       id: issue.id,
       identifier,
@@ -242,14 +259,17 @@ export class SearchIndexEngine {
       status: issue.status as IssueStatus,
       statusCategory,
       terminal: statusCategory === "done" || statusCategory === "closed",
+      projectId: issue.project_id ?? null,
+      parentIssueId: issue.parent_issue_id ?? null,
+      duplicateOf: issue.duplicate_of ?? null,
       rawTitle: issue.title,
       title: issue.title.toLowerCase(),
-      hasCjk: containsCjk(issue.title),
+      pinyin,
       description: description.toLowerCase(),
       activityAt: timestampMicros(issue.last_activity_at || issue.search_updated_at || issue.updated_at),
       bytes: utf8Length(issue.title) + utf8Length(description),
     };
-    this.bytes += entry.bytes - (this.issues.get(issue.id)?.bytes ?? 0);
+    this.bytes += entry.bytes - (prev?.bytes ?? 0);
     this.issues.set(issue.id, entry);
   }
 
@@ -267,6 +287,11 @@ export class SearchIndexEngine {
 
   upsertProject(project: SearchIndexProject): void {
     const description = project.description ?? "";
+    const prev = this.projects.get(project.id);
+    const pinyin =
+      prev && prev.rawTitle === project.title
+        ? prev.pinyin
+        : buildPinyinEntry(project.title);
     const entry: ProjectEntry = {
       id: project.id,
       status: project.status as ProjectStatus,
@@ -275,12 +300,12 @@ export class SearchIndexEngine {
       icon: project.icon ?? null,
       rawTitle: project.title,
       title: project.title.toLowerCase(),
-      hasCjk: containsCjk(project.title),
+      pinyin,
       description: description.toLowerCase(),
       updatedAt: timestampMicros(project.search_updated_at || project.updated_at),
       bytes: utf8Length(project.title) + utf8Length(description),
     };
-    this.bytes += entry.bytes - (this.projects.get(project.id)?.bytes ?? 0);
+    this.bytes += entry.bytes - (prev?.bytes ?? 0);
     this.projects.set(project.id, entry);
   }
 
@@ -471,6 +496,9 @@ export class SearchIndexEngine {
       title: issue.rawTitle,
       status: issue.status,
       ...(issue.statusCategory ? { status_category: issue.statusCategory } : {}),
+      project_id: issue.projectId,
+      parent_issue_id: issue.parentIssueId,
+      duplicate_of: issue.duplicateOf,
       match_source: "title",
     }));
   }
@@ -506,12 +534,12 @@ export class SearchIndexEngine {
       }
       const pinyinHit =
         canMatchPinyin &&
-        issue.hasCjk &&
+        issue.pinyin !== null &&
         !numberExact &&
         !identifierContains &&
         !titlePhrase &&
         !titleAllTerms &&
-        matchesPinyin(issue.rawTitle, phrase);
+        matchesPinyinEntry(issue.pinyin, phrase);
 
       if (
         !numberExact &&
@@ -610,10 +638,10 @@ export class SearchIndexEngine {
       const titleAllTerms = multi && !titlePhrase && terms.every((term) => title.includes(term));
       const pinyinHit =
         canMatchPinyin &&
-        project.hasCjk &&
+        project.pinyin !== null &&
         !titlePhrase &&
         !titleAllTerms &&
-        matchesPinyin(project.rawTitle, phrase);
+        matchesPinyinEntry(project.pinyin, phrase);
       const descriptionPhrase = !titleOnly && description.includes(phrase);
       const eligible =
         titlePhrase ||

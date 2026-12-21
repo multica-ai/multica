@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as pinyinModule from "../search/pinyin";
 import type { SearchIndexComment, SearchIndexIssue, SearchIndexProject } from "../types";
 import {
   SearchIndexEngine,
@@ -560,5 +561,93 @@ describe("SearchIndexEngine lightweight title/identifier search (MUL-11685)", ()
     expect(engine.searchProjectsLite({ q: "suoyin", include_closed: true, include_archived: true })).toEqual([
       expect.objectContaining({ id: p1.id, title: "搜索与索引引擎", icon: "🔎", match_source: "title" }),
     ]);
+  });
+
+  it("carries relational filter fields on SearchIssueLite directly from RAM", () => {
+    const duplicateOf = {
+      id: "orig-1",
+      identifier: "MUL-1",
+      title: "Original issue",
+      status: "todo" as const,
+    };
+    const childDup = issue({
+      number: 202,
+      identifier: "MUL-202",
+      title: "Search picker candidate",
+      project_id: "proj-42",
+      parent_issue_id: "parent-9",
+      duplicate_of: duplicateOf,
+    });
+    const engine = engineWith([childDup]);
+    const hits = engine.searchIssuesLite({ q: "picker", include_closed: true });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      id: childDup.id,
+      project_id: "proj-42",
+      parent_issue_id: "parent-9",
+      duplicate_of: duplicateOf,
+    });
+  });
+
+  it("prepares pinyin incrementally on upsert, reuses on unchanged title, and does zero recomputes across >16,384 unique Chinese titles", () => {
+    const engine = new SearchIndexEngine();
+    const COUNT = 17_000;
+    for (let i = 1; i <= COUNT; i++) {
+      const title =
+        i === COUNT
+          ? `搜索性能极速索引任务 ${i}`
+          : `工作区任务模块排期记录 ${i}`;
+      engine.upsertIssue(
+        issue({
+          id: `large-${i}`,
+          number: i,
+          identifier: `MUL-${i}`,
+          title,
+        }),
+      );
+    }
+
+    const spy = vi.spyOn(pinyinModule, "buildPinyinEntry");
+    try {
+      // Cold first query + consecutive typing queries across 17,000 unique titles:
+      // zero pinyin conversions during search (no cache-cap thrashing).
+      for (const q of ["s", "ss", "ssx", "ssxn", "ssxn"]) {
+        const hits = engine.searchIssuesLite({ q, limit: 15, include_closed: true });
+        expect(hits.some((h) => h.id === `large-${COUNT}`)).toBe(true);
+      }
+      expect(spy).toHaveBeenCalledTimes(0);
+
+      // Re-upserting with unchanged title (e.g. status change) reuses stored pinyin.
+      engine.upsertIssue(
+        issue({
+          id: `large-${COUNT}`,
+          number: COUNT,
+          identifier: `MUL-${COUNT}`,
+          title: `搜索性能极速索引任务 ${COUNT}`,
+          status: "in_progress",
+        }),
+      );
+      expect(spy).toHaveBeenCalledTimes(0);
+
+      // Updating the title recomputes once and updates matches; deleting recycles the entry.
+      engine.upsertIssue(
+        issue({
+          id: `large-${COUNT}`,
+          number: COUNT,
+          identifier: `MUL-${COUNT}`,
+          title: "全新中文索引目标",
+        }),
+      );
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(engine.searchIssuesLite({ q: "qxzw", include_closed: true }).map((h) => h.id)).toEqual([
+        `large-${COUNT}`,
+      ]);
+      expect(engine.searchIssuesLite({ q: "ssxn", include_closed: true })).toEqual([]);
+
+      engine.deleteIssues([`large-${COUNT}`]);
+      expect(engine.searchIssuesLite({ q: "qxzw", include_closed: true })).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

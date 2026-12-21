@@ -1,6 +1,7 @@
 import { ApiError, errorCode } from "../api/errors";
 import type {
   SearchIndexChanges,
+  SearchIndexIssue,
   SearchIndexManifest,
   SearchIndexSnapshotPage,
   SearchIssuesResponse,
@@ -54,6 +55,7 @@ export class LocalSearchIndexClient {
   private serving = false;
   private nextId = 1;
   private readonly searches = new Map<number, (result: SearchResultPayload) => void>();
+  private readonly issueLookups = new Map<number, (issue: SearchIndexIssue | null) => void>();
   private readonly wipes = new Map<number, () => void>();
 
   constructor(
@@ -109,6 +111,24 @@ export class LocalSearchIndexClient {
 
   searchProjectsLite(params: IssueSearchParams): Promise<SearchProjectsLiteResponse | null> {
     return this.search("projects-lite", params) as Promise<SearchProjectsLiteResponse | null>;
+  }
+
+  /** Targeted single-issue lookup from the local index store on selection. */
+  getIssue(issueId: string): Promise<SearchIndexIssue | null> {
+    const channel = this.channel;
+    if (!channel || !this.target || !this.isServing()) return Promise.resolve(null);
+    const id = this.nextId++;
+    return new Promise<SearchIndexIssue | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.issueLookups.delete(id);
+        resolve(null);
+      }, SEARCH_TIMEOUT_MS);
+      this.issueLookups.set(id, (issue) => {
+        clearTimeout(timer);
+        resolve(issue);
+      });
+      channel.post({ type: "get-issue", id, issueId });
+    });
   }
 
   /**
@@ -222,6 +242,8 @@ export class LocalSearchIndexClient {
       this.serving = false;
       for (const resolve of this.searches.values()) resolve(null);
       this.searches.clear();
+      for (const resolve of this.issueLookups.values()) resolve(null);
+      this.issueLookups.clear();
     });
     // Lets the worker tell a live tab from one that closed without pagehide.
     setInterval(() => this.channel?.post({ type: "ping" }), PING_INTERVAL_MS);
@@ -247,6 +269,10 @@ export class LocalSearchIndexClient {
       case "search-result":
         this.searches.get(message.id)?.(message.result);
         this.searches.delete(message.id);
+        return;
+      case "issue-result":
+        this.issueLookups.get(message.id)?.(message.issue);
+        this.issueLookups.delete(message.id);
         return;
       case "wiped":
         this.wipes.get(message.id)?.();

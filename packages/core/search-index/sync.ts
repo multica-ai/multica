@@ -246,6 +246,13 @@ export class WorkspaceIndex {
     return { projects: this.engine.searchProjectsLite(params) };
   }
 
+  /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
+  async getIssue(id: string): Promise<SearchIndexIssue | null> {
+    if (!this.isServing()) return null;
+    const found = await this.store.getIssues([id]);
+    return found.get(id) ?? null;
+  }
+
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */
   async dispose(destroy = false): Promise<void> {
     this.setState("disposed");

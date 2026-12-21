@@ -3,7 +3,7 @@ import { pinyin } from "pinyin-pro";
 const CJK_RE = /[\u4e00-\u9fff]/;
 const ASCII_LETTER_RE = /[a-z]/;
 const PINYIN_QUERY_CHARS_RE = /^[a-z0-9]+$/;
-const MAX_CACHE_ENTRIES = 16384;
+const MAX_CACHE_ENTRIES = 4096;
 const MAX_MATCH_SYLLABLES = 64;
 const MAX_MATCH_QUERY_LEN = 32;
 
@@ -22,17 +22,22 @@ export function isPinyinQuery(normalizedQuery: string): boolean {
   );
 }
 
-interface PinyinEntry {
-  syllables: string[];
-  full: string;
-  initials: string;
+export interface PinyinEntry {
+  readonly syllables: readonly string[];
+  readonly full: string;
+  readonly initials: string;
 }
 
 const pinyinCache = new Map<string, PinyinEntry>();
 
-function getPinyinEntry(text: string): PinyinEntry {
-  const cached = pinyinCache.get(text);
-  if (cached) return cached;
+/**
+ * Computes a compact pinyin representation for a CJK string, or `null` when
+ * the text contains no CJK characters. Callers that own a long-lived index
+ * (such as `SearchIndexEngine`) store this directly on each entry so large
+ * workspaces never thrash a bounded global cache and recycle memory on delete.
+ */
+export function buildPinyinEntry(text: string): PinyinEntry | null {
+  if (!CJK_RE.test(text)) return null;
 
   const raw = pinyin(text, { toneType: "none", type: "array", v: true });
   const syllables: string[] = [];
@@ -40,14 +45,24 @@ function getPinyinEntry(text: string): PinyinEntry {
     const token = raw[i]!.trim().toLowerCase();
     if (token) syllables.push(token);
   }
-  const entry: PinyinEntry = {
+  if (syllables.length === 0) return null;
+
+  return {
     syllables,
     full: syllables.join(""),
     initials: syllables.map((s) => s[0] ?? "").join(""),
   };
+}
+
+function getPinyinEntry(text: string): PinyinEntry | null {
+  const cached = pinyinCache.get(text);
+  if (cached) return cached;
+
+  const entry = buildPinyinEntry(text);
+  if (!entry) return null;
 
   if (pinyinCache.size >= MAX_CACHE_ENTRIES) {
-    // Evict the oldest half to keep memory bounded without thrashing on every miss.
+    // Evict the oldest half to keep memory bounded for ad-hoc UI lookups.
     let drop = MAX_CACHE_ENTRIES >> 1;
     for (const key of pinyinCache.keys()) {
       pinyinCache.delete(key);
@@ -71,6 +86,7 @@ function hybridMatchFrom(
   const n = Math.min(syllables.length - startSyllable, MAX_MATCH_SYLLABLES);
   const m = q.length;
   if (n <= 0 || m === 0 || m > MAX_MATCH_QUERY_LEN) return false;
+  if (syllables[startSyllable]!.charCodeAt(0) !== q.charCodeAt(0)) return false;
 
   // visited[offset * (m + 1) + qi] marks dead states so each (ai, qi) runs once.
   const stride = m + 1;
@@ -104,6 +120,35 @@ function hybridMatchFrom(
   return dfs(0, 0);
 }
 
+/** Matches a pre-built `PinyinEntry` against an already trimmed & lowercased pinyin query. */
+export function matchesPinyinEntry(entry: PinyinEntry, normalizedQuery: string): boolean {
+  if (!isPinyinQuery(normalizedQuery)) return false;
+  const { syllables, full, initials } = entry;
+  if (syllables.length === 0) return false;
+
+  // Fast paths for prefix matches from index 0 (covers 1-char queries like "z" -> "张大彪").
+  if (full.startsWith(normalizedQuery) || initials.startsWith(normalizedQuery)) return true;
+  if (hybridMatchFrom(syllables, 0, normalizedQuery)) return true;
+
+  // For multi-char queries (length >= 2), also allow matching from any interior
+  // syllable boundary so "sousuo" or "ssxn" matches "优化搜索性能".
+  if (normalizedQuery.length >= 2) {
+    if (initials.includes(normalizedQuery)) return true;
+    const firstChar = normalizedQuery.charCodeAt(0);
+    const limit = Math.min(syllables.length, MAX_MATCH_SYLLABLES);
+    for (let i = 1; i < limit; i++) {
+      if (
+        syllables[i]!.charCodeAt(0) === firstChar &&
+        hybridMatchFrom(syllables, i, normalizedQuery)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
  * Check if a query matches a Chinese string via cached pinyin.
  * Supports:
@@ -120,32 +165,11 @@ export function matchesPinyin(name: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
 
-  // Pinyin queries must be pure ASCII letters/digits with at least one letter.
   if (!isPinyinQuery(q)) return false;
-  // Only attempt pinyin matching if the target contains Chinese characters.
   if (!CJK_RE.test(name)) return false;
 
-  const { syllables, full, initials } = getPinyinEntry(name);
-  if (syllables.length === 0) return false;
-
-  // Fast paths for prefix matches from index 0 (covers 1-char queries like "z" -> "张大彪").
-  if (full.startsWith(q) || initials.startsWith(q)) return true;
-  if (hybridMatchFrom(syllables, 0, q)) return true;
-
-  // For multi-char queries (length >= 2), also allow matching from any interior
-  // syllable boundary so "sousuo" or "ssxn" matches "优化搜索性能".
-  if (q.length >= 2) {
-    if (initials.includes(q)) return true;
-    const firstChar = q.charCodeAt(0);
-    const limit = Math.min(syllables.length, MAX_MATCH_SYLLABLES);
-    for (let i = 1; i < limit; i++) {
-      if (syllables[i]!.charCodeAt(0) === firstChar && hybridMatchFrom(syllables, i, q)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  const entry = getPinyinEntry(name);
+  return entry !== null && matchesPinyinEntry(entry, q);
 }
 
 /** Exposed for tests to verify caching behavior cleanly. */

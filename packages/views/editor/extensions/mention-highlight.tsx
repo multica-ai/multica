@@ -86,7 +86,7 @@ export function MentionHighlight({ text, query }: { text: string; query: string 
         part.highlight ? (
           <mark
             key={i}
-            className="rounded-[2px] bg-foreground/[0.09] font-semibold text-foreground"
+            className="rounded-xs bg-foreground/[0.09] font-semibold text-foreground"
           >
             {part.text}
           </mark>

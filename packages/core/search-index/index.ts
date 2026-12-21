@@ -2,6 +2,7 @@ export {
   forgetLocalSearchIndex,
   getLocalSearchIndex,
   isLocalSearchReady,
+  resolveSearchIssue,
   searchDocs,
   searchIssues,
   searchIssuesLite,
