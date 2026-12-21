@@ -137,6 +137,8 @@ type PrepareParams struct {
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
+	RequireNativeResume bool
+
 	IssueID          string
 	TriggerCommentID string // comment that triggered this task (empty for on_assign)
 	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
@@ -708,13 +710,14 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 		isQuickCreate := classifyTask(params.Task) == kindQuickCreate
 		codexHome := filepath.Join(envRoot, codexHomeDirName)
 		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
-			CodexVersion:     params.CodexVersion,
-			InheritUserHooks: !isQuickCreate && params.CodexInheritUserHooks,
-			HooksFallback:    &env.CodexHooksFallback,
-			IsLocalDirectory: params.LocalWorkDir != "" || params.LocalWorktree != nil,
-			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
-			CodexCustomArgs:  params.CodexCustomArgs,
-			SkipUserMCP:      isQuickCreate,
+			CodexVersion:        params.CodexVersion,
+			InheritUserHooks:    !isQuickCreate && params.CodexInheritUserHooks,
+			HooksFallback:       &env.CodexHooksFallback,
+			IsLocalDirectory:    params.LocalWorkDir != "" || params.LocalWorktree != nil,
+			SessionStoreKey:     codexSessionStoreKey(params.Profile, params.Task),
+			RequireNativeResume: params.Task.RequireNativeResume,
+			CodexCustomArgs:     params.CodexCustomArgs,
+			SkipUserMCP:         isQuickCreate,
 		}, logger); err != nil {
 			return nil, fmt.Errorf("execenv: prepare codex-home: %w", err)
 		}
@@ -1027,14 +1030,15 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 		isQuickCreate := classifyTask(params.Task) == kindQuickCreate
 		codexHome := filepath.Join(env.RootDir, codexHomeDirName)
 		if err := prepareCodexHomeWithOpts(codexHome, CodexHomeOptions{
-			CodexVersion:     params.CodexVersion,
-			InheritUserHooks: !isQuickCreate && params.CodexInheritUserHooks,
-			HooksFallback:    &env.CodexHooksFallback,
-			ResumeSessionID:  params.ResumeSessionID,
-			IsLocalDirectory: params.LocalDirectory,
-			SessionStoreKey:  codexSessionStoreKey(params.Profile, params.Task),
-			CodexCustomArgs:  params.CodexCustomArgs,
-			SkipUserMCP:      isQuickCreate,
+			CodexVersion:        params.CodexVersion,
+			InheritUserHooks:    !isQuickCreate && params.CodexInheritUserHooks,
+			HooksFallback:       &env.CodexHooksFallback,
+			ResumeSessionID:     params.ResumeSessionID,
+			IsLocalDirectory:    params.LocalDirectory,
+			SessionStoreKey:     codexSessionStoreKey(params.Profile, params.Task),
+			RequireNativeResume: params.Task.RequireNativeResume,
+			CodexCustomArgs:     params.CodexCustomArgs,
+			SkipUserMCP:         isQuickCreate,
 		}, logger); err != nil {
 			// Leaving env.CodexHome empty does not launch Codex against an
 			// ambient home: configureCodexTaskShellEnvironment rejects the empty

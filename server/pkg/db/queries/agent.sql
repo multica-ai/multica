@@ -1069,7 +1069,16 @@ SELECT
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
-WHERE agent_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+WHERE agent_task_queue.agent_id = $1 AND agent_task_queue.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  -- Fork cancellation also deletes the pending destination. Lock it before
+  -- its task, in the same order as a daemon reporting completion.
+  AND (agent_task_queue.chat_session_id IS NULL OR (agent_task_queue.context @> '{"native_chat_fork":true}'::jsonb) IS NOT TRUE
+       OR EXISTS (
+           SELECT 1 FROM chat_session cs
+           WHERE cs.id = agent_task_queue.chat_session_id
+             AND cs.fork_initialization_task_id = agent_task_queue.id
+           FOR UPDATE
+       ))
 RETURNING *;
 
 -- name: CancelAgentTasksByTriggerComment :many

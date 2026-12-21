@@ -402,6 +402,9 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	CodexChatFork       *protocol.CodexChatForkTask `json:"codex_chat_fork,omitempty"`
+	RequireNativeResume bool                        `json:"require_native_resume,omitempty"`
+
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller

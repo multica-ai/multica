@@ -102,21 +102,8 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 		return out, ChatDeleteStepError{"failed to capture channel reaction targets", err}
 	}
 
-	// The session's runs outlive it with chat_session_id cleared, and that
-	// column is what keeps a private chat's result and error out of everyone
-	// else's task lists. Clear their content and logs while it still links;
-	// the logs in a second statement, after the run rows are locked.
-	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
-		ChatSessionID: session.ID,
-		PurgedBy:      session.CreatorID,
-	})
-	if err != nil {
-		return out, ChatDeleteStepError{"failed to clear chat run content", err}
-	}
-	if len(purgedRuns) > 0 {
-		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
-			return out, ChatDeleteStepError{"failed to clear chat run content", err}
-		}
+	if err := purgeChatSessionTaskContent(ctx, qtx, session); err != nil {
+		return out, err
 	}
 
 	// channel_chat_session_binding used to carry a chat_session FK with
@@ -200,4 +187,24 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 		return out, ChatDeleteStepError{"failed to remove chat session agent label assignments", err}
 	}
 	return out, nil
+}
+
+func purgeChatSessionTaskContent(ctx context.Context, qtx *db.Queries, session db.ChatSession) error {
+	// The session's runs outlive it with chat_session_id cleared, and that
+	// column is what keeps a private chat's result and error out of everyone
+	// else's task lists. Clear their content and logs while it still links;
+	// the logs in a second statement, after the run rows are locked.
+	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: session.ID,
+		PurgedBy:      session.CreatorID,
+	})
+	if err != nil {
+		return ChatDeleteStepError{"failed to clear chat run content", err}
+	}
+	if len(purgedRuns) > 0 {
+		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
+			return ChatDeleteStepError{"failed to clear chat run content", err}
+		}
+	}
+	return nil
 }
