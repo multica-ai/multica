@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
 	"sort"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/publicip"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -133,85 +133,20 @@ func (d *publicDownloadDialer) DialContext(ctx context.Context, network, address
 	if err != nil {
 		return nil, errors.New("invalid download target address")
 	}
-	addrs, err := d.lookup(ctx, host)
-	if err != nil || len(addrs) == 0 {
+	addrs, err := publicip.Lookup(ctx, d.resolver, host)
+	if errors.Is(err, publicip.ErrNonPublic) {
+		return nil, errors.New("blocked non-public download target")
+	}
+	if err != nil {
 		return nil, errors.New("resolve download target failed")
 	}
 	for _, addr := range addrs {
-		if !isPublicDownloadAddress(addr) {
-			return nil, errors.New("blocked non-public download target")
-		}
-	}
-	for _, addr := range addrs {
-		conn, err := d.dialer.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
+		conn, err := d.dialer.DialContext(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
 		if err == nil {
 			return conn, nil
 		}
 	}
 	return nil, errors.New("connect to download target failed")
-}
-
-func (d *publicDownloadDialer) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{addr.Unmap()}, nil
-	}
-	addrs, err := d.resolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return nil, err
-	}
-	for i := range addrs {
-		addrs[i] = addrs[i].Unmap()
-	}
-	return addrs, nil
-}
-
-var nonPublicDownloadPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	// IPv6 transition mechanisms can encapsulate an otherwise-blocked IPv4
-	// destination in an address that netip classifies as global unicast. The
-	// download client does not need these legacy/local transition ranges, so
-	// fail closed instead of attempting to decode every deployment-specific
-	// mapping and risking a route into loopback or RFC1918 space.
-	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
-	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
-	netip.MustParsePrefix("100::/64"),       // discard-only
-	netip.MustParsePrefix("2001::/32"),      // Teredo
-	netip.MustParsePrefix("2001:2::/48"),    // benchmarking
-	netip.MustParsePrefix("2001:db8::/32"),
-	netip.MustParsePrefix("2001:10::/28"), // deprecated ORCHID
-	netip.MustParsePrefix("2001:20::/28"), // ORCHIDv2
-	netip.MustParsePrefix("2002::/16"),    // 6to4
-	netip.MustParsePrefix("3fff::/20"),    // documentation
-}
-
-var wellKnownNAT64Prefix = netip.MustParsePrefix("64:ff9b::/96")
-
-func isPublicDownloadAddress(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	if !addr.IsValid() || !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() {
-		return false
-	}
-	if wellKnownNAT64Prefix.Contains(addr) {
-		// The standard NAT64 prefix carries an IPv4 address in its low 32
-		// bits. Permit a synthesized public target, but apply the complete IPv4
-		// deny policy to prevent an attacker-controlled AAAA record from
-		// smuggling loopback or RFC1918 through an apparently global IPv6 value.
-		raw := addr.As16()
-		return isPublicDownloadAddress(netip.AddrFrom4([4]byte(raw[12:16])))
-	}
-	for _, prefix := range nonPublicDownloadPrefixes {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
 }
 
 // HasMedia is a pure decode of the already-received callback metadata. Remote

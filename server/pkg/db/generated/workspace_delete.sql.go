@@ -493,6 +493,10 @@ deleted_draft_restores AS (
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM ws_sessions)
 ),
+deleted_chat_session_agent_states AS (
+    DELETE FROM chat_session_agent_state
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM ws_sessions))
+),
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
@@ -735,13 +739,17 @@ WHERE channel_media_pending_object.workspace_id = $1
 // here is still removed by this teardown rather than by the FK cascade. The
 // former single statement combined all three with OR, which cost a full scan of
 // task_token (MUL-5999); split, each path is an index scan.
+// = ANY(ARRAY(...)) probes the primary key once per session of this workspace.
+// With IN, a generic plan that expects a large session set hashes it and reads
+// every workspace's rows instead (MUL-11712).
 // Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 // than the session set because that column exists precisely so this statement
 // does not have to join through chat_session, which it deletes in this same CTE.
 // Issue and comment reactions, and activity on an issue, were deleted page by
 // page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
-// agent environment audit rows. idx_activity_log_issue_keyset finds them as its
-// issue_id IS NULL entries, which only those rows have.
+// agent environment audit rows. idx_activity_log_unlinked_workspace (migration
+// 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+// idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
 // Through the autopilot: webhook_delivery has no index on workspace_id, and
 // every delivery belongs to one of the workspace's autopilots.
 // Through the installation, for the same reason as webhook_delivery above.
@@ -935,6 +943,26 @@ DELETE FROM skill WHERE skill.workspace_id = $1
 // DeleteWorkspaceLeafData, then the squads.
 func (q *Queries) DeleteWorkspaceSquadsAndSkills(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteWorkspaceSquadsAndSkills, workspaceID)
+	return err
+}
+
+const deleteWorkspaceStorageCleanupPreviewAttachments = `-- name: DeleteWorkspaceStorageCleanupPreviewAttachments :exec
+DELETE FROM storage_cleanup_preview_attachment
+WHERE storage_cleanup_preview_attachment.workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceStorageCleanupPreviewAttachments(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceStorageCleanupPreviewAttachments, workspaceID)
+	return err
+}
+
+const deleteWorkspaceStorageCleanupPreviews = `-- name: DeleteWorkspaceStorageCleanupPreviews :exec
+DELETE FROM storage_cleanup_preview
+WHERE storage_cleanup_preview.workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceStorageCleanupPreviews(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceStorageCleanupPreviews, workspaceID)
 	return err
 }
 
@@ -1528,12 +1556,6 @@ func (q *Queries) LockWorkspaceTaskOwnerRuntimes(ctx context.Context, workspaceI
 }
 
 const prepareWorkspaceDeletionLinks = `-- name: PrepareWorkspaceDeletionLinks :exec
-WITH detached_comments AS (
-    UPDATE comment
-    SET parent_id = NULL
-    WHERE comment.workspace_id = $1
-      AND parent_id IS NOT NULL
-)
 UPDATE issue
 SET parent_issue_id = NULL
 WHERE issue.workspace_id = $1
@@ -1547,9 +1569,11 @@ WHERE issue.workspace_id = $1
 // The task half of this step now lives in DetachTaskBatchReferences, which runs
 // once per bounded batch instead of once for a whole workspace's task set.
 //
-// webhook_delivery.replayed_from_delivery_id needs no step here: migration 906
-// dropped its foreign key, and DeleteWorkspaceLeafData deletes every delivery
-// of the workspace in one statement, replays together with their originals.
+// Two self-references need no step here, because their foreign keys are gone
+// and teardown deletes the replies along with everything else of the
+// workspace: webhook_delivery.replayed_from_delivery_id (migration 906,
+// DeleteWorkspaceLeafData) and comment.parent_id (migration 974,
+// DeleteWorkspaceComments).
 func (q *Queries) PrepareWorkspaceDeletionLinks(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, prepareWorkspaceDeletionLinks, workspaceID)
 	return err

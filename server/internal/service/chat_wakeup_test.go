@@ -96,7 +96,7 @@ func (f *chatWakeupFixture) create(t *testing.T, in ChatWakeupInput) db.ChatWake
 func (f *chatWakeupFixture) process(t *testing.T, id pgtype.UUID) db.ChatWakeup {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.svc.process(ctx, id); err != nil {
+	if _, err := f.svc.process(ctx, id); err != nil {
 		t.Fatalf("process wakeup: %v", err)
 	}
 	w, err := f.q.GetChatWakeup(ctx, id)
@@ -184,6 +184,82 @@ func TestChatWakeupReminderStartsTurnInConversation(t *testing.T) {
 	last := f.events[len(f.events)-1]
 	if last.Status != "fired" || last.TaskID != util.UUIDToString(task.ID) {
 		t.Fatalf("last wakeup event = %+v", last)
+	}
+}
+
+type singleChatWakeupDB struct {
+	db.DBTX
+	id  pgtype.UUID
+	hit *bool
+}
+
+func (q singleChatWakeupDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	// Restrict the due scan before LIMIT so the injected failure can only
+	// affect this fixture, even when other packages have due wakeups.
+	if strings.Contains(sql, "-- name: ListDueChatWakeups :many") {
+		*q.hit = true
+		sql = "WITH chat_wakeup AS (SELECT * FROM chat_wakeup WHERE id = $2)\n" + sql
+		args = append(args, q.id)
+	}
+	return q.DBTX.Query(ctx, sql, args...)
+}
+
+func TestChatWakeupTickBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		failOn       int
+		rescheduleIn time.Duration
+	}{
+		{"decision failed", 1, 0},
+		{"dispatch failed", 2, 0},
+		{"rescheduled beyond retry", 2, 2 * time.Hour},
+		{"rescheduled before retry", 2, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChatWakeupFixture(t)
+			ctx := t.Context()
+			now := f.clock.Truncate(time.Second)
+			f.at(now.Add(-time.Hour))
+			w := f.create(t, ChatWakeupInput{AfterSeconds: 600})
+			f.at(now)
+
+			// The edit commits after the decision, before the enqueue transaction.
+			starter := &afterCommitTxStarter{pool: f.fx.Pool}
+			at := now.Add(tc.rescheduleIn)
+			if tc.rescheduleIn != 0 {
+				starter.afterCommit = func() {
+					if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{At: &at}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			fault := &failNthBeginTxStarter{inner: starter, failOn: tc.failOn}
+			var scoped bool
+			tick := ChatWakeupService{
+				Tasks: &TaskService{Queries: db.New(singleChatWakeupDB{f.fx.Pool, w.ID, &scoped}), TxStarter: fault},
+				now:   f.svc.now,
+			}
+			if err := tick.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !scoped {
+				t.Fatal("due scan was not scoped to this wakeup; was ListDueChatWakeups renamed?")
+			}
+			if fault.count != tc.failOn {
+				t.Fatalf("started %d transactions, want %d", fault.count, tc.failOn)
+			}
+			got, err := f.q.GetChatWakeup(ctx, w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.rescheduleIn != 0 {
+				if !got.FireAt.Time.Equal(at) || !got.NextEvalAt.Time.Equal(at) || got.LastError.Valid {
+					t.Fatalf("want reminder at %v, got fire = %v, next = %v, error = %v", at, got.FireAt, got.NextEvalAt, got.LastError)
+				}
+			} else if !got.NextEvalAt.Time.Equal(now.Add(chatWakeupBusyRetry)) || !got.LastError.Valid {
+				t.Fatalf("missing backoff: next = %v, error = %v", got.NextEvalAt, got.LastError)
+			}
+		})
 	}
 }
 
@@ -617,9 +693,9 @@ func TestChatWakeupRetriesAFailedReport(t *testing.T) {
 func TestChatWakeupOutlivingItsConversationIsDropped(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	w := f.create(t, ChatWakeupInput{AfterSeconds: 60})
-	f.fx.Exec(t, "DELETE FROM chat_session WHERE id = $1", f.session)
+	f.fx.Exec(t, testutil.DeleteChatSessionByID, f.session)
 	f.at(f.clock.Add(2 * time.Minute))
-	if err := f.svc.process(context.Background(), w.ID); err != nil {
+	if _, err := f.svc.process(context.Background(), w.ID); err != nil {
 		t.Fatalf("process: %v", err)
 	}
 	if n := f.fx.Count(t, "SELECT count(*) FROM chat_wakeup WHERE id = $1", util.UUIDToString(w.ID)); n != 0 {
@@ -850,5 +926,74 @@ func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
 	f.dueNow(t, w.ID)
 	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
 		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
+	}
+}
+
+func TestChatWakeupDispatchFailureAfterDecision(t *testing.T) {
+	for _, edit := range []string{"unchanged", "reschedule", "cancel"} {
+		t.Run(edit, func(t *testing.T) {
+			f := newChatWakeupFixture(t)
+			ctx := t.Context()
+			now := f.clock.Truncate(time.Second)
+			f.at(now.Add(-time.Hour))
+			w := f.create(t, ChatWakeupInput{AfterSeconds: 600})
+			f.at(now)
+			at := now.Add(2 * time.Hour)
+			var before int
+			// Commit the edit after the scheduler releases the row lock but
+			// before it discovers that the agent has lost its runtime.
+			f.svc.Tasks.TxStarter = &afterCommitTxStarter{pool: f.fx.Pool, afterCommit: func() {
+				f.svc.Tasks.TxStarter = f.fx.Pool
+				switch edit {
+				case "reschedule":
+					if _, err := f.svc.Reschedule(ctx, w.ChatSessionID, w.ID, ChatWakeupTiming{At: &at}); err != nil {
+						t.Fatal(err)
+					}
+				case "cancel":
+					if _, err := f.svc.Cancel(ctx, w.ChatSessionID, w.ID, "user"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before = len(f.events)
+				f.fx.Exec(t, "UPDATE agent SET runtime_id = NULL WHERE id = $1", w.AgentID)
+			}}
+
+			got := f.process(t, w.ID)
+			if got.LastTaskID.Valid {
+				t.Fatal("started a turn without a runtime")
+			}
+			if edit == "unchanged" {
+				if got.Status != "failed" || got.EndReason.String != "dispatch_failed" || !got.LastError.Valid || len(f.events) != before+1 {
+					t.Fatalf("current failure: status=%s reason=%s events=%d", got.Status, got.EndReason.String, len(f.events)-before)
+				}
+				return
+			}
+			if got.LastError.Valid || len(f.events) != before {
+				t.Fatalf("stale failure after %s: status=%s reason=%s events=%d", edit, got.Status, got.EndReason.String, len(f.events)-before)
+			}
+			if edit == "cancel" {
+				if got.Status != "cancelled" || got.EndReason.String != "cancelled_by_user" {
+					t.Fatalf("cancelled reminder became %s", got.Status)
+				}
+				return
+			}
+			if got.Status != "active" || got.EndedAt.Valid || !got.FireAt.Time.Equal(at) || !got.NextEvalAt.Time.Equal(at) {
+				t.Fatalf("rescheduled reminder: status=%s fire=%v next=%v", got.Status, got.FireAt, got.NextEvalAt)
+			}
+			f.fx.Exec(t, "UPDATE agent SET runtime_id = $1 WHERE id = $2", f.source.RuntimeID, w.AgentID)
+			f.at(at.Add(-time.Second))
+			if early := f.process(t, w.ID); early.Status != "active" || early.LastTaskID.Valid {
+				t.Fatal("rescheduled reminder fired early")
+			}
+			f.at(at)
+			fired := f.process(t, w.ID)
+			f.turn(t, fired)
+			if again := f.process(t, w.ID); again.Status != "fired" || again.LastTaskID != fired.LastTaskID {
+				t.Fatal("replaying the due check changed the completed reminder")
+			}
+			if n := f.fx.Count(t, "SELECT count(*) FROM chat_message WHERE wakeup_id = $1", w.ID); n != 1 {
+				t.Fatalf("got %d wakeup messages after replay, want one", n)
+			}
+		})
 	}
 }

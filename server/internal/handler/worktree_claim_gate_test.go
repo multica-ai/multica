@@ -580,7 +580,7 @@ func seedWorktreeGateClaimFixture(t *testing.T, ctx context.Context, label, daem
 	`, testWorkspaceID, label+" agent", runtimeID, testUserID).Scan(&agentID); err != nil {
 		t.Fatalf("setup: create agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, agentID) })
 
 	var projectID string
 	if err := testPool.QueryRow(ctx, `

@@ -46,6 +46,8 @@
   "rule_multica_token": "Multica 토큰",
   "rule_google_api_key": "Google API 키",
   "rule_stripe_key": "Stripe 키",
+  "rule_npm_token": "npm 토큰",
+  "rule_huggingface_token": "Hugging Face 토큰",
   "rule_connection_string_password": "데이터베이스 비밀번호",
   "rule_unknown": "비밀 정보"
 }

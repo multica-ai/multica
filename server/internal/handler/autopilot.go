@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -54,8 +55,9 @@ type AutopilotResponse struct {
 	AssigneeID         string  `json:"assignee_id"`
 	Status             string  `json:"status"`
 	PauseReason        *string `json:"pause_reason"`
-	ExecutionMode      string  `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	ExecutionMode       string  `json:"execution_mode"`
+	TargetChatSessionID *string `json:"target_chat_session_id,omitempty"`
+	IssueTitleTemplate  *string `json:"issue_title_template"`
 	CreatedByType      string  `json:"created_by_type"`
 	CreatedByID        string  `json:"created_by_id"`
 	LastRunAt          *string `json:"last_run_at"`
@@ -217,8 +219,9 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		AssigneeID:         uuidToString(a.AssigneeID),
 		Status:             a.Status,
 		PauseReason:        textToPtr(a.PauseReason),
-		ExecutionMode:      a.ExecutionMode,
-		IssueTitleTemplate: textToPtr(a.IssueTitleTemplate),
+		ExecutionMode:       a.ExecutionMode,
+		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
+		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:      a.CreatedByType,
 		CreatedByID:        uuidToString(a.CreatedByID),
 		LastRunAt:          timestampToPtr(a.LastRunAt),
@@ -373,8 +376,9 @@ type CreateAutopilotRequest struct {
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
 	AssigneeID         string            `json:"assignee_id"`
-	ExecutionMode      string            `json:"execution_mode"`
-	IssueTitleTemplate *string           `json:"issue_title_template"`
+	ExecutionMode       string            `json:"execution_mode"`
+	TargetChatSessionID *string           `json:"target_chat_session_id,omitempty"`
+	IssueTitleTemplate  *string           `json:"issue_title_template"`
 	Subscribers        []SubscriberInput `json:"subscribers"`
 }
 
@@ -385,8 +389,9 @@ type UpdateAutopilotRequest struct {
 	AssigneeType       *string `json:"assignee_type"`
 	AssigneeID         *string `json:"assignee_id"`
 	Status             *string `json:"status"`
-	ExecutionMode      *string `json:"execution_mode"`
-	IssueTitleTemplate *string `json:"issue_title_template"`
+	ExecutionMode       *string `json:"execution_mode"`
+	TargetChatSessionID *string `json:"target_chat_session_id"`
+	IssueTitleTemplate  *string `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -853,8 +858,8 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "execution_mode is required")
 		return
 	}
-	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" {
-		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+	if req.ExecutionMode != "create_issue" && req.ExecutionMode != "run_only" && req.ExecutionMode != "chat_turn" {
+		writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
 		return
 	}
 	if req.Description != nil && writeIfFieldTooLong(w, fieldlimit.CheckAutopilotPrompt(*req.Description, "")) {
@@ -936,18 +941,38 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var targetChatSessionID pgtype.UUID
+	if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+		var ok bool
+		targetChatSessionID, ok = parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+		if !ok {
+			return
+		}
+	}
+	if req.ExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, wsUUID, projectID, targetChatSessionID)
+		if !ok {
+			return
+		}
+		targetChatSessionID = resolvedTarget
+	} else if targetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	}
+
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
-		WorkspaceID:        wsUUID,
-		Title:              req.Title,
-		AssigneeType:       assigneeType,
-		AssigneeID:         assigneeUUID,
-		Status:             "active",
-		ExecutionMode:      req.ExecutionMode,
-		CreatedByType:      "member",
-		CreatedByID:        actor.UserID,
-		Description:        ptrToText(req.Description),
-		IssueTitleTemplate: ptrToText(req.IssueTitleTemplate),
-		ProjectID:          projectID,
+		WorkspaceID:         wsUUID,
+		Title:               req.Title,
+		AssigneeType:        assigneeType,
+		AssigneeID:          assigneeUUID,
+		Status:              "active",
+		ExecutionMode:       req.ExecutionMode,
+		CreatedByType:       "member",
+		CreatedByID:         actor.UserID,
+		Description:         ptrToText(req.Description),
+		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
+		ProjectID:           projectID,
+		TargetChatSessionID: targetChatSessionID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -1103,11 +1128,23 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	json.Unmarshal(bodyBytes, &rawFields)
 
 	params := db.UpdateAutopilotParams{
-		ID:                 prev.ID,
-		Description:        prev.Description,
-		AssigneeID:         prev.AssigneeID,
-		IssueTitleTemplate: prev.IssueTitleTemplate,
-		ProjectID:          prev.ProjectID,
+		ID:                  prev.ID,
+		Description:         prev.Description,
+		AssigneeID:          prev.AssigneeID,
+		IssueTitleTemplate:  prev.IssueTitleTemplate,
+		ProjectID:           prev.ProjectID,
+		TargetChatSessionID: prev.TargetChatSessionID,
+	}
+	if _, ok := rawFields["target_chat_session_id"]; ok {
+		if req.TargetChatSessionID != nil && strings.TrimSpace(*req.TargetChatSessionID) != "" {
+			parsed, valid := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.TargetChatSessionID), "target_chat_session_id")
+			if !valid {
+				return
+			}
+			params.TargetChatSessionID = parsed
+		} else {
+			params.TargetChatSessionID = pgtype.UUID{Valid: false}
+		}
 	}
 	if req.Title != nil {
 		if strings.TrimSpace(*req.Title) == "" {
@@ -1124,8 +1161,8 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		params.Status = pgtype.Text{String: *req.Status, Valid: true}
 	}
 	if req.ExecutionMode != nil {
-		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" {
-			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue or run_only")
+		if m := *req.ExecutionMode; m != "create_issue" && m != "run_only" && m != "chat_turn" {
+			writeError(w, http.StatusBadRequest, "execution_mode must be create_issue, run_only, or chat_turn")
 			return
 		}
 		params.ExecutionMode = pgtype.Text{String: *req.ExecutionMode, Valid: true}
@@ -1232,13 +1269,30 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if req.Status != nil {
 		nextStatus = *req.Status
 	}
+	nextExecutionMode := prev.ExecutionMode
+	if req.ExecutionMode != nil {
+		nextExecutionMode = *req.ExecutionMode
+	}
+	_, targetChatSet := rawFields["target_chat_session_id"]
 	// An archived project takes no new issues, so pointing an autopilot at
 	// one or resuming one that still targets one is refused. Editing a
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
-	if (projectChanged || resuming) && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
+	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
+	}
+	if nextExecutionMode == "chat_turn" {
+		resolvedTarget, ok := h.validateAutopilotChatTurnTargetTx(w, r, qtx, actor, workspaceID, prev.WorkspaceID, params.ProjectID, params.TargetChatSessionID)
+		if !ok {
+			return
+		}
+		params.TargetChatSessionID = resolvedTarget
+	} else if targetChatSet && params.TargetChatSessionID.Valid {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id is only supported for chat_turn execution_mode")
+		return
+	} else if prev.ExecutionMode == "chat_turn" && nextExecutionMode != "chat_turn" {
+		params.TargetChatSessionID = pgtype.UUID{Valid: false}
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
 	if validateAssignee && !h.validateAutopilotAssigneeForSave(
@@ -1366,7 +1420,112 @@ func autopilotRuleSubstantiveChange(prev, next db.Autopilot) bool {
 		prev.Status != next.Status ||
 		prev.ExecutionMode != next.ExecutionMode ||
 		prev.Description != next.Description ||
-		prev.IssueTitleTemplate != next.IssueTitleTemplate
+		prev.IssueTitleTemplate != next.IssueTitleTemplate ||
+		prev.TargetChatSessionID != next.TargetChatSessionID ||
+		(next.ExecutionMode == "chat_turn" && prev.ProjectID != next.ProjectID)
+}
+
+// validateAutopilotChatTurnTargetTx enforces the workspace rollout flag, binds
+// chat_turn strictly to the target project's active main chat session (never
+// an arbitrary regular chat session in the workspace), and verifies that the
+// acting member is permitted to invoke the project's actual Lead Agent and see
+// its private project scope.
+func (h *Handler) validateAutopilotChatTurnTargetTx(
+	w http.ResponseWriter,
+	r *http.Request,
+	qtx *db.Queries,
+	actor db.Member,
+	workspaceID string,
+	wsUUID pgtype.UUID,
+	projectID pgtype.UUID,
+	targetChatSessionID pgtype.UUID,
+) (pgtype.UUID, bool) {
+	if !h.requireProjectWorkbenchEnabled(w, r) {
+		return pgtype.UUID{}, false
+	}
+	if !projectID.Valid {
+		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
+		return pgtype.UUID{}, false
+	}
+	project, err := qtx.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "project_id must reference a project in this workspace")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project")
+		}
+		return pgtype.UUID{}, false
+	}
+	if project.ArchivedAt.Valid {
+		writeProjectArchived(w)
+		return pgtype.UUID{}, false
+	}
+	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
+		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
+		return pgtype.UUID{}, false
+	}
+	if targetChatSessionID.Valid && targetChatSessionID != project.ChatSessionID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be the target project's main chat session")
+		return pgtype.UUID{}, false
+	}
+	canonicalSessionID := project.ChatSessionID
+	session, err := qtx.GetChatSessionInWorkspace(r.Context(), db.GetChatSessionInWorkspaceParams{
+		ID:          canonicalSessionID,
+		WorkspaceID: wsUUID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project main chat session not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		}
+		return pgtype.UUID{}, false
+	}
+	if !session.IsProjectMain || session.Status != "active" || session.ProjectID != project.ID {
+		writeError(w, http.StatusBadRequest, "target_chat_session_id must be an active project main chat session")
+		return pgtype.UUID{}, false
+	}
+	if session.CreatorID != actor.UserID {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	leadAgent, err := qtx.GetAgent(r.Context(), session.AgentID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusBadRequest, "target project's Lead Agent no longer exists")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load target project's Lead Agent")
+		}
+		return pgtype.UUID{}, false
+	}
+	if leadAgent.ArchivedAt.Valid {
+		writeError(w, http.StatusBadRequest, "target project's Lead Agent is archived")
+		return pgtype.UUID{}, false
+	}
+	actorID := uuidToString(actor.UserID)
+	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
+		return pgtype.UUID{}, false
+	}
+	if project.Visibility == projectaccess.VisibilityPrivate {
+		principals := []pgtype.UUID{actor.UserID}
+		if leadAgent.OwnerID.Valid {
+			principals = append(principals, leadAgent.OwnerID)
+		}
+		hidden, err := projectaccess.ForPrincipals(r.Context(), qtx, wsUUID, principals...)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+			return pgtype.UUID{}, false
+		}
+		if !hidden.CanSeeProject(project.ID) {
+			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+			return pgtype.UUID{}, false
+		}
+	}
+	return canonicalSessionID, true
 }
 
 // recordAutopilotRuleVersion appends one rule-version snapshot for a substantive

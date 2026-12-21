@@ -46,7 +46,7 @@ func TestRuntimeSharingAccess(t *testing.T) {
 	for _, actor := range []string{memberID, testUserID} {
 		runtimeSharingPatch(t, rtID, actor, map[string]any{"shared_with": []string{testUserID}}).Want(http.StatusForbidden)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE runtime_id = $1`, rtID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("runtime_id = $1"), rtID) })
 	testutil.Call(t, testHandler.CreateAgent, newRequestAs(memberID, http.MethodPost, "/api/agents", map[string]any{
 		"name": "Shared runtime recipient", "runtime_id": rtID,
 	})).Want(http.StatusCreated)

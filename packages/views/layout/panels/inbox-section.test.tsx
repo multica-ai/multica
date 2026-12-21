@@ -1242,6 +1242,27 @@ describe("InboxSection with every row shown", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 25 more..." }));
     expect(rows()).toHaveLength(30);
   });
+
+  it("wraps Show fewer in PanelStickyCollapse when expanded, including virtualized lists", async () => {
+    const restore = installLayout();
+    try {
+      renderInPanel(80);
+      const showMore = screen.getByRole("button", { name: /^Show \d+ more/ });
+      expect(showMore.parentElement).not.toHaveAttribute("data-slot", "panel-sticky-collapse");
+
+      fireEvent.click(showMore);
+      const showFewer = await screen.findByRole("button", { name: "Show fewer" });
+      expect(showFewer.parentElement).toHaveAttribute("data-slot", "panel-sticky-collapse");
+
+      fireEvent.click(showFewer);
+      expect(screen.getByRole("button", { name: /^Show \d+ more/ }).parentElement).not.toHaveAttribute(
+        "data-slot",
+        "panel-sticky-collapse",
+      );
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe("InboxSection while the Inbox loads", () => {

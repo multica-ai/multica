@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   toDateOnly,
   dateOnlyToLocalDate,
@@ -9,7 +9,7 @@ import {
 } from "@multica/core/issues/date";
 import { isNaturalTimePrefix, parseNaturalDateOnly } from "@multica/core/time/natural";
 import { isImeComposing } from "@multica/core/utils";
-import { CalendarClock, Check, CornerDownLeft, X } from "@multica/ui/icons";
+import { CalendarClock, Check, X } from "@multica/ui/icons";
 import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
 import {
   Popover,
@@ -117,6 +117,7 @@ export function DateOnlyPopoverBody({
     query: "",
     index: 0,
   });
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const [month, setMonth] = useState<Date | undefined>(() => date);
 
   const trimmed = query.trim();
@@ -223,27 +224,33 @@ export function DateOnlyPopoverBody({
                 <button
                   key={candidate.dateOnly}
                   type="button"
-                  onMouseEnter={() => setNavState({ query, index })}
+                  onMouseEnter={(event) => {
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    setNavState({ query, index });
+                  }}
+                  onMouseMove={(event) => {
+                    const last = lastPointerRef.current;
+                    if (last && last.x === event.clientX && last.y === event.clientY) return;
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    if (activeIndex !== index) setNavState({ query, index });
+                  }}
                   onClick={() => onSelect(candidate.dateOnly)}
-                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-body transition-colors ${
-                    isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
+                  className={`flex w-full flex-col rounded-md px-2 py-1 text-left text-body transition-colors ${
+                    isActive ? "bg-accent text-accent-foreground" : ""
                   }`}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">
+                  <span className="flex w-full items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">
                       {formatCandidate(candidate.dateOnly, candidate.date)}
                     </span>
-                    {note && (
-                      <span className="block truncate text-caption text-muted-foreground">
-                        {note}
-                      </span>
-                    )}
+                    <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
+                      {candidate.dateOnly}
+                    </span>
                   </span>
-                  <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
-                    {candidate.dateOnly}
-                  </span>
-                  {isActive && (
-                    <CornerDownLeft className="size-3 shrink-0 text-muted-foreground" />
+                  {note && (
+                    <span className="block w-full truncate text-caption text-muted-foreground">
+                      {note}
+                    </span>
                   )}
                 </button>
               );
@@ -264,7 +271,7 @@ export function DateOnlyPopoverBody({
         onClick={onClear}
         className="flex w-full items-center gap-3 border-b px-3 py-2 text-left text-body transition-colors hover:bg-accent"
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
           {emptyLabel}
         </span>
         <Check className={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${date ? "invisible" : ""}`} />

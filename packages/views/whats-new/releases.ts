@@ -1,8 +1,8 @@
-import { AlarmClock, AtSign, BellOff, Blocks, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MENTION_TABS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,141 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.1",
+    date: "2026-12-21",
+    highlights: [
+      {
+        id: "files-beside-conversation",
+        icon: PanelRight,
+        hero: FILE_SPLIT_HERO,
+        copy: {
+          en: {
+            title: "Read files beside the conversation",
+            body: "In a wide window, open a Markdown or PDF attachment in Chat or an issue and it opens next to the discussion, so you can keep replying. Enlarge an image and click Write a reply to answer from there.",
+          },
+          "zh-Hans": {
+            title: "在对话旁阅读文件",
+            body: "窗口够宽时，在聊天或任务中打开 Markdown 或 PDF 附件，文件会在讨论旁展开，可以边看边回复。放大图片后点「写回复」，就能在图片下方直接回复。",
+          },
+          "zh-Hant": {
+            title: "在對話旁閱讀檔案",
+            body: "視窗夠寬時，在聊天或任務中開啟 Markdown 或 PDF 附件，檔案會在討論旁展開，可以邊看邊回覆。放大圖片後點選「寫回覆」，就能在圖片下方直接回覆。",
+          },
+          ja: {
+            title: "会話の横でファイルを読む",
+            body: "ウィンドウが広いときにチャットやタスクで Markdown や PDF の添付ファイルを開くと、会話の横に表示され、読みながら返信できます。画像を拡大して「返信を書く」をクリックすると、その場で返信できます。",
+          },
+          ko: {
+            title: "대화 옆에서 파일 읽기",
+            body: "창이 넓을 때 채팅이나 태스크에서 Markdown 또는 PDF 첨부 파일을 열면 대화 옆에 열려, 읽으면서 답할 수 있습니다. 이미지를 확대하고 '답장 작성'을 누르면 그 자리에서 답장할 수 있습니다.",
+          },
+          fr: {
+            title: "Lisez les fichiers à côté de la conversation",
+            body: "Dans une fenêtre assez large, une pièce jointe Markdown ou PDF ouverte dans une discussion ou une tâche s'affiche à côté des échanges, et vous pouvez continuer à répondre. Agrandissez une image et cliquez sur Répondre pour répondre depuis l'image.",
+          },
+          es: {
+            title: "Lee archivos junto a la conversación",
+            body: "En una ventana amplia, abre un adjunto Markdown o PDF en un chat o una tarea y se mostrará junto a la conversación para que sigas respondiendo. Amplía una imagen y haz clic en Responder para contestar desde ahí.",
+          },
+          ru: {
+            title: "Читайте файлы рядом с обсуждением",
+            body: "В широком окне вложение Markdown или PDF из чата или задачи открывается рядом с обсуждением, и можно отвечать, не закрывая его. Увеличьте изображение и нажмите «Написать ответ», чтобы ответить прямо под ним.",
+          },
+          "pt-BR": {
+            title: "Leia arquivos ao lado da conversa",
+            body: "Em uma janela larga, abra um anexo Markdown ou PDF no chat ou em uma tarefa e ele aparece ao lado da conversa, para você continuar respondendo. Amplie uma imagem e clique em Responder para responder dali.",
+          },
+        },
+      },
+      {
+        id: "natural-dates",
+        icon: CalendarDays,
+        hero: NATURAL_DATES_HERO,
+        copy: {
+          en: {
+            title: "Type dates in plain words",
+            body: "When you snooze, set a due date, or pick a wakeup time, type something like fri 3pm, next week, or dec 25. The time it means shows up right away; press Enter to use it.",
+          },
+          "zh-Hans": {
+            title: "用日常说法输入日期",
+            body: "延后、设置截止日期或选择唤醒时间时，直接输入「周五下午3点」「下周」或 dec 25 这样的说法，下方会立即显示对应时间，按 Enter 即可使用。",
+          },
+          "zh-Hant": {
+            title: "用日常說法輸入日期",
+            body: "延後、設定截止日期或選擇喚醒時間時，直接輸入「週五下午3點」「下週」或 dec 25 這樣的說法，下方會立即顯示對應時間，按 Enter 即可使用。",
+          },
+          ja: {
+            title: "日付を普段の言葉で入力",
+            body: "スヌーズ、期限、ウェイクアップの時刻を設定するときに、fri 3pm、next week、dec 25 のように入力できます。該当する日時がすぐに表示され、Enter で確定します。",
+          },
+          ko: {
+            title: "날짜를 평소 말하듯 입력하기",
+            body: "다시 알림, 마감일, 깨우기 시간을 정할 때 fri 3pm, next week, dec 25처럼 입력하세요. 해당 시각이 바로 표시되고, Enter를 누르면 적용됩니다.",
+          },
+          fr: {
+            title: "Saisissez les dates en langage courant",
+            body: "Pour reporter, fixer une date d'échéance ou choisir l'heure d'un réveil, tapez par exemple lundi, fri 3pm ou dec 25. Le moment correspondant s'affiche aussitôt ; appuyez sur Entrée pour l'utiliser.",
+          },
+          es: {
+            title: "Escribe fechas con tus palabras",
+            body: "Al posponer, fijar una fecha de entrega o elegir la hora de una activación, escribe algo como lunes, fri 3pm o dec 25. Verás al instante la hora que corresponde; pulsa Intro para usarla.",
+          },
+          ru: {
+            title: "Вводите даты своими словами",
+            body: "Когда откладываете уведомление, задаёте срок выполнения или время будильника, введите, например, monday, fri 3pm или dec 25. Нужное время сразу появится ниже — нажмите Enter, чтобы применить его.",
+          },
+          "pt-BR": {
+            title: "Digite datas com suas palavras",
+            body: "Ao adiar, definir uma data de vencimento ou escolher o horário de uma retomada, digite algo como monday, fri 3pm ou dec 25. O horário correspondente aparece na hora; pressione Enter para usá-lo.",
+          },
+        },
+      },
+      {
+        id: "settings-search",
+        icon: Command,
+        action: { kind: "command-palette" },
+        copy: {
+          en: {
+            title: "Find settings from the command bar",
+            body: "Open the command bar and type the name of a setting, like time zone or shortcuts, to jump straight to it.",
+          },
+          "zh-Hans": {
+            title: "在命令栏里直接找设置",
+            body: "打开命令栏，输入「时区」「快捷键」等设置名称，就能直接跳到对应位置。",
+          },
+          "zh-Hant": {
+            title: "在命令列裡直接找設定",
+            body: "打開命令列，輸入「時區」「快捷鍵」等設定名稱，就能直接跳到對應位置。",
+          },
+          ja: {
+            title: "コマンドバーから設定を探す",
+            body: "コマンドバーを開いて「タイムゾーン」や「ショートカット」などの設定名を入力すると、その設定にすぐ移動できます。",
+          },
+          ko: {
+            title: "명령 바에서 설정 찾기",
+            body: "명령 바를 열고 시간대나 단축키처럼 설정 이름을 입력하면 해당 설정으로 바로 이동합니다.",
+          },
+          fr: {
+            title: "Trouvez un paramètre depuis la barre de commandes",
+            body: "Ouvrez la barre de commandes et tapez le nom d'un paramètre, comme fuseau horaire ou raccourcis, pour y accéder directement.",
+          },
+          es: {
+            title: "Busca en la configuración desde la barra de comandos",
+            body: "Abre la barra de comandos y escribe el nombre de una opción, como zona horaria o atajos, para ir directamente a ella.",
+          },
+          ru: {
+            title: "Ищите настройки в командной панели",
+            body: "Откройте командную панель и введите название настройки, например «часовой пояс» или «горячие клавиши», чтобы сразу перейти к ней.",
+          },
+          "pt-BR": {
+            title: "Encontre configurações na barra de comandos",
+            body: "Abra a barra de comandos e digite o nome de uma configuração, como fuso horário ou atalhos, para ir direto a ela.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.17.0",
     date: "2026-12-18",
@@ -181,49 +316,6 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
           "pt-BR": {
             title: "Digite $ para usar uma skill",
             body: "No chat ou em um comentário de tarefa, digite $ e escolha uma skill. Uma skill do espaço que o agente não tem é adicionada só para essa execução, se ambos tiverem acesso.",
-          },
-        },
-      },
-      {
-        id: "mention-tabs",
-        icon: AtSign,
-        hero: MENTION_TABS_HERO,
-        copy: {
-          en: {
-            title: "Tabs in the @ menu",
-            body: "Type @ and switch between All, People, and Issues & Docs at the top of the menu, or with ← and → before you type. To pick a skill, type $ instead.",
-          },
-          "zh-Hans": {
-            title: "@ 菜单支持分类筛选",
-            body: "输入 @ 后，可以在菜单顶部切换「全部」「协作者」「任务/文档」，还没输入内容时也能用 ← 和 → 切换。要指定 skill，请输入 $。",
-          },
-          "zh-Hant": {
-            title: "@ 選單支援分類篩選",
-            body: "輸入 @ 後，可以在選單頂部切換「全部」「協作者」「任務/文件」，還沒輸入內容時也能用 ← 和 → 切換。要指定 skill，請輸入 $。",
-          },
-          ja: {
-            title: "@ メニューを種類で絞り込む",
-            body: "@ を入力すると、メニュー上部で「すべて」「メンバー」「タスク・ドキュメント」を切り替えられます（何も入力していなければ ← と → でも可）。skill を指定するときは $ を入力します。",
-          },
-          ko: {
-            title: "@ 메뉴를 종류별로 거르기",
-            body: "@를 입력한 뒤 메뉴 위쪽에서 전체, 협업자, 이슈·문서를 전환하세요(입력 전이면 ←와 →로도 가능). skill은 $를 입력해 지정합니다.",
-          },
-          fr: {
-            title: "Des onglets dans le menu @",
-            body: "Tapez @, puis passez de Tout à Membres ou à Tâches et docs en haut du menu, ou avec ← et → avant de taper. Pour choisir un skill, tapez $.",
-          },
-          es: {
-            title: "Pestañas en el menú @",
-            body: "Escribe @ y cambia entre Todo, Personas y Tareas y docs en la parte superior del menú, o con ← y → antes de escribir. Para elegir una skill, escribe $.",
-          },
-          ru: {
-            title: "Вкладки в меню @",
-            body: "Введите @ и переключайтесь между вкладками «Все», «Участники» и «Задачи и доки» вверху меню или клавишами ← и →, пока ничего не введено. Чтобы выбрать навык, введите $.",
-          },
-          "pt-BR": {
-            title: "Abas no menu @",
-            body: "Digite @ e alterne entre Tudo, Pessoas e Tarefas e docs no topo do menu, ou com ← e → antes de digitar. Para escolher uma skill, digite $.",
           },
         },
       },

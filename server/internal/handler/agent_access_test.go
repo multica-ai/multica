@@ -185,7 +185,7 @@ func privateAgentTestFixture(t *testing.T) (agentID, ownerID, memberID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE id = $1`, agentID)
+			testutil.DeleteAgentByID, agentID)
 	})
 
 	return agentID, ownerID, memberID
@@ -551,7 +551,7 @@ func TestListChatMessages_PrivateAgentForbidsAfterAccessRevoked(t *testing.T) {
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 
 	memberRow, err := testHandler.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{

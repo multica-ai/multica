@@ -40,6 +40,7 @@ const data = vi.hoisted(() => ({
   invitationsLoaded: true,
 }));
 const mockInvalidateQueries = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockStartTrial = vi.hoisted(() => vi.fn());
 
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(opts: T) => opts,
@@ -67,6 +68,7 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/billing")>()),
   usePreviewWorkspaceSeatPurchase: () => ({ mutateAsync: vi.fn() }),
   usePurchaseWorkspaceSeats: () => ({ mutateAsync: vi.fn() }),
+  useStartWorkspaceTrial: () => ({ mutateAsync: mockStartTrial, isPending: false }),
   workspaceSubscriptionSummaryOptions: (wsId: string) => ({
     queryKey: ["billing", wsId, "summary"],
   }),
@@ -109,7 +111,7 @@ vi.mock("../../navigation", () => ({
     };
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
@@ -134,6 +136,7 @@ beforeEach(() => {
   mockCreateMember.mockReset();
   mockRevokeInvitation.mockReset();
   mockUpdateMember.mockReset();
+  mockStartTrial.mockReset();
   url.set("tab=members");
   data.members = [
     member("user-1", "Ada Lovelace", "owner"),
@@ -422,6 +425,80 @@ describe("MembersTab", () => {
       expect(within(dialog).queryByText(/members$/)).toBeNull();
       await user.click(within(dialog).getByRole("button", { name: "Invite" }));
       await waitFor(() => expect(mockCreateMember).toHaveBeenCalled());
+    });
+
+    describe("when the workspace may still start its Business trial", () => {
+      const offerTrial = () => {
+        enableBilling();
+        data.memberLimit = { action: "enforce", limit: 2, members: 2, pendingInvitations: 0 };
+        data.summary = { availableActions: { checkout: true, startTrial: true } };
+      };
+
+      it("offers the trial first and keeps Pro one click away", async () => {
+        offerTrial();
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        const alert = within(dialog).getByRole("alert");
+        expect(alert).toHaveTextContent("This plan allows up to 2 members. The workspace is full.");
+        expect(alert).toHaveTextContent("Try Business free for 14 days and keep inviting, with no card.");
+        expect(within(dialog).queryByRole("button", { name: "Upgrade and invite" })).toBeNull();
+
+        await user.click(within(alert).getByRole("button", { name: "Upgrade to Pro instead" }));
+        expect(mockStartTrial).not.toHaveBeenCalled();
+        const params = new URLSearchParams(url.get());
+        expect(params.get("tab")).toBe("billing");
+        expect(params.get("upgrade")).toBe("pro");
+      });
+
+      it("starts the trial, then sends the invitation", async () => {
+        offerTrial();
+        mockStartTrial.mockResolvedValue({});
+        mockCreateMember.mockResolvedValue({});
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() =>
+          expect(mockCreateMember).toHaveBeenCalledWith("ws-1", { email: "sarah@acme.dev", role: "member" }),
+        );
+        expect(mockStartTrial).toHaveBeenCalledWith("member_limit");
+        expect(mockStartTrial.mock.invocationCallOrder[0]).toBeLessThan(
+          mockCreateMember.mock.invocationCallOrder[0]!,
+        );
+        expect(new URLSearchParams(url.get()).get("tab")).toBe("members");
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: "Invite member" })).toBeNull());
+      });
+
+      it("starts no trial for an invitation that could not be sent", async () => {
+        offerTrial();
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user, "ada@acme.dev");
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        expect(toast.error).toHaveBeenCalledWith("ada@acme.dev is already a member of this workspace.");
+        expect(mockStartTrial).not.toHaveBeenCalled();
+        expect(mockCreateMember).not.toHaveBeenCalled();
+      });
+
+      it("keeps the invitation when the trial does not start", async () => {
+        offerTrial();
+        mockStartTrial.mockRejectedValue(new Error("network"));
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't start the trial. Try again."));
+        expect(mockCreateMember).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog", { name: "Invite member" })).toBeInTheDocument();
+      });
     });
 
     it("sends the held invitation Billing hands back and consumes only that one", async () => {

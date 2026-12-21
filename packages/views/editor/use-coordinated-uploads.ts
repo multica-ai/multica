@@ -505,7 +505,7 @@ export function useCoordinatedUploads(
               // A storage-limit refusal gets the notice under the editor
               // (MUL-9489), which says what to do about it; a composer that
               // has gone away still gets the plain toast.
-              const refusal = storageLimitRefusal(outcome.error, file.name);
+              const refusal = storageLimitRefusal(outcome.error, file.name, file);
               if (refusal && mountedRef.current) {
                 setStorageRefusal(refusal);
               } else {

@@ -667,7 +667,7 @@
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."
     },
-    "description": "Escolha quais campos cada caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
+    "description": "Escolha quais campos a caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
     "fields": {
       "status": "Status",
       "priority": "Prioridade",
@@ -1873,6 +1873,10 @@
     "member_limit_full_description_pending": "Convites pendentes também ocupam uma vaga ({{pending}} agora). Faça upgrade para o Pro para ter membros ilimitados (cada membro é um assento pago, e o upgrade inclui um para este convite), ou revogue um convite ou remova um membro primeiro.",
     "member_limit_usage": "{{used}} / {{limit}} membros",
     "upgrade_and_invite": "Fazer upgrade e convidar",
+    "member_limit_trial_description_one": "Teste o Business grátis por {{count}} dia e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "member_limit_trial_description_other": "Teste o Business grátis por {{count}} dias e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "trial_and_invite": "Testar e convidar",
+    "upgrade_instead": "Fazer upgrade para o Pro",
     "toast_member_limit_reached": "O espaço de trabalho está cheio. Faça upgrade para convidar mais membros.",
     "member_limit_full_description_no_upgrade": "Revogue um convite pendente ou remova um membro para liberar uma vaga.",
     "toast_invalid_email": "Informe um endereço de e-mail válido.",

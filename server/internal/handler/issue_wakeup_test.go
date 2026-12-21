@@ -440,6 +440,7 @@ func TestIssueWakeupMutationTrustedActor(t *testing.T) {
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN(SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
 	comment := dbfx.Comment(t, issue, "agent original", testutil.Cols{"author_type": "agent", "author_id": agent})
+	memberComment := dbfx.Comment(t, issue, "member original")
 	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
 	w, err := svc.Create(context.Background(), parseUUID(issue), parseUUID(testUserID), pgtype.UUID{}, service.WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.updated", "issue.metadata_changed", "reaction.added", "reaction.removed"}, Instruction: "inspect"})
 	if err != nil {
@@ -459,10 +460,10 @@ func TestIssueWakeupMutationTrustedActor(t *testing.T) {
 			t.Fatalf("mutation %d: %s", rec.Code, rec.Body.String())
 		}
 	}
-	// Admin editing another agent's comment: author stays agent; actor is member,
-	// and a forged task header cannot suppress the event as the wakeup's own run.
+	// A member editing their own comment with a forged task header: the actor is
+	// the member, and the header cannot suppress the event as the wakeup's own run.
 	dbfx.Exec(t, "UPDATE agent_task_queue SET context=jsonb_build_object('wakeup_id',$2::text) WHERE id=$1", run, uuidToString(w.ID))
-	call(testHandler.UpdateComment, withURLParam(newRequest("PATCH", "/", map[string]any{"content": "admin edit"}), "commentId", comment), false)
+	call(testHandler.UpdateComment, withURLParam(newRequest("PATCH", "/", map[string]any{"content": "member edit"}), "commentId", memberComment), false)
 	var actorType, actorID string
 	var source *string
 	dbfx.QueryRow(t, "SELECT payload->>'actor_type',payload->>'actor_id',payload->>'source_task_id' FROM issue_wakeup_receipt WHERE wakeup_id=$1", w.ID).Scan(&actorType, &actorID, &source)

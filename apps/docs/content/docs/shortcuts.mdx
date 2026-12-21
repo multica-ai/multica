@@ -23,7 +23,7 @@ Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the se
 | **Docs** | Matches titles and content across workspace docs and your own private (**Only me**) docs, with the matching snippet under the result. Guests cannot search docs. See [Workspace docs](/workspace-docs). |
 | **Settings** | Matches visible settings pages and individual options (including device settings on Desktop), jumping straight to and highlighting the target option. Respects role, guest, and feature visibility. |
 | **Cancelled** | Cancelled projects and issues are grouped at the end instead of mixing in with the rest. |
-| **Hand to agent** | Always the last row while you type. It opens **Create with agent** with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
+| **Hand to agent** | Always the last row while you type. It opens the **New issue** dialog in an isolated draft with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
 
 Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. In a submenu, `Esc` clears the filter input first, then returns to the root list, and closes the search box from the root.
 
@@ -35,7 +35,7 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 |---|---|---|---|
 | Show keyboard shortcuts | `?` | `?` | |
 | Open search | `⌘K` | `Ctrl+K` | |
-| Create issue | `C` | `C` | Opens your preferred creation flow. On a project page, the new issue is prefilled with that project. |
+| Create issue | `C` | `C` | Opens the create dialog. On a project page, the new issue is prefilled with that project. |
 | Toggle left sidebar | `⌘B` | `Ctrl+B` | |
 | Toggle right sidebar | `⌘/` | `Ctrl+/` | Only on pages with a right sidebar, such as an issue. |
 | Cycle page width | `⇧W` | `Shift+W` | Switches reading width between Standard, Wide, and Full across issues, docs, chat, and detail pages. |
@@ -199,7 +199,7 @@ Personal preferences live under **Settings → Preferences** and apply immediate
 | **Appearance** | Has its own page, **Settings → Appearance**: mode (Light, Dark, or System), theme, fonts, and layout. Use **Change theme...** in search (`⌘K` / `Ctrl+K`) to switch modes or pick an installed theme. **Browse theme store...** opens the store directly when available. See [Themes and appearance](/themes). | This device |
 | **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Fold internal squad handoffs**: collapses intermediate agent-to-agent handoffs in issue timelines (on by default; the opening comment, `@mentions` of people, questions, active, failed, or cancelled runs, and final replies stay expanded).<br />**Auto-fold long comments**: collapses older long comments to keep timelines scannable (off by default; the latest, pinned, and linked comments stay expanded).<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
 | **Opening issues** | Whether clicking a card or row opens the full page or a side preview. Shift+Click opens the other one. | This device |
-| **Fields shown when creating issues** | Which fields stay on the toolbar for "Create with agent" and "Manual create". Hidden fields remain in the ⋯ menu and reappear while they hold a value. | This device, for the current workspace |
+| **Fields shown when creating issues** | Which fields stay on the create dialog toolbar. Hidden fields remain in the ⋯ menu and reappear while they hold a value. | This device, for the current workspace |
 
 ## Next steps
 

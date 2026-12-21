@@ -10,6 +10,7 @@ import {
   toStoredAgentDraft,
 } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useModalStore } from "@multica/core/modals";
 import { usePaidFeatureAccess } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { runtimeDisplayLabel } from "@multica/core/runtimes";
@@ -24,7 +25,11 @@ import { splitRuntimeName } from "../../runtimes/components/runtime-machines";
 import { AgentConfigurationPanel } from "./agent-configuration-panel";
 import { CreateAgentFooter } from "./create-agent-footer";
 import { AgentCreateChip, AgentCreateShell } from "./create-shell";
-import { createPathWithParams } from "./squad-param";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  createPathWithParams,
+  sanitizeReturnPath,
+} from "./squad-param";
 import { useCreateAgentForm } from "./use-create-agent-form";
 import { useCreateAgentSubmit } from "./use-create-agent-submit";
 import { useDuplicateDraftSeed } from "./use-duplicate-draft-seed";
@@ -51,6 +56,8 @@ export function ManualCreateAgentPage() {
   const backOrReplace = useBackOrReplace();
   const duplicateId = navigation.searchParams.get("duplicate");
   const squadId = navigation.searchParams.get("squad");
+  const fromParam = navigation.searchParams.get("from");
+  const returnToParam = sanitizeReturnPath(navigation.searchParams.get("return_to"));
   const runtimeParam = duplicateId ? null : navigation.searchParams.get("runtime");
   // On desktop the location is the tab's URL, and it moves to the done page
   // while this route is still mounted. Its missing `?runtime=` is not a
@@ -60,9 +67,15 @@ export function ManualCreateAgentPage() {
 
   useEffect(() => {
     if (needsRuntime) {
-      navigation.replace(createPathWithParams(paths.newAgent(), { squad: squadId }));
+      navigation.replace(
+        createPathWithParams(paths.newAgent(), {
+          squad: squadId,
+          from: fromParam,
+          returnTo: returnToParam,
+        }),
+      );
     }
-  }, [needsRuntime, navigation, paths, squadId]);
+  }, [needsRuntime, navigation, paths, squadId, fromParam, returnToParam]);
 
   const form = useCreateAgentForm({
     runtimeSeed: { ready: !needsRuntime, runtimeId: runtimeParam ?? "" },
@@ -133,16 +146,26 @@ export function ManualCreateAgentPage() {
       createPathWithParams(paths.newAgent(), {
         squad: squadId,
         runtime: form.draft.runtimeId || runtimeParam,
+        from: fromParam,
+        returnTo: returnToParam,
       }),
     );
 
   // A duplicate arrives from the agents list, so going back returns there.
   // Behind step 2 is step 1, so leaving the flow has to go forward to where it
   // was opened from instead.
-  const leave = () =>
-    duplicateId
-      ? backOrReplace(paths.agents())
-      : navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents());
+  const leave = () => {
+    if (fromParam === CREATE_PROJECT_RETURN_ORIGIN) {
+      navigation.replace(returnToParam ?? paths.projects());
+      useModalStore.getState().open("create-project");
+      return;
+    }
+    if (duplicateId) {
+      backOrReplace(paths.agents());
+      return;
+    }
+    navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents());
+  };
 
   // Hands the current draft to a builder conversation on the same runtime.
   const [startingAi, setStartingAi] = useState(false);
@@ -171,6 +194,8 @@ export function ManualCreateAgentPage() {
         createPathWithParams(paths.newAgentAiSession(session.session_id), {
           squad: squadId,
           runtime: runtime.id,
+          from: fromParam,
+          returnTo: returnToParam,
         }),
       );
     } catch (err) {

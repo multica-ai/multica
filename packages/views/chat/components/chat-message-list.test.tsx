@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -756,11 +756,12 @@ describe("ChatMessageList footer spacing", () => {
 });
 
 describe("ChatMessageList quick actions", () => {
-  it("renders up to three suggestions and sends the hidden prompt", async () => {
+  it("renders up to three suggestions and sends the visible label", async () => {
     const qc = new QueryClient();
     const onQuickAction = vi.fn();
+    const firstAction = { label: "Draft the brief", prompt: "Draft the complete launch brief", primary: true };
     const quickActions = [
-      { label: "Draft the brief", prompt: "Draft the complete launch brief", primary: true },
+      firstAction,
       { label: "Make a checklist", prompt: "Create a two-week launch checklist" },
       { label: "Define success", prompt: "Define the activation success metric" },
     ];
@@ -790,7 +791,10 @@ describe("ChatMessageList quick actions", () => {
     expect(screen.getByRole("button", { name: "Make a checklist" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Define success" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Draft the brief" }));
-    expect(onQuickAction).toHaveBeenCalledWith(quickActions[0]);
+    expect(onQuickAction).toHaveBeenCalledWith({
+      ...firstAction,
+      prompt: firstAction.label,
+    });
   });
 
   it("disables suggestions while another reply is running", async () => {
@@ -821,11 +825,15 @@ describe("ChatMessageList quick actions", () => {
   });
 });
 
-describe("ChatMessageList quick action card (#11756)", () => {
-  const action = {
+describe("ChatMessageList quick action direct send & shift-click edit", () => {
+  const legacyAction = {
     label: "Implement it",
-    prompt: "Help me implement this approach",
+    prompt: "Help me implement this approach with extra invented scope",
     primary: true,
+  };
+  const expectedAction = {
+    ...legacyAction,
+    prompt: legacyAction.label,
   };
 
   function renderWithAction(props: {
@@ -843,7 +851,7 @@ describe("ChatMessageList quick action card (#11756)", () => {
               content: "The plan is ready.",
               task_id: null,
               created_at: "2026-07-22T00:00:00Z",
-              quick_actions: [action],
+              quick_actions: [legacyAction],
             }]}
             pendingTask={null}
             availability="online"
@@ -855,61 +863,38 @@ describe("ChatMessageList quick action card (#11756)", () => {
     );
   }
 
-  async function openCard() {
+  it("does not open a hover preview card on hover", async () => {
     const user = userEvent.setup();
+    renderWithAction({ onQuickAction: vi.fn(), onEditQuickAction: vi.fn() });
+
     await user.hover(await screen.findByRole("button", { name: "Implement it" }));
-    await screen.findByText(action.prompt, {}, { timeout: 2000 });
-    return user;
-  }
-
-  it("shows the full prompt and edits it without sending", async () => {
-    const onQuickAction = vi.fn();
-    const onEditQuickAction = vi.fn();
-    renderWithAction({ onQuickAction, onEditQuickAction });
-
-    const user = await openCard();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    expect(onEditQuickAction).toHaveBeenCalledWith(action);
-    expect(onQuickAction).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByText(action.prompt)).not.toBeInTheDocument());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(screen.queryByText(legacyAction.prompt)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   });
 
-  it("sends the full prompt from the card", async () => {
-    const onQuickAction = vi.fn();
-    const onEditQuickAction = vi.fn();
-    renderWithAction({ onQuickAction, onEditQuickAction });
-
-    const user = await openCard();
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(onQuickAction).toHaveBeenCalledWith(action);
-    expect(onEditQuickAction).not.toHaveBeenCalled();
-  });
-
-  it("still sends on a plain click and edits on shift-click", async () => {
+  it("sends the visible label on plain click and puts it in the composer on shift-click", async () => {
     const onQuickAction = vi.fn();
     const onEditQuickAction = vi.fn();
     renderWithAction({ onQuickAction, onEditQuickAction });
 
     const pill = await screen.findByRole("button", { name: "Implement it" });
     fireEvent.click(pill, { shiftKey: true });
-    expect(onEditQuickAction).toHaveBeenCalledWith(action);
+    expect(onEditQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onQuickAction).not.toHaveBeenCalled();
 
     fireEvent.click(pill);
-    expect(onQuickAction).toHaveBeenCalledWith(action);
+    expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onEditQuickAction).toHaveBeenCalledTimes(1);
   });
 
-  it("offers only Send where the surface has no composer to edit in", async () => {
+  it("falls back to sending the visible label on shift-click where there is no composer", async () => {
     const onQuickAction = vi.fn();
     renderWithAction({ onQuickAction });
 
-    await openCard();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Implement it" }), { shiftKey: true });
-    expect(onQuickAction).toHaveBeenCalledWith(action);
+    fireEvent.click(await screen.findByRole("button", { name: "Implement it" }), { shiftKey: true });
+    expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
   });
 });
 

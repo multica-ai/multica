@@ -99,7 +99,10 @@ Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有�
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+OpenCode 需要使用支持插话的内置 ACP 通信方式；自定义命令、自定义运行参数和强制使用 `run` 的方式不支持插话。
 
 Antigravity 和 Cursor Agent 的插话依赖 Multica 放在运行工作目录中的钩子文件（`.agents/hooks.json` 或 `.cursor/hooks.json`），运行结束时会删除。它们还要求运行时不在 Windows 上，且工作目录是守护进程管理的目录，或 `worktree` 模式的本地目录（钩子文件不会进入运行交付的分支）。`in_place` 模式的本地目录、指向仓库子目录的本地目录，以及已有自己钩子文件的工作目录，都无法插话。
 

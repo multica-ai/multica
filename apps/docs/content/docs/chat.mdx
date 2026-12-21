@@ -44,7 +44,7 @@ If the runtime is offline, the message waits until it comes back online. Once th
 
 Before the first message, Chat shows up to three suggestions configured for the selected agent. Selecting one only fills the composer with its full prompt; nothing is sent, so you can edit it first. Agents without configured suggestions show general-purpose examples.
 
-After the agent replies, it sometimes offers **Follow-up questions** below the reply. Clicking one sends it right away. On web and desktop, hover over one to read its full text, then choose **Send**, or **Edit** to put the full text into the composer without sending it, after any draft already there. Shift-click a question to edit it directly.
+After the agent replies, it sometimes offers **Follow-up questions** below the reply. Clicking one sends its text right away. On web and desktop, Shift-click a question to put it into the composer without sending it, after any draft already there.
 
 On the full Chat page on web and desktop, Markdown and PDF files open beside the conversation when there’s room. A linked issue and a document share the sidebar. Open either one and use the back arrow to return to the other. The sidebar button or `Cmd/Ctrl + /` hides and restores the whole sidebar. Click an image to enlarge it, then choose **Write a reply** to continue your draft below it.
 
@@ -104,11 +104,13 @@ If the agent hadn't produced anything yet, the message you just sent is taken ba
 
 You can keep typing while the agent is replying. When the active run supports steering, you can choose between **Steer** (adds the message — attachments included — to the current reply at the next safe boundary without stopping it) and **Queue** (holds the message for a fresh turn after the current reply finishes). Steering requires a compatible daemon and a [supported AI coding tool](/providers).
 
-On Web and Desktop, **Settings → Preferences → Comments & chat → When replying to a running agent** sets the default for both chat and issue comments on this device. It starts at **Add to current run**. Use **Steer** or **Queue** at the bottom left of the input to change it for one message. Hold `Option` / `Alt` with your send shortcut to use the other mode once.
+On Web and Desktop, **Settings → Preferences → Comments & chat → When replying to a running agent** sets the default for both chat and issue comments on this device. It starts at **Add to current run**.
 
-On mobile, open **More**, tap your profile and set the default under **Preferences → When replying to a running agent**. When both modes are available, the main send button uses this phone’s default and the button beside it uses the other mode.
+In chat, the button shows what your send shortcut will do during a reply. If a message has to queue while the reply starts, later messages follow it in order until those messages are removed or the next turn starts. This also applies after a refresh. When both modes are available, use `Option` / `Alt` with your send shortcut or right-click the button to switch modes for one message. Choosing **Queue** once or sending a skill link does not change the next send.
 
-Messages with skill links, and messages sent before a reply starts or to a runtime without steering support, are locked to **Queue** (hover the **Queue** label to see why). If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
+On mobile, open **More**, tap your profile and set the default under **Preferences → When replying to a running agent**. When both modes are available, **Send** uses this phone’s default; long-press it to send one message the other way.
+
+Messages with skill links, and messages sent before a reply starts or to a runtime without steering support, are locked to **Queue** (hover **Send** to see why). If guidance is not delivered before the reply ends, it automatically becomes a queued message; you do not need to resend it. If you stop while delivery is in progress, Chat waits for its result before queuing undelivered guidance. If the reply is retried automatically, guidance stays with the original request so both are processed together. When resuming the same session, guidance already delivered there is not sent again.
 
 Queued messages appear above the input and run in order. You can remove them, use **⋯ → Edit queued message** to restore them to the input, or **⋯ → Clear all** to withdraw them. **Send now (stops current reply)** moves a queued message to the front and stops the current reply. It requires an active reply and permission to run the agent.
 

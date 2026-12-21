@@ -125,7 +125,7 @@
     "view_notebook": "Блокнот",
     "spreadsheet_sheets": "Листы",
     "spreadsheet_truncated": "Показаны первые {{max}} строк",
-    "docx_empty": "Этот документ пуст.",
+    "docx_frame_title": "Предпросмотр документа Word",
     "archive_empty": "Этот архив пуст.",
     "archive_filter": "Фильтр файлов...",
     "archive_no_matches": "Нет подходящих файлов",

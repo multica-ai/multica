@@ -1898,10 +1898,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } : undefined, [canAnnotateDescription, t, descriptionAnnotations.addSelection]);
   const openCommentSubIssue = useCallback((commentId: string, prompt?: string) => {
     if (!issue) return;
-    openModal("quick-create-issue", {
+    openModal("create-issue", {
       ...subIssueCreateDefaults(issue),
       anchor_comment_id: commentId,
-      ...(prompt ? { prompt } : {}),
+      ...(prompt ? { initial_description: prompt } : {}),
     });
   }, [issue, openModal]);
 
@@ -4498,7 +4498,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 hides itself when there is nothing to say; the hairline before
                 the actions shows only while one of them does. */}
             {!guest && (
-              <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+              <div className="flex items-center gap-1 empty:hidden after:mx-1 after:h-4 after:w-px after:bg-border">
                 {descLive && (
                   <IssuePresenceHeaderChip
                     collaborators={descPresence}
@@ -4518,7 +4518,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {showHeaderIssueActions && (
               <div
                 data-testid="issue-header-actions"
-                className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
+                className="flex min-w-0 items-center gap-0.5 after:ml-1.5 after:mr-1 after:h-4 after:w-px after:bg-border"
               >
                 <IssueBarActions
                   issue={issue}
@@ -4531,11 +4531,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               </div>
             )}
             {inboxBar ? (
-              <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+              <div className="flex min-w-0 items-center gap-1 empty:hidden after:mx-1 after:h-4 after:w-px after:bg-border">
                 {inboxBar}
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
+              <div className="flex min-w-0 items-center gap-1 empty:hidden after:mx-1 after:h-4 after:w-px after:bg-border">
                 <IssueSnoozeBar issue={issue} />
               </div>
             )}
@@ -4942,6 +4942,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   <StorageLimitNotice
                     refusal={descStorageRefusal}
                     onDismiss={dismissDescStorageRefusal}
+                    onRetry={(file) => descEditorRef.current?.uploadFile(file)}
                     className="mt-2"
                   />
                 )}

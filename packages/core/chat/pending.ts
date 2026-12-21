@@ -34,6 +34,12 @@ function asSummary(task: ChatPendingTask): ChatQueuedTask | undefined {
   };
 }
 
+export function hasOrderedFollowUps(pending: ChatPendingTask | null | undefined): boolean {
+  return !!pending?.task_id && !!pending.queued_tasks?.some(
+    (task) => task.queue_after_task_id === pending.task_id,
+  );
+}
+
 export function enqueuePendingChatTask(
   current: ChatPendingTask | undefined,
   task: ChatQueuedTask,

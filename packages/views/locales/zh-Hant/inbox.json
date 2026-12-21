@@ -88,8 +88,7 @@
     "autopilot_quota_portal_action": "管理帳單",
     "autopilot_quota_contact_upgrade": "請聯絡工作區所有者或管理員升級方案。",
     "autopilot_quota_contact_addon": "請聯絡工作區所有者或管理員加購執行次數。",
-    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。",
-    "mark_done": "完成"
+    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。"
   },
   "types": {
     "issue_assigned": "已分配",

@@ -912,6 +912,54 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 	return items, nil
 }
 
+const listSkillsByIDs = `-- name: ListSkillsByIDs :many
+SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to FROM skill
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+ORDER BY name ASC
+`
+
+type ListSkillsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+}
+
+// Batch variant of GetSkill scoped to a workspace so squad export loads all
+// bundled skill bodies in one round trip instead of one query per skill.
+func (q *Queries) ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]Skill, error) {
+	rows, err := q.db.Query(ctx, listSkillsByIDs, arg.WorkspaceID, arg.SkillIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Skill{}
+	for rows.Next() {
+		var i Skill
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.Content,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PluginInstallationID,
+			&i.Revision,
+			&i.Visibility,
+			&i.VisibleTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockSkillForVersioning = `-- name: LockSkillForVersioning :one
 
 SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to FROM skill WHERE id = $1 FOR UPDATE

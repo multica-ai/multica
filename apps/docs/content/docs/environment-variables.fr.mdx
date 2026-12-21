@@ -260,7 +260,7 @@ Pour les étapes de configuration, consultez [Intégration GitHub](/github-integ
 
 ## LLM côté serveur
 
-Ce groupe configure la génération d'assistance côté serveur, comme les titres des conversations ; il ne s'agit pas des identifiants des outils de codage IA que les agents utilisent pour réaliser les exécutions.
+Ce groupe configure la génération d'assistance côté serveur, comme les titres de discussions, les questions de suivi et les titres automatiques de tâches ; il ne s'agit pas des identifiants des outils de codage IA que les agents utilisent pour réaliser les exécutions.
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|
@@ -273,12 +273,13 @@ Ce groupe configure la génération d'assistance côté serveur, comme les titre
 
 L'API officielle de DeepSeek ne demande aucun réglage supplémentaire. Les modèles DeepSeek activent le mode de raisonnement (« thinking ») par défaut ; lorsque `MULTICA_LLM_BASE_URL` pointe vers `api.deepseek.com` (par exemple `https://api.deepseek.com`), le serveur ajoute donc de lui-même `thinking: {"type": "disabled"}` à chaque requête. Aucun autre amont — OpenAI compris — ne reçoit ce champ. Une passerelle ou un relais placé devant DeepSeek n'est pas détecté et conserve la forme actuelle de ses requêtes.
 
-Deux fonctionnalités utilisent cette couche, et chacune envoie du contenu de discussion au point de terminaison que vous configurez :
+Trois fonctionnalités utilisent cette couche, et chacune envoie du contenu de l'espace de travail au point de terminaison que vous configurez :
 
 - **Titre automatique des discussions** — le premier message de l'utilisateur dans une nouvelle session de discussion ; au-delà de 2000 caractères (runes), seuls les 1000 premiers et les 1000 derniers sont envoyés. Les pièces jointes ne sont jamais incluses.
 - **Questions de suivi** (les boutons de suggestion sous la réponse d'un agent) — la fin de la conversation : jusqu'à 6 messages, la réponse à laquelle les questions font suite étant tronquée à 3 000 caractères et chaque message plus ancien à 800.
+- **Titre automatique des tâches** — uniquement lorsqu'une tâche est créée sans titre mais avec une description non vide (un texte court sur une seule ligne de 60 caractères maximum devient directement le titre sans appeler le modèle). Envoie la description nettoyée de la tâche (tronquée aux 1000 premiers et 1000 derniers caractères au-delà de 2000) ; lors de la création d'une sous-tâche depuis un commentaire, ajoute jusqu'à 800 caractères de contexte en lecture seule provenant du titre nettoyé de la tâche parente et du commentaire d'origine. Les URL de pièces jointes, les URL signées de téléchargement et les UUID internes de mentions sont retirés avant l'envoi, et les fichiers joints ne sont jamais inclus.
 
-Lorsque la clé d'API et l'URL de base sont toutes deux vides, cette couche est désactivée et n'effectue aucune requête en amont — aucune des deux fonctionnalités ci-dessus n'envoie quoi que ce soit. C'est la configuration prise en charge lorsque votre politique n'autorise pas cette couche à envoyer du contenu de discussion hors du déploiement : les sessions de discussion conservent le titre que le client dérive du premier message, les boutons de questions de suivi n'apparaissent pas, et tout le reste fonctionne normalement.
+Lorsque la clé d'API et l'URL de base sont toutes deux vides, cette couche est désactivée et n'effectue aucune requête en amont — aucune des trois fonctionnalités ci-dessus n'envoie quoi que ce soit. C'est la configuration prise en charge lorsque votre politique n'autorise pas cette couche à envoyer du contenu de discussion, de tâche ou de commentaire hors du déploiement : les discussions conservent le titre dérivé par le client, les boutons de questions de suivi n'apparaissent pas, les tâches sans titre reprennent localement la première phrase de la description, et tout le reste fonctionne normalement.
 
 <Callout type="info">
 Ceci ne concerne que la couche d'assistance. L'exécution d'un agent suit un chemin de données distinct : lorsqu'un agent répond dans une discussion, votre daemon exécute l'outil de codage IA de cet agent avec les propres identifiants de l'outil, et ne lui transmet pas les paramètres `MULTICA_LLM_*` ci-dessus. (Les variables de connexion à Multica propres à l'exécution, dont l'agent a besoin, sont injectées séparément par le daemon.) Vider les variables ci-dessus n'a aucun effet sur ce chemin — contrôlez-le via la configuration du runtime de l'agent.

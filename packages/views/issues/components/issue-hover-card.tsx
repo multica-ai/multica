@@ -60,6 +60,8 @@ interface IssueHoverCardProps {
    * so hover assertions don't need to wait out the real delay.
    */
   delay?: number;
+  /** Anchor id of the trigger mention chip, forwarded when opening via Preview. */
+  anchorId?: string;
 }
 
 /**
@@ -93,6 +95,7 @@ export function IssueHoverCard({
   children,
   fallbackLabel,
   delay,
+  anchorId,
 }: IssueHoverCardProps) {
   const peek = useIssuePeekActions();
   // Controlled so Preview can dismiss the card it was chosen from. The peek
@@ -104,7 +107,7 @@ export function IssueHoverCard({
     ? (origin: IssuePeekOrigin) => {
         setHandedOff(true);
         setOpen(false);
-        peek.open(issueId, { origin });
+        peek.open(issueId, anchorId ? { origin, anchorId } : { origin });
       }
     : undefined;
   // Once the issue is open in the peek (Preview, or Shift+Click on the

@@ -1243,6 +1243,12 @@ func webhookDispatchAt(delay time.Duration) pgtype.Timestamptz {
 // headers (X-Forwarded-For, X-Real-IP) are IGNORED unless the operator
 // has explicitly opted in via MULTICA_TRUSTED_PROXIES — and even then
 // only when r.RemoteAddr is itself inside one of the listed CIDRs.
+//
+// When X-Forwarded-For is honored, entries are walked right-to-left
+// across all header lines and the rightmost valid non-trusted IP wins
+// (matching middleware.extractIP). A malformed entry ends the walk and
+// RemoteAddr is used; X-Real-IP is consulted only when no non-empty
+// X-Forwarded-For value is present.
 func (h *Handler) clientIPForRateLimit(r *http.Request) string {
 	remoteIP := remoteAddrHost(r.RemoteAddr)
 	if len(h.cfg.TrustedProxies) == 0 {
@@ -1253,16 +1259,55 @@ func (h *Handler) clientIPForRateLimit(r *http.Request) string {
 		// Source isn't a trusted proxy — headers can't be believed.
 		return remoteIP
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i >= 0 {
-			return strings.TrimSpace(xff[:i])
+	if xffValues := r.Header.Values("X-Forwarded-For"); len(xffValues) > 0 {
+		if ip, ok := extractRightmostUntrustedXFF(xffValues, h.cfg.TrustedProxies); ok {
+			return ip
 		}
-		return strings.TrimSpace(xff)
+		for _, v := range xffValues {
+			if strings.TrimSpace(v) != "" {
+				return remoteIP
+			}
+		}
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if addr, ok := parseHeaderIP(xri); ok {
+			return addr.String()
+		}
 	}
 	return remoteIP
+}
+
+func extractRightmostUntrustedXFF(headerValues []string, trusted []netip.Prefix) (string, bool) {
+	for hIdx := len(headerValues) - 1; hIdx >= 0; hIdx-- {
+		parts := strings.Split(headerValues[hIdx], ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			raw := strings.TrimSpace(parts[i])
+			if raw == "" {
+				continue
+			}
+			addr, ok := parseHeaderIP(raw)
+			if !ok {
+				// Stop at the first malformed entry rather than walking
+				// further left into potentially attacker-controlled values.
+				return "", false
+			}
+			if !addrInPrefixes(addr, trusted) {
+				return addr.String(), true
+			}
+		}
+	}
+	return "", false
+}
+
+// parseHeaderIP parses a forwarded-header value as a bare IP address.
+// Zoned addresses are rejected before Unmap, because Unmap drops the
+// zone from IPv4-mapped IPv6 addresses.
+func parseHeaderIP(s string) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
 }
 
 func remoteAddrHost(remote string) string {

@@ -117,7 +117,7 @@
     "view_notebook": "Carnet",
     "spreadsheet_sheets": "Feuilles",
     "spreadsheet_truncated": "Affichage des {{max}} premières lignes",
-    "docx_empty": "Ce document est vide.",
+    "docx_frame_title": "Aperçu du document Word",
     "archive_empty": "Cette archive est vide.",
     "archive_filter": "Filtrer les fichiers...",
     "archive_no_matches": "Aucun fichier correspondant",

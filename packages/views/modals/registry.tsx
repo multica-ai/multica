@@ -5,6 +5,8 @@ import { useModalStore } from "@multica/core/modals";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { CreateProjectModal } from "./create-project";
 import { CreateSquadModal } from "./create-squad";
+import { ExportSquadModal } from "./export-squad";
+import { ImportSquadModal } from "./import-squad";
 import { FeedbackModal } from "./feedback";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts";
 import { SetParentIssueModal } from "./set-parent-issue";
@@ -86,20 +88,10 @@ export function ModalRegistry() {
     };
 
     switch (currentModal) {
-      // Both modal types open the same shell so the in-modal mode switch is
-      // instant — only the inner panel swaps, the Dialog Root stays mounted.
+      // Both modal names route to the unified CreateIssueDialog (the legacy
+      // `quick-create-issue` alias stays supported so older callers/recovery
+      // payloads normalize seamlessly without losing seed fields).
       case "create-issue":
-        activeModal = (
-          <CreateIssueDialog
-            key={sessionKey}
-            open={isOpen}
-            onClose={close}
-            onOpenChangeComplete={handleOpenChangeComplete}
-            initialMode="manual"
-            data={currentData}
-          />
-        );
-        break;
       case "quick-create-issue":
         activeModal = (
           <CreateIssueDialog
@@ -107,7 +99,6 @@ export function ModalRegistry() {
             open={isOpen}
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
-            initialMode="agent"
             data={currentData}
           />
         );
@@ -130,6 +121,28 @@ export function ModalRegistry() {
             open={isOpen}
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
+          />
+        );
+        break;
+      case "export-squad":
+        activeModal = (
+          <ExportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
+          />
+        );
+        break;
+      case "import-squad":
+        activeModal = (
+          <ImportSquadModal
+            key={sessionKey}
+            open={isOpen}
+            onClose={close}
+            onOpenChangeComplete={handleOpenChangeComplete}
+            data={currentData}
           />
         );
         break;

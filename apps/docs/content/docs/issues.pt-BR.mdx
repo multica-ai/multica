@@ -23,7 +23,7 @@ Uma tarefa é a unidade básica do Multica para organizar trabalho: um recurso, 
 | **Atividade e log de execução** | Comentários, mudanças de status, execuções e resultados retornados por agentes. |
 | **Entregáveis** | Arquivos enviados em comentários, mantendo novos envios do mesmo arquivo como versões. |
 
-As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação manual.
+As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação.
 
 Na web e no Desktop, abra a data de início, o prazo ou uma propriedade personalizada de data. Digite `fri` acima do calendário, confira a prévia e pressione `Enter`. O comando **Definir prazo** na paleta aceita a mesma entrada. Esses campos guardam apenas o dia. Para acordar um agente em um horário específico, use um [despertar de tarefa](/issue-wakeups#create).
 
@@ -31,22 +31,20 @@ Na web e no Desktop, abra a data de início, o prazo ou uma propriedade personal
 
 ## Criar uma tarefa
 
-Crie uma tarefa na página **Tarefas** ou dentro de um projeto. **Nova tarefa** na barra lateral, ou a tecla `C`, abre a caixa de criação no modo usado por último: em **Criar manualmente**, você preenche o título e as propriedades por conta própria (um título basta; o restante pode vir depois), enquanto **Criar com agente** precisa apenas de uma descrição do pedido. Alterne entre os modos na parte inferior da caixa; o que você já preencheu é mantido.
+Crie uma tarefa na página **Tarefas** ou dentro de um projeto clicando em **Nova tarefa** na barra lateral ou pressionando `C`. Um único diálogo unificado atende tanto anotações rápidas quanto tarefas completas, sem alternar entre modos.
 
 Cada tarefa tem um número, como `MUL-123`. Os dígitos aumentam em sequência dentro do espaço de trabalho; depois que um administrador altera o prefixo de tarefas do espaço de trabalho, os números passam a exibir o novo prefixo. Consulte [Espaços de trabalho](/workspaces#create-a-workspace).
 
-### Criar com agente [#create-with-agent]
+### Atribuição rápida e título automático [#create-with-agent]
 
-Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **Criar**. A caixa fecha imediatamente. O agente trabalha em segundo plano, transforma o pedido em título e descrição e cria a tarefa; o sucesso ou a falha aparece na sua caixa de entrada. Uma notificação de falha traz o botão **Editar no formulário avançado**, que leva seu pedido original para o formulário manual. Ela também traz **Enviar novamente**, que reabre esta caixa com seu pedido e o agente já preenchidos; nada é enviado até você clicar em **Criar**. Se um erro temporário impedir o carregamento dos anexos originais, nenhum dos dois formulários será aberto. Tente novamente em instantes. Anexos excluídos ou que você não pode mais acessar ficam de fora. Um motivo curto, de uma linha, aparece na própria notificação; a saída mais longa do agente fica em **Detalhes técnicos**, recolhido por padrão.
+Escolha um responsável em **Atribuir a** no topo — um **membro**, um **agente** ou um **squad** (ou limpe para deixar sem responsável) — e comece a digitar diretamente na descrição. Preencha o título opcional acima quando quiser um título exato, ou deixe em branco para que o Multica gere um título de forma síncrona ao enviar:
 
 <IssueDraftDemo />
 
-- Por padrão, o agente preserva o texto original do seu pedido, sem buscar links externos nem adicionar requisitos ou critérios de aceitação que você não informou.
-- Se o pedido citar um responsável ("passe isso para Lei Li"), o agente atribui a tarefa a essa pessoa. Caso contrário, o responsável será quem você escolheu em **Criado por**: o próprio agente, ou o squad caso tenha escolhido um. Novas tarefas começam em `todo` (A fazer), então, quando o responsável é um agente, ele começa a trabalhar na tarefa assim que ela existe.
-- O projeto, a prioridade e a data de vencimento definidos na caixa são usados exatamente como informados; o agente não infere valores diferentes a partir do texto. Projeto aparece por padrão, e prioridade e data de vencimento ficam no menu **⋯**. Escolha quais campos sempre aparecem em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
-- Com **Criar outra** ativado, a caixa permanece aberta após cada envio para que você escreva a próxima tarefa.
-- Até três agentes ou squads aparecem como chips de troca rápida ao lado de **Criado por**, ordenados pela frequência com que você cria tarefas com eles; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para alternar.
-- **Criado por** lista apenas os agentes e squads que você tem permissão para atribuir. Se o runtime do agente estiver com uma CLI do Multica antiga demais, a caixa pede para atualizar o daemon ou alternar para a criação manual.
+- **Título automático**: quando o título fica em branco, textos curtos de uma única linha (até 60 caracteres, sem links, menções, anexos ou contexto de comentário) viram diretamente o título. Descrições mais longas ou estruturadas são mantidas na íntegra enquanto o [LLM no servidor](/environment-variables#llm-no-servidor) resume um título conciso, recorrendo silenciosamente à primeira frase quando o LLM não está configurado ou expira.
+- **Barra de troca rápida mista**: até três membros, agentes e squads mais atribuídos aparecem como chips ao lado de **Atribuir a**; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para trocar, clique em **×** para deixar sem responsável ou abra a seta para buscar qualquer destino permitido.
+- **Todas as propriedades no mesmo lugar**: status, projeto, prioridade, etiquetas, datas de início e vencimento, tarefas pai/subtarefas, propriedades personalizadas, anexos, entrada por voz e **Criar outra** funcionam no mesmo diálogo sem trocar de modo. Escolha quais campos ficam visíveis na barra em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
+- **Recuperação de notificações antigas**: notificações de falha de criação rápida em segundo plano geradas por clientes antigos continuam oferecendo **Editar no formulário** e **Enviar novamente**, reabrindo este diálogo em um rascunho isolado com o texto original, o responsável e os anexos disponíveis.
 
 ## Escolher um responsável
 
@@ -151,7 +149,7 @@ Trabalhos maiores podem ser divididos em subtarefas: a tarefa pai mantém o obje
 
 As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descrição, com o progresso contabilizando todas as filhas. Abra uma filha diretamente dali.
 
-Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. Na criação manual, **Copiar campos da tarefa pai** permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status. Etiquetas, data de início e propriedades personalizadas continuam no rascunho manual ao alternar para Criar com agente.
+Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. **Copiar campos da tarefa pai** no diálogo de criação permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status.
 
 Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas atribuídas em status de início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas deixadas em um status estacionado ou sem responsável (em um status sem transferência de fluxo) aguardam e despertam o responsável da tarefa pai para revisá-las e promovê-las ou atribuí-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
 

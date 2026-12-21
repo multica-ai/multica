@@ -91,7 +91,8 @@ type CommentWrite struct {
 }
 
 // CommentScanner sees every comment created or edited through the comment
-// endpoints, question answers, quick actions, and public plugin API.
+// endpoints, question answers, quick actions, steering messages added to a
+// running turn, and public plugin API.
 type CommentScanner interface {
 	// ScanComment returns the write payload to store, and a function to call
 	// with the comment once it is saved, or nil when there is nothing to
