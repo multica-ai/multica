@@ -94,6 +94,18 @@ func TestPublicAddrOnlyRefusesEverythingInward(t *testing.T) {
 		"2001:20::1",  // ORCHIDv2
 		// Discard-only, documentation, routing labels, deprecated site-local
 		"100::1", "100:0:0:1::1", "3fff::1", "5f00::1", "fec0::1",
+		// Deprecated IPv4-compatible (::/96)
+		"::127.0.0.1", "::169.254.169.254",
+		// Zoned IPv6 literals bypass netip.Prefix.Contains unless zones are rejected
+		"64:ff9b::7f00:1%0",
+		"64:ff9b::a9fe:a9fe%eth0",
+		"64:ff9b:1::a9fe:a9fe%0",
+		"2002:a9fe:a9fe::1%0",
+		"2001::1%0",
+		"::127.0.0.1%0",
+		"fec0::1%0",
+		"2001:db8::1%0",
+		"2001:4860:4860::8888%eth0",
 	}
 	for _, s := range blocked {
 		a := netip.MustParseAddr(s)
