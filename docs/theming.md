@@ -634,16 +634,16 @@ and dark differ, both defaults are given.
 | `--button-primary` | `--primary` | Primary button fill when it should differ from `primary`. |
 | `--button-primary-foreground` | `--primary-foreground` | Primary button text. |
 | `--button-primary-border` | `--button-primary` | Primary button border. |
-| `--destructive` | `oklch(0.577 0.245 27.325)` / `oklch(0.704 0.191 22.216)` | Errors and destructive actions. |
-| `--destructive-soft` | `color-mix(in oklab, var(--destructive) 11%, transparent)` / `color-mix(in oklab, var(--destructive) 18%, transparent)` | Soft tint fill behind error badges and notices. |
-| `--success` | `oklch(0.55 0.16 145)` / `oklch(0.65 0.15 145)` | Success states. |
+| `--destructive` | `oklch(0.515 0.22 27.325)` / `oklch(0.73 0.18 22.216)` | Errors and destructive actions. |
+| `--destructive-soft` | `color-mix(in oklab, var(--destructive) 11%, transparent)` / `color-mix(in oklab, var(--destructive) 17%, transparent)` | Soft tint fill behind error badges and notices. |
+| `--success` | `oklch(0.485 0.15 145)` / `oklch(0.72 0.15 145)` | Success states. |
 | `--success-soft` | `color-mix(in oklab, var(--success) 11%, transparent)` / `color-mix(in oklab, var(--success) 16%, transparent)` | Soft tint fill behind success badges and notices. |
-| `--warning` | `oklch(0.51 0.145 72)` / `oklch(0.78 0.145 78)` | Warnings. Must clear 4.5:1 on reading surfaces. |
-| `--warning-soft` | `color-mix(in oklab, var(--warning) 12%, transparent)` / `color-mix(in oklab, var(--warning) 18%, transparent)` | Soft tint fill behind warning badges and notices. |
-| `--info` | `oklch(0.55 0.18 250)` / `oklch(0.65 0.18 250)` | Informational marks. |
-| `--info-soft` | `color-mix(in oklab, var(--info) 11%, transparent)` / `color-mix(in oklab, var(--info) 18%, transparent)` | Soft tint fill behind informational badges and notices. |
-| `--category` | `oklch(0.52 0.22 293)` / `oklch(0.72 0.18 293)` | Categorical badge accent (e.g. beta or experiment tags). |
-| `--category-soft` | `color-mix(in oklab, var(--category) 11%, transparent)` / `color-mix(in oklab, var(--category) 18%, transparent)` | Soft tint fill behind categorical badges. |
+| `--warning` | `oklch(0.495 0.145 72)` / `oklch(0.79 0.145 78)` | Warnings. Must clear 4.5:1 on reading surfaces. |
+| `--warning-soft` | `color-mix(in oklab, var(--warning) 12%, transparent)` / `color-mix(in oklab, var(--warning) 17%, transparent)` | Soft tint fill behind warning badges and notices. |
+| `--info` | `oklch(0.485 0.18 250)` / `oklch(0.74 0.16 250)` | Informational marks. |
+| `--info-soft` | `color-mix(in oklab, var(--info) 11%, transparent)` / `color-mix(in oklab, var(--info) 17%, transparent)` | Soft tint fill behind informational badges and notices. |
+| `--category` | `oklch(0.485 0.22 293)` / `oklch(0.76 0.17 293)` | Categorical badge accent (e.g. beta or experiment tags). |
+| `--category-soft` | `color-mix(in oklab, var(--category) 11%, transparent)` / `color-mix(in oklab, var(--category) 17%, transparent)` | Soft tint fill behind categorical badges. |
 | `--chart-1` | `oklch(0.55 0.16 255)` / `oklch(0.72 0.16 255)` | First chart series. |
 | `--chart-2` | `oklch(0.66 0.13 255)` / `oklch(0.62 0.13 255)` | Second chart series. |
 | `--chart-3` | `oklch(0.76 0.10 255)` / `oklch(0.52 0.10 255)` | Third chart series. |

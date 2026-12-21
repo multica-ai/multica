@@ -251,7 +251,7 @@
     --faint-foreground: oklch(0.598 0.012 285.938);
     --accent: oklch(0.962 0.002 286.375);
     --accent-foreground: oklch(0.265 0.005 285.823);
-    --destructive: oklch(0.577 0.245 27.325);
+    --destructive: oklch(0.515 0.22 27.325);
     --border: oklch(0 0 0 / 6%);
     --input: oklch(0 0 0 / 10%);
     /* Focus ring clears WCAG 1.4.11 (3:1) on every light surface, worst case
@@ -284,12 +284,12 @@
        accent, so there is no dark-mode override for these. */
     --multica-ink: #0b0b0c;
     --multica-paper: #ffffff;
-    --success: oklch(0.55 0.16 145);
-    /* Light-mode warning is darkened to an amber-ochre that clears WCAG AA
-       (4.5:1) on every light surface, worst case --sidebar-accent at 4.67:1. */
-    --warning: oklch(0.51 0.145 72);
-    --info: oklch(0.55 0.18 250);
-    --category: oklch(0.52 0.22 293);
+    --success: oklch(0.485 0.15 145);
+    /* Semantic foregrounds are calibrated so text clears WCAG AA (4.5:1)
+       both directly on reading surfaces and composited over their *-soft fills. */
+    --warning: oklch(0.495 0.145 72);
+    --info: oklch(0.485 0.18 250);
+    --category: oklch(0.485 0.22 293);
     /* Soft semantic fills for status badges, banners, and subtle state tints.
        Derived from each semantic hue via color-mix so custom themes follow. */
     --destructive-soft: color-mix(in oklab, var(--destructive) 11%, transparent);
@@ -354,7 +354,7 @@
     --faint-foreground: oklch(0.60 0.015 286.067);
     --accent: oklch(0.286 0.006 286.033);
     --accent-foreground: oklch(0.945 0.004 286);
-    --destructive: oklch(0.704 0.191 22.216);
+    --destructive: oklch(0.73 0.18 22.216);
     --border: oklch(1 0 0 / 6%);
     --input: oklch(1 0 0 / 12%);
     --ring: oklch(0.68 0.155 256);
@@ -378,15 +378,15 @@
     /* Brand also paints body-text links; keep it readable on dark surfaces. */
     --brand: oklch(0.65 0.16 255);
     --brand-foreground: oklch(0.985 0 0);
-    --success: oklch(0.65 0.15 145);
-    --warning: oklch(0.78 0.145 78);
-    --info: oklch(0.65 0.18 250);
-    --category: oklch(0.72 0.18 293);
-    --destructive-soft: color-mix(in oklab, var(--destructive) 18%, transparent);
+    --success: oklch(0.72 0.15 145);
+    --warning: oklch(0.79 0.145 78);
+    --info: oklch(0.74 0.16 250);
+    --category: oklch(0.76 0.17 293);
+    --destructive-soft: color-mix(in oklab, var(--destructive) 17%, transparent);
     --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
-    --warning-soft: color-mix(in oklab, var(--warning) 18%, transparent);
-    --info-soft: color-mix(in oklab, var(--info) 18%, transparent);
-    --category-soft: color-mix(in oklab, var(--category) 18%, transparent);
+    --warning-soft: color-mix(in oklab, var(--warning) 17%, transparent);
+    --info-soft: color-mix(in oklab, var(--info) 17%, transparent);
+    --category-soft: color-mix(in oklab, var(--category) 17%, transparent);
     --priority-high: oklch(0.72 0.17 50);
     --scrollbar-thumb: oklch(1 0 0 / 17%);
     --scrollbar-thumb-hover: oklch(1 0 0 / 35%);

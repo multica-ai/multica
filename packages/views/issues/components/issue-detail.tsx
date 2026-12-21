@@ -13,6 +13,7 @@ import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, memo, Fragment, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
@@ -5040,12 +5041,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               {parentChildIssues.length > 0 && (() => {
                 const done = parentChildIssues.filter((c) => issueBehavesAs(c, "done")).length;
                 return (
-                  <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 shrink-0">
+                  <Badge variant="neutral" size="sm" className="ml-1 gap-1 bg-muted/60">
                     <ProgressRing done={done} total={parentChildIssues.length} size={11} animated={parentChildCountKnown} />
-                    <span className="tabular-nums text-micro font-medium">
+                    <span>
                       {done}/{parentChildIssues.length}
                     </span>
-                  </span>
+                  </Badge>
                 );
               })()}
             </AppLink>

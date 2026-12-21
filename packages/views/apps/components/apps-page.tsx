@@ -358,7 +358,7 @@ function AppsDirectory() {
             }}
             placeholder={t(($) => $.connected_apps.hub.search)}
             aria-label={t(($) => $.connected_apps.hub.search)}
-            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <button

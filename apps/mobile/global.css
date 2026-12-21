@@ -29,7 +29,7 @@
     --muted-foreground: 240 3.8% 39.5%;
     --accent: 240 3.2% 95.4%;
     --accent-foreground: 240 3.6% 15%;
-    --destructive: 357 100% 45.3%;
+    --destructive: 358 100% 39%;
     --destructive-foreground: 0 0% 98.5%;
     /* Subtle hairline visible across every light elevation tier. */
     --border: 240 4% 89%;
@@ -45,9 +45,9 @@
     /* Multica semantic tokens (light mode, WCAG AA calibrated) */
     --brand: 210 100% 44.5%;
     --brand-foreground: 0 0% 98.5%;
-    --success: 129 65.8% 32.2%;
-    --warning: 33 100% 29.6%;
-    --info: 208 100% 41.7%;
+    --success: 133 90.4% 23.8%;
+    --warning: 32 100% 28.7%;
+    --info: 210 100% 37.4%;
     --priority: 28 100% 46.3%;
     --code-surface: 240 4% 92%;
 
@@ -71,7 +71,7 @@
     --muted-foreground: 240 5.7% 64.3%;
     --accent: 240 3.8% 17.1%;
     --accent-foreground: 240 8.8% 93.3%;
-    --destructive: 359 100% 69.6%;
+    --destructive: 360 100% 72.2%;
     --destructive-foreground: 0 0% 98.5%;
     /* Soft dark border matching Web/Desktop's translucent white hairline. */
     --border: 240 4.5% 19.5%;
@@ -86,9 +86,9 @@
     /* Multica semantic tokens (dark mode, independently brightened for dark surfaces) */
     --brand: 213 83.3% 59.7%;
     --brand-foreground: 0 0% 98.5%;
-    --success: 125 38.2% 47.2%;
-    --warning: 39 80.8% 56.5%;
-    --info: 206 93.5% 51.4%;
+    --success: 124 40.8% 56.1%;
+    --warning: 39 83.3% 58%;
+    --info: 207 93.5% 65.8%;
     --priority: 24 91.8% 57.5%;
     --code-surface: 240 5% 15.5%;
 

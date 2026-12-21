@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BUILT_IN_THEMES } from "./built-in-themes";
 import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 import { checkThemeFiles, checkThemePackage } from "./theme-check";
-import { basePaletteFromTokens, contrastRatio, parseColor, resolveColor } from "./theme-contrast";
+import { basePaletteFromTokens, contrastRatio, paintOver, parseColor, resolveColor } from "./theme-contrast";
 import { exportTheme, themeCopyTarget } from "./theme-export";
 
 const base = basePaletteFromTokens(readFileSync(new URL("../../ui/styles/tokens.css", import.meta.url), "utf8"));
@@ -68,6 +68,39 @@ describe("theme check", () => {
     );
     expect(found.some((m) => /light mode: --warning/.test(m))).toBe(true);
     expect(found.some((m) => /light mode: --ring/.test(m))).toBe(true);
+  });
+
+  it("keeps every semantic badge foreground >= 4.5:1 over its composited *-soft fill in light and dark modes", () => {
+    const pairs = [
+      ["--success", "--success-soft"],
+      ["--info", "--info-soft"],
+      ["--warning", "--warning-soft"],
+      ["--destructive", "--destructive-soft"],
+      ["--category", "--category-soft"],
+    ] as const;
+    for (const mode of ["light", "dark"] as const) {
+      const palette = base[mode];
+      for (const [fgName, bgName] of pairs) {
+        const fg = resolveColor(palette, fgName);
+        expect("color" in fg, `${mode} ${fgName}`).toBe(true);
+        if (!("color" in fg)) continue;
+        const rawSoft = palette.get(bgName) ?? "";
+        const mixMatch = /^color-mix\(in oklab,\s*var\((--[a-z-]+)\)\s+(\d+(?:\.\d+)?)%,\s*transparent\)$/.exec(rawSoft);
+        expect(mixMatch, `${mode} ${bgName} should be a color-mix tint: ${rawSoft}`).not.toBeNull();
+        const alpha = Number(mixMatch![2]) / 100;
+        const soft = { ...fg.color, a: fg.color.a * alpha };
+        for (const floorName of ["--surface", "--page-canvas"] as const) {
+          const floor = resolveColor(palette, floorName);
+          if (!("color" in floor)) continue;
+          const composited = paintOver(soft, floor.color);
+          const ratio = contrastRatio(fg.color, composited);
+          expect(
+            ratio,
+            `${mode} ${fgName} on ${bgName} over ${floorName} = ${ratio.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
   });
 
   it("reports generic families in Latin font stacks", () => {

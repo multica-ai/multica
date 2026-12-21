@@ -14,6 +14,7 @@ import {
 } from "../empty"
 import { Input } from "../input"
 import { Select, SelectTrigger, SelectValue } from "../select"
+import { Slider } from "../slider"
 import { Switch } from "../switch"
 import { Tabs, TabsList, TabsTrigger } from "../tabs"
 import { Textarea } from "../textarea"
@@ -126,6 +127,7 @@ describe("Unified keyboard focus ring contract", () => {
     render(
       <>
         <Checkbox aria-label="Agree" />
+        <Slider aria-label="Volume" defaultValue={[50]} />
         <Switch aria-label="Enable" />
         <Toggle aria-label="Bold">B</Toggle>
         <Tabs defaultValue="a">
@@ -142,7 +144,13 @@ describe("Unified keyboard focus ring contract", () => {
     expect(buttonClasses).toContain("focus-visible:outline-ring")
     expect(buttonClasses).not.toContain("focus-visible:ring-3")
 
-    for (const slot of ["checkbox", "switch", "toggle", "tabs-trigger"]) {
+    for (const slot of [
+      "checkbox",
+      "slider-thumb",
+      "switch",
+      "toggle",
+      "tabs-trigger",
+    ]) {
       const cls = (
         document.querySelector(`[data-slot='${slot}']`)?.getAttribute("class") ??
         ""
@@ -152,6 +160,9 @@ describe("Unified keyboard focus ring contract", () => {
       )
       expect(cls, `${slot} missing focus-visible:outline-solid`).toContain(
         "focus-visible:outline-solid"
+      )
+      expect(cls, `${slot} missing focus-visible:outline-offset-2`).toContain(
+        "focus-visible:outline-offset-2"
       )
       expect(cls, `${slot} missing focus-visible:outline-ring`).toContain(
         "focus-visible:outline-ring"
