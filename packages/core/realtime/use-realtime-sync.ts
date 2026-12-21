@@ -910,6 +910,23 @@ function replayableSubscriptions(ws: WSClient) {
   };
 }
 
+// task:dispatch stays a run-count trigger: quick-create and autopilot run_only
+// enqueue without broadcasting task:queued, so the claim is the first event
+// that tells this client a new task exists.
+const NON_RUN_COUNT_TASK_EVENTS = new Set([
+  "task:running",
+  "task:waiting_local_directory",
+  "task:coalesced",
+]);
+
+const NON_ACTIVITY_TASK_EVENTS = new Set([
+  "task:queued",
+  "task:dispatch",
+  "task:running",
+  "task:waiting_local_directory",
+  "task:coalesced",
+]);
+
 function invalidateSquadMemberStatusQueries(qc: QueryClient, wsId: string): void {
   qc.invalidateQueries({
     predicate: (query) => {
@@ -1169,15 +1186,8 @@ export function useRealtimeSync(
       task: () => {
         const wsId = getCurrentWsId();
         if (!wsId) return;
-        // 30d activity series shares the same lifecycle signal — any task
-        // completion / failure shifts the histogram. (Dispatch alone
-        // doesn't change a completed_at-anchored series, but invalidating
-        // here keeps the WS-handler shape uniform; the resulting refetch
-        // is cheap.) Both the list (trailing 7d slice) and the detail
-        // panel read off this single cache.
-        qc.invalidateQueries({ queryKey: agentActivityKeys.last30d(wsId) });
-        // 30-day run count likewise increments per task lifecycle event.
-        qc.invalidateQueries({ queryKey: agentRunCountsKeys.last30d(wsId) });
+        // 30d activity series and 30d run counts refresh in onAny via
+        // markForCoalescedRefresh, narrowed to mutating task events.
         // Per-agent run history is refreshed in onAny, scoped to the run's agent.
         // Squad members-status reads the same task lifecycle to flip
         // working ↔ idle for each agent member.
@@ -1474,6 +1484,26 @@ export function useRealtimeSync(
           qc.invalidateQueries({ queryKey: taskUsageKeys.detail(wsId, taskId) });
         }
         return;
+      }
+      if (prefix === "task") {
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          // GetWorkspaceAgentActivity30d filters on `completed_at IS NOT NULL`,
+          // so only terminal transitions shift it. GetWorkspaceAgentRunCounts
+          // counts tasks created in the trailing 30d, so it shifts on
+          // task:queued, or task:dispatch for paths that never send queued
+          // (plus terminal fallback if both were missed).
+          const aggregateFilters: QueryFilters[] = [];
+          if (!NON_ACTIVITY_TASK_EVENTS.has(msg.type)) {
+            aggregateFilters.push({ queryKey: agentActivityKeys.last30d(wsId) });
+          }
+          if (!NON_RUN_COUNT_TASK_EVENTS.has(msg.type)) {
+            aggregateFilters.push({ queryKey: agentRunCountsKeys.last30d(wsId) });
+          }
+          if (aggregateFilters.length > 0) {
+            markForCoalescedRefresh(qc, wsId, aggregateFilters);
+          }
+        }
       }
       if (prefix === "agent" || prefix === "task") {
         const wsId = getCurrentWsId();

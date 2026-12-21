@@ -1760,3 +1760,99 @@ describe("useRealtimeSync — per-issue wakeup freshness", () => {
     qc.clear();
   });
 });
+
+describe("useRealtimeSync — coalesced 30d agent activity and run-count refreshes", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  function mountRealtime() {
+    const ws = createMockWs();
+    const stores = createStores();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    return {
+      emit: (type: string, payload: unknown = {}) =>
+        act(() => {
+          onAny({ type, payload } as never);
+        }),
+    };
+  }
+
+  it("skips non-mutating intermediate task states, narrows task:queued and task:dispatch to run counts, coalesces terminal bursts, and defers while hidden", async () => {
+    const { emit } = mountRealtime();
+    const activityKey = agentActivityKeys.last30d("ws-1");
+    const runCountsKey = agentRunCountsKeys.last30d("ws-1");
+    const activityFn = vi.fn(async () => []);
+    const runCountsFn = vi.fn(async () => []);
+    qc.setQueryData(activityKey, []);
+    qc.setQueryData(runCountsKey, []);
+    const unsubActivity = new QueryObserver(qc, { queryKey: activityKey, queryFn: activityFn }).subscribe(() => {});
+    const unsubRunCounts = new QueryObserver(qc, { queryKey: runCountsKey, queryFn: runCountsFn }).subscribe(() => {});
+
+    try {
+      // Non-mutating intermediate states must not refetch either 30d aggregate.
+      for (const type of ["task:running", "task:waiting_local_directory", "task:coalesced"]) {
+        emit(type, { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" });
+      }
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(activityFn).not.toHaveBeenCalled();
+      expect(runCountsFn).not.toHaveBeenCalled();
+
+      // A task created without task:queued (quick-create, autopilot run_only)
+      // first surfaces at claim: task:dispatch refreshes only run counts.
+      emit("task:dispatch", { task_id: "t-0", agent_id: "a-1", issue_id: "i-0" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(activityFn).not.toHaveBeenCalled();
+      expect(runCountsFn).toHaveBeenCalledTimes(1);
+
+      // task:queued refreshes only run counts (not completed_at-anchored activity).
+      emit("task:queued", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(activityFn).not.toHaveBeenCalled();
+      expect(runCountsFn).toHaveBeenCalledTimes(2);
+
+      // Burst of terminal events within 1s coalesces into 1 refetch each.
+      emit("task:completed", { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" });
+      emit("task:failed", { task_id: "t-2", agent_id: "a-2", issue_id: "i-2" });
+      emit("task:cancelled", { task_id: "t-3", agent_id: "a-3", issue_id: "i-3" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(activityFn).toHaveBeenCalledTimes(1);
+      expect(runCountsFn).toHaveBeenCalledTimes(3);
+
+      // Hidden tab does zero refetches until focus returns.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      emit("task:queued", { task_id: "t-4", agent_id: "a-1", issue_id: "i-1" });
+      emit("task:completed", { task_id: "t-4", agent_id: "a-1", issue_id: "i-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expect(activityFn).toHaveBeenCalledTimes(1);
+      expect(runCountsFn).toHaveBeenCalledTimes(3);
+
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(activityFn).toHaveBeenCalledTimes(2);
+      expect(runCountsFn).toHaveBeenCalledTimes(4);
+    } finally {
+      unsubActivity();
+      unsubRunCounts();
+    }
+  });
+});
