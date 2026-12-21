@@ -154,7 +154,8 @@ test.describe("HTML preview fullscreen", () => {
       });
 
       if (location === "description") {
-        await block.getByRole("tab", { name: "Source" }).click();
+        await block.hover();
+        await block.getByRole("button", { name: "Source", exact: true }).click();
         await opener.scrollIntoViewIfNeeded();
         const sourceHeight = (await block.boundingBox())!.height;
         const sourceScroll = await scroller.evaluate(readScroll);
@@ -184,19 +185,21 @@ test.describe("HTML preview fullscreen", () => {
     const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
     await expect(block.locator("iframe")).toHaveCSS("height", "160px");
     const actions = block.locator("[data-dynamic-block-actions]");
+    await block.hover();
     await expect(actions).toHaveCSS("opacity", "1");
     expect((await block.getByText(title).boundingBox())!.width).toBeGreaterThan(100);
     const bounds = (await block.boundingBox())!;
     const controls = (await actions.boundingBox())!;
     expect(controls.x + controls.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-    const sourceTab = block.getByRole("tab", { name: "Source" });
-    await sourceTab.hover();
+    const sourceBtn = block.getByRole("button", { name: "Source", exact: true });
+    await sourceBtn.hover();
     const tooltip = page.locator('[data-slot="tooltip-content"]');
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toHaveText("Source");
-    await sourceTab.click();
+    await sourceBtn.click();
     await expect(block.locator("pre")).toBeVisible();
-    await block.getByRole("tab", { name: "Preview" }).click();
+    await block.getByRole("button", { name: "Preview", exact: true }).click();
+    await block.hover();
     await block.getByRole("button", { name: "Fullscreen" }).click();
     await expect(page.getByRole("dialog").locator("iframe")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -294,8 +297,8 @@ test.describe("HTML preview fullscreen", () => {
     await block.scrollIntoViewIfNeeded();
     const iframe = block.locator("iframe");
     await expect(iframe).toBeVisible();
-    // Collapsed, not expanded: the 480px clamp plus the frame chrome.
-    await expect.poll(async () => (await block.boundingBox())?.height).toBe(518);
+    // Collapsed, not expanded: the 480px clamp plus the 2px frame borders (untitled preview omits the header bar).
+    await expect.poll(async () => (await block.boundingBox())?.height).toBe(482);
     const blockHeight = (await block.boundingBox())!.height;
     const frameElement = await iframe.elementHandle();
     const frame = (await frameElement!.contentFrame())!;
@@ -394,12 +397,13 @@ test.describe("HTML preview fullscreen", () => {
       expect(await frame.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     }
 
-    await block.getByRole("tab", { name: "Source" }).click();
+    await block.hover();
+    await block.getByRole("button", { name: "Source", exact: true }).click();
     await block.getByRole("button", { name: "Fullscreen" }).click();
     await resizeContent("Expand content", 1200);
     await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-    await expect(block.getByRole("tab", { name: "Source" })).toHaveAttribute("aria-selected", "true");
-    await block.getByRole("tab", { name: "Preview" }).click();
+    await expect(block.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
+    await block.getByRole("button", { name: "Preview", exact: true }).click();
     await expect.poll(inlineHeight).toBe("1200px");
     await expect(block.getByRole("button", { name: "Show all", exact: true })).toBeVisible();
     await expect(input).toHaveValue("Keep this document");
@@ -424,12 +428,13 @@ test.describe("HTML preview fullscreen", () => {
       `[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`,
     );
     await block.scrollIntoViewIfNeeded();
-    await block.getByRole("tab", { name: "Source" }).click();
+    await block.hover();
+    await block.getByRole("button", { name: "Source", exact: true }).click();
     await block.getByRole("button", { name: "Show all" }).click();
     const source = block.locator("pre");
     // The click starts a max-height transition. Snapshot the fully open
     // source so the animation itself cannot be mistaken for a dialog resize.
-    await expect(block.getByRole("tabpanel", { name: "Source" }).locator(":scope > div"))
+    await expect(block.locator("[data-dynamic-block-source] > div"))
       .toHaveCSS("max-height", "none");
     const originalSource = await source.elementHandle();
     const beforeHeight = (await block.boundingBox())!.height;
@@ -448,10 +453,7 @@ test.describe("HTML preview fullscreen", () => {
     expect(await source.evaluate((element, original) => element === original, originalSource)).toBe(
       true,
     );
-    await expect(block.getByRole("tab", { name: "Source" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(block.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
     await expect(block.getByRole("button", { name: "Show all" })).toHaveCount(0);
     expect((await block.boundingBox())!.height).toBe(beforeHeight);
     expect(await scroller.evaluate(readScroll)).toEqual(before);

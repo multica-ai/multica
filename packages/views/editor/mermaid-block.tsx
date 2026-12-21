@@ -14,6 +14,7 @@ import {
   DYNAMIC_BLOCK_COLLAPSE_AT_PX,
   DYNAMIC_BLOCK_GENERATING_BODY_PX,
   DynamicBlock,
+  dynamicBlockChromePx,
   useValueWhileVisible,
   type DynamicBlockEditing,
 } from "./dynamic-block";
@@ -24,8 +25,8 @@ import {
   type MermaidFrameBinding,
 } from "./mermaid-diagram";
 
-function blockHeightPx(bodyHeight: number): number {
-  return DYNAMIC_BLOCK_CHROME_PX + Math.min(bodyHeight, DYNAMIC_BLOCK_COLLAPSE_AT_PX);
+function blockHeightPx(bodyHeight: number, chromePx = DYNAMIC_BLOCK_CHROME_PX): number {
+  return chromePx + Math.min(bodyHeight, DYNAMIC_BLOCK_COLLAPSE_AT_PX);
 }
 
 /** Reserved height before any render: the title bar plus the skeleton body. */
@@ -36,8 +37,8 @@ export const MERMAID_BLOCK_DEFAULT_RESERVED_PX = blockHeightPx(MERMAID_SKELETON_
  * block height when it already rendered in this session. NOT safe to call
  * during render; see framedMermaidBodyHeightPx.
  */
-export function reservedMermaidBlockHeightPx(chart: string): number {
-  return blockHeightPx(framedMermaidBodyHeightPx(chart));
+export function reservedMermaidBlockHeightPx(chart: string, title?: string | null): number {
+  return blockHeightPx(framedMermaidBodyHeightPx(chart), dynamicBlockChromePx(title));
 }
 
 export function MermaidBlock({

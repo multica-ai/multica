@@ -124,11 +124,11 @@ afterEach(() => {
 });
 
 describe("CodeBlockView — ```html in the editor", () => {
-  it("draws the dynamic block: a title bar with the fence title over the preview", async () => {
+  it("draws the dynamic block: a quiet title bar with the fence title over the preview", async () => {
     await mount(codeBlock("html", "<p>hi</p>", 'title="Weekly p95"'));
     expect(screen.getByRole("button", { name: "Weekly p95" })).toBeTruthy();
-    expect(screen.getByText("HTML")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Preview" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Source" })).toBeTruthy();
     expect(frame().getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame().className).not.toContain("h-[480px]");
     // The editable source stays mounted under the preview, only hidden.
@@ -137,9 +137,10 @@ describe("CodeBlockView — ```html in the editor", () => {
     expect(sourceRegion().hidden).toBe(true);
   });
 
-  it("names the block after its kind when the fence has no title", async () => {
+  it("omits the title bar when the fence has no title and offers an Add title action", async () => {
     await mount(codeBlock("html", "<p>hi</p>"));
-    expect(screen.getByRole("button", { name: "HTML" })).toBeTruthy();
+    expect(document.querySelector("[data-dynamic-block-header]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add title" })).toBeTruthy();
   });
 
   it("takes its content's height and collapses a tall document", async () => {
@@ -158,7 +159,7 @@ describe("CodeBlockView — ```html in the editor", () => {
   it("edits in the source view; the hidden preview catches up when shown", async () => {
     const editor = await mount(codeBlock("html", "<p>first</p>"));
     const original = frame().getAttribute("srcdoc");
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     expect(sourceRegion().hidden).toBe(false);
     expect(frame().closest("[hidden]")).not.toBeNull();
 
@@ -169,13 +170,13 @@ describe("CodeBlockView — ```html in the editor", () => {
     // Not rebuilt while nobody can see it.
     expect(frame().getAttribute("srcdoc")).toBe(original);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(frame().getAttribute("srcdoc")).toContain("<b>new</b><p>first</p>"));
   });
 
   it("enlarges the latest source from the source view", async () => {
     const editor = await mount(codeBlock("html", "<p>first</p>"));
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     act(() => {
       editor.view.dispatch(editor.state.tr.insertText("<i>x</i>", BLOCK_POS + 1));
     });
@@ -188,7 +189,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("opens an empty block in the source view", async () => {
     await mount(codeBlock("html", ""));
-    expect(screen.getByRole("tab", { name: "Source" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
     expect(sourceRegion().hidden).toBe(false);
   });
 
@@ -205,7 +206,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("adds a title to an untitled block, and Escape discards a rename", async () => {
     const editor = await mount(codeBlock("html", "<p>hi</p>"));
-    fireEvent.click(screen.getByRole("button", { name: "HTML" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add title" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Funnel" } });
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), { key: "Enter" });
     expect(blockMeta(editor)).toBe('title="Funnel"');
@@ -230,7 +231,7 @@ describe("CodeBlockView — ```html in the editor", () => {
     await act(async () => {
       fireEvent.keyDown(editor.view.dom, { key: "Enter" });
     });
-    expect(screen.getByRole("tab", { name: "Source" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
     expect(editor.state.selection.from).toBe(BLOCK_POS + 1);
     expect(editor.state.doc.nodeAt(BLOCK_POS)?.textContent).toBe("<p>hi</p>");
@@ -257,7 +258,7 @@ describe("CodeBlockView — ```html in the editor", () => {
     expect(editor.state.selection.from).toBe(BLOCK_POS);
 
     // A block showing its source is ordinary text to move through.
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await act(async () => {
       editor.commands.setTextSelection(3);
     });
@@ -309,14 +310,14 @@ describe("CodeBlockView — ```html in the editor", () => {
 
   it("moves the caret out of the source when the preview comes back", async () => {
     const editor = await mount(codeBlock("html", "<p>hi</p>"));
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await act(async () => {
       editor.commands.setTextSelection(BLOCK_POS + 3);
     });
     expect(editor.state.selection).toBeInstanceOf(TextSelection);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     });
     expect(editor.state.selection).toBeInstanceOf(NodeSelection);
   });
@@ -352,7 +353,7 @@ describe("CodeBlockView — other languages", () => {
     await mount(codeBlock("mermaid", "graph TD; A-->B", 'title="Request flow"'));
     expect(document.querySelector('[data-dynamic-block="mermaid"]')).not.toBeNull();
     expect(screen.getByRole("button", { name: "Request flow" })).toBeTruthy();
-    expect(screen.getByText("Mermaid")).toBeTruthy();
+    expect(screen.queryByText("Mermaid")).toBeNull();
     expect(screen.getByTestId("diagram").textContent).toBe("graph TD; A-->B");
   });
 

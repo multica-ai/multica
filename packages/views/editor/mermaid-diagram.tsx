@@ -185,10 +185,10 @@ function getMermaidLayout(svg: string): Size | null {
 export const MERMAID_SKELETON_HEIGHT_PX = 280;
 const MERMAID_LAYOUT_CACHE_PREFIX = "multica:mermaid:layout:";
 
-// `.mermaid-diagram` padding, top plus bottom (1rem each).
+// `.mermaid-diagram` padding, top plus bottom (1rem each) in standalone mode.
 const DIAGRAM_PADDING_Y_PX = 32;
-// The framed preview also reserves a 28px zoom row below the scroll box.
-const FRAMED_INSET_Y_PX = DIAGRAM_PADDING_Y_PX + 28;
+// Framed preview upper-bound inset: 20px top (untitled) + 4px bottom + 2px gap + 22px zoom row.
+const FRAMED_INSET_Y_PX = 48;
 
 /**
  * Tallest the inline preview draws a fitted diagram: the frame's collapse
@@ -672,7 +672,7 @@ function MermaidZoomControls({ zoom }: { zoom: InlineZoom }) {
   const { t } = useT("editor");
 
   return (
-    <div className="mermaid-diagram-zoom">
+    <div className="mermaid-diagram-zoom" data-zoomed={!zoom.fitted ? "" : undefined}>
       <TooltipHint label={t(($) => $.canvas.zoom_out)}>
         <button
           type="button"
