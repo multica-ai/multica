@@ -10176,6 +10176,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			supplementHookCommand, supplementSupported = cursorSupplementHookCommand(env)
 		case "antigravity":
 			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
+		case "opencode":
+			// Decide with the same launch facts as the managed MCP probe above,
+			// so steering is negotiated only for runs the backend starts on ACP.
+			supplementSupported = agent.OpenCodeSupportsTaskSupplement(agent.Config{
+				ExecutablePath: entry.Path,
+				LaunchPrefix:   profileFixedArgs,
+				CLIVersion:     resolvedVersion,
+				Env:            mcpProbeEnv,
+				BuiltinRuntime: !usesCustomProfileCommand,
+			}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
 		}
 	}
 	localWorktreeHooksFile := localWorktreeSupplementHooksFile(provider, env, supplementHookCommand)
