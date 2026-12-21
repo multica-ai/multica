@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,16 +46,21 @@ func TestAntigravityMcpServersTranslatesForAgy(t *testing.T) {
 	}
 }
 
-func TestAntigravityMcpNameClash(t *testing.T) {
+func TestPartitionAntigravityShadowedMcp(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	global := filepath.Join(dir, "global.json")
 	cwd := filepath.Join(dir, "work")
+	workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
 	if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	servers := map[string]any{"github": map[string]any{}, "multica_apps": map[string]any{}}
+	servers := map[string]any{
+		"github":       map[string]any{"command": "github-mcp"},
+		"docs":         map[string]any{"url": "https://docs.example.test/mcp"},
+		"multica_apps": map[string]any{"url": "https://apps.example.test/mcp"},
+	}
 
 	write := func(path, content string) {
 		t.Helper()
@@ -63,33 +69,64 @@ func TestAntigravityMcpNameClash(t *testing.T) {
 		}
 	}
 
-	// Missing, empty and malformed files name nothing.
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("missing files: %v", err)
+	// Missing, empty and malformed files shadow nothing.
+	remaining, shadowed := partitionAntigravityShadowedMcp(servers, global, cwd)
+	if len(shadowed) != 0 || !reflect.DeepEqual(remaining, servers) {
+		t.Fatalf("missing files: remaining=%#v shadowed=%#v", remaining, shadowed)
 	}
 	write(global, "")
-	write(filepath.Join(cwd, ".agents", "mcp_config.json"), "{not json")
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("empty/malformed files: %v", err)
+	write(workdirConfig, "{not json")
+	remaining, shadowed = partitionAntigravityShadowedMcp(servers, global, cwd)
+	if len(shadowed) != 0 || !reflect.DeepEqual(remaining, servers) {
+		t.Fatalf("empty/malformed files: remaining=%#v shadowed=%#v", remaining, shadowed)
 	}
 
 	write(global, `{"mcpServers":{"other":{"command":"x"}}}`)
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("distinct names: %v", err)
+	remaining, shadowed = partitionAntigravityShadowedMcp(servers, global, cwd)
+	if len(shadowed) != 0 || !reflect.DeepEqual(remaining, servers) {
+		t.Fatalf("distinct names: remaining=%#v shadowed=%#v", remaining, shadowed)
 	}
 
+	// Global overlap omits shadowed server and preserves remaining entries.
 	write(global, `{"mcpServers":{"github":{"command":"x"}}}`)
-	err := antigravityMcpNameClash(servers, global, cwd)
-	if err == nil || !strings.Contains(err.Error(), "`github`") || !strings.Contains(err.Error(), global) {
-		t.Fatalf("global clash error = %v", err)
+	write(workdirConfig, `{}`)
+	remaining, shadowed = partitionAntigravityShadowedMcp(servers, global, cwd)
+	wantRemaining := map[string]any{
+		"docs":         servers["docs"],
+		"multica_apps": servers["multica_apps"],
+	}
+	if !reflect.DeepEqual(remaining, wantRemaining) {
+		t.Fatalf("global overlap remaining = %#v, want %#v", remaining, wantRemaining)
+	}
+	if len(shadowed) != 1 || shadowed[0].sourceLabel != "~/.gemini/config/mcp_config.json" ||
+		shadowed[0].filePath != global || !slices.Equal(shadowed[0].servers, []string{"github"}) {
+		t.Fatalf("global overlap shadowed = %#v", shadowed)
 	}
 
+	// Workdir overlap is reported with .agents/mcp_config.json label.
 	write(global, `{}`)
-	workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
-	write(workdirConfig, `{"mcpServers":{"multica_apps":{"url":"https://example.test"}}}`)
-	err = antigravityMcpNameClash(servers, global, cwd)
-	if err == nil || !strings.Contains(err.Error(), "`multica_apps`") || !strings.Contains(err.Error(), workdirConfig) {
-		t.Fatalf("working directory clash error = %v", err)
+	write(workdirConfig, `{"mcpServers":{"multica_apps":{"url":"https://other.test"}}}`)
+	remaining, shadowed = partitionAntigravityShadowedMcp(servers, global, cwd)
+	if len(remaining) != 2 || remaining["multica_apps"] != nil {
+		t.Fatalf("workdir overlap remaining = %#v", remaining)
+	}
+	if len(shadowed) != 1 || shadowed[0].sourceLabel != ".agents/mcp_config.json" ||
+		shadowed[0].filePath != workdirConfig || !slices.Equal(shadowed[0].servers, []string{"multica_apps"}) {
+		t.Fatalf("workdir overlap shadowed = %#v", shadowed)
+	}
+
+	// Same server in both files is reported once under global; separate servers
+	// overlapping across global and workdir keep sorted lists in source order.
+	write(global, `{"mcpServers":{"github":{"command":"x"},"docs":{"url":"https://global.test"}}}`)
+	write(workdirConfig, `{"mcpServers":{"github":{"command":"y"},"multica_apps":{"url":"https://work.test"}}}`)
+	remaining, shadowed = partitionAntigravityShadowedMcp(servers, global, cwd)
+	if len(remaining) != 0 {
+		t.Fatalf("both files overlap remaining = %#v, want empty", remaining)
+	}
+	if len(shadowed) != 2 ||
+		shadowed[0].sourceLabel != "~/.gemini/config/mcp_config.json" || !slices.Equal(shadowed[0].servers, []string{"docs", "github"}) ||
+		shadowed[1].sourceLabel != ".agents/mcp_config.json" || !slices.Equal(shadowed[1].servers, []string{"multica_apps"}) {
+		t.Fatalf("both files overlap shadowed = %#v", shadowed)
 	}
 }
 
@@ -314,7 +351,7 @@ func TestAntigravityBackendWithoutManagedMcpAddsNothing(t *testing.T) {
 }
 
 func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
-	home := redirectAntigravityHome(t)
+	redirectAntigravityHome(t)
 	tmp := t.TempDir()
 	setTestTempDir(t, tmp)
 	fakePath := filepath.Join(t.TempDir(), "agy")
@@ -324,24 +361,13 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 	cases := []struct {
 		name    string
 		cfg     Config
-		global  string
 		wantErr string
 	}{
 		{name: "agy below the floor", cfg: Config{BuiltinRuntime: true, CLIVersion: "1.5.30"}, wantErr: "requires a newer version: agy 1.5.31 or later (detected 1.5.30)"},
 		{name: "unknown agy version", cfg: Config{BuiltinRuntime: true}, wantErr: "could not verify detected version"},
-		{
-			name:    "global config has the same name",
-			cfg:     Config{BuiltinRuntime: true, CLIVersion: "1.5.32"},
-			global:  `{"mcpServers":{"github":{"command":"someone-elses"}}}`,
-			wantErr: "`github` is also defined in " + filepath.Join(home, ".gemini", "config", "mcp_config.json"),
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
-			if err := os.WriteFile(globalPath, []byte(tc.global), 0o600); err != nil {
-				t.Fatal(err)
-			}
 			tc.cfg.ExecutablePath = fakePath
 			tc.cfg.Logger = quietAntigravityLogger()
 			backend, err := New("antigravity", tc.cfg)
@@ -353,7 +379,7 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
 			// An outdated agy must reach the user as "upgrade the CLI".
-			if tc.global == "" && taskfailure.Classify(err.Error()) != taskfailure.ReasonAgentRuntimeVersionUnsupported {
+			if taskfailure.Classify(err.Error()) != taskfailure.ReasonAgentRuntimeVersionUnsupported {
 				t.Fatalf("Classify(%q) = %q, want %q", err, taskfailure.Classify(err.Error()), taskfailure.ReasonAgentRuntimeVersionUnsupported)
 			}
 			if leftovers, _ := filepath.Glob(filepath.Join(tmp, antigravityMcpDirPrefix+"*")); len(leftovers) != 0 {
@@ -434,6 +460,207 @@ func TestAntigravityBackendKeepsMcpWaitOutOfLaterFailures(t *testing.T) {
 	if strings.Contains(result.Error, "still waiting for MCP") {
 		t.Fatalf("error blames a connected MCP server: %q", result.Error)
 	}
+}
+
+func runFakeAntigravityMcpWithMessages(t *testing.T, cfg Config, opts ExecOptions) (Result, []Message, string) {
+	t.Helper()
+	out := t.TempDir()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyMcpRecorderScript(out)))
+	cfg.ExecutablePath = fakePath
+	if cfg.Logger == nil {
+		cfg.Logger = quietAntigravityLogger()
+	}
+	backend, err := New("antigravity", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "do the task", opts)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	var msgs []Message
+	msgsDone := make(chan struct{})
+	go func() {
+		defer close(msgsDone)
+		for msg := range session.Messages {
+			msgs = append(msgs, msg)
+		}
+	}()
+	select {
+	case result := <-session.Result:
+		<-msgsDone
+		return result, msgs, out
+	case <-ctx.Done():
+		t.Fatal("timeout waiting for result")
+		return Result{}, nil, ""
+	}
+}
+
+func collectAntigravityNotices(msgs []Message) []string {
+	var notices []string
+	for _, msg := range msgs {
+		if msg.Type == MessageNotice {
+			notices = append(notices, msg.Content)
+		}
+	}
+	return notices
+}
+
+func TestAntigravityBackendWarnsInsteadOfFailingOnMcpNameOverlap(t *testing.T) {
+	t.Run("global overlap with different config continues with warning", func(t *testing.T) {
+		home := redirectAntigravityHome(t)
+		globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		if err := os.WriteFile(globalPath, []byte(`{"mcpServers":{"github":{"command":"someone-elses"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var logs strings.Builder
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		cwd := t.TempDir()
+
+		result, msgs, out := runFakeAntigravityMcpWithMessages(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.5.30", Logger: logger},
+			ExecOptions{Cwd: cwd, McpConfig: json.RawMessage(`{"mcpServers":{"github":{"command":"github-mcp"}}}`)},
+		)
+		if result.Status != "completed" || result.Error != "" {
+			t.Fatalf("status=%q error=%q", result.Status, result.Error)
+		}
+		if !strings.Contains(logs.String(), "github") || !strings.Contains(logs.String(), globalPath) {
+			t.Fatalf("warn log = %q, want github and %q", logs.String(), globalPath)
+		}
+		notices := collectAntigravityNotices(msgs)
+		if len(notices) != 1 {
+			t.Fatalf("notices = %#v, want 1 MessageNotice", notices)
+		}
+		if !strings.Contains(notices[0], "`github`") || !strings.Contains(notices[0], "~/.gemini/config/mcp_config.json") {
+			t.Fatalf("notice = %q", notices[0])
+		}
+		if strings.Contains(notices[0], home) {
+			t.Fatalf("notice leaked raw host path %q: %q", home, notices[0])
+		}
+		prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
+		if !strings.Contains(string(prompt), "`github`") || !strings.Contains(string(prompt), "~/.gemini/config/mcp_config.json") {
+			t.Fatalf("prompt = %q", prompt)
+		}
+		if _, err := os.Stat(filepath.Join(out, "mcp_config.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected no temp mcp_config.json when all active entries are shadowed")
+		}
+		addDirs, _ := os.ReadFile(filepath.Join(out, "add-dirs"))
+		if dirs := strings.Fields(string(addDirs)); len(dirs) != 1 || dirs[0] != filepath.Clean(cwd) {
+			t.Fatalf("--add-dir values = %v, want only [%s]", dirs, filepath.Clean(cwd))
+		}
+	})
+
+	t.Run("mixed overlap omits shadowed servers and delivers remaining ones", func(t *testing.T) {
+		home := redirectAntigravityHome(t)
+		globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		if err := os.WriteFile(globalPath, []byte(`{"mcpServers":{"github":{"command":"local-gh"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cwd := t.TempDir()
+		workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
+		if err := os.MkdirAll(filepath.Dir(workdirConfig), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(workdirConfig, []byte(`{"mcpServers":{"docs":{"url":"https://work.test/docs"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var logs strings.Builder
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+		result, msgs, out := runFakeAntigravityMcpWithMessages(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.6.0", Logger: logger},
+			ExecOptions{Cwd: cwd, McpConfig: json.RawMessage(`{"mcpServers":{
+				"github":{"command":"github-mcp"},
+				"docs":{"url":"https://managed.test/docs"},
+				"multica_apps":{"type":"http","url":"http://127.0.0.1:9/mcp","headers":{"Authorization":"Bearer t"}}
+			}}`)},
+		)
+		if result.Status != "completed" || result.Error != "" {
+			t.Fatalf("status=%q error=%q", result.Status, result.Error)
+		}
+		delivered, err := os.ReadFile(filepath.Join(out, "mcp_config.json"))
+		if err != nil {
+			t.Fatalf("agy got no mcp_config.json: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(delivered, &doc); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"mcpServers": map[string]any{
+			"multica_apps": map[string]any{"url": "http://127.0.0.1:9/mcp", "headers": map[string]any{"Authorization": "Bearer t"}},
+		}}
+		if !reflect.DeepEqual(doc, want) {
+			t.Fatalf("delivered = %s, want %#v", delivered, want)
+		}
+		if !strings.Contains(logs.String(), "github") || !strings.Contains(logs.String(), "docs") {
+			t.Fatalf("warn log = %q, want github and docs", logs.String())
+		}
+		notices := collectAntigravityNotices(msgs)
+		if len(notices) != 1 ||
+			!strings.Contains(notices[0], "`github`") || !strings.Contains(notices[0], "~/.gemini/config/mcp_config.json") ||
+			!strings.Contains(notices[0], "`docs`") || !strings.Contains(notices[0], ".agents/mcp_config.json") {
+			t.Fatalf("notices = %#v", notices)
+		}
+		prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
+		if !strings.Contains(string(prompt), "`github`") || !strings.Contains(string(prompt), "`docs`") {
+			t.Fatalf("prompt = %q", prompt)
+		}
+		addDirs, _ := os.ReadFile(filepath.Join(out, "add-dirs"))
+		dirs := strings.Fields(string(addDirs))
+		if len(dirs) != 2 || !strings.HasPrefix(filepath.Base(dirs[1]), antigravityMcpDirPrefix) {
+			t.Fatalf("--add-dir values = %v", dirs)
+		}
+		if _, err := os.Stat(dirs[1]); !os.IsNotExist(err) {
+			t.Fatalf("run MCP directory survived the run: %v", err)
+		}
+	})
+
+	t.Run("overlap combined with dropped SSE server preserves both notices", func(t *testing.T) {
+		home := redirectAntigravityHome(t)
+		globalPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		if err := os.WriteFile(globalPath, []byte(`{"mcpServers":{"github":{"command":"local-gh"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		result, msgs, out := runFakeAntigravityMcpWithMessages(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.6.0"},
+			ExecOptions{Cwd: t.TempDir(), McpConfig: json.RawMessage(`{"mcpServers":{
+				"github":{"command":"github-mcp"},
+				"legacy":{"type":"sse","url":"https://example.test/sse"}
+			}}`)},
+		)
+		if result.Status != "completed" || result.Error != "" {
+			t.Fatalf("status=%q error=%q", result.Status, result.Error)
+		}
+		notices := collectAntigravityNotices(msgs)
+		if len(notices) != 1 || !strings.Contains(notices[0], "`github`") {
+			t.Fatalf("notices = %#v", notices)
+		}
+		prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
+		if !strings.Contains(string(prompt), "could not load these MCP servers in this run: `legacy`") ||
+			!strings.Contains(string(prompt), "`github`") {
+			t.Fatalf("prompt = %q", prompt)
+		}
+	})
+
+	t.Run("no overlap emits no transcript notice", func(t *testing.T) {
+		redirectAntigravityHome(t)
+		result, msgs, _ := runFakeAntigravityMcpWithMessages(t,
+			Config{BuiltinRuntime: true, CLIVersion: "1.6.0"},
+			ExecOptions{Cwd: t.TempDir(), McpConfig: json.RawMessage(`{"mcpServers":{
+				"multica_apps":{"type":"http","url":"http://127.0.0.1:9/mcp"}
+			}}`)},
+		)
+		if result.Status != "completed" || result.Error != "" {
+			t.Fatalf("status=%q error=%q", result.Status, result.Error)
+		}
+		if notices := collectAntigravityNotices(msgs); len(notices) != 0 {
+			t.Fatalf("unexpected notices: %#v", notices)
+		}
+	})
 }
 
 // setTestTempDir points os.TempDir at dir on every platform.

@@ -20,10 +20,12 @@ import (
 // task's working directory or a user's repository, and it is removed when the
 // process exits.
 //
-// agy loads the other two files on every run and they win a same-name clash:
-// their entry starts, with its own command and credentials, and the managed
-// one is skipped without a word. A run whose managed set clashes with either
-// file therefore fails before agy starts.
+// agy always loads the other two files on every run and their entries win a
+// same-name overlap: agy starts its own entry and skips the --add-dir copy.
+// Rather than failing the run on overlap, Multica omits shadowed servers from
+// the run-scoped --add-dir config, logs a warning, surfaces a non-blocking
+// transcript notice, and notes the overlap in the prompt so the run continues
+// with the existing entry and any non-overlapping managed servers.
 
 const (
 	antigravityMcpDirPrefix = "multica-agy-mcp-"
@@ -54,35 +56,65 @@ func antigravityMcpVersionError(version string) error {
 	return nil
 }
 
+type antigravityMcpPrep struct {
+	dir              string
+	promptNotice     string
+	transcriptNotice string
+}
+
+type antigravityMcpShadowed struct {
+	sourceLabel string
+	filePath    string
+	servers     []string
+}
+
 // prepareAntigravityMcp writes the managed set for one run. It returns the
-// directory to pass with --add-dir ("" when there is nothing to load) and a
-// note for the prompt naming servers agy cannot load, since the brief may
-// still point the agent at their tools.
-func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notice string, err error) {
+// directory to pass with --add-dir ("" when there is nothing to load), a note
+// for the prompt naming servers agy cannot load or reuses from existing config,
+// and an optional non-blocking transcript notice when a managed server overlaps
+// with ~/.gemini/config/mcp_config.json or <cwd>/.agents/mcp_config.json.
+func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (antigravityMcpPrep, error) {
 	if !hasManagedMcpConfig(opts.McpConfig) {
-		return "", "", nil
+		return antigravityMcpPrep{}, nil
 	}
 	servers, dropped, err := antigravityMcpServers(opts.McpConfig)
 	if err != nil {
-		return "", "", err
+		return antigravityMcpPrep{}, err
 	}
+	var prep antigravityMcpPrep
 	if len(dropped) > 0 {
-		notice = mcpServersUnavailableNotice(dropped)
-		b.cfg.Logger.Warn("agy cannot load these MCP servers; left out of this run", "servers", dropped)
+		prep.promptNotice = mcpServersUnavailableNotice(dropped)
+		if b.cfg.Logger != nil {
+			b.cfg.Logger.Warn("agy cannot load these MCP servers; left out of this run", "servers", dropped)
+		}
 	}
 	if len(servers) == 0 {
-		return "", notice, nil
+		return prep, nil
+	}
+	remaining, shadowed := partitionAntigravityShadowedMcp(servers, antigravityGlobalMcpConfigPath(), opts.Cwd)
+	if len(shadowed) > 0 {
+		if b.cfg.Logger != nil {
+			for _, s := range shadowed {
+				b.cfg.Logger.Warn("agy managed MCP server name overlaps with existing config; continuing with existing entry", "servers", s.servers, "file", s.filePath)
+			}
+		}
+		prep.transcriptNotice = antigravityMcpShadowedTranscriptNotice(shadowed)
+		prep.promptNotice += antigravityMcpShadowedPromptNotice(shadowed)
+	}
+	if len(remaining) == 0 {
+		return prep, nil
 	}
 	if b.cfg.BuiltinRuntime {
 		if err := antigravityMcpVersionError(b.cfg.CLIVersion); err != nil {
-			return "", "", err
+			return antigravityMcpPrep{}, err
 		}
 	}
-	if err := antigravityMcpNameClash(servers, antigravityGlobalMcpConfigPath(), opts.Cwd); err != nil {
-		return "", "", err
+	dir, err := writeAntigravityMcpDir(remaining)
+	if err != nil {
+		return antigravityMcpPrep{}, err
 	}
-	dir, err = writeAntigravityMcpDir(servers)
-	return dir, notice, err
+	prep.dir = dir
+	return prep, nil
 }
 
 // antigravityMcpServers translates the managed set into what agy reads:
@@ -158,31 +190,89 @@ func antigravityGlobalMcpConfigPath() string {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
-// antigravityMcpNameClash fails when a managed server shares its name with an
-// entry in the global config or in the working directory's own
-// .agents/mcp_config.json, the two files agy prefers over --add-dir ones.
-func antigravityMcpNameClash(servers map[string]any, globalPath, cwd string) error {
-	files := []string{globalPath}
+// partitionAntigravityShadowedMcp splits managed servers into those safe to
+// deliver via --add-dir and those shadowed by ~/.gemini/config/mcp_config.json
+// or <cwd>/.agents/mcp_config.json, the two files agy prefers over --add-dir
+// ones. Shadowed entries are omitted from remaining and returned for warnings.
+func partitionAntigravityShadowedMcp(servers map[string]any, globalPath, cwd string) (map[string]any, []antigravityMcpShadowed) {
+	sources := make([]struct {
+		filePath    string
+		sourceLabel string
+	}, 0, 2)
+	if globalPath != "" {
+		sources = append(sources, struct {
+			filePath    string
+			sourceLabel string
+		}{filePath: globalPath, sourceLabel: "~/.gemini/config/mcp_config.json"})
+	}
 	if cwd != "" {
-		files = append(files, filepath.Join(cwd, ".agents", "mcp_config.json"))
+		sources = append(sources, struct {
+			filePath    string
+			sourceLabel string
+		}{filePath: filepath.Join(cwd, ".agents", "mcp_config.json"), sourceLabel: ".agents/mcp_config.json"})
 	}
-	for _, file := range files {
-		if file == "" {
-			continue
-		}
-		existing := readAntigravityMcpNames(file)
-		var clash []string
+
+	seen := make(map[string]bool)
+	var shadowed []antigravityMcpShadowed
+	for _, src := range sources {
+		existing := readAntigravityMcpNames(src.filePath)
+		var matched []string
 		for name := range servers {
-			if existing[name] {
-				clash = append(clash, "`"+name+"`")
+			if seen[name] || !existing[name] {
+				continue
 			}
+			seen[name] = true
+			matched = append(matched, name)
 		}
-		if len(clash) > 0 {
-			sort.Strings(clash)
-			return fmt.Errorf("antigravity MCP server %s is also defined in %s, and agy would start that entry instead of the one Multica manages; rename the server in Multica or remove it from that file", strings.Join(clash, ", "), file)
+		if len(matched) > 0 {
+			sort.Strings(matched)
+			shadowed = append(shadowed, antigravityMcpShadowed{
+				sourceLabel: src.sourceLabel,
+				filePath:    src.filePath,
+				servers:     matched,
+			})
 		}
 	}
-	return nil
+
+	remaining := make(map[string]any, len(servers))
+	for name, server := range servers {
+		if !seen[name] {
+			remaining[name] = server
+		}
+	}
+	return remaining, shadowed
+}
+
+func antigravityMcpShadowedClauses(shadowed []antigravityMcpShadowed) []string {
+	parts := make([]string, 0, len(shadowed))
+	for _, s := range shadowed {
+		names := make([]string, 0, len(s.servers))
+		for _, name := range s.servers {
+			names = append(names, "`"+strings.ReplaceAll(name, "`", "")+"`")
+		}
+		parts = append(parts, fmt.Sprintf(
+			"Antigravity MCP server %s is also defined in %s; agy will use that entry instead of Multica's managed configuration",
+			strings.Join(names, ", "),
+			s.sourceLabel,
+		))
+	}
+	return parts
+}
+
+func antigravityMcpShadowedTranscriptNotice(shadowed []antigravityMcpShadowed) string {
+	if len(shadowed) == 0 {
+		return ""
+	}
+	return "Multica: Warning — " + strings.Join(antigravityMcpShadowedClauses(shadowed), "; ") +
+		". Continuing the run with the existing entry. To use Multica's configuration instead, remove it from that file or rename the server in Multica."
+}
+
+func antigravityMcpShadowedPromptNotice(shadowed []antigravityMcpShadowed) string {
+	if len(shadowed) == 0 {
+		return ""
+	}
+	return "\n\nWarning: " + strings.Join(antigravityMcpShadowedClauses(shadowed), "; ") +
+		". Continuing this run with the existing entry.\n"
 }
 
 // readAntigravityMcpNames returns the server names in one mcp_config.json. agy
