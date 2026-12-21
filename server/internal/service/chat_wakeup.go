@@ -578,7 +578,17 @@ func (s *ChatWakeupService) CheckIn(ctx context.Context, task db.AgentTaskQueue,
 	if w.Status == "expired" {
 		return db.ChatWakeup{}, chatWakeupInputError("this is the wakeup's last turn because it reached its deadline; tell the user where things stand")
 	}
-	updated, err := q.CheckInChatWakeup(ctx, db.CheckInChatWakeupParams{ID: id, Note: pgtype.Text{String: note, Valid: true}, TaskID: task.ID})
+	// The wakeup can end or advance after the read. An automatic retry
+	// shares the original turn's input but checks in under its own task ID.
+	updated, err := q.CheckInChatWakeup(ctx, db.CheckInChatWakeupParams{
+		ID:                 id,
+		Note:               pgtype.Text{String: note, Valid: true},
+		TaskID:             task.ID,
+		ExpectedLastTaskID: w.LastTaskID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.ChatWakeup{}, chatWakeupInputError("this check is no longer current. Reply to the user instead")
+	}
 	if err != nil {
 		return db.ChatWakeup{}, err
 	}
