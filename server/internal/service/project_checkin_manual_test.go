@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -224,4 +225,128 @@ func TestProjectCheckinManual_BusyOfflineAndFailure(t *testing.T) {
 	if f.check(t, false, "running").Manual {
 		t.Fatal("pending edit not picked up by scheduler")
 	}
+}
+
+func TestProjectCheckinSilentAppliesOnlyToCompletingAttempt(t *testing.T) {
+	for _, retrySilent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry_silent=%t", retrySilent), func(t *testing.T) {
+			f := newManualCheckin(t)
+			ctx := t.Context()
+			f.check(t, true, "running")
+			root := f.load(t).CheckinLastTaskID
+			start := func(id pgtype.UUID, silent bool) {
+				t.Helper()
+				f.fx.Exec(t, `UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1`, id)
+				task, err := f.Tasks.Queries.GetAgentTask(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if silent {
+					if _, err := f.RecordSilentCheckin(ctx, task, f.project, "Nothing pending"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			start(root, true)
+			if _, err := f.Tasks.FailTask(ctx, root, "connection reset", "", "", "", "agent_error.provider_network", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			var retry pgtype.UUID
+			if err := sharedTestPool(t).QueryRow(ctx, `SELECT id FROM agent_task_queue WHERE parent_task_id=$1 AND retry_of_task_id=$1 AND chat_input_task_id=$1`, root).Scan(&retry); err != nil {
+				t.Fatal(err)
+			}
+			start(retry, retrySilent)
+			if advisory, err := f.Tasks.Queries.IsProjectCheckinTask(ctx, retry); err != nil || !advisory {
+				t.Fatalf("retry lost advisory guard: %v", err)
+			}
+			if _, err := f.Tasks.CompleteTask(ctx, retry, []byte(`{"output":"Release blocked"}`), "", "", "", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			n := f.fx.Count(t, `SELECT count(*) FROM chat_message WHERE chat_session_id=$1 AND role='assistant'`, f.session)
+			if retrySilent {
+				f.check(t, false, "silent")
+				if n != 0 {
+					t.Fatalf("silent retry left %d replies", n)
+				}
+			} else if got := f.check(t, false, "reported"); n != 1 || got.Brief != "Release blocked" || got.MessageID == "" {
+				t.Fatalf("got %d replies and %+v", n, got)
+			}
+		})
+	}
+}
+
+func TestProjectCheckinLegacyInput(t *testing.T) {
+	t.Run("missing context", func(t *testing.T) {
+		f := newManualCheckin(t)
+		f.check(t, true, "running")
+		id := f.load(t).CheckinLastTaskID
+		f.fx.Exec(t, `UPDATE agent_task_queue SET context=NULL WHERE id=$1`, id)
+		if advisory, err := f.Tasks.Queries.IsProjectCheckinTask(t.Context(), id); err != nil || !advisory {
+			t.Fatalf("missing context lost advisory guard: %v", err)
+		}
+		f.check(t, false, "running")
+		f.complete(t, `{"output":"Saved report"}`)
+		if got := f.check(t, false, "reported"); got.Brief != "Saved report" {
+			t.Fatalf("lost report: %+v", got)
+		}
+	})
+	t.Run("pending steer cannot be claimed", func(t *testing.T) {
+		f := newManualCheckin(t)
+		ctx := t.Context()
+		f.check(t, true, "running")
+		id := f.load(t).CheckinLastTaskID
+		f.fx.Exec(t, `UPDATE agent_task_queue SET status='running' WHERE id=$1`, id)
+		f.addLegacySupplement(t, id, "pending")
+		state, err := f.Tasks.Queries.GetTaskSupplementClaimState(ctx, db.GetTaskSupplementClaimStateParams{TaskID: id})
+		if err != nil || state.HasClaimable {
+			t.Fatalf("unexpected check-in claim state: %+v, %v", state, err)
+		}
+		if _, err := f.Tasks.Queries.ClaimNextChatTaskSupplement(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("expected no claimable supplement, got %v", err)
+		}
+		f.complete(t, `{"output":""}`)
+		if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue t JOIN chat_message m ON m.task_id=t.id
+			WHERE t.chat_session_id=$1 AND t.status='queued' AND m.content='What is next?'`, f.session); n != 1 {
+			t.Fatalf("expected one independent follow-up, got %d", n)
+		}
+	})
+	for _, silent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed_silent=%t", silent), func(t *testing.T) {
+			f := newManualCheckin(t)
+			ctx := t.Context()
+			f.check(t, true, "running")
+			id := f.load(t).CheckinLastTaskID
+			f.fx.Exec(t, `UPDATE agent_task_queue SET status='running' WHERE id=$1`, id)
+			task, err := f.Tasks.Queries.GetAgentTask(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if silent {
+				if _, err := f.RecordSilentCheckin(ctx, task, f.project, "No blockers"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Older servers could admit a human message into a running check-in.
+			if silent {
+				f.addLegacySupplement(t, id, "delivered")
+			} else {
+				f.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": f.session, "task_id": id, "role": "user", "content": "What is next?"})
+			}
+			f.complete(t, `{"output":"Human answer"}`)
+			if n := f.fx.Count(t, `SELECT count(*) FROM chat_message WHERE task_id=$1 AND role='assistant' AND content='Human answer'`, id); n != 1 {
+				t.Fatalf("expected one visible answer, got %d", n)
+			}
+			if got := f.check(t, false, "silent"); got.MessageID != "" || got.Brief != "" {
+				t.Fatalf("human answer shown as a brief: %+v", got)
+			}
+		})
+	}
+}
+
+func (f manualCheckinFixture) addLegacySupplement(t *testing.T, id pgtype.UUID, status string) {
+	t.Helper()
+	msg := f.fx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": f.session, "task_id": id, "role": "user", "content": "What is next?"})
+	f.fx.Exec(t, `INSERT INTO chat_task_supplement(task_id,message_id,chat_session_id,workspace_id,author_id,status)
+		VALUES($1,$2,$3,$4,$5,$6)`, id, msg, f.session, f.ws, f.owner, status)
+	f.fx.Cleanup(t, `DELETE FROM chat_task_supplement WHERE message_id=$1`, msg)
 }

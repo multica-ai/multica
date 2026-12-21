@@ -111,7 +111,7 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const running = start.isPending || run?.status === "running";
-  const issue = running ? null : start.error;
+  const issue = running || start.context?.previousRunAt !== run?.at ? null : start.error;
   const refresh = status.isError || run?.status === "unknown";
   const retry = refresh || !!issue || ["offline", "failed", "cancelled", "timeout"].includes(run?.status ?? "");
   const feedback = useCheckinFeedback(start.isPending ? undefined : run, issue);

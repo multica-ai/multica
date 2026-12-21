@@ -292,12 +292,12 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 		}
 		silent = err == nil && w.LastCheckinTaskID.Valid &&
 			(w.LastCheckinTaskID == task.ID || w.LastCheckinTaskID == chatInputOwnerID(task))
-	} else if !silent && !row.WakeupID.Valid && task.ChatSessionID.Valid {
-		// Project proactive check-in turns run with message_kind='wakeup' and
-		// no wakeup_id; `multica project checkin-silent` marks the turn silent.
-		isSilent, err := qtx.IsProjectCheckinSilentTask(ctx, db.IsProjectCheckinSilentTaskParams{
+	} else if row.MessageKind == protocol.ChatMessageKindProjectCheckin && !task.AutopilotRunID.Valid {
+		isSilent, err := qtx.ShouldSilenceProjectCheckin(ctx, db.ShouldSilenceProjectCheckinParams{
 			ChatSessionID: task.ChatSessionID,
-			Column2:       []pgtype.UUID{task.ID, chatInputOwnerID(task)},
+			TaskID:        task.ID,
+			InputTaskID:   chatInputOwnerID(task),
+			EmptyReply:    empty,
 		})
 		if err != nil {
 			return false, fmt.Errorf("check project silent checkin: %w", err)

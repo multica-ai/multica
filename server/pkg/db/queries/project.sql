@@ -228,14 +228,18 @@ SELECT * FROM project
 WHERE id = $1
 FOR UPDATE;
 
--- name: IsManualProjectCheckinTask :one
--- A retry still acts on the original, advisory-only request.
+-- name: IsProjectCheckinTask :one
+-- Both scheduled and manual check-ins (including retries) are advisory.
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue t
     JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
     WHERE t.id = $1 AND t.chat_session_id = root.chat_session_id
-      AND root.context @> '{"project_checkin":true,"manual":true}'::jsonb
+      AND root.autopilot_run_id IS NULL
+      AND (root.context @> '{"project_checkin":true}'::jsonb OR EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE m.task_id = root.id AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      ))
 ) AS advisory_only;
 
 -- name: GetProjectCheckinRun :one
@@ -244,7 +248,13 @@ SELECT EXISTS (
 SELECT root.context, root.created_at, t.status, t.completed_at, t.failure_reason,
        (SELECT m.id FROM chat_message m
         WHERE m.task_id = t.id AND m.chat_session_id = t.chat_session_id
-          AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS message_id
+          AND m.role = 'assistant'
+          -- A human reply in a legacy mixed turn belongs only in the chat.
+          AND NOT EXISTS (
+              SELECT 1 FROM chat_message u
+              WHERE u.task_id IN (root.id, t.id) AND u.role = 'user' AND u.message_kind = 'message'
+          )
+        ORDER BY m.created_at DESC LIMIT 1) AS message_id
 FROM agent_task_queue root
 JOIN agent_task_queue t ON t.chat_session_id = root.chat_session_id
   AND (t.id = root.id OR t.chat_input_task_id = root.id)
@@ -293,9 +303,13 @@ UPDATE project SET
 WHERE workspace_id = $1 AND chat_session_id = $2
 RETURNING *;
 
--- name: IsProjectCheckinSilentTask :one
-SELECT EXISTS(
-    SELECT 1 FROM project
-    WHERE chat_session_id = $1
-      AND checkin_last_silent_task_id = ANY($2::uuid[])
-) AS is_silent;
+-- name: ShouldSilenceProjectCheckin :one
+-- A retry shares the original input, but must earn its own silent receipt.
+-- A user message (including an old steer) always takes precedence.
+SELECT ((@empty_reply::boolean OR EXISTS (
+    SELECT 1 FROM project p
+    WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+)) AND NOT EXISTS (
+    SELECT 1 FROM chat_message u
+    WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'
+))::boolean AS is_silent;

@@ -107,7 +107,7 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   const view = render(ui(wakeups));
   const trigger = screen.getByTestId("project-wakeup-trigger");
   fireEvent.click(trigger);
-  return { trigger, arrange, refresh: (rules: ChatWakeup[]) => view.rerender(ui(rules)) };
+  return { client, trigger, arrange, refresh: (rules: ChatWakeup[]) => view.rerender(ui(rules)) };
 }
 
 beforeEach(() => {
@@ -274,6 +274,36 @@ describe("Manual project check-ins", () => {
     fireEvent.click(button);
     await screen.findByText("Running...");
     expect(api.runProjectCheckin).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["chat_busy", projects.wakeup.busy],
+    ["lead_offline", projects.wakeup.outcomes.skipped_offline],
+  ])("replaces %s with a later check-in without reopening the panel", async (code, message) => {
+    if (code === "lead_offline") {
+      api.getProjectCheckin.mockResolvedValue({ ...started, status: "silent", at: "2026-01-01T00:00:00Z" });
+    }
+    api.runProjectCheckin.mockRejectedValueOnce(new ApiError(code, 409, "Conflict", { code }));
+    const { client } = mount([]);
+    const button = await screen.findByTestId("project-checkin-run");
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText(message);
+    await client.invalidateQueries();
+    expect(screen.getByText(message)).toBeInTheDocument();
+
+    // A fast run in another window may finish between two polls.
+    if (code === "chat_busy") {
+      api.getProjectCheckin.mockResolvedValue(started);
+      await client.invalidateQueries();
+      await screen.findByText("Running...");
+    }
+    api.getProjectCheckin.mockResolvedValue({ ...started, status: "reported", message_id: "reply", brief: "New brief" });
+    await client.invalidateQueries();
+    fireEvent.click(await screen.findByText("View brief"));
+    expect(await screen.findByText("New brief")).toBeInTheDocument();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(api.runProjectCheckin).toHaveBeenCalledTimes(1);
   });
 
   it("shows the saved brief even with automatic check-ins off", async () => {

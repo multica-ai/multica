@@ -678,7 +678,7 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// A manual review authorizes advice only. A subsequent confirmation is a
+// A project check-in authorizes advice only. A subsequent confirmation is a
 // separate chat turn with its own task token. Inspect the authenticated task,
 // never a project ID or an agent-supplied flag in the write payload.
 func (h *Handler) allowCheckinWrite(w http.ResponseWriter, r *http.Request) bool {
@@ -689,7 +689,7 @@ func (h *Handler) allowCheckinWrite(w http.ResponseWriter, r *http.Request) bool
 	if !ok {
 		return false
 	}
-	advisory, err := h.Queries.IsManualProjectCheckinTask(r.Context(), taskID)
+	advisory, err := h.Queries.IsProjectCheckinTask(r.Context(), taskID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not verify check-in task")
 		return false

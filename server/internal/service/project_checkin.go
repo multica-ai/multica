@@ -161,8 +161,10 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, now 
 	if err != nil {
 		return state, snapshot, err
 	}
-	if err := json.Unmarshal(row.Context, &snapshot); err != nil {
-		return state, snapshot, err
+	if len(row.Context) > 0 {
+		if err := json.Unmarshal(row.Context, &snapshot); err != nil {
+			return state, snapshot, err
+		}
 	}
 	state.Manual = snapshot.Manual
 	state.At = &row.CreatedAt.Time
@@ -677,12 +679,12 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	}
 	b.WriteString("\nInstructions & guardrails:\n")
 	if changes.Manual {
-		fmt.Fprintf(&b, "1. Use `multica issue list --project %s` and `multica issue get` to check current blockers, pending reviews and decisions, and stalled work (in progress without activity for over two hours). Include unchanged issues. Send at most one brief. Do not create issues or edit the Project Overview without explicit user confirmation.\n", projectID)
+		fmt.Fprintf(&b, "1. Use `multica issue list --project %s` and `multica issue get` to check current blockers, pending reviews and decisions, and stalled work (in progress without activity for over two hours). Include unchanged issues. Send at most one brief.\n", projectID)
 	} else {
 		fmt.Fprintf(&b, "1. Inspect only the changed issues/comments above (using `multica issue get` / `multica issue list --project %s`).\n", projectID)
 	}
 	b.WriteString("2. Only reply to the user if something genuinely needs their attention, decision, or review (e.g., review-ready deliverables not yet summarized, blockers, stalled work, or important new team feedback). Include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links and concrete proposed next steps.\n")
-	b.WriteString("3. Advisory by default: do NOT batch-create new issues or overwrite the Project Overview without the user's explicit confirmation — propose the action in your brief instead.\n")
+	b.WriteString("3. Do not create issues or edit the Project Overview during a check-in. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
 	fmt.Fprintf(&b, "4. If nothing warrants interrupting the user, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
 	return b.String()
 }
