@@ -545,79 +545,133 @@ func testIssueDeleteWaitsForChildWrite(t *testing.T, d *noFKIssueDB, writers []i
 	}
 }
 
-// MUL-11573: a batch delete holds the workspace's issue-blocker graph lock for
-// its whole transaction, and every issue delete and blocker edit in the
-// workspace queues behind it. The issues' tasks, the bulk of what a delete
-// removes, are deleted before that lock is taken: with the lock held by
-// someone else, the delete has already removed them while it waits.
-func TestDeleteIssues_PurgesTasksBeforeTakingTheGraphLock(t *testing.T) {
+// A failed delete must preserve even the pages and issues processed before
+// the failure. Use real lock waits to interrupt the delete at each boundary.
+func TestDeleteIssues_RollsBackTaskHistory(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	ctx := t.Context()
 	prevPageSize := service.TaskDeletePageSize
 	service.TaskDeletePageSize = 2
 	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	runtime := handlerTestRuntimeID(t)
-	agent := dbfx.Agent(t, "Graph lock purge agent", runtime)
-	var issues []db.Issue
-	var tasks []string
-	for i := range 2 {
-		id := dbfx.Issue(t, fmt.Sprintf("purged before the lock %d", i))
-		issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		issues = append(issues, issue)
-		for j := range 3 {
-			task := dbfx.Task(t, agent, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed"})
-			dbfx.Insert(t, "task_message", testutil.Cols{"task_id": task, "seq": j, "type": "text"})
-			tasks = append(tasks, task)
-		}
-	}
+	agent := dbfx.Agent(t, "Issue delete rollback agent", runtime)
+	for _, tc := range []struct {
+		name   string
+		batch  bool
+		cancel bool
+	}{
+		{name: "graph lock timeout"},
+		{name: "cancel on second task page", cancel: true},
+		{name: "timeout on second issue", batch: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			ids := []string{dbfx.Issue(t, "rollback")}
+			if tc.batch {
+				ids = append(ids, dbfx.Issue(t, "rollback batch"))
+				slices.Sort(ids) // Match the delete's lock order.
+			}
+			var issues []db.Issue
+			var issueIDs []pgtype.UUID
+			var tasks []string
+			for _, id := range ids {
+				issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				issues = append(issues, issue)
+				issueIDs = append(issueIDs, issue.ID)
+				dbfx.Comment(t, id, "keep this comment")
+				for range 3 {
+					task := dbfx.Task(t, agent, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed"})
+					dbfx.Insert(t, "task_message", testutil.Cols{"task_id": task, "seq": 1, "type": "text"})
+					dbfx.Insert(t, "task_usage", testutil.Cols{"task_id": task, "model": "m"})
+					tasks = append(tasks, task)
+				}
+			}
 
-	holder, err := testPool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Rollback(ctx)
-	var holderPID int32
-	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
-		t.Fatal(err)
-	}
-	if err := testHandler.Queries.WithTx(holder).LockIssueBlockerGraph(ctx, parseUUID(testWorkspaceID)); err != nil {
-		t.Fatal(err)
-	}
+			holder, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer holder.Rollback(ctx)
+			q := testHandler.Queries.WithTx(holder)
+			switch {
+			case tc.cancel:
+				// The highest task ID is alone on the second keyset page.
+				_, err = holder.Exec(ctx, "SELECT id FROM agent_task_queue WHERE id = $1 FOR UPDATE", slices.Max(tasks))
+			case tc.batch:
+				_, err = q.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{ID: issues[1].ID, WorkspaceID: issues[1].WorkspaceID})
+			default:
+				err = q.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	var wg sync.WaitGroup
-	var deleteErr error
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, deleteErr = testHandler.deleteIssuesAndCollectAttachmentURLs(ctx, issues, []pgtype.UUID{issues[0].ID, issues[1].ID})
-	}()
-	waitForBackendBlockedBy(t, ctx, holderPID)
+			if tc.cancel {
+				deleteCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					_, err := testHandler.deleteIssueAndCollectAttachmentURLs(deleteCtx, issues[0], nil)
+					done <- err
+				}()
+				waitForBackendBlockedBy(t, ctx, int32(holder.Conn().PgConn().PID()))
+				cancel()
+				if err := <-done; !errors.Is(err, context.Canceled) {
+					t.Fatalf("delete error = %v, want cancellation", err)
+				}
+			} else {
+				// Scope lock_timeout to a dedicated connection.
+				cfg := testPool.Config().ConnConfig
+				cfg.RuntimeParams["lock_timeout"] = "100ms"
+				conn, err := pgx.ConnectConfig(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close(ctx)
+				h := &Handler{Queries: db.New(conn), TxStarter: conn}
+				if tc.batch {
+					_, err = h.deleteIssuesAndCollectAttachmentURLs(ctx, issues, issueIDs)
+				} else {
+					_, err = h.deleteIssueAndCollectAttachmentURLs(ctx, issues[0], nil)
+				}
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+					t.Fatalf("delete error = %v, want lock timeout", err)
+				}
+			}
+			if err := holder.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			checks := []struct {
+				query string
+				ids   []string
+			}{
+				{"SELECT count(*) FROM issue WHERE id = ANY($1::uuid[])", ids},
+				{"SELECT count(*) FROM comment WHERE issue_id = ANY($1::uuid[])", ids},
+				{"SELECT count(*) FROM agent_task_queue WHERE id = ANY($1::uuid[])", tasks},
+				{"SELECT count(*) FROM task_message WHERE task_id = ANY($1::uuid[])", tasks},
+				{"SELECT count(*) FROM task_usage WHERE task_id = ANY($1::uuid[])", tasks},
+			}
+			for _, check := range checks {
+				if n := dbfx.Count(t, check.query, check.ids); n != len(check.ids) {
+					t.Errorf("%s after failed delete = %d, want %d", check.query, n, len(check.ids))
+				}
+			}
 
-	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = ANY($1::uuid[])`, tasks); n != 0 {
-		t.Errorf("%d tasks still there while the delete waits for the graph lock; they must go before it", n)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM task_message WHERE task_id = ANY($1::uuid[])`, tasks); n != 0 {
-		t.Errorf("%d task messages still there while the delete waits for the graph lock", n)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id = ANY($1::uuid[])`, []pgtype.UUID{issues[0].ID, issues[1].ID}); n != 2 {
-		t.Errorf("issues deleted before the graph lock: %d left, want 2", n)
-	}
-
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
-	if deleteErr != nil {
-		t.Fatalf("delete issues: %v", deleteErr)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id = ANY($1::uuid[])`, []pgtype.UUID{issues[0].ID, issues[1].ID}); n != 0 {
-		t.Errorf("%d issues left after the delete", n)
+			if _, err := testHandler.deleteIssuesAndCollectAttachmentURLs(ctx, issues, issueIDs); err != nil {
+				t.Fatalf("retry delete: %v", err)
+			}
+			for _, check := range checks {
+				if n := dbfx.Count(t, check.query, check.ids); n != 0 {
+					t.Errorf("%s after retry = %d, want 0", check.query, n)
+				}
+			}
+		})
 	}
 }
 
@@ -805,10 +859,8 @@ func TestCreateIssue_ParentDeletedWhileTheCreateWaits(t *testing.T) {
 	}
 }
 
-// A batch delete purges its issues' tasks before it waits for the graph lock.
-// An issue another delete removes while it waits is skipped, like one that was
-// not found up front, and the rest of the batch is still deleted: failing the
-// batch would leave those issues with their tasks already gone.
+// If another delete wins the graph lock and removes an issue, skip that
+// issue as missing and delete the rest of the batch.
 func TestBatchDeleteIssues_SkipsAnIssueDeletedWhileItWaited(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
