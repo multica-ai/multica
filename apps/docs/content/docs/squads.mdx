@@ -27,6 +27,25 @@ When the scope is clear, assign directly to the matching [agent](/agents).
 
 Creating a squad requires a name and a leader. The squad leader automatically becomes a member; you can then add more members and fill in role descriptions and squad instructions.
 
+## Member environment variables
+
+Each agent in a squad can carry its own environment variables. They are layered over that agent's own [environment variables](/agents-create#environment-variables-and-credentials), so the same agent can use different values in each squad it belongs to.
+
+To edit them, open the squad detail page, open **Members**, open an agent's row menu, and choose **Environment variables**. A change applies the next time that agent starts a run for the squad; a run already in progress keeps the variables it started with.
+
+Member variables are applied only while the agent runs for that squad:
+
+| Run | Member variables |
+|---|---|
+| The leader on the squad's issue, or on a quick create started with the squad | Applied |
+| A member the leader `@`-mentions, and the replies that continue that work, in either collaboration mode | Applied |
+| A member on an issue assigned to the squad, including a hand-off to the next member, or on an issue one of the squad's leader runs created (such as a sub-issue handed to a member) | Applied |
+| The same agent on any other issue, in another squad, in chat, or for an automation | Not applied |
+
+When a name clashes, the member variable overrides the agent's own. The restrictions on variable names are the same as for agent environment variables.
+
+Values follow the agent's rules: only a workspace `owner` or `admin`, or the agent's owner who also manages the squad, can edit them, and agents cannot read or change them. Stored values are never shown: the editor lists the variable names and keeps every value you do not replace, and every read and change leaves an audit record. Archiving a squad retires its member variables; the agents' own variables are not affected.
+
 ## Execution flow after assignment
 
 Assigning an issue to a squad queues one run for the **leader agent** when the status allows auto-start and there are no unfinished [blockers](/issues#relations).

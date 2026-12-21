@@ -43,6 +43,17 @@
     "role_placeholder": "例如：審查者、前端負責人",
     "add": "新增"
   },
+  "member_env_dialog": {
+    "title": "環境變數",
+    "description": "{{name}} 以本小隊成員身分執行時注入。",
+    "scope_hint": "同名變數優先於 AI 代理自身的環境變數，且不影響它在其他小隊或獨立執行時的環境。",
+    "masked_hint": "已儲存的值不會顯示。保留 **** 代表不修改，輸入新值即可取代。",
+    "close": "完成",
+    "discard_title": "放棄未儲存的修改？",
+    "discard_description": "關閉後會捨棄已修改但未儲存的環境變數。",
+    "keep_editing": "繼續編輯",
+    "discard": "放棄修改"
+  },
   "role_editor": {
     "empty": "新增角色…",
     "placeholder": "角色（例如：審查者）"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "開啟 AI 代理詳情",
     "make_leader_tooltip": "設為小隊負責人",
     "remove_member_tooltip": "從小隊移除",
+    "member_env_tooltip": "環境變數",
     "status_working": "工作中",
     "status_idle": "空閒",
     "status_offline": "離線",

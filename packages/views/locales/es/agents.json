@@ -507,6 +507,7 @@
       "hide_value_aria": "Ocultar valor",
       "remove_aria": "Eliminar variable",
       "duplicate_keys_toast": "Claves de variables de entorno duplicadas",
+       "masked_new_key_hint": "Una variable renombrada necesita un valor nuevo: los valores guardados no se muestran.",
       "saved_toast": "Variables de entorno guardadas",
       "save_failed_toast": "No se han podido guardar las variables de entorno",
       "not_revealed_title_one": "{{count}} variable configurada",
@@ -514,6 +515,8 @@
       "not_revealed_empty": "No hay variables de entorno configuradas.",
       "not_revealed_hint": "Los valores permanecen enmascarados hasta que los reveles. Cada revelación y edición queda registrada en el registro de auditoría del espacio de trabajo.",
       "reveal_action": "Revelar y editar",
+      "masked_edit_action": "Editar variables",
+      "masked_loading": "Cargando…",
       "revealing": "Revelando…",
       "reveal_failed_toast": "No se han podido cargar los valores del entorno",
       "empty_editable": "No hay variables de entorno configuradas."

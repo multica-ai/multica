@@ -60,7 +60,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（從 `JWT_SECRET` 派生） | 可選的專用金鑰，用於計算信箱驗證碼的 HMAC-SHA256 摘要；未設定時透過 HKDF-SHA256 從 `JWT_SECRET` 派生域隔離的 32 位元組金鑰 |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、小隊成員 `custom_env`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 輪詢 `data_encryption_key` 表以載入新增金鑰的 Go 時長（最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可讀取密文，用於回滾時的寫入模式 |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | 設為 `true` 可關閉 Linux 啟動程序加固（禁用 core dump 並將程序標記為不可轉儲）；僅限除錯使用 |

@@ -131,6 +131,88 @@ SELECT EXISTS(
     WHERE squad_id = $1 AND member_type = $2 AND member_id = $3
 ) AS is_member;
 
+-- name: GetSquadMember :one
+SELECT * FROM squad_member
+WHERE squad_id = $1 AND member_type = $2 AND member_id = $3;
+
+-- name: UpdateSquadMemberCustomEnv :one
+-- Replaces a squad member's custom_env map wholesale. custom_env_sealed is the
+-- codec's sealed sibling (agentsecret): non-NULL makes it authoritative and
+-- custom_env then holds '{}'. Only the dedicated member env endpoint writes
+-- these columns (PUT /api/squads/{id}/members/{memberId}/env); AddSquadMember
+-- and the role update never touch them, so every env mutation flows through
+-- one audited path.
+UPDATE squad_member
+SET custom_env = $4, custom_env_sealed = sqlc.narg('custom_env_sealed')::bytea
+WHERE squad_id = $1 AND member_type = $2 AND member_id = $3
+RETURNING *;
+
+-- name: GetSquadAgentMember :one
+-- The agent's member row in a squad, read at task claim to layer its env over
+-- the agent's own. The workspace predicate rides the squad row, so a squad id
+-- from another workspace can never supply env. Archived squads return no row:
+-- archiving a squad retires its per-member env.
+SELECT sm.*
+FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.squad_id = $1
+  AND sm.member_type = 'agent'
+  AND sm.member_id = $2
+  AND s.workspace_id = $3
+  AND s.archived_at IS NULL;
+
+-- name: ListSquadAgentMemberEnvsForAgent :many
+-- Every member row this agent holds across the workspace's live squads, with
+-- its env columns. A member's variables are layered onto the same claim
+-- payload as the agent's own, so a runtime that refuses env overrides on that
+-- payload has to see them before the agent is switched onto it. Archived
+-- squads are excluded: archiving a squad retires its per-member env.
+SELECT sm.*
+FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.member_type = 'agent'
+  AND sm.member_id = @member_id
+  AND s.workspace_id = @workspace_id
+  AND s.archived_at IS NULL;
+
+-- name: CountSquadAgentMemberEnvsForAgent :one
+-- "Carries any member variables" for one agent, as a count over the same
+-- scope ListSquadAgentMemberEnvsForAgent reads. Sealed rows count as present
+-- without decoding: the re-check under the agent row lock only needs to know
+-- the map is non-empty, not what is in it.
+SELECT count(*) FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.member_type = 'agent'
+  AND sm.member_id = @member_id
+  AND s.workspace_id = @workspace_id
+  AND s.archived_at IS NULL
+  AND (sm.custom_env_sealed IS NOT NULL OR sm.custom_env <> '{}'::jsonb);
+
+-- name: LockSquadMemberForEnvUpdate :one
+-- Serializes concurrent writes to one member's env. The update reads the
+-- stored map, resolves the **** sentinel against it and writes the whole map
+-- back, so a read outside the transaction could resurrect a value another
+-- request rotated in between (and audit it as preserved). Taking this lock
+-- first makes read-merge-write atomic per member; the caller reads the row it
+-- locked, never the one it loaded for authorization.
+SELECT * FROM squad_member
+WHERE squad_id = $1 AND member_type = $2 AND member_id = $3
+FOR UPDATE;
+
+-- name: CountSquadMembers :one
+SELECT count(*) FROM squad_member WHERE squad_id = $1;
+
+-- name: GetSquadByAssignee :one
+-- Look up the squad when an issue is assigned to a squad.
+SELECT s.* FROM squad s WHERE s.id = $1 AND s.workspace_id = $2;
+
+-- name: ListSquadsByMember :many
+-- Find all squads a given entity belongs to in a workspace.
+SELECT s.* FROM squad s
+JOIN squad_member sm ON sm.squad_id = s.id
+WHERE s.workspace_id = $1 AND sm.member_type = $2 AND sm.member_id = $3
+ORDER BY s.created_at ASC;
+
 -- name: TransferSquadAssignees :exec
 -- Transfer all issues assigned to a squad to the squad's leader agent.
 UPDATE issue SET assignee_type = 'agent', assignee_id = $2, revision = revision + 1, updated_at = now()

@@ -3839,3 +3839,60 @@ describe("GitHub star daemon relay client validation", () => {
     });
   });
 });
+
+describe("ApiClient squad member env", () => {
+  function respond(body: unknown, status = 200) {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return { client: new ApiClient("https://api.example.test"), fetchMock };
+  }
+
+  it("parses the member list and keeps env metadata", async () => {
+    const { client } = respond([
+      {
+        id: "row-1", squad_id: "squad-1", member_type: "agent", member_id: "agent-1", role: "",
+        created_at: "2026-05-01T00:00:00Z", has_custom_env: true, custom_env_key_count: 3,
+      },
+    ]);
+    const members = await client.listSquadMembers("squad-1");
+    expect(members[0]?.has_custom_env).toBe(true);
+    expect(members[0]?.custom_env_key_count).toBe(3);
+  });
+
+  it("returns an empty member list when the body is malformed", async () => {
+    const { client } = respond({ members: "nope" });
+    expect(await client.listSquadMembers("squad-1")).toEqual([]);
+  });
+
+  it("reads the masked map through the dedicated member env endpoint", async () => {
+    const { client, fetchMock } = respond({
+      squad_id: "squad-1", member_id: "agent-1", custom_env: { API_KEY: "****" },
+    });
+    const env = await client.getSquadMemberEnv("squad-1", "agent-1");
+    expect(env.custom_env).toEqual({ API_KEY: "****" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/squads/squad-1/members/agent-1/env");
+  });
+
+  it("fails the reveal instead of showing an empty editor when the body has no env map", async () => {
+    const { client } = respond({ squad_id: "squad-1", member_id: "agent-1" });
+    await expect(client.getSquadMemberEnv("squad-1", "agent-1")).rejects.toThrow(/malformed env response/);
+  });
+
+  it("PUTs the replacement map and returns the masked map the server stored", async () => {
+    const { client, fetchMock } = respond({
+      squad_id: "squad-1", member_id: "agent-1", custom_env: { KEEP: "****", NEW: "****" },
+    });
+    const env = await client.updateSquadMemberEnv("squad-1", "agent-1", {
+      custom_env: { KEEP: "****", NEW: "fresh" },
+    });
+    expect(env.custom_env).toEqual({ KEEP: "****", NEW: "****" });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.example.test/api/squads/squad-1/members/agent-1/env");
+    expect(init?.method).toBe("PUT");
+    expect(JSON.parse(String(init?.body))).toEqual({ custom_env: { KEEP: "****", NEW: "fresh" } });
+  });
+});

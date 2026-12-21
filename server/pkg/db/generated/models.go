@@ -2228,6 +2228,10 @@ type SquadMember struct {
 	MemberID   pgtype.UUID        `json:"member_id"`
 	Role       string             `json:"role"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	// Member-level environment variables, layered over agent.custom_env when the agent runs as a member of this squad. Holds '{}' while custom_env_sealed is set.
+	CustomEnv []byte `json:"custom_env"`
+	// AES-256-GCM sealed custom_env JSON (agentsecret v1). Authoritative when non-NULL; custom_env then holds '{}'.
+	CustomEnvSealed []byte `json:"custom_env_sealed"`
 }
 
 type SysCronExecution struct {

@@ -43,6 +43,17 @@
     "role_placeholder": "ex.: Revisor, Líder de frontend",
     "add": "Adicionar"
   },
+  "member_env_dialog": {
+    "title": "Variáveis de ambiente",
+    "description": "Injetadas quando {{name}} executa como membro deste squad.",
+    "scope_hint": "Variáveis com o mesmo nome têm precedência sobre as do agente. Execuções fora deste squad não são afetadas.",
+    "masked_hint": "Os valores salvos não são exibidos. Mantenha **** para preservá-los ou digite um novo valor para substituí-los.",
+    "close": "Concluído",
+    "discard_title": "Descartar alterações não salvas?",
+    "discard_description": "Fechar esta caixa de diálogo descarta as variáveis que você modificou.",
+    "keep_editing": "Continuar editando",
+    "discard": "Descartar"
+  },
   "role_editor": {
     "empty": "Adicionar função...",
     "placeholder": "Função (ex.: Revisor)"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "Abrir detalhes do agente",
     "make_leader_tooltip": "Tornar líder do squad",
     "remove_member_tooltip": "Remover do squad",
+    "member_env_tooltip": "Variáveis de ambiente",
     "status_working": "Trabalhando",
     "status_idle": "Ocioso",
     "status_offline": "Offline",

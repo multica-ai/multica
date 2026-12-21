@@ -60,7 +60,7 @@ primary와 복제본의 연결 한도는 서로 독립적입니다. 모든 API �
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 비어 있음(`JWT_SECRET`에서 파생) | 이메일 인증 코드의 HMAC-SHA256 다이제스트용 전용 시크릿(선택). 비어 있으면 HKDF-SHA256으로 `JWT_SECRET`에서 도메인 분리된 32바이트 키를 파생합니다 |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 스쿼드 멤버 `custom_env`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 새로 추가된 키를 확인하기 위해 `data_encryption_key` 테이블을 폴링하는 주기(Go duration, 최소 `1m`) |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 또는 `plaintext`. `plaintext`에서도 암호문은 계속 읽을 수 있으며 롤백용 쓰기 모드로 사용합니다 |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true`로 설정하면 Linux 시작 프로세스 강화(코어 덤프 비활성화 및 non-dumpable 표시)를 끕니다. 디버깅 전용 |

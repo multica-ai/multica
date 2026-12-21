@@ -44,6 +44,31 @@ export interface SquadMember {
   member_id: string;
   role: string;
   created_at: string;
+  // Member-level env metadata for agent members, mirroring the fields on
+  // `Agent`. Values never travel on this resource: reading them requires
+  // `api.getSquadMemberEnv`. Optional for backends predating the column.
+  has_custom_env?: boolean;
+  custom_env_key_count?: number;
+}
+
+/**
+ * Wire shape for the dedicated member env endpoint
+ * (`GET|PUT /api/squads/:id/members/:memberId/env`). Separate from
+ * `SquadMember` so the member resource can never start carrying values.
+ */
+export interface SquadMemberEnvResponse {
+  squad_id: string;
+  member_id: string;
+  custom_env: Record<string, string>;
+}
+
+/**
+ * Body for `PUT /api/squads/:id/members/:memberId/env`. Same contract as
+ * `UpdateAgentEnvRequest`: `"****"` preserves the stored value, and omitted
+ * keys are removed by the server.
+ */
+export interface UpdateSquadMemberEnvRequest {
+  custom_env: Record<string, string>;
 }
 
 export interface SquadActivityLog {

@@ -1085,6 +1085,7 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE issue_id = $1 AND agent_id = $2
   AND status IN ('queued', 'dispatched', 'deferred')
   AND comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id($3::uuid)
+  AND squad_id IS NOT DISTINCT FROM $4::uuid
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -1092,12 +1093,24 @@ type CancelPendingTasksByIssueAndAgentInThreadParams struct {
 	IssueID         pgtype.UUID `json:"issue_id"`
 	AgentID         pgtype.UUID `json:"agent_id"`
 	ThreadCommentID pgtype.UUID `json:"thread_comment_id"`
+	CancelSquadID   pgtype.UUID `json:"cancel_squad_id"`
 }
 
 // Cancel only the not-yet-started plan in the selected thread. Other threads
 // retain their queues; running tasks are stopped explicitly through CancelTask.
+// The squad filter keeps a rerun to the work already queued for the SAME squad
+// (or the squad-less lane, when both the rerun and the row carry no squad):
+// one agent serving two squads has one pending slot per thread, and a rerun
+// of one squad's execution must not cancel the other squad's queued work to
+// take it. A row of a different squad survives and the rerun surfaces the
+// occupied slot instead.
 func (q *Queries) CancelPendingTasksByIssueAndAgentInThread(ctx context.Context, arg CancelPendingTasksByIssueAndAgentInThreadParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, cancelPendingTasksByIssueAndAgentInThread, arg.IssueID, arg.AgentID, arg.ThreadCommentID)
+	rows, err := q.db.Query(ctx, cancelPendingTasksByIssueAndAgentInThread,
+		arg.IssueID,
+		arg.AgentID,
+		arg.ThreadCommentID,
+		arg.CancelSquadID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -8582,9 +8595,13 @@ SET coalesced_comment_ids = (
     ),
     is_leader_task = CASE WHEN $2::uuid IS NOT NULL
         THEN TRUE ELSE is_leader_task END,
-    squad_id = COALESCE($2::uuid, squad_id),
+    squad_id = CASE
+        WHEN $2::uuid IS NOT NULL THEN $2::uuid
+        WHEN $3::uuid IS NOT NULL AND squad_id IS NULL THEN $3::uuid
+        ELSE squad_id
+    END,
     trigger_comment_id = $1::uuid,
-    trigger_summary = COALESCE($3, trigger_summary),
+    trigger_summary = COALESCE($4, trigger_summary),
     -- Re-attribution is ATOMIC (MUL-4302): folding a newly-arrived comment moves the
     -- WHOLE attribution snapshot to that comment's human — person columns, source
     -- label, delegation lineage, rule version, and evidence — computed by the caller
@@ -8592,28 +8609,35 @@ SET coalesced_comment_ids = (
     -- run showing B accountable while still pointing at A's stale source / evidence /
     -- level. accountable comes from the resolved Result (finalizeAttribution already
     -- guaranteed originator ⟹ accountable == originator; the cross-column CHECK backs it).
-    originator_user_id = $4::uuid,
-    accountable_user_id = $5::uuid,
-    originator_source = $6,
-    delegated_from_task_id = $7::uuid,
-    rule_version_id = $8::uuid,
-    trigger_evidence_kind = $9,
-    trigger_evidence_ref_id = $10::uuid,
-    runtime_mcp_overlay = $11,
-    runtime_connected_apps = $12
+    originator_user_id = $5::uuid,
+    accountable_user_id = $6::uuid,
+    originator_source = $7,
+    delegated_from_task_id = $8::uuid,
+    rule_version_id = $9::uuid,
+    trigger_evidence_kind = $10,
+    trigger_evidence_ref_id = $11::uuid,
+    runtime_mcp_overlay = $12,
+    runtime_connected_apps = $13
 WHERE EXISTS (
     SELECT 1 FROM comment WHERE comment.id = $1::uuid FOR KEY SHARE
 )
   AND id = (
     SELECT t.id FROM agent_task_queue t
-    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $13
-      AND t.agent_id = $14
-      -- An unclaimed generic turn can become a leader turn. Never overwrite
-      -- a worker obligation or a different squad's leader context.
+    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $14
+      AND t.agent_id = $15
+      -- Squad role on merge, as described above the query: a run with no
+      -- squad role yet takes the new comment's; otherwise only a role the
+      -- new comment may continue matches. A member turn is never a target
+      -- of leader input.
       AND (
-          $2::uuid IS NULL
-          OR (t.is_leader_task AND t.squad_id = $2::uuid)
-          OR (NOT t.is_leader_task AND t.squad_id IS NULL)
+          ($2::uuid IS NOT NULL AND (
+              (t.is_leader_task AND t.squad_id = $2::uuid)
+              OR (NOT t.is_leader_task AND t.squad_id IS NULL)))
+          OR ($2::uuid IS NULL AND (
+              $3::uuid IS NULL
+              OR (NOT t.is_leader_task AND (
+                  t.squad_id IS NULL
+                  OR t.squad_id = $3::uuid))))
       )
       AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id($1::uuid)
       AND (
@@ -8626,8 +8650,8 @@ WHERE EXISTS (
       -- into it would give a new-HEAD comment old-HEAD review coverage. Empty/
       -- absent head_sha (no linked PR) matches any task, preserving coalescing.
       AND (
-          COALESCE($15::text, '') = ''
-          OR t.context->>'head_sha' = $15::text
+          COALESCE($16::text, '') = ''
+          OR t.context->>'head_sha' = $16::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -8639,6 +8663,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 type MergeCommentIntoPendingTaskParams struct {
 	NewTriggerCommentID     pgtype.UUID `json:"new_trigger_comment_id"`
 	NewLeaderSquadID        pgtype.UUID `json:"new_leader_squad_id"`
+	NewMemberSquadID        pgtype.UUID `json:"new_member_squad_id"`
 	NewTriggerSummary       pgtype.Text `json:"new_trigger_summary"`
 	NewOriginatorUserID     pgtype.UUID `json:"new_originator_user_id"`
 	NewAccountableUserID    pgtype.UUID `json:"new_accountable_user_id"`
@@ -8691,6 +8716,24 @@ type MergeCommentIntoPendingTaskParams struct {
 // index allows only one queued/dispatched task per (issue, agent)) and therefore
 // silently dropped the mismatched-originator comment.
 //
+// Squad role on merge: the queued run keeps the role it was enqueued with,
+// and only a run with no squad role yet takes the one the new comment routes
+// to. A comment routing to a leader turn continues a same-squad leader turn
+// and makes an unclaimed generic turn the leader turn. It never merges into
+// a member turn, not even of the same squad: a queued member obligation is
+// not overwritten by leader input, so that comment defers and is replayed as
+// the leader turn once the member run completes. A comment routing to a
+// squad-member turn folds into a member turn of THAT squad or a generic
+// turn, which then takes the member role. It never folds into a leader
+// turn, of that squad or any other: a leader turn runs under the leader
+// role and that squad's member env, so consuming another squad's delegation
+// there would execute it with the wrong squad's variables. A member turn
+// keeps its member role under a later plain human @mention: that run was
+// already going to execute as the squad's member (its env follows the
+// role), so the folded comment does not demote it. Nothing overwrites a
+// member obligation of another squad or any leader context; when only those
+// match, no row is returned and the caller defers.
+//
 // Returns pgx.ErrNoRows when no queued task exists (it was claimed/started
 // between the dedup check and this call, or the only task is already
 // dispatched/running). The caller must NOT blindly enqueue a fresh task in that
@@ -8702,6 +8745,7 @@ func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeComm
 	row := q.db.QueryRow(ctx, mergeCommentIntoPendingTask,
 		arg.NewTriggerCommentID,
 		arg.NewLeaderSquadID,
+		arg.NewMemberSquadID,
 		arg.NewTriggerSummary,
 		arg.NewOriginatorUserID,
 		arg.NewAccountableUserID,
@@ -10240,7 +10284,19 @@ SET coalesced_comment_ids = (
         SELECT COALESCE(array_agg(DISTINCT e), '{}')
         FROM unnest(array_append(coalesced_comment_ids, $1::uuid)) AS e
         WHERE e IS NOT NULL
-    )
+    ),
+    context = jsonb_set(
+        COALESCE(context, '{}'::jsonb),
+        '{reconcile_only_comment_ids}',
+        (
+            SELECT COALESCE(jsonb_agg(DISTINCT elem), '[]'::jsonb)
+            FROM (
+                SELECT jsonb_array_elements(COALESCE(context->'reconcile_only_comment_ids', '[]'::jsonb)) AS elem
+                UNION ALL
+                SELECT to_jsonb($1::text)
+            ) parked
+        ),
+        true)
 WHERE id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $2
@@ -10293,6 +10349,10 @@ type RegisterPlannedCommentForActiveTaskRow struct {
 // could execute under the first member's identity/connected-apps (MUL-4302).
 // Only claim-receipt statuses (already-built delivered set) are safe planned-id
 // targets.
+// Parked ids are also recorded in context.reconcile_only_comment_ids. A claim
+// that fails and returns the row to the queue must not deliver them on the
+// retry: they were registered against a turn whose squad scope they do not
+// share, and delivering them there would execute them under the wrong squad.
 // Recheck status on the UPDATE target after a concurrent row-lock wait. The
 // subquery can see an active snapshot while completion commits; appending to
 // that completed row would be too late for its completion replay to see it.

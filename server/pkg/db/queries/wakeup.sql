@@ -359,8 +359,19 @@ SELECT EXISTS(
 );
 
 -- name: SetClaimedTaskContext :one
--- Only the claim being answered may change its task's context.
-UPDATE agent_task_queue SET context= @context::jsonb
+-- Only the claim being answered may change its task's context, and only the
+-- wakeup keys it owns: they are merged into the row's CURRENT context, so a
+-- key another writer added after this claim read the row survives. Rebuilding
+-- the whole document from a claim-time snapshot would drop it — the
+-- reconcile-only comment markers a planned registration writes, for example —
+-- while coalesced_comment_ids still holds the parked comment, so a requeued
+-- claim would deliver it to a run whose squad scope it does not share.
+-- A key merely left out of the merge patch also survives, so removals have to
+-- name their keys: dropping them from the patch alone keeps the row's stale
+-- value (a deactivated rule staying in wakeup_chain forever). The subtraction
+-- runs on the MERGED document, so only the caller's keys go, never one a
+-- concurrent writer added between the claim's read and this write.
+UPDATE agent_task_queue SET context = (COALESCE(context, '{}'::jsonb) || @context::jsonb) - COALESCE(sqlc.narg('drop_keys')::text[], '{}'::text[])
 WHERE id= @id AND status='dispatched' AND dispatched_at= @dispatched_at RETURNING *;
 
 -- name: CountActiveIssueRunsOfAgent :one

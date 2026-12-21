@@ -1975,19 +1975,36 @@ func (q *Queries) ReserveWakeupReceipts(ctx context.Context, arg ReserveWakeupRe
 }
 
 const setClaimedTaskContext = `-- name: SetClaimedTaskContext :one
-UPDATE agent_task_queue SET context= $1::jsonb
-WHERE id= $2 AND status='dispatched' AND dispatched_at= $3 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+UPDATE agent_task_queue SET context = (COALESCE(context, '{}'::jsonb) || $1::jsonb) - COALESCE($2::text[], '{}'::text[])
+WHERE id= $3 AND status='dispatched' AND dispatched_at= $4 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
 type SetClaimedTaskContextParams struct {
 	Context      []byte             `json:"context"`
+	DropKeys     []string           `json:"drop_keys"`
 	ID           pgtype.UUID        `json:"id"`
 	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
 }
 
-// Only the claim being answered may change its task's context.
+// Only the claim being answered may change its task's context, and only the
+// wakeup keys it owns: they are merged into the row's CURRENT context, so a
+// key another writer added after this claim read the row survives. Rebuilding
+// the whole document from a claim-time snapshot would drop it — the
+// reconcile-only comment markers a planned registration writes, for example —
+// while coalesced_comment_ids still holds the parked comment, so a requeued
+// claim would deliver it to a run whose squad scope it does not share.
+// A key merely left out of the merge patch also survives, so removals have to
+// name their keys: dropping them from the patch alone keeps the row's stale
+// value (a deactivated rule staying in wakeup_chain forever). The subtraction
+// runs on the MERGED document, so only the caller's keys go, never one a
+// concurrent writer added between the claim's read and this write.
 func (q *Queries) SetClaimedTaskContext(ctx context.Context, arg SetClaimedTaskContextParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, setClaimedTaskContext, arg.Context, arg.ID, arg.DispatchedAt)
+	row := q.db.QueryRow(ctx, setClaimedTaskContext,
+		arg.Context,
+		arg.DropKeys,
+		arg.ID,
+		arg.DispatchedAt,
+	)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,

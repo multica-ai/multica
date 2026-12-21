@@ -1026,12 +1026,19 @@ RETURNING *;
 -- name: CancelPendingTasksByIssueAndAgentInThread :many
 -- Cancel only the not-yet-started plan in the selected thread. Other threads
 -- retain their queues; running tasks are stopped explicitly through CancelTask.
+-- The squad filter keeps a rerun to the work already queued for the SAME squad
+-- (or the squad-less lane, when both the rerun and the row carry no squad):
+-- one agent serving two squads has one pending slot per thread, and a rerun
+-- of one squad's execution must not cancel the other squad's queued work to
+-- take it. A row of a different squad survives and the rerun surfaces the
+-- occupied slot instead.
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
 WHERE issue_id = $1 AND agent_id = $2
   AND status IN ('queued', 'dispatched', 'deferred')
   AND comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(sqlc.narg('thread_comment_id')::uuid)
+  AND squad_id IS NOT DISTINCT FROM sqlc.narg('cancel_squad_id')::uuid
 RETURNING *;
 
 -- name: ReassignPendingAgentTasksToRuntime :one
@@ -2381,6 +2388,24 @@ WHERE context->>'wakeup_id' IS NULL AND issue_id = @issue_id
 -- index allows only one queued/dispatched task per (issue, agent)) and therefore
 -- silently dropped the mismatched-originator comment.
 --
+-- Squad role on merge: the queued run keeps the role it was enqueued with,
+-- and only a run with no squad role yet takes the one the new comment routes
+-- to. A comment routing to a leader turn continues a same-squad leader turn
+-- and makes an unclaimed generic turn the leader turn. It never merges into
+-- a member turn, not even of the same squad: a queued member obligation is
+-- not overwritten by leader input, so that comment defers and is replayed as
+-- the leader turn once the member run completes. A comment routing to a
+-- squad-member turn folds into a member turn of THAT squad or a generic
+-- turn, which then takes the member role. It never folds into a leader
+-- turn, of that squad or any other: a leader turn runs under the leader
+-- role and that squad's member env, so consuming another squad's delegation
+-- there would execute it with the wrong squad's variables. A member turn
+-- keeps its member role under a later plain human @mention: that run was
+-- already going to execute as the squad's member (its env follows the
+-- role), so the folded comment does not demote it. Nothing overwrites a
+-- member obligation of another squad or any leader context; when only those
+-- match, no row is returned and the caller defers.
+--
 -- Returns pgx.ErrNoRows when no queued task exists (it was claimed/started
 -- between the dedup check and this call, or the only task is already
 -- dispatched/running). The caller must NOT blindly enqueue a fresh task in that
@@ -2394,7 +2419,11 @@ SET coalesced_comment_ids = (
     ),
     is_leader_task = CASE WHEN sqlc.narg('new_leader_squad_id')::uuid IS NOT NULL
         THEN TRUE ELSE is_leader_task END,
-    squad_id = COALESCE(sqlc.narg('new_leader_squad_id')::uuid, squad_id),
+    squad_id = CASE
+        WHEN sqlc.narg('new_leader_squad_id')::uuid IS NOT NULL THEN sqlc.narg('new_leader_squad_id')::uuid
+        WHEN sqlc.narg('new_member_squad_id')::uuid IS NOT NULL AND squad_id IS NULL THEN sqlc.narg('new_member_squad_id')::uuid
+        ELSE squad_id
+    END,
     trigger_comment_id = @new_trigger_comment_id::uuid,
     trigger_summary = COALESCE(sqlc.narg('new_trigger_summary'), trigger_summary),
     -- Re-attribution is ATOMIC (MUL-4302): folding a newly-arrived comment moves the
@@ -2422,12 +2451,19 @@ WHERE EXISTS (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
-      -- An unclaimed generic turn can become a leader turn. Never overwrite
-      -- a worker obligation or a different squad's leader context.
+      -- Squad role on merge, as described above the query: a run with no
+      -- squad role yet takes the new comment's; otherwise only a role the
+      -- new comment may continue matches. A member turn is never a target
+      -- of leader input.
       AND (
-          sqlc.narg('new_leader_squad_id')::uuid IS NULL
-          OR (t.is_leader_task AND t.squad_id = sqlc.narg('new_leader_squad_id')::uuid)
-          OR (NOT t.is_leader_task AND t.squad_id IS NULL)
+          (sqlc.narg('new_leader_squad_id')::uuid IS NOT NULL AND (
+              (t.is_leader_task AND t.squad_id = sqlc.narg('new_leader_squad_id')::uuid)
+              OR (NOT t.is_leader_task AND t.squad_id IS NULL)))
+          OR (sqlc.narg('new_leader_squad_id')::uuid IS NULL AND (
+              sqlc.narg('new_member_squad_id')::uuid IS NULL
+              OR (NOT t.is_leader_task AND (
+                  t.squad_id IS NULL
+                  OR t.squad_id = sqlc.narg('new_member_squad_id')::uuid))))
       )
       AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(@new_trigger_comment_id::uuid)
       AND (
@@ -2473,6 +2509,10 @@ RETURNING *;
 -- could execute under the first member's identity/connected-apps (MUL-4302).
 -- Only claim-receipt statuses (already-built delivered set) are safe planned-id
 -- targets.
+-- Parked ids are also recorded in context.reconcile_only_comment_ids. A claim
+-- that fails and returns the row to the queue must not deliver them on the
+-- retry: they were registered against a turn whose squad scope they do not
+-- share, and delivering them there would execute them under the wrong squad.
 -- Recheck status on the UPDATE target after a concurrent row-lock wait. The
 -- subquery can see an active snapshot while completion commits; appending to
 -- that completed row would be too late for its completion replay to see it.
@@ -2481,7 +2521,19 @@ SET coalesced_comment_ids = (
         SELECT COALESCE(array_agg(DISTINCT e), '{}')
         FROM unnest(array_append(coalesced_comment_ids, @comment_id::uuid)) AS e
         WHERE e IS NOT NULL
-    )
+    ),
+    context = jsonb_set(
+        COALESCE(context, '{}'::jsonb),
+        '{reconcile_only_comment_ids}',
+        (
+            SELECT COALESCE(jsonb_agg(DISTINCT elem), '[]'::jsonb)
+            FROM (
+                SELECT jsonb_array_elements(COALESCE(context->'reconcile_only_comment_ids', '[]'::jsonb)) AS elem
+                UNION ALL
+                SELECT to_jsonb(@comment_id::text)
+            ) parked
+        ),
+        true)
 WHERE id = (
     SELECT t.id FROM agent_task_queue t
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id

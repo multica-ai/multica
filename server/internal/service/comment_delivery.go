@@ -16,17 +16,25 @@ import (
 
 // EnqueueAcceptedComment preserves the actor of the accepted comment action,
 // including an editor who differs from the comment's original author.
-func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, issueAssignee bool, squadID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
+//
+// squadID stamps a leader-role run for that squad; memberSquadID stamps a
+// member delegation (no leader role), so the claim path layers that member's
+// env. At most one of the two is set.
+func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, issueAssignee bool, squadID, memberSquadID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
 	if accepted.WorkspaceID != issue.WorkspaceID || accepted.IssueID != issue.ID {
 		return db.AgentTaskQueue{}, fmt.Errorf("accepted comment scope does not match issue")
 	}
-	if issueAssignee && !squadID.Valid {
+	if issueAssignee && !squadID.Valid && !memberSquadID.Valid {
 		if issue.AssigneeID != accepted.AgentID {
 			return db.AgentTaskQueue{}, fmt.Errorf("accepted comment recipient is no longer assigned")
 		}
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, false, pgtype.UUID{}, &accepted)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, &accepted)
+	taskSquadID := squadID
+	if !squadID.Valid && memberSquadID.Valid {
+		taskSquadID = memberSquadID
+	}
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, taskSquadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, &accepted)
 }
 
 func (s *TaskService) attributionForAcceptedComment(ctx context.Context, accepted db.CommentDeliveryObligation, source attribution.Source) (attribution.Result, error) {

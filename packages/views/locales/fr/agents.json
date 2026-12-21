@@ -532,6 +532,7 @@
       "hide_value_aria": "Masquer la valeur",
       "remove_aria": "Supprimer la variable",
       "duplicate_keys_toast": "Clés de variables d'environnement en double",
+       "masked_new_key_hint": "Une variable renommée doit recevoir une nouvelle valeur : les valeurs enregistrées ne sont pas affichées.",
       "saved_toast": "Variables d'environnement enregistrées",
       "save_failed_toast": "Échec de l'enregistrement des variables d'environnement",
       "not_revealed_title_one": "{{count}} variable configurée",
@@ -539,6 +540,8 @@
       "not_revealed_empty": "Aucune variable d'environnement configurée.",
       "not_revealed_hint": "Les valeurs restent masquées jusqu'à ce que vous les affichiez. Chaque affichage et chaque modification sont consignés dans le journal d'audit de l'espace de travail.",
       "reveal_action": "Afficher et modifier",
+      "masked_edit_action": "Modifier les variables",
+      "masked_loading": "Chargement…",
       "revealing": "Affichage…",
       "reveal_failed_toast": "Échec du chargement des valeurs d'environnement",
       "empty_editable": "Aucune variable d’environnement configurée."

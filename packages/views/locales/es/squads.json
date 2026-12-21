@@ -43,6 +43,17 @@
     "role_placeholder": "p. ej., Revisor, Líder de frontend",
     "add": "Añadir"
   },
+  "member_env_dialog": {
+    "title": "Variables de entorno",
+    "description": "Se inyectan cuando {{name}} se ejecuta como miembro de este squad.",
+    "scope_hint": "Las variables con el mismo nombre prevalecen sobre las del agente. Las ejecuciones fuera de este squad no se ven afectadas.",
+    "masked_hint": "Los valores guardados no se muestran. Deja **** para mantenerlos o escribe un valor nuevo para reemplazarlos.",
+    "close": "Listo",
+    "discard_title": "¿Descartar los cambios sin guardar?",
+    "discard_description": "Si cierras este diálogo se descartarán las variables que hayas modificado.",
+    "keep_editing": "Seguir editando",
+    "discard": "Descartar"
+  },
   "role_editor": {
     "empty": "Añadir rol…",
     "placeholder": "Rol (p. ej., Revisor)"
@@ -59,6 +70,7 @@
     "view_agent_tooltip": "Abrir detalle del agente",
     "make_leader_tooltip": "Hacer líder del squad",
     "remove_member_tooltip": "Quitar del squad",
+    "member_env_tooltip": "Variables de entorno",
     "status_working": "Trabajando",
     "status_idle": "Inactivo",
     "status_offline": "Desconectado",

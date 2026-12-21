@@ -75,11 +75,14 @@ func TestConversationRootOwnersReadOnlyRoutingData(t *testing.T) {
 		if i == 1 {
 			squad = newSquad
 		}
+		// A squad on a task row is a leader task's: worker rows carry their
+		// squad only as the member role, which the query reports separately.
 		dbfx.Task(t, agentA, testutil.Cols{
 			"issue_id": issueID, "trigger_comment_id": rootID, "runtime_id": handlerTestRuntimeID(t), "status": "completed", "squad_id": squad,
-			"created_at": time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
-			"context":    testutil.Raw(`jsonb_build_object('large',repeat('x',65536))`),
-			"result":     testutil.Raw(`jsonb_build_object('large',repeat('y',65536))`),
+			"is_leader_task": squad != nil,
+			"created_at":     time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
+			"context":        testutil.Raw(`jsonb_build_object('large',repeat('x',65536))`),
+			"result":         testutil.Raw(`jsonb_build_object('large',repeat('y',65536))`),
 		})
 	}
 	dbfx.Task(t, agentB, testutil.Cols{"issue_id": issueID, "trigger_comment_id": rootID, "runtime_id": handlerTestRuntimeID(t), "status": "failed"})
@@ -141,6 +144,7 @@ func TestConversationRootOwnersReadOnlyRoutingData(t *testing.T) {
 	supplementTask := dbfx.Task(t, agentA, testutil.Cols{
 		"issue_id": issueID, "trigger_comment_id": otherRootID,
 		"runtime_id": handlerTestRuntimeID(t), "status": "completed", "squad_id": newSquad,
+		"is_leader_task": true,
 	})
 	dbfx.Exec(t, `INSERT INTO task_supplement
 		(task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status)

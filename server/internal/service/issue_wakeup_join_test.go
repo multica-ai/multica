@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -297,4 +298,59 @@ func TestChildDoneBackfillKeepsAPendingClose(t *testing.T) {
 	if n := wakeRuns(t, f, w.ID); n != 1 {
 		t.Fatalf("pending closing lost after the backfill: runs=%d condition_state=%q", n, w.ConditionState)
 	}
+}
+
+// A rule deactivated between two claims of the same run hands nothing over on
+// the second claim, and the subtraction must reach the ROW: the merged-context
+// write drops the emptied wakeup_chain key, so the loop guard no longer counts
+// a wakeup that no longer exists. Leaving the stale chain behind (a JSONB
+// merge cannot remove a key the patch omits) kept the dead rule's id in every
+// later decision the run made.
+func TestTurnedOffRuleIsSubtractedFromTheChainContext(t *testing.T) {
+	ctx := context.Background()
+	f, s, issue, agent := conditionFixture(t)
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "chain me"})
+	waiting := wakeWaitingRun(t, f, issue, agent, f.UserID)
+	f.Comment(t, util.UUIDToString(issue), "trigger")
+	wakeTick(t, f, s, w.ID)
+	if notes := wakeClaim(t, f, s, waiting); notes == "" {
+		t.Fatal("the first claim joined nothing")
+	}
+	task, err := f.q.GetAgentTask(ctx, parseTestUUID(t, waiting))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contextHasKey(t, task.Context, "wakeup_chain") {
+		t.Fatalf("precondition: the first claim wrote no chain: %s", task.Context)
+	}
+	wakeRequeue(t, f, s, waiting)
+	if _, err := s.Disable(ctx, issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	if notes := wakeClaim(t, f, s, waiting); notes != "" {
+		t.Fatalf("the run still gets the rule: %q", notes)
+	}
+	task, err = f.q.GetAgentTask(ctx, parseTestUUID(t, waiting))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contextHasKey(t, task.Context, "wakeup_chain") {
+		t.Fatalf("the deactivated rule's chain survived the rewrite: %s", task.Context)
+	}
+	if contextHasKey(t, task.Context, "wakeup_legacy_stripped_joins") {
+		t.Fatalf("the legacy marker survived the rewrite: %s", task.Context)
+	}
+}
+
+func contextHasKey(t *testing.T, raw []byte, key string) bool {
+	t.Helper()
+	if len(raw) == 0 {
+		return false
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode task context: %v", err)
+	}
+	_, ok := doc[key]
+	return ok
 }

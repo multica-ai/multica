@@ -77,6 +77,7 @@ import {
 } from "./schemas";
 import { IssueViewSchema, IssueViewListSchema, SidebarProjectPrefsDocSchema } from "./schemas";
 import type { SidebarIssueAssignee } from "../issues/stores/sidebar-tree-store";
+import { EMPTY_SQUAD_MEMBER_LIST, SquadMemberEnvSchema, SquadMemberListSchema } from "./schemas";
 import {
   ListIssueStatusesResponseSchema,
   IssueStatusEntrySchema,
@@ -2890,5 +2891,53 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("SquadMemberListSchema", () => {
+  const member = {
+    id: "row-1",
+    squad_id: "squad-1",
+    member_type: "agent",
+    member_id: "agent-1",
+    role: "reviewer",
+    created_at: "2026-05-01T00:00:00Z",
+  };
+
+  it("carries env metadata and never a value map", () => {
+    const parsed = SquadMemberListSchema.parse([{ ...member, has_custom_env: true, custom_env_key_count: 2 }]);
+    expect(parsed[0]?.has_custom_env).toBe(true);
+    expect(parsed[0]?.custom_env_key_count).toBe(2);
+    expect(parsed[0]).not.toHaveProperty("custom_env");
+  });
+
+  it("leaves env metadata undefined for a backend that omits it", () => {
+    const parsed = SquadMemberListSchema.parse([member]);
+    expect(parsed[0]?.has_custom_env).toBeUndefined();
+    expect(parsed[0]?.custom_env_key_count).toBeUndefined();
+  });
+
+  it("falls back to an empty list when the body is not a member list", () => {
+    const parsed = parseWithFallback({ members: [] }, SquadMemberListSchema, EMPTY_SQUAD_MEMBER_LIST, {
+      endpoint: "GET /api/squads/:id/members",
+    });
+    expect(parsed).toEqual([]);
+  });
+});
+
+describe("SquadMemberEnvSchema", () => {
+  const env = { squad_id: "squad-1", member_id: "agent-1", custom_env: { API_KEY: "value" } };
+
+  it("accepts a string map, including an empty one", () => {
+    expect(SquadMemberEnvSchema.parse(env).custom_env).toEqual({ API_KEY: "value" });
+    expect(SquadMemberEnvSchema.parse({ ...env, custom_env: {} }).custom_env).toEqual({});
+  });
+
+  it("rejects a body without custom_env so a reveal never reads as empty", () => {
+    expect(SquadMemberEnvSchema.safeParse({ squad_id: "squad-1", member_id: "agent-1" }).success).toBe(false);
+  });
+
+  it("rejects values that are not strings", () => {
+    expect(SquadMemberEnvSchema.safeParse({ ...env, custom_env: { API_KEY: 42 } }).success).toBe(false);
   });
 });

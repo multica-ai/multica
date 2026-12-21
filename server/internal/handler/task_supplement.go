@@ -239,6 +239,7 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		}
 		bound, err := h.bindCommentSteer(ctx, db.BindCommentTaskSupplementParams{
 			RequiredLeaderSquadID: leaderSquadID,
+			RequiredMemberSquadID: trigger.MemberSquadID,
 			TaskID:                taskID, IssueID: issue.ID, AgentID: trigger.Agent.ID, WorkspaceID: issue.WorkspaceID,
 			AuthorType: comment.AuthorType, MaxAgentBindings: maxAgentSteersPerTurn, MaxBindingsPerAgent: maxAgentSteersPerAgentPerTurn,
 			CommentID: comment.ID, AuthorID: comment.AuthorID, ClientRequestID: comment.ID,

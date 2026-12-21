@@ -7,6 +7,7 @@ Agent settings that routinely carry credentials are stored encrypted:
 | `agent.custom_env` | `agent.custom_env_sealed` | `'{}'` |
 | `agent.custom_args` | `agent.custom_args_sealed` | `'[]'` |
 | `agent.mcp_config` | `agent.mcp_config_sealed` | `NULL` |
+| `squad_member.custom_env` | `squad_member.custom_env_sealed` | `'{}'` |
 | `workspace_mcp_server.config` | `workspace_mcp_server.config_sealed` | `NULL` |
 | `agent_task_queue.runtime_mcp_overlay` | in place, as a JSON string `"multica-sealed:v1:…"` | — |
 

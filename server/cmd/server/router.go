@@ -2752,6 +2752,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/members", h.AddSquadMember)
 					r.Delete("/members", h.RemoveSquadMember)
 					r.Patch("/members/role", h.UpdateSquadMemberRole)
+					// Dedicated member env endpoint — the squad analogue of
+					// /api/agents/{id}/env. memberId is the agent id. Admits a
+					// human who manages both the squad and the agent's env;
+					// agent actors are denied and every reveal / write is
+					// audited. See internal/handler/squad_env.go.
+					r.Get("/members/{memberId}/env", h.GetSquadMemberEnv)
+					r.Put("/members/{memberId}/env", h.UpdateSquadMemberEnv)
 				})
 			})
 

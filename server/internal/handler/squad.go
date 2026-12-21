@@ -60,6 +60,12 @@ type SquadMemberResponse struct {
 	MemberID   string `json:"member_id"`
 	Role       string `json:"role"`
 	CreatedAt  string `json:"created_at"`
+	// Member-level env metadata, mirroring has_custom_env /
+	// custom_env_key_count on AgentResponse. The values themselves are never
+	// serialized on this resource: reading them requires the dedicated member
+	// env endpoint, which audits every reveal (squad_env.go).
+	HasCustomEnv      bool `json:"has_custom_env"`
+	CustomEnvKeyCount int  `json:"custom_env_key_count"`
 }
 
 // ── Converters ──────────────────────────────────────────────────────────────
@@ -83,14 +89,26 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 	}
 }
 
-func squadMemberToResponse(m db.SquadMember) SquadMemberResponse {
+// squadMemberToResponse builds a member row for the squad's workspace. The
+// member's env contributes a key count only: the decoded map never reaches
+// the response. The count opens each row's stored value, so with data keys
+// configured but unavailable it reads as none, exactly as AgentResponse does
+// for an agent; the codec helper logs the failure, and the reveal endpoint
+// reports it instead of serving an empty map.
+func (h *Handler) squadMemberToResponse(workspaceID pgtype.UUID, m db.SquadMember) SquadMemberResponse {
+	envKeyCount := 0
+	if customEnv, err := h.squadMemberCustomEnv(m, workspaceID); err == nil {
+		envKeyCount = len(customEnv)
+	}
 	return SquadMemberResponse{
-		ID:         uuidToString(m.ID),
-		SquadID:    uuidToString(m.SquadID),
-		MemberType: m.MemberType,
-		MemberID:   uuidToString(m.MemberID),
-		Role:       m.Role,
-		CreatedAt:  timestampToString(m.CreatedAt),
+		ID:                uuidToString(m.ID),
+		SquadID:           uuidToString(m.SquadID),
+		MemberType:        m.MemberType,
+		MemberID:          uuidToString(m.MemberID),
+		Role:              m.Role,
+		CreatedAt:         timestampToString(m.CreatedAt),
+		HasCustomEnv:      envKeyCount > 0,
+		CustomEnvKeyCount: envKeyCount,
 	}
 }
 
@@ -681,7 +699,7 @@ func (h *Handler) ListSquadMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]SquadMemberResponse, len(members))
 	for i, m := range members {
-		resp[i] = squadMemberToResponse(m)
+		resp[i] = h.squadMemberToResponse(squad.WorkspaceID, m)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -993,7 +1011,7 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, squadMemberToResponse(sm))
+	writeJSON(w, http.StatusCreated, h.squadMemberToResponse(squad.WorkspaceID, sm))
 	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{
 		"squad_id": uuidToString(squad.ID),
 	})
@@ -1134,7 +1152,7 @@ func (h *Handler) UpdateSquadMemberRole(w http.ResponseWriter, r *http.Request) 
 	h.publish(protocol.EventSquadUpdated, workspaceID, "member", requestUserID(r), map[string]any{
 		"squad_id": uuidToString(squad.ID),
 	})
-	writeJSON(w, http.StatusOK, squadMemberToResponse(sm))
+	writeJSON(w, http.StatusOK, h.squadMemberToResponse(squad.WorkspaceID, sm))
 }
 
 // ── Squad Leader Evaluation ──────────────────────────────────────────────────

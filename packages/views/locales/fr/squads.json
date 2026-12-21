@@ -43,6 +43,17 @@
     "role_placeholder": "Par exemple : Relecteur, Responsable frontend",
     "add": "Ajouter"
   },
+  "member_env_dialog": {
+    "title": "Variables d'environnement",
+    "description": "Ces variables sont injectées lorsque « {{name}} » s'exécute comme membre de ce squad.",
+    "scope_hint": "Les variables de même nom remplacent celles de l'agent. Les exécutions en dehors de ce squad ne sont pas concernées.",
+    "masked_hint": "Les valeurs enregistrées ne sont pas affichées. Laissez **** pour les conserver, saisissez une nouvelle valeur pour les remplacer.",
+    "close": "Terminé",
+    "discard_title": "Abandonner les modifications non enregistrées ?",
+    "discard_description": "Fermer cette boîte de dialogue abandonne les variables que vous avez modifiées.",
+    "keep_editing": "Continuer à modifier",
+    "discard": "Abandonner"
+  },
   "role_editor": {
     "empty": "Ajouter un rôle…",
     "placeholder": "Rôle (par exemple : Relecteur)"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "Ouvrir le détail de l'agent",
     "make_leader_tooltip": "Nommer chef du squad",
     "remove_member_tooltip": "Retirer du squad",
+    "member_env_tooltip": "Variables d'environnement",
     "status_working": "Au travail",
     "status_idle": "Au repos",
     "status_offline": "Hors ligne",

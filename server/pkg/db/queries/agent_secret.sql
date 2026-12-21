@@ -63,6 +63,8 @@ SELECT
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NOT NULL)::bigint AS workspace_mcp_sealed,
+    (SELECT COUNT(*) FROM squad_member WHERE custom_env_sealed IS NULL AND custom_env <> '{}'::jsonb)::bigint AS squad_member_env_plaintext,
+    (SELECT COUNT(*) FROM squad_member WHERE custom_env_sealed IS NOT NULL)::bigint AS squad_member_env_sealed,
     (SELECT COUNT(*) FROM agent_task_queue
      WHERE status NOT IN ('completed', 'failed', 'cancelled')
        AND runtime_mcp_overlay IS NOT NULL
@@ -76,6 +78,8 @@ SELECT EXISTS (
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
 ) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
+) OR EXISTS (
+    SELECT 1 FROM squad_member WHERE custom_env_sealed IS NOT NULL
 ) AS present;
 
 -- name: CountSealedAgentSecretsByKey :many
@@ -98,6 +102,10 @@ FROM (
     SELECT (get_byte(config_sealed, 1)::bigint << 24 | get_byte(config_sealed, 2) << 16
             | get_byte(config_sealed, 3) << 8 | get_byte(config_sealed, 4))::bigint
     FROM workspace_mcp_server WHERE length(config_sealed) >= 5
+    UNION ALL
+    SELECT (get_byte(custom_env_sealed, 1)::bigint << 24 | get_byte(custom_env_sealed, 2) << 16
+            | get_byte(custom_env_sealed, 3) << 8 | get_byte(custom_env_sealed, 4))::bigint
+    FROM squad_member WHERE length(custom_env_sealed) >= 5
     UNION ALL
     -- Task overlays are JSON strings "multica-sealed:v1:<unpadded base64>";
     -- the first 8 base64 characters decode to the format byte and key id.
@@ -143,3 +151,24 @@ ORDER BY t.id;
 -- name: ReplaceTaskRuntimeMcpOverlay :execrows
 UPDATE agent_task_queue SET runtime_mcp_overlay = @overlay::jsonb
 WHERE id = @id AND runtime_mcp_overlay = @expected::jsonb;
+
+-- name: ListSquadMemberSecretBatch :many
+-- Squad member env, with the workspace it is sealed for (the squad's).
+SELECT sm.id, s.workspace_id, sm.custom_env, sm.custom_env_sealed
+FROM squad_member sm
+JOIN squad s ON s.id = sm.squad_id
+WHERE sm.id > @after_id
+ORDER BY sm.id
+LIMIT @batch_size;
+
+-- name: SealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env = '{}'::jsonb, custom_env_sealed = @sealed::bytea
+WHERE id = @id AND custom_env_sealed IS NULL AND custom_env = @expected::jsonb;
+
+-- name: UnsealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env = @plain::jsonb, custom_env_sealed = NULL
+WHERE id = @id AND custom_env_sealed = @expected_sealed::bytea;
+
+-- name: ResealSquadMemberCustomEnv :execrows
+UPDATE squad_member SET custom_env_sealed = @sealed::bytea
+WHERE id = @id AND custom_env_sealed = @expected_sealed::bytea;

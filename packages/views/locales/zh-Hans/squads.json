@@ -43,6 +43,17 @@
     "role_placeholder": "例如：审查者、前端负责人",
     "add": "添加"
   },
+  "member_env_dialog": {
+    "title": "环境变量",
+    "description": "{{name}} 以本小队成员身份运行时注入。",
+    "scope_hint": "同名变量优先于智能体自身的环境变量，且不影响它在其他小队或独立运行时的环境。",
+    "masked_hint": "已保存的值不会显示。保留 **** 表示不修改，输入新值即可替换。",
+    "close": "完成",
+    "discard_title": "放弃未保存的修改？",
+    "discard_description": "关闭后会丢弃已修改但未保存的环境变量。",
+    "keep_editing": "继续编辑",
+    "discard": "放弃"
+  },
   "role_editor": {
     "empty": "添加角色...",
     "placeholder": "角色（例如：审查者）"
@@ -61,6 +72,7 @@
     "view_agent_tooltip": "打开智能体详情",
     "make_leader_tooltip": "设为队长",
     "remove_member_tooltip": "从小队移除",
+    "member_env_tooltip": "环境变量",
     "status_working": "运行中",
     "status_idle": "空闲",
     "status_offline": "离线",
