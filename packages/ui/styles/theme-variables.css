@@ -30,7 +30,7 @@
     --shadow-page: var(--page-shadow, 0 0 #0000);
     --shadow-board-card: var(--board-card-shadow, var(--surface-shadow));
 
-    --color-page-border: var(--page-border-color, var(--surface-border));
+    --color-page-border: var(--page-border-color, color-mix(in oklab, var(--surface-border), var(--foreground) 2%));
     --color-floating-border: var(--floating-border-color, color-mix(in oklab, var(--surface-border), var(--foreground) 6%));
     --color-menu-item-hover: var(--menu-item-hover-background, var(--accent));
     --color-menu-item-hover-foreground: var(--menu-item-hover-color, var(--accent-foreground));
