@@ -53,7 +53,7 @@ func planReadsAll(plan, table string) bool {
 		strings.HasSuffix(plan, "Seq Scan on "+table)
 }
 
-// Migrations 958 and 959. The daemon's local PR poll intersected the
+// Migrations 962 and 963. The daemon's local PR poll intersected the
 // workspace's PRs with every open/draft PR on the platform, and workspace
 // teardown found the workspace's activity without an issue among every
 // workspace's such rows.
@@ -136,7 +136,7 @@ func TestLocalOpenPRAndUnlinkedActivityIndexMigrations(t *testing.T) {
 		t.Fatalf("fixture no longer reproduces the read of every workspace's unlinked activity:\n%s", plan)
 	}
 
-	versions := []string{"958_github_pr_local_open_workspace_index", "959_activity_log_unlinked_workspace_index"}
+	versions := []string{"962_github_pr_local_open_workspace_index", "963_activity_log_unlinked_workspace_index"}
 	newIndexes := []string{"idx_github_pull_request_local_open_workspace", "idx_activity_log_unlinked_workspace"}
 	options := runOptions{
 		Direction:             "up",

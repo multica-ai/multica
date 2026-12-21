@@ -748,7 +748,7 @@ WHERE channel_media_pending_object.workspace_id = $1
 // Issue and comment reactions, and activity on an issue, were deleted page by
 // page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
 // agent environment audit rows. idx_activity_log_unlinked_workspace (migration
-// 959) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+// 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
 // idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
 // Through the autopilot: webhook_delivery has no index on workspace_id, and
 // every delivery belongs to one of the workspace's autopilots.

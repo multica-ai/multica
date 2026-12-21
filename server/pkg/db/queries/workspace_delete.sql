@@ -435,7 +435,7 @@ deleted_comment_delivery_obligations AS (
 -- Issue and comment reactions, and activity on an issue, were deleted page by
 -- page (deleteWorkspaceIssueLeaves). What is left is activity with no issue: the
 -- agent environment audit rows. idx_activity_log_unlinked_workspace (migration
--- 959) indexes exactly those rows by workspace; the issue_id IS NULL entries of
+-- 963) indexes exactly those rows by workspace; the issue_id IS NULL entries of
 -- idx_activity_log_issue_keyset hold every workspace's (MUL-11712).
 deleted_unlinked_activity AS (
     DELETE FROM activity_log WHERE workspace_id = $1 AND issue_id IS NULL
