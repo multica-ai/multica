@@ -501,6 +501,13 @@ func (h *Hub) HasLocalSubscribers(scopeType, scopeID string) bool {
 	return ok
 }
 
+// HasLocalClients reports whether at least one local client is connected.
+func (h *Hub) HasLocalClients() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients) > 0
+}
+
 // LocalScopes returns the set of scopes currently active on this node.
 // Snapshot only — callers must not assume thread-stability.
 func (h *Hub) LocalScopes() []scopeKey {
