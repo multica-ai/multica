@@ -75,7 +75,6 @@ func run() error {
 		slog.Info("departed member assets retired", append(attrs,
 			"agents_archived", len(retired.ArchivedAgents),
 			"tasks_cancelled", len(retired.CancelledTasks),
-			"product_agents_transferred", len(retired.TransferredAgents),
 			"autopilots_paused", len(retired.PausedAutopilots),
 			"issue_wakeups_disabled", retired.DisabledWakeups,
 			"chat_wakeups_ended", retired.EndedChatWakeups,
@@ -106,11 +105,7 @@ func retire(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, holder
 		return service.RetiredMemberAssets{}, err
 	}
 
-	heir, err := service.MemberAssetHeir(ctx, qtx, holder.WorkspaceID, holder.UserID, pgtype.UUID{})
-	if err != nil {
-		return service.RetiredMemberAssets{}, err
-	}
-	retired, err := service.RetireMemberAssets(ctx, qtx, holder.WorkspaceID, holder.UserID, pgtype.UUID{}, heir)
+	retired, err := service.RetireMemberAssets(ctx, qtx, holder.WorkspaceID, holder.UserID, pgtype.UUID{})
 	if err != nil {
 		return service.RetiredMemberAssets{}, err
 	}

@@ -2646,7 +2646,6 @@ type DirectChatSendResult struct {
 	InitialTitle       string
 }
 
-var ErrChatSessionAlreadyStarted = errors.New("chat session already has a user message")
 
 // SendDirectChatMessage atomically persists one web/mobile direct-chat turn:
 // the owning task (which claims its own input batch via chat_input_task_id), the
@@ -2816,21 +2815,6 @@ func (s *TaskService) sendDirectChatMessage(
 		}
 		out.Task = task
 
-		// Adopt the onboarding kickoff, if this session still has an unowned one.
-		// It is written by OpenMikaOnboardingChat with no task, so this is the
-		// only thing that ever delivers it to a runtime — and it must happen
-		// before the member's own row is written, so the batch reads as
-		// "context, then their message" once ordered by created_at.
-		//
-		// A no-op for every other session: only Mika onboarding writes that kind,
-		// and only the first send of one finds it unowned.
-		if err := qtx.AdoptOrphanOnboardingKickoff(ctx, db.AdoptOrphanOnboardingKickoffParams{
-			ChatSessionID: session.ID,
-			TaskID:        task.ID,
-		}); err != nil {
-			return fmt.Errorf("adopt onboarding kickoff: %w", err)
-		}
-
 		// Initialize an explicitly empty Chat before inserting its first public
 		// user message. The CAS query also protects a manual rename and competing
 		// first send; keeping it in this transaction prevents a title-only commit.
@@ -2937,91 +2921,6 @@ func (s *TaskService) sendDirectChatMessage(
 	// Notify only after commit. See EnqueueTaskForIssue for ordering rationale.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, out.Task)
 	s.NotifyTaskEnqueued(ctx, out.Task)
-	return &out, nil
-}
-
-// MikaOnboardingOpenResult carries the two rows that open a Mika conversation.
-type MikaOnboardingOpenResult struct {
-	// Kickoff is the hidden product context. It is written WITHOUT a task —
-	// the member's first real send adopts it (AdoptOrphanOnboardingKickoff).
-	Kickoff db.ChatMessage
-	// Opening is what the member reads, already final. No agent produced it,
-	// so it carries no task id, no elapsed time, and nothing to regenerate.
-	Opening db.ChatMessage
-}
-
-// OpenMikaOnboardingChat writes a Mika conversation's first two rows in one
-// transaction: the hidden kickoff and the product-authored opening the member
-// sees (MUL-5827). Nothing is enqueued — this used to be a full chat task, and
-// the member waited out a runtime cold start to read a reply the product had
-// already decided word for word.
-//
-// "Session is still empty" is enforced under the chat-session lock, so retries,
-// React double-submits, and two clients racing the same session still produce
-// at most one opening. The kickoff row is what makes that check work: it is a
-// role='user' row, so ChatSessionHasUserMessage sees it exactly as it saw the
-// old kickoff turn.
-func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.ChatSession, kickoff, opening string) (*MikaOnboardingOpenResult, error) {
-	var out MikaOnboardingOpenResult
-	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		// Same lock and lock ORDER as the send path, so an opening racing a
-		// first send or a runtime rebind serializes instead of deadlocking.
-		if _, err := qtx.LockChatSessionForRuntimeBind(ctx, session.ID); err != nil {
-			return fmt.Errorf("lock chat session: %w", err)
-		}
-		current, err := qtx.GetChatSession(ctx, session.ID)
-		if err != nil {
-			return fmt.Errorf("reload chat session: %w", err)
-		}
-		if current.Status != "active" {
-			return ErrChatSessionArchived
-		}
-		hasUserMessage, err := qtx.ChatSessionHasUserMessage(ctx, session.ID)
-		if err != nil {
-			return fmt.Errorf("check chat session input: %w", err)
-		}
-		if hasUserMessage {
-			return ErrChatSessionAlreadyStarted
-		}
-
-		kickoffRow, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: session.ID,
-			Role:          "user",
-			Content:       kickoff,
-			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindOnboardingKickoff, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("create onboarding kickoff: %w", err)
-		}
-		out.Kickoff = kickoffRow
-
-		// Ordered one microsecond after the kickoff — see the query comment for
-		// why a shared transaction timestamp is not good enough here.
-		openingRow, err := qtx.CreateMikaOnboardingOpening(ctx, db.CreateMikaOnboardingOpeningParams{
-			ID:               dbid.NewV7(),
-			ChatSessionID:    session.ID,
-			KickoffCreatedAt: kickoffRow.CreatedAt,
-			Content:          opening,
-		})
-		if err != nil {
-			return fmt.Errorf("create onboarding opening: %w", err)
-		}
-		out.Opening = openingRow
-
-		if err := qtx.TouchChatSession(ctx, session.ID); err != nil {
-			return fmt.Errorf("touch chat session: %w", err)
-		}
-		return nil
-	}); err != nil {
-		if !errors.Is(err, ErrChatSessionAlreadyStarted) {
-			slog.Error("mika onboarding open failed",
-				"chat_session_id", util.UUIDToString(session.ID),
-				"agent_id", util.UUIDToString(session.AgentID),
-				"error", err)
-		}
-		return nil, err
-	}
 	return &out, nil
 }
 
@@ -3689,21 +3588,13 @@ func (s *TaskService) settleQueuedChatInput(
 	return cancelled, nil
 }
 
-// deleteUserChatInput removes a cancelled/edited turn's member-typed input and
-// releases any onboarding kickoff the turn had adopted — onto the session's
-// next queued turn when there is one, otherwise back to unowned (MUL-5827).
-// The two must happen together: deleting the input while leaving the kickoff
-// bound to the dead task would strand the onboarding context on a run that
-// will never happen.
+// deleteUserChatInput removes a cancelled/edited turn's member-typed input.
 //
 // Files still bound to the input are deleted with it (no foreign key cascades
 // them any more, MUL-11572); their URLs are returned so the caller can delete
 // the stored objects after commit. Callers that restore a draft detach the
 // files first, so they get none back.
 func deleteUserChatInput(ctx context.Context, qtx *db.Queries, inputOwnerID pgtype.UUID) (db.ChatMessage, []string, error) {
-	if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, inputOwnerID); err != nil {
-		return db.ChatMessage{}, nil, fmt.Errorf("release onboarding kickoff: %w", err)
-	}
 	input, err := qtx.LockUserChatInputByTask(ctx, inputOwnerID)
 	if err != nil {
 		return db.ChatMessage{}, nil, err
@@ -5700,28 +5591,6 @@ func (s *TaskService) writeChatCompletionOutcome(ctx context.Context, qtx *db.Qu
 	case !isEmpty:
 		params.Content = redact.Text(body)
 		// message_kind left NULL → COALESCE defaults to 'message'.
-		//
-		// The one exception is now a deploy-window case. The server writes the
-		// opening directly (MUL-5827), so no new task ever produces one — but a
-		// kickoff task enqueued by the previous server can still be claimed by
-		// this one, and its reply IS that member's opening. Leaving it a plain
-		// 'message' would permanently cost that session its starter cards.
-		//
-		// Gated on "the batch is a kickoff and nothing else", which is precisely
-		// the old shape: the new kickoff rides in alongside a real member
-		// message, and stamping that turn would render the cards a second time
-		// under a reply that is not an opening.
-		//
-		// Keyed on chatInputOwnerID, not task.ID: an auto-retry clone gets a
-		// fresh id while inheriting the root's chat_input_task_id (MUL-4351),
-		// and the kickoff user row stays bound to the root.
-		openingOnly, err := qtx.TaskInputIsOnboardingKickoffOnly(ctx, chatInputOwnerID(task))
-		if err != nil {
-			return nil, fmt.Errorf("check onboarding kickoff input: %w", err)
-		}
-		if openingOnly.Bool {
-			params.MessageKind = pgtype.Text{String: protocol.ChatMessageKindOnboardingOpening, Valid: true}
-		}
 	case pendingAttachments > 0:
 		// Image/file-only reply: a real 'message' outcome with empty text — the
 		// attachment cards ARE the response, so it must not read as no_response.
@@ -6133,22 +6002,6 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// be claimed between the status flip and this row, placing its user input
 		// before the failure it follows.
 		if t.ChatSessionID.Valid && retried == nil {
-			// This turn is dead, so anything it owned has to move on. An adopted
-			// onboarding kickoff would otherwise stay bound to a task that will
-			// never run again: the next turn would reach Mika with no onboarding
-			// context and no record that she had already greeted the member, and
-			// she would introduce herself a second time (MUL-5827). The query
-			// hands it to the session's next queued turn — including one the
-			// member queued while THIS turn was still running, which adoption at
-			// send time could not have caught.
-			//
-			// Gated on retried == nil on purpose. A retry child inherits the
-			// root's chat_input_task_id, and the kickoff stays bound to that
-			// root, so the retry still reads it — releasing here would strip
-			// the context off a turn that is about to run.
-			if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(t)); err != nil {
-				return fmt.Errorf("release onboarding kickoff: %w", err)
-			}
 			if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
 				ID:            dbid.NewV7(),
 				ChatSessionID: t.ChatSessionID,
@@ -8055,12 +7908,12 @@ func (s *TaskService) skillsWithFiles(ctx context.Context, skills []db.Skill) ([
 // It fails closed on a workspace-skill read error for the reason in
 // LoadAgentSkills: a bundle set built from a partial read is indistinguishable
 // from a correct one.
-func (s *TaskService) LoadAgentSkillBundles(ctx context.Context, agentID pgtype.UUID, agentSystemKey string, legacyRedirects bool) ([]AgentSkillData, []AgentSkillRefData, error) {
+func (s *TaskService) LoadAgentSkillBundles(ctx context.Context, agentID pgtype.UUID, legacyRedirects bool) ([]AgentSkillData, []AgentSkillRefData, error) {
 	skills, err := s.LoadAgentSkills(ctx, agentID)
 	if err != nil {
 		return nil, nil, err
 	}
-	skills = append(skills, s.BuiltinSkills(agentSystemKey, legacyRedirects)...)
+	skills = append(skills, s.BuiltinSkills(legacyRedirects)...)
 	bundles, refs := BuildAgentSkillBundles(skills)
 	return bundles, refs, nil
 }

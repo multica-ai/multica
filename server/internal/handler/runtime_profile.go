@@ -454,13 +454,7 @@ const maxReportedBlockingAgents = 20
 // agents that were working fine, is exactly the damage worth preventing
 // (GH #8456).
 // agents is the bounded sample the query returned; its first row carries the
-// full-set totals every caller here needs.
-//
-// The recovery paths come from those totals, never from the sample. Which rows
-// survive the LIMIT is arbitrary with respect to class — twenty ordinary agents
-// sorting first push the one Mika to position 21 — so advice derived from the
-// visible rows would tell the user to archive blockers that cannot be archived,
-// which is the defect this whole change set removes.
+// exact pre-LIMIT blocker count.
 func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgentsByProfileRow) map[string]any {
 	if len(agents) == 0 {
 		// Caller only builds a refusal when there is at least one blocker.
@@ -469,18 +463,10 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 			"code":  "runtime_profile_has_active_agents",
 		}
 	}
-	summary := agents[0]
-	total := summary.TotalCount
-
-	classes := map[blockingAgentClass]bool{
-		blockingAgentUser:        summary.UserCount > 0,
-		blockingAgentMika:        summary.MikaCount > 0,
-		blockingAgentOtherSystem: summary.OtherSystemCount > 0,
-	}
+	total := agents[0].TotalCount
 
 	named := make([]string, 0, maxNamedBlockingAgents)
 	for _, a := range agents {
-		class := blockingAgentClassFromKey(a.BlockerClass)
 		if len(named) >= maxNamedBlockingAgents {
 			continue
 		}
@@ -488,7 +474,7 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 		if a.RuntimeCustomName.Valid && strings.TrimSpace(a.RuntimeCustomName.String) != "" {
 			runtimeName = a.RuntimeCustomName.String
 		}
-		named = append(named, blockingAgentLabel(a.Name, runtimeName, a.RuntimeStatus, class))
+		named = append(named, fmt.Sprintf("%q on %q (%s)", a.Name, runtimeName, a.RuntimeStatus))
 	}
 	listed := strings.Join(named, ", ")
 	if remaining := total - int64(len(named)); remaining > 0 {
@@ -500,18 +486,12 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 		subject = fmt.Sprintf("the custom runtime profile %q", profileName)
 	}
 
-	remedies := blockingAgentRemedies(classes, blockingAgentScopeProfile)
-	if len(remedies) == 0 {
-		remedies = []string{"None of them can be released from here."}
-	}
-
 	resp := make([]map[string]any, len(agents))
 	for i, a := range agents {
 		resp[i] = map[string]any{
 			"id":           uuidToString(a.ID),
 			"name":         a.Name,
 			"kind":         a.Kind,
-			"system_key":   textToPtr(a.SystemKey),
 			"runtime_id":   uuidToString(a.RuntimeID),
 			"runtime_name": a.RuntimeName,
 			// Deliberately separate from runtime_name: a client that renders
@@ -521,12 +501,14 @@ func profileDeleteBlockedByAgents(profileName string, agents []db.ListActiveAgen
 		}
 	}
 
-	sentences := append([]string{fmt.Sprintf(
-		"cannot delete %s: %d active agent(s) are still bound to its runtimes — %s.",
-		subject, total, listed,
-	)}, remedies...)
-	sentences = append(sentences,
-		"Deleting this profile removes its runtime on every machine that registered it, so agents on a machine you did not intend to touch will be affected too.")
+	sentences := []string{
+		fmt.Sprintf(
+			"cannot delete %s: %d active agent(s) are still bound to its runtimes — %s.",
+			subject, total, listed,
+		),
+		"Reassign or archive them first.",
+		"Deleting this profile removes its runtime on every machine that registered it, so agents on a machine you did not intend to touch will be affected too.",
+	}
 
 	return map[string]any{
 		"error":         strings.Join(sentences, " "),

@@ -414,16 +414,6 @@ const (
 	// without any text reply — a visible, deliberate terminal outcome rather
 	// than a silently-dropped turn (MUL-4351).
 	ChatMessageKindNoResponse = "no_response"
-	// ChatMessageKindOnboardingKickoff is the server-authored, hidden first
-	// turn used to start Mika's onboarding conversation. It is persisted so
-	// the runtime receives a normal immutable chat input batch. User-facing
-	// APIs filter it out; clients also ignore the kind defensively.
-	ChatMessageKindOnboardingKickoff = "onboarding_kickoff"
-	// ChatMessageKindOnboardingOpening marks the assistant reply produced by
-	// the onboarding kickoff. The kickoff row itself never reaches clients, so
-	// the opening self-describes: chat renders the starter cards under this
-	// kind instead of quick-action chips (MUL-5765).
-	ChatMessageKindOnboardingOpening = "onboarding_opening"
 	// ChatMessageKindWakeup is the server-authored input of a turn a chat
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.

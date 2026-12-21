@@ -847,20 +847,9 @@ RETURNING task.*;
 -- still cascades, deleting a row first would take its files with it before
 -- their URLs are read, and once it no longer does, the lock waits for a
 -- writer binding a file to it.
---
--- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
--- first real turn owns two user rows — the member's message and the adopted
--- kickoff — so an unqualified delete would take the kickoff with it. That row
--- is the only copy of the onboarding context and of "you have already greeted
--- them", so losing it makes Mika introduce herself a second time, and the
--- restored row would be an arbitrary one of the two: cancel could hand the
--- member the product's internal prompt as their restored draft, and silently
--- drop what they actually typed. Callers release the kickoff separately
--- (ReleaseOnboardingKickoffFromTask) so the next send re-adopts it.
 SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
-  AND message.message_kind <> 'onboarding_kickoff'
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
@@ -873,48 +862,6 @@ FOR UPDATE OF message;
 
 -- name: DeleteChatMessagesByID :exec
 DELETE FROM chat_message WHERE id = ANY(@ids::uuid[]);
-
--- name: ReleaseOnboardingKickoffFromTask :exec
--- Hands an adopted kickoff on to the session's next un-started turn when its
--- own turn dies (terminal failure, cancel, edit), falling back to unowned when
--- there is no such turn.
---
--- Handing off rather than simply clearing to NULL is what closes the queued
--- successor case. Adoption happens inside a send's transaction, so a message
--- queued WHILE the kickoff's turn was still running found nothing to adopt and
--- never gets another chance: clearing to NULL would leave that already-sealed
--- turn to execute with no onboarding skill, no profile block, and no record
--- that Mika had already greeted the member — exactly the double-introduction
--- this design exists to prevent — while a later message could pick the kickoff
--- up instead, delivering the context to the wrong turn.
---
--- Target restrictions, each load-bearing:
---   * status = 'queued' only. A dispatched/running turn has already had its
---     prompt built from its input batch, so joining it now would consume the
---     kickoff without ever delivering it.
---   * chat_input_task_id = id selects roots that own their own input batch. A
---     retry child names its root instead, and the kickoff is already reachable
---     through that root, so a retry must not be re-targeted.
---   * regenerate_quick_actions_for IS NULL skips background suggestion passes,
---     which carry no user input and are invisible in the transcript.
---
--- Ordering matches the shared visible-head selector above ListChatMessages, so
--- the kickoff lands on whichever turn the member will actually see run next.
-UPDATE chat_message
-SET task_id = (
-    SELECT successor.id
-    FROM agent_task_queue AS successor
-    WHERE successor.chat_session_id = chat_message.chat_session_id
-      AND successor.status = 'queued'
-      AND successor.chat_input_task_id = successor.id
-      AND successor.regenerate_quick_actions_for IS NULL
-      AND successor.id <> $1
-    ORDER BY successor.priority DESC, successor.created_at ASC, successor.id ASC
-    LIMIT 1
-)
-WHERE task_id = $1
-  AND role = 'user'
-  AND message_kind = 'onboarding_kickoff';
 
 -- name: ListChatMessages :many
 -- IMPORTANT: the visible-head selector below is also used by
@@ -1112,14 +1059,6 @@ WITH latest_visible AS (
     WHERE claimed_input.task_id = @task_id
       AND claimed_input.role = 'user'
       AND NOT claimed_input.channel_ingested
-      -- The adopted onboarding kickoff is never a visible row, so it has no
-      -- turn boundary to correct — and reanchoring it would actively break the
-      -- one thing its position controls. It is deliberately older than the
-      -- member's message so the runtime reads "context, then their words";
-      -- moving it to dispatch time reverses that, and because the batch's two
-      -- rows would then share one timestamp, their order falls to random UUIDs
-      -- (MUL-5827).
-      AND claimed_input.message_kind <> 'onboarding_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -1145,10 +1084,6 @@ SET created_at = sqlc.arg('assistant_created_at')::timestamptz + interval '1 mic
 WHERE queued_input.chat_session_id = $1
   AND queued_input.role = 'user'
   AND NOT queued_input.channel_ingested
-  -- Same exclusion, same reason as ReanchorClaimedDirectChatInput: the hidden
-  -- kickoff has no visible position to fix, and moving it would put the
-  -- product's context after the member's message inside one input batch.
-  AND queued_input.message_kind <> 'onboarding_kickoff'
   AND queued_input.created_at <= sqlc.arg('assistant_created_at')::timestamptz
   AND EXISTS (
     SELECT 1
@@ -1749,87 +1684,6 @@ WHERE task_id = $1 AND role = 'assistant'
 ORDER BY created_at DESC
 LIMIT 1;
 
--- name: TaskInputIsOnboardingKickoffOnly :one
--- Whether this input batch is a kickoff and NOTHING else — the shape only a
--- pre-MUL-5827 opening task has, where the kickoff was a turn of its own.
---
--- Reachable exclusively during a rolling deploy: a kickoff task enqueued by the
--- old server and claimed by the new one. The reply to it is still that member's
--- opening, so it still has to be stamped, or their session permanently renders
--- without the starter cards (the kind is persisted; nothing recomputes it).
---
--- The "and nothing else" half is what makes this safe to keep: an input batch
--- that pairs the kickoff with a real member message is the NEW shape, and
--- stamping that turn would render the starter cards a second time under a reply
--- that is not an opening.
---
--- Delete this once no pre-deploy kickoff tasks can still be in flight; nothing
--- creates this shape any more.
---
--- $1 is the INPUT-OWNING task id — COALESCE(task.chat_input_task_id, task.id),
--- i.e. chatInputOwnerID — never a retry clone's own id, since the whole retry
--- chain consumes the root's input batch (MUL-4351).
-SELECT
-    EXISTS (
-        SELECT 1 FROM chat_message AS kickoff
-        WHERE kickoff.task_id = sqlc.arg(task_id)
-          AND kickoff.role = 'user'
-          AND kickoff.message_kind = 'onboarding_kickoff'
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM chat_message AS typed
-        WHERE typed.task_id = sqlc.arg(task_id)
-          AND typed.role = 'user'
-          AND typed.message_kind <> 'onboarding_kickoff'
-    ) AS kickoff_only;
-
--- name: CreateMikaOnboardingOpening :one
--- Mika's opening reply, written by the server rather than produced by an agent
--- run (MUL-5827). Paired with the hidden kickoff row in one transaction, which
--- is why created_at is derived instead of defaulted: now() is the TRANSACTION
--- timestamp, so both rows would land on the identical microsecond, and the
--- session-list LATERAL picks the last message with `ORDER BY created_at DESC
--- LIMIT 1` and no tiebreaker (ids are random UUIDs, not monotonic). A tie there
--- can select the kickoff, whose kind makes buildChatLastMessage return nil — so
--- a session that onboarded perfectly reports no last message and the "Start
--- with Mika" recovery card reappears. One microsecond makes the order total.
---
--- task_id stays NULL: no agent run produced this row, and nothing may treat it
--- as a turn to regenerate or resume.
---
--- Locks the session FOR KEY SHARE as CreateChatMessage does (MUL-11572).
-INSERT INTO chat_message (chat_session_id, role, content, message_kind, created_at, id)
-SELECT
-    sqlc.arg(chat_session_id),
-    'assistant',
-    sqlc.arg(content),
-    'onboarding_opening',
-    sqlc.arg(kickoff_created_at)::timestamptz + interval '1 microsecond',
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-WHERE EXISTS (
-    SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.arg(chat_session_id) FOR KEY SHARE
-)
-RETURNING *;
-
--- name: AdoptOrphanOnboardingKickoff :exec
--- Hands the session's unowned kickoff row to the member's first real turn.
---
--- The kickoff is written with no task_id (nothing runs for the opening any
--- more), so it would never reach a runtime on its own. Adopting it into the
--- first send's input batch is what carries the onboarding skill instruction and
--- the profile block into the run that does the first real work — and, because
--- the kickoff quotes the opening the member already read, what stops Mika from
--- introducing herself a second time.
---
--- Idempotent by construction: exactly one such row can exist per session, and
--- the task_id IS NULL predicate means later sends adopt nothing.
-UPDATE chat_message
-SET task_id = $2
-WHERE chat_session_id = $1
-  AND role = 'user'
-  AND message_kind = 'onboarding_kickoff'
-  AND task_id IS NULL;
-
 -- name: GetLatestAssistantChatMessageForSession :one
 -- The session's most recent assistant turn, used as the regeneration target
 -- when the user clicks "refresh" on the quick-actions row (MUL-5149). Only rows
@@ -1853,10 +1707,10 @@ RETURNING *;
 
 -- name: GetOldestActiveChatSessionForCreatorAgent :one
 -- Identity for "this member's conversation with this agent", independent of
--- the session title. Mika's onboarding session used to be matched on its
--- localized title from the client, which made the lookup both racy and
--- language-dependent. Oldest wins so the answer stays stable once a member
--- has opened more than one session with the same agent.
+-- the session title. Used by the M1 legacy desktop onboarding compatibility
+-- shim so retries reuse the member's existing active session. Oldest wins so
+-- the answer stays stable once a member has opened more than one session with
+-- the same agent.
 SELECT * FROM chat_session
 WHERE workspace_id = $1
   AND creator_id = $2

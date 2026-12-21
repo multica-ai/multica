@@ -176,7 +176,7 @@ const archiveAgentsByOwner = `-- name: ArchiveAgentsByOwner :many
 UPDATE agent
 SET archived_at = now(), archived_by = $1, updated_at = now()
 WHERE workspace_id = $2 AND owner_id = $3 AND archived_at IS NULL
-  AND (system_key IS NULL OR system_key = '')
+  AND kind = 'user'
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -189,9 +189,8 @@ type ArchiveAgentsByOwnerParams struct {
 // Archives every active user agent a departing member owns in the workspace,
 // wherever it runs. ArchiveAgentsByRuntime only reaches the member's own
 // runtimes, so an agent they own on a colleague's public runtime would keep
-// running their instructions and configuration after they are gone. System
-// agents are exempt for the same reason as there; their ownership is handed
-// over instead (TransferProductAgentsOwner).
+// running their instructions and configuration after they are gone. Hidden
+// kind='system' builder carriers are left to runtime teardown.
 func (q *Queries) ArchiveAgentsByOwner(ctx context.Context, arg ArchiveAgentsByOwnerParams) ([]Agent, error) {
 	rows, err := q.db.Query(ctx, archiveAgentsByOwner, arg.ArchivedBy, arg.WorkspaceID, arg.OwnerID)
 	if err != nil {
@@ -250,7 +249,7 @@ const archiveAgentsByRuntime = `-- name: ArchiveAgentsByRuntime :many
 UPDATE agent
 SET archived_at = now(), archived_by = $1, updated_at = now()
 WHERE runtime_id = ANY($2::uuid[]) AND archived_at IS NULL
-  AND (system_key IS NULL OR system_key = '')
+  AND kind = 'user'
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
 `
 
@@ -259,17 +258,11 @@ type ArchiveAgentsByRuntimeParams struct {
 	RuntimeIds []pgtype.UUID `json:"runtime_ids"`
 }
 
-// Bulk-archives every active agent bound to any runtime in the given set.
+// Bulk-archives every active user agent bound to any runtime in the given set.
 // Used when revoking a leaving member's runtimes so agents pinned to those
 // runtimes can no longer be assigned new work. Returns the affected rows so
-// the caller can broadcast agent:archived per agent.
-//
-// System agents are exempt: they belong to the workspace rather than to the
-// member who happened to create them, and the workspace's entry point runs
-// through one. Archiving Mika because a colleague left would take the default
-// agent away from everyone. Its runtime does go offline with the departure, so
-// it needs rebinding — but it stays visible and recoverable instead of
-// vanishing.
+// the caller can broadcast agent:archived per agent. Hidden kind='system'
+// builder carriers are torn down with their runtime rather than archived.
 func (q *Queries) ArchiveAgentsByRuntime(ctx context.Context, arg ArchiveAgentsByRuntimeParams) ([]Agent, error) {
 	rows, err := q.db.Query(ctx, archiveAgentsByRuntime, arg.ArchivedBy, arg.RuntimeIds)
 	if err != nil {
@@ -3570,103 +3563,6 @@ func (q *Queries) CreateRetryTask(ctx context.Context, arg CreateRetryTaskParams
 	return i, err
 }
 
-const createSystemUserAgent = `-- name: CreateSystemUserAgent :one
-INSERT INTO agent (
-    workspace_id, name, description, avatar_url, runtime_mode, runtime_config,
-    runtime_id, model, visibility, permission_mode, max_concurrent_tasks,
-    owner_id, instructions, custom_env, custom_args, kind, system_key
-)
-SELECT
-    $1, $2, $3, $4, $5, '{}'::jsonb,
-    $6, $7, $8, $9, $10,
-    $11, '', '{}'::jsonb, '[]'::jsonb, 'user', $12
-WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
-RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
-`
-
-type CreateSystemUserAgentParams struct {
-	WorkspaceID        pgtype.UUID `json:"workspace_id"`
-	Name               string      `json:"name"`
-	Description        string      `json:"description"`
-	AvatarUrl          pgtype.Text `json:"avatar_url"`
-	RuntimeMode        string      `json:"runtime_mode"`
-	RuntimeID          pgtype.UUID `json:"runtime_id"`
-	Model              pgtype.Text `json:"model"`
-	Visibility         string      `json:"visibility"`
-	PermissionMode     string      `json:"permission_mode"`
-	MaxConcurrentTasks int32       `json:"max_concurrent_tasks"`
-	OwnerID            pgtype.UUID `json:"owner_id"`
-	SystemKey          pgtype.Text `json:"system_key"`
-}
-
-// Creates a product-defined agent that members can still see, chat with, and
-// assign issues to. Deliberately kind='user': kind='system' hides the row from
-// agent lists and assignment surfaces and hard deletes it with its runtime.
-// Every product-owned field is a server constant; instructions stays empty
-// because the system half ships with the binary and is layered in at claim
-// time, leaving this column free for the workspace's own notes.
-//
-// CONTRACT: call only while holding the per-workspace mika advisory lock. The
-// one-per-workspace invariant rests on a check inside that lock, not on a
-// unique index — migration 172's index keys on (workspace_id, owner_id,
-// runtime_id, system_key), so two different owners or runtimes are distinct
-// tuples and would both insert.
-//
-// Takes the workspace write fence (see LockWorkspaceForDelete).
-func (q *Queries) CreateSystemUserAgent(ctx context.Context, arg CreateSystemUserAgentParams) (Agent, error) {
-	row := q.db.QueryRow(ctx, createSystemUserAgent,
-		arg.WorkspaceID,
-		arg.Name,
-		arg.Description,
-		arg.AvatarUrl,
-		arg.RuntimeMode,
-		arg.RuntimeID,
-		arg.Model,
-		arg.Visibility,
-		arg.PermissionMode,
-		arg.MaxConcurrentTasks,
-		arg.OwnerID,
-		arg.SystemKey,
-	)
-	var i Agent
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Name,
-		&i.AvatarUrl,
-		&i.RuntimeMode,
-		&i.RuntimeConfig,
-		&i.Visibility,
-		&i.Status,
-		&i.MaxConcurrentTasks,
-		&i.OwnerID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Description,
-		&i.RuntimeID,
-		&i.Instructions,
-		&i.ArchivedAt,
-		&i.ArchivedBy,
-		&i.CustomEnv,
-		&i.CustomArgs,
-		&i.McpConfig,
-		&i.Model,
-		&i.ThinkingLevel,
-		&i.ComposioToolkitAllowlist,
-		&i.PermissionMode,
-		&i.Kind,
-		&i.SystemKey,
-		&i.DisabledRuntimeSkills,
-		&i.ServiceTier,
-		&i.ConversationStarters,
-		&i.CustomEnvSealed,
-		&i.CustomArgsSealed,
-		&i.McpConfigSealed,
-		&i.ToolDetailsVisibility,
-	)
-	return i, err
-}
-
 const deleteSystemAgents = `-- name: DeleteSystemAgents :exec
 WITH doomed AS MATERIALIZED (
     SELECT id FROM agent WHERE id = ANY($1::uuid[]) AND kind = 'system'
@@ -4547,13 +4443,22 @@ func (q *Queries) FailUndeliveredDispatchedTasks(ctx context.Context, arg FailUn
 	return items, nil
 }
 
-const getAgent = `-- name: GetAgent :one
+const getActiveUserAgentByNameInWorkspace = `-- name: GetActiveUserAgentByNameInWorkspace :one
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
-WHERE id = $1
+WHERE workspace_id = $1 AND name = $2 AND archived_at IS NULL AND kind = 'user'
+LIMIT 1
 `
 
-func (q *Queries) GetAgent(ctx context.Context, id pgtype.UUID) (Agent, error) {
-	row := q.db.QueryRow(ctx, getAgent, id)
+type GetActiveUserAgentByNameInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Name        string      `json:"name"`
+}
+
+// Looks up an active ordinary user agent by workspace and exact name.
+// Used by the M1 legacy desktop onboarding compatibility shim so retries
+// reuse the ordinary agent instead of colliding on the active-name index.
+func (q *Queries) GetActiveUserAgentByNameInWorkspace(ctx context.Context, arg GetActiveUserAgentByNameInWorkspaceParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, getActiveUserAgentByNameInWorkspace, arg.WorkspaceID, arg.Name)
 	var i Agent
 	err := row.Scan(
 		&i.ID,
@@ -4593,27 +4498,13 @@ func (q *Queries) GetAgent(ctx context.Context, id pgtype.UUID) (Agent, error) {
 	return i, err
 }
 
-const getAgentBySystemKey = `-- name: GetAgentBySystemKey :one
+const getAgent = `-- name: GetAgent :one
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
-WHERE workspace_id = $1 AND system_key = $2
-ORDER BY (archived_at IS NOT NULL) ASC, created_at ASC, id ASC
-LIMIT 1
+WHERE id = $1
 `
 
-type GetAgentBySystemKeyParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	SystemKey   pgtype.Text `json:"system_key"`
-}
-
-// Resolves a workspace's built-in agent by its stable system_key. This is the
-// identity lookup for system agents: their display name is owner-editable, so
-// nothing server-side may key off it.
-//
-// Archived rows are included (an active row wins): an archived Mika still holds
-// the workspace's slot, so callers must see it to refuse a second one rather
-// than insert past it.
-func (q *Queries) GetAgentBySystemKey(ctx context.Context, arg GetAgentBySystemKeyParams) (Agent, error) {
-	row := q.db.QueryRow(ctx, getAgentBySystemKey, arg.WorkspaceID, arg.SystemKey)
+func (q *Queries) GetAgent(ctx context.Context, id pgtype.UUID) (Agent, error) {
+	row := q.db.QueryRow(ctx, getAgent, id)
 	var i Agent
 	err := row.Scan(
 		&i.ID,
@@ -10765,79 +10656,6 @@ func (q *Queries) SettleDelegatedFailureRecoveryComment(ctx context.Context, com
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const transferProductAgentsOwner = `-- name: TransferProductAgentsOwner :many
-UPDATE agent
-SET owner_id = $1, updated_at = now()
-WHERE workspace_id = $2 AND owner_id = $3
-  AND kind = 'user' AND system_key IS NOT NULL AND system_key <> ''
-RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility
-`
-
-type TransferProductAgentsOwnerParams struct {
-	NewOwnerID  pgtype.UUID `json:"new_owner_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	OwnerID     pgtype.UUID `json:"owner_id"`
-}
-
-// Hands the product-defined agents (Mika: kind='user' with a system_key) a
-// departing member owns to another member. They belong to the workspace and
-// are never archived, but their owner decides who may manage them and whose
-// connected apps they use, so a departed owner must not keep them. Builder
-// carriers (kind='system') are personal and are left alone.
-func (q *Queries) TransferProductAgentsOwner(ctx context.Context, arg TransferProductAgentsOwnerParams) ([]Agent, error) {
-	rows, err := q.db.Query(ctx, transferProductAgentsOwner, arg.NewOwnerID, arg.WorkspaceID, arg.OwnerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Agent{}
-	for rows.Next() {
-		var i Agent
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.AvatarUrl,
-			&i.RuntimeMode,
-			&i.RuntimeConfig,
-			&i.Visibility,
-			&i.Status,
-			&i.MaxConcurrentTasks,
-			&i.OwnerID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Description,
-			&i.RuntimeID,
-			&i.Instructions,
-			&i.ArchivedAt,
-			&i.ArchivedBy,
-			&i.CustomEnv,
-			&i.CustomArgs,
-			&i.McpConfig,
-			&i.Model,
-			&i.ThinkingLevel,
-			&i.ComposioToolkitAllowlist,
-			&i.PermissionMode,
-			&i.Kind,
-			&i.SystemKey,
-			&i.DisabledRuntimeSkills,
-			&i.ServiceTier,
-			&i.ConversationStarters,
-			&i.CustomEnvSealed,
-			&i.CustomArgsSealed,
-			&i.McpConfigSealed,
-			&i.ToolDetailsVisibility,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const unbindAgentBuilderCarriersWithWorkByRuntime = `-- name: UnbindAgentBuilderCarriersWithWorkByRuntime :execrows

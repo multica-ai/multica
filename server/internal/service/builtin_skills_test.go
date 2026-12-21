@@ -272,7 +272,7 @@ func TestLegacyRedirectsFollowTheDaemonsBrief(t *testing.T) {
 	const legacy = "multica-working-on-issues"
 	svc := &TaskService{}
 
-	current := svc.BuiltinSkills("", false)
+	current := svc.BuiltinSkills(false)
 	if named(current, legacy) {
 		t.Errorf("a current daemon still receives %q; the stub only exists for briefs that name it", legacy)
 	}
@@ -280,20 +280,12 @@ func TestLegacyRedirectsFollowTheDaemonsBrief(t *testing.T) {
 		t.Fatalf("a current daemon does not receive %q", PlatformSkillName)
 	}
 
-	old := svc.BuiltinSkills("", true)
+	old := svc.BuiltinSkills(true)
 	if !named(old, legacy) {
 		t.Errorf("a pre-merge daemon does not receive %q, so its brief points at a skill that is not installed", legacy)
 	}
 	if !named(old, PlatformSkillName) {
 		t.Errorf("a pre-merge daemon lost %q; the redirect adds to the set, it does not replace it", PlatformSkillName)
-	}
-
-	// Mika's scoping is orthogonal to the redirect: both dimensions compose.
-	if !named(svc.BuiltinSkills(MikaSystemKey, true), "multica-onboarding") {
-		t.Errorf("Mika on a pre-merge daemon lost multica-onboarding")
-	}
-	if named(svc.BuiltinSkills("", true), "multica-onboarding") {
-		t.Errorf("the redirect path leaked multica-onboarding to an ordinary agent")
 	}
 
 	var stub AgentSkillData
@@ -1021,38 +1013,6 @@ func TestPlatformSkillTeachesTheParserContract(t *testing.T) {
 	}
 }
 
-// TestOnboardingSkillIsScopedToMika pins the agent-scoping rule (MUL-6986).
-//
-// The onboarding walkthrough is one agent's procedure, not a platform contract.
-// Shipping it to every agent put its description in every agent's always-loaded
-// skill listing and its body in every task workdir, to be usable by one.
-func TestOnboardingSkillIsScopedToMika(t *testing.T) {
-	const onboarding = "multica-onboarding"
-
-	ordinary := loadBuiltinSkills("")
-	if named(ordinary, onboarding) {
-		t.Errorf("an ordinary agent still receives %q", onboarding)
-	}
-	if !named(ordinary, PlatformSkillName) {
-		t.Errorf("an ordinary agent does not receive %q, which every agent needs", PlatformSkillName)
-	}
-
-	mika := loadBuiltinSkills(MikaSystemKey)
-	if !named(mika, onboarding) {
-		t.Errorf("Mika does not receive %q, which only Mika can use", onboarding)
-	}
-	if !named(mika, PlatformSkillName) {
-		t.Errorf("Mika lost %q; scoping must add to the universal set, not replace it", PlatformSkillName)
-	}
-
-	// The resolve path deliberately serves any built-in by id — the claim is
-	// the gate, and re-deriving the scope there would cost an agent read to
-	// re-answer a question the claim already answered.
-	if !named(allBuiltinSkillsForTest(), onboarding) {
-		t.Errorf("the unscoped set is missing %q; bundle resolution would 404 for Mika's daemon", onboarding)
-	}
-}
-
 // containsUnwrapped matches an anchor against prose that Markdown has hard
 // wrapped. These anchors pin a claim, not a line layout — matching raw bytes
 // made every reflow of a paragraph look like a deleted contract, which trains
@@ -1084,7 +1044,7 @@ func named(skills []AgentSkillData, name string) bool {
 // payload like any other built-in, so the template, frontmatter and
 // source-leak suites must hold for them as well.
 func allBuiltinSkillsForTest() []AgentSkillData {
-	return append(loadBuiltinSkillDirs(func(string) bool { return true }), legacyRedirectSkills()...)
+	return append(loadBuiltinSkills(), legacyRedirectSkills()...)
 }
 
 func findSkill(t *testing.T, name string) (AgentSkillData, bool) {

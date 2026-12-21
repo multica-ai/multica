@@ -240,7 +240,6 @@ func sourceMessage(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) p
 					return w.SourceMessageID
 				}
 			}
-		case protocol.ChatMessageKindOnboardingKickoff:
 		default:
 			return row.ID
 		}

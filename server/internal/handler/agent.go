@@ -74,22 +74,11 @@ type AgentResponse struct {
 	RuntimeAvailability string `json:"runtime_availability,omitempty"`
 	Name                string `json:"name"`
 	Description         string `json:"description"`
-	// Instructions is what this agent's owner wrote. For a system agent it
-	// holds only the workspace's own notes — the product half lives in
-	// SystemInstructions and is never stored on the row.
-	Instructions string `json:"instructions"`
+	Instructions        string `json:"instructions"`
 	// ConversationStarters are optional, agent-specific first-turn suggestions. An
 	// empty list tells clients to render their localized fallback prompts.
 	ConversationStarters []AgentConversationStarter `json:"conversation_starters"`
-	// SystemKey identifies a product-defined agent (e.g. "mika"). Empty for
-	// every user- or template-created agent. The UI keys "this is maintained
-	// by Multica" off this rather than off the display name, which owners may
-	// change.
-	SystemKey string `json:"system_key,omitempty"`
-	// SystemInstructions is the read-only product half of a system agent's
-	// prompt, filled from the server binary. Empty for ordinary agents.
-	SystemInstructions string          `json:"system_instructions,omitempty"`
-	AvatarURL          *string         `json:"avatar_url"`
+	AvatarURL            *string                    `json:"avatar_url"`
 	RuntimeMode        string          `json:"runtime_mode"`
 	RuntimeConfig      any             `json:"runtime_config"`
 	CustomArgs         []string        `json:"custom_args"`
@@ -215,8 +204,6 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		Description:              a.Description,
 		Instructions:             a.Instructions,
 		ConversationStarters:     conversationStarters,
-		SystemKey:                a.SystemKey.String,
-		SystemInstructions:       systemInstructionsFor(a),
 		AvatarURL:                h.resolveAvatarURLPtr(textToPtr(a.AvatarUrl)),
 		RuntimeMode:              a.RuntimeMode,
 		RuntimeConfig:            rc,
@@ -3160,11 +3147,10 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Mika is the one product-defined agent a workspace may archive; the Mika
-	// bootstrap refuses to provision past an archived one. Other system agents
-	// are runtime infrastructure with no lifecycle of their own.
-	if agent.SystemKey.Valid && agent.SystemKey.String != "" && agent.SystemKey.String != service.MikaSystemKey {
-		writeError(w, http.StatusBadRequest, "this agent is built into Multica and cannot be archived")
+	// Hidden system agents (e.g. Agent Builder execution carriers) are runtime
+	// infrastructure with no user-facing lifecycle of their own.
+	if agent.Kind == "system" {
+		writeError(w, http.StatusBadRequest, "system agents cannot be archived")
 		return
 	}
 

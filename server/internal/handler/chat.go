@@ -1236,7 +1236,6 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list chat messages")
 		return
 	}
-	messages = visibleChatMessages(messages)
 
 	messageIDs := make([]pgtype.UUID, len(messages))
 	for i, m := range messages {
@@ -1270,12 +1269,9 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A session can contain one server-authored onboarding kickoff. Fetch one
-	// extra row beyond the normal lookahead so hiding it cannot make a visible
-	// page appear shorter or lose its next cursor.
 	messages, err := h.Queries.ListChatMessagesPage(r.Context(), db.ListChatMessagesPageParams{
 		ChatSessionID:   session.ID,
-		Limit:           int32(limit + 2),
+		Limit:           int32(limit + 1),
 		BeforeCreatedAt: beforeCreatedAt,
 		BeforeID:        beforeID,
 	})
@@ -1283,7 +1279,6 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list chat messages")
 		return
 	}
-	messages = visibleChatMessages(messages)
 	hasMore := len(messages) > limit
 	if hasMore {
 		messages = messages[:limit]
@@ -2145,7 +2140,7 @@ func chatLastMessagePreview(content string) string {
 // buildChatLastMessage assembles the preview from list-row columns; returns nil
 // when there is no last message (the LEFT JOIN produced a NULL timestamp).
 func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure pgtype.Text, kind string) *ChatLastMessage {
-	if !at.Valid || kind == protocol.ChatMessageKindOnboardingKickoff {
+	if !at.Valid {
 		return nil
 	}
 	if kind == protocol.ChatMessageKindWakeup {
@@ -2226,21 +2221,6 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 	}
 }
 
-// visibleChatMessages removes product-authored context that is sent to the
-// agent runtime but is never part of the member-visible conversation. The
-// daemon reads its task-scoped input through ListChatInputMessages, so this
-// user-facing filter does not remove the kickoff from Mika's execution.
-func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
-	visible := make([]db.ChatMessage, 0, len(messages))
-	for _, message := range messages {
-		if message.MessageKind == protocol.ChatMessageKindOnboardingKickoff {
-			continue
-		}
-		visible = append(visible, message)
-	}
-	return visible
-}
-
 func decodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
 	actions := make([]protocol.ChatQuickAction, 0)
 	if len(raw) == 0 {
@@ -2267,10 +2247,6 @@ func normalizeMessageKind(kind string) string {
 	switch kind {
 	case protocol.ChatMessageKindNoResponse:
 		return protocol.ChatMessageKindNoResponse
-	case protocol.ChatMessageKindOnboardingKickoff:
-		return protocol.ChatMessageKindOnboardingKickoff
-	case protocol.ChatMessageKindOnboardingOpening:
-		return protocol.ChatMessageKindOnboardingOpening
 	case protocol.ChatMessageKindWakeup:
 		return protocol.ChatMessageKindWakeup
 	default:

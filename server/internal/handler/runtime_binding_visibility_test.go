@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -174,7 +173,7 @@ func TestAgentBuilderBindingRechecksRuntimeOnlineInTransaction(t *testing.T) {
 	}
 }
 
-func TestMikaExistingAgentRecheckDoesNotRequireRuntimeAccess(t *testing.T) {
+func TestMikaExistingAgentRecheckReusesConcurrentOrdinaryAgent(t *testing.T) {
 	if testHandler == nil {
 		t.Fatal("database-backed handler fixture is required")
 	}
@@ -182,11 +181,13 @@ func TestMikaExistingAgentRecheckDoesNotRequireRuntimeAccess(t *testing.T) {
 	fx, runtimeID, _, req := runtimeBindingVisibilityRequest(t, &h, "mika create")
 	existingID := ""
 	h.TxStarter = privacyBeginHook(func(ctx context.Context) (pgx.Tx, error) {
-		// Another provisioning request wins after this request's fast lookup.
-		existingID = fx.Agent(t, service.MikaDefaultName, "", testutil.Cols{
-			"system_key": service.MikaSystemKey,
+		// Another request wins after this request's fast lookup, creating an
+		// ordinary workspace-visible agent named Mika.
+		existingID = fx.Agent(t, mikaCompatDefaultName, "", testutil.Cols{
+			"visibility":      "workspace",
+			"permission_mode": "public_to",
 		})
-		fx.Exec(t, `UPDATE agent_runtime SET visibility = 'private' WHERE id = $1`, runtimeID)
+		fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id, created_by) VALUES ($1, 'workspace', $2, $3)`, existingID, fx.WorkspaceID, fx.UserID)
 		return testPool.Begin(ctx)
 	})
 	var response struct {
@@ -194,7 +195,7 @@ func TestMikaExistingAgentRecheckDoesNotRequireRuntimeAccess(t *testing.T) {
 		Created bool   `json:"created"`
 	}
 	testutil.Call(t, func(w http.ResponseWriter, r *http.Request) {
-		agent, created, ok := h.resolveMikaAgent(w, r, fx.WorkspaceID, fx.UserID, createMikaAgentRequest{
+		agent, created, ok := h.resolveMikaCompatAgent(w, r, fx.WorkspaceID, fx.UserID, createMikaCompatRequest{
 			RuntimeID: runtimeID, Language: "en",
 		})
 		if ok {
@@ -202,9 +203,9 @@ func TestMikaExistingAgentRecheckDoesNotRequireRuntimeAccess(t *testing.T) {
 		}
 	}, req).Want(http.StatusOK).JSON(&response)
 	if response.AgentID != existingID || response.Created {
-		t.Fatalf("existing Mika was not reused: response=%+v existing=%q", response, existingID)
+		t.Fatalf("existing ordinary agent was not reused: response=%+v existing=%q", response, existingID)
 	}
 	if got := fx.Count(t, `SELECT count(*) FROM agent WHERE workspace_id = $1`, fx.WorkspaceID); got != 1 {
-		t.Fatalf("idempotent Mika request left %d agents, want 1", got)
+		t.Fatalf("idempotent request left %d agents, want 1", got)
 	}
 }

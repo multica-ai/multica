@@ -318,46 +318,27 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ArchiveAgentsByRuntime :many
--- Bulk-archives every active agent bound to any runtime in the given set.
+-- Bulk-archives every active user agent bound to any runtime in the given set.
 -- Used when revoking a leaving member's runtimes so agents pinned to those
 -- runtimes can no longer be assigned new work. Returns the affected rows so
--- the caller can broadcast agent:archived per agent.
---
--- System agents are exempt: they belong to the workspace rather than to the
--- member who happened to create them, and the workspace's entry point runs
--- through one. Archiving Mika because a colleague left would take the default
--- agent away from everyone. Its runtime does go offline with the departure, so
--- it needs rebinding — but it stays visible and recoverable instead of
--- vanishing.
+-- the caller can broadcast agent:archived per agent. Hidden kind='system'
+-- builder carriers are torn down with their runtime rather than archived.
 UPDATE agent
 SET archived_at = now(), archived_by = @archived_by, updated_at = now()
 WHERE runtime_id = ANY(@runtime_ids::uuid[]) AND archived_at IS NULL
-  AND (system_key IS NULL OR system_key = '')
+  AND kind = 'user'
 RETURNING *;
 
 -- name: ArchiveAgentsByOwner :many
 -- Archives every active user agent a departing member owns in the workspace,
 -- wherever it runs. ArchiveAgentsByRuntime only reaches the member's own
 -- runtimes, so an agent they own on a colleague's public runtime would keep
--- running their instructions and configuration after they are gone. System
--- agents are exempt for the same reason as there; their ownership is handed
--- over instead (TransferProductAgentsOwner).
+-- running their instructions and configuration after they are gone. Hidden
+-- kind='system' builder carriers are left to runtime teardown.
 UPDATE agent
 SET archived_at = now(), archived_by = @archived_by, updated_at = now()
 WHERE workspace_id = @workspace_id AND owner_id = @owner_id AND archived_at IS NULL
-  AND (system_key IS NULL OR system_key = '')
-RETURNING *;
-
--- name: TransferProductAgentsOwner :many
--- Hands the product-defined agents (Mika: kind='user' with a system_key) a
--- departing member owns to another member. They belong to the workspace and
--- are never archived, but their owner decides who may manage them and whose
--- connected apps they use, so a departed owner must not keep them. Builder
--- carriers (kind='system') are personal and are left alone.
-UPDATE agent
-SET owner_id = @new_owner_id, updated_at = now()
-WHERE workspace_id = @workspace_id AND owner_id = @owner_id
-  AND kind = 'user' AND system_key IS NOT NULL AND system_key <> ''
+  AND kind = 'user'
 RETURNING *;
 
 -- name: ListActiveAgentsByRuntime :many
@@ -3382,45 +3363,13 @@ FROM desired
 WHERE a.id = $1 AND a.status IS DISTINCT FROM desired.status
 RETURNING a.*;
 
--- name: GetAgentBySystemKey :one
--- Resolves a workspace's built-in agent by its stable system_key. This is the
--- identity lookup for system agents: their display name is owner-editable, so
--- nothing server-side may key off it.
---
--- Archived rows are included (an active row wins): an archived Mika still holds
--- the workspace's slot, so callers must see it to refuse a second one rather
--- than insert past it.
+-- name: GetActiveUserAgentByNameInWorkspace :one
+-- Looks up an active ordinary user agent by workspace and exact name.
+-- Used by the M1 legacy desktop onboarding compatibility shim so retries
+-- reuse the ordinary agent instead of colliding on the active-name index.
 SELECT * FROM agent
-WHERE workspace_id = $1 AND system_key = $2
-ORDER BY (archived_at IS NOT NULL) ASC, created_at ASC, id ASC
+WHERE workspace_id = $1 AND name = $2 AND archived_at IS NULL AND kind = 'user'
 LIMIT 1;
-
--- name: CreateSystemUserAgent :one
--- Creates a product-defined agent that members can still see, chat with, and
--- assign issues to. Deliberately kind='user': kind='system' hides the row from
--- agent lists and assignment surfaces and hard deletes it with its runtime.
--- Every product-owned field is a server constant; instructions stays empty
--- because the system half ships with the binary and is layered in at claim
--- time, leaving this column free for the workspace's own notes.
---
--- CONTRACT: call only while holding the per-workspace mika advisory lock. The
--- one-per-workspace invariant rests on a check inside that lock, not on a
--- unique index — migration 172's index keys on (workspace_id, owner_id,
--- runtime_id, system_key), so two different owners or runtimes are distinct
--- tuples and would both insert.
---
--- Takes the workspace write fence (see LockWorkspaceForDelete).
-INSERT INTO agent (
-    workspace_id, name, description, avatar_url, runtime_mode, runtime_config,
-    runtime_id, model, visibility, permission_mode, max_concurrent_tasks,
-    owner_id, instructions, custom_env, custom_args, kind, system_key
-)
-SELECT
-    @workspace_id, @name, @description, @avatar_url, @runtime_mode, '{}'::jsonb,
-    @runtime_id, @model, @visibility, @permission_mode, @max_concurrent_tasks,
-    @owner_id, '', '{}'::jsonb, '[]'::jsonb, 'user', @system_key
-WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
-RETURNING *;
 
 -- name: GetCommentThreadRootID :one
 SELECT comment_thread_root_id(@comment_id::uuid)::uuid AS id;
