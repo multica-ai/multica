@@ -7,7 +7,7 @@ import { weixinKeys } from "../weixin/queries";
 
 import { useEffect, useRef } from "react";
 import { forgetLocalSearchIndex } from "../search-index/instance";
-import { focusManager, useQueryClient, type InfiniteData, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import { focusManager, useQueryClient, type InfiniteData, type Query, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { WSClient } from "../api/ws-client";
 import {
   holdSyncCauses,
@@ -734,6 +734,28 @@ export function createChatReplyNotifier(
 }
 
 /**
+ * No data yet and a request still open — fetching, or paused before a retry
+ * (a hidden page pauses retries): a caller may be awaiting it.
+ */
+function isFirstLoad(query: Query): boolean {
+  return query.state.data === undefined && query.state.fetchStatus !== "idle";
+}
+
+/**
+ * A cron preview that a reconnect has no reason to touch. Its answer depends
+ * only on its expression and timezone, so no event missed while disconnected
+ * can change a settled answer, and a save validates through a request in
+ * flight, which must not be cancelled. A preview whose last request failed
+ * (the server was restarting) is refreshed like any other query.
+ */
+function isSettledOrPendingCronPreview(query: Query): boolean {
+  const [scope, , kind] = query.queryKey;
+  const [previewScope, , previewKind] = autopilotKeys.cronPreview("", "", "");
+  if (scope !== previewScope || kind !== previewKind) return false;
+  return query.state.status === "success" || query.state.fetchStatus !== "idle";
+}
+
+/**
  * Invalidates workspace and account caches. Used after reconnect and when a
  * new WSClient instance is detected (workspace switch) to recover events
  * missed while disconnected.
@@ -748,19 +770,55 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // can land during the list's first load, and a plain invalidate would be
     // answered by the request already on the wire (see refreshInboxQuery).
     void onInboxInvalidate(qc, wsId);
-    qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
-    qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
-    qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
-    // Mounted for the whole workspace session like the presence queries
-    // below, but they do not refetch on window focus, so a hidden page holds
-    // them in the coalesced refresh instead of only marking them stale.
-    markForCoalescedRefresh(qc, wsId, [
-      { queryKey: workspaceKeys.agents(wsId) },
-      { queryKey: runtimeKeys.all(wsId) },
-    ]);
-    qc.invalidateQueries({ queryKey: autopilotKeys.all(wsId) });
+    // Workspace catalog, list, and aggregate queries: every open tab
+    // reconnects at once, so they go through the coalesced refresh (at most
+    // one refetch per window while shown, none while hidden, one when shown
+    // again) instead of all refetching in every background tab (#12821).
+    const catalogFilters: QueryFilters[] = [
+      { queryKey: workspaceKeys.members(wsId) },
+      { queryKey: workspaceKeys.squads(wsId) },
+      { queryKey: workspaceKeys.skills(wsId) },
+      { queryKey: workspaceKeys.invitations(wsId) },
+      { queryKey: projectKeys.all(wsId) },
+      { queryKey: autopilotKeys.all(wsId) },
+      { queryKey: agentActivityKeys.all(wsId) },
+      { queryKey: agentRunCountsKeys.all(wsId) },
+      { queryKey: labelKeys.all(wsId) },
+      { queryKey: propertyKeys.all(wsId) },
+      // A catalog edit missed while disconnected would otherwise sit behind the
+      // 5-minute staleTime — long enough to offer a status the server already
+      // archived, or to keep painting its old name.
+      { queryKey: issueStatusKeys.all(wsId) },
+      { queryKey: issueWorkflowKeys.all(wsId) },
+      { queryKey: issueViewKeys.all(wsId) },
+      { queryKey: issueViewPrefKeys.all(wsId) },
+      { queryKey: docKeys.all(wsId) },
+    ];
+    // A coalesced refresh cancels a request that began before its mark. On a
+    // query that is still on its first load, that request is what a caller
+    // awaiting fetchQuery holds (a CSV export reading members and properties,
+    // a save validating its schedule), and cancelling it rejects that caller.
+    // A plain invalidate joins the request instead, as it did before these
+    // queries moved to the coalesced refresh.
+    const firstLoads = new Set(
+      catalogFilters.flatMap((filter) => qc.getQueryCache().findAll({ ...filter, predicate: isFirstLoad })),
+    );
+    if (firstLoads.size > 0) qc.invalidateQueries({ predicate: (query) => firstLoads.has(query) });
+    markForCoalescedRefresh(
+      qc,
+      wsId,
+      [
+        ...catalogFilters.map((filter) => ({
+          ...filter,
+          predicate: (query: Query) => !isFirstLoad(query) && !isSettledOrPendingCronPreview(query),
+        })),
+        // Always coalesced, first load included (#12821): these stay fresh
+        // forever and do not refetch on focus, so a first response read before
+        // the reconnect must be followed by a refetch, not joined.
+        { queryKey: workspaceKeys.agents(wsId) },
+        { queryKey: runtimeKeys.all(wsId) },
+      ],
+    );
     // Every open tab reconnects, and these two stay mounted for the whole
     // workspace session. A hidden page only marks them; both refetch on window
     // focus once it is shown, and neither refetches on `online` while hidden.
@@ -770,19 +828,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     ];
     if (focusManager.isFocused()) presenceFilters.forEach((filter) => qc.invalidateQueries(filter));
     else void markStaleWhileHidden(qc, presenceFilters);
-    qc.invalidateQueries({ queryKey: agentActivityKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: agentRunCountsKeys.all(wsId) });
     qc.invalidateQueries({ queryKey: chatKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: labelKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: propertyKeys.all(wsId) });
-    // A catalog edit missed while disconnected would otherwise sit behind the
-    // 5-minute staleTime — long enough to offer a status the server already
-    // archived, or to keep painting its old name.
-    qc.invalidateQueries({ queryKey: issueStatusKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: issueWorkflowKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: issueViewKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: issueViewPrefKeys.all(wsId) });
-    qc.invalidateQueries({ queryKey: docKeys.all(wsId) });
   }
   // Cross-workspace, so outside the wsId guard: a reconnect may have missed
   // inbox events from any workspace, so re-pull the switcher-dot summary.

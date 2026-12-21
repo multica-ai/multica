@@ -15,6 +15,8 @@ import { defaultStorage } from "../platform/storage";
 import { issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
+import { docKeys } from "../docs/queries";
+import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
@@ -154,18 +156,18 @@ describe("useRealtimeSync — ws instance change", () => {
     const ws2 = createMockWs();
     rerender({ ws: ws2 });
 
-    // Should have called invalidateQueries for all workspace-scoped keys
-    // (18 workspace-scoped [incl. property definitions, workflows, saved views
-    // view preferences, and docs] + 5 per-issue prefixes + the workspace
-    // working-agents projection + 6 per-chat prefixes + 1 workspaceKeys.list()
-    // + 1 cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 36 calls). The agent
-    // and runtime lists go through the coalesced refresh instead.
+    // Should have called invalidateQueries immediately for non-coalesced keys
+    // (issueKeys.all + inbox list/archived/snoozed + agentTaskSnapshot +
+    // workspaceWorkingAgents + chatKeys.all + 5 per-issue prefixes + 6 per-chat
+    // prefixes + 1 workspaceKeys.list() + 1 cross-workspace inbox unread summary
+    // + 1 issue unread marks + 1 subscribed issue ids + 1 account invitation
+    // list = 21 calls). Workspace catalog, list, and aggregate queries go
+    // through the coalesced refresh instead.
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(36));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(21));
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -182,29 +184,44 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
-  it("invalidates chat, pins, labels, and invitations queries on ws instance change", () => {
-    const ws1 = createMockWs();
-    const { rerender } = renderHook(
-      ({ ws }) => useRealtimeSync(ws, stores),
-      { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
-    );
+  it("invalidates chat, pins, labels, and invitations queries on ws instance change", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    try {
+      const coalescedKeys = [
+        ["labels", "ws-1"],
+        ["workspaces", "ws-1", "invitations"],
+        issueStatusKeys.all("ws-1"),
+        issueViewKeys.all("ws-1"),
+        issueViewPrefKeys.all("ws-1"),
+      ] as const;
+      for (const key of coalescedKeys) qc.setQueryData(key, []);
 
-    invalidateSpy.mockClear();
-    rerender({ ws: null });
+      const ws1 = createMockWs();
+      const { rerender } = renderHook(
+        ({ ws }) => useRealtimeSync(ws, stores),
+        { initialProps: { ws: ws1 as WSClient | null }, wrapper: createWrapper(qc) },
+      );
 
-    const ws2 = createMockWs();
-    rerender({ ws: ws2 });
+      invalidateSpy.mockClear();
+      rerender({ ws: null });
 
-    const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
-    expect(calls).toContainEqual(["chat", "ws-1"]);
-    expect(calls).toContainEqual(["labels", "ws-1"]);
-    expect(calls).toContainEqual(["workspaces", "ws-1", "invitations"]);
-    expect(calls).toContainEqual(workspaceKeys.myInvitations());
-    // A catalog edit made while this client was disconnected is otherwise
-    // invisible for the query's whole 5-minute staleTime.
-    expect(calls).toContainEqual(issueStatusKeys.all("ws-1"));
-    expect(calls).toContainEqual(issueViewKeys.all("ws-1"));
-    expect(calls).toContainEqual(issueViewPrefKeys.all("ws-1"));
+      const ws2 = createMockWs();
+      rerender({ ws: ws2 });
+
+      const calls = invalidateSpy.mock.calls.map((call: [{ queryKey?: unknown }, ...unknown[]]) => call[0].queryKey);
+      expect(calls).toContainEqual(["chat", "ws-1"]);
+      expect(calls).toContainEqual(workspaceKeys.myInvitations());
+
+      // Workspace catalog/list queries refresh through the coalesced window.
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const key of coalescedKeys) {
+        expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+    } finally {
+      focusManager.setFocused(undefined);
+      vi.useRealTimers();
+    }
   });
 
   it("follows saved views and the member's own preferences changed elsewhere", async () => {
@@ -1758,6 +1775,257 @@ describe("useRealtimeSync — per-issue wakeup freshness", () => {
     act(() => handler("issue:created")({ issue: { id: "new-child", parent_issue_id: "parent" } }));
     await waitFor(() => expect(stale(system("parent"))).toBe(true));
     qc.clear();
+  });
+});
+
+describe("useRealtimeSync — hidden reconnect deferral for non-issue workspace queries", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("defers non-issue workspace catalog and aggregate refetches on WS reconnect while hidden and refreshes them on focus and visible reconnect", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const entries = [
+      { name: "members", key: workspaceKeys.members("ws-1") },
+      { name: "squads", key: workspaceKeys.squads("ws-1") },
+      { name: "skills", key: workspaceKeys.skills("ws-1") },
+      { name: "invitations", key: workspaceKeys.invitations("ws-1") },
+      { name: "projects", key: ["projects", "ws-1", "list"] as const },
+      { name: "autopilots", key: ["autopilots", "ws-1", "list"] as const },
+      { name: "agentActivity30d", key: agentActivityKeys.last30d("ws-1") },
+      { name: "agentRunCounts30d", key: agentRunCountsKeys.last30d("ws-1") },
+      { name: "labels", key: ["labels", "ws-1", "list"] as const },
+      { name: "properties", key: ["properties", "ws-1", "list"] as const },
+      { name: "issueStatuses", key: issueStatusKeys.all("ws-1") },
+      { name: "issueWorkflows", key: ["issue-workflows", "ws-1", "list"] as const },
+      { name: "issueViews", key: issueViewKeys.all("ws-1") },
+      { name: "issueViewPrefs", key: issueViewPrefKeys.all("ws-1") },
+      { name: "docs", key: docKeys.tree("ws-1") },
+    ].map((entry) => {
+      const fn = vi.fn(async () => []);
+      qc.setQueryData(entry.key, []);
+      const unsubscribe = new QueryObserver(qc, { queryKey: entry.key, queryFn: fn }).subscribe(() => {});
+      return { ...entry, fn, unsubscribe };
+    });
+
+    try {
+      // Hidden tab reconnect: 0 HTTP refetches while hidden.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should not refetch while hidden`).not.toHaveBeenCalled();
+      }
+
+      // Returning to focus flushes every deferred workspace query once.
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should catch up once on focus`).toHaveBeenCalledTimes(1);
+      }
+
+      // Visible reconnect still refreshes all of them within the coalesced window.
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      for (const entry of entries) {
+        expect(entry.fn, `${entry.name} should refresh on visible reconnect`).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      entries.forEach((entry) => entry.unsubscribe());
+    }
+  });
+
+  it("lets a caller awaiting a first load across a reconnect get its answer", async () => {
+    // A CSV export awaits the property and member lists with fetchQuery. If
+    // their first load straddles a reconnect, the coalesced refresh must not
+    // cancel that request out from under the export.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const pending = [workspaceKeys.members("ws-1"), ["properties", "ws-1", "list"] as const].map((queryKey) => {
+      let resolve!: (value: string[]) => void;
+      const fn = vi.fn(() => new Promise<string[]>((r) => { resolve = r; }));
+      const result = qc.fetchQuery({ queryKey, queryFn: fn });
+      return { fn, result, resolve: (value: string[]) => resolve(value) };
+    });
+
+    act(() => {
+      reconnect();
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+    pending.forEach((p, i) => p.resolve([`row-${i}`]));
+
+    await expect(pending[0]!.result).resolves.toEqual(["row-0"]);
+    await expect(pending[1]!.result).resolves.toEqual(["row-1"]);
+    for (const p of pending) expect(p.fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cancel a schedule check in flight, and leaves cached cron previews alone", async () => {
+    // Saving an autopilot validates its cron through the preview endpoint and
+    // only blocks on a 400. A reconnect must not turn that 400 into a
+    // cancellation, which the save would treat as "accepted".
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const rejection = Object.assign(new Error("invalid cron"), { status: 400 });
+    let reject!: (err: unknown) => void;
+    const check = qc.fetchQuery({
+      queryKey: autopilotKeys.cronPreview("ws-1", "bad", "UTC"),
+      queryFn: () => new Promise((_, r) => { reject = r; }),
+    });
+    const checkSettled = check.then(() => "resolved", (err: unknown) => err);
+
+    // A preview already on screen depends only on its own expression, so no
+    // missed event can change it; the autopilot list beside it still refreshes.
+    const previewKey = autopilotKeys.cronPreview("ws-1", "0 9 * * *", "UTC");
+    const listKey = autopilotKeys.list("ws-1");
+    const previewFn = vi.fn(async () => ({ next_runs: [] }));
+    const listFn = vi.fn(async () => []);
+    qc.setQueryData(previewKey, { next_runs: [] });
+    qc.setQueryData(listKey, []);
+    const observers = [
+      new QueryObserver(qc, { queryKey: previewKey, queryFn: previewFn }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: listKey, queryFn: listFn }).subscribe(() => {}),
+    ];
+
+    try {
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      reject(rejection);
+
+      await expect(checkSettled).resolves.toBe(rejection);
+      expect(previewFn).not.toHaveBeenCalled();
+      expect(listFn).toHaveBeenCalledTimes(1);
+    } finally {
+      observers.forEach((unsubscribe) => unsubscribe());
+    }
+  });
+
+  it("lets a first load whose retry is paused on a hidden page finish after a reconnect", async () => {
+    // An export's first read of the member list fails and the user switches
+    // away, so its retry is paused. A reconnect while hidden must not queue a
+    // refresh that cancels that read once the page is shown again.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = workspaceKeys.members("ws-1");
+    const fn = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(["member-1"]);
+    const settled = qc
+      .fetchQuery({ queryKey, queryFn: fn, retry: 1, retryDelay: 50 })
+      .then((value) => value, (err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      focusManager.setFocused(false);
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(qc.getQueryState(queryKey)?.fetchStatus).toBe("paused");
+
+    act(() => {
+      reconnect();
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+    act(() => {
+      focusManager.setFocused(true);
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+    await expect(settled).resolves.toEqual(["member-1"]);
+  });
+
+  it("refetches a runtime list whose first response straddles a reconnect", async () => {
+    // The first request read the list before a new runtime registered during
+    // the disconnect. The runtime list never goes stale and does not refetch
+    // on focus, so that old answer must be followed by a refetch (#12821).
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = runtimeKeys.list("ws-1");
+    let resolveOld!: (value: string[]) => void;
+    const fn = vi
+      .fn<() => Promise<string[]>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValue(["runtime-old", "runtime-new"]);
+    const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {});
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fn).toHaveBeenCalledTimes(1);
+      act(() => {
+        reconnect();
+      });
+      resolveOld(["runtime-old"]);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+      expect(qc.getQueryData(queryKey)).toEqual(["runtime-old", "runtime-new"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("recovers a cron preview whose first request failed once the socket reconnects", async () => {
+    // A server restart answers the first preview with a 503. Nothing else
+    // retries it, so the reconnect is what brings the next-run times back.
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
+
+    const queryKey = autopilotKeys.cronPreview("ws-1", "0 9 * * *", "UTC");
+    const preview = { next_runs: ["2026-12-21T09:00:00Z"] };
+    const fn = vi
+      .fn<() => Promise<typeof preview>>()
+      .mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503 }))
+      .mockResolvedValue(preview);
+    const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {});
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qc.getQueryState(queryKey)?.status).toBe("error");
+      act(() => {
+        reconnect();
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(qc.getQueryData(queryKey)).toEqual(preview);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 
