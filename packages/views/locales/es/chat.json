@@ -135,7 +135,22 @@
     "retry_action": "Reintentar",
     "resend_action": "Reenviar",
     "expand_message": "Ver mensaje completo",
-    "collapse_message": "Mostrar menos"
+    "collapse_message": "Mostrar menos",
+    "thinking": {
+      "worked_for": "Trabajó durante {{elapsed}}",
+      "finished_thinking": "Razonamiento completado",
+      "sources_more": "+{{count}} más",
+      "earlier_steps_one": "Mostrar {{count}} paso anterior",
+      "earlier_steps_other": "Mostrar {{count}} pasos anteriores",
+      "step_search_web": "Buscar \"{{query}}\"",
+      "step_search_web_active": "Buscando \"{{query}}\"",
+      "step_read_files_one": "Leer {{count}} archivo",
+      "step_read_files_other": "Leer {{count}} archivos",
+      "step_read_file": "Leer {{target}}",
+      "step_search_code": "Buscar código \"{{query}}\"",
+      "step_run_command": "Ejecutar {{command}}",
+      "step_edit_target": "Editar {{target}}"
+    }
   },
   "session_history": {
     "untitled": "Sin título",

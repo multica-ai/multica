@@ -147,7 +147,26 @@
     "retry_action": "Повторить",
     "resend_action": "Отправить снова",
     "expand_message": "Показать полностью",
-    "collapse_message": "Свернуть"
+    "collapse_message": "Свернуть",
+    "thinking": {
+      "worked_for": "Работа заняла {{elapsed}}",
+      "finished_thinking": "Размышление завершено",
+      "sources_more": "+{{count}} ещё",
+      "earlier_steps_one": "Показать {{count}} ранний шаг",
+      "earlier_steps_few": "Показать {{count}} ранних шага",
+      "earlier_steps_many": "Показать {{count}} ранних шагов",
+      "earlier_steps_other": "Показать {{count}} раннего шага",
+      "step_search_web": "Поиск \"{{query}}\"",
+      "step_search_web_active": "Ищет \"{{query}}\"",
+      "step_read_files_one": "Прочитан {{count}} файл",
+      "step_read_files_few": "Прочитано {{count}} файла",
+      "step_read_files_many": "Прочитано {{count}} файлов",
+      "step_read_files_other": "Прочитано {{count}} файла",
+      "step_read_file": "Чтение {{target}}",
+      "step_search_code": "Поиск в коде \"{{query}}\"",
+      "step_run_command": "Выполнить {{command}}",
+      "step_edit_target": "Изменить {{target}}"
+    }
   },
   "session_history": {
     "untitled": "Без названия",

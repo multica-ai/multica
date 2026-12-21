@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { classifyToolKey, effectiveTaskStatus, pickStageKeys } from "./task-status-pill";
+import { classifyToolKey, effectiveTaskStatus, pickStageKeys } from "./chat-stage";
 
 describe("pickStageKeys", () => {
   it("returns retrying while a deferred chat retry waits for backoff", () => {

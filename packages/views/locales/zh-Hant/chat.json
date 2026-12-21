@@ -129,7 +129,20 @@
     "retry_action": "重試",
     "resend_action": "重發",
     "expand_message": "展開全部",
-    "collapse_message": "收合"
+    "collapse_message": "收合",
+    "thinking": {
+      "worked_for": "已工作 {{elapsed}}",
+      "finished_thinking": "思考完成",
+      "sources_more": "+{{count}} 更多",
+      "earlier_steps_other": "展開較早的 {{count}} 步",
+      "step_search_web": "搜尋 \"{{query}}\"",
+      "step_search_web_active": "正在搜尋 \"{{query}}\"",
+      "step_read_files_other": "查閱 {{count}} 個檔案",
+      "step_read_file": "查閱 {{target}}",
+      "step_search_code": "搜尋程式碼 \"{{query}}\"",
+      "step_run_command": "執行 {{command}}",
+      "step_edit_target": "編輯 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "無標題",
