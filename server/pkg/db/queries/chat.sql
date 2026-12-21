@@ -2338,8 +2338,8 @@ WHERE chat_session_id = $1;
 -- lock, so it never inserts.
 --
 -- Lock order is chat_session -> agent_task_queue everywhere (the finalizer locks
--- the session before claiming its task) so the deleters' cascade into
--- agent_task_queue cannot deadlock against it.
+-- the session before claiming its task) so the deleters' task cleanup cannot
+-- deadlock against it.
 --
 -- The single-session delete path needs no new query: it already holds
 -- LockChatSessionForDelete (same FOR UPDATE row lock) across its prune.

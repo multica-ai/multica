@@ -291,9 +291,9 @@ type CreateAutopilotRunParams struct {
 // key's 23503 used to refuse it. The trigger must also belong to the run's
 // autopilot, which that cleanup's autopilot_id filter relies on.
 //
-// The run also takes FOR KEY SHARE on the autopilot, the lock the autopilot_id
-// foreign key takes, so the write stays fenced against workspace teardown once
-// that key is gone (see LockWorkspaceAutopilotsForDelete). The trigger check
+// The run also takes FOR KEY SHARE on the autopilot, the lock the dropped
+// autopilot_id foreign key took, so the write is fenced against workspace
+// teardown (see LockWorkspaceAutopilotsForDelete). The trigger check
 // sits inside the autopilot's so the trigger is locked first: teardown deletes
 // the triggers before it locks the autopilots.
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
@@ -528,9 +528,9 @@ type CreateAutopilotTriggerParams struct {
 	CreatedByID     pgtype.UUID        `json:"created_by_id"`
 }
 
-// Takes FOR KEY SHARE on the autopilot, the lock the autopilot_id foreign key
-// takes, so the write stays fenced against workspace teardown once that key is
-// gone (see LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+// Takes FOR KEY SHARE on the autopilot, the lock the dropped autopilot_id
+// foreign key took, so the write is fenced against workspace teardown (see
+// LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
 // writes no row (pgx.ErrNoRows).
 func (q *Queries) CreateAutopilotTrigger(ctx context.Context, arg CreateAutopilotTriggerParams) (AutopilotTrigger, error) {
 	row := q.db.QueryRow(ctx, createAutopilotTrigger,

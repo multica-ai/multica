@@ -247,7 +247,7 @@ WHERE chat_session_id IN (
 )
 `
 
-// System agents' sessions cascade away with the agents on runtime teardown;
+// System agents' sessions are deleted with the agents on runtime teardown;
 // their wakeups go first, while the join can still find them.
 func (q *Queries) DeleteChatWakeupsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChatWakeupsBySystemRuntimeAgents, runtimeID)

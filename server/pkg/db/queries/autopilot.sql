@@ -219,9 +219,9 @@ JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.id = $1 AND t.autopilot_id = $2 AND a.workspace_id = $3;
 
 -- name: CreateAutopilotTrigger :one
--- Takes FOR KEY SHARE on the autopilot, the lock the autopilot_id foreign key
--- takes, so the write stays fenced against workspace teardown once that key is
--- gone (see LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+-- Takes FOR KEY SHARE on the autopilot, the lock the dropped autopilot_id
+-- foreign key took, so the write is fenced against workspace teardown (see
+-- LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
 -- writes no row (pgx.ErrNoRows).
 INSERT INTO autopilot_trigger (
     autopilot_id, kind, enabled, cron_expression, timezone,
@@ -398,9 +398,9 @@ RETURNING *;
 -- key's 23503 used to refuse it. The trigger must also belong to the run's
 -- autopilot, which that cleanup's autopilot_id filter relies on.
 --
--- The run also takes FOR KEY SHARE on the autopilot, the lock the autopilot_id
--- foreign key takes, so the write stays fenced against workspace teardown once
--- that key is gone (see LockWorkspaceAutopilotsForDelete). The trigger check
+-- The run also takes FOR KEY SHARE on the autopilot, the lock the dropped
+-- autopilot_id foreign key took, so the write is fenced against workspace
+-- teardown (see LockWorkspaceAutopilotsForDelete). The trigger check
 -- sits inside the autopilot's so the trigger is locked first: teardown deletes
 -- the triggers before it locks the autopilots.
 INSERT INTO autopilot_run (
