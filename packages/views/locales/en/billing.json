@@ -452,5 +452,22 @@
     "not_paid_description": "Nothing was charged and no runs were added.",
     "cancel_title": "Payment cancelled",
     "cancel_description": "Nothing was charged."
+  },
+  "storage_cleanup": {
+    "action": "Free up space",
+    "title": "Free up attachment storage",
+    "description": "Delete attachments uploaded before a chosen time to issues that are done or closed. Issues still open, docs, avatars, and chat files are kept.",
+    "options_label": "Delete attachments uploaded",
+    "option_days": "More than {{days}} days ago",
+    "option_year": "More than a year ago",
+    "option_empty": "Nothing to free",
+    "option_unavailable": "Unavailable",
+    "warning": "Deleted attachments can't be recovered and will no longer open in the issues and comments that show them.",
+    "cancel": "Cancel",
+    "confirm": "Free {{size}}",
+    "confirm_fallback": "Free up space",
+    "success": "Freed {{size}}",
+    "partial": "Freed {{size}}. Some attachments are left; run the cleanup again to free the rest.",
+    "error": "Couldn't free up space. Try again."
   }
 }

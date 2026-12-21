@@ -45,6 +45,7 @@ import { resolveWorkspaceTrial } from "@multica/core/billing/trial";
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { invitationListOptions } from "@multica/core/workspace/queries";
 import type {
   Invitation,
@@ -101,6 +102,7 @@ import { formatStripeMinorAmount } from "./billing-format";
 import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
 import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
 import { AutopilotAddonReturnNotice } from "../../billing/autopilot-addon-return-notice";
+import { StorageCleanupDialog } from "../../billing/storage-cleanup-dialog";
 import { BillingTrialNotice } from "./billing-trial-section";
 import { BillingPlanCard } from "./billing-plan-card";
 import {
@@ -532,6 +534,11 @@ function BillingTabContent() {
   const hasSeatCapacity = hasActiveWorkspaceSeatCapacity(summaryQuery.data);
   const canUpgrade = summaryQuery.data?.availableActions.checkout === true;
   const [autopilotAddonOpen, setAutopilotAddonOpen] = useState(false);
+  const [storageCleanupOpen, setStorageCleanupOpen] = useState(false);
+  // Freeing storage deletes files across the workspace, so it is offered to
+  // owners and admins only; the server checks the role again (MUL-11338).
+  const { role: currentRole } = useCurrentMember(wsId);
+  const canCleanUpStorage = currentRole === "owner" || currentRole === "admin";
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
     // Also read for the add-on pack price shown on the Buy button, and lazily
@@ -1823,6 +1830,9 @@ function BillingTabContent() {
         onRetryStorage={() => void storageUsageQuery.refetch()}
         onRetryAppCalls={() => void appCallUsageQuery.refetch()}
         onOpenAutopilotAddon={() => setAutopilotAddonOpen(true)}
+        onOpenStorageCleanup={
+          canCleanUpStorage ? () => setStorageCleanupOpen(true) : undefined
+        }
       />
 
       <BillingComparePlansDialog
@@ -2252,6 +2262,13 @@ function BillingTabContent() {
           wsId={wsId}
           open={autopilotAddonOpen}
           onOpenChange={setAutopilotAddonOpen}
+        />
+      ) : null}
+      {storageCleanupOpen ? (
+        <StorageCleanupDialog
+          wsId={wsId}
+          open={storageCleanupOpen}
+          onOpenChange={setStorageCleanupOpen}
         />
       ) : null}
     </SettingsTab>

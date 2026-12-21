@@ -584,6 +584,20 @@ describe("BillingTab", () => {
       expect(screen.getByText("23.4 GB / 120 GB")).toBeInTheDocument();
     });
 
+    it("offers owners and admins, and nobody else, a way to free storage (MUL-11338)", async () => {
+      const user = userEvent.setup();
+      mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
+      const { unmount } = renderWithI18n(<BillingTab />);
+      await user.click(screen.getByRole("button", { name: "Free up space" }));
+      expect(screen.getByRole("dialog", { name: "Free up attachment storage" })).toBeInTheDocument();
+      unmount();
+
+      mocks.memberRole = "member";
+      renderWithI18n(<BillingTab />);
+      expect(screen.getByText("Attachment storage")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Free up space" })).not.toBeInTheDocument();
+    });
+
     it("reports enforced full storage as reached, and hides storage without a limit", () => {
       mocks.storageUsage = { action: "enforce", usedBytes: 1_000_000_000, limitBytes: 1_000_000_000, reached: true };
       const { unmount } = renderWithI18n(<BillingTab />);

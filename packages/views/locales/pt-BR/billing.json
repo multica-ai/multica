@@ -452,5 +452,22 @@
     "not_paid_description": "Nada foi cobrado e nenhuma execução foi adicionada.",
     "cancel_title": "Pagamento cancelado",
     "cancel_description": "Nada foi cobrado."
+  },
+  "storage_cleanup": {
+    "action": "Liberar espaço",
+    "title": "Liberar armazenamento de anexos",
+    "description": "Exclui os anexos enviados antes do momento escolhido em tarefas concluídas ou fechadas. Tarefas em aberto, documentos, avatares e arquivos do chat são mantidos.",
+    "options_label": "Excluir anexos enviados",
+    "option_days": "Há mais de {{days}} dias",
+    "option_year": "Há mais de um ano",
+    "option_empty": "Nada para liberar",
+    "option_unavailable": "Indisponível",
+    "warning": "Anexos excluídos não podem ser recuperados e deixarão de abrir nas tarefas e comentários onde aparecem.",
+    "cancel": "Cancelar",
+    "confirm": "Liberar {{size}}",
+    "confirm_fallback": "Liberar espaço",
+    "success": "{{size}} liberados",
+    "partial": "{{size}} liberados. Ainda restam alguns anexos; execute a limpeza de novo para liberar o resto.",
+    "error": "Não foi possível liberar espaço. Tente novamente."
   }
 }

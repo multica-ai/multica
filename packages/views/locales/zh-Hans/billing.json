@@ -437,5 +437,22 @@
     "not_paid_description": "没有扣款，也没有加上次数。",
     "cancel_title": "已取消付款",
     "cancel_description": "没有扣款。"
+  },
+  "storage_cleanup": {
+    "action": "清理",
+    "title": "清理附件存储",
+    "description": "删除已完成或已关闭任务中、早于所选时间上传的附件。未关闭的任务、文档、头像和聊天中的文件会保留。",
+    "options_label": "删除以下时间之前上传的附件",
+    "option_days": "{{days}} 天前",
+    "option_year": "1 年前",
+    "option_empty": "无可清理",
+    "option_unavailable": "暂不可用",
+    "warning": "删除后无法恢复，这些附件在原任务和评论中也将无法再打开。",
+    "cancel": "取消",
+    "confirm": "释放 {{size}}",
+    "confirm_fallback": "释放空间",
+    "success": "已释放 {{size}}",
+    "partial": "已释放 {{size}}，仍有部分附件未清理，再清理一次即可释放剩余空间。",
+    "error": "清理失败，请重试。"
   }
 }

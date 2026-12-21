@@ -43,6 +43,8 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   WorkspaceSubscriptionSummary,
@@ -4646,6 +4648,38 @@ export const GuestLimitSchema = z
             guests: value.guests ?? 0,
             pendingInvitations: value.pending_invitations ?? 0,
           },
+  );
+
+// A preview that cannot be read has no cutoff, and the dialog will not run a
+// cleanup without one.
+export const StorageCleanupPreviewSchema = z
+  .object({
+    created_before: z.string().catch("").default(""),
+    attachment_count: z.number().int().nonnegative().catch(0).default(0),
+    total_bytes: z.number().int().nonnegative().catch(0).default(0),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupPreview => ({
+      createdBefore: value.created_before,
+      attachmentCount: value.attachment_count,
+      totalBytes: value.total_bytes,
+    }),
+  );
+
+export const StorageCleanupResultSchema = z
+  .object({
+    deleted_count: z.number().int().nonnegative().catch(0).default(0),
+    freed_bytes: z.number().int().nonnegative().catch(0).default(0),
+    has_more: z.boolean().catch(false).default(false),
+  })
+  .loose()
+  .transform(
+    (value): StorageCleanupResult => ({
+      deletedCount: value.deleted_count,
+      freedBytes: value.freed_bytes,
+      hasMore: value.has_more,
+    }),
   );
 
 // Storage usage that cannot be read, or an action from a newer server, reads

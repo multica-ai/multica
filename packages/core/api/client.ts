@@ -323,6 +323,8 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -506,6 +508,8 @@ import {
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
   GuestLimitSchema,
+  StorageCleanupPreviewSchema,
+  StorageCleanupResultSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -3044,6 +3048,41 @@ export class ApiClient {
       StorageUsageSchema,
       { action: "off", usedBytes: null, limitBytes: null, reached: null },
       { endpoint: "GET /api/workspaces/:id/storage-usage" },
+    );
+  }
+
+  // What a storage cleanup would delete (MUL-11338): attachments older than
+  // `olderThanDays` on issues that are done or closed. Admin only.
+  async previewStorageCleanup(
+    workspaceId: string,
+    olderThanDays: number,
+  ): Promise<StorageCleanupPreview> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/storage-cleanup?older_than_days=${olderThanDays}`,
+    );
+    return parseWithFallback<StorageCleanupPreview>(
+      raw,
+      StorageCleanupPreviewSchema,
+      { createdBefore: "", attachmentCount: 0, totalBytes: 0 },
+      { endpoint: "GET /api/workspaces/:id/storage-cleanup" },
+    );
+  }
+
+  // Deletes, against the cutoff a preview returned, as much as one request
+  // gets through; `hasMore` asks the caller to call again.
+  async runStorageCleanup(
+    workspaceId: string,
+    createdBefore: string,
+  ): Promise<StorageCleanupResult> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup`, {
+      method: "POST",
+      body: JSON.stringify({ created_before: createdBefore }),
+    });
+    return parseWithFallback<StorageCleanupResult>(
+      raw,
+      StorageCleanupResultSchema,
+      { deletedCount: 0, freedBytes: 0, hasMore: false },
+      { endpoint: "POST /api/workspaces/:id/storage-cleanup" },
     );
   }
 

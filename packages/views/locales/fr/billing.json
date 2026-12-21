@@ -452,5 +452,22 @@
     "not_paid_description": "Rien n'a été débité et aucune exécution n'a été ajoutée.",
     "cancel_title": "Paiement annulé",
     "cancel_description": "Rien n'a été débité."
+  },
+  "storage_cleanup": {
+    "action": "Libérer de l'espace",
+    "title": "Libérer du stockage de pièces jointes",
+    "description": "Supprime les pièces jointes ajoutées avant la date choisie aux tickets terminés ou fermés. Les tickets encore ouverts, les documents, les avatars et les fichiers du chat sont conservés.",
+    "options_label": "Supprimer les pièces jointes ajoutées",
+    "option_days": "Il y a plus de {{days}} jours",
+    "option_year": "Il y a plus d'un an",
+    "option_empty": "Rien à libérer",
+    "option_unavailable": "Indisponible",
+    "warning": "Les pièces jointes supprimées ne peuvent pas être récupérées et ne s'ouvriront plus dans les tickets et commentaires qui les affichent.",
+    "cancel": "Annuler",
+    "confirm": "Libérer {{size}}",
+    "confirm_fallback": "Libérer de l'espace",
+    "success": "{{size}} libérés",
+    "partial": "{{size}} libérés. Il reste des pièces jointes ; relancez le nettoyage pour libérer le reste.",
+    "error": "Impossible de libérer de l'espace. Réessayez."
   }
 }
