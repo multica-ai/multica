@@ -263,6 +263,11 @@
     "unarchive": "取消归档"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 已就绪",
+    "waiting": "还差 {{name}}",
+    "due": "{{time}} 截止",
+    "wake": "立即唤醒",
+    "wake_failed": "无法立即唤醒智能体",
     "panel_title": "唤醒",
     "panel_empty": "这个对话没有唤醒",
     "panel_ended": "最近结束",
@@ -307,6 +312,7 @@
       "check": "定期检查"
     },
     "divider": {
+      "manual": "唤醒汇报 · 手动唤醒",
       "condition": "唤醒汇报 · 条件满足",
       "at": "唤醒汇报 · 到点",
       "check": "唤醒汇报 · 检查",

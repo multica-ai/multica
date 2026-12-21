@@ -428,6 +428,21 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
+	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
+	// notice when the hourly circuit breaker is tripped).
+	ChatMessageKindProjectNotice = "project_notice"
+	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
+	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
+	// of user-facing APIs and clients while kept in ListChatInputMessages so the
+	// runtime receives the immutable opening context cleanly.
+	ChatMessageKindProjectKickoff = "project_kickoff"
+	// ChatMessageKindProjectCheckin marks the server-authored input of a
+	// proactive Project check-in (or project chat_turn autopilot) turn. Its
+	// content is withheld on wire so internal prompts are never exposed, while
+	// the distinct kind lets clients render the Project check-in divider
+	// reliably across refreshes.
+	ChatMessageKindProjectCheckin = "project_checkin"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat

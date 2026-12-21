@@ -4,7 +4,7 @@ import { chatDraftRestoresOptions } from "@multica/core/chat/queries";
 import { useConsumeChatDraftRestore } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
-import type { Attachment } from "@multica/core/types";
+import type { Attachment, ChatDraftRestore } from "@multica/core/types";
 
 /**
  * A draft the composer is asked to adopt. Two sources feed it:
@@ -40,7 +40,11 @@ export interface RestoreDraftRequest {
  * idempotent. Apply before consume: claiming first could lose the only copy if
  * the winning client closes before writing its draft.
  */
-export function useChatDraftRestore(activeSessionId: string | null, enabled = true) {
+export function useChatDraftRestore(
+  activeSessionId: string | null,
+  enabled = true,
+  confirmedEdit?: ChatDraftRestore,
+) {
   const qc = useQueryClient();
   const [restoreDraftRequest, setRestoreDraftRequest] = useState<RestoreDraftRequest | null>(null);
 
@@ -135,9 +139,12 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
       });
       return;
     }
-    const restore = restores?.find(
-      (r) => r.chat_session_id === activeSessionId && !appliedRestoreIds.includes(r.id),
-    );
+    // A queued edit response already contains its durable server row. Use
+    // it even if the follow-up refetch is delayed, with the same ownership,
+    // dedup and consume rules as rows fetched after reopening the composer.
+    const eligible = (row: ChatDraftRestore) =>
+      row.chat_session_id === activeSessionId && !appliedRestoreIds.includes(row.id);
+    const restore = confirmedEdit && eligible(confirmedEdit) ? confirmedEdit : restores?.find(eligible);
     if (!restore) return;
     // If this client missed the chat:cancel_finalized event, the deleted bubble
     // may still sit in the message caches — drop it before restoring.
@@ -151,6 +158,7 @@ export function useChatDraftRestore(activeSessionId: string | null, enabled = tr
     });
   }, [
     restores,
+    confirmedEdit,
     activeSessionId,
     restoreDraftRequest,
     appliedRestoreIds,

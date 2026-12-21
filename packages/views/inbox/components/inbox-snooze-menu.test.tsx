@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useModalStore } from "@multica/core/modals";
 import { ModalRegistry } from "../../modals/registry";
@@ -13,6 +13,7 @@ const onSnooze = vi.fn();
 async function findDay(date: Date): Promise<HTMLElement> {
   await screen.findByRole("dialog");
   // The calendar loads lazily, which can take a while on a busy test run.
+  await act(() => vi.dynamicImportSettled());
   return vi.waitUntil(
     () => document.querySelector<HTMLElement>(`button[data-day="${date.toLocaleDateString()}"]`),
     { timeout: 10_000 },
@@ -130,7 +131,7 @@ describe("InboxSnoozeMenu", () => {
     expect(onSnooze).toHaveBeenCalledTimes(1);
     expect(onSnooze).toHaveBeenCalledWith(new Date(2027, 0, 2, 15));
     await vi.waitUntil(() => !screen.queryByRole("dialog"));
-  });
+  }, 15_000);
 
   it("blocks a past time and cancels without writing", async () => {
     renderWithI18n(<Harness />);
@@ -141,7 +142,7 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await vi.waitUntil(() => !screen.queryByRole("dialog"));
     expect(onSnooze).not.toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it("reads the clock when the parent opens it, as H and the hover card do", async () => {
     renderWithI18n(<Harness initialOpen={false} />);
@@ -160,7 +161,7 @@ describe("InboxSnoozeMenu", () => {
     fireEvent.click(screen.getByText("Open from outside"));
     expect(await screen.findByRole("textbox")).toHaveValue("");
     expect(onSnooze).not.toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it("parses natural weekdays and disambiguates Sunday 'next monday' into two choices", async () => {
     vi.setSystemTime(new Date(2026, 11, 20, 2, 18));

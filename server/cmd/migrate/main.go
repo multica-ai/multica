@@ -533,6 +533,8 @@ var concurrentIndexCleanups = map[string]string{
 	"482_agent_task_queue_telemetry_started_index":              "idx_agent_task_queue_telemetry_started",
 	"484_issue_triage_state_index":                              "idx_issue_triage_state",
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
+	"954_project_chat_session_index":                            "idx_project_chat_session",
+	"955_project_checkin_due_index":                             "idx_project_checkin_due",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction

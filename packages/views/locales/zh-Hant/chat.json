@@ -263,6 +263,11 @@
     "unarchive": "取消歸檔"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 已就緒",
+    "waiting": "還差{{name}}",
+    "due": "{{time}} 截止",
+    "wake": "立即喚醒",
+    "wake_failed": "無法立即喚醒代理程式",
     "panel_title": "喚醒",
     "panel_empty": "這個對話沒有喚醒",
     "panel_ended": "最近結束",
@@ -307,6 +312,7 @@
       "check": "定期檢查"
     },
     "divider": {
+      "manual": "喚醒回報 · 手動喚醒",
       "condition": "喚醒回報 · 條件滿足",
       "at": "喚醒回報 · 到點",
       "check": "喚醒回報 · 檢查",

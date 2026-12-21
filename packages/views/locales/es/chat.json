@@ -268,6 +268,11 @@
     "agent_settings": "Ajustes del agente"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} listos",
+    "waiting": "Falta {{name}}",
+    "due": "Límite {{time}}",
+    "wake": "Activar ahora",
+    "wake_failed": "No se pudo activar al agente",
     "panel_title": "Recordatorios",
     "panel_empty": "No hay recordatorios en esta conversación",
     "panel_ended": "Terminados recientemente",
@@ -312,6 +317,7 @@
       "check": "Revisión periódica"
     },
     "divider": {
+      "manual": "De vuelta para informar · activación manual",
       "condition": "De vuelta para informar · ocurrió",
       "at": "De vuelta para informar · aviso",
       "check": "De vuelta para informar · revisión",

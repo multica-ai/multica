@@ -128,6 +128,27 @@ export function useRetryChatWakeup() {
   });
 }
 
+/**
+ * Trigger an active wakeup immediately ("Wake now") at the user's request.
+ */
+export function useFireChatWakeup() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
+      api.fireChatWakeup(sessionId, wakeupId),
+    onError: (err, { sessionId }) => {
+      logger.warn("fireChatWakeup.error", { sessionId, err });
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+      qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
+    },
+  });
+}
+
 /** Pin an agent to the quick-agent bar (optimistic append). */
 export function usePinChatAgent() {
   const qc = useQueryClient();
