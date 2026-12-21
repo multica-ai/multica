@@ -169,15 +169,17 @@ func devinWarmEnvSliceToMap(env []string) map[string]string {
 // message stream directly; its Result is synthesized here so the park
 // decision happens before the caller learns the turn ended.
 func (b *devinBackend) executeWarmDevin(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
-	proc, warmHit, err := b.acquireWarmDevin(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmDevin(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -186,14 +188,31 @@ func (b *devinBackend) executeWarmDevin(ctx context.Context, execPath, prompt st
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("devin", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("devin finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -207,9 +226,10 @@ func (b *devinBackend) executeWarmDevin(ctx context.Context, execPath, prompt st
 }
 
 // acquireWarmDevin checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *devinBackend) acquireWarmDevin(execPath string, opts ExecOptions) (*devinWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *devinBackend) acquireWarmDevin(execPath string, opts ExecOptions) (*devinWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap := b.devinWarmLaunchEnv()
 	fingerprint := b.devinWarmFingerprint(execPath, opts, envMap)
 
@@ -218,9 +238,24 @@ func (b *devinBackend) acquireWarmDevin(execPath string, opts ExecOptions) (*dev
 			if proc, ok := acquired.(*devinWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm devin: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("devin", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("devin warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("devin", opts.ResumeSessionID)
+					} else {
+						return proc, binding, opts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -230,11 +265,24 @@ func (b *devinBackend) acquireWarmDevin(execPath string, opts ExecOptions) (*dev
 		}
 	}
 
-	proc, err := b.spawnWarmDevin(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = b.devinWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmDevin(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // devinWarmProcess is one pooled `devin acp` process holding a live ACP
@@ -402,25 +450,10 @@ func (b *devinBackend) spawnWarmDevin(execPath string, opts ExecOptions, envMap 
 		return nil, fmt.Errorf("devin working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-devin-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("devin", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm devin session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm devin temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm devin task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	args := b.devinWarmArgs(opts)
 	p := &devinWarmProcess{
@@ -556,6 +589,7 @@ func (p *devinWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := !firstTurn
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -659,6 +693,7 @@ func (p *devinWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 				return result(status, errText, "", rejected), nil
 			}
 			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
 			if changed {
 				p.cfg.Logger.Warn("devin returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
@@ -769,9 +804,9 @@ func (p *devinWarmProcess) runTurn(ctx context.Context, prompt string, opts Exec
 			}
 		})
 
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if firstTurn && opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		type promptOutcome struct{ err error }

@@ -73,6 +73,22 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		return b.executeWarmDevin(ctx, execPath, prompt, opts)
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	releaseMCP := func() { releaseSessionMCPBinding(mcpBinding) }
+	defer func() {
+		if releaseMCP != nil {
+			releaseMCP()
+		}
+	}()
+
 	// Translate the agent's mcp_config (Claude-style object of objects) into
 	// the array shape ACP session/new and session/load expect. Fail closed on
 	// malformed JSON so the launch surfaces the real error instead of silently
@@ -217,6 +233,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// failACPRunOnStopReason once every more specific outcome check ran.
 		var promptStopReason string
 		var sessionID string
+		var resumeLanded bool
 		var resumeRejected bool
 		var sessionResult json.RawMessage
 
@@ -274,6 +291,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			}
 			var changed bool
 			sessionID, changed = resolveResumedSessionID(opts.ResumeSessionID, result)
+			resumeLanded = !changed
 			if changed {
 				b.cfg.Logger.Warn("agent returned a different session id on resume — original was likely lost; continuing with the new id",
 					"backend", "devin",
@@ -320,9 +338,9 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// cannot leave a dead resume pointer behind on the task row.
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
-		userText := prompt
+		userText := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + userText
 		}
 
 		streamingCurrentTurn.Store(true)
@@ -410,7 +428,9 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	cleanup := releaseMCP
+	releaseMCP = nil
+	return wrapSessionCleanup(&Session{Messages: msgCh, Result: resCh}, cleanup), nil
 }
 
 func devinLoadSessionSupported(raw json.RawMessage) bool {

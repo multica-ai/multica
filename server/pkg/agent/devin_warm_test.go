@@ -1134,3 +1134,369 @@ done
 		})
 	}
 }
+
+func TestDevinWarmGHShimRotationAndIdleFailClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	spawnLog := filepath.Join(dir, "spawns.log")
+	realGHDir := filepath.Join(dir, "real-gh")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh-called\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+printf 'arg1=%s arg2=%s env_gh=%s\n' "$1" "$2" "${tok:-EMPTY}"
+`))
+
+	fakeDevin := filepath.Join(dir, "devin")
+	writeTestExecutable(t, fakeDevin, []byte(`#!/bin/sh
+printf '%s\n' "$$" >> '`+spawnLog+`'
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-gh-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      shim_out=$("$MULTICA_GH_PATH" auth status 2>&1)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-gh-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s|static_gh=%s|cfg=%s|shim=%s"}}}}\n' "$turn" "${GH_TOKEN:-EMPTY}" "${GH_CONFIG_DIR:-EMPTY}" "$shim_out"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	t.Cleanup(func() { pool.Close() })
+
+	t.Setenv("GH_TOKEN", "ghp_host_leak")
+	t.Setenv("GH_CONFIG_DIR", "/host/gh-config")
+	t.Setenv("PATH", realGHDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	runTurn := func(taskID, ghToken, resumeID string) Result {
+		t.Helper()
+		b, err := New("devin", Config{
+			ExecutablePath: fakeDevin,
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			TaskID:         taskID,
+			BuiltinRuntime: true,
+			WarmPool:       pool,
+			Env: map[string]string{
+				"MULTICA_TOKEN":        "mat_" + taskID,
+				"MULTICA_TASK_ID":      taskID,
+				"MULTICA_CLI_PATH":     fakeCLI,
+				ManagedGHAuthEnv:       "1",
+				"GH_TOKEN":             ghToken,
+				"MULTICA_AGENT_ID":     "agent-1",
+				"MULTICA_WORKSPACE_ID": "ws-1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "hello", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   resumeID,
+			WarmPoolBriefHash: "brief-gh",
+			Timeout:           10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		return <-sess.Result
+	}
+
+	r1 := runTurn("t1", "ghs_turn_1", "")
+	if r1.Status != "completed" || !r1.Parked {
+		t.Fatalf("turn 1 = %+v, want completed & parked", r1)
+	}
+	if !strings.Contains(r1.Output, "turn=1|static_gh=EMPTY|") ||
+		strings.Contains(r1.Output, "/host/gh-config") ||
+		!strings.Contains(r1.Output, "arg1="+GHRelayHelperArg+" arg2="+realGH+" env_gh=ghs_turn_1") {
+		t.Fatalf("turn 1 output = %q", r1.Output)
+	}
+
+	// Verify idle task env overlay cleared GH_TOKEN before park.
+	pool.mu.Lock()
+	proc := pool.entries[warmPoolKey{provider: "devin", sessionID: "ses-gh-1"}].proc.(*devinWarmProcess)
+	envFile := proc.taskEnvFile
+	pool.mu.Unlock()
+	idleData, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(idleData), "ghs_turn_1") {
+		t.Fatalf("idle task-env.json leaked GH_TOKEN: %s", idleData)
+	}
+	t.Setenv(TaskEnvFileEnv, envFile)
+	if code := RunGHRelay([]string{realGH, "auth", "status"}); code == 0 {
+		t.Fatal("RunGHRelay must fail closed while process is idle")
+	}
+
+	// Turn 2: rotating GH_TOKEN hits the SAME warm process and serves ghs_turn_2.
+	r2 := runTurn("t2", "ghs_turn_2", "ses-gh-1")
+	if r2.Status != "completed" || !r2.Parked {
+		t.Fatalf("turn 2 = %+v, want completed & parked", r2)
+	}
+	if !strings.Contains(r2.Output, "turn=2|static_gh=EMPTY|") ||
+		!strings.Contains(r2.Output, "env_gh=ghs_turn_2") {
+		t.Fatalf("turn 2 output = %q", r2.Output)
+	}
+	spawns := strings.Fields(mustReadFile(t, spawnLog))
+	if len(spawns) != 1 {
+		t.Fatalf("expected warm hit with 1 spawn across rotating GH_TOKEN, got %v", spawns)
+	}
+}
+
+func TestDevinWarmPrepareSessionMCPFingerprintOnEvictAndColdCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	spawnLog := filepath.Join(dir, "spawns.log")
+	newLog := filepath.Join(dir, "session-new.log")
+
+	fakeDevin := filepath.Join(dir, "devin")
+	writeTestExecutable(t, fakeDevin, []byte(`#!/bin/sh
+printf '%s\n' "$$" >> '`+spawnLog+`'
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mcp-1"}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mcp-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-mcp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pid=%s turn=%s"}}}}\n' "$$" "$turn"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	var evicted []string
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnEvict: func(provider, sessionID string) {
+			evicted = append(evicted, provider+":"+sessionID)
+		},
+	})
+	t.Cleanup(func() { pool.Close() })
+
+	var events []string
+	var prepareHits []bool
+	makePrepare := func(tok string) func(bool) (*SessionMCPBinding, error) {
+		return func(warmHit bool) (*SessionMCPBinding, error) {
+			prepareHits = append(prepareHits, warmHit)
+			events = append(events, fmt.Sprintf("prepare:%t:%s", warmHit, tok))
+			return &SessionMCPBinding{
+				McpConfig: json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/` + tok + `/apps"}}}`),
+				Unbind:    func() { events = append(events, "unbind:"+tok) },
+				Finish: func(parked bool, sid string) {
+					events = append(events, fmt.Sprintf("finish:%t:%s:%s", parked, sid, tok))
+				},
+			}, nil
+		}
+	}
+
+	run := func(p *WarmSessionPool, tok, resumeID, briefHash string, tentativeCfg json.RawMessage) Result {
+		t.Helper()
+		b, err := New("devin", Config{
+			ExecutablePath: fakeDevin,
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			BuiltinRuntime: true,
+			WarmPool:       p,
+			Env:            map[string]string{"MULTICA_TOKEN": "mat_" + tok},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "hi", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   resumeID,
+			WarmPoolBriefHash: briefHash,
+			McpConfig:         tentativeCfg,
+			PrepareSessionMCP: makePrepare(tok),
+			Timeout:           10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		return <-sess.Result
+	}
+
+	pendingCfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+	tok1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/tok-1/apps"}}}`)
+
+	r1 := run(pool, "tok-1", "", "brief-v1", pendingCfg)
+	if r1.Status != "completed" || !r1.Parked {
+		t.Fatalf("turn 1 = %+v", r1)
+	}
+	// Turn 2 peeks tok-1 so fingerprint matches Turn 1.
+	r2 := run(pool, "tok-1", "ses-mcp-1", "brief-v1", tok1Cfg)
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "turn=2") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	// Turn 3 changes briefHash -> evicts old process (fires OnEvict) and spawns fresh with tok-2.
+	r3 := run(pool, "tok-2", "ses-mcp-1", "brief-v2", tok1Cfg)
+	if r3.Status != "completed" || !r3.Parked || !strings.Contains(r3.Output, "turn=1") {
+		t.Fatalf("turn 3 = %+v", r3)
+	}
+	// Cold path must still call PrepareSessionMCP(false) and release before returning Result.
+	rCold := run(nil, "tok-cold", "", "brief-v2", pendingCfg)
+	if rCold.Status != "completed" || rCold.Parked {
+		t.Fatalf("cold turn = %+v", rCold)
+	}
+
+	if got := fmt.Sprint(prepareHits); got != "[false true false false]" {
+		t.Fatalf("prepareHits = %s, want [false true false false]", got)
+	}
+	if len(evicted) != 1 || evicted[0] != "devin:ses-mcp-1" {
+		t.Fatalf("evicted = %v, want [devin:ses-mcp-1]", evicted)
+	}
+	newLogText := mustReadFile(t, newLog)
+	if strings.Contains(newLogText, "/s/pending/") {
+		t.Fatalf("session/new received placeholder pending slot token:\n%s", newLogText)
+	}
+	for _, want := range []string{"/s/tok-1/apps", "/s/tok-2/apps", "/s/tok-cold/apps"} {
+		if !strings.Contains(newLogText, want) {
+			t.Fatalf("session/new missing %q:\n%s", want, newLogText)
+		}
+	}
+	// Unbind must run strictly before Finish(true, ...) for Turn 1 and Turn 2.
+	for _, seq := range []string{
+		"unbind:tok-1,finish:true:ses-mcp-1:tok-1",
+		"unbind:tok-2,finish:true:ses-mcp-1:tok-2",
+		"unbind:tok-cold,finish:false::tok-cold",
+	} {
+		if !strings.Contains(strings.Join(events, ","), seq) {
+			t.Fatalf("events = %v, missing ordering %q", events, seq)
+		}
+	}
+}
+
+func TestDevinFreshFallbackPromptOnSilentRebind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		warm     bool
+		servedID string
+		wantText string
+	}{
+		{name: "warm silent rebind", warm: true, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "warm landed resume", warm: true, servedID: "ses-old", wantText: "delta prompt"},
+		{name: "cold silent rebind", warm: false, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "cold landed resume", warm: false, servedID: "ses-old", wantText: "delta prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			capture := filepath.Join(dir, "prompt.json")
+			fakeDevin := filepath.Join(dir, "devin")
+			writeTestExecutable(t, fakeDevin, []byte(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"`+tc.servedID+`"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s' "$line" > '`+capture+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+tc.servedID+`","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+			var pool *WarmSessionPool
+			if tc.warm {
+				pool = NewWarmSessionPool(WarmSessionPoolConfig{
+					IdleTTL: 30 * time.Second,
+					MaxIdle: 4,
+					Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+				})
+				t.Cleanup(func() { pool.Close() })
+			}
+			b, err := New("devin", Config{
+				ExecutablePath: fakeDevin,
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				BuiltinRuntime: true,
+				WarmPool:       pool,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+				Cwd:                    dir,
+				ResumeSessionID:        "ses-old",
+				ResumeExpected:         true,
+				ResumeContinuityNotice: "[notice] ",
+				FreshFallbackPrompt:    "FULL_BASELINE",
+				Timeout:                10 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range sess.Messages {
+			}
+			if res := <-sess.Result; res.Status != "completed" {
+				t.Fatalf("result = %+v", res)
+			}
+			var frame struct {
+				Params struct {
+					Prompt []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal([]byte(mustReadFile(t, capture)), &frame); err != nil {
+				t.Fatal(err)
+			}
+			if got := frame.Params.Prompt[0].Text; got != tc.wantText {
+				t.Fatalf("prompt text = %q, want %q", got, tc.wantText)
+			}
+		})
+	}
+}
