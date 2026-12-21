@@ -719,8 +719,8 @@ function ThinkingStepRow({
         className={cn(
           "min-w-0 truncate font-mono text-micro leading-5",
           useShimmer
-            ? "chat-think__shimmer text-foreground/80"
-            : "text-foreground/75 transition-colors duration-150 group-hover/step-label:text-foreground",
+            ? "chat-think__shimmer"
+            : "text-muted-foreground transition-colors duration-150 group-hover/step-label:text-foreground",
         )}
         data-text={useShimmer ? commandParts.command : undefined}
       >
