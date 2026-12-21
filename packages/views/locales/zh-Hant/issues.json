@@ -1048,7 +1048,6 @@
     "is_finished": "{{name}} 已完成",
     "round_badge": "第 {{round}} 輪",
     "running_and_queued": "{{running}} 個執行中 · {{queued}} 個排隊",
-    "jump_to_thread": "跳至討論",
     "full_log_short": "完整日誌",
     "fallback_name": "AI 代理",
     "stop_tooltip": "停止 AI 代理",

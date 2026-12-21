@@ -1097,7 +1097,6 @@
     "is_finished": "{{name}} a terminé",
     "round_badge": "Tour {{round}}",
     "running_and_queued": "{{running}} en cours · {{queued}} en attente",
-    "jump_to_thread": "Aller à l'exécution",
     "full_log_short": "Journal",
     "fallback_name": "Agent",
     "stop_tooltip": "Arrêter l'agent",

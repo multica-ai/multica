@@ -1048,7 +1048,6 @@
     "is_finished": "{{name}} が完了",
     "round_badge": "{{round}} 往復目",
     "running_and_queued": "{{running}} 件実行中 · {{queued}} 件待機",
-    "jump_to_thread": "実行へ移動",
     "full_log_short": "完全なログ",
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",

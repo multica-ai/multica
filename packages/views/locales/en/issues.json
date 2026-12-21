@@ -1097,7 +1097,6 @@
     "is_finished": "{{name}} finished",
     "round_badge": "Round {{round}}",
     "running_and_queued": "{{running}} running · {{queued}} queued",
-    "jump_to_thread": "Jump to run",
     "full_log_short": "Full log",
     "fallback_name": "Agent",
     "stop_tooltip": "Stop agent",

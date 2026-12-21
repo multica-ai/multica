@@ -1194,7 +1194,6 @@
     "is_finished": "{{name}} завершил работу",
     "round_badge": "Раунд {{round}}",
     "running_and_queued": "{{running}} в работе · {{queued}} в очереди",
-    "jump_to_thread": "Перейти",
     "full_log_short": "Лог",
     "fallback_name": "Агент",
     "stop_tooltip": "Остановить агента",

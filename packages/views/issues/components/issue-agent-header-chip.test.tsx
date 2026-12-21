@@ -349,7 +349,7 @@ describe("IssueAgentHeaderChip", () => {
     mockState.tasks = [makeTask({ id: "task-1" })];
 
     const { unmount } = renderChip({ onJumpToRun });
-    fireEvent.click(screen.getByRole("button", { name: "Jump to run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to run" }));
     expect(onJumpToRun).toHaveBeenCalledExactlyOnceWith("task-1");
     unmount();
 
@@ -369,7 +369,7 @@ describe("IssueAgentHeaderChip", () => {
 
     renderChip();
 
-    expect(screen.queryByRole("button", { name: "Jump to run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Go to run" })).not.toBeInTheDocument();
   });
 
   it("routes Stop through the confirmation dialog before cancelling a task", async () => {

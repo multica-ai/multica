@@ -687,7 +687,7 @@ function SingleRunPanel({
             className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted/70 px-2 text-caption font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
           >
             <CornerDownRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-            <span className="truncate">{t(($) => $.agent_live.jump_to_thread)}</span>
+            <span className="truncate">{t(($) => $.execution_log.jump_to_run)}</span>
           </button>
         )}
         {showTranscript && (

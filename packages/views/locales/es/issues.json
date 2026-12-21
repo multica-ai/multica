@@ -1076,7 +1076,6 @@
     "is_finished": "{{name}} finalizó",
     "round_badge": "Ronda {{round}}",
     "running_and_queued": "{{running}} en curso · {{queued}} en cola",
-    "jump_to_thread": "Ir a la ejecución",
     "full_log_short": "Registro",
     "fallback_name": "Agente",
     "stop_tooltip": "Detener agente",
