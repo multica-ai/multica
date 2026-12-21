@@ -264,14 +264,14 @@ func (s *TaskService) GenerateChatQuickActionsAsync(task db.AgentTaskQueue, orig
 	flightKey := chatQuickActionsFlightKey(task.ChatSessionID, task.ID)
 	// Mark the session busy synchronously so an explicit refresh issued right
 	// after this dispatch sees the in-flight pass instead of racing past the
-	// singleflight gate. Only the flight that owns the marker clears it.
-	s.quickActionsInFlight.Store(sessionKey, flightKey)
+	// singleflight gate. Distinct turns in the same session may overlap, so
+	// track a set of active flight keys and keep the session busy until every
+	// one of them finishes.
+	if !s.registerChatQuickActionsFlight(sessionKey, flightKey) {
+		return
+	}
 	s.quickActionsFlight.DoChan(flightKey, func() (any, error) {
-		defer func() {
-			if current, ok := s.quickActionsInFlight.Load(sessionKey); ok && current == flightKey {
-				s.quickActionsInFlight.Delete(sessionKey)
-			}
-		}()
+		defer s.finishChatQuickActionsFlight(sessionKey, flightKey)
 		if s.quickActionsRunning.Add(1) > chatQuickActionsMaxConcurrent {
 			s.quickActionsRunning.Add(-1)
 			slog.Warn("chat quick actions pass shed: process-wide concurrency ceiling reached",
@@ -315,13 +315,53 @@ func chatQuickActionsFlightKey(sessionID, taskID pgtype.UUID) string {
 	return util.UUIDToString(sessionID) + "\x00" + util.UUIDToString(taskID)
 }
 
-// chatQuickActionsInFlight reports whether a pass is already running for this
+// registerChatQuickActionsFlight records an active flight key for the session
+// and reports whether this caller owns a new pass. A duplicate trigger for the
+// same turn returns false and joins the pass already running.
+func (s *TaskService) registerChatQuickActionsFlight(sessionKey, flightKey string) bool {
+	s.quickActionsMu.Lock()
+	defer s.quickActionsMu.Unlock()
+	if s.quickActionsInFlight == nil {
+		s.quickActionsInFlight = make(map[string]map[string]struct{})
+	}
+	active := s.quickActionsInFlight[sessionKey]
+	if active == nil {
+		active = make(map[string]struct{})
+		s.quickActionsInFlight[sessionKey] = active
+	}
+	if _, exists := active[flightKey]; exists {
+		return false
+	}
+	active[flightKey] = struct{}{}
+	return true
+}
+
+// finishChatQuickActionsFlight removes only the completed flight key from the
+// session's active set and clears the session once no turn is still running.
+func (s *TaskService) finishChatQuickActionsFlight(sessionKey, flightKey string) {
+	s.quickActionsMu.Lock()
+	defer s.quickActionsMu.Unlock()
+	// Drop the singleflight entry before releasing the session slot so a new
+	// leader registered under this mutex cannot join the completed call.
+	s.quickActionsFlight.Forget(flightKey)
+	active := s.quickActionsInFlight[sessionKey]
+	if active == nil {
+		return
+	}
+	delete(active, flightKey)
+	if len(active) == 0 {
+		delete(s.quickActionsInFlight, sessionKey)
+	}
+}
+
+// chatQuickActionsInFlight reports whether any pass is already running for this
 // session. The refresh endpoint checks it so a duplicate request is refused
 // with a 409 the client can act on, instead of being accepted and silently
 // dropped by the admission gate in GenerateChatQuickActionsAsync.
 func (s *TaskService) chatQuickActionsInFlight(sessionID pgtype.UUID) bool {
-	_, running := s.quickActionsInFlight.Load(util.UUIDToString(sessionID))
-	return running
+	s.quickActionsMu.Lock()
+	defer s.quickActionsMu.Unlock()
+	return len(s.quickActionsInFlight[util.UUIDToString(sessionID)]) > 0
 }
 
 // resolveChatQuickActionsPlaceholder ends a client's pending skeleton without
