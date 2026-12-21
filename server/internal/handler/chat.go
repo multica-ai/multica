@@ -870,7 +870,7 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 // Chat Messages
 
 type SendChatMessageRequest struct {
-	Steer         bool     `json:"steer"`
+	service.ChatSendMode
 	SubmissionID  *string  `json:"submission_id"`
 	Content       string   `json:"content"`
 	AttachmentIDs []string `json:"attachment_ids"`
@@ -932,7 +932,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 			return
 		}
-		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
 		if err != nil {
 			h.writeChatSubmissionError(w, err)
 			return
@@ -1032,9 +1032,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// resolved above for the invoke gate.
 	var sent *service.DirectChatSendResult
 	if submissionID.Valid {
-		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
 	} else {
-		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
 	}
 	if err != nil {
 		switch {
@@ -1110,7 +1110,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.Queries.TouchProjectCheckinActivityByChatSession(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
+		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
 			WorkspaceID:   session.WorkspaceID,
 			ChatSessionID: session.ID,
 		}); touchErr == nil {
@@ -1136,6 +1136,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		TaskID:           uuidToString(task.ID),
 		SupportsQueue:    true,
 		Queued:           sent.Queued,
+		QueueAfterTaskID: sent.QueueAfterTaskID,
 		Steered:          sent.Steered,
 		MessageTaskID:    uuidToString(msg.TaskID),
 		MessageCreatedAt: timestampToString(msg.CreatedAt),
@@ -1437,12 +1438,13 @@ func waitReasonForStatus(status string, reason pgtype.Text) string {
 }
 
 type QueuedChatTaskResponse struct {
-	TaskID      string `json:"task_id"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"created_at"`
-	MessageID   string `json:"message_id,omitempty"`
-	MessageKind string `json:"message_kind,omitempty"`
-	Content     string `json:"content,omitempty"`
+	QueueAfterTaskID string `json:"queue_after_task_id,omitempty"`
+	TaskID           string `json:"task_id"`
+	Status           string `json:"status"`
+	CreatedAt        string `json:"created_at"`
+	MessageID        string `json:"message_id,omitempty"`
+	MessageKind      string `json:"message_kind,omitempty"`
+	Content          string `json:"content,omitempty"`
 	// WakeupID marks a turn a chat wakeup started. Its input is for the
 	// runtime, so Content is empty and clients show the wakeup's title.
 	WakeupID string `json:"wakeup_id,omitempty"`
@@ -1832,12 +1834,13 @@ func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedCh
 			continue
 		}
 		item := QueuedChatTaskResponse{
-			TaskID:      uuidToString(task.ID),
-			Status:      task.Status,
-			CreatedAt:   timestampToString(task.CreatedAt),
-			MessageID:   uuidToString(task.MessageID),
-			MessageKind: task.MessageKind,
-			Content:     task.Content,
+			QueueAfterTaskID: task.QueueAfterTaskID,
+			TaskID:           uuidToString(task.ID),
+			Status:           task.Status,
+			CreatedAt:        timestampToString(task.CreatedAt),
+			MessageID:        uuidToString(task.MessageID),
+			MessageKind:      task.MessageKind,
+			Content:          task.Content,
 		}
 		if task.MessageKind == protocol.ChatMessageKindWakeup {
 			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
@@ -2336,7 +2339,7 @@ func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) C
 		FailureReason: textToPtr(m.FailureReason),
 		ElapsedMs:     int8ToPtr(m.ElapsedMs),
 		MessageKind:   normalizeMessageKind(m.MessageKind),
-		QuickActions:  decodeChatQuickActions(m.QuickActions),
+		QuickActions:  service.DecodeChatQuickActions(m.QuickActions),
 		Attachments:   attachments,
 		WakeupID:      uuidToPtr(m.WakeupID),
 	}
@@ -2357,25 +2360,6 @@ func visibleChatMessages(messages []db.ChatMessage) []db.ChatMessage {
 	}
 	return visible
 }
-
-func decodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
-	actions := make([]protocol.ChatQuickAction, 0)
-	if len(raw) == 0 {
-		return actions
-	}
-	if err := json.Unmarshal(raw, &actions); err != nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if actions == nil {
-		return []protocol.ChatQuickAction{}
-	}
-	if len(actions) > chatQuickActionResponseLimit {
-		actions = actions[:chatQuickActionResponseLimit]
-	}
-	return actions
-}
-
-const chatQuickActionResponseLimit = 3
 
 // normalizeMessageKind maps a stored chat_message.message_kind to the value the
 // API exposes. Unknown / empty kinds degrade to 'message' so a future kind
@@ -2399,4 +2383,27 @@ func normalizeMessageKind(kind string) string {
 	default:
 		return protocol.ChatMessageKindMessage
 	}
+}
+
+// The activity update locks the project. Resume under that same lock so the
+// scheduler never sees an unadjusted due time or stale quiet hours.
+func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.Project{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	if err != nil {
+		return db.Project{}, err
+	}
+	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
+		enabled := true
+		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil))
+		if err != nil {
+			return db.Project{}, err
+		}
+	}
+	return p, tx.Commit(ctx)
 }

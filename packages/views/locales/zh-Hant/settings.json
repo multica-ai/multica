@@ -661,7 +661,7 @@
       "peek": "懸浮預覽",
       "hint": "按住 Shift 點選會開啟另一種。"
     },
-    "description": "選擇各建立方式的工具欄中常駐顯示的欄位。隱藏的欄位仍可從 ⋯ 選單使用，有值時會自動顯示。",
+    "description": "選擇建立任務工具欄中常駐顯示的欄位。隱藏的欄位仍可從 ⋯ 選單使用，有值時會自動顯示。",
     "fields": {
       "status": "狀態",
       "priority": "優先順序",
@@ -1857,6 +1857,9 @@
     "member_limit_full_description_pending": "待接受的邀請也佔名額（目前 {{pending}} 個）。升級到 Pro 後成員不限（每位成員佔一個付費席位，這次升級會為這份邀請多買一個），也可以先撤回邀請或移除成員。",
     "member_limit_usage": "{{used}} / {{limit}} 位成員",
     "upgrade_and_invite": "升級並邀請",
+    "member_limit_trial_description_other": "免費試用 Business {{count}} 天，期間可以繼續邀請成員，不需要綁卡。試用結束後回到 Free，已加入的成員不受影響。",
+    "trial_and_invite": "免費試用並邀請",
+    "upgrade_instead": "改為升級到 Pro",
     "toast_member_limit_reached": "工作區成員已滿，升級後才能邀請更多成員。",
     "member_limit_full_description_no_upgrade": "撤回待接受的邀請或移除成員後，才能邀請新成員。",
     "toast_invalid_email": "請輸入有效的電子郵件地址。",

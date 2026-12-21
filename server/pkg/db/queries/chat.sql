@@ -652,9 +652,7 @@ DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 -- name: LockChatMessagesBySession :many
 -- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
 -- a writer that locked a message to bind a file, so the attachment delete
--- that follows sees what that writer committed. The files go before the
--- messages: while attachment.chat_message_id still cascades, deleting the
--- messages first would take the files with them before their URLs are read.
+-- that follows sees what that writer committed.
 SELECT id FROM chat_message WHERE chat_session_id = $1
 FOR UPDATE;
 
@@ -984,10 +982,8 @@ RETURNING task.*;
 -- name: LockUserChatInputByTask :many
 -- Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
 -- delete with DeleteChatMessagesByID. Locking first lets the caller delete the
--- input's files before the rows (MUL-11572): while attachment.chat_message_id
--- still cascades, deleting a row first would take its files with it before
--- their URLs are read, and once it no longer does, the lock waits for a
--- writer binding a file to it.
+-- input's files before the rows (MUL-11572): the lock waits for a writer
+-- binding a file to it, so the file delete sees what that writer committed.
 --
 -- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 -- first real turn owns two user rows — the member's message and the adopted
@@ -1616,18 +1612,31 @@ SELECT EXISTS (
     AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 ) AS has_active;
 
--- name: HasPendingChatTurnForSession :one
--- Position-only check for a direct send. Unlike GetPendingChatTask this is an
--- EXISTS query and includes deferred retries: a new user turn must remain a
--- follow-up while an older retry waits for its backoff, otherwise promotion of
--- that retry would make the new message disappear from the visible transcript.
--- Background quick-action regeneration owns no visible turn and is excluded.
-SELECT EXISTS (
-  SELECT 1 FROM agent_task_queue
-  WHERE chat_session_id = $1
-    AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-    AND regenerate_quick_actions_for IS NULL
-) AS has_pending;
+-- name: GetChatSendPosition :one
+-- Match ListPendingChatTasksForSession's visible head, including deferred
+-- retries. Only automatic follow-ups behind this exact turn block overtaking.
+WITH head AS (
+    SELECT id
+    FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND regenerate_quick_actions_for IS NULL
+    ORDER BY
+        CASE
+            WHEN status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+            WHEN status = 'deferred' THEN 1
+            ELSE 2
+        END,
+        priority DESC, created_at ASC, id ASC
+    LIMIT 1
+)
+SELECT head.id, EXISTS (
+    SELECT 1 FROM agent_task_queue AS followup
+    WHERE followup.chat_session_id = $1
+      AND followup.status = 'queued'
+      AND followup.context->>'queue_after_task_id' = head.id::text
+) AS keep_order
+FROM head;
 
 -- name: GetPendingChatTask :one
 -- Returns the most recent in-flight task for a chat session, if any.
@@ -1664,6 +1673,7 @@ SELECT
     -- renderer reads it only for the waiting one.
     task.wait_reason,
     task.autopilot_run_id,
+    COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -1862,8 +1872,8 @@ WHERE chat_session_id = $1;
 
 -- name: LockChatSessionForTask :one
 -- The finalizer's half of the protocol. No rows means the session is already
--- gone (its cascade NULLs agent_task_queue.chat_session_id), so there is nothing
--- to lock and nothing to restore into.
+-- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
+-- nothing to lock and nothing to restore into.
 SELECT cs.id
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id

@@ -428,13 +428,23 @@ func (q *Queries) DeletePluginSecretsByInstallation(ctx context.Context, install
 }
 
 const deletePluginSkillsByInstallation = `-- name: DeletePluginSkillsByInstallation :many
-DELETE FROM skill WHERE plugin_installation_id = $1
+DELETE FROM skill
+WHERE workspace_id = $1 AND plugin_installation_id = $2
 RETURNING id
 `
 
+type DeletePluginSkillsByInstallationParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	PluginInstallationID pgtype.UUID `json:"plugin_installation_id"`
+}
+
 // Returns the deleted ids for DeleteSkillDependents (MUL-11572).
-func (q *Queries) DeletePluginSkillsByInstallation(ctx context.Context, pluginInstallationID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, deletePluginSkillsByInstallation, pluginInstallationID)
+// skill has no index on plugin_installation_id. UpsertPluginSkill writes these
+// rows into the installation's own workspace, so workspace_id reaches them
+// through skill_workspace_id_name_key instead of a read of every workspace's
+// skills (MUL-11712).
+func (q *Queries) DeletePluginSkillsByInstallation(ctx context.Context, arg DeletePluginSkillsByInstallationParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deletePluginSkillsByInstallation, arg.WorkspaceID, arg.PluginInstallationID)
 	if err != nil {
 		return nil, err
 	}
@@ -455,20 +465,24 @@ func (q *Queries) DeletePluginSkillsByInstallation(ctx context.Context, pluginIn
 
 const deletePluginSkillsNotIn = `-- name: DeletePluginSkillsNotIn :many
 DELETE FROM skill
-WHERE plugin_installation_id = $1 AND name <> ALL($2::text[])
+WHERE workspace_id = $1
+  AND plugin_installation_id = $2
+  AND name <> ALL($3::text[])
 RETURNING id
 `
 
 type DeletePluginSkillsNotInParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
 	PluginInstallationID pgtype.UUID `json:"plugin_installation_id"`
 	KeepNames            []string    `json:"keep_names"`
 }
 
 // Upgrade pruning: a skill this installation used to contribute but no longer
 // declares must go, or a renamed skill leaves its predecessor behind forever.
-// Returns the deleted ids for DeleteSkillDependents (MUL-11572).
+// Returns the deleted ids for DeleteSkillDependents (MUL-11572). Scoped by
+// workspace_id for the reason given on DeletePluginSkillsByInstallation.
 func (q *Queries) DeletePluginSkillsNotIn(ctx context.Context, arg DeletePluginSkillsNotInParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, deletePluginSkillsNotIn, arg.PluginInstallationID, arg.KeepNames)
+	rows, err := q.db.Query(ctx, deletePluginSkillsNotIn, arg.WorkspaceID, arg.PluginInstallationID, arg.KeepNames)
 	if err != nil {
 		return nil, err
 	}

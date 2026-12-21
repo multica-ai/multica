@@ -30,6 +30,7 @@ import {
   Bot,
   ChevronDown,
   Crown,
+  Download,
   FileQuestion,
   Globe,
   Link2,
@@ -364,6 +365,19 @@ export function SquadDetailPage() {
                 <Link2 className="size-3.5" />
                 {t(($) => $.detail.copy_link)}
               </DropdownMenuItem>
+              {!archived && myRole !== "guest" && (
+                <DropdownMenuItem
+                  onClick={() =>
+                    useModalStore.getState().open("export-squad", {
+                      squadId: squad.id,
+                      squadName: squad.name,
+                    })
+                  }
+                >
+                  <Download className="size-3.5" />
+                  {t(($) => $.page.export_action)}
+                </DropdownMenuItem>
+              )}
               {canManage && !archived && (
                 <>
                   <DropdownMenuItem onClick={() => push(createAgentHref)}>

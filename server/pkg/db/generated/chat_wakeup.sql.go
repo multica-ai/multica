@@ -188,17 +188,23 @@ UPDATE chat_wakeup
 SET next_eval_at = $1,
     last_error = $2,
     updated_at = now()
-WHERE id = $3 AND status = 'active'
+WHERE id = $3 AND status = 'active' AND updated_at = $4
 `
 
 type DeferChatWakeupParams struct {
-	NextEvalAt pgtype.Timestamptz `json:"next_eval_at"`
-	LastError  pgtype.Text        `json:"last_error"`
-	ID         pgtype.UUID        `json:"id"`
+	NextEvalAt        pgtype.Timestamptz `json:"next_eval_at"`
+	LastError         pgtype.Text        `json:"last_error"`
+	ID                pgtype.UUID        `json:"id"`
+	ExpectedUpdatedAt pgtype.Timestamptz `json:"expected_updated_at"`
 }
 
 func (q *Queries) DeferChatWakeup(ctx context.Context, arg DeferChatWakeupParams) error {
-	_, err := q.db.Exec(ctx, deferChatWakeup, arg.NextEvalAt, arg.LastError, arg.ID)
+	_, err := q.db.Exec(ctx, deferChatWakeup,
+		arg.NextEvalAt,
+		arg.LastError,
+		arg.ID,
+		arg.ExpectedUpdatedAt,
+	)
 	return err
 }
 
@@ -372,6 +378,67 @@ func (q *Queries) EndChatWakeup(ctx context.Context, arg EndChatWakeupParams) (C
 		arg.EndReason,
 		arg.LastError,
 		arg.ID,
+	)
+	var i ChatWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RequesterID,
+		&i.SourceTaskID,
+		&i.SourceMessageID,
+		&i.Title,
+		&i.Instruction,
+		&i.Kind,
+		&i.Condition,
+		&i.ConditionState,
+		&i.IntervalSeconds,
+		&i.FireAt,
+		&i.NextEvalAt,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.EndReason,
+		&i.EndedAt,
+		&i.CheckCount,
+		&i.LastCheckNote,
+		&i.LastCheckedAt,
+		&i.LastCheckinTaskID,
+		&i.LastTaskID,
+		&i.LastFiredAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const failChatWakeup = `-- name: FailChatWakeup :one
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = $1,
+    ended_at = now(),
+    last_error = $2,
+    updated_at = now()
+WHERE id = $3 AND status = 'active' AND updated_at = $4
+RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
+`
+
+type FailChatWakeupParams struct {
+	EndReason pgtype.Text        `json:"end_reason"`
+	LastError pgtype.Text        `json:"last_error"`
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// A decision can fail after the row lock is released. Only end the version
+// that was evaluated, even if a newer version is still active.
+func (q *Queries) FailChatWakeup(ctx context.Context, arg FailChatWakeupParams) (ChatWakeup, error) {
+	row := q.db.QueryRow(ctx, failChatWakeup,
+		arg.EndReason,
+		arg.LastError,
+		arg.ID,
+		arg.UpdatedAt,
 	)
 	var i ChatWakeup
 	err := row.Scan(
@@ -768,26 +835,31 @@ func (q *Queries) ListChatWakeupsForSessionOwner(ctx context.Context, arg ListCh
 	return items, nil
 }
 
-const listDueChatWakeupIDs = `-- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+const listDueChatWakeups = `-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT $1
 `
 
-func (q *Queries) ListDueChatWakeupIDs(ctx context.Context, rowLimit int32) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listDueChatWakeupIDs, rowLimit)
+type ListDueChatWakeupsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListDueChatWakeups(ctx context.Context, rowLimit int32) ([]ListDueChatWakeupsRow, error) {
+	rows, err := q.db.Query(ctx, listDueChatWakeups, rowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListDueChatWakeupsRow{}
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListDueChatWakeupsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

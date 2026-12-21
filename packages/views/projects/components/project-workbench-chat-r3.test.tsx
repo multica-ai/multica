@@ -5,8 +5,8 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatKeys } from "@multica/core/chat/queries";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
-import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, ChatDraftRestore, ChatPendingTask, Project } from "@multica/core/types";
+import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
+import type { Agent, ChatDraftRestore, ChatPendingTask, MemberWithUser, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import chat from "../../locales/en/chat.json";
 import common from "../../locales/en/common.json";
@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   consumeChatDraftRestore: vi.fn(),
   getPendingChatTask: vi.fn(),
   listChatWakeups: vi.fn(),
+  listChatMessagesPage: vi.fn(),
+  cancelTaskById: vi.fn(),
+  chatQueueProps: { last: null as Record<string, unknown> | null },
+  messageListProps: { last: null as Record<string, unknown> | null },
+  imageReplyAgent: { last: null as string | null },
   editorProps: {
     last: null as {
       value?: string;
@@ -32,6 +37,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
+    sel({ user: { id: "user-1" } }),
+}));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     agentDetail: (id: string) => `/ws-1/agents/${id}`,
@@ -46,6 +55,8 @@ vi.mock("@multica/core/api", () => ({
     consumeChatDraftRestore: (...args: unknown[]) => mocks.consumeChatDraftRestore(...args),
     getPendingChatTask: (...args: unknown[]) => mocks.getPendingChatTask(...args),
     listChatWakeups: (...args: unknown[]) => mocks.listChatWakeups(...args),
+    listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
+    cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
   },
   dispatchReasonCode: () => undefined,
 }));
@@ -80,7 +91,8 @@ vi.mock("@multica/core/shortcuts", async (importOriginal) => {
     }),
   };
 });
-vi.mock("@multica/core/appearance", () => ({
+vi.mock("@multica/core/appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/appearance")>()),
   useReducedMotion: () => true,
 }));
 vi.mock("../../navigation", () => ({
@@ -101,13 +113,36 @@ vi.mock("../../common/actor-avatar", () => ({
 vi.mock("../../common/app-requests", () => ({
   ChatAppRequests: () => null,
 }));
-vi.mock("../../chat/components/chat-window-messages", () => ({
-  ChatWindowMessages: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="mock-chat-messages">{children}</div>
-  ),
+vi.mock("../../chat/components/chat-message-list", async () => {
+  const { use } = await import("react");
+  const { ImageReplyContext } = await import("../../editor/image-reply");
+  return {
+    ChatMessageList: (props: Record<string, unknown>) => {
+      mocks.messageListProps.last = props;
+      const reply = use(ImageReplyContext);
+      mocks.imageReplyAgent.last = reply && "agent" in reply ? reply.agent : null;
+      return <div data-testid="mock-chat-messages" />;
+    },
+    ChatMessageSkeleton: () => <div data-testid="mock-chat-skeleton" />,
+  };
+});
+vi.mock("../../chat/components/use-chat-annotations", () => ({
+  useChatAnnotationsFromPages: ({ enabled }: { enabled: boolean }) => ({
+    draftKey: "chat:sess-wb-1",
+    enabled,
+    composer: { render: () => null },
+    editAnnotation: vi.fn(),
+    cardRef: { current: null },
+    captureProps: {},
+    popup: null,
+    revealSourceRef: { current: null },
+  }),
 }));
 vi.mock("../../chat/components/chat-queue", () => ({
-  ChatQueue: () => null,
+  ChatQueue: (props: Record<string, unknown>) => {
+    mocks.chatQueueProps.last = props;
+    return null;
+  },
 }));
 vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],
@@ -241,9 +276,10 @@ const PROJECT_BASE: Project = {
 } as unknown as Project;
 
 const AGENTS: Agent[] = [
-  { id: "agent-a", workspace_id: "ws-1", name: "Lead A", runtime_id: "rt-a", archived_at: null } as unknown as Agent,
-  { id: "agent-b-nort", workspace_id: "ws-1", name: "Lead B", runtime_id: null, archived_at: null } as unknown as Agent,
-  { id: "agent-c", workspace_id: "ws-1", name: "Lead C", runtime_id: "rt-c", archived_at: null } as unknown as Agent,
+  { id: "agent-a", workspace_id: "ws-1", name: "Lead A", runtime_id: "rt-a", owner_id: "user-1", permission_mode: "private", archived_at: null } as unknown as Agent,
+  { id: "agent-b-nort", workspace_id: "ws-1", name: "Lead B", runtime_id: null, owner_id: "user-1", permission_mode: "private", archived_at: null } as unknown as Agent,
+  { id: "agent-c", workspace_id: "ws-1", name: "Lead C", runtime_id: "rt-c", owner_id: "user-1", permission_mode: "private", archived_at: null } as unknown as Agent,
+  { id: "agent-revoked", workspace_id: "ws-1", name: "Revoked Lead", runtime_id: "rt-r", owner_id: "other-user", permission_mode: "private", archived_at: null } as unknown as Agent,
 ];
 
 function makeQueryClient() {
@@ -251,6 +287,9 @@ function makeQueryClient() {
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   });
   qc.setQueryData(agentListOptions("ws-1").queryKey, AGENTS);
+  qc.setQueryData(memberListOptions("ws-1").queryKey, [
+    { user_id: "user-1", role: "admin" } as unknown as MemberWithUser,
+  ]);
   return qc;
 }
 
@@ -285,6 +324,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     mocks.listChatDraftRestores.mockResolvedValue({ restores: [] });
     mocks.consumeChatDraftRestore.mockResolvedValue(undefined);
     mocks.listChatWakeups.mockResolvedValue({ wakeups: [] });
+    mocks.listChatMessagesPage.mockResolvedValue({ messages: [], limit: 50, has_more: false });
     mocks.getPendingChatTask.mockResolvedValue(null);
     mocks.sendChatMessage.mockImplementation(
       async (_sid: string, _content: string, _atts: unknown, opts?: { queue?: boolean }) => ({
@@ -298,7 +338,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     );
   });
 
-  it("Must-fix #1 (P0): forwards explicit Queue choice via button, primary shortcut, and alternate shortcut", async () => {
+  it("Must-fix #1 (P0): forwards the queue choice from the default, Alt+Send, and a queue default", async () => {
     const qc = makeQueryClient();
     const runningPending: ChatPendingTask = {
       task_id: "task-running-1",
@@ -312,70 +352,57 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     qc.setQueryData(chatKeys.pendingTask(SESSION_ID), runningPending);
 
     renderWorkbenchChat(qc);
+    const editor = screen.getByTestId("workbench-chat-editor");
 
-    // Wait for Steer | Queue mode selector to appear.
-    const queueRadio = await screen.findByRole("radio", { name: "Queue" });
-    const steerRadio = screen.getByRole("radio", { name: "Steer" });
-    expect(steerRadio).toHaveAttribute("aria-checked", "true");
-
-    // 1. Button click in Queue mode -> { queue: true }.
-    fireEvent.click(queueRadio);
-    expect(queueRadio).toHaveAttribute("aria-checked", "true");
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via button" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    // 1. Send follows the steer default -> queue is false (steers into the running turn).
+    fireEvent.change(editor, { target: { value: "Steer now" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Steer" }));
     await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
-    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
-      SESSION_ID,
-      "Queue via button",
-      undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
-    );
-
-    // 2. Primary keyboard shortcut in Queue mode -> { queue: true }.
-    fireEvent.click(screen.getByRole("radio", { name: "Queue" }));
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via Enter" },
-    });
-    await act(async () => {
-      mocks.editorProps.last?.onSubmit?.();
-    });
-    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(2));
-    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
-      SESSION_ID,
-      "Queue via Enter",
-      undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
-    );
-
-    // 3. One-shot alternate shortcut while in Steer mode -> { queue: true }.
-    expect(screen.getByRole("radio", { name: "Steer" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Queue via Alt+Enter" },
-    });
-    await act(async () => {
-      mocks.editorProps.last?.onAlternateSubmit?.();
-    });
-    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(3));
-    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
-      SESSION_ID,
-      "Queue via Alt+Enter",
-      undefined,
-      { queue: true, workspace: { workspaceId: "ws-1" } },
-    );
-
-    // 4. Explicit Steer mode -> queue is undefined (steers into running turn).
-    fireEvent.change(screen.getByTestId("workbench-chat-editor"), {
-      target: { value: "Steer now" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /^Send/i }));
-    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(4));
     expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
       SESSION_ID,
       "Steer now",
       undefined,
-      { queue: undefined, workspace: { workspaceId: "ws-1" } },
+      { queue: false, preserveOrder: true, workspace: { workspaceId: "ws-1" } },
+    );
+
+    // 2. One-shot alternate shortcut (Alt+Send) while steering -> { queue: true }.
+    fireEvent.change(editor, { target: { value: "Queue via Alt+Enter" } });
+    await act(async () => {
+      mocks.editorProps.last?.onAlternateSubmit?.();
+    });
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      "Queue via Alt+Enter",
+      undefined,
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
+    );
+
+    // 3. With queue as the default, the button queues -> { queue: true }.
+    act(() => {
+      useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+    });
+    fireEvent.change(editor, { target: { value: "Queue via button" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Queue message" }));
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(3));
+    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      "Queue via button",
+      undefined,
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
+    );
+
+    // 4. ...and so does the primary shortcut -> { queue: true }.
+    fireEvent.change(editor, { target: { value: "Queue via Enter" } });
+    await act(async () => {
+      mocks.editorProps.last?.onSubmit?.();
+    });
+    await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(4));
+    expect(mocks.sendChatMessage).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      "Queue via Enter",
+      undefined,
+      { queue: true, preserveOrder: false, workspace: { workspaceId: "ws-1" } },
     );
   });
 
@@ -453,5 +480,59 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     );
     await waitFor(() => expect(mocks.consumeChatDraftRestore).toHaveBeenCalledWith(SESSION_ID, "restore-2"));
     expect(mocks.consumeChatDraftRestore).toHaveBeenCalledTimes(2);
+  });
+
+  it("MUL-11728: surfaces revoked invoke permission up front with banner and blocks sends in Space", async () => {
+    const qc = makeQueryClient();
+    renderWorkbenchChat(qc, { ...PROJECT_BASE, lead_agent_id: "agent-revoked" });
+
+    expect(
+      await screen.findByText(/no longer have permission to run Revoked Lead/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("project-chat-starter-0")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("workbench-chat-editor"), { target: { value: "should not send" } });
+    await act(async () => {
+      mocks.editorProps.last?.onSubmit?.();
+    });
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+    expect(mocks.chatQueueProps.last?.sendNowDisabled).toBe(true);
+  });
+
+  it("MUL-11728: wires selection annotations, image lightbox reply, and system-turn queue filtering in Space", async () => {
+    const qc = makeQueryClient();
+    const pending: ChatPendingTask = {
+      task_id: "11111111-1111-4111-8111-111111111111",
+      status: "running",
+      supports_queue: true,
+      can_supplement: true,
+      queued_tasks: [
+        {
+          task_id: "task-wakeup",
+          status: "queued",
+          created_at: "2026-12-21T00:00:01Z",
+          wakeup_id: "wk-1",
+        },
+        {
+          task_id: "task-human",
+          status: "queued",
+          created_at: "2026-12-21T00:00:02Z",
+          message_id: "msg-h-1",
+          message_kind: "message",
+          content: "Human queued item",
+        },
+      ],
+    };
+    mocks.getPendingChatTask.mockResolvedValue(pending);
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
+
+    renderWorkbenchChat(qc);
+
+    expect(await screen.findByTestId("mock-chat-messages")).toBeInTheDocument();
+    expect(mocks.messageListProps.last?.annotations).toBeTruthy();
+    expect(mocks.imageReplyAgent.last).toBe("Lead A");
+    expect((mocks.chatQueueProps.last?.tasks as Array<{ task_id: string }>).map((t) => t.task_id)).toEqual([
+      "task-human",
+    ]);
   });
 });

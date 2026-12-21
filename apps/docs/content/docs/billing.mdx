@@ -34,7 +34,7 @@ When someone leaves, their seat stays free for someone else until the renewal. T
 Each workspace can try Business for 14 days, once, without a card:
 
 - A new workspace starts the trial automatically when it is created.
-- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**.
+- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**. An `owner` or `admin` can also start it where a Free limit stops them: **Start trial and invite** when the member limit blocks an invitation, or **Try free for 14 days** when the storage limit refuses an upload.
 
 Subscribing to Pro or Business ends the trial right away, and it does not come back if you cancel later. When a trial ends without a subscription, the workspace moves to Free:
 
@@ -101,12 +101,15 @@ These features are available on Business and during the Business trial:
 - [Agent Access for specific people](/agents#permissions-and-access)
 - [Runtime sharing with specific members](/daemon-runtimes#private-and-public-runtimes)
 - Team app accounts
+- [Comment secret scanning](/comments#post-comments-and-replies)
 
 When the workspace's plan does not include them, for example after a trial ends or a downgrade:
 
 - What is already set up keeps working.
 - You can still remove it: take people off a list, make a project or runtime visible to the whole workspace, or delete it.
 - You can't add to it: create a new private project, add people to a list, invite a guest, or share more projects with a guest.
+
+Comment secret scanning is the exception: scanning new and edited comments, including automatic redaction, pauses until the workspace is back on Business. Existing findings can still be redacted or dismissed.
 
 ## Delete a workspace with a subscription [#delete-workspace]
 

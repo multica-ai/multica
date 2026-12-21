@@ -128,16 +128,25 @@ import { SquadDemo } from "@/components/demos/squad-demo";
 보관은 취소할 수 없습니다.
 </Callout>
 
+## 스쿼드 내보내기 및 가져오기
+
+접근 권한이 있는 스쿼드는 이식 가능한 `.squad` 패키지(`SQUAD.md` 매니페스트, `agents/<handle>.md` 지침, 포함된 또는 URL로 참조된 `skills/`로 구성된 표준 ZIP)로 내보낼 수 있습니다. 시스템이 관리하는 설정(환경 변수, MCP 설정, 런타임 연결)과 멤버 프로필 정보(이메일 등)는 자동으로 제외되며, 내부 멘션은 이식 가능한 `@handle`로 변환됩니다. 지침 본문, 스킬 파일, 소스 URL은 작성된 그대로 내보내지므로 공유 전에 직접 확인하고 필요 시 민감한 멤버나 스킬의 선택을 해제하세요.
+
+- **앱에서 내보내기**: 스쿼드 목록의 행 메뉴나 상세 페이지에서 **스쿼드 내보내기**를 열어 포함할 멤버와 스킬을 선택한 뒤 `.squad`를 다운로드하거나 **워크스페이스로 복사**로 다른 워크스페이스의 가져오기 흐름에 바로 넘길 수 있습니다.
+- **에이전트로 가져오기**: 스쿼드 페이지의 **+** 메뉴에서 **스쿼드 가져오기**를 선택하고 `.squad`/`.zip` 패키지, `SQUAD.md`가 포함된 로컬 폴더 또는 공개 GitHub URL을 지정한 뒤 실행할 에이전트와 선택적 맞춤 요구 사항을 입력합니다. Multica가 해당 에이전트에게 할당된 태스크를 생성하며, 에이전트가 패키지를 읽고 필요 시 런타임·멤버 매핑을 확인한 뒤 스킬, 에이전트, 스쿼드를 재구성합니다.
+
 ## CLI 사용
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
   --member-id <agent-or-member-id> \
   --type agent \
   --role "프런트엔드 구현 담당"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 전체 명령은 [CLI 사용](/cli)을 참고하세요.

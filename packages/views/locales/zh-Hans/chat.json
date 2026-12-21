@@ -47,9 +47,11 @@
     "remove_project_context": "移除项目上下文",
     "no_projects": "还没有项目",
     "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级",
+    "steer": "插话",
+    "queue": "排队",
     "queue_send_tooltip": "加入队列",
     "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
-    "run_mode_queue_reason_unsupported": "当前运行不支持插话，消息会在本轮结束后开始。"
+    "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。"
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",
@@ -62,7 +64,9 @@
     "remove": "移除排队消息",
     "more": "更多队列操作",
     "fallback": "排队消息",
-    "action_failed_toast": "无法更新排队消息"
+    "action_failed_toast": "无法更新排队消息",
+    "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
+    "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
@@ -106,9 +110,7 @@
     "quick_actions_heading": "后续提问",
     "quick_actions_aria": "后续提问建议",
     "quick_actions_regenerate": "重新生成建议",
-    "quick_actions_regenerate_failed": "无法重新生成建议，请重试。",
-    "quick_actions_edit": "编辑",
-    "quick_actions_send": "发送"
+    "quick_actions_regenerate_failed": "无法重新生成建议，请重试。"
   },
   "session_history": {
     "untitled": "无标题",

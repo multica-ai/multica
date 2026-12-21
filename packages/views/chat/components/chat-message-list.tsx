@@ -19,19 +19,12 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@multica/ui/components/ui/hover-card";
-import {
   ChevronRight,
   Brain,
   AlertCircle,
   AlertTriangle,
-  ArrowUp,
   ArrowUpRight,
   FileText,
-  Pencil,
   RotateCw,
   Search,
   Terminal,
@@ -48,6 +41,7 @@ import { RichContent } from "../../rich-content";
 import { RichContentScrollRootProvider } from "../../rich-content/scroll-root";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { AttachmentList } from "../../issues/components/comment-card";
+import { IssuePeekAnchorScope } from "../../issues/surface/peek-context";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import type { AgentAvailability } from "@multica/core/agents";
@@ -553,23 +547,25 @@ export function ChatMessageList({
             data-role={item.kind === "live" ? "assistant" : item.message.role}
             {...(item.key === liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
           >
-            <MessageBubble
-              item={item}
-              isPending={!!pendingTaskId && item.taskId === pendingTaskId}
-              transformContent={transformContent}
-              onQuickAction={onQuickAction}
-              onEditQuickAction={onEditQuickAction}
-              quickActionsDisabled={quickActionsDisabled}
-              onRegenerateQuickActions={onRegenerateQuickActions}
-              latestAssistantMessageId={latestAssistantMessageId}
-              quickActionsPendingMessageId={quickActionsPendingMessageId}
-              starterCardsMessageId={starterCardsMessageId}
-              annotatable={!!annotations}
-              wakeup={item.kind === "message" && item.message.wakeup_id
-                ? wakeupById.get(item.message.wakeup_id)
-                : undefined}
-              createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
-            />
+            <IssuePeekAnchorScope scope={item.key}>
+              <MessageBubble
+                item={item}
+                isPending={!!pendingTaskId && item.taskId === pendingTaskId}
+                transformContent={transformContent}
+                onQuickAction={onQuickAction}
+                onEditQuickAction={onEditQuickAction}
+                quickActionsDisabled={quickActionsDisabled}
+                onRegenerateQuickActions={onRegenerateQuickActions}
+                latestAssistantMessageId={latestAssistantMessageId}
+                quickActionsPendingMessageId={quickActionsPendingMessageId}
+                starterCardsMessageId={starterCardsMessageId}
+                annotatable={!!annotations}
+                wakeup={item.kind === "message" && item.message.wakeup_id
+                  ? wakeupById.get(item.message.wakeup_id)
+                  : undefined}
+                createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
+              />
+            </IssuePeekAnchorScope>
           </div>
         )}
       />
@@ -973,11 +969,14 @@ function QuickActions({
   // the cache stays stuck (MUL-5149 review).
   const blocked = disabled || submitting || regenerating || pending;
 
+  const normalizeAction = (action: ChatQuickAction): ChatQuickAction =>
+    action.prompt === action.label ? action : { ...action, prompt: action.label };
+
   const handleSelect = async (action: ChatQuickAction) => {
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(normalizeAction(action));
     } catch {
       // The send path owns user-facing error feedback and optimistic rollback.
       // Re-enable the chip so a transient failure can be retried.
@@ -1015,7 +1014,7 @@ function QuickActions({
             action={action}
             disabled={blocked}
             onSend={() => void handleSelect(action)}
-            onEdit={onEdit ? () => onEdit(action) : undefined}
+            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
           />
         ))}
         {onRegenerate ? (
@@ -1048,13 +1047,10 @@ function QuickActions({
   );
 }
 
-// The whole pill previews its hidden prompt on hover: clicking sends a message
-// the user has never seen, in their name — the card flips that from
-// commit-then-learn to learn-then-commit, and offers the same prompt as a
-// starting draft. Edit and Send both act on the hidden prompt, not the label,
-// so the user starts from exactly what a click would have sent. Shift-click
-// edits without waiting for the card. A disabled pill takes no pointer events,
-// so the card never opens while the row is inert.
+// What you see on the pill is the exact message sent: clicking sends the
+// visible label directly, and Shift-click puts it in the composer without
+// sending so the user can add a qualifier first. TruncatedTooltip stays silent
+// unless a narrow surface actually clips the label.
 function QuickActionChip({
   action,
   disabled,
@@ -1067,50 +1063,26 @@ function QuickActionChip({
   /** Absent where there is no composer to edit in. */
   onEdit?: () => void;
 }) {
-  const { t } = useT("chat");
-  const [open, setOpen] = useState(false);
-
-  const run = (act: () => void) => {
-    setOpen(false);
-    act();
-  };
-
   return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        delay={500}
-        render={
-          <Button
-            type="button"
-            variant={action.primary ? "brandSubtle" : "outline"}
-            size="sm"
-            className="max-w-full px-3"
-            disabled={disabled}
-            onClick={(event) => run(event.shiftKey && onEdit ? onEdit : onSend)}
-          />
-        }
+    <TruncatedTooltip content={action.label}>
+      <Button
+        type="button"
+        variant={action.primary ? "brandSubtle" : "outline"}
+        size="sm"
+        className="max-w-full px-3"
+        disabled={disabled}
+        onClick={(event) => {
+          if (event.shiftKey && onEdit) {
+            onEdit();
+            return;
+          }
+          onSend();
+        }}
       >
         <span className="truncate">{action.label}</span>
         {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-      </HoverCardTrigger>
-      <HoverCardContent side="top" align="start" sideOffset={8} className="w-80 p-0">
-        <p className="max-h-60 overflow-y-auto px-3 pt-3 pb-2 text-label whitespace-pre-wrap break-words">
-          {action.prompt}
-        </p>
-        <div className="flex justify-end gap-1.5 border-t border-border p-2">
-          {onEdit ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => run(onEdit)}>
-              <Pencil aria-hidden="true" />
-              {t(($) => $.message_list.quick_actions_edit)}
-            </Button>
-          ) : null}
-          <Button type="button" size="sm" disabled={disabled} onClick={() => run(onSend)}>
-            {t(($) => $.message_list.quick_actions_send)}
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </HoverCardContent>
-    </HoverCard>
+      </Button>
+    </TruncatedTooltip>
   );
 }
 
@@ -1480,14 +1452,15 @@ function TimelineView({
   return (
     <>
       {preface.length > 0 && (
-        <RichContent
-          key="preface"
-          content={preface.map((t) => t.content ?? "").join("")}
-          attachments={attachments}
-          density="compact"
-          phase="settled"
-          className="leading-relaxed"
-        />
+        <IssuePeekAnchorScope key="preface" scope="preface">
+          <RichContent
+            content={preface.map((t) => t.content ?? "").join("")}
+            attachments={attachments}
+            density="compact"
+            phase="settled"
+            className="leading-relaxed"
+          />
+        </IssuePeekAnchorScope>
       )}
       {fold.length > 0 && (
         <OuterProcessFold
@@ -1499,14 +1472,15 @@ function TimelineView({
         />
       )}
       {narration.length > 0 && (
-        <RichContent
-          key={`narration:${narration[0]!.seq}`}
-          content={narration.map((t) => t.content ?? "").join("")}
-          attachments={attachments}
-          density="compact"
-          phase="settled"
-          className="leading-relaxed"
-        />
+        <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
+          <RichContent
+            content={narration.map((t) => t.content ?? "").join("")}
+            attachments={attachments}
+            density="compact"
+            phase="settled"
+            className="leading-relaxed"
+          />
+        </IssuePeekAnchorScope>
       )}
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
@@ -1709,12 +1683,14 @@ function MiddleTextRow({
 }) {
   return (
     <div className="py-0.5 text-caption text-muted-foreground">
-      <RichContent
-        content={item.content ?? ""}
-        attachments={attachments}
-        density="compact"
-        phase={phase}
-      />
+      <IssuePeekAnchorScope scope={`step:${item.seq}`}>
+        <RichContent
+          content={item.content ?? ""}
+          attachments={attachments}
+          density="compact"
+          phase={phase}
+        />
+      </IssuePeekAnchorScope>
     </div>
   );
 }

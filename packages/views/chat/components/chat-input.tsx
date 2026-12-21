@@ -41,7 +41,7 @@ import { useShortcut, type ShortcutChord } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillSummary, Attachment, Project } from "@multica/core/types";
+import type { AgentSkillSummary, Attachment, ChatSendOptions, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
@@ -99,7 +99,7 @@ interface ChatInputProps {
     attachmentIds: string[] | undefined,
     commitInput: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void,
     draftAttachments: Attachment[],
-    options?: { queue?: boolean },
+    options?: ChatSendOptions,
   ) => void | boolean | Promise<void | boolean>;
   restoreDraftRequest?: {
     id: string;
@@ -145,10 +145,14 @@ interface ChatInputProps {
   uploadEnabled?: boolean;
   onStop?: () => void;
   isRunning?: boolean;
+  /** True while the first turn's send request is awaiting its server task id
+   *  and can be stopped immediately before the response returns. */
+  canStopSubmitting?: boolean;
   /** Enabled only after the server explicitly advertises follow-up queues. */
   allowSubmitWhileRunning?: boolean;
   /** Server-confirmed permission and capability for this exact running turn. */
   canSteerWhileRunning?: boolean;
+  hasOrderedFollowUps?: boolean;
   disabled?: boolean;
   /** True when the user has no agent available — disables the editor and
    *  surfaces a distinct placeholder. Kept separate from `disabled` so
@@ -226,8 +230,10 @@ export function ChatInput({
   uploadEnabled: uploadAllowed,
   onStop,
   isRunning,
+  canStopSubmitting,
   allowSubmitWhileRunning,
   canSteerWhileRunning,
+  hasOrderedFollowUps,
   disabled,
   noAgent,
   agentArchived,
@@ -256,6 +262,9 @@ export function ChatInput({
   const sendShortcut = useShortcut("send");
   const altSendShortcut = useMemo(() => alternateSubmitShortcut(sendShortcut), [sendShortcut]);
   const defaultRunReply = useCommentComposerStore((s) => s.runningAgentReply);
+  // A capability update must not let a later ordinary message jump ahead.
+  // The alternate action still offers an explicit steer once supported.
+  const queueByDefault = defaultRunReply === "after_run" || !!hasOrderedFollowUps;
   // One-shot mode for the submit in flight: set by Alt+Send or the send
   // button's context menu, consumed by the next `onSubmit`, never persisted.
   const submitModeOverrideRef = useRef<RunningAgentReply | null>(null);
@@ -504,9 +513,14 @@ export function ChatInput({
     uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
     setLoadedDraftKey(draftKey);
-    if (!deferredAdoptRef.current) return;
-    deferredAdoptRef.current = false;
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
+    if (!deferredAdoptRef.current) {
+      if (loadedKey !== DRAFT_NEW_SESSION) {
+        setIsEmpty(!incoming.trim());
+      }
+      return;
+    }
+    deferredAdoptRef.current = false;
     logger.debug("input.draft adopting after upload settled", { key: draftKey });
     editorRef.current?.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
@@ -526,15 +540,23 @@ export function ChatInput({
   // one debounce interval (the persisted value would remain empty).
   const hasDraft = useCallback(() => {
     if (editorDraftKeyRef.current !== draftKey) return true;
-    const pending = editorRef.current?.flushPendingUpdate();
+    const pending = editorRef.current?.flushPendingUpdate?.();
     if (pending != null) {
       commitDraft(draftKey, pending);
       setIsEmpty(!pending.trim());
     }
     const drafts = useChatStore.getState();
-    return !!(drafts.inputDrafts[draftKey]?.trim() ||
-      drafts.inputDraftAttachments[draftKey]?.length || editorRef.current?.hasActiveUploads());
-  }, [commitDraft, draftKey]);
+    const hasAnnotations = Boolean(
+      annotationDraftKey &&
+        useCommentDraftStore.getState().getAnnotations(annotationDraftKey).length > 0,
+    );
+    return !!(
+      drafts.inputDrafts[draftKey]?.trim() ||
+      drafts.inputDraftAttachments[draftKey]?.length ||
+      hasAnnotations ||
+      editorRef.current?.hasActiveUploads?.()
+    );
+  }, [annotationDraftKey, commitDraft, draftKey]);
   useImperativeHandle(ref, () => ({
     // A focus change can commit DOM text before the editor processes its
     // mutation. Only the preflight may veto on this non-reactive signal.
@@ -557,14 +579,21 @@ export function ChatInput({
     if (restoreDraftRequest.sessionId && restoreDraftRequest.sessionId !== draftKey) {
       return;
     }
-    // A draft with text OR staged attachments is user work in progress — never
-    // overwrite either with a restore (the attachment write below replaces the
-    // whole staged list). This is a WAIT, not a decision: the request stays
-    // pending and this effect re-runs on every draft change, so the restore
-    // lands as soon as the user sends or clears what they were typing. Marking
-    // it done here would strand it for the rest of this composer's life.
-    if (inputDraft.trim() || draftUploads.length > 0 ||
-      (draftKeyOverride && (loadedDraftKey !== draftKey || uploadGate.uploading || hasDraft()))) {
+    // A draft with text, staged attachments, saved selection annotations, or
+    // unflushed live typing is user work in progress — never overwrite or mix
+    // it with a restore (the attachment write below replaces the whole staged
+    // list). This is a WAIT, not a decision: the request stays pending and
+    // this effect re-runs on every draft change, so the restore lands as soon
+    // as the user sends or clears what they were composing. Marking it done
+    // here would strand it for the rest of this composer's life.
+    if (
+      inputDraft.trim() ||
+      draftUploads.length > 0 ||
+      annotations.length > 0 ||
+      loadedDraftKey !== draftKey ||
+      uploadGate.uploading ||
+      hasDraft()
+    ) {
       if (restoreDeferredMessage && notifiedRestoreIdRef.current !== restoreDraftRequest.id) {
         notifiedRestoreIdRef.current = restoreDraftRequest.id;
         toast.info(restoreDeferredMessage);
@@ -588,7 +617,7 @@ export function ChatInput({
     draftKey,
     inputDraft,
     draftUploads,
-    draftKeyOverride,
+    annotations.length,
     loadedDraftKey,
     uploadGate.uploading,
     hasDraft,
@@ -754,15 +783,16 @@ export function ChatInput({
         commitInput,
         draftAttachments.filter((attachment) => uniqueActiveIds.includes(attachment.id)),
       ] as const;
-      const shouldQueue =
-        !!isRunning &&
-        !!allowSubmitWhileRunning &&
-        (canSteerWhileRunning !== true ||
-          hasActiveSkillRef(content) ||
-          (forcedMode ?? defaultRunReply) === "after_run");
-      const accepted = shouldQueue
-        ? await onSend(...sendArgs, { queue: true })
-        : await onSend(...sendArgs);
+      // The server may already be running a turn while this composer still
+      // looks idle. Queue opts out of steering even then. An idle session
+      // still starts its first turn immediately.
+      const skill = hasActiveSkillRef(content);
+      const queue = (isRunning && (canSteerWhileRunning !== true || skill)) ||
+        (forcedMode ? forcedMode === "after_run" : queueByDefault);
+      const accepted = await onSend(...sendArgs, {
+        queue: !!queue,
+        preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+      });
       // Owner rejected the send (or threw, which useComposerSubmit also treats
       // as a rejection): the draft was never committed, so it stays put for
       // retry. Only a commit — here or by the owner — clears it.
@@ -884,10 +914,6 @@ export function ChatInput({
   const selectedProject = projects.find((project) => project.id === projectId);
   const canSubmitNow = !disabled && !noAgent && (!isRunning || !!allowSubmitWhileRunning);
   const hasSkillRef = hasActiveSkillRef(inputDraft);
-  // While a reply runs, Send follows the device default (steer unless changed
-  // in Settings). The other mode is reachable only through Alt+Send and the
-  // send button's context menu, so the composer looks the same as when idle
-  // (MUL-11686).
   const sendsWhileRunning =
     !!isRunning &&
     !!allowSubmitWhileRunning &&
@@ -898,8 +924,8 @@ export function ChatInput({
   // Steering stays locked to Queue until the server explicitly confirms
   // `canSteerWhileRunning === true` for this turn.
   const canChooseRunMode = sendsWhileRunning && canSteerWhileRunning === true && !hasSkillRef;
-  const effectiveRunMode: RunningAgentReply = canChooseRunMode ? defaultRunReply : "after_run";
-  const primaryQueues = sendsWhileRunning && effectiveRunMode === "after_run";
+  const primaryQueues = sendsWhileRunning && (!canChooseRunMode || queueByDefault);
+  const modeLabel = primaryQueues ? t(($) => $.input.queue) : t(($) => $.input.steer);
   const steerLabel = tIssues(($) => $.comment.recipient_steer);
   const afterRunLabel = tIssues(($) => $.comment.recipient_after_run);
   const alternateLabel = canChooseRunMode ? (primaryQueues ? steerLabel : afterRunLabel) : null;
@@ -910,11 +936,11 @@ export function ChatInput({
     : null;
   const submitAlternate = useCallback(() => {
     if (!canChooseRunMode) return;
-    submitModeOverrideRef.current = effectiveRunMode === "steer" ? "after_run" : "steer";
+    submitModeOverrideRef.current = primaryQueues ? "steer" : "after_run";
     void submit().finally(() => {
       submitModeOverrideRef.current = null;
     });
-  }, [canChooseRunMode, effectiveRunMode, submit]);
+  }, [canChooseRunMode, primaryQueues, submit]);
   // The send button's context menu (right-click, Ctrl+click, touch long-press,
   // or the Menu key / Shift+F10 on the focused button) sends this one message
   // in the other mode.
@@ -1109,6 +1135,7 @@ export function ChatInput({
           <StorageLimitNotice
             refusal={storageRefusal}
             onDismiss={dismissStorageRefusal}
+            onRetry={(file) => editorRef.current?.uploadFile(file)}
             className="mx-2 mb-1"
           />
         )}
@@ -1178,8 +1205,7 @@ export function ChatInput({
                   disabled={hasNothingToSend || submitting || !!disabled || !!noAgent}
                   loading={submitting}
                   busy={gate.uploading}
-                  // Only a queueing Send looks different from idle: the user
-                  // changed the default, or this turn cannot take guidance.
+                  sendLabel={sendsWhileRunning ? modeLabel : undefined}
                   sendIcon={primaryQueues ? <ListEnd /> : undefined}
                   // Queue-capable runs reuse this one action slot: an empty composer
                   // offers Stop, while live content swaps it to Send. Older
@@ -1187,9 +1213,13 @@ export function ChatInput({
                   // upload blocks submit, so it also falls back to Stop rather than
                   // removing chat's only cancellation path; the attachment node
                   // remains the visible upload-progress surface in the editor.
+                  // While the first turn's send request is still awaiting its task
+                  // id, `canStopSubmitting` keeps Stop clickable so the user can
+                  // cancel before the server responds.
                   running={
-                    !!isRunning &&
-                    (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)
+                    (!!isRunning &&
+                      (!allowSubmitWhileRunning || hasNothingToSend || gate.uploading)) ||
+                    Boolean(canStopSubmitting && onStop)
                   }
                   onStop={onStop}
                   // While blocked, the placeholder copy is exactly the reason.
@@ -1232,7 +1262,7 @@ export function ChatInput({
                     ? tEditor(($) => $.upload.in_progress)
                     : primaryQueues
                       ? t(($) => $.input.queue_send_tooltip)
-                      : t(($) => $.input.send_tooltip)}
+                      : sendsWhileRunning ? modeLabel : t(($) => $.input.send_tooltip)}
                   stopTooltip={t(($) => $.input.stop_tooltip)}
                   stopAriaLabel={t(($) => $.input.stop_tooltip)}
                 />

@@ -157,6 +157,7 @@ import type {
   PrioritizeQueuedChatTaskResponse,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
+  ChatSendOptions,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   CancelTaskResponse,
@@ -299,6 +300,9 @@ import type {
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
   Squad,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
   SquadMember,
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
@@ -320,6 +324,8 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -474,6 +480,8 @@ import {
   SquadMemberStatusListResponseSchema,
   SquadBriefsResponseSchema,
   EMPTY_SQUAD_BRIEFS,
+  SquadExportPreviewSchema,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
@@ -502,6 +510,8 @@ import {
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
   GuestLimitSchema,
+  StorageCleanupPreviewSchema,
+  StorageCleanupResultSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -3065,6 +3075,43 @@ export class ApiClient {
     );
   }
 
+  // What a storage cleanup would delete (MUL-11338): attachments older than
+  // `olderThanDays` on issues that are done or closed. Admin only.
+  // Pins what a cleanup of each age would delete, and reports it.
+  async previewStorageCleanup(
+    workspaceId: string,
+    olderThanDays: readonly number[],
+  ): Promise<StorageCleanupPreview> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup/preview`, {
+      method: "POST",
+      body: JSON.stringify({ older_than_days: olderThanDays }),
+    });
+    return parseWithFallback<StorageCleanupPreview>(
+      raw,
+      StorageCleanupPreviewSchema,
+      { previewId: "", options: [] },
+      { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
+    );
+  }
+
+  // Deletes, from what a preview pinned for one of its ages, as much as one
+  // request gets through; `hasMore` asks the caller to call again.
+  async runStorageCleanup(
+    workspaceId: string,
+    run: { previewId: string; olderThanDays: number },
+  ): Promise<StorageCleanupResult> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup`, {
+      method: "POST",
+      body: JSON.stringify({ preview_id: run.previewId, older_than_days: run.olderThanDays }),
+    });
+    return parseWithFallback<StorageCleanupResult>(
+      raw,
+      StorageCleanupResultSchema,
+      { deletedCount: 0, freedBytes: 0, hasMore: false, remainingCount: 0 },
+      { endpoint: "POST /api/workspaces/:id/storage-cleanup" },
+    );
+  }
+
   // The plan's monthly app call limit (MUL-10047). A response that cannot be
   // read falls back to no limit: the gateway still checks every call.
   async getAppCallUsage(workspaceId: string): Promise<AppCallUsage> {
@@ -3235,9 +3282,12 @@ export class ApiClient {
   // Starts the Business trial of a workspace that predates automatic trials.
   // Cloud answers with the summary, trial included; a workspace that cannot
   // start one (already had one, has paid) throws ApiError 409
-  // `trial_unavailable`.
-  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
-    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+  // `trial_unavailable`. `triggerSource` names the surface the trial was
+  // started from, for the server's trial_started event. It travels as a query
+  // parameter: a custom header would need a CORS preflight allowance.
+  async startWorkspaceTrial(triggerSource?: string): Promise<WorkspaceSubscriptionSummary | null> {
+    const query = triggerSource ? `?${new URLSearchParams({ trigger_source: triggerSource })}` : "";
+    const res = await this.fetchRaw(`/api/cloud-subscriptions/trial${query}`, { method: "POST" });
     const raw = (await res.json()) as unknown;
     return parseWithFallback<WorkspaceSubscriptionSummary | null>(
       raw,
@@ -5107,13 +5157,15 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    options?: { queue?: boolean; workspace?: WorkspaceScope },
+    options?: ChatSendOptions & { workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     const body: {
       content: string;
       steer: boolean;
+      preserve_order?: boolean;
       attachment_ids?: string[];
     } = { content, steer: options?.queue !== true };
+    if (options?.preserveOrder) body.preserve_order = true;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
@@ -6176,7 +6228,7 @@ export class ApiClient {
     }) as Squad;
   }
 
-  async createSquad(data: { name: string; description?: string; leader_id: string; avatar_url?: string }): Promise<Squad> {
+  async createSquad(data: { name: string; description?: string; instructions?: string; handoff_mode?: SquadHandoffMode; leader_id: string; avatar_url?: string }): Promise<Squad> {
     const raw = await this.fetch<unknown>("/api/squads", { method: "POST", body: JSON.stringify(data) });
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "POST /api/squads",
@@ -6228,6 +6280,51 @@ export class ApiClient {
     return parseWithFallback(raw, SquadBriefsResponseSchema, EMPTY_SQUAD_BRIEFS, {
       endpoint: "GET /api/squads/:id/briefs",
     }) as SquadBriefsResponse;
+  }
+
+  async getSquadExportPreview(squadId: string): Promise<SquadExportPreview> {
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/export-preview`);
+    return parseWithFallback(raw, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+      endpoint: "GET /api/squads/:id/export-preview",
+    }) as SquadExportPreview;
+  }
+
+  async exportSquad(squadId: string, body?: ExportSquadRequest): Promise<ExportSquadResult> {
+    const rid = createRequestId();
+    const start = Date.now();
+    this.logger.info(`→ POST /api/squads/${squadId}/export`, { rid });
+
+    const credentialUsed = this.getToken();
+    const res = await fetch(`${this.baseUrl}/api/squads/${squadId}/export`, {
+      method: "POST",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body ?? {}),
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      const { message, body: errBody } = await this.parseErrorBody(res, `Export failed: ${res.status}`);
+      this.logger.error(`← ${res.status} /api/squads/${squadId}/export`, {
+        rid,
+        duration: `${Date.now() - start}ms`,
+        error: message,
+      });
+      throw new ApiError(message, res.status, res.statusText, errBody);
+    }
+
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1]?.trim() || "squad.squad";
+    const blob = await res.blob();
+    this.logger.info(`← ${res.status} /api/squads/${squadId}/export`, {
+      rid,
+      duration: `${Date.now() - start}ms`,
+    });
+    return { blob, filename };
   }
 
   // Autopilots

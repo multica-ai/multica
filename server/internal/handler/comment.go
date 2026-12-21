@@ -3847,7 +3847,8 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
 		return
 	}
 
@@ -3857,7 +3858,13 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// admins moderate by deleting instead.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if existing.AuthorType != actorType || uuidToString(existing.AuthorID) != actorID {
-		writeError(w, http.StatusForbidden, "only the comment author can edit")
+		msg := "only the comment author can edit"
+		// Older clients show Edit to moderators on other members' comments
+		// and display the error text verbatim when the save fails.
+		if actorType == "member" && existing.AuthorType == "member" && roleAllowed(member.Role, "owner", "admin") {
+			msg = "Only the author can edit this comment. You can still delete it. Refresh the page or update the app to see the current menu."
+		}
+		writeErrorCode(w, http.StatusForbidden, "comment_author_required", msg)
 		return
 	}
 
@@ -4544,10 +4551,8 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	}
 
 	// The target's files and reactions go whether it is removed or
-	// tombstoned (no foreign key cascades them any more, MUL-11572). Delete
-	// them before the row: while the keys remain, deleting the row first would
-	// cascade the files away before their URLs are read. The target is locked,
-	// so nothing can add one.
+	// tombstoned (no foreign key cascades them any more, MUL-11572). The
+	// target is locked, so nothing can add one.
 	out.AttachmentURLs, err = deleteCommentChildren(ctx, qtx, target.WorkspaceID, []pgtype.UUID{target.ID})
 	if err != nil {
 		return out, err

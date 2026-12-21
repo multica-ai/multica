@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -356,8 +357,7 @@ func (s *Service) HandleGetClientInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !clientAllowsRedirectURI(client.RedirectUris, redirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
+	if !requireClientRedirectURI(w, r, client, redirectURI) {
 		return
 	}
 
@@ -450,8 +450,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load OAuth client")
 		return
 	}
-	if !clientAllowsRedirectURI(client.RedirectUris, req.RedirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
+	if !requireClientRedirectURI(w, r, client, req.RedirectURI) {
 		return
 	}
 
@@ -1311,19 +1310,32 @@ func validateCustomRedirectScheme(u *url.URL, scheme string) error {
 	return nil
 }
 
-func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {
+// Recheck the selected callback at both consent and approval. Never rewrite
+// it or substitute a different registered URI on the client's behalf.
+func requireClientRedirectURI(w http.ResponseWriter, r *http.Request, client db.McpOauthClient, candidate string) bool {
 	var uris []string
-	if err := json.Unmarshal(rawJSON, &uris); err != nil {
+	registered := json.Unmarshal(client.RedirectUris, &uris) == nil && slices.Contains(uris, candidate)
+	if validateSingleRedirectURI(candidate) != nil {
+		// Identify affected registrations without logging callback contents
+		// or revealing whether an invalid URI was registered to the caller.
+		if registered {
+			slog.WarnContext(r.Context(), "mcpoauth: registered callback no longer supported", "client_id", client.ClientID)
+		}
+		msg := "This callback URL is unsupported."
+		if strings.Contains(candidate, "#") {
+			msg = "Callback URLs cannot contain a fragment, even a trailing #."
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code":  "unsupported_redirect_uri",
+			"error": msg + " Update your MCP client and reconnect. For custom clients, use another valid registered redirect_uri or register a new client.",
+		})
 		return false
 	}
-	for _, u := range uris {
-		if u == candidate {
-			// Older registrations may predate the current policy. Recheck only
-			// the selected callback, both before showing consent and on approval.
-			return validateSingleRedirectURI(candidate) == nil
-		}
+	if !registered {
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
+		return false
 	}
-	return false
+	return true
 }
 
 func sanitizeClientName(name, firstRedirectURI string) string {

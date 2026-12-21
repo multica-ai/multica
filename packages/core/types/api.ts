@@ -27,6 +27,8 @@ export interface CreateIssueRequest {
   properties?: IssuePropertyValues;
   /** Create and assign the issue without starting an agent/squad run. */
   suppress_run?: boolean;
+  /** Ask the server to derive a concise title from `description` when `title` is empty. */
+  auto_title?: boolean;
 }
 
 export interface CreateCommentSubIssueManualRequest {

@@ -31,9 +31,11 @@ export type ChatMessageKind =
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
- * the UI while `prompt` is the full text sent back to the agent. At most one
- * action should be primary; clients still render safely if an older or future
- * server sends more than one.
+ * the UI and sent verbatim to the agent; `prompt` mirrors `label` on
+ * server-generated follow-ups for mixed-version client compatibility (while
+ * product-authored onboarding starter cards still pass their own full prompt).
+ * At most one action should be primary; clients still render safely if an older
+ * or future server sends more than one.
  */
 export interface ChatQuickAction {
   label: string;
@@ -198,7 +200,14 @@ export interface ChatMessagesPage {
   next_cursor?: ChatMessagesCursor | null;
 }
 
+export interface ChatSendOptions {
+  queue?: boolean;
+  /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
+  preserveOrder?: boolean;
+}
+
 export interface SendChatMessageResponse {
+  queue_after_task_id?: string;
   /** Accepted into the running reply without creating another turn. */
   steered?: boolean;
   message_created_at?: string;
@@ -293,6 +302,8 @@ export interface ChatDraftRestoresResponse {
  * so the timer survives refresh / reopen without "resetting to 0s".
  */
 export interface ChatQueuedTask {
+  /** Automatic queue batch, scoped to the turn it must not overtake. */
+  queue_after_task_id?: string;
   task_id: string;
   status: string;
   created_at: string;

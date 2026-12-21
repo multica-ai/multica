@@ -207,7 +207,9 @@ export function AgentAssignIssuePage({ agent, query }: { agent: Agent; query: st
             value="agent-new-issue"
             onSelect={() => {
               palette.close();
-              useModalStore.getState().open("quick-create-issue", { agent_id: agent.id });
+              useModalStore
+                .getState()
+                .open("create-issue", { assignee_type: "agent", assignee_id: agent.id });
             }}
             className={ROW_CLASS}
           >

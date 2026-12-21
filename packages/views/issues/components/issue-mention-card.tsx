@@ -8,8 +8,9 @@ import { IssueHoverCard } from "./issue-hover-card";
 import { useT } from "../../i18n";
 import { useCurrentIssueRenderContext } from "../current-issue-render-context";
 import {
-  useIsIssuePeeked,
+  useIsIssuePeekAnchor,
   useIssuePeekActions,
+  useIssuePeekAnchorId,
   useIssuePeekPreferPlainClick,
 } from "../surface/peek-context";
 import {
@@ -32,6 +33,11 @@ interface IssueMentionCardProps {
   issueId: string;
   /** Fallback text when issue is not in store (e.g. "MUL-7") */
   fallbackLabel?: string;
+  /**
+   * Optional stable position key within an enclosing `IssuePeekAnchorScope`
+   * (e.g. markdown source offset) so anchor state survives list virtualization.
+   */
+  anchorKey?: string;
 }
 
 function CurrentIssueChipContent({ identifier }: { identifier: string }) {
@@ -70,11 +76,24 @@ function CurrentIssueChipContent({ identifier }: { identifier: string }) {
  * loaded. Its provider sits outside the hover card, so the open menu does not
  * count as hovering the chip.
  */
-export function IssueMentionCard({ issueId, fallbackLabel }: IssueMentionCardProps) {
+export function IssueMentionCard({ issueId, fallbackLabel, anchorKey }: IssueMentionCardProps) {
+  const anchorId = useIssuePeekAnchorId(anchorKey);
+  const currentIssue = useCurrentIssueRenderContext();
+  const currentIdentifier =
+    currentIssue && issueId === currentIssue.id
+      ? currentIssue.identifier
+      : null;
+  // A self-reference inside an issue's own detail body never anchors a highlight.
+  const mentionAnchorId = currentIdentifier === null ? anchorId : undefined;
   return (
     <IssueContextMenuProvider variant="sidebar">
-      <IssueHoverCard issueId={issueId} fallbackLabel={fallbackLabel}>
-        <IssueMentionLink issueId={issueId} fallbackLabel={fallbackLabel} />
+      <IssueHoverCard issueId={issueId} fallbackLabel={fallbackLabel} anchorId={mentionAnchorId}>
+        <IssueMentionLink
+          issueId={issueId}
+          fallbackLabel={fallbackLabel}
+          anchorId={mentionAnchorId}
+          currentIdentifier={currentIdentifier}
+        />
       </IssueHoverCard>
     </IssueContextMenuProvider>
   );
@@ -90,18 +109,19 @@ function isPlainPrimaryClick(event: React.MouseEvent) {
   );
 }
 
-function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
+function IssueMentionLink({
+  issueId,
+  fallbackLabel,
+  anchorId,
+  currentIdentifier,
+}: IssueMentionCardProps & { anchorId?: string; currentIdentifier: string | null }) {
   const p = useWorkspacePaths();
-  const currentIssue = useCurrentIssueRenderContext();
   const peek = useIssuePeekActions();
   const preferPlainClick = useIssuePeekPreferPlainClick();
-  const peeked = useIsIssuePeeked(issueId);
+  const peeked = useIsIssuePeekAnchor(anchorId);
   const issue = useChipIssue(issueId);
   const openMenu = useOpenIssueContextMenu();
-  const currentIdentifier =
-    currentIssue && issueId === currentIssue.id
-      ? currentIssue.identifier
-      : null;
+  const isCurrentIssue = currentIdentifier !== null;
   return (
     <AppLink
       href={p.issueDetail(issueRouteRef({ id: issueId, identifier: issue?.identifier }))}
@@ -132,12 +152,17 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
           ? (event) => {
               if (preferPlainClick && isPlainPrimaryClick(event)) {
                 event.preventDefault();
-                peek.open(issueId, { origin: event.currentTarget.getBoundingClientRect() });
+                if (isCurrentIssue) return;
+                peek.open(issueId, {
+                  origin: event.currentTarget.getBoundingClientRect(),
+                  anchorId,
+                });
                 return;
               }
               if (!isPeekClick(event)) return;
               event.preventDefault();
-              peek.toggle(issueId, { origin: event.currentTarget.getBoundingClientRect() });
+              const origin = event.currentTarget.getBoundingClientRect();
+              peek.toggle(issueId, anchorId ? { origin, anchorId } : { origin });
             }
           : undefined
       }
@@ -145,9 +170,10 @@ function IssueMentionLink({ issueId, fallbackLabel }: IssueMentionCardProps) {
       <IssueChip
         issueId={issueId}
         fallbackLabel={fallbackLabel}
+        selected={peeked}
         className={
           peeked
-            ? "cursor-pointer border-brand/45 bg-brand/8 ring-3 ring-brand/12 transition-colors"
+            ? "cursor-pointer border-foreground/35 bg-surface-selected transition-colors"
             : "cursor-pointer hover:bg-accent transition-colors"
         }
       >

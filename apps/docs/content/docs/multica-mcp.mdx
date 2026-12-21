@@ -23,7 +23,9 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica implements standard MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (supporting HTTPS, loopback `http://127.0.0.1` / `localhost`, and RFC 8252 custom native schemes), PKCE `S256`, and refresh token rotation with reuse detection. On first connection, your client opens Multica in the browser so you can choose workspace and read-only or read/write access with no static key to copy.
 
-For custom clients, use the same `redirect_uri` at registration, authorization, and token exchange, including the spelling of internationalized domains. Multica checks the selected callback again at authorization. If it is rejected, register a valid callback before reconnecting.
+For custom clients, use the same `redirect_uri` at registration, authorization, and token exchange, including the spelling of internationalized domains. Multica checks the selected callback again at authorization.
+
+If a callback is rejected, update your MCP client and reconnect. For a custom client, use another valid callback already registered for that client or register a new client. Omit URL fragments, including a trailing `#`.
 
 ### Generic MCP JSON (OpenCode, Windsurf, Cline, Cursor, custom harnesses)
 

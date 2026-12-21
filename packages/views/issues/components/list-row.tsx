@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, type Ref } from "react";
+import { memo, useCallback, useRef, type Ref } from "react";
 import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -59,6 +59,11 @@ import {
 import { useStatusLabel } from "../utils/status-label";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useLocale, useT } from "../../i18n";
+import {
+  ListRowArrivalHighlight,
+  useVirtualizedRowReveal,
+  type ListRowArrivalMark,
+} from "./list-motion";
 
 export interface ChildProgress {
   done: number;
@@ -98,6 +103,8 @@ function ListRowContent({
   project,
   hideProjectSlot = false,
   compact = false,
+  arrival,
+  revealOnArrival = false,
   isDragging,
   containerRef,
   containerStyle,
@@ -110,12 +117,27 @@ function ListRowContent({
   project?: Project;
   hideProjectSlot?: boolean;
   compact?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
   isDragging?: boolean;
   containerRef?: Ref<HTMLDivElement>;
   containerStyle?: React.CSSProperties;
   containerProps?: Record<string, unknown>;
   checkboxProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "onPointerDown">;
 }) {
+  const rowElRef = useRef<HTMLDivElement | null>(null);
+  const mergedContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      rowElRef.current = node;
+      if (typeof containerRef === "function") {
+        containerRef(node);
+      } else if (containerRef) {
+        (containerRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      }
+    },
+    [containerRef],
+  );
+  useVirtualizedRowReveal(rowElRef, arrival, revealOnArrival);
   const locale = useLocale();
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -335,7 +357,7 @@ function ListRowContent({
     return (
       <IssueActionsContextMenu issue={issue}>
         <div
-          ref={containerRef}
+          ref={mergedContainerRef}
           data-slot="issue-list-row"
           data-mc="issue-row"
           data-compact="true"
@@ -349,12 +371,13 @@ function ListRowContent({
           data-cursor={cursor ? "" : undefined}
           style={containerStyle}
           {...containerProps}
-          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 px-4 py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
+          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 pl-4 pr-[max(0.375rem,calc(1rem-var(--sb-gutter)))] py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
             selected
               ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
               : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
           } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
         >
+          <ListRowArrivalHighlight arrival={arrival} />
           {/* Top / primary line */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {/* Selection checkbox */}
@@ -421,7 +444,7 @@ function ListRowContent({
   return (
     <IssueActionsContextMenu issue={issue}>
       <div
-        ref={containerRef}
+        ref={mergedContainerRef}
         data-slot="issue-list-row"
         data-mc="issue-row"
         data-status={issue.status}
@@ -442,6 +465,7 @@ function ListRowContent({
             : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
         } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
       >
+        <ListRowArrivalHighlight arrival={arrival} />
         {/* Dedicated selection checkbox slot — aligned with the status group header checkbox so Priority stays clickable on hover. */}
         <div
           className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
@@ -779,6 +803,8 @@ export const ListRow = memo(function ListRow({
   project,
   hideProjectSlot,
   compact,
+  arrival,
+  revealOnArrival,
 }: {
   issue: Issue;
   parity: RowParity;
@@ -786,6 +812,8 @@ export const ListRow = memo(function ListRow({
   project?: Project;
   hideProjectSlot?: boolean;
   compact?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
 }) {
   return (
     <ListRowContent
@@ -795,6 +823,8 @@ export const ListRow = memo(function ListRow({
       project={project}
       hideProjectSlot={hideProjectSlot}
       compact={compact}
+      arrival={arrival}
+      revealOnArrival={revealOnArrival}
     />
   );
 });
@@ -813,6 +843,8 @@ export const DraggableListRow = memo(function DraggableListRow({
   hideProjectSlot,
   compact,
   disableSorting,
+  arrival,
+  revealOnArrival,
 }: {
   issue: Issue;
   parity: RowParity;
@@ -821,6 +853,8 @@ export const DraggableListRow = memo(function DraggableListRow({
   hideProjectSlot?: boolean;
   compact?: boolean;
   disableSorting?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
 }) {
   const {
     attributes,
@@ -849,6 +883,8 @@ export const DraggableListRow = memo(function DraggableListRow({
       project={project}
       hideProjectSlot={hideProjectSlot}
       compact={compact}
+      arrival={arrival}
+      revealOnArrival={revealOnArrival}
       isDragging={isDragging}
       containerRef={setNodeRef}
       containerStyle={style}

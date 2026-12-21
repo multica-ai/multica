@@ -1283,7 +1283,7 @@ func TestEnqueueChatTaskStampsChatEvidence(t *testing.T) {
 		VALUES ($1, $2, $3) RETURNING id`, workspaceID, agentID, userID).Scan(&chatSessionID); err != nil {
 		t.Fatalf("seed chat session: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID) })
 	seedChannelTaskBinding(t, pool, chatSessionID)
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
@@ -1333,7 +1333,7 @@ func TestEnqueueChatTaskDefersForChannelMediaAndPromotesWhenReady(t *testing.T) 
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 	seedChannelTaskBinding(t, pool, chatSessionID)
 	if err := pool.QueryRow(ctx, `

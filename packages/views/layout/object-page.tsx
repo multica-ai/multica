@@ -338,11 +338,14 @@ export function ObjectSection({
             }
           }}
           className={cn(
-            "grid transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
+            "grid grid-cols-1 transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
             open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0",
           )}
         >
-          <div className={cn(!isSettledOpen && "overflow-hidden")}>
+          {/* Lock inline sizing (`grid-cols-1` + `min-w-0`) so dropping
+              `overflow-hidden` at rest never lets intrinsic child widths
+              expand the grid track past the reading column (MUL-11739). */}
+          <div className={cn("min-h-0 min-w-0", !isSettledOpen && "overflow-hidden")}>
             <div className="pt-2">{children}</div>
           </div>
         </div>

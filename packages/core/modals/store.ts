@@ -7,6 +7,8 @@ type ModalType =
   | "quick-create-issue"
   | "create-project"
   | "create-squad"
+  | "export-squad"
+  | "import-squad"
   | "feedback"
   | "issue-set-parent"
   | "issue-mark-duplicate"

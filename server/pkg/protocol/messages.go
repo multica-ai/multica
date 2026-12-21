@@ -146,7 +146,8 @@ const (
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
-// reply. Label is the concise chip text; Prompt is the full next user turn.
+// reply. Label is both the concise chip text and the exact message sent back
+// to the agent; Prompt mirrors Label for mixed-version client compatibility.
 type ChatQuickAction struct {
 	Label   string `json:"label"`
 	Prompt  string `json:"prompt"`

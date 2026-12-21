@@ -259,10 +259,9 @@ RETURNING id;
 -- name: DeleteChatMessageAttachments :many
 -- Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
 -- deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
--- Run it before the message delete: while the key still cascades, that delete
--- would take the files first and their URLs would be lost. Lock the message
--- before this (LockUserChatInputByTask), so a writer binding a file to it has
--- committed. Returns the storage URLs for cleanup after commit.
+-- Lock the message before this (LockUserChatInputByTask), so a writer binding
+-- a file to it has committed. Returns the storage URLs for cleanup after
+-- commit.
 DELETE FROM attachment
 WHERE chat_message_id = ANY(@chat_message_ids::uuid[])
 RETURNING url;
