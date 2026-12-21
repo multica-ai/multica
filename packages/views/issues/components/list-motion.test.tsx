@@ -285,7 +285,8 @@ describe("useListLiveMotion", () => {
     expect(result.current.enterRowKeys.size).toBe(0);
     expect(result.current.arrivalMarks.size).toBe(0);
 
-    // Manual drag suppression stays silent.
+    // Manual drag suppression stays silent, and the handoff commit right as
+    // dragSuppress returns to false (e.g. drag cancel / revert) also stays silent.
     rerender({
       querySignature: "q2",
       isRefreshing: false,
@@ -298,6 +299,33 @@ describe("useListLiveMotion", () => {
     });
     expect(result.current.allowExit).toBe(false);
     expect(result.current.enterRowKeys.size).toBe(0);
+
+    rerender({
+      querySignature: "q2",
+      isRefreshing: false,
+      renderedStatuses: ["todo"],
+      expandedStatuses: ["todo"],
+      columns: { "status:todo": ["filtered-1"] },
+      statusPagination: basePagination,
+      dragSuppress: false,
+      reducedMotion: false,
+    });
+    expect(result.current.allowExit).toBe(false);
+    expect(result.current.enterEmptyStatuses.size).toBe(0);
+
+    // Live 1->0 transition marks the status in `enterEmptyStatuses`.
+    rerender({
+      querySignature: "q2",
+      isRefreshing: false,
+      renderedStatuses: ["todo"],
+      expandedStatuses: ["todo"],
+      columns: { "status:todo": [] },
+      statusPagination: basePagination,
+      dragSuppress: false,
+      reducedMotion: false,
+    });
+    expect(result.current.allowExit).toBe(true);
+    expect(result.current.enterEmptyStatuses.has("todo")).toBe(true);
 
     // Reduced motion stays silent.
     rerender({

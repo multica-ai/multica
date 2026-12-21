@@ -87,6 +87,7 @@ export function selectPlainAnimatedStatuses(
 interface LiveMotionSnapshot {
   querySignature: string;
   hydrated: boolean;
+  dragSuppressed: boolean;
   renderedStatuses: Set<IssueStatus>;
   expandedStatuses: Set<IssueStatus>;
   /** Statuses just manually expanded whose rows have not finished hydrating yet. */
@@ -101,6 +102,8 @@ export interface ListLiveMotionState {
   allowExit: boolean;
   enterGroupKeys: ReadonlySet<IssueStatus>;
   enterRowKeys: ReadonlySet<string>;
+  /** Expanded non-compact groups transitioning live from non-empty to empty. */
+  enterEmptyStatuses: ReadonlySet<IssueStatus>;
   arrivalMarks: ReadonlyMap<string, ListRowArrivalMark>;
   /** Statuses whose rows must exit instantly (e.g. manual collapse or query reset). */
   suppressedRowExitStatuses: ReadonlySet<IssueStatus>;
@@ -157,6 +160,7 @@ export function useListLiveMotion({
       const nextSnapshot: LiveMotionSnapshot = {
         querySignature,
         hydrated: !isRefreshing,
+        dragSuppressed: dragSuppress,
         renderedStatuses: currentRenderedSet,
         expandedStatuses: currentExpandedSet,
         hydratingExpanded: new Set(),
@@ -170,6 +174,7 @@ export function useListLiveMotion({
           allowExit: false,
           enterGroupKeys: EMPTY_STATUS_SET,
           enterRowKeys: EMPTY_STRING_SET,
+          enterEmptyStatuses: EMPTY_STATUS_SET,
           arrivalMarks: EMPTY_ARRIVAL_MAP,
           suppressedRowExitStatuses: currentRenderedSet,
         },
@@ -183,6 +188,7 @@ export function useListLiveMotion({
       const nextSnapshot: LiveMotionSnapshot = {
         querySignature,
         hydrated: !isRefreshing,
+        dragSuppressed: dragSuppress,
         renderedStatuses: currentRenderedSet,
         expandedStatuses: currentExpandedSet,
         hydratingExpanded: new Set(),
@@ -196,6 +202,7 @@ export function useListLiveMotion({
           allowExit: false,
           enterGroupKeys: EMPTY_STATUS_SET,
           enterRowKeys: EMPTY_STRING_SET,
+          enterEmptyStatuses: EMPTY_STATUS_SET,
           arrivalMarks: EMPTY_ARRIVAL_MAP,
           suppressedRowExitStatuses: currentRenderedSet,
         },
@@ -203,11 +210,14 @@ export function useListLiveMotion({
       };
     }
 
-    // Reduced motion or active drag/drop settle: advance baseline silently.
-    if (reducedMotion || dragSuppress) {
+    // Reduced motion, active drag/drop settle, or the handoff commit right as
+    // drag/settle finishes (when display columns switch back from the local
+    // drag mirror to derived cache columns): advance baseline silently.
+    if (reducedMotion || dragSuppress || prev.dragSuppressed) {
       const nextSnapshot: LiveMotionSnapshot = {
         querySignature,
         hydrated: true,
+        dragSuppressed: dragSuppress,
         renderedStatuses: currentRenderedSet,
         expandedStatuses: currentExpandedSet,
         hydratingExpanded: new Set(),
@@ -221,6 +231,7 @@ export function useListLiveMotion({
           allowExit: false,
           enterGroupKeys: EMPTY_STATUS_SET,
           enterRowKeys: EMPTY_STRING_SET,
+          enterEmptyStatuses: EMPTY_STATUS_SET,
           arrivalMarks: EMPTY_ARRIVAL_MAP,
           suppressedRowExitStatuses: currentRenderedSet,
         },
@@ -305,11 +316,20 @@ export function useListLiveMotion({
 
     const addedGroups = new Set<IssueStatus>();
     const removedGroups = new Set<IssueStatus>();
+    const enterEmptyStatuses = new Set<IssueStatus>();
     for (const status of currentRenderedSet) {
       if (!prev.renderedStatuses.has(status)) addedGroups.add(status);
     }
     for (const status of prev.renderedStatuses) {
       if (!currentRenderedSet.has(status)) removedGroups.add(status);
+    }
+    for (const status of currentExpandedSet) {
+      if (!prev.expandedStatuses.has(status) || skippedArrivalStatuses.has(status)) continue;
+      const prevCount = prev.rowKeysByStatus.get(status)?.size ?? 0;
+      const curCount = currentRowKeysByStatus.get(status)?.size ?? 0;
+      if (prevCount > 0 && curCount === 0) {
+        enterEmptyStatuses.add(status);
+      }
     }
 
     // Burst guard: bulk updates / large imports settle cleanly in one frame.
@@ -318,6 +338,7 @@ export function useListLiveMotion({
       const nextSnapshot: LiveMotionSnapshot = {
         querySignature,
         hydrated: true,
+        dragSuppressed: false,
         renderedStatuses: currentRenderedSet,
         expandedStatuses: currentExpandedSet,
         hydratingExpanded: nextHydratingExpanded,
@@ -331,6 +352,7 @@ export function useListLiveMotion({
           allowExit: false,
           enterGroupKeys: EMPTY_STATUS_SET,
           enterRowKeys: EMPTY_STRING_SET,
+          enterEmptyStatuses: EMPTY_STATUS_SET,
           arrivalMarks: EMPTY_ARRIVAL_MAP,
           suppressedRowExitStatuses: currentRenderedSet,
         },
@@ -365,6 +387,7 @@ export function useListLiveMotion({
     const nextSnapshot: LiveMotionSnapshot = {
       querySignature,
       hydrated: true,
+      dragSuppressed: false,
       renderedStatuses: currentRenderedSet,
       expandedStatuses: currentExpandedSet,
       hydratingExpanded: nextHydratingExpanded,
@@ -379,6 +402,8 @@ export function useListLiveMotion({
         allowExit: true,
         enterGroupKeys: addedGroups.size > 0 ? addedGroups : EMPTY_STATUS_SET,
         enterRowKeys: enterRowKeys.size > 0 ? enterRowKeys : EMPTY_STRING_SET,
+        enterEmptyStatuses:
+          enterEmptyStatuses.size > 0 ? enterEmptyStatuses : EMPTY_STATUS_SET,
         arrivalMarks: nextArrivalMarks.size > 0 ? nextArrivalMarks : EMPTY_ARRIVAL_MAP,
         suppressedRowExitStatuses:
           suppressedRowExitStatuses.size > 0
@@ -441,6 +466,9 @@ function useHeightPresenceMotion({
       enteredRef.current = true;
       return;
     }
+    const computed = getComputedStyle(outer);
+    const endMarginTop = Number.parseFloat(computed.marginTop) || 0;
+    const endMarginBottom = Number.parseFloat(computed.marginBottom) || 0;
 
     const now = typeof document !== "undefined" ? document.timeline?.currentTime : null;
     // Preserve the initial commit's timeline origin across React StrictMode
@@ -456,8 +484,18 @@ function useHeightPresenceMotion({
     // which would phase-shift enter height behind exit height by 1–4 frames.
     const outerAnim = outer.animate(
       [
-        { height: "0px", overflow: "hidden" },
-        { height: `${endHeight}px`, overflow: "hidden" },
+        {
+          height: "0px",
+          marginTop: "0px",
+          marginBottom: "0px",
+          overflow: "hidden",
+        },
+        {
+          height: `${endHeight}px`,
+          marginTop: `${endMarginTop}px`,
+          marginBottom: `${endMarginBottom}px`,
+          overflow: "hidden",
+        },
       ],
       { duration: durationMs, easing: UI_EASE_OUT_CSS },
     );
@@ -596,16 +634,18 @@ export function AnimatedStatusGroup({
 export function AnimatedListRow({
   enterAnimated,
   allowExitRef,
+  slideY = -4,
   children,
 }: {
   enterAnimated: boolean;
   allowExitRef: RefObject<boolean>;
+  slideY?: number;
   children: ReactNode;
 }) {
   const { isPresent, outerRef, innerRef } = useHeightPresenceMotion({
     enterAnimated,
     durationMs: UI_MOTION_DURATION.fast * 1000,
-    slideY: -4,
+    slideY,
     allowExitRef,
   });
 

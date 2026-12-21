@@ -158,11 +158,22 @@ function ListViewImpl({
 
   // --- Drag state ---
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
-  const [isSettlingDrag, setIsSettlingDrag] = useState(false);
+  const [settlingCount, setSettlingCount] = useState(0);
   const skipDropAnimationRef = useRef(false);
   const dropAnimation = useMemo(() => createIssueDropAnimation(skipDropAnimationRef), []);
+
+  const derivedColumns = useMemo(
+    () => buildColumns(issues, groups, "status"),
+    [issues, groups],
+  );
+  const derivedColumnsRef = useRef(derivedColumns);
+  derivedColumnsRef.current = derivedColumns;
+
   // Shared drag/settle primitive (see use-drag-settle) — same machine as
-  // board-view, so the two surfaces can't drift apart.
+  // board-view, so the two surfaces can't drift apart. Outside an active drag
+  // or drop settle, render directly from `derivedColumns` so rendered groups,
+  // counts, and motion baselines stay synchronous with incoming props instead
+  // of lagging by an effect commit.
   const {
     columns,
     setColumns,
@@ -170,24 +181,23 @@ function ListViewImpl({
     isDraggingRef,
     isSettlingRef,
     recentlyMovedRef,
-    settleVersion,
     beginSettle: rawBeginSettle,
-  } = useDragSettle(() => buildColumns(issues, groups, "status"));
+  } = useDragSettle(() => derivedColumns);
+
+  const isDragActive = activeIssue !== null || settlingCount > 0;
+  const displayColumns = isDragActive ? columns : derivedColumns;
 
   const beginSettle = useCallback(() => {
-    setIsSettlingDrag(true);
+    setSettlingCount((c) => c + 1);
     const done = rawBeginSettle();
+    let finished = false;
     return () => {
+      if (finished) return;
+      finished = true;
       done();
-      setIsSettlingDrag(false);
+      setSettlingCount((c) => Math.max(0, c - 1));
     };
   }, [rawBeginSettle]);
-
-  useEffect(() => {
-    if (!isDraggingRef.current && !isSettlingRef.current) {
-      setColumns(buildColumns(issues, groups, "status"));
-    }
-  }, [issues, groups, settleVersion, setColumns, isDraggingRef, isSettlingRef]);
 
   const issueMap = useMemo(() => {
     const map = new Map<string, Issue>();
@@ -196,15 +206,15 @@ function ListViewImpl({
   }, [issues]);
 
   const issueMapRef = useRef(issueMap);
-  if (!isDraggingRef.current && !isSettlingRef.current) {
+  if (!isDragActive && !isDraggingRef.current && !isSettlingRef.current) {
     issueMapRef.current = issueMap;
   }
 
   useEffect(() => {
     peek?.publishColumns([
-      expandedStatuses.flatMap((status) => columns[statusGroupId(status)] ?? EMPTY_IDS),
+      expandedStatuses.flatMap((status) => displayColumns[statusGroupId(status)] ?? EMPTY_IDS),
     ]);
-  }, [peek, expandedStatuses, columns]);
+  }, [peek, expandedStatuses, displayColumns]);
   useEffect(() => () => peek?.publishColumns(null), [peek]);
 
   const collisionDetection = useMemo(
@@ -222,10 +232,15 @@ function ListViewImpl({
     (event: DragStartEvent) => {
       skipDropAnimationRef.current = false;
       isDraggingRef.current = true;
+      const snapshot = isSettlingRef.current
+        ? columnsRef.current
+        : derivedColumnsRef.current;
+      columnsRef.current = snapshot;
+      setColumns(snapshot);
       const issue = issueMapRef.current.get(event.active.id as string) ?? null;
       setActiveIssue(issue);
     },
-    [isDraggingRef],
+    [columnsRef, isDraggingRef, isSettlingRef, setColumns],
   );
 
   const handleDragOver = useCallback(
@@ -265,7 +280,7 @@ function ListViewImpl({
 
       const resetColumns = () => {
         skipDropAnimationRef.current = true;
-        setColumns(buildColumns(issues, groups, "status"));
+        setColumns(derivedColumnsRef.current);
       };
 
       if (!over || !onMoveIssue) {
@@ -377,7 +392,7 @@ function ListViewImpl({
         beginSettle(),
       );
     },
-    [issues, groups, onMoveIssue, groupIds, groupMap, sortBy, beginSettle, setColumns, columnsRef, isDraggingRef, catalog, t],
+    [onMoveIssue, groupIds, groupMap, sortBy, beginSettle, setColumns, columnsRef, isDraggingRef, catalog, t],
   );
 
   // dnd-kit fires onDragCancel — never onDragEnd — when an active drag is
@@ -393,8 +408,8 @@ function ListViewImpl({
     skipDropAnimationRef.current = true;
     isDraggingRef.current = false;
     setActiveIssue(null);
-    setColumns(buildColumns(issues, groups, "status"));
-  }, [issues, groups, setColumns, isDraggingRef]);
+    setColumns(derivedColumnsRef.current);
+  }, [setColumns, isDraggingRef]);
 
   // The single scroll container is shared by every status panel's Virtuoso as
   // its customScrollParent, so a callback ref hands the element to the panels
@@ -410,11 +425,11 @@ function ListViewImpl({
   const restoreScrollRef = useRestoredScrollRef("list", { disabled: !!anchor });
   const locate = useCallback((id: string) => {
     for (const status of visibleStatuses) {
-      const index = columns[statusGroupId(status)]?.indexOf(id) ?? -1;
+      const index = displayColumns[statusGroupId(status)]?.indexOf(id) ?? -1;
       if (index >= 0) return { status, index };
     }
     return undefined;
-  }, [columns, visibleStatuses]);
+  }, [displayColumns, visibleStatuses]);
   useListAnchor(scrollEl, anchor, locate);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
@@ -436,7 +451,7 @@ function ListViewImpl({
     () =>
       compact
         ? visibleStatuses.filter((status) => {
-            const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
+            const ids = displayColumns[statusGroupId(status)] ?? EMPTY_IDS;
             const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
             const isCollapsed = listCollapsedStatuses.includes(status);
             // When a brand-new 0→1 expanded group's facet arrives a few ms
@@ -455,7 +470,7 @@ function ListViewImpl({
             return page.total > 0 || ids.length > 0 || page.isLoading || page.isError;
           })
         : visibleStatuses,
-    [compact, visibleStatuses, columns, statusPagination, listCollapsedStatuses],
+    [compact, visibleStatuses, displayColumns, statusPagination, listCollapsedStatuses],
   );
 
   useEffect(() => {
@@ -473,10 +488,10 @@ function ListViewImpl({
       selectPlainAnimatedStatuses(
         renderedStatuses,
         expandedRenderedStatuses,
-        columns,
+        displayColumns,
         statusPagination,
       ),
-    [renderedStatuses, expandedRenderedStatuses, columns, statusPagination],
+    [renderedStatuses, expandedRenderedStatuses, displayColumns, statusPagination],
   );
 
   const motionState = useListLiveMotion({
@@ -484,9 +499,9 @@ function ListViewImpl({
     isRefreshing,
     renderedStatuses,
     expandedStatuses: expandedRenderedStatuses,
-    columns,
+    columns: displayColumns,
     statusPagination,
-    dragSuppress: activeIssue !== null || isSettlingDrag,
+    dragSuppress: isDragActive,
     reducedMotion,
   });
 
@@ -501,7 +516,7 @@ function ListViewImpl({
     return (
       <StatusAccordionItem
         status={status}
-        issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
+        issueIds={displayColumns[statusGroupId(status)] ?? EMPTY_IDS}
         issueMap={issueMapRef.current}
         childProgressMap={childProgressMap}
         projectMap={projectMap}
@@ -518,10 +533,16 @@ function ListViewImpl({
         reducedMotion={reducedMotion}
         allowRowExit={allowRowExit}
         enterRowKeys={motionState.enterRowKeys}
+        enterEmptyState={motionState.enterEmptyStatuses.has(status)}
         arrivalMarks={motionState.arrivalMarks}
       />
     );
   };
+
+  const renderedStatusSet = useMemo(
+    () => new Set(renderedStatuses),
+    [renderedStatuses],
+  );
 
   const content = (
     <>
@@ -545,17 +566,23 @@ function ListViewImpl({
             <Fragment key={status}>{renderGroupItem(status)}</Fragment>
           ))
         ) : (
-          <AnimatePresence initial={false}>
-            {renderedStatuses.map((status) => (
-              <AnimatedStatusGroup
-                key={status}
-                enterAnimated={motionState.enterGroupKeys.has(status)}
-                allowExitRef={allowGroupExitRef}
-              >
-                {renderGroupItem(status)}
-              </AnimatedStatusGroup>
-            ))}
-          </AnimatePresence>
+          // One AnimatePresence slot per canonical status preserves status
+          // ordering during simultaneous 1→0 / 0→1 compact transitions (a
+          // single AnimatePresence reconciles exiting siblings by old array
+          // index, which can splice a lower exiting group above a middle group).
+          visibleStatuses.map((status) => (
+            <AnimatePresence key={status} initial={false}>
+              {renderedStatusSet.has(status) ? (
+                <AnimatedStatusGroup
+                  key={status}
+                  enterAnimated={motionState.enterGroupKeys.has(status)}
+                  allowExitRef={allowGroupExitRef}
+                >
+                  {renderGroupItem(status)}
+                </AnimatedStatusGroup>
+              ) : null}
+            </AnimatePresence>
+          ))
         )}
       </Accordion>
     </>
@@ -625,6 +652,7 @@ function StatusAccordionItem({
   reducedMotion,
   allowRowExit,
   enterRowKeys,
+  enterEmptyState,
   arrivalMarks,
 }: {
   status: IssueStatus;
@@ -645,6 +673,7 @@ function StatusAccordionItem({
   reducedMotion: boolean;
   allowRowExit: boolean;
   enterRowKeys: ReadonlySet<string>;
+  enterEmptyState: boolean;
   arrivalMarks: ReadonlyMap<string, ListRowArrivalMark>;
 }) {
   const { t } = useT("issues");
@@ -752,49 +781,91 @@ function StatusAccordionItem({
   const allowRowExitRef = useRef(allowRowExit);
   allowRowExitRef.current = allowRowExit;
 
-  const rows =
-    isExpanded && issues.length > 0 ? (
-      usePlainRows ? (
+  const emptyStatusLabel = t(($) => $.list.empty_status);
+  const showErrorFooter = issues.length === 0 && page.isError;
+  const showEmptyStatus =
+    issues.length === 0 &&
+    !page.isError &&
+    !(page.total > 0 && (page.isLoading || page.isFetching));
+
+  // Keep `AnimatePresence` mounted across `1 ↔ 0` transitions in plain-DOM
+  // groups so the last leaving row finishes its smooth exit collapse while the
+  // empty placeholder enters (and vice versa on `0 → 1`), instead of snapping.
+  const panelContent = !isExpanded ? null : showErrorFooter ? (
+    <ListLoadMoreFooter
+      hasMore={page.hasMore}
+      isLoading={page.isLoading || page.isFetching}
+      total={page.total}
+      onLoadMore={page.loadMore}
+      isError
+      onRetry={page.retry}
+      errorLabel={t(($) => $.detail.section_load_failed_retry)}
+    />
+  ) : usePlainRows ? (
+    <>
+      {reducedMotion ? (
         <>
-          {reducedMotion ? (
-            issues.map((issue, index) => (
-              <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
-            ))
-          ) : (
-            <AnimatePresence initial={false}>
-              {issues.map((issue, index) => (
-                <AnimatedListRow
-                  key={issue.id}
-                  enterAnimated={enterRowKeys.has(listRowMotionKey(status, issue.id))}
-                  allowExitRef={allowRowExitRef}
-                >
-                  {itemContent(index, issue)}
-                </AnimatedListRow>
-              ))}
-            </AnimatePresence>
-          )}
-          {footer}
+          {issues.map((issue, index) => (
+            <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
+          ))}
+          {showEmptyStatus ? (
+            <p className="py-6 text-center text-caption text-muted-foreground">
+              {emptyStatusLabel}
+            </p>
+          ) : null}
         </>
-      ) : scrollParent ? (
-        <Virtuoso
-          customScrollParent={scrollParent}
-          data={issues}
-          computeItemKey={computeItemKey}
-          initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
-          defaultItemHeight={rowHeight}
-          increaseViewportBy={{ top: 400, bottom: 400 }}
-          components={listComponents}
-          itemContent={itemContent}
-        />
       ) : (
-        <VirtuosoSeed
-          data={issues}
-          itemContent={itemContent}
-          computeItemKey={computeItemKey}
-          estimatedItemHeight={LIST_ROW_HEIGHT}
-        />
-      )
-    ) : null;
+        <AnimatePresence initial={false}>
+          {issues.map((issue, index) => (
+            <AnimatedListRow
+              key={issue.id}
+              enterAnimated={enterRowKeys.has(listRowMotionKey(status, issue.id))}
+              allowExitRef={allowRowExitRef}
+            >
+              {itemContent(index, issue)}
+            </AnimatedListRow>
+          ))}
+          {showEmptyStatus ? (
+            <AnimatedListRow
+              key="__empty__"
+              enterAnimated={enterEmptyState}
+              allowExitRef={allowRowExitRef}
+              slideY={0}
+            >
+              <p className="py-6 text-center text-caption text-muted-foreground">
+                {emptyStatusLabel}
+              </p>
+            </AnimatedListRow>
+          ) : null}
+        </AnimatePresence>
+      )}
+      {issues.length > 0 ? footer : null}
+    </>
+  ) : issues.length > 0 ? (
+    scrollParent ? (
+      <Virtuoso
+        customScrollParent={scrollParent}
+        data={issues}
+        computeItemKey={computeItemKey}
+        initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        defaultItemHeight={rowHeight}
+        increaseViewportBy={{ top: 400, bottom: 400 }}
+        components={listComponents}
+        itemContent={itemContent}
+      />
+    ) : (
+      <VirtuosoSeed
+        data={issues}
+        itemContent={itemContent}
+        computeItemKey={computeItemKey}
+        estimatedItemHeight={LIST_ROW_HEIGHT}
+      />
+    )
+  ) : showEmptyStatus ? (
+    <p className="py-6 text-center text-caption text-muted-foreground">
+      {emptyStatusLabel}
+    </p>
+  ) : null;
 
   return (
     <AccordionItem value={status} ref={dragEnabled ? setDroppableRef : undefined}>
@@ -862,28 +933,12 @@ function StatusAccordionItem({
         </AccordionHeader>
       </div>
       <AccordionPanel animated={false}>
-        {issues.length > 0 ? (
-          dragEnabled ? (
-            <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
-              {rows}
-            </SortableContext>
-          ) : (
-            rows
-          )
-        ) : page.isError ? (
-          <ListLoadMoreFooter
-            hasMore={page.hasMore}
-            isLoading={page.isLoading || page.isFetching}
-            total={page.total}
-            onLoadMore={page.loadMore}
-            isError
-            onRetry={page.retry}
-            errorLabel={t(($) => $.detail.section_load_failed_retry)}
-          />
-        ) : page.total > 0 && (page.isLoading || page.isFetching) ? null : (
-          <p className="py-6 text-center text-caption text-muted-foreground">
-            {t(($) => $.list.empty_status)}
-          </p>
+        {dragEnabled ? (
+          <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
+            {panelContent}
+          </SortableContext>
+        ) : (
+          panelContent
         )}
       </AccordionPanel>
     </AccordionItem>
