@@ -326,7 +326,7 @@ describe("theme check", () => {
         /^Contrast, light mode \(display chip\): --foreground is below 4\.5:1 on --input \(1\.\d\d:1\)\. .*--display-chip-pressed-background/,
       ),
     ]);
-    expect(errors('.theme-dark [data-slot="popover-content"] { --input: oklch(0.985 0 0); }')).toEqual([
+    expect(errors('.theme-dark [data-slot="popover-content"] { --input: oklch(0.945 0.004 286); }')).toEqual([
       expect.stringMatching(/^Contrast, dark mode \(display chip\): --foreground is below 4\.5:1 on --input \(1\.00:1\)/),
     ]);
     const split = ".theme-light { --input: #111111; --display-chip-pressed-background: #e6e6e6; }";
@@ -370,7 +370,7 @@ describe("theme check", () => {
       expect.stringMatching(/^warning: Popover highlight, dark mode: --accent is 1\.00:1 against --popover\b/),
     ]);
     // A theme that colours the popover on its own slot is measured there.
-    expect(warnings('.theme-light [data-slot="popover-content"] { --popover: oklch(0.967 0.001 286.375); }')).toEqual([
+    expect(warnings('.theme-light [data-slot="popover-content"] { --popover: oklch(0.962 0.002 286.375); }')).toEqual([
       expect.stringMatching(/^warning: Popover highlight, light mode: --accent is 1\.00:1 against --popover\b/),
     ]);
     // A translucent --accent is measured over the popover.

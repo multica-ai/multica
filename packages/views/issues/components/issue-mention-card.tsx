@@ -174,7 +174,7 @@ function IssueMentionLink({
         className={
           peeked
             ? "cursor-pointer border-foreground/35 bg-surface-selected transition-colors"
-            : "cursor-pointer hover:bg-accent transition-colors"
+            : "cursor-pointer hover:bg-surface-selected transition-colors"
         }
       >
         {currentIdentifier ? (

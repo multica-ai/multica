@@ -8,7 +8,7 @@ import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/mot
 import { cn } from "@multica/ui/lib/utils";
 import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle, type PanelWidth } from "./panel-resize-handle";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS } from "./rail-styles";
+import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
 
 const PEEK_EXIT_DURATION = 0.11;
 
@@ -101,7 +101,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("border-r", innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("border-r", PANEL_SURFACE_CLASS, innerClassName),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}

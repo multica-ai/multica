@@ -183,7 +183,7 @@ const SHAPE: Entry[] = [
   ["tooltip", "Tooltip fill (dark in both modes)."],
   ["tooltip-foreground", "Tooltip text. Unset, it is the app's dark-mode `--foreground` in both modes, whatever the theme sets on `.theme-dark`.", "var(--foreground)"],
   ["tooltip-shadow", "Tooltip shadow."],
-  ["icon-stroke-width", "Stroke width of line icons.", "2"],
+  ["icon-stroke-width", "Stroke width of line icons.", "1.75"],
 ];
 
 const TYPOGRAPHY: Entry[] = [
@@ -255,14 +255,14 @@ const CONTROLS: Entry[] = [
 const NAVIGATION: Entry[] = [
   ["page-radius", "Corners of the page card inside the frame.", "calc(var(--radius) * 1.5)"],
   ["page-border-color", "Hairline around the page card.", "var(--surface-border)"],
-  ["page-shadow", "Shadow of the page card.", "var(--surface-shadow)"],
-  ["rail-item-radius", "Space buttons in the rail.", "calc(var(--radius) * 1.5)"],
+  ["page-shadow", "Shadow of the page card.", "0 0 #0000"],
+  ["rail-item-radius", "Space buttons in the rail.", "var(--radius)"],
   ["rail-item-color", "Rail button icon and label.", "var(--muted-foreground)"],
   ["rail-item-hover-background", "Rail button hover.", "color-mix(in oklab, var(--sidebar-accent) 60%, transparent)"],
   ["rail-item-active-background", "The current space.", "var(--sidebar-accent)"],
   ["rail-item-active-color", "Icon and label of the current space.", "var(--sidebar-accent-foreground)"],
-  ["nav-item-height", "Minimum height of a row in the space panel.", "2rem"],
-  ["nav-item-padding-y", "Top and bottom padding of a row in the space panel; with the text, it sets the row's height when that is above the minimum.", "0.375rem"],
+  ["nav-item-height", "Minimum height of a row in the space panel.", "1.75rem"],
+  ["nav-item-padding-y", "Top and bottom padding of a row in the space panel; with the text, it sets the row's height when that is above the minimum.", "0.25rem"],
   ["nav-item-radius", "Rows in the space panel.", "var(--radius)"],
   ["nav-item-color", "Row text.", "var(--muted-foreground)"],
   ["nav-item-hover-background", "Row hover.", "var(--surface-hover)"],
@@ -364,7 +364,7 @@ const EDITOR: Entry[] = [
   ["link-underline-offset", "Gap between text and underline.", "2px"],
   ["mention-color", "@mentions.", "var(--primary)"],
   ["mention-weight", "Weight of @mentions.", "600"],
-  ["bold-weight", "Bold text.", "600"],
+  ["bold-weight", "Bold text.", "560"],
   ["bold-color", "Colour of bold text.", "currentColor"],
   ["italic-color", "Colour of italic text.", "currentColor"],
   ["strikethrough-color", "Colour of struck-through text.", "var(--muted-foreground)"],
