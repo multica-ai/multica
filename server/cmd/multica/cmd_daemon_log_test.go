@@ -178,3 +178,29 @@ func TestDaemonStderrLogPathIsSeparate(t *testing.T) {
 		t.Errorf("sinks should share a directory: %q vs %q", filepath.Dir(logPath), filepath.Dir(errPath))
 	}
 }
+
+// TestDaemonForegroundWatchedIgnoresHiddenConsole covers the Windows login
+// autostart (#13298): the Run key launches `daemon start --foreground` with a
+// console Windows created for it, which EnsureHiddenConsole hides. stderr is
+// still a console there, but nobody can read it, so the daemon must log to
+// daemon.log rather than into the invisible window.
+func TestDaemonForegroundWatchedIgnoresHiddenConsole(t *testing.T) {
+	cases := []struct {
+		name             string
+		stderrIsTerminal bool
+		consoleHidden    bool
+		want             bool
+	}{
+		{"user's own shell", true, false, true},
+		{"hidden console from a Run-key or scheduled launch", true, true, false},
+		{"stderr redirected by the background launcher", false, false, false},
+		{"console allocated hidden with stderr redirected", false, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := daemonForegroundWatched(tc.stderrIsTerminal, tc.consoleHidden); got != tc.want {
+				t.Fatalf("daemonForegroundWatched(%v, %v) = %v, want %v", tc.stderrIsTerminal, tc.consoleHidden, got, tc.want)
+			}
+		})
+	}
+}

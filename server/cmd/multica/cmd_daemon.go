@@ -1032,8 +1032,19 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	return args
 }
 
+// daemonForegroundWatched reports whether a person can read the foreground
+// daemon's stderr. A console that EnsureHiddenConsole hid (or allocated hidden)
+// still reads as a terminal, but it is the one Windows created for a Run-key
+// autostart, Task Scheduler or double-click launch — nobody sees it, and it
+// vanishes with the process. Logging there would lose every line, including
+// the reason a login-time start failed.
+func daemonForegroundWatched(stderrIsTerminal, consoleHidden bool) bool {
+	return stderrIsTerminal && !consoleHidden
+}
+
 func runDaemonForeground(cmd *cobra.Command) error {
-	util.EnsureHiddenConsole()
+	consoleHidden := util.EnsureHiddenConsole()
+	watched := daemonForegroundWatched(logger_pkg.StderrIsTerminal(), consoleHidden)
 
 	profile := resolveProfile(cmd)
 
@@ -1043,7 +1054,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// entry, never touches one without our marker, and never runs under an
 	// external supervisor (see syncDaemonAutostartDefault). The hint is
 	// announced only to a watching human (stderr is a terminal).
-	syncDaemonAutostart(profile, logger_pkg.StderrIsTerminal())
+	syncDaemonAutostart(profile, watched)
 
 	// Load the profile config once — several daemon knobs fall back to
 	// values persisted here when both the CLI flag and the env var are
@@ -1057,12 +1068,12 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// path — see docs troubleshooting). A detached/background child, whose
 	// stderr the launcher redirected to a file, instead routes structured logs
 	// into the size-bounded, rotating daemon.log so the file can't grow without
-	// limit. We distinguish the two by whether stderr is a terminal.
+	// limit. We distinguish the two by whether someone can read stderr.
 	var (
 		logger     *slog.Logger
 		logRotator *lumberjack.Logger
 	)
-	if logger_pkg.StderrIsTerminal() {
+	if watched {
 		logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, false)
 	} else {
 		// An older self-update launcher may have handed this process daemon.log

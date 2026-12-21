@@ -27,7 +27,11 @@ const swHide = 0
 // the inherited hidden console only protects children started after this
 // returns. A child spawned earlier will allocate its own visible console
 // window and reintroduce the popup-flash regression from #2357.
-func EnsureHiddenConsole() {
+//
+// It reports whether the console is now hidden from the user. A hidden
+// console still makes stderr look like a terminal, but nobody can read it, so
+// callers must not treat it as an interactive session.
+func EnsureHiddenConsole() bool {
 	if hwnd, _, _ := procGetConsoleWnd.Call(); hwnd != 0 {
 		// A console already exists. When another process is attached — the
 		// cmd/PowerShell that the user typed into, Windows Terminal's shell
@@ -40,15 +44,17 @@ func EnsureHiddenConsole() {
 		// introduce.
 		if consoleProcessCount() == 1 {
 			procShowWindow.Call(hwnd, swHide)
+			return true
 		}
-		return
+		return false
 	}
 	if r, _, _ := procAllocConsole.Call(); r == 0 {
-		return // AllocConsole failed
+		return false // AllocConsole failed
 	}
 	if hwnd, _, _ := procGetConsoleWnd.Call(); hwnd != 0 {
 		procShowWindow.Call(hwnd, swHide)
 	}
+	return true
 }
 
 // consoleProcessCount reports how many processes are attached to this
