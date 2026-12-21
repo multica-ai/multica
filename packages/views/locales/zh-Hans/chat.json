@@ -48,10 +48,6 @@
     "no_projects": "还没有项目",
     "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级",
     "queue_send_tooltip": "加入队列",
-    "run_mode_aria": "运行中发送方式",
-    "run_mode_steer": "插话",
-    "run_mode_steer_desc": "当前步骤结束后读到，继续完成原任务。",
-    "run_mode_queue": "排队",
     "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
     "run_mode_queue_reason_unsupported": "当前运行不支持插话，消息会在本轮结束后开始。"
   },
