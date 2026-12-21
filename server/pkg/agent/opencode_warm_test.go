@@ -782,3 +782,414 @@ done
 		})
 	}
 }
+
+func TestOpencodeWarmGHShimRotationAndColdRunFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	spawnLog := filepath.Join(dir, "spawns.log")
+	realGHDir := filepath.Join(dir, "real-gh")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh-called\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+if [ -n "$MULTICA_TASK_ENV_FILE" ]; then
+  tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+  printf 'arg1=%s arg2=%s env_gh=%s\n' "$1" "$2" "${tok:-EMPTY}"
+else
+  printf 'arg1=%s env_gh=%s\n' "$1" "${GH_TOKEN:-EMPTY}"
+fi
+`))
+
+	fakeOC := filepath.Join(dir, "opencode")
+	writeTestExecutable(t, fakeOC, []byte(`#!/bin/sh
+if [ "$1" = "export" ]; then
+  printf '{"messages":[{"info":{"role":"assistant","time":{"created":%s000},"tokens":{"input":10,"output":2}}}]}\n' "$(date +%s)"
+  exit 0
+fi
+if [ "$1" = "run" ]; then
+  cat >/dev/null
+  shim_out=$(PATH="`+realGHDir+`:$PATH" "$MULTICA_GH_PATH" auth status 2>&1)
+  printf '{"type":"step_start","timestamp":1000,"sessionID":"ses_run_1","part":{"type":"step-start"}}\n'
+  printf '{"type":"text","timestamp":1001,"sessionID":"ses_run_1","part":{"type":"text","text":"cfg=%s|shim=%s"}}\n' "${GH_CONFIG_DIR:-EMPTY}" "$shim_out"
+  printf '{"type":"step_finish","timestamp":1002,"sessionID":"ses_run_1","part":{"type":"step-finish","reason":"stop"}}\n'
+  exit 0
+fi
+printf '%s\n' "$$" >> '`+spawnLog+`'
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-oc-gh-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      shim_out=$("$MULTICA_GH_PATH" auth status 2>&1)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-oc-gh-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s|static_gh=%s|cfg=%s|shim=%s"}}}}\n' "$turn" "${GH_TOKEN:-EMPTY}" "${GH_CONFIG_DIR:-EMPTY}" "$shim_out"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	t.Cleanup(func() { pool.Close() })
+
+	t.Setenv("GH_TOKEN", "ghp_host_leak")
+	t.Setenv("GH_CONFIG_DIR", "/host/gh-config")
+	t.Setenv("PATH", realGHDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	run := func(version, taskID, ghToken, resumeID string) Result {
+		t.Helper()
+		b, err := New("opencode", Config{
+			ExecutablePath: fakeOC,
+			CLIVersion:     version,
+			Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+			BuiltinRuntime: true,
+			WarmPool:       pool,
+			Env: map[string]string{
+				"MULTICA_TOKEN":        "mat_" + taskID,
+				"MULTICA_TASK_ID":      taskID,
+				"MULTICA_CLI_PATH":     fakeCLI,
+				ManagedGHAuthEnv:       "1",
+				"GH_TOKEN":             ghToken,
+				"MULTICA_AGENT_ID":     "agent-1",
+				"MULTICA_WORKSPACE_ID": "ws-1",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, err := b.Execute(context.Background(), "hello", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   resumeID,
+			WarmPoolBriefHash: "brief-gh",
+			Timeout:           10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		return <-sess.Result
+	}
+
+	// Warm ACP 1.15.0: rotating GH_TOKEN reuses the same process and clears on idle.
+	r1 := run("1.15.0", "t1", "ghs_oc_1", "")
+	if r1.Status != "completed" || !r1.Parked {
+		t.Fatalf("turn 1 = %+v, want completed & parked", r1)
+	}
+	if !strings.Contains(r1.Output, "turn=1|static_gh=EMPTY|") ||
+		strings.Contains(r1.Output, "/host/gh-config") ||
+		!strings.Contains(r1.Output, "arg1="+GHRelayHelperArg+" arg2="+realGH+" env_gh=ghs_oc_1") {
+		t.Fatalf("turn 1 output = %q", r1.Output)
+	}
+	pool.mu.Lock()
+	proc := pool.entries[warmPoolKey{provider: "opencode", sessionID: "ses-oc-gh-1"}].proc.(*opencodeWarmProcess)
+	envFile := proc.taskEnvFile
+	pool.mu.Unlock()
+	t.Setenv(TaskEnvFileEnv, envFile)
+	if code := RunGHRelay([]string{realGH, "auth", "status"}); code == 0 {
+		t.Fatal("RunGHRelay must fail closed while opencode process is idle")
+	}
+
+	r2 := run("1.15.0", "t2", "ghs_oc_2", "ses-oc-gh-1")
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "turn=2|static_gh=EMPTY|") || !strings.Contains(r2.Output, "env_gh=ghs_oc_2") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	data, err := os.ReadFile(spawnLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spawns := strings.Fields(string(data)); len(spawns) != 1 {
+		t.Fatalf("expected 1 warm spawn across rotating GH_TOKEN, got %v", spawns)
+	}
+
+	// Cold run fallback (1.2.15) with WarmPool enabled still gets isolated GH env.
+	rRun := run("1.2.15", "t-run", "ghs_oc_run", "")
+	if rRun.Status != "completed" || rRun.Parked {
+		t.Fatalf("cold run fallback = %+v", rRun)
+	}
+	if strings.Contains(rRun.Output, "/host/gh-config") || !strings.Contains(rRun.Output, "arg1=gh env_gh=ghs_oc_run") {
+		t.Fatalf("cold run fallback output = %q", rRun.Output)
+	}
+}
+
+func TestOpencodeWarmPrepareSessionMCPV1V2OnEvictAndColdCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	for _, tc := range []struct {
+		name    string
+		version string
+		checkV1 bool
+	}{
+		{name: "opencode 1.x updates OPENCODE_CONFIG_CONTENT", version: "1.15.0", checkV1: true},
+		{name: "opencode 2.x updates session/new mcpServers", version: "2.2.0", checkV1: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			newLog := filepath.Join(dir, "session-new.log")
+			envLog := filepath.Join(dir, "env.log")
+			fakeOC := filepath.Join(dir, "opencode")
+			writeTestExecutable(t, fakeOC, []byte(`#!/bin/sh
+if [ "$1" = "export" ] || [ "$1" = "session" ]; then
+  printf '{"messages":[{"info":{"role":"assistant","time":{"created":%s000},"tokens":{"input":10,"output":2}}}]}\n' "$(date +%s)"
+  exit 0
+fi
+printf '%s\n' "${OPENCODE_CONFIG_CONTENT:-EMPTY}" >> '`+envLog+`'
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-oc-mcp-1"}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '%s\n' "$line" >> '`+newLog+`'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-oc-mcp-1"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      turn=$((turn + 1))
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-oc-mcp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s"}}}}\n' "$turn"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+			var evicted []string
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{
+				IdleTTL: 30 * time.Second,
+				MaxIdle: 4,
+				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+				OnEvict: func(provider, sessionID string) {
+					evicted = append(evicted, provider+":"+sessionID)
+				},
+			})
+			t.Cleanup(func() { pool.Close() })
+
+			var events []string
+			var prepareHits []bool
+			run := func(p *WarmSessionPool, tok, resumeID, briefHash string, tentativeCfg json.RawMessage) Result {
+				t.Helper()
+				b, err := New("opencode", Config{
+					ExecutablePath: fakeOC,
+					CLIVersion:     tc.version,
+					Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+					BuiltinRuntime: true,
+					WarmPool:       p,
+					Env:            map[string]string{"MULTICA_TOKEN": "mat_" + tok},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sess, err := b.Execute(context.Background(), "hi", ExecOptions{
+					Cwd:               dir,
+					ResumeSessionID:   resumeID,
+					WarmPoolBriefHash: briefHash,
+					McpConfig:         tentativeCfg,
+					PrepareSessionMCP: func(warmHit bool) (*SessionMCPBinding, error) {
+						prepareHits = append(prepareHits, warmHit)
+						return &SessionMCPBinding{
+							McpConfig: json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/` + tok + `/apps"}}}`),
+							Unbind:    func() { events = append(events, "unbind:"+tok) },
+							Finish: func(parked bool, sid string) {
+								events = append(events, fmt.Sprintf("finish:%t:%s:%s", parked, sid, tok))
+							},
+						}, nil
+					},
+					Timeout: 10 * time.Second,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range sess.Messages {
+				}
+				return <-sess.Result
+			}
+
+			pendingCfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+			tok1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/tok-1/apps"}}}`)
+
+			r1 := run(pool, "tok-1", "", "b1", pendingCfg)
+			if r1.Status != "completed" || !r1.Parked {
+				t.Fatalf("turn 1 = %+v", r1)
+			}
+			r2 := run(pool, "tok-1", "ses-oc-mcp-1", "b1", tok1Cfg)
+			if r2.Status != "completed" || !r2.Parked || r2.Output != "turn=2" {
+				t.Fatalf("turn 2 = %+v", r2)
+			}
+			r3 := run(pool, "tok-2", "ses-oc-mcp-1", "b2", tok1Cfg)
+			if r3.Status != "completed" || !r3.Parked || r3.Output != "turn=1" {
+				t.Fatalf("turn 3 = %+v", r3)
+			}
+			rCold := run(nil, "tok-cold", "", "b2", pendingCfg)
+			if rCold.Status != "completed" || rCold.Parked {
+				t.Fatalf("cold turn = %+v", rCold)
+			}
+
+			if got := fmt.Sprint(prepareHits); got != "[false true false false]" {
+				t.Fatalf("prepareHits = %s, want [false true false false]", got)
+			}
+			if len(evicted) != 1 || evicted[0] != "opencode:ses-oc-mcp-1" {
+				t.Fatalf("evicted = %v, want [opencode:ses-oc-mcp-1]", evicted)
+			}
+			if tc.checkV1 {
+				envRaw, err := os.ReadFile(envLog)
+				if err != nil {
+					t.Fatal(err)
+				}
+				envText := string(envRaw)
+				if strings.Contains(envText, "/s/pending/") {
+					t.Fatalf("OPENCODE_CONFIG_CONTENT received placeholder pending token:\n%s", envText)
+				}
+				for _, want := range []string{"/s/tok-1/apps", "/s/tok-2/apps", "/s/tok-cold/apps"} {
+					if !strings.Contains(envText, want) {
+						t.Fatalf("OPENCODE_CONFIG_CONTENT missing %q:\n%s", want, envText)
+					}
+				}
+			} else {
+				newRaw, err := os.ReadFile(newLog)
+				if err != nil {
+					t.Fatal(err)
+				}
+				newText := string(newRaw)
+				if strings.Contains(newText, "/s/pending/") {
+					t.Fatalf("session/new received placeholder pending token:\n%s", newText)
+				}
+				for _, want := range []string{"/s/tok-1/apps", "/s/tok-2/apps", "/s/tok-cold/apps"} {
+					if !strings.Contains(newText, want) {
+						t.Fatalf("session/new missing %q:\n%s", want, newText)
+					}
+				}
+			}
+			joined := strings.Join(events, ",")
+			for _, seq := range []string{
+				"unbind:tok-1,finish:true:ses-oc-mcp-1:tok-1",
+				"unbind:tok-2,finish:true:ses-oc-mcp-1:tok-2",
+				"unbind:tok-cold,finish:false::tok-cold",
+			} {
+				if !strings.Contains(joined, seq) {
+					t.Fatalf("events = %v, missing %q", events, seq)
+				}
+			}
+		})
+	}
+}
+
+func TestOpencodeFreshFallbackPromptOnSilentRebind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		warm     bool
+		servedID string
+		wantText string
+	}{
+		{name: "warm silent rebind", warm: true, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "warm landed resume", warm: true, servedID: "ses-old", wantText: "delta prompt"},
+		{name: "cold silent rebind", warm: false, servedID: "ses-rebound", wantText: "[notice] FULL_BASELINE"},
+		{name: "cold landed resume", warm: false, servedID: "ses-old", wantText: "delta prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			capture := filepath.Join(dir, "prompt.json")
+			fakeOC := filepath.Join(dir, "opencode")
+			writeTestExecutable(t, fakeOC, []byte(`#!/bin/sh
+if [ "$1" = "export" ]; then
+  printf '{"messages":[{"info":{"role":"assistant","time":{"created":%s000},"tokens":{"input":10,"output":2}}}]}\n' "$(date +%s)"
+  exit 0
+fi
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"`+tc.servedID+`"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s' "$line" > '`+capture+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+tc.servedID+`","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+  esac
+done
+`))
+			var pool *WarmSessionPool
+			if tc.warm {
+				pool = NewWarmSessionPool(WarmSessionPoolConfig{
+					IdleTTL: 30 * time.Second,
+					MaxIdle: 4,
+					Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+				})
+				t.Cleanup(func() { pool.Close() })
+			}
+			b, err := New("opencode", Config{
+				ExecutablePath: fakeOC,
+				CLIVersion:     "1.15.0",
+				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+				BuiltinRuntime: true,
+				WarmPool:       pool,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+				Cwd:                    dir,
+				ResumeSessionID:        "ses-old",
+				ResumeExpected:         true,
+				ResumeContinuityNotice: "[notice] ",
+				FreshFallbackPrompt:    "FULL_BASELINE",
+				Timeout:                10 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range sess.Messages {
+			}
+			if res := <-sess.Result; res.Status != "completed" {
+				t.Fatalf("result = %+v", res)
+			}
+			var frame struct {
+				Params struct {
+					Prompt []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				} `json:"params"`
+			}
+			captured, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(captured, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if got := frame.Params.Prompt[0].Text; got != tc.wantText {
+				t.Fatalf("prompt text = %q, want %q", got, tc.wantText)
+			}
+		})
+	}
+}

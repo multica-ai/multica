@@ -154,6 +154,35 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		b.cfg.Logger.Info("opencode: using the run transport", "reason", reason)
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	envCfg := b.cfg
+	coldEnv, cleanupColdGH, ghErr := prepareFallbackColdManagedGHEnv(b.cfg.Env)
+	if ghErr != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, ghErr
+	}
+	envCfg.Env = coldEnv
+	cleanup := func() {
+		releaseSessionMCPBinding(mcpBinding)
+		if cleanupColdGH != nil {
+			cleanupColdGH()
+		}
+	}
+	releaseOnErr := cleanup
+	defer func() {
+		if releaseOnErr != nil {
+			releaseOnErr()
+		}
+	}()
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
@@ -240,7 +269,7 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		cmd.Dir = opts.Cwd
 	}
 
-	env, err := openCodeEnvironment(b.cfg, opts)
+	env, err := openCodeEnvironment(envCfg, opts)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -420,7 +449,8 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	releaseOnErr = nil
+	return wrapSessionCleanup(&Session{Messages: msgCh, Result: resCh}, cleanup), nil
 }
 
 // ── Event handlers ──

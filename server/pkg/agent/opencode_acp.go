@@ -304,6 +304,21 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 	if b.cfg.WarmPool != nil {
 		return b.executeWarmACP(ctx, execPath, prompt, opts)
 	}
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	releaseMCP := func() { releaseSessionMCPBinding(mcpBinding) }
+	defer func() {
+		if releaseMCP != nil {
+			releaseMCP()
+		}
+	}()
 	usesV2 := opencodeUsesV2Contract(b.cfg)
 	cwd := opts.Cwd
 	if cwd == "" {
@@ -532,6 +547,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "opencode", b.cfg)
 
 		var sessionID string
+		var resumeLanded bool
 		var sessionResult json.RawMessage
 		if opts.ResumeSessionID != "" {
 			loaded, err := c.request(runCtx, "session/load", map[string]any{
@@ -546,6 +562,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			}
 			var changed bool
 			sessionID, changed = resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
 			if changed {
 				b.cfg.Logger.Warn("opencode returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", sessionID)
@@ -594,12 +611,13 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		// transport (MUL-5392).
 		streaming.Store(true)
 		turnStart := time.Now()
+		turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		type promptOutcome struct{ err error }
 		promptCh := make(chan promptOutcome, 1)
 		go func() {
 			_, err := c.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt + mcpDropNotice}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt + mcpDropNotice}},
 			}, func() { promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()
@@ -716,7 +734,9 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		}
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	cleanup := releaseMCP
+	releaseMCP = nil
+	return wrapSessionCleanup(&Session{Messages: msgCh, Result: resCh}, cleanup), nil
 }
 
 // opencodeACPNotify writes a JSON-RPC notification (no id, no response).

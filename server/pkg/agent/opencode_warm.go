@@ -86,15 +86,17 @@ func (b *opencodeBackend) executeWarmACP(ctx context.Context, execPath, prompt s
 		b.cfg.Logger.Warn("opencode does not support --max-turns; ignoring", "maxTurns", opts.MaxTurns)
 	}
 
-	proc, warmHit, err := b.acquireWarmOpenCode(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmOpenCode(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -103,14 +105,31 @@ func (b *opencodeBackend) executeWarmACP(ctx context.Context, execPath, prompt s
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("opencode", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("opencode finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -124,12 +143,13 @@ func (b *opencodeBackend) executeWarmACP(ctx context.Context, execPath, prompt s
 }
 
 // acquireWarmOpenCode checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *opencodeBackend) acquireWarmOpenCode(execPath string, opts ExecOptions) (*opencodeWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *opencodeBackend) acquireWarmOpenCode(execPath string, opts ExecOptions) (*opencodeWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap, err := b.opencodeWarmLaunchEnv(opts)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, opts, false, err
 	}
 	fingerprint := b.opencodeWarmFingerprint(execPath, opts, envMap)
 
@@ -138,9 +158,24 @@ func (b *opencodeBackend) acquireWarmOpenCode(execPath string, opts ExecOptions)
 			if proc, ok := acquired.(*opencodeWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm opencode: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("opencode", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("opencode warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("opencode", opts.ResumeSessionID)
+					} else {
+						return proc, binding, opts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -150,11 +185,31 @@ func (b *opencodeBackend) acquireWarmOpenCode(execPath string, opts ExecOptions)
 		}
 	}
 
-	proc, err := b.spawnWarmOpenCode(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		// Recompute launch env so OpenCode 1.x OPENCODE_CONFIG_CONTENT carries
+		// the live slot token instead of the tentative placeholder.
+		envMap, err = b.opencodeWarmLaunchEnv(spawnOpts)
+		if err != nil {
+			releaseSessionMCPBinding(mcpBinding)
+			return nil, nil, spawnOpts, false, err
+		}
+		fingerprint = b.opencodeWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmOpenCode(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // opencodeWarmLaunchEnv builds the launch environment the one-shot ACP path
@@ -334,25 +389,10 @@ func (b *opencodeBackend) spawnWarmOpenCode(execPath string, opts ExecOptions, e
 		return nil, fmt.Errorf("opencode working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-opencode-warm-*")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("opencode", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm opencode session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm opencode temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm opencode task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	p := &opencodeWarmProcess{
 		cfg:         b.cfg,
@@ -494,6 +534,7 @@ func (p *opencodeWarmProcess) runTurn(ctx context.Context, prompt string, opts E
 
 	startTime := time.Now()
 	sessionID := p.currentSessionID()
+	resumeLanded := sessionID != ""
 
 	if sessionID == "" {
 		// First turn on this process: handshake and open the conversation.
@@ -565,6 +606,7 @@ func (p *opencodeWarmProcess) runTurn(ctx context.Context, prompt string, opts E
 				return result(status, errText, "", rejected), nil
 			}
 			resolved, changed := resolveResumedSessionID(opts.ResumeSessionID, loaded)
+			resumeLanded = !changed
 			if changed {
 				p.cfg.Logger.Warn("opencode returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
@@ -659,12 +701,13 @@ func (p *opencodeWarmProcess) runTurn(ctx context.Context, prompt string, opts E
 			}
 		})
 
+		turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
 		type promptOutcome struct{ err error }
 		promptCh := make(chan promptOutcome, 1)
 		go func() {
 			_, err := p.client.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt}},
 			}, func() { p.promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()
