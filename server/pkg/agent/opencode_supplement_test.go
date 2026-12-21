@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,9 +21,19 @@ func runFakeOpencodeSteeringHelper(mode string) {
 		fmt.Println(`{"messages":[]}`)
 		return
 	}
-	var promptID int
+	// OpenCode registers a turn as active only after it has processed
+	// session/prompt; until then `_session/steering` answers promptRequired.
+	// active models that window: it opens with the turn's first chunk.
+	var (
+		mu       sync.Mutex
+		promptID int
+		active   bool
+	)
 	respond := func(id int, result any) {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+	chunk := func(sessionID, text string) {
+		fmt.Printf("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":%q,\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%q}}}}\n", sessionID, text)
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
@@ -37,6 +48,7 @@ func runFakeOpencodeSteeringHelper(mode string) {
 		if json.Unmarshal(scanner.Bytes(), &request) != nil {
 			os.Exit(2)
 		}
+		mu.Lock()
 		switch request.Method {
 		case "initialize":
 			respond(request.ID, map[string]any{"protocolVersion": 1, "_meta": map[string]any{"steering": map[string]any{"supported": mode != "unsupported"}}})
@@ -49,21 +61,36 @@ func runFakeOpencodeSteeringHelper(mode string) {
 		case "session/prompt":
 			promptID = request.ID
 			if mode == "unsupported" || mode == "disabled" {
-				fmt.Printf("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":%q,\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"original answer\"}}}}\n", request.Params.SessionID)
+				chunk(request.Params.SessionID, "original answer")
 				respond(promptID, map[string]any{"stopReason": "end_turn"})
+				break
 			}
+			sessionID := request.Params.SessionID
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				mu.Lock()
+				defer mu.Unlock()
+				active = true
+				chunk(sessionID, "working. ")
+			}()
 		case "_session/steering":
 			if len(request.Params.Prompt) != 1 || request.Params.Prompt[0].Type != "text" {
 				os.Exit(3)
 			}
-			fmt.Printf("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":%q,\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%q}}}}\n", request.Params.SessionID, request.Params.Prompt[0].Text)
+			if !active {
+				respond(request.ID, map[string]any{"outcome": "promptRequired", "reason": "noRunningTurn"})
+				break
+			}
+			chunk(request.Params.SessionID, request.Params.Prompt[0].Text)
 			respond(request.ID, map[string]any{"outcome": "injected"})
+			active = false
 			respond(promptID, map[string]any{"stopReason": "end_turn"})
 		case "session/cancel":
 			respond(promptID, map[string]any{"stopReason": "cancelled"})
 		default:
 			os.Exit(4)
 		}
+		mu.Unlock()
 	}
 }
 
@@ -118,7 +145,7 @@ func TestOpencodeSupplementLifecycle(t *testing.T) {
 				t.Fatalf("result = %+v", result)
 			}
 			if tc.mode == "supported" {
-				if result.Status != "completed" || result.Output != "Use the revised requirements." {
+				if result.Status != "completed" || result.Output != "working. Use the revised requirements." {
 					t.Fatalf("result = %+v", result)
 				}
 				wantSession := tc.resume
@@ -133,7 +160,7 @@ func TestOpencodeSupplementLifecycle(t *testing.T) {
 				if session.SupplementReady() {
 					t.Fatal("steering ready after turn ended")
 				}
-				if err := session.Supplement(ctx, "too late"); !errors.Is(err, context.Canceled) {
+				if err := session.Supplement(ctx, "too late"); !errors.Is(err, ErrSupplementTurnEnded) {
 					t.Fatalf("late steer = %v", err)
 				}
 			}
@@ -184,6 +211,7 @@ func TestOpencodeSupplementOutcomes(t *testing.T) {
 				return json.RawMessage(tc.response), tc.rpcErr
 			}
 			s.sent.Store(true)
+			s.started.Store(true)
 			err := s.send(context.Background(), "guidance")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("send = %v", err)
@@ -191,7 +219,7 @@ func TestOpencodeSupplementOutcomes(t *testing.T) {
 			if tc.rpcErr != nil && !errors.Is(err, tc.rpcErr) {
 				t.Fatalf("lost RPC error: %v", err)
 			}
-			if tc.name == "idle" && (!errors.Is(err, context.Canceled) || s.ready()) {
+			if tc.name == "idle" && (!errors.Is(err, ErrSupplementTurnEnded) || s.ready()) {
 				t.Fatalf("idle steer = %v, ready=%v", err, s.ready())
 			}
 		})
@@ -228,10 +256,19 @@ func TestOpencodeSupplementReadiness(t *testing.T) {
 	if s.ready() {
 		t.Fatal("ready before prompt write")
 	}
-	s.ended.Store(true)
+	// Replayed history from session/load is not this run's turn.
+	s.observeUpdate("agent_message_chunk")
 	s.sent.Store(true)
+	for _, update := range []string{"available_commands_update", "usage_update", "session_info_update"} {
+		s.observeUpdate(update)
+	}
 	if s.ready() {
-		t.Fatal("write callback revived ended turn")
+		t.Fatal("ready before the turn produced activity")
+	}
+	s.observeUpdate("agent_message_chunk")
+	s.ended.Store(true)
+	if s.ready() {
+		t.Fatal("activity revived ended turn")
 	}
 	s.ended.Store(false)
 	if !s.ready() {
@@ -260,6 +297,7 @@ func TestOpencodeSupplementCancellation(t *testing.T) {
 			defer cancelCaller()
 			s := &opencodeSupplementSession{ctx: runCtx, supported: true, sessionID: "ses"}
 			s.sent.Store(true)
+			s.started.Store(true)
 			s.request = func(ctx context.Context, _ string, _ any) (json.RawMessage, error) {
 				if source == "caller" {
 					cancelCaller()

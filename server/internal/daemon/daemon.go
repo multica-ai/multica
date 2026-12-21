@@ -10177,15 +10177,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		case "antigravity":
 			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
 		case "opencode":
-			var customArgs []string
-			if task.Agent != nil {
-				customArgs = task.Agent.CustomArgs
-			}
+			// Decide with the launch facts the backend uses to pick its
+			// transport: an agent whose custom_env forces the run transport
+			// must not negotiate steering it can never deliver.
 			supplementSupported = agent.OpenCodeSupportsTaskSupplement(agent.Config{
-				BuiltinRuntime: !usesCustomProfileCommand,
+				ExecutablePath: entry.Path,
 				LaunchPrefix:   profileFixedArgs,
 				CLIVersion:     resolvedVersion,
-			}, agent.ExecOptions{CustomArgs: customArgs})
+				Env:            mcpProbeEnv,
+				BuiltinRuntime: !usesCustomProfileCommand,
+			}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
 		}
 	}
 	localWorktreeHooksFile := localWorktreeSupplementHooksFile(provider, env, supplementHookCommand)

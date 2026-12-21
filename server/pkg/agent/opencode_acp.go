@@ -392,6 +392,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		// only the turn this run prompts is this run's transcript.
 		acceptNotification: func(string) bool { return streaming.Load() },
 		acceptUpdate: func(updateType string, update json.RawMessage) bool {
+			supplements.observeUpdate(updateType)
 			if updateType == "tool_call" || updateType == "tool_call_update" {
 				return true
 			}
