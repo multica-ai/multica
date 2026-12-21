@@ -216,19 +216,33 @@ func chatTitleAnswer(raw string) string {
 	return text
 }
 
-// chatTitleSourceMaxRunes bounds the opening message sent to the title model.
-// A title summarizes the topic, so the head carries the signal; a pasted log
-// or long body would otherwise spend tokens and latency on text the title
-// never uses.
-const chatTitleSourceMaxRunes = 2000
+// The title model sees at most chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+// runes of the opening message. A long first message is usually pasted code or
+// a log with the actual request at one end: "help me with this error:" above
+// it, or "why does this panic?" below it. Python tracebacks end with the
+// error; Java exceptions start with it. Keeping both ends preserves those
+// signals while still bounding the tokens and latency spent on a title.
+const (
+	chatTitleSourceHeadRunes = 1000
+	chatTitleSourceTailRunes = 1000
+	chatTitleSourceMaxRunes  = chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+)
 
-// chatTitleSourceText clips the title source to chatTitleSourceMaxRunes.
+// chatTitleSourceSeparator marks the elided middle. The line breaks keep the
+// head's last line from reading as one sentence with the tail's first line.
+const chatTitleSourceSeparator = "\n…\n"
+
+// chatTitleSourceText returns sourceText unchanged when it fits in
+// chatTitleSourceMaxRunes; otherwise it keeps the head and tail joined by
+// chatTitleSourceSeparator. Cuts fall on rune boundaries.
 func chatTitleSourceText(sourceText string) string {
 	runes := []rune(sourceText)
 	if len(runes) <= chatTitleSourceMaxRunes {
 		return sourceText
 	}
-	return string(runes[:chatTitleSourceMaxRunes]) + "…"
+	head := string(runes[:chatTitleSourceHeadRunes])
+	tail := string(runes[len(runes)-chatTitleSourceTailRunes:])
+	return head + chatTitleSourceSeparator + tail
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite
