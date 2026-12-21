@@ -2194,3 +2194,84 @@ func TestProjectWorkbench_DaemonRestartRecovery_ClearAndRebindSameLeadSuppresses
 		})
 	}
 }
+
+// TestProjectWorkbench_MarkPendingReceiptsForLeadClear_DistinguishesAutoRetryFromManualRerun
+// verifies Round 7 P1 semantics: MarkPendingReceiptsForLeadClear looks up
+// automatic retry children via (parent_task_id = t.id AND retry_of_task_id = t.id)
+// so it skips failed turns that already have an automatic retry while still
+// stamping failed turns with no child or only a manual rerun (retry_of_task_id IS NULL).
+func TestProjectWorkbench_MarkPendingReceiptsForLeadClear_DistinguishesAutoRetryFromManualRerun(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	h, _ := newWorkbenchHandler(t, true)
+	rtA := dbfx.Runtime(t, "r7-p1-rt-a", testutil.Cols{"provider": "codex"})
+	agentA := dbfx.Agent(t, "R7 P1 Lead A", rtA)
+
+	var proj ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":         "R7 P1 Parent Index Semantics",
+		"lead_agent_id": agentA,
+	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+	cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+	sessionID := *proj.ChatSessionID
+
+	// Seed 20 failed turns without supplements:
+	//   - 4 already have an automatic retry child (parent_task_id = t.id, retry_of_task_id = t.id) -> must NOT be stamped
+	//   - 2 only have a manual rerun child (parent_task_id = t.id, rerun_of_task_id = t.id, retry_of_task_id = NULL) -> MUST be stamped
+	//   - 14 have no children -> MUST be stamped
+	wantStamped := make(map[string]bool, 16)
+	wantSkipped := make(map[string]bool, 4)
+	for i := 0; i < 20; i++ {
+		failedID := dbfx.Task(t, agentA, testutil.Cols{
+			"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "failed",
+		})
+		switch {
+		case i < 4:
+			wantSkipped[failedID] = true
+			dbfx.Task(t, agentA, testutil.Cols{
+				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "completed",
+				"parent_task_id": failedID, "retry_of_task_id": failedID,
+			})
+		case i < 6:
+			wantStamped[failedID] = true
+			dbfx.Task(t, agentA, testutil.Cols{
+				"runtime_id": rtA, "chat_session_id": sessionID, "issue_id": nil, "status": "completed",
+				"parent_task_id": failedID, "rerun_of_task_id": failedID,
+			})
+		default:
+			wantStamped[failedID] = true
+		}
+	}
+
+	marked, err := h.Queries.MarkPendingReceiptsForLeadClear(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatalf("MarkPendingReceiptsForLeadClear: %v", err)
+	}
+	if len(marked) != len(wantStamped) {
+		t.Fatalf("marked %d rows, want %d (14 without children + 2 with manual rerun only)", len(marked), len(wantStamped))
+	}
+	gotMarked := make(map[string]bool, len(marked))
+	for _, row := range marked {
+		id := uuidToString(row.ID)
+		if wantSkipped[id] {
+			t.Fatalf("task %s already had an automatic retry child and should have been skipped", id)
+		}
+		gotMarked[id] = true
+	}
+	for id := range wantStamped {
+		if !gotMarked[id] {
+			t.Fatalf("expected failed task %s to be stamped with project_lead_cleared", id)
+		}
+	}
+
+	// Idempotent: a second call must stamp 0 rows.
+	second, err := h.Queries.MarkPendingReceiptsForLeadClear(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatalf("second MarkPendingReceiptsForLeadClear: %v", err)
+	}
+	if len(second) != 0 {
+		t.Fatalf("expected 0 rows on second call, got %d", len(second))
+	}
+}

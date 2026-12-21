@@ -101,13 +101,15 @@ WHERE m.chat_session_id = $1
       AND EXISTS (
         SELECT 1
         FROM agent_task_queue done_t
-        WHERE (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
           AND done_t.status IN ('completed', 'failed')
       )
       AND NOT EXISTS (
         SELECT 1
         FROM agent_task_queue pending_t
-        WHERE (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
+        WHERE pending_t.chat_session_id = m.chat_session_id
+          AND (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
           AND pending_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
       )
     )

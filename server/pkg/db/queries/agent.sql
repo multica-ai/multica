@@ -1164,9 +1164,15 @@ WHERE t.chat_session_id = $1
       OR (
           t.status = 'failed'
           AND (
+              -- Follow migration 456: CreateRetryTask stores both parent_task_id
+              -- and retry_of_task_id pointing to the immediate parent. Filtering
+              -- on the indexed parent_task_id avoids scanning agent_task_queue per
+              -- failed turn, while retry_of_task_id = t.id keeps manual reruns
+              -- distinct from automatic retries.
               NOT EXISTS (
                   SELECT 1 FROM agent_task_queue child
-                  WHERE child.retry_of_task_id = t.id
+                  WHERE child.parent_task_id = t.id
+                    AND child.retry_of_task_id = t.id
               )
               OR EXISTS (
                   SELECT 1 FROM chat_task_supplement s
