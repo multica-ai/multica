@@ -915,7 +915,7 @@ SELECT
                 THEN '{"wakeup_supplement_inherited":true}'::jsonb
                 ELSE '{}'::jsonb
             END
-        )
+        ) - 'final_delivery'
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL

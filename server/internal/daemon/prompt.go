@@ -151,6 +151,11 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	// Eligibility belongs to this turn, never to the cached session brief.
+	if task.FinalDeliveryEligible && task.IssueID != "" {
+		b.WriteString("\n[Final delivery for this delegated run only]\n")
+		b.WriteString("Use the daemon CLI at `MULTICA_CLI_PATH`. Before the opening reads, check `multica issue comment add --help` once. If it lists `--final-delivery`, add that flag only to the last required result comment on this issue, after completing all requested work. Keep the required reply parent and any handoff. Never use it for progress, questions, blockers, partial work or a no-action outcome. Do not post an extra comment. If support is absent or uncertain, omit `--compact` from `issue get` for older CLIs and post the ordinary result without the delivery flag.\n")
+	}
 	return b.String()
 }
 

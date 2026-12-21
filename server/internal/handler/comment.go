@@ -1590,6 +1590,7 @@ func keepRootConnected(byID map[string]db.Comment) []db.Comment {
 }
 
 type CreateCommentRequest struct {
+	FinalDelivery bool `json:"final_delivery,omitempty"`
 	// Content is the comment body. With Question it is the optional text shown
 	// above the card; the server appends the question's Markdown rendering.
 	Content          string   `json:"content"`
@@ -2085,7 +2086,19 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 
 	// Idempotency is checked after every guard above, so a replay is only
 	// served to a request that would itself be allowed to post the comment.
-	idem, ok := commentIdempotencyFromRequest(w, r, issue, parentID, req.Type, authorType, authorID)
+	receiptType := req.Type
+	if req.FinalDelivery {
+		if _, authenticated := middleware.TaskRunFromContext(r.Context()); !authenticated || !sourceTaskID.Valid || authorType != "agent" {
+			writeError(w, http.StatusForbidden, "final delivery requires a task token")
+			return
+		}
+		if req.Question != nil || req.Type != "comment" || strings.TrimSpace(req.Content) == "" || isNoteComment(req.Content) {
+			writeError(w, http.StatusBadRequest, "final delivery requires a result comment")
+			return
+		}
+		receiptType = "final_delivery:" + uuidToString(sourceTaskID)
+	}
+	idem, ok := commentIdempotencyFromRequest(w, r, issue, parentID, receiptType, authorType, authorID)
 	if !ok {
 		return
 	}
@@ -2128,7 +2141,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var created db.CreateCommentRow
 	var err error
-	if len(attachmentIDs) > 0 {
+	if len(attachmentIDs) > 0 || req.FinalDelivery {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
 		// a window in which it can gain a reply and be deleted into a
@@ -2165,6 +2178,14 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
+		}
+		if err == nil && req.FinalDelivery {
+			var recorded bool
+			recorded, err = service.RecordFinalDelivery(r.Context(), tx, created)
+			if err == nil && !recorded {
+				writeError(w, http.StatusConflict, "expected a running delegated task on this issue without a final delivery")
+				return
+			}
 		}
 		if err == nil {
 			var missing pgtype.UUID
