@@ -18,7 +18,7 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { issueUnreadTarget, useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
+import type { Issue, IssueUnread, IssueWaitingSummaryRow, IssueWakeupSummaryRow } from "@multica/core/types";
 import { AppLink, useWarmRoute } from "../../navigation";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -461,9 +461,22 @@ export { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup };
 /** An issue waiting on an active one-shot continuation wakeup (e.g. waiting
  *  for CI) stays in a quiet working/waiting state instead of lighting the
  *  unread dot (MUL-10815). */
-export function IssueWaitingBadge({ wsId, wakeup }: { wsId?: string; wakeup: IssueWakeupSummaryRow }) {
+export function IssueWaitingBadge({
+  wsId,
+  wakeup,
+}: {
+  wsId?: string;
+  wakeup: IssueWaitingSummaryRow | IssueWakeupSummaryRow;
+}) {
+  const { t } = useT("issues");
   const text = useWakeupText(wsId);
-  const label = text.waiting(wakeup);
+  const waitingSource = "waiting_source" in wakeup ? wakeup.waiting_source : "self";
+  const label =
+    waitingSource === "blockers_done"
+      ? t(($) => $.wakeups.wait.blockers_done)
+      : waitingSource === "child_done" && !wakeup.condition
+        ? t(($) => $.wakeups.wait.children_all)
+        : text.waiting(wakeup);
   const Icon = wakeup.kind === "event" ? Bell : Clock3;
   return (
     <Tooltip>
