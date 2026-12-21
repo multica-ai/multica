@@ -1106,3 +1106,24 @@ func TestCursorManagedReuseRejectsRedirectedConfig(t *testing.T) {
 		t.Fatal("changed the external configuration")
 	}
 }
+
+func TestCursorManagedPathRequiresKnownParent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, ".cursor")
+	if !cursorPathWithin(root, dir) {
+		t.Fatal("rejected a missing leaf under a known parent")
+	}
+	if cursorPathWithin(root, filepath.Join(dir, "missing")) {
+		t.Fatal("accepted a path with a missing parent")
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if cursorPathWithin(root, dir) {
+		t.Fatal("treated a dangling link as a missing directory")
+	}
+	if path := CursorMcpAuthPath(root, dir); path != "" {
+		t.Fatalf("unresolved project produced an auth path: %q", path)
+	}
+}

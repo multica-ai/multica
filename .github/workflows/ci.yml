@@ -1230,6 +1230,7 @@ jobs:
           $run = @(
             '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir)'
             '^TestWindowsOpenclawShim'
+            '^TestCursorManaged'
             '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
             '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
           ) -join '|'

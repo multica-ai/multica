@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 const (
@@ -241,9 +242,13 @@ func prepareCursorMcpConfigMirror(envRoot, workDir string, inPlace bool, mcpConf
 }
 
 // CursorMcpAuthPath is the mcp-auth.json Cursor reads for a task's workdir
-// under cursorDataDir.
+// under cursorDataDir, or an empty path if the project cannot be resolved.
 func CursorMcpAuthPath(cursorDataDir, workDir string) string {
-	return filepath.Join(cursorDataDir, "projects", cursorSlugifyPath(cursorProjectRoot(workDir)), cursorMcpAuthFile)
+	project := cursorProjectRoot(workDir)
+	if project == "" {
+		return ""
+	}
+	return filepath.Join(cursorDataDir, "projects", cursorSlugifyPath(project), cursorMcpAuthFile)
 }
 
 // CursorMcpServersNeedingLogin returns, sorted, the MCP servers whose OAuth
@@ -431,18 +436,11 @@ func prepareCursorMcpLoginWorkDir(envRoot, workDir string) (string, error) {
 // search at the task boundary would leave Cursor looking in a different
 // project for its configuration, approvals and login.
 func cursorManagedProjectRoot(envRoot, workDir string, inPlace bool) (string, error) {
-	resolve := func(path string) (string, error) {
-		dir, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Abs(dir)
-	}
-	work, err := resolve(workDir)
+	work, err := util.ResolveSymlinks(workDir)
 	if err != nil {
 		return "", fmt.Errorf("resolve cursor workspace: %w", err)
 	}
-	project := cursorProjectRoot(work)
+	project := cursorProjectFromResolvedDir(work, cursorProjectRootCeiling)
 	if inPlace {
 		if project != work {
 			return "", fmt.Errorf("managed cursor MCP would write to enclosing project %s. Select the repository root or use worktree mode", project)
@@ -455,7 +453,7 @@ func cursorManagedProjectRoot(envRoot, workDir string, inPlace bool) (string, er
 	}
 
 	// Only the daemon's own task and login workdirs can become repositories.
-	root, err := resolve(envRoot)
+	root, err := util.ResolveSymlinks(envRoot)
 	if err != nil {
 		return "", fmt.Errorf("resolve cursor environment: %w", err)
 	}
@@ -665,23 +663,31 @@ func removeCursorMcpAuthLink(envRoot, userDataDir, storeRoot string) error {
 	return nil
 }
 
-// cursorPathWithin reports whether path is root or inside it, comparing
-// symlink-resolved paths where they resolve.
+// cursorPathWithin follows Windows junctions as well as symlinks. A missing
+// final component is normal before creating .cursor or after worktree removal.
+// Never treat a dangling link or an unreadable parent as a missing leaf.
 func cursorPathWithin(root, path string) bool {
-	resolve := func(p string) string {
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			p = resolved
-		}
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		return filepath.Clean(p)
+	if root == "" || path == "" {
+		return false
 	}
-	rel, err := filepath.Rel(resolve(root), resolve(path))
+	base, err := util.ResolveSymlinks(root)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	target, err := util.ResolveSymlinks(path)
+	if err != nil {
+		_, statErr := os.Lstat(path)
+		if !errors.Is(err, fs.ErrNotExist) || !errors.Is(statErr, fs.ErrNotExist) {
+			return false
+		}
+		parent, err := util.ResolveSymlinks(filepath.Dir(path))
+		if err != nil {
+			return false
+		}
+		target = filepath.Join(parent, filepath.Base(path))
+	}
+	rel, err := filepath.Rel(base, target)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // CursorMcpAuthMirror keeps a Cursor project's mcp-auth.json, a copy Cursor
@@ -916,9 +922,9 @@ func (m *CursorMcpAuthMirror) syncLocked() error {
 		if err != nil {
 			return fmt.Errorf("marshal cursor mcp login: %w", err)
 		}
-		dst := m.Target
-		if resolved, err := filepath.EvalSymlinks(dst); err == nil {
-			dst = resolved
+		dst, err := util.ResolveSymlinks(m.Target)
+		if err != nil {
+			return fmt.Errorf("resolve cursor mcp login: %w", err)
 		}
 		if err := writeFileAtomic(dst, data, 0o600); err != nil {
 			return fmt.Errorf("write cursor mcp login: %w", err)
@@ -1172,7 +1178,7 @@ var cursorProjectRootCeiling string
 // cannot turn every fixture into one shared project. Production code must not
 // call it: Cursor itself searches all the way up.
 func SetCursorProjectRootCeilingForTest(dir string) {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+	if resolved, err := util.ResolveSymlinks(dir); err == nil {
 		dir = resolved
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
@@ -1191,14 +1197,14 @@ func cursorProjectRootWithin(workDir, ceiling string) string {
 	if workDir == "" {
 		return workDir
 	}
-	dir, err := filepath.EvalSymlinks(workDir)
+	dir, err := util.ResolveSymlinks(workDir)
 	if err != nil {
-		dir = workDir
+		return ""
 	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		dir = workDir
-	}
+	return cursorProjectFromResolvedDir(dir, ceiling)
+}
+
+func cursorProjectFromResolvedDir(dir, ceiling string) string {
 	fallback := dir
 	for {
 		if ceiling != "" && dir == ceiling {
