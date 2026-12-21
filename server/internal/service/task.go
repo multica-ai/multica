@@ -3982,10 +3982,10 @@ func (s *TaskService) RetireCancelledTaskSession(ctx context.Context, taskID pgt
 
 func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID pgtype.UUID) bool {
 	var (
-		task       db.AgentTaskQueue
-		payload    protocol.ChatCancelFinalizedPayload
-		changed    bool
-		settled    bool
+		task            db.AgentTaskQueue
+		payload         protocol.ChatCancelFinalizedPayload
+		changed         bool
+		settled         bool
 		chatSupplements ChatSupplementSettlement
 	)
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -6151,6 +6151,20 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// can never abort this transaction — which also carries the parent's
 		// failed status.
 		createRetry := wantRetry
+		if createRetry && t.ChatSessionID.Valid {
+			allow, rerr := s.chatSessionAllowsAgentRetry(ctx, qtx, t)
+			if rerr != nil {
+				return fmt.Errorf("check chat session agent retry eligibility: %w", rerr)
+			}
+			if !allow {
+				slog.Info("fail task auto-retry skipped: chat session moved off agent or inactive",
+					"task_id", util.UUIDToString(taskID),
+					"chat_session_id", util.UUIDToString(t.ChatSessionID),
+					"agent_id", util.UUIDToString(t.AgentID),
+				)
+				createRetry = false
+			}
+		}
 		if createRetry {
 			successor, herr := hasRunnableSuccessor(ctx, qtx, t)
 			if herr != nil {
@@ -6701,6 +6715,31 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
+	if parent.ChatSessionID.Valid {
+		if _, lerr := qtx.LockChatSessionForRuntimeBind(ctx, parent.ChatSessionID); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("task auto-retry: lock chat session: %w", lerr)
+		}
+		allow, aerr := s.chatSessionAllowsAgentRetry(ctx, qtx, parent)
+		if aerr != nil {
+			return nil, fmt.Errorf("task auto-retry: check chat session: %w", aerr)
+		}
+		if !allow {
+			settlement, serr := s.settleRetainedSupplementsWithoutRetryTx(ctx, qtx, parent)
+			if serr != nil {
+				return nil, fmt.Errorf("task auto-retry: settle retained supplements: %w", serr)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return nil, fmt.Errorf("task auto-retry: commit retained supplement settlement: %w", err)
+			}
+			s.PublishChatSupplementSettlement(ctx, settlement)
+			slog.Info("task auto-retry skipped: chat session moved off agent or inactive",
+				"parent_task_id", util.UUIDToString(parent.ID),
+				"chat_session_id", util.UUIDToString(parent.ChatSessionID),
+				"agent_id", util.UUIDToString(parent.AgentID),
+			)
+			return nil, nil
+		}
+	}
 	if err := guardIssueNotInTriage(ctx, qtx, parent.IssueID, OriginDerived); err != nil {
 		if errors.Is(err, ErrIssueInTriage) {
 			slog.Info("task auto-retry skipped: issue is in triage",
@@ -7255,8 +7294,14 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 		// that could run before the original request's retry.
 		for _, task := range failed {
 			if task.ChatSessionID.Valid && task.Status == "failed" && retryEligible(task.FailureReason.String, task) {
-				if err := qtx.RetainChatTaskSupplementsForRetry(ctx, task.ID); err != nil {
-					return err
+				allow, aerr := s.chatSessionAllowsAgentRetry(ctx, qtx, task)
+				if aerr != nil {
+					return aerr
+				}
+				if allow {
+					if err := qtx.RetainChatTaskSupplementsForRetry(ctx, task.ID); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -7267,6 +7312,29 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	return failed, nil
+}
+
+// chatSessionAllowsAgentRetry reports whether a failed chat task may schedule
+// an automatic retry under task.AgentID. When a Project Lead swap, Lead clear,
+// session archive, or workbench flag disable moved the session away from
+// task.AgentID, retrying on the old Lead would strand the task at claim time
+// and swallow undelivered supplements via RetainChatTaskSupplementsForRetry.
+func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
+	if !task.ChatSessionID.Valid {
+		return true, nil
+	}
+	sess, err := q.GetChatSession(ctx, task.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if sess.Status != "active" || sess.AgentID != task.AgentID {
+		return false, nil
+	}
+	active, _, _ := checkActiveChatSessionForSupplement(ctx, s, q, sess)
+	return active, nil
 }
 
 // HandleFailedTasks runs the post-failure side effects for a batch of

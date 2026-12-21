@@ -998,11 +998,14 @@ WHERE message.task_id = $1
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
-  -- original draft restored by Stop. A requeued message is editable normally.
+  -- original draft restored by Stop. Requeued guidance and undelivered
+  -- guidance retained onto a retry batch ('withdrawn') remain restorable
+  -- alongside the turn's root input.
   AND NOT EXISTS (
       SELECT 1 FROM chat_task_supplement s
-      WHERE s.message_id = message.id AND s.status <> 'requeued'
+      WHERE s.message_id = message.id AND s.status NOT IN ('requeued', 'withdrawn')
   )
+ORDER BY message.created_at ASC, message.id ASC
 FOR UPDATE OF message;
 
 -- name: DeleteChatMessagesByID :exec
@@ -1643,6 +1646,7 @@ LIMIT 1;
 -- only need an existence check.
 SELECT
     task.id,
+    task.agent_id,
     task.status,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon

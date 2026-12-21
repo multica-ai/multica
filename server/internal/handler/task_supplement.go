@@ -784,11 +784,18 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, "chat turn has ended")
 		return
 	}
+	// Reload the task under its row lock so sticky flags written concurrently
+	// (such as project_lead_cleared from clearing Lead Agent) are always seen.
+	freshTask, err := q.GetAgentTask(r.Context(), task.ID)
+	if err != nil {
+		writeError(w, http.StatusConflict, "chat turn has ended")
+		return
+	}
 	var settlement service.ChatSupplementSettlement
 	if delivered {
-		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: task.ID, MessageID: messageID})
+		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: freshTask.ID, MessageID: messageID})
 	} else {
-		settlement, err = h.TaskService.RequeueChatTaskSupplementsTx(r.Context(), q, task, messageID)
+		settlement, err = h.TaskService.RequeueChatTaskSupplementsTx(r.Context(), q, freshTask, messageID)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

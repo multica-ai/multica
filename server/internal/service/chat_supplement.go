@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,24 @@ import (
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+// IsProjectLeadClearedTask reports whether task was explicitly cancelled by
+// clearing a Project's Lead Agent (lead_agent_id: null). That decision is
+// sticky on the cancelled turn: a late cancel-ack or supplement rejection
+// arriving after the owner later re-binds a Lead Agent must only restore
+// undelivered guidance to draft and never auto-enqueue stale instructions.
+func IsProjectLeadClearedTask(task db.AgentTaskQueue) bool {
+	if len(task.Context) == 0 {
+		return false
+	}
+	var payload struct {
+		ProjectLeadCleared bool `json:"project_lead_cleared"`
+	}
+	if err := json.Unmarshal(task.Context, &payload); err != nil {
+		return false
+	}
+	return payload.ProjectLeadCleared
+}
 
 // RestoredChatDraft identifies a durable chat_draft_restore row created inside
 // a transaction so callers can broadcast chat:cancel_finalized after commit.
@@ -51,6 +70,16 @@ func CreateReauthorizedChatSupplementTaskTx(
 	sessionID, newAgentID, newRuntimeID, authorID, messageID pgtype.UUID,
 	prepared PreparedChatTaskEnqueue,
 ) (db.AgentTaskQueue, error) {
+	return createReauthorizedChatSupplementTaskTx(ctx, q, sessionID, newAgentID, newRuntimeID, authorID, messageID, prepared, false)
+}
+
+func createReauthorizedChatSupplementTaskTx(
+	ctx context.Context,
+	q *db.Queries,
+	sessionID, newAgentID, newRuntimeID, authorID, messageID pgtype.UUID,
+	prepared PreparedChatTaskEnqueue,
+	fromWithdrawn bool,
+) (db.AgentTaskQueue, error) {
 	next, err := q.CreateChatTask(ctx, db.CreateChatTaskParams{
 		Context:              []byte(`{"chat_input_actor_type":"member"}`),
 		ID:                   dbid.NewV7(),
@@ -75,11 +104,20 @@ func CreateReauthorizedChatSupplementTaskTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	if err := q.RequeueChatTaskSupplement(ctx, db.RequeueChatTaskSupplementParams{
-		MessageID:  messageID,
-		NextTaskID: next.ID,
-	}); err != nil {
-		return db.AgentTaskQueue{}, err
+	if fromWithdrawn {
+		if err := q.RequeueRetainedChatTaskSupplement(ctx, db.RequeueRetainedChatTaskSupplementParams{
+			MessageID:  messageID,
+			NextTaskID: next.ID,
+		}); err != nil {
+			return db.AgentTaskQueue{}, err
+		}
+	} else {
+		if err := q.RequeueChatTaskSupplement(ctx, db.RequeueChatTaskSupplementParams{
+			MessageID:  messageID,
+			NextTaskID: next.ID,
+		}); err != nil {
+			return db.AgentTaskQueue{}, err
+		}
 	}
 	return next, nil
 }
@@ -202,31 +240,26 @@ func requeueChatTaskSupplementsWithService(
 		return out, fmt.Errorf("load chat session for supplement settlement: %w", err)
 	}
 
-	sessionActive := session.Status == "active"
-	var proj db.Project
-	var hasProj bool
-	if sessionActive && session.IsProjectMain {
-		if s != nil {
-			wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-				WorkspaceID: util.UUIDToString(session.WorkspaceID),
-			})
-			if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, s.FeatureFlags) {
-				sessionActive = false
+	// Clearing Lead Agent is a sticky cancellation decision for that turn:
+	// even if the owner later re-binds Lead A or Lead B before the daemon's
+	// cancel-ack or rejection arrives, undelivered supplements must ONLY
+	// restore to draft and never auto-start stale work on the newly bound Lead.
+	if IsProjectLeadClearedTask(task) {
+		for _, row := range matching {
+			dr, restoreErr := RestoreUndeliveredChatSupplementToDraftTx(
+				ctx, q, session.ID, task.ID, row.MessageID, row.AuthorID,
+			)
+			if restoreErr != nil {
+				return out, restoreErr
+			}
+			if dr != nil {
+				out.RestoredDrafts = append(out.RestoredDrafts, *dr)
 			}
 		}
-		if sessionActive {
-			loadedProj, pErr := q.GetProjectByChatSessionID(ctx, db.GetProjectByChatSessionIDParams{
-				WorkspaceID:   session.WorkspaceID,
-				ChatSessionID: session.ID,
-			})
-			if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
-				sessionActive = false
-			} else {
-				proj = loadedProj
-				hasProj = true
-			}
-		}
+		return out, nil
 	}
+
+	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, s, q, session)
 
 	// Fast path: session is still active and owned by the same agent that ran
 	// the original turn — preserve the exact existing requeue behavior.
@@ -260,11 +293,80 @@ func requeueChatTaskSupplementsWithService(
 		return out, nil
 	}
 
-	// Lead changed or session became inactive while the supplement was
-	// undelivered: NEVER requeue onto the stale task.AgentID. If the session is
-	// active under a new Lead Agent that has a runtime and passes invocation +
-	// private-project checks, re-authorize and hand off to the new Lead;
-	// otherwise restore the user's message to chat_draft_restore.
+	return handoffOrRestoreChatSupplementsTx(ctx, s, q, task, session, sessionActive, proj, hasProj, matching, false)
+}
+
+// settleRetainedSupplementsWithoutRetryTx closes the cross-transaction race
+// where a sweeper timeout retained supplements for an expected retry, then a
+// Lead swap or archive landed before MaybeRetryFailedTask ran and caused the
+// retry on the outgoing Lead to be skipped.
+func (s *TaskService) settleRetainedSupplementsWithoutRetryTx(
+	ctx context.Context,
+	q *db.Queries,
+	task db.AgentTaskQueue,
+) (ChatSupplementSettlement, error) {
+	var out ChatSupplementSettlement
+	rows, err := q.LockRetainedChatTaskSupplementsForTask(ctx, task.ID)
+	if err != nil {
+		return out, fmt.Errorf("lock retained chat supplements: %w", err)
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	session, err := q.GetChatSession(ctx, task.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, fmt.Errorf("load chat session for retained supplements: %w", err)
+	}
+	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, s, q, session)
+	return handoffOrRestoreChatSupplementsTx(ctx, s, q, task, session, sessionActive, proj, hasProj, rows, true)
+}
+
+func checkActiveChatSessionForSupplement(
+	ctx context.Context,
+	s *TaskService,
+	q *db.Queries,
+	session db.ChatSession,
+) (bool, db.Project, bool) {
+	if session.Status != "active" {
+		return false, db.Project{}, false
+	}
+	if !session.IsProjectMain {
+		return true, db.Project{}, false
+	}
+	if s != nil {
+		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+			WorkspaceID: util.UUIDToString(session.WorkspaceID),
+		})
+		if !featureflags.ProjectWorkbenchV0Enabled(wsCtx, s.FeatureFlags) {
+			return false, db.Project{}, false
+		}
+	}
+	loadedProj, pErr := q.GetProjectByChatSessionID(ctx, db.GetProjectByChatSessionIDParams{
+		WorkspaceID:   session.WorkspaceID,
+		ChatSessionID: session.ID,
+	})
+	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
+		return false, db.Project{}, false
+	}
+	return true, loadedProj, true
+}
+
+func handoffOrRestoreChatSupplementsTx(
+	ctx context.Context,
+	s *TaskService,
+	q *db.Queries,
+	task db.AgentTaskQueue,
+	session db.ChatSession,
+	sessionActive bool,
+	proj db.Project,
+	hasProj bool,
+	rows []db.ChatTaskSupplement,
+	fromWithdrawn bool,
+) (ChatSupplementSettlement, error) {
+	var out ChatSupplementSettlement
 	var targetAgent db.Agent
 	canHandOffToNewLead := false
 	if sessionActive && session.AgentID != task.AgentID && s != nil {
@@ -275,7 +377,7 @@ func requeueChatTaskSupplementsWithService(
 		}
 	}
 
-	for _, row := range matching {
+	for _, row := range rows {
 		handedOff := false
 		if canHandOffToNewLead {
 			allowed, invErr := s.MemberMayInvokeAgent(ctx, targetAgent.ID, row.AuthorID)
@@ -296,9 +398,9 @@ func requeueChatTaskSupplementsWithService(
 					prepared, prepErr := s.PrepareChatTaskEnqueue(prepCtx, targetAgent.ID, row.AuthorID)
 					cancel()
 					if prepErr == nil {
-						next, createErr := CreateReauthorizedChatSupplementTaskTx(
+						next, createErr := createReauthorizedChatSupplementTaskTx(
 							ctx, q, session.ID, targetAgent.ID, targetAgent.RuntimeID,
-							row.AuthorID, row.MessageID, prepared,
+							row.AuthorID, row.MessageID, prepared, fromWithdrawn,
 						)
 						if createErr != nil {
 							return out, createErr

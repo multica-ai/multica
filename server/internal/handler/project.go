@@ -109,9 +109,9 @@ func projectToResponse(p db.Project) ProjectResponse {
 		Visibility:     projectVisibilityOrDefault(p.Visibility),
 		Progress:       newProjectProgress(0, 0, 0, 0),
 
-		ArchivedAt:          timestampToPtr(p.ArchivedAt),
-		ArchivedByType:      textToPtr(p.ArchivedByType),
-		ArchivedByID:        uuidToPtr(p.ArchivedByID),
+		ArchivedAt:             timestampToPtr(p.ArchivedAt),
+		ArchivedByType:         textToPtr(p.ArchivedByType),
+		ArchivedByID:           uuidToPtr(p.ArchivedByID),
 		LeadAgentID:            uuidToPtr(p.LeadAgentID),
 		ChatSessionID:          uuidToPtr(p.ChatSessionID),
 		DescriptionRevision:    p.DescriptionRevision,
@@ -1152,7 +1152,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 								return
 							}
 							if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
-								if cancelled, cancelErr := qtx.CancelAgentTasksByChatSession(r.Context(), sess.ID); cancelErr != nil {
+								if cancelled, cancelErr := qtx.CancelProjectMainChatTasksForLeadClear(r.Context(), sess.ID); cancelErr != nil {
 									writeError(w, http.StatusInternalServerError, "failed to cancel active project chat tasks")
 									return
 								} else if len(cancelled) > 0 {

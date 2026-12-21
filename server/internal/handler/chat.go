@@ -1771,19 +1771,32 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 	head := tasks[0]
 	queued := queuedChatPreviews(tasks[1:])
 
+	// Only advertise mid-turn steering when the session's CURRENT active agent
+	// has a running turn capable of receiving supplements. After a Project Lead
+	// hot-swap while the outgoing Lead is still finishing, sends queue for the
+	// incoming Lead instead of steering into the outgoing turn, so advertise
+	// Queue-only until the incoming Lead starts running.
+	var activeRunningTaskID pgtype.UUID
+	for _, t := range tasks {
+		if t.Status == "running" && t.AgentID == session.AgentID {
+			activeRunningTaskID = t.ID
+			break
+		}
+	}
+
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
 		TaskID:        uuidToString(head.ID),
 		Status:        head.Status,
 		CreatedAt:     timestampToString(head.CreatedAt),
 		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
 		SupportsQueue: true,
-		CanSupplement: h.canSupplementChatTask(r, session, head.ID, head.Status),
+		CanSupplement: activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
 		QueuedTasks:   queued,
 	})
 }
 
 func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
-	if status != "running" {
+	if status != "running" || session.Status != "active" {
 		return false
 	}
 	if _, err := h.Queries.GetChannelChatSessionBindingBySessionAny(r.Context(), session.ID); !errors.Is(err, pgx.ErrNoRows) {

@@ -52,6 +52,7 @@ func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string
 	t.Cleanup(func() {
 		ctx := context.Background()
 		if chatSessionID != nil && *chatSessionID != "" {
+			testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, *chatSessionID)
 			testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
@@ -1107,5 +1108,547 @@ func TestProjectWorkbench_SwapToNoRuntimeLead_BroadcastsSessionScopedCancelAndRe
 		if p.Outcome != protocol.ChatCancelOutcomeRestored || p.ChatSessionID != sessionID || p.TaskID != wantTaskIDs[i] || p.MessageID != wantMsgIDs[i] || p.InitiatorUserID != testUserID {
 			t.Fatalf("finalizedEvents[%d] payload = %+v, want restored task=%s msg=%s initiator=%s", i, p, wantTaskIDs[i], wantMsgIDs[i], testUserID)
 		}
+	}
+}
+
+// TestProjectWorkbench_ClearLead_BidirectionalLateAckAndRebind verifies Round 4
+// Must-fix #1 in both directions (rebind-before-ack and ack-before-rebind), for
+// both cancel-ack and rejection ack (delivered=false), plus the delivered=true
+// control that must neither re-enqueue nor spuriously restore to draft.
+func TestProjectWorkbench_ClearLead_BidirectionalLateAckAndRebind(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	type clearCase struct {
+		name             string
+		rebindTarget     string // "A" or "B"
+		ackBeforeRebind  bool
+		rejectInsteadAck bool
+		deliverBeforeAck bool
+	}
+	cases := []clearCase{
+		{name: "rebind_A_then_late_cancel_ack", rebindTarget: "A"},
+		{name: "rebind_B_then_late_cancel_ack", rebindTarget: "B"},
+		{name: "rebind_B_then_late_reject_ack", rebindTarget: "B", rejectInsteadAck: true},
+		{name: "cancel_ack_then_rebind_B", rebindTarget: "B", ackBeforeRebind: true},
+		{name: "delivered_ack_before_cancel_ack_not_resent_or_restored", rebindTarget: "B", deliverBeforeAck: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, bus := newWorkbenchHandler(t, true)
+			rtA := dbfx.Runtime(t, "r4-clr-a-"+tc.name, testutil.Cols{"provider": "codex"})
+			rtB := dbfx.Runtime(t, "r4-clr-b-"+tc.name, testutil.Cols{"provider": "codex"})
+			agentA := dbfx.Agent(t, "R4 Clear A "+tc.name, rtA)
+			agentB := dbfx.Agent(t, "R4 Clear B "+tc.name, rtB)
+
+			var finalized []events.Event
+			bus.Subscribe(protocol.EventChatCancelFinalized, func(e events.Event) {
+				finalized = append(finalized, e)
+			})
+
+			var proj ProjectResponse
+			testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+				"title":         "R4 Clear " + tc.name,
+				"lead_agent_id": agentA,
+			}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+			cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+			sessionID := *proj.ChatSessionID
+
+			taskID := dbfx.Task(t, agentA, testutil.Cols{
+				"runtime_id":      rtA,
+				"chat_session_id": sessionID,
+				"issue_id":        nil,
+				"status":          "dispatched",
+			})
+			dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+			dbfx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Original turn",
+			})
+			testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+				"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+			}), "taskId", taskID)).Want(http.StatusOK)
+			// Mark original turn as having streamed output so deferred cancel settles
+			// the original turn to "Stopped." and isolates supplement draft restore.
+			dbfx.Exec(t, `INSERT INTO task_message (task_id, seq, type, content) VALUES ($1, 1, 'text', 'partial output')`, taskID)
+
+			var sent SendChatMessageResponse
+			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+				"content": "Guidance during clear " + tc.name,
+				"steer":   true,
+			}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&sent)
+			if !sent.Steered {
+				t.Fatalf("expected supplement to steer into %s", taskID)
+			}
+
+			// Daemon claims supplement -> status = 'delivering'.
+			var claimed struct {
+				MessageID string `json:"comment_id"`
+			}
+			testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskID)).Want(http.StatusOK).JSON(&claimed)
+			if claimed.MessageID != sent.MessageID {
+				t.Fatalf("claimed = %q, want %q", claimed.MessageID, sent.MessageID)
+			}
+
+			// Clear Lead Agent.
+			testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+				"lead_agent_id": nil,
+			}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+			if tc.deliverBeforeAck {
+				testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{
+					"delivered": true,
+				}), "taskId", taskID, "commentId", sent.MessageID)).Want(http.StatusOK)
+			}
+
+			rebindAgentID := agentA
+			if tc.rebindTarget == "B" {
+				rebindAgentID = agentB
+			}
+			doRebind := func() {
+				testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+					"lead_agent_id": rebindAgentID,
+				}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+			}
+			doLateReceipt := func() {
+				if tc.rejectInsteadAck {
+					testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{
+						"delivered": false,
+						"error":     "provider_rejected",
+					}), "taskId", taskID, "commentId", sent.MessageID)).Want(http.StatusOK)
+				} else {
+					if !h.TaskService.FinalizeDeferredCancelledChat(ctx, parseUUID(taskID)) {
+						t.Fatalf("expected FinalizeDeferredCancelledChat(%s) to run", taskID)
+					}
+				}
+			}
+
+			finalized = nil
+			if tc.ackBeforeRebind {
+				doLateReceipt()
+				doRebind()
+			} else {
+				doRebind()
+				doLateReceipt()
+			}
+
+			// In ALL cases, 0 new queued/dispatched/running tasks may exist on the session.
+			var activeCount int
+			_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'deferred')`, sessionID).Scan(&activeCount)
+			if activeCount != 0 {
+				t.Fatalf("expected 0 active/queued tasks after Lead clear + late receipt, got %d", activeCount)
+			}
+
+			restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+			if err != nil {
+				t.Fatalf("list restores: %v", err)
+			}
+			if tc.deliverBeforeAck {
+				if len(restores) != 0 {
+					t.Fatalf("delivered supplement must not be restored to draft, got %d", len(restores))
+				}
+				if _, err := h.Queries.GetChatMessage(ctx, parseUUID(sent.MessageID)); err != nil {
+					t.Fatalf("delivered supplement message should remain in history: %v", err)
+				}
+			} else {
+				if len(restores) != 1 || restores[0].Content != "Guidance during clear "+tc.name {
+					t.Fatalf("expected 1 draft restore for undelivered supplement, got %+v", restores)
+				}
+				foundRestoredEvent := false
+				for _, ev := range finalized {
+					if p, ok := ev.Payload.(protocol.ChatCancelFinalizedPayload); ok && p.Outcome == protocol.ChatCancelOutcomeRestored && p.MessageID == sent.MessageID {
+						foundRestoredEvent = true
+					}
+				}
+				if !foundRestoredEvent {
+					t.Fatalf("expected chat:cancel_finalized(restored) for message %s, got %+v", sent.MessageID, finalized)
+				}
+			}
+		})
+	}
+}
+
+// TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional verifies
+// Round 4 Must-fix #2 in both directions:
+//   - Swap A -> B (or no-runtime C) FIRST, then A fails with provider_network
+//     (and via sweeper MaybeRetryFailedTask): no stale retry on A; undelivered
+//     supplement hands off once to B (or restores to draft on C); delivered
+//     guidance is not duplicated.
+//   - A fails with provider_network FIRST (creating queued or deferred retry on A
+//     retaining both 'delivering' and never-claimed 'pending' supplements), then
+//     Swap A -> B (or no-runtime C): retry migrates cleanly to B with cleared
+//     session_id/work_dir and full unanswered input batch, or cancels and
+//     restores all unanswered inputs in FIFO order to chat_draft_restore on C.
+func TestProjectWorkbench_NetworkRetryInterleavedWithLeadSwap_Bidirectional(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	setupProjectAndRunningTurn := func(t *testing.T, name string, attempt int32) (*Handler, *events.Bus, ProjectResponse, string, string, string, string, string, string) {
+		t.Helper()
+		h, bus := newWorkbenchHandler(t, true)
+		rtA := dbfx.Runtime(t, "r4-net-a-"+name, testutil.Cols{"provider": "codex"})
+		rtB := dbfx.Runtime(t, "r4-net-b-"+name, testutil.Cols{"provider": "codex"})
+		agentA := dbfx.Agent(t, "R4 Net A "+name, rtA)
+		agentB := dbfx.Agent(t, "R4 Net B "+name, rtB)
+		agentNoRT := dbfx.Agent(t, "R4 Net NoRT "+name, "", testutil.Cols{"runtime_id": nil})
+
+		var proj ProjectResponse
+		testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+			"title":         "R4 Net " + name,
+			"lead_agent_id": agentA,
+		}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+		cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+		sessionID := *proj.ChatSessionID
+
+		taskID := dbfx.Task(t, agentA, testutil.Cols{
+			"runtime_id":        rtA,
+			"chat_session_id":   sessionID,
+			"issue_id":          nil,
+			"status":            "dispatched",
+			"attempt":           attempt,
+			"max_attempts":      int32(3),
+			"initiator_user_id": testUserID,
+		})
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+		dbfx.Insert(t, "chat_message", testutil.Cols{
+			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "Root prompt " + name,
+		})
+		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+		}), "taskId", taskID)).Want(http.StatusOK)
+		return h, bus, proj, sessionID, taskID, agentA, agentB, agentNoRT, rtB
+	}
+
+	t.Run("swap_to_B_then_network_disconnect_hands_off_undelivered_without_retrying_A", func(t *testing.T) {
+		h, _, proj, sessionID, taskA, agentA, agentB, _, rtB := setupProjectAndRunningTurn(t, "swap-b-fail", 1)
+
+		var delivResp, undelivResp SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Already delivered", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&delivResp)
+		var c1 struct {
+			MessageID string `json:"comment_id"`
+		}
+		testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskA)).Want(http.StatusOK).JSON(&c1)
+		testutil.Call(t, h.AckTaskSupplement, withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}), "taskId", taskA, "commentId", delivResp.MessageID)).Want(http.StatusOK)
+
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Claimed but unacked", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&undelivResp)
+		var c2 struct {
+			MessageID string `json:"comment_id"`
+		}
+		testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskA)).Want(http.StatusOK).JSON(&c2)
+		if c2.MessageID != undelivResp.MessageID {
+			t.Fatalf("expected claim of %s, got %s", undelivResp.MessageID, c2.MessageID)
+		}
+
+		// Swap A -> B while undelivResp is 'delivering'.
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		// A encounters network disconnect (retryable provider_network).
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskA), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+
+		// A must have 0 queued/deferred retries.
+		var aActive int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND agent_id = $2 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID, agentA).Scan(&aActive)
+		if aActive != 0 {
+			t.Fatalf("expected 0 active/retry tasks on stale Lead A, got %d", aActive)
+		}
+
+		// B must have exactly 1 queued task owning undelivResp (and NOT delivResp).
+		var bTaskID, bRuntimeID string
+		if err := testPool.QueryRow(ctx, `SELECT id::text, runtime_id::text FROM agent_task_queue WHERE chat_session_id = $1 AND agent_id = $2 AND status = 'queued'`, sessionID, agentB).Scan(&bTaskID, &bRuntimeID); err != nil {
+			t.Fatalf("expected queued task on B: %v", err)
+		}
+		if bRuntimeID != rtB {
+			t.Fatalf("B task runtime = %s, want %s", bRuntimeID, rtB)
+		}
+		undelivMsg, _ := h.Queries.GetChatMessage(ctx, parseUUID(undelivResp.MessageID))
+		if uuidToString(undelivMsg.TaskID) != bTaskID {
+			t.Fatalf("undelivMsg task_id = %s, want B task %s", uuidToString(undelivMsg.TaskID), bTaskID)
+		}
+		delivMsg, _ := h.Queries.GetChatMessage(ctx, parseUUID(delivResp.MessageID))
+		if uuidToString(delivMsg.TaskID) != taskA {
+			t.Fatalf("delivMsg task_id = %s, want original taskA %s (not duplicated)", uuidToString(delivMsg.TaskID), taskA)
+		}
+		// Prove B can actually claim the handed-off task and A claims nothing.
+		if aClaimed, err := h.TaskService.ClaimTask(ctx, parseUUID(agentA)); err != nil || aClaimed != nil {
+			t.Fatalf("stale Lead A ClaimTask = (%+v, %v), want nil", aClaimed, err)
+		}
+		bClaimed, err := h.TaskService.ClaimTask(ctx, parseUUID(agentB))
+		if err != nil || bClaimed == nil || uuidToString(bClaimed.ID) != bTaskID {
+			t.Fatalf("active Lead B ClaimTask = (%+v, %v), want task %s", bClaimed, err, bTaskID)
+		}
+	})
+
+	t.Run("swap_to_no_runtime_then_network_disconnect_restores_undelivered_to_draft", func(t *testing.T) {
+		h, bus, proj, sessionID, taskA, agentA, _, agentNoRT, _ := setupProjectAndRunningTurn(t, "swap-nort-fail", 1)
+
+		var finalized []events.Event
+		bus.Subscribe(protocol.EventChatCancelFinalized, func(e events.Event) {
+			finalized = append(finalized, e)
+		})
+
+		var undelivResp SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Unacked before no-rt swap", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&undelivResp)
+		var c struct {
+			MessageID string `json:"comment_id"`
+		}
+		testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskA)).Want(http.StatusOK).JSON(&c)
+
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentNoRT,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskA), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+
+		var anyActive int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID).Scan(&anyActive)
+		if anyActive != 0 {
+			t.Fatalf("expected 0 active tasks after no-runtime swap + disconnect (agentA=%s), got %d", agentA, anyActive)
+		}
+		restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+		if err != nil || len(restores) != 1 || restores[0].Content != "Unacked before no-rt swap" {
+			t.Fatalf("restores = %+v (err=%v), want 1 restore for unacked supplement", restores, err)
+		}
+		if len(finalized) != 1 {
+			t.Fatalf("expected 1 chat:cancel_finalized event, got %d", len(finalized))
+		}
+	})
+
+	t.Run("network_disconnect_then_swap_to_B_migrates_retry_with_unclaimed_and_delivering_supplements", func(t *testing.T) {
+		h, _, proj, sessionID, taskRoot, agentA, agentB, _, rtB := setupProjectAndRunningTurn(t, "fail-then-swap-b", 1)
+
+		// One delivering (claimed) supplement + one pending (never claimed by A) supplement.
+		var delivSup, pendSup SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Delivering before disconnect", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&delivSup)
+		var c struct {
+			MessageID string `json:"comment_id"`
+		}
+		testutil.Call(t, h.ClaimTaskSupplement, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/claim", nil), "taskId", taskRoot)).Want(http.StatusOK).JSON(&c)
+
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Never claimed by A", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&pendSup)
+
+		// Disconnect FIRST -> creates retry child on A with chat_input_task_id = taskRoot.
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "sess-a-old", "/tmp/a-old", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+
+		// Swap A -> B AFTER disconnect.
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		var aActive int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND agent_id = $2 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID, agentA).Scan(&aActive)
+		if aActive != 0 {
+			t.Fatalf("expected 0 pending tasks left on A, got %d", aActive)
+		}
+
+		var retryID, retryRuntime, retryStatus, retryInputID string
+		var retrySessionID, retryWorkDir *string
+		if err := testPool.QueryRow(ctx, `
+			SELECT id::text, runtime_id::text, status, chat_input_task_id::text, session_id, work_dir
+			FROM agent_task_queue
+			WHERE chat_session_id = $1 AND agent_id = $2 AND status = 'queued'
+		`, sessionID, agentB).Scan(&retryID, &retryRuntime, &retryStatus, &retryInputID, &retrySessionID, &retryWorkDir); err != nil {
+			t.Fatalf("expected migrated retry task on B: %v", err)
+		}
+		if retryRuntime != rtB || retryInputID != taskRoot {
+			t.Fatalf("migrated retry = runtime:%s input:%s, want %s / %s", retryRuntime, retryInputID, rtB, taskRoot)
+		}
+		if retrySessionID != nil || retryWorkDir != nil {
+			t.Fatalf("migrated retry leaked A's session/workdir: session=%v workdir=%v", retrySessionID, retryWorkDir)
+		}
+		msgs, err := h.Queries.ListChatInputMessages(ctx, parseUUID(retryInputID))
+		if err != nil {
+			t.Fatalf("ListChatInputMessages: %v", err)
+		}
+		if len(msgs) != 3 ||
+			msgs[0].Content != "Root prompt fail-then-swap-b" ||
+			msgs[1].Content != "Delivering before disconnect" ||
+			msgs[2].Content != "Never claimed by A" {
+			t.Fatalf("migrated retry input batch = %+v, want [Root prompt, Delivering before disconnect, Never claimed by A]", msgs)
+		}
+		// Prove B claims the migrated retry cleanly while A claims nothing.
+		if aClaimed, err := h.TaskService.ClaimTask(ctx, parseUUID(agentA)); err != nil || aClaimed != nil {
+			t.Fatalf("stale Lead A ClaimTask = (%+v, %v), want nil", aClaimed, err)
+		}
+		bClaimed, err := h.TaskService.ClaimTask(ctx, parseUUID(agentB))
+		if err != nil || bClaimed == nil || uuidToString(bClaimed.ID) != retryID {
+			t.Fatalf("active Lead B ClaimTask = (%+v, %v), want migrated retry %s", bClaimed, err, retryID)
+		}
+	})
+
+	t.Run("deferred_network_retry_then_swap_to_no_runtime_restores_root_and_unclaimed_supplements_FIFO", func(t *testing.T) {
+		// attempt=2 + provider_network creates a status='deferred' retry with fire_at.
+		h, bus, proj, sessionID, taskRoot, _, _, agentNoRT, _ := setupProjectAndRunningTurn(t, "deferred-swap-nort", 2)
+
+		var cancelledEvts, finalizedEvts []events.Event
+		bus.Subscribe(protocol.EventTaskCancelled, func(e events.Event) { cancelledEvts = append(cancelledEvts, e) })
+		bus.Subscribe(protocol.EventChatCancelFinalized, func(e events.Event) { finalizedEvts = append(finalizedEvts, e) })
+
+		var pendSup SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Unclaimed supplement on deferred retry", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&pendSup)
+
+		if _, err := h.TaskService.FailTask(ctx, parseUUID(taskRoot), "connection reset", "sess-a", "/tmp/a", "", "agent_error.provider_network", false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		var deferredCount int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status = 'deferred'`, sessionID).Scan(&deferredCount)
+		if deferredCount != 1 {
+			t.Fatalf("expected 1 deferred retry before swap, got %d", deferredCount)
+		}
+
+		cancelledEvts = nil
+		finalizedEvts = nil
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentNoRT,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		var anyActive int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, sessionID).Scan(&anyActive)
+		if anyActive != 0 {
+			t.Fatalf("expected 0 active/deferred tasks after no-runtime swap, got %d", anyActive)
+		}
+		restores, err := h.Queries.ListChatDraftRestoresBySession(ctx, parseUUID(sessionID))
+		if err != nil {
+			t.Fatalf("list restores: %v", err)
+		}
+		if len(restores) != 2 ||
+			restores[0].Content != "Root prompt deferred-swap-nort" ||
+			restores[1].Content != "Unclaimed supplement on deferred retry" {
+			t.Fatalf("restores = %+v, want [Root prompt, Unclaimed supplement] in FIFO order", restores)
+		}
+		if len(cancelledEvts) != 1 || len(finalizedEvts) != 2 {
+			t.Fatalf("events: cancelled=%d finalized=%d, want 1 / 2", len(cancelledEvts), len(finalizedEvts))
+		}
+	})
+
+	t.Run("maybe_retry_after_cross_tx_swap_hands_off_retained_supplement_to_B", func(t *testing.T) {
+		h, _, proj, sessionID, taskRoot, agentA, agentB, _, _ := setupProjectAndRunningTurn(t, "sweeper-cross-tx", 1)
+
+		var pendSup SendChatMessageResponse
+		testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+			"content": "Retained across sweeper tx", "steer": true,
+		}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&pendSup)
+
+		// Simulate timeoutTasks committing failed + RetainChatTaskSupplementsForRetry BEFORE swap.
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', failure_reason = 'agent_error.provider_network', completed_at = now() WHERE id = $1`, taskRoot)
+		if err := h.Queries.RetainChatTaskSupplementsForRetry(ctx, parseUUID(taskRoot)); err != nil {
+			t.Fatalf("RetainChatTaskSupplementsForRetry: %v", err)
+		}
+		parentTask, err := h.Queries.GetAgentTask(ctx, parseUUID(taskRoot))
+		if err != nil {
+			t.Fatalf("GetAgentTask: %v", err)
+		}
+
+		// Lead swaps A -> B BEFORE HandleFailedTasks calls MaybeRetryFailedTask.
+		testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+			"lead_agent_id": agentB,
+		}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+		child, err := h.TaskService.MaybeRetryFailedTask(ctx, parentTask)
+		if err != nil {
+			t.Fatalf("MaybeRetryFailedTask: %v", err)
+		}
+		if child != nil {
+			t.Fatalf("expected nil retry child on stale agentA=%s, got %+v", agentA, child)
+		}
+		var bQueued int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1 AND agent_id = $2 AND status = 'queued'`, sessionID, agentB).Scan(&bQueued)
+		if bQueued != 1 {
+			t.Fatalf("expected 1 queued task handed off to B for retained supplement, got %d", bQueued)
+		}
+	})
+}
+
+// TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead
+// verifies Round 4 Nit: after swapping Lead A -> B while A is still finishing,
+// GetPendingChatTask reports can_supplement=false (Queue-only) until B starts
+// running, and once B is running, both GetPendingChatTask and steering target B.
+func TestProjectWorkbench_GetPendingChatTask_CanSupplementGatedOnActiveLead(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	rtA := dbfx.Runtime(t, "r4-nit-rt-a", testutil.Cols{"provider": "codex"})
+	rtB := dbfx.Runtime(t, "r4-nit-rt-b", testutil.Cols{"provider": "codex"})
+	agentA := dbfx.Agent(t, "R4 Nit Lead A", rtA)
+	agentB := dbfx.Agent(t, "R4 Nit Lead B", rtB)
+
+	var proj ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title":         "R4 CanSupplement Nit Project",
+		"lead_agent_id": agentA,
+	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
+	cleanupCreatedProject(t, proj.ID, proj.ChatSessionID)
+	sessionID := *proj.ChatSessionID
+
+	startSteerable := func(agentID, rtID, prompt string) string {
+		taskID := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id": rtID, "chat_session_id": sessionID, "issue_id": nil, "status": "dispatched",
+		})
+		dbfx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id=id WHERE id=$1`, taskID)
+		dbfx.Insert(t, "chat_message", testutil.Cols{
+			"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": prompt,
+		})
+		testutil.Call(t, h.StartTask, withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{
+			"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1},
+		}), "taskId", taskID)).Want(http.StatusOK)
+		return taskID
+	}
+
+	getPending := func() PendingChatTaskResponse {
+		var pending PendingChatTaskResponse
+		testutil.Call(t, h.GetPendingChatTask, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodGet, "/api/chat/sessions/"+sessionID+"/pending-task", nil), testUserID), "sessionId", sessionID)).Want(http.StatusOK).JSON(&pending)
+		return pending
+	}
+
+	taskA := startSteerable(agentA, rtA, "A running turn")
+	if p := getPending(); !p.CanSupplement {
+		t.Fatalf("while active Lead A is running, expected can_supplement=true, got %+v", p)
+	}
+
+	// Swap A -> B while A is still finishing and B has not started yet.
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": agentB,
+	}), testUserID), "id", proj.ID)).Want(http.StatusOK)
+
+	if p := getPending(); p.CanSupplement {
+		t.Fatalf("after swap to B while only outgoing Lead A (%s) is running, expected can_supplement=false, got %+v", taskA, p)
+	}
+
+	// Now B starts a steerable running turn (even while A is still finishing).
+	taskB := startSteerable(agentB, rtB, "B running turn")
+	if p := getPending(); !p.CanSupplement {
+		t.Fatalf("once incoming Lead B is running, expected can_supplement=true, got %+v", p)
+	}
+
+	var steered SendChatMessageResponse
+	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/chat/sessions/"+sessionID+"/messages", map[string]any{
+		"content": "Steer into B", "steer": true,
+	}), testUserID), "sessionId", sessionID)).Want(http.StatusCreated).JSON(&steered)
+	if !steered.Steered || steered.TaskID != taskB {
+		t.Fatalf("steer while A and B both running = %+v, want steered into taskB %s (not taskA %s)", steered, taskB, taskA)
 	}
 }

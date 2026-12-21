@@ -234,10 +234,48 @@ func (q *Queries) LockPendingChatTaskSupplementsByTasks(ctx context.Context, tas
 	return items, nil
 }
 
+const lockRetainedChatTaskSupplementsForTask = `-- name: LockRetainedChatTaskSupplementsForTask :many
+SELECT s.task_id, s.message_id, s.chat_session_id, s.workspace_id, s.author_id, s.status, s.created_at FROM chat_task_supplement s
+WHERE s.task_id = $1 AND s.status = 'withdrawn'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE
+`
+
+func (q *Queries) LockRetainedChatTaskSupplementsForTask(ctx context.Context, taskID pgtype.UUID) ([]ChatTaskSupplement, error) {
+	rows, err := q.db.Query(ctx, lockRetainedChatTaskSupplementsForTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatTaskSupplement{}
+	for rows.Next() {
+		var i ChatTaskSupplement
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.MessageID,
+			&i.ChatSessionID,
+			&i.WorkspaceID,
+			&i.AuthorID,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockRunningChatTaskForSupplement = `-- name: LockRunningChatTaskForSupplement :one
 SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
 JOIN task_supplement_capability cap ON cap.task_id = t.id
-WHERE t.chat_session_id = $1 AND t.status = 'running'
+WHERE t.chat_session_id = $1
+  AND t.agent_id = cs.agent_id
+  AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
@@ -474,6 +512,26 @@ type RequeueChatTaskSupplementParams struct {
 
 func (q *Queries) RequeueChatTaskSupplement(ctx context.Context, arg RequeueChatTaskSupplementParams) error {
 	_, err := q.db.Exec(ctx, requeueChatTaskSupplement, arg.NextTaskID, arg.MessageID)
+	return err
+}
+
+const requeueRetainedChatTaskSupplement = `-- name: RequeueRetainedChatTaskSupplement :exec
+WITH moved AS (
+    UPDATE chat_task_supplement SET status = 'requeued'
+    WHERE message_id = $2 AND status = 'withdrawn'
+    RETURNING message_id
+)
+UPDATE chat_message SET task_id = $1
+WHERE id IN (SELECT message_id FROM moved)
+`
+
+type RequeueRetainedChatTaskSupplementParams struct {
+	NextTaskID pgtype.UUID `json:"next_task_id"`
+	MessageID  pgtype.UUID `json:"message_id"`
+}
+
+func (q *Queries) RequeueRetainedChatTaskSupplement(ctx context.Context, arg RequeueRetainedChatTaskSupplementParams) error {
+	_, err := q.db.Exec(ctx, requeueRetainedChatTaskSupplement, arg.NextTaskID, arg.MessageID)
 	return err
 }
 

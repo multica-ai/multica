@@ -386,7 +386,8 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		}
 		for _, qTask := range queuedOld {
 			isHumanFollowup := qTask.MessageKind == protocol.ChatMessageKindMessage && !qTask.AutopilotRunID.Valid
-			if isHumanFollowup && agent.RuntimeID.Valid && hasPrepared && h.TaskService != nil {
+			authorMatchesPrepared := !creatorUserID.Valid || !qTask.InitiatorUserID.Valid || qTask.InitiatorUserID == creatorUserID
+			if isHumanFollowup && agent.RuntimeID.Valid && hasPrepared && authorMatchesPrepared && h.TaskService != nil {
 				reassigned, err := h.TaskService.ReassignQueuedChatTaskTx(
 					ctx,
 					qtx,
@@ -404,7 +405,7 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 					continue
 				}
 			}
-			cancelled, err := qtx.CancelQueuedAgentTask(ctx, db.CancelQueuedAgentTaskParams{
+			cancelled, err := qtx.CancelPendingAgentTask(ctx, db.CancelPendingAgentTaskParams{
 				ID:              qTask.ID,
 				ChatSessionID:   session.ID,
 				CancelledByType: pgtype.Text{String: "system", Valid: true},
@@ -415,56 +416,57 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 			if err != nil {
 				return out, fmt.Errorf("cancel stale queued task during lead swap: %w", err)
 			}
+			inputTaskID := cancelled.ID
+			if cancelled.ChatInputTaskID.Valid {
+				inputTaskID = cancelled.ChatInputTaskID
+			}
 			if isHumanFollowup {
-				// Preserve the unprocessed human input as a durable draft
-				// restore so the user's message is never silently lost.
-				detached, detachErr := qtx.DetachAttachmentsFromUserChatMessageByTask(ctx, cancelled.ID)
-				if detachErr != nil {
-					return out, fmt.Errorf("detach attachments for draft restore: %w", detachErr)
-				}
-				attIDs := make([]pgtype.UUID, 0, len(detached))
-				for _, a := range detached {
-					attIDs = append(attIDs, a.ID)
-				}
-				msgs, msgErr := qtx.LockUserChatInputByTask(ctx, cancelled.ID)
+				// Preserve each unprocessed human message (including undelivered
+				// supplements retained onto a network-retry input batch) as its
+				// own FIFO draft restore so nothing is silently lost.
+				msgs, msgErr := qtx.LockUserChatInputByTask(ctx, inputTaskID)
 				if msgErr != nil {
 					return out, fmt.Errorf("load queued user input for draft restore: %w", msgErr)
 				}
 				if len(msgs) > 0 {
-					var parts []string
-					delIDs := make([]pgtype.UUID, 0, len(msgs))
-					for _, m := range msgs {
-						if m.Content != "" {
-							parts = append(parts, m.Content)
-						}
-						delIDs = append(delIDs, m.ID)
-					}
-					if _, drErr := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
-						ID:            msgs[0].ID,
-						ChatSessionID: session.ID,
-						TaskID:        cancelled.ID,
-						Content:       strings.Join(parts, "\n\n"),
-						AttachmentIds: attIDs,
-						CreatedAt:     msgs[0].CreatedAt,
-					}); drErr != nil {
-						return out, fmt.Errorf("persist draft restore during lead swap: %w", drErr)
-					}
-					if delErr := qtx.DeleteChatMessagesByID(ctx, delIDs); delErr != nil {
-						return out, fmt.Errorf("remove restored queued input message: %w", delErr)
-					}
 					initiatorID := cancelled.InitiatorUserID
 					if !initiatorID.Valid {
 						initiatorID = session.CreatorID
 					}
-					out.RestoredDrafts = append(out.RestoredDrafts, service.RestoredChatDraft{
-						ChatSessionID:   session.ID,
-						TaskID:          cancelled.ID,
-						MessageID:       msgs[0].ID,
-						InitiatorUserID: initiatorID,
-					})
+					delIDs := make([]pgtype.UUID, 0, len(msgs))
+					for _, m := range msgs {
+						detached, detachErr := qtx.DetachAttachmentsFromChatMessage(ctx, m.ID)
+						if detachErr != nil {
+							return out, fmt.Errorf("detach attachments for draft restore: %w", detachErr)
+						}
+						attIDs := make([]pgtype.UUID, 0, len(detached))
+						for _, a := range detached {
+							attIDs = append(attIDs, a.ID)
+						}
+						if _, drErr := qtx.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
+							ID:            m.ID,
+							ChatSessionID: session.ID,
+							TaskID:        cancelled.ID,
+							Content:       m.Content,
+							AttachmentIds: attIDs,
+							CreatedAt:     m.CreatedAt,
+						}); drErr != nil {
+							return out, fmt.Errorf("persist draft restore during lead swap: %w", drErr)
+						}
+						delIDs = append(delIDs, m.ID)
+						out.RestoredDrafts = append(out.RestoredDrafts, service.RestoredChatDraft{
+							ChatSessionID:   session.ID,
+							TaskID:          cancelled.ID,
+							MessageID:       m.ID,
+							InitiatorUserID: initiatorID,
+						})
+					}
+					if delErr := qtx.DeleteChatMessagesByID(ctx, delIDs); delErr != nil {
+						return out, fmt.Errorf("remove restored queued input message: %w", delErr)
+					}
 				}
 			} else {
-				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, cancelled.ID)
+				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, inputTaskID)
 			}
 			if err := service.SettleTerminalTaskState(ctx, qtx, cancelled); err != nil {
 				return out, fmt.Errorf("settle cancelled swap task: %w", err)

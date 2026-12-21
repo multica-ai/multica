@@ -1,7 +1,10 @@
 -- name: LockRunningChatTaskForSupplement :one
 SELECT t.* FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
 JOIN task_supplement_capability cap ON cap.task_id = t.id
-WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
+WHERE t.chat_session_id = @chat_session_id
+  AND t.agent_id = cs.agent_id
+  AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
@@ -122,3 +125,18 @@ FOR UPDATE OF s;
 -- name: WithdrawChatTaskSupplement :exec
 UPDATE chat_task_supplement SET status = 'withdrawn'
 WHERE message_id = @message_id AND status IN ('pending', 'delivering');
+
+-- name: LockRetainedChatTaskSupplementsForTask :many
+SELECT s.* FROM chat_task_supplement s
+WHERE s.task_id = @task_id AND s.status = 'withdrawn'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE;
+
+-- name: RequeueRetainedChatTaskSupplement :exec
+WITH moved AS (
+    UPDATE chat_task_supplement SET status = 'requeued'
+    WHERE message_id = @message_id AND status = 'withdrawn'
+    RETURNING message_id
+)
+UPDATE chat_message SET task_id = @next_task_id
+WHERE id IN (SELECT message_id FROM moved);

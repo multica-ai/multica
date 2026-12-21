@@ -2900,6 +2900,7 @@ func (q *Queries) ListPendingChatTasksByCreator(ctx context.Context, arg ListPen
 const listPendingChatTasksForSession = `-- name: ListPendingChatTasksForSession :many
 SELECT
     task.id,
+    task.agent_id,
     task.status,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon
@@ -2936,6 +2937,7 @@ ORDER BY
 
 type ListPendingChatTasksForSessionRow struct {
 	ID          pgtype.UUID        `json:"id"`
+	AgentID     pgtype.UUID        `json:"agent_id"`
 	Status      string             `json:"status"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	WaitReason  pgtype.Text        `json:"wait_reason"`
@@ -2964,6 +2966,7 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 		var i ListPendingChatTasksForSessionRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.AgentID,
 			&i.Status,
 			&i.CreatedAt,
 			&i.WaitReason,
@@ -3423,11 +3426,14 @@ WHERE message.task_id = $1
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
-  -- original draft restored by Stop. A requeued message is editable normally.
+  -- original draft restored by Stop. Requeued guidance and undelivered
+  -- guidance retained onto a retry batch ('withdrawn') remain restorable
+  -- alongside the turn's root input.
   AND NOT EXISTS (
       SELECT 1 FROM chat_task_supplement s
-      WHERE s.message_id = message.id AND s.status <> 'requeued'
+      WHERE s.message_id = message.id AND s.status NOT IN ('requeued', 'withdrawn')
   )
+ORDER BY message.created_at ASC, message.id ASC
 FOR UPDATE OF message
 `
 
