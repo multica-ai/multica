@@ -2564,7 +2564,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           if (!events) return 0;
           const display = resolveProcessGroupDisplay({
             events,
-            isTrailing: itemId === lastActivityGroupId || preservedTrailingActivityIds.has(itemId),
+            isTrailing: itemId === lastActivityGroupId,
+            preserveExpanded: preservedTrailingActivityIds.has(itemId),
             manuallyExpanded: expandedActivityIds.has(itemId),
             manuallyCollapsed: collapsedActivityIds.has(itemId),
             showOlder: showOlderActivityIds.has(itemId),
@@ -3272,6 +3273,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         const display = resolveProcessGroupDisplay({
           events: groupItem.events,
           isTrailing: groupItem.id === lastActivityGroupId,
+          preserveExpanded: preservedTrailingActivityIds.has(groupItem.id),
           manuallyExpanded: expandedActivityIds.has(groupItem.id),
           manuallyCollapsed: collapsedActivityIds.has(groupItem.id),
           showOlder: showOlderActivityIds.has(groupItem.id),
@@ -3394,7 +3396,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessRowId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, preservedTrailingActivityIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, expandHandoffGroupFor, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -4402,7 +4404,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       <ProcessActivityBlock
         wakeupText={wakeupText}
         events={item.events}
-        isTrailing={item.id === lastActivityGroupId || preservedTrailingActivityIds.has(item.id)}
+        isTrailing={item.id === lastActivityGroupId}
+        preserveExpanded={preservedTrailingActivityIds.has(item.id)}
         manuallyExpanded={expandedActivityIds.has(item.id)}
         manuallyCollapsed={collapsedActivityIds.has(item.id)}
         showOlder={showOlderActivityIds.has(item.id)}

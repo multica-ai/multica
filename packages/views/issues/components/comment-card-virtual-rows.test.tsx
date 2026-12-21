@@ -181,13 +181,15 @@ describe("CommentCard — reply virtualization", () => {
     expect(screen.getByText(/^report 2/)).toBeInTheDocument();
   });
 
-  it("mounts a newly sent optimistic reply immediately and keeps it mounted across pending -> committed reconciliation", () => {
+  it("mounts a newly sent optimistic reply immediately and preserves its DOM nodes and text selection across reconciliation", () => {
     const initial = longReplies();
     const pendingReply: TimelineEntry = {
       ...comment("pending-comment-42", "root", "Fresh local reply", {
         actor_type: "member",
         actor_id: "user-1",
       }),
+      created_at: "2026-09-11T07:00:01Z",
+      updated_at: "2026-09-11T07:00:01Z",
       optimistic_status: "pending",
     };
     const result = renderThread([...initial, pendingReply], document.body);
@@ -197,21 +199,75 @@ describe("CommentCard — reply virtualization", () => {
     expect(result.container.querySelector("#comment-reply-1")?.getAttribute("data-virtual-thread-mounted")).toBe("false");
     const pendingRow = result.container.querySelector("#comment-pending-comment-42");
     expect(pendingRow?.getAttribute("data-virtual-thread-mounted")).toBe("true");
-    expect(screen.getByText("Fresh local reply")).toBeInTheDocument();
+    const pendingBody = screen.getByText("Fresh local reply");
+    const textNode = pendingBody.firstChild;
+    expect(textNode?.nodeType).toBe(Node.TEXT_NODE);
 
-    // Server confirmation swaps the id under the same stable key: the exact DOM
-    // wrapper stays mounted with zero placeholder flash.
-    recordCommittedCommentId("pending-comment-42", "server-reply-42");
-    const confirmedReply = comment("server-reply-42", "root", "Fresh local reply", {
-      actor_type: "member",
-      actor_id: "user-1",
-    });
-    result.update([...initial, confirmedReply]);
+    // Select the pending reply text before server confirmation arrives.
+    const range = document.createRange();
+    range.selectNodeContents(textNode!);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    expect(window.getSelection()?.toString()).toBe("Fresh local reply");
 
-    const confirmedRow = result.container.querySelector("#comment-server-reply-42");
-    expect(confirmedRow).toBe(pendingRow);
-    expect(confirmedRow?.getAttribute("data-virtual-thread-mounted")).toBe("true");
-    expect(screen.getByText("Fresh local reply")).toBeInTheDocument();
+    try {
+      // Server confirmation swaps the id under the same stable key: both the
+      // outer virtual wrapper AND the inner reply body DOM node stay mounted so
+      // active text selection survives intact.
+      recordCommittedCommentId("pending-comment-42", "server-reply-42");
+      const confirmedReply: TimelineEntry = {
+        ...comment("server-reply-42", "root", "Fresh local reply", {
+          actor_type: "member",
+          actor_id: "user-1",
+        }),
+        created_at: "2026-09-11T07:00:01Z",
+        updated_at: "2026-09-11T07:00:01Z",
+      };
+      result.update([...initial, confirmedReply]);
+
+      const confirmedRow = result.container.querySelector("#comment-server-reply-42");
+      expect(confirmedRow).toBe(pendingRow);
+      expect(confirmedRow?.getAttribute("data-virtual-thread-mounted")).toBe("true");
+      expect(screen.getByText("Fresh local reply")).toBe(pendingBody);
+      expect(window.getSelection()?.toString()).toBe("Fresh local reply");
+    } finally {
+      window.getSelection()?.removeAllRanges();
+    }
+  });
+
+  it("preserves reply body DOM identity and selection in non-virtualized threads across reconciliation", () => {
+    const pendingReply: TimelineEntry = {
+      ...comment("pending-comment-43", "root", "Short thread reply", {
+        actor_type: "member",
+        actor_id: "user-1",
+      }),
+      optimistic_status: "pending",
+    };
+    const result = renderThread([pendingReply], null);
+
+    const pendingBody = screen.getByText("Short thread reply");
+    const range = document.createRange();
+    range.selectNodeContents(pendingBody.firstChild!);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    expect(window.getSelection()?.toString()).toBe("Short thread reply");
+
+    try {
+      recordCommittedCommentId("pending-comment-43", "server-reply-43");
+      result.update([
+        comment("server-reply-43", "root", "Short thread reply", {
+          actor_type: "member",
+          actor_id: "user-1",
+        }),
+      ]);
+
+      expect(screen.getByText("Short thread reply")).toBe(pendingBody);
+      expect(window.getSelection()?.toString()).toBe("Short thread reply");
+    } finally {
+      window.getSelection()?.removeAllRanges();
+    }
   });
 
   it("reserves the resting reply footer height on pending top-level comments and omits it on failed sends", () => {

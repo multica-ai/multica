@@ -493,8 +493,76 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     await screen.findByText("Following up after status updates");
-    // The previously trailing activity block remains expanded instead of collapsing on send.
+    // The previously trailing 3-activity block remains expanded with all 3 rows
+    // visible AND surfaces the summary header so the user can manually fold and
+    // re-expand it.
     expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /3 activities/i });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(toggleBtn);
+    expect(screen.queryByText(/changed priority/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /3 activities/i })).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: /3 activities/i }));
+    expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /3 activities/i })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("preserves the 4-row visible window on a 6-activity trailing block when posting below it and allows Show more + collapse/re-expand", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      mockTimeline[0]!,
+      { type: "activity", id: "act-1", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "backlog", to: "todo" }, created_at: "2026-08-12T10:00:00Z" },
+      { type: "activity", id: "act-2", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "none", to: "low" }, created_at: "2026-08-12T10:05:00Z" },
+      { type: "activity", id: "act-3", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "todo", to: "in_progress" }, created_at: "2026-08-12T10:10:00Z" },
+      { type: "activity", id: "act-4", actor_type: "member", actor_id: "user-1", action: "priority_changed", details: { from: "low", to: "high" }, created_at: "2026-08-12T10:15:00Z" },
+      { type: "activity", id: "act-5", actor_type: "member", actor_id: "user-1", action: "status_changed", details: { from: "in_progress", to: "in_review" }, created_at: "2026-08-12T10:20:00Z" },
+      { type: "activity", id: "act-6", actor_type: "member", actor_id: "user-1", action: "due_date_changed", details: { to: "2026-09-01T00:00:00Z" }, created_at: "2026-08-12T10:25:00Z" },
+    ]);
+    mockApiObj.createComment.mockResolvedValue({
+      id: "comment-after-six-activities",
+      issue_id: "issue-1",
+      content: "Following up after 6 updates",
+      author_type: "member",
+      author_id: "user-1",
+      parent_id: null,
+      type: "comment",
+      created_at: "2026-08-13T00:00:00Z",
+      updated_at: "2026-08-13T00:00:00Z",
+    });
+
+    renderIssueDetail();
+    // Before send: truncated to 4 recent rows behind "Show 2 more activities".
+    await screen.findByText("Show 2 more activities");
+    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
+    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("comment-composer-shell"));
+    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    fireEvent.change(editor, { target: { value: "Following up after 6 updates" } });
+    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
+
+    await screen.findByText("Following up after 6 updates");
+    // Exact same 4-row window and "Show 2 more activities" control remain intact
+    // (no collapse to 0 and no sudden expansion to all 6).
+    expect(screen.getByText("Show 2 more activities")).toBeInTheDocument();
+    expect(screen.getByText(/from Todo to In Progress/i)).toBeInTheDocument();
+    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
+
+    // Expanding older rows surfaces the summary header for manual collapse/re-expand.
+    fireEvent.click(screen.getByText("Show 2 more activities"));
+    expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /6 activities/i });
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(toggleBtn);
+    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /6 activities/i })).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: /6 activities/i }));
+    expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /6 activities/i })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("does not auto-collapse the previous latest long comment when posting below it with autoFoldLongComments enabled", async () => {

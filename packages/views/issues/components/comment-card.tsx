@@ -1619,7 +1619,7 @@ function CommentCardImpl({
   ) : renderReply(row, managedAnchor);
 
   const renderReply = (reply: TimelineEntry, managedAnchor: boolean) => (
-    <Fragment key={reply.id}>
+    <Fragment key={stableCommentKey(reply.id)}>
       {/* A tombstone keeps its place in the thread but contributes no row
           of its own. */}
       {!isDeletedComment(reply) && (

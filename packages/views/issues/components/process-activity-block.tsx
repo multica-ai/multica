@@ -398,6 +398,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
   wakeupText: ReturnType<typeof useWakeupText>;
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -415,6 +416,7 @@ export function ProcessActivityBlock({
   wakeupText,
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
@@ -434,6 +436,7 @@ export function ProcessActivityBlock({
   const display = resolveProcessGroupDisplay({
     events,
     isTrailing,
+    preserveExpanded,
     manuallyExpanded,
     manuallyCollapsed,
     showOlder,
