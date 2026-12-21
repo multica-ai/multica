@@ -61,6 +61,8 @@
     "docker-compose.selfhost.yml",
     "scripts/agent-cli-command-names.txt",
     "scripts/go-test-with-agent-cli-guard.sh",
+    "scripts/go-affected-packages.mjs",
+    "scripts/go-affected-packages.test.mjs",
     "scripts/test-go-handler-shard.mjs",
     "scripts/test-go-handler-shard.test.mjs",
     "scripts/test-go.sh",
