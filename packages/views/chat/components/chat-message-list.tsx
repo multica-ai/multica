@@ -48,6 +48,7 @@ import { RichContent } from "../../rich-content";
 import { RichContentScrollRootProvider } from "../../rich-content/scroll-root";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { AttachmentList } from "../../issues/components/comment-card";
+import { IssuePeekAnchorScope } from "../../issues/surface/peek-context";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { PreviewSequenceProvider, collectPreviewSequence } from "../../editor";
 import type { AgentAvailability } from "@multica/core/agents";
@@ -553,23 +554,25 @@ export function ChatMessageList({
             data-role={item.kind === "live" ? "assistant" : item.message.role}
             {...(item.key === liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
           >
-            <MessageBubble
-              item={item}
-              isPending={!!pendingTaskId && item.taskId === pendingTaskId}
-              transformContent={transformContent}
-              onQuickAction={onQuickAction}
-              onEditQuickAction={onEditQuickAction}
-              quickActionsDisabled={quickActionsDisabled}
-              onRegenerateQuickActions={onRegenerateQuickActions}
-              latestAssistantMessageId={latestAssistantMessageId}
-              quickActionsPendingMessageId={quickActionsPendingMessageId}
-              starterCardsMessageId={starterCardsMessageId}
-              annotatable={!!annotations}
-              wakeup={item.kind === "message" && item.message.wakeup_id
-                ? wakeupById.get(item.message.wakeup_id)
-                : undefined}
-              createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
-            />
+            <IssuePeekAnchorScope scope={item.key}>
+              <MessageBubble
+                item={item}
+                isPending={!!pendingTaskId && item.taskId === pendingTaskId}
+                transformContent={transformContent}
+                onQuickAction={onQuickAction}
+                onEditQuickAction={onEditQuickAction}
+                quickActionsDisabled={quickActionsDisabled}
+                onRegenerateQuickActions={onRegenerateQuickActions}
+                latestAssistantMessageId={latestAssistantMessageId}
+                quickActionsPendingMessageId={quickActionsPendingMessageId}
+                starterCardsMessageId={starterCardsMessageId}
+                annotatable={!!annotations}
+                wakeup={item.kind === "message" && item.message.wakeup_id
+                  ? wakeupById.get(item.message.wakeup_id)
+                  : undefined}
+                createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
+              />
+            </IssuePeekAnchorScope>
           </div>
         )}
       />
@@ -1480,14 +1483,15 @@ function TimelineView({
   return (
     <>
       {preface.length > 0 && (
-        <RichContent
-          key="preface"
-          content={preface.map((t) => t.content ?? "").join("")}
-          attachments={attachments}
-          density="compact"
-          phase="settled"
-          className="leading-relaxed"
-        />
+        <IssuePeekAnchorScope key="preface" scope="preface">
+          <RichContent
+            content={preface.map((t) => t.content ?? "").join("")}
+            attachments={attachments}
+            density="compact"
+            phase="settled"
+            className="leading-relaxed"
+          />
+        </IssuePeekAnchorScope>
       )}
       {fold.length > 0 && (
         <OuterProcessFold
@@ -1499,14 +1503,15 @@ function TimelineView({
         />
       )}
       {narration.length > 0 && (
-        <RichContent
-          key={`narration:${narration[0]!.seq}`}
-          content={narration.map((t) => t.content ?? "").join("")}
-          attachments={attachments}
-          density="compact"
-          phase="settled"
-          className="leading-relaxed"
-        />
+        <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
+          <RichContent
+            content={narration.map((t) => t.content ?? "").join("")}
+            attachments={attachments}
+            density="compact"
+            phase="settled"
+            className="leading-relaxed"
+          />
+        </IssuePeekAnchorScope>
       )}
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
@@ -1709,12 +1714,14 @@ function MiddleTextRow({
 }) {
   return (
     <div className="py-0.5 text-caption text-muted-foreground">
-      <RichContent
-        content={item.content ?? ""}
-        attachments={attachments}
-        density="compact"
-        phase={phase}
-      />
+      <IssuePeekAnchorScope scope={`step:${item.seq}`}>
+        <RichContent
+          content={item.content ?? ""}
+          attachments={attachments}
+          density="compact"
+          phase={phase}
+        />
+      </IssuePeekAnchorScope>
     </div>
   );
 }

@@ -145,10 +145,18 @@ function useFenceGate(offset: number | undefined): {
  * IssueMentionCard; the wrapper only shields surrounding click handlers
  * (e.g. collapsed-comment expanders) from mention clicks.
  */
-function IssueMentionLink({ issueId, label }: { issueId: string; label?: string }) {
+function IssueMentionLink({
+  issueId,
+  label,
+  anchorKey,
+}: {
+  issueId: string;
+  label?: string;
+  anchorKey?: string;
+}) {
   return (
     <span className="inline align-middle" onClick={(e) => e.stopPropagation()}>
-      <IssueMentionCard issueId={issueId} fallbackLabel={label} />
+      <IssueMentionCard issueId={issueId} fallbackLabel={label} anchorKey={anchorKey} />
     </span>
   );
 }
@@ -172,13 +180,15 @@ function IssueMentionLink({ issueId, label }: { issueId: string; label?: string 
 function IdentifierIssueMentionLink({
   identifier,
   fallback,
+  anchorKey,
 }: {
   identifier: string;
   fallback: ReactNode;
+  anchorKey?: string;
 }) {
   const issue = useResolveIssueIdentifier(identifier);
   if (!issue) return <>{fallback}</>;
-  return <IssueMentionLink issueId={issue.id} label={identifier} />;
+  return <IssueMentionLink issueId={issue.id} label={identifier} anchorKey={anchorKey} />;
 }
 
 /**
@@ -244,10 +254,12 @@ function unfurlableEntityLink(
   return entity;
 }
 
-function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
+function RichLink({ href, children, node }: { href?: string; children?: ReactNode } & ExtraProps) {
   const slug = useWorkspaceSlug();
   const appOrigin = useAppOrigin();
   const attachmentLink = useOpenAttachmentLink();
+  const offset = nodeStartOffset(node);
+  const anchorKey = offset != null ? String(offset) : undefined;
   // Platform probe only: `openInNewTab` present means desktop, where native
   // anchor behavior is a dead end and every click must be intercepted. Absent
   // (web), modified clicks are left to the browser — the only way to get a
@@ -279,10 +291,11 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
           <IdentifierIssueMentionLink
             identifier={match[2]}
             fallback={match[2]}
+            anchorKey={anchorKey}
           />
         );
       }
-      return <IssueMentionLink issueId={match[2]} label={childrenToLabel(children)} />;
+      return <IssueMentionLink issueId={match[2]} label={childrenToLabel(children)} anchorKey={anchorKey} />;
     }
     if (match?.[1] === "project" && match[2]) {
       return <ProjectMentionLink projectId={match[2]} label={childrenToLabel(children)} />;
@@ -353,9 +366,9 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
     // `MUL-123` is the shape "Copy link" produces, so it is the shape most
     // pasted issue URLs carry; it needs a lookup, and keeps the link on a miss.
     return isIssueIdentifier(entity.id) ? (
-      <IdentifierIssueMentionLink identifier={entity.id} fallback={plainLink} />
+      <IdentifierIssueMentionLink identifier={entity.id} fallback={plainLink} anchorKey={anchorKey} />
     ) : (
-      <IssueMentionLink issueId={entity.id} />
+      <IssueMentionLink issueId={entity.id} anchorKey={anchorKey} />
     );
   }
   if (entity?.kind === "project") {
