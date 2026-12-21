@@ -31,9 +31,9 @@ import type {
 } from "../types/doc";
 import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
-import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
+import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
-import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
+import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, IssueWaitingSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
@@ -161,10 +161,12 @@ import type {
   CancelTaskResponse,
   Project,
   ArchiveProjectResponse,
+  ProjectCheckinStatus,
   ProjectProgressDetail,
   ProjectActivityPage,
   CreateProjectRequest,
   UpdateProjectRequest,
+  EditProjectDescriptionRequest,
   ListProjectsResponse,
   ListProjectMembersResponse,
   ListPrivateProjectsResponse,
@@ -453,6 +455,7 @@ import {
   SearchIssuesResponseSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
+  ProjectCheckinStatusSchema,
   ProjectProgressDetailSchema,
   EMPTY_PROJECT_PROGRESS_DETAIL,
   ProjectActivityPageSchema,
@@ -2038,6 +2041,19 @@ export class ApiClient {
     const parsed = parseWithFallback<IssueWakeupSummaryRow[] | null>(raw, IssueWakeupSummaryRowSchema.array(), null, { endpoint: "GET /api/issue-wakeup-summaries" });
     if (!parsed) throw new Error("Could not load wakeup summaries");
     return parsed;
+  }
+
+  async listIssueWaitingSummaries(): Promise<IssueWaitingSummaryRow[] | null> {
+    try {
+      const raw = await this.fetch<unknown>("/api/issue-waiting-summaries");
+      const parsed = parseWithFallback<IssueWaitingSummaryRow[] | null>(raw, IssueWaitingSummaryRowSchema.array(), null, { endpoint: "GET /api/issue-waiting-summaries" });
+      if (!parsed) throw new Error("Could not load waiting summaries");
+      return parsed;
+    } catch (err) {
+      // Rolling-deploy compatibility: older servers do not expose this route yet.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
   }
 
   async enableIssueWakeup(issueId: string, wakeupId: string, input: { revision: number; at?: string; rearm?: boolean }): Promise<void> {
@@ -5206,6 +5222,12 @@ export class ApiClient {
     });
   }
 
+  async fireChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/fire`, {
+      method: "POST",
+    });
+  }
+
   async listMyChatWakeups(): Promise<ChatWakeup[]> {
     let raw: unknown;
     try {
@@ -5410,6 +5432,18 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
   }
 
+  async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin`);
+    return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
+      { status: "unknown", manual: false, overdue: false }, { endpoint: "GET /api/projects/:id/checkin" });
+  }
+
+  async runProjectCheckin(id: string): Promise<ProjectCheckinStatus> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin/run`, { method: "POST" });
+    return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
+      { status: "unknown", manual: false, overdue: false }, { endpoint: "POST /api/projects/:id/checkin/run" });
+  }
+
   async getProjectProgress(id: string): Promise<ProjectProgressDetail> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/progress`);
     return parseWithFallback(raw, ProjectProgressDetailSchema, EMPTY_PROJECT_PROGRESS_DETAIL, {
@@ -5445,6 +5479,14 @@ export class ApiClient {
       body: JSON.stringify(data),
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "PUT /api/projects/:id" });
+  }
+
+  async editProjectDescription(id: string, data: EditProjectDescriptionRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/description/edits`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/description/edits" });
   }
 
   async deleteProject(id: string): Promise<void> {

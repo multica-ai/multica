@@ -1654,7 +1654,7 @@ describe("deliverable inventory freshness", () => {
 });
 
 describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
-  it("invalidates issue-wakeup-summaries on wakeup activity, issue_unread:changed, and terminal issue task events", async () => {
+  it("invalidates wakeup and waiting summaries on wakeup activity, issue_unread:changed, and issue task events", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
@@ -1662,28 +1662,47 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
       vi.mocked(ws.on).mock.calls.find(([name]) => name === event)?.[1] as (payload: unknown) => void;
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
     const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const waitingKey = ["issue-waiting-summaries", "ws-1"] as const;
     const isStale = () => qc.getQueryState(key)?.isInvalidated;
+    const isWaitingStale = () => qc.getQueryState(waitingKey)?.isInvalidated;
 
     qc.setQueryData(key, []);
+    qc.setQueryData(waitingKey, []);
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
     await new Promise((r) => setTimeout(r, 350));
     expect(isStale()).toBe(false);
+    expect(isWaitingStale()).toBe(false);
 
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await waitFor(() => {
+      expect(isStale()).toBe(true);
+      expect(isWaitingStale()).toBe(true);
+    });
 
     qc.setQueryData(key, []);
+    qc.setQueryData(waitingKey, []);
     act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await waitFor(() => {
+      expect(isStale()).toBe(true);
+      expect(isWaitingStale()).toBe(true);
+    });
 
     qc.setQueryData(key, []);
+    qc.setQueryData(waitingKey, []);
     act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await waitFor(() => {
+      expect(isStale()).toBe(true);
+      expect(isWaitingStale()).toBe(true);
+    });
+
+    qc.setQueryData(waitingKey, []);
+    act(() => onAny({ type: "task:started", payload: { task_id: "t-2", issue_id: "i-child", agent_id: "a-1" } } as never));
+    await waitFor(() => expect(isWaitingStale()).toBe(true));
 
     qc.clear();
   });
 
-  it("refreshes the summary when an issue it lists changes status (closing disables rules without wakeup activity)", async () => {
+  it("refreshes wakeup summaries when a listed issue changes status, and waiting summaries on status/parent/blocker edits", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
@@ -1691,17 +1710,29 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
       payload: unknown,
     ) => void;
     const key = ["issue-wakeup-summaries", "ws-1"] as const;
+    const waitingKey = ["issue-waiting-summaries", "ws-1"] as const;
     const isStale = () => qc.getQueryState(key)?.isInvalidated;
+    const isWaitingStale = () => qc.getQueryState(waitingKey)?.isInvalidated;
     qc.setQueryData(key, [{ issue_id: "waiting", id: "w-1", active_count: 1, event_count: 1 }]);
+    qc.setQueryData(waitingKey, []);
 
-    // An issue without rules, or an edit that is not a status change, leaves it alone.
-    act(() => handler({ issue: { id: "other", status: "done" }, status_changed: true }));
+    // An issue without rules, or an edit that is not a status change, leaves wakeup summaries alone.
     act(() => handler({ issue: { id: "waiting", title: "Renamed" }, title_changed: true }));
     await new Promise((r) => setTimeout(r, 350));
     expect(isStale()).toBe(false);
+    expect(isWaitingStale()).toBe(false);
 
+    // Status change on another issue (e.g. a child or blocker) refreshes waiting summaries immediately.
+    act(() => handler({ issue: { id: "other", status: "done" }, status_changed: true }));
+    await waitFor(() => expect(isWaitingStale()).toBe(true));
+    expect(isStale()).toBe(false);
+
+    qc.setQueryData(waitingKey, []);
     act(() => handler({ issue: { id: "waiting", status: "done" }, status_changed: true }));
-    await waitFor(() => expect(isStale()).toBe(true));
+    await waitFor(() => {
+      expect(isStale()).toBe(true);
+      expect(isWaitingStale()).toBe(true);
+    });
     qc.clear();
   });
 });

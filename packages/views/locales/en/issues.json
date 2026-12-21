@@ -1695,6 +1695,7 @@
       "property": "Waiting for {{property}} = {{value}}",
       "children_all": "Waiting for sub-issues",
       "children_stage": "Waiting for stage {{stage}}",
+      "blockers_done": "Waiting for blockers",
       "pr_checks": "Waiting for CI",
       "pr_merged": "Waiting for the PR to merge",
       "pr_conflicts": "Watching for merge conflicts",

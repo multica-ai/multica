@@ -18,8 +18,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/idna"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -356,7 +357,7 @@ func (s *Service) HandleGetClientInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !clientAllowsRedirectURI(client.RedirectUris, redirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
 		return
 	}
 
@@ -450,7 +451,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !clientAllowsRedirectURI(client.RedirectUris, req.RedirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
 		return
 	}
 
@@ -1122,25 +1123,150 @@ func validateRedirectURIs(raw []string) ([]string, error) {
 	return out, nil
 }
 
+// nonPublicRedirectPrefixes covers non-global IPv4/IPv6 ranges that Go's
+// netip.Addr predicates do not reject on their own (RFC 1122 "this network",
+// RFC 6598 CGNAT, and IPv6 transition ranges that can embed private/link-local
+// IPv4 destinations).
+var nonPublicRedirectPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+func isForbiddenHTTPSRedirectAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return false
+	}
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || !addr.IsGlobalUnicast() {
+		return true
+	}
+	for _, prefix := range nonPublicRedirectPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri targets a disallowed IP address")
+
+// Use the non-transitional UTS #46 options from the URL Standard's
+// non-strict domain-to-ASCII step. Only classify the host this way;
+// registration and OAuth matching must keep the original URI.
+var redirectIDNA = idna.New(
+	idna.MapForLookup(),
+	idna.Transitional(false),
+	idna.StrictDomainName(false),
+	idna.CheckHyphens(false),
+	idna.CheckJoiners(true),
+	idna.BidiRule(),
+)
+
+// Bound work before converting internationalized names to ASCII.
+const maxRedirectHostBytes = 1024
+
+func validateHTTPSRedirectHost(host string) error {
+	if len(host) > maxRedirectHostBytes {
+		return errors.New("https redirect_uri host is too long")
+	}
+	// Parse IP literals first so IPv6 and its zone stay intact.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isForbiddenHTTPSRedirectAddr(addr) {
+			return errForbiddenHTTPSRedirectIP
+		}
+		return nil
+	}
+	if !isASCII(host) {
+		ascii, err := redirectIDNA.ToASCII(host)
+		if err != nil || ascii == "" {
+			return errors.New("https redirect_uri has an invalid host")
+		}
+		host = ascii
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if !hostEndsInIPv4Number(host) {
+		return nil
+	}
+	// Numeric hosts must resolve unambiguously to dotted-decimal IPv4.
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.Is4() {
+		return errors.New("https redirect_uri IP addresses must use dotted-decimal notation")
+	}
+	if isForbiddenHTTPSRedirectAddr(addr) {
+		return errForbiddenHTTPSRedirectIP
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// hostEndsInIPv4Number implements the WHATWG URL "ends in a number" check: a
+// host whose last label is all digits or a 0x-prefixed hex number is parsed by
+// browsers as an IPv4 address rather than a domain name.
+func hostEndsInIPv4Number(host string) bool {
+	parts := strings.Split(host, ".")
+	if parts[len(parts)-1] == "" {
+		if len(parts) == 1 {
+			return false
+		}
+		parts = parts[:len(parts)-1]
+	}
+	last := parts[len(parts)-1]
+	if last == "" {
+		return false
+	}
+	if isAllASCII(last, "0123456789") {
+		return true
+	}
+	if strings.HasPrefix(last, "0x") {
+		return isAllASCII(last[2:], "0123456789abcdef")
+	}
+	return false
+}
+
+func isAllASCII(s, allowed string) bool {
+	for i := 0; i < len(s); i++ {
+		if !strings.ContainsRune(allowed, rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateSingleRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid redirect_uri %q", raw)
 	}
-	if u.Fragment != "" {
+	if strings.Contains(raw, "#") {
 		return errors.New("redirect_uri must not contain a fragment")
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "https":
-		host := strings.ToLower(u.Hostname())
+		host := u.Hostname()
 		if host == "" {
 			return errors.New("https redirect_uri must have a host")
 		}
-		if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
-			return errors.New("https redirect_uri cannot target private or link-local IP addresses")
-		}
-		return nil
+		return validateHTTPSRedirectHost(host)
 	case "http":
 		host := strings.ToLower(u.Hostname())
 		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
@@ -1192,7 +1318,9 @@ func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {
 	}
 	for _, u := range uris {
 		if u == candidate {
-			return true
+			// Older registrations may predate the current policy. Recheck only
+			// the selected callback, both before showing consent and on approval.
+			return validateSingleRedirectURI(candidate) == nil
 		}
 	}
 	return false

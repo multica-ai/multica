@@ -1627,6 +1627,7 @@
       "property": "{{property}} = {{value}} 대기",
       "children_all": "하위 태스크 대기",
       "children_stage": "{{stage}}단계 대기",
+      "blockers_done": "차단 이슈 대기",
       "pr_checks": "CI 대기",
       "pr_merged": "PR 병합 대기",
       "pr_conflicts": "병합 충돌 감시 중",

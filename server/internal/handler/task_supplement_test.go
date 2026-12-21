@@ -187,6 +187,8 @@ func TestTaskSupplementNegotiationFailsClosed(t *testing.T) {
 		{name: "antigravity negotiated", provider: "antigravity", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "hermes negotiated", provider: "hermes", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "mcode negotiated", provider: "mcode", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "opencode negotiated", provider: "opencode", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "opencode old daemon", provider: "opencode", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "pi old daemon", provider: "pi", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "claude old daemon", provider: "claude", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "old daemon", provider: "codex", daemonAdvertises: false, wantCapabilityRow: false},
@@ -221,7 +223,7 @@ func TestTaskSupplementCapabilityDoesNotBreakNonIssueStarts(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
 		t.Run(provider, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "supplement-no-issue", testutil.Cols{"provider": provider})
 			agentID := dbfx.Agent(t, "Supplement no issue", runtimeID)
@@ -300,7 +302,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 }
 
 func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
 		for _, status := range []string{"pending", "delivering", "delivered", "failed"} {
 			for _, ordinary := range []string{"none", "unhandled", "queued"} {
 				t.Run(provider+"/"+status+"/"+ordinary, func(t *testing.T) {

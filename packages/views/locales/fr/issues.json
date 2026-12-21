@@ -1695,6 +1695,7 @@
       "property": "Attend {{property}} = {{value}}",
       "children_all": "Attend les sous-tâches",
       "children_stage": "Attend l’étape {{stage}}",
+      "blockers_done": "Attend les bloqueurs",
       "pr_checks": "Attend la CI",
       "pr_merged": "Attend la fusion de la PR",
       "pr_conflicts": "Surveille les conflits de fusion",

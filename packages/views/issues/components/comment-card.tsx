@@ -173,10 +173,10 @@ interface CommentCardProps {
   currentUserId?: string;
   /**
    * True when the current user is a workspace owner/admin and can therefore
-   * moderate comments authored by anyone — restoring the admin override that
-   * the backend already grants at `comment.go:507-512`. Computed once in
-   * `issue-detail.tsx` and threaded down so neither this component nor
-   * `CommentRow` has to rerun the rule per row.
+   * delete comments authored by anyone. Editing stays with the author: an
+   * edit keeps the author's name and re-runs its mentions (MUL-11708).
+   * Computed once in `issue-detail.tsx` and threaded down so neither this
+   * component nor `CommentRow` has to rerun the rule per row.
    */
   canModerate?: boolean;
   onReply: (
@@ -989,8 +989,7 @@ function CommentRow({
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
   // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
-    && (isOwn || (canModerate && entry.actor_type === "member"));
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Right-click on the comment opens its ⋯ menu at the cursor; links, images
@@ -1513,8 +1512,7 @@ function CommentCardImpl({
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
   // A question and its answer are a recorded exchange the server keeps as posted.
-  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
-    && (isOwn || (canModerate && entry.actor_type === "member"));
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rowMenu = useRowMenu();

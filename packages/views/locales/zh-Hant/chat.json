@@ -48,10 +48,6 @@
     "no_projects": "還沒有專案",
     "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級",
     "queue_send_tooltip": "加入佇列",
-    "run_mode_aria": "執行中傳送方式",
-    "run_mode_steer": "插話",
-    "run_mode_steer_desc": "目前步驟結束後讀到，繼續完成原任務。",
-    "run_mode_queue": "排隊",
     "run_mode_queue_reason_skill": "包含明確 skill 的訊息會在本輪結束後單獨啟動新一輪。",
     "run_mode_queue_reason_unsupported": "目前執行不支援插話，訊息會在本輪結束後開始。"
   },
@@ -267,6 +263,11 @@
     "unarchive": "取消歸檔"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 已就緒",
+    "waiting": "還差{{name}}",
+    "due": "{{time}} 截止",
+    "wake": "立即喚醒",
+    "wake_failed": "無法立即喚醒代理程式",
     "panel_title": "喚醒",
     "panel_empty": "這個對話沒有喚醒",
     "panel_ended": "最近結束",
@@ -311,6 +312,7 @@
       "check": "定期檢查"
     },
     "divider": {
+      "manual": "喚醒回報 · 手動喚醒",
       "condition": "喚醒回報 · 條件滿足",
       "at": "喚醒回報 · 到點",
       "check": "喚醒回報 · 檢查",

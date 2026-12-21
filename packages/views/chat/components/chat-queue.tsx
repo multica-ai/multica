@@ -31,6 +31,8 @@ interface ChatQueueProps {
   /** Names the wakeup behind a queued wakeup turn. */
   wakeups?: ChatWakeup[];
   headStatus: string | undefined;
+  /** Keep the preview visible and inert during a durable draft transfer. */
+  restoring?: boolean;
   onSendNow: (taskId: string) => Promise<void> | void;
   /** Blocks "send now" independently of the head task's status — used when the
    *  caller may no longer invoke the agent, since steering a queued task
@@ -85,6 +87,7 @@ export function ChatQueue({
   headStatus,
   onSendNow,
   sendNowDisabled = false,
+  restoring = false,
   onEdit,
   onRemove,
   onClear,
@@ -153,6 +156,8 @@ export function ChatQueue({
           <div className={CHAT_COLUMN}>
             <section
               data-slot="chat-queue"
+              inert={restoring || undefined}
+              aria-busy={restoring || undefined}
               aria-label={t(($) => $.queue.title, { count: tasks.length })}
               className="mx-3 overflow-hidden rounded-lg border border-surface-border bg-surface pb-4"
             >

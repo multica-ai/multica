@@ -113,7 +113,7 @@
     "view_notebook": "笔记本",
     "spreadsheet_sheets": "工作表",
     "spreadsheet_truncated": "仅显示前 {{max}} 行",
-    "docx_empty": "该文档为空。",
+    "docx_frame_title": "Word 文档预览",
     "archive_empty": "该压缩包为空。",
     "archive_filter": "筛选文件...",
     "archive_no_matches": "没有匹配的文件",

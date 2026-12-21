@@ -50,10 +50,6 @@
     "no_projects": "Aucun projet pour l'instant",
     "project_context_unsupported": "La description du projet ne s'appliquera pas — le daemon de cet agent doit être mis à jour",
     "queue_send_tooltip": "Mettre en file",
-    "run_mode_aria": "Mode d’envoi pendant l’exécution",
-    "run_mode_steer": "Guider",
-    "run_mode_steer_desc": "Lu après l’étape en cours sans arrêter l’exécution.",
-    "run_mode_queue": "File",
     "run_mode_queue_reason_skill": "Les messages incluant une skill explicite s’exécutent dans un nouveau tour.",
     "run_mode_queue_reason_unsupported": "Cette exécution ne prend pas en charge le guidage en cours ; le message démarrera ensuite."
   },
@@ -272,6 +268,11 @@
     "delete": "Supprimer la discussion"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} prêts",
+    "waiting": "En attente de {{name}}",
+    "due": "Échéance {{time}}",
+    "wake": "Réveiller",
+    "wake_failed": "Impossible de réveiller l’agent",
     "panel_title": "Réveils",
     "panel_empty": "Aucun réveil dans cette conversation",
     "panel_ended": "Terminés récemment",
@@ -316,6 +317,7 @@
       "check": "Vérification régulière"
     },
     "divider": {
+      "manual": "Retour pour faire le point · réveil manuel",
       "condition": "Retour pour faire le point · c'est arrivé",
       "at": "Retour pour faire le point · rappel",
       "check": "Retour pour faire le point · vérification",

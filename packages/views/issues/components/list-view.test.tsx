@@ -215,6 +215,7 @@ function renderListView(
   statuses: IssueStatusEntry[] = [],
   scrollAdapter: ScrollRestorationAdapter = { get: () => undefined },
   onCreateIssue?: (defaults: IssueCreateDefaults) => void,
+  compact = false,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -229,6 +230,7 @@ function renderListView(
               issues={issues}
               visibleStatuses={visibleStatuses}
               statusPagination={PAGINATION}
+              compact={compact}
               onMoveIssue={onMoveIssue}
               onCreateIssue={onCreateIssue}
             />
@@ -313,6 +315,35 @@ describe("ListView status header collapse", () => {
     await user.click(trigger);
 
     expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
+  });
+
+  it("keeps collapsed non-empty groups visible in compact mode even when their rows are unloaded (MUL-11612)", async () => {
+    const user = userEvent.setup();
+    mockViewState.listCollapsedStatuses = ["todo"];
+    const { container } = renderListView(
+      [],
+      ["backlog", "todo", "cancelled"],
+      vi.fn(),
+      [],
+      { get: () => undefined },
+      undefined,
+      true,
+    );
+
+    // `backlog` has total 0 so compact mode hides it; `todo` (collapsed, 0 loaded rows,
+    // total 2) and `cancelled` (total 1) stay rendered by server facet totals.
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="issue-group-header"]'),
+    ).map((el) => el.dataset.status);
+    expect(headers).toEqual(["todo", "cancelled"]);
+
+    // Clicking the collapsed `todo` header expands it without toggling hidden `backlog`.
+    const todoTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-status="todo"] button[aria-expanded]',
+    );
+    expect(todoTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(todoTrigger!);
+    expect(mockViewState.listCollapsedStatuses).toEqual([]);
   });
 
   it("still collapses after a drag is cancelled instead of dropped", async () => {
