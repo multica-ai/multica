@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@multica/core/api/errors";
+import { createChatStore, registerChatStore, useChatStore, useRecentContextStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { defaultQueryRetry } from "@multica/core/query-client";
 import type { ChatSession } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -23,11 +25,13 @@ registerChatStore(
   }),
 );
 
-// The header is what's under test, so the conversation body, composer and
-// network layer are stubbed; requests stay pending forever.
+const context = vi.hoisted(() => ({ getIssue: vi.fn(), getProject: vi.fn(), pathname: "/ws-1/docs" }));
+// Leave unrelated requests pending while exercising the real context queries.
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: new Proxy({}, { get: () => () => new Promise(() => {}) }),
+  api: new Proxy({}, {
+    get: (_, key) => key === "getIssue" || key === "getProject" ? context[key] : () => new Promise(() => {}),
+  }),
 }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
@@ -58,12 +62,19 @@ vi.mock("./use-chat-resize", () => ({
     startDrag: () => {},
   }),
 }));
-vi.mock("./use-chat-context-items", () => ({ useChatContextItems: () => [] }));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ pathname: context.pathname, searchParams: new URLSearchParams() }),
+}));
 vi.mock("./chat-window-messages", () => ({ ChatWindowMessages: () => null }));
 vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null }));
-const chatInputProps = vi.hoisted(() => ({ last: null as { hidden?: boolean } | null }));
+type ChatInputProps = {
+  hidden?: boolean;
+  contextItems?: { id: string; label: string }[];
+  pageContext?: { id: string };
+};
+const chatInputProps = vi.hoisted(() => ({ last: null as ChatInputProps | null }));
 vi.mock("./chat-input", () => ({
-  ChatInput: (props: { hidden?: boolean }) => {
+  ChatInput: (props: ChatInputProps) => {
     chatInputProps.last = props;
     return null;
   },
@@ -95,7 +106,7 @@ const session: ChatSession = {
 };
 
 function renderWindow() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: defaultQueryRetry, retryDelay: 0 } } });
   qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [session]);
   return render(
     <QueryClientProvider client={qc}>
@@ -110,6 +121,83 @@ beforeEach(() => {
   resize.isAtMax = false;
   act(() => {
     useChatStore.setState({ isOpen: true, isExpanded: false, activeSessionId: session.id });
+  });
+});
+
+describe("ChatWindow recent context", () => {
+  afterEach(() => {
+    context.getIssue.mockReset();
+    context.getProject.mockReset();
+    context.pathname = "/ws-1/docs";
+    useRecentContextStore.setState({ byWorkspace: {} });
+  });
+
+  it("loads recent details only while open and keeps the current page when minimized", async () => {
+    const { recordVisit } = useRecentContextStore.getState();
+    recordVisit("ws-1", { type: "issue", id: "recent" });
+    recordVisit("ws-1", { type: "project", id: "project" });
+    context.getIssue.mockImplementation(async (id: string) => ({ id, identifier: id === "recent" ? "MUL-1" : "MUL-2" }));
+    context.getProject.mockResolvedValue({ id: "project", title: "Roadmap" });
+    useChatStore.setState({ isOpen: false });
+    renderWindow();
+    expect(context.getIssue).not.toHaveBeenCalled();
+    expect(context.getProject).not.toHaveBeenCalled();
+
+    context.pathname = "/ws-1/issues/current";
+    act(() => useChatStore.setState({ isOpen: true }));
+    await waitFor(() => expect(chatInputProps.last?.contextItems?.map((item) => item.label))
+      .toEqual(["MUL-2", "Roadmap", "MUL-1"]));
+    fireEvent.click(screen.getByRole("button", { name: enChat.window.minimize_tooltip }));
+    act(() => recordVisit("ws-1", { type: "issue", id: "later" }));
+    expect(context.getIssue).not.toHaveBeenCalledWith("later");
+    expect(chatInputProps.last?.pageContext?.id).toBe("current");
+  });
+
+  it("forgets missing mentions without retrying or pruning another workspace", async () => {
+    const { recordVisit } = useRecentContextStore.getState();
+    recordVisit("ws-1", { type: "issue", id: "gone", label: "Old" });
+    recordVisit("ws-1", { type: "project", id: "removed" });
+    recordVisit("ws-2", { type: "issue", id: "gone" });
+    const missing = new ApiError("missing", 404, "Not Found");
+    context.getIssue.mockRejectedValue(missing);
+    context.getProject.mockRejectedValue(missing);
+    renderWindow();
+    await waitFor(() => expect(useRecentContextStore.getState().byWorkspace["ws-1"]).toBeUndefined());
+    expect(useRecentContextStore.getState().byWorkspace["ws-2"]).toHaveLength(1);
+    expect(chatInputProps.last?.contextItems).toEqual([]);
+    act(() => useChatStore.setState({ isOpen: false }));
+    act(() => useChatStore.setState({ isOpen: true }));
+    expect(context.getIssue).toHaveBeenCalledTimes(1);
+    expect(context.getProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up a late 404 after minimizing without fetching the next visit", async () => {
+    const { recordVisit } = useRecentContextStore.getState();
+    recordVisit("ws-1", { type: "issue", id: "gone" });
+    const pending = Promise.withResolvers<never>();
+    context.getIssue.mockReturnValue(pending.promise);
+    renderWindow();
+    act(() => useChatStore.setState({ isOpen: false }));
+    act(() => recordVisit("ws-1", { type: "issue", id: "new" }));
+    pending.reject(new ApiError("gone", 404, "Not Found"));
+    await waitFor(() => expect(useRecentContextStore.getState().byWorkspace["ws-1"]?.map((item) => item.id))
+      .toEqual(["new"]));
+    expect(context.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries transient failures and retains rate-limited mentions", async () => {
+    const { recordVisit } = useRecentContextStore.getState();
+    recordVisit("ws-1", { type: "issue", id: "retry" });
+    recordVisit("ws-1", { type: "project", id: "limited", label: "Saved" });
+    context.getIssue.mockRejectedValueOnce(new ApiError("busy", 503, "Unavailable"))
+      .mockResolvedValueOnce({ id: "retry", identifier: "MUL-2" });
+    context.getProject.mockRejectedValue(new ApiError("limited", 429, "Too Many Requests"));
+    renderWindow();
+    await waitFor(() => expect(chatInputProps.last?.contextItems?.map((item) => item.label))
+      .toEqual(["Saved", "MUL-2"]));
+    expect(context.getIssue).toHaveBeenCalledTimes(2);
+    expect(context.getProject).toHaveBeenCalledTimes(1);
+    expect(useRecentContextStore.getState().byWorkspace["ws-1"]).toHaveLength(2);
   });
 });
 
