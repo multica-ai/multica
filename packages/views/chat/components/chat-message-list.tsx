@@ -791,12 +791,15 @@ export function ChatMessageList({
         skipAnimationFrameInResizeObserver
         data={renderItems}
         firstItemIndex={firstIndex}
-        // Open pinned to the newest message (unless restoring a saved mid-thread position).
+        // Open pinned to the newest message, or pass numeric 0 + initialScrollTop
+        // when restoring a saved mid-thread offset (never `undefined`, which
+        // crashes react-virtuoso's `typeof t === "number" ? t : t.index`).
         initialTopMostItemIndex={
-          shouldRestoreSavedScroll
-            ? undefined
-            : { index: "LAST", align: "end" }
+          shouldRestoreSavedScroll ? 0 : { index: "LAST", align: "end" }
         }
+        {...(shouldRestoreSavedScroll && savedScroll
+          ? { initialScrollTop: savedScroll.scrollTop }
+          : {})}
         increaseViewportBy={{ top: 400, bottom: 600 }}
         atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
         // Follow rapid streamed output only while Virtuoso says the reader is
@@ -892,7 +895,7 @@ export function ChatMessageList({
         onJumpToBottom={jumpToLiveEnd.jump}
       />
     )}
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
       <AnimatePresence initial={false}>
         {jumpToLiveEnd.visible && (
           <JumpToLiveEndButton
