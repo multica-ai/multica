@@ -74,8 +74,10 @@ Quando o responsável da tarefa já é um agente, comentários de membros já o 
 
 ## Depois que o despertar dispara [#after-wake]
 
-- O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e termina com um comentário. O comentário traz uma marcação "Despertar" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
-- Quando uma verificação periódica, ou uma regra de evento repetida, não encontra nada que exija resposta, o agente pode encerrar com uma **verificação silenciosa**: sem comentário, apenas uma nota na linha do tempo da tarefa e no histórico de disparos da regra. Verificações silenciosas consecutivas são agrupadas em uma única entrada na linha do tempo. Regras únicas, condições da plataforma, regras do sistema, despertares por prazo expirado e execuções que receberam outro despertar continuam exigindo comentário.
+- O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e normalmente publica um comentário ao terminar. O comentário traz uma marcação "Retomada" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
+- Quando uma verificação periódica ou uma regra de evento recorrente não encontra nada que exija resposta, o agente pode fazer uma **verificação silenciosa**. A nota fica no histórico da regra. Quando a execução termina sem comentário, a nota substitui as linhas do gatilho e da execução na linha do tempo.
+- Verificações silenciosas automáticas consecutivas do mesmo agente e da mesma regra aparecem em uma linha com a nota mais recente. Cada verificação iniciada com **Acionar agora** aparece em uma linha separada com o nome de quem a iniciou.
+- Regras de uso único, condições da plataforma, regras do sistema e despertares por prazo expirado exigem um comentário. O agente também precisa responder se outro despertar entrar na execução ou se alguém enviar um comentário com **Adicionar à execução atual**.
 - Os próprios comentários e alterações do agente na tarefa nunca o despertam.
 - Se o mesmo agente já tiver uma execução aguardando início na tarefa, o despertar se junta a essa execução em vez de criar outra.
 
@@ -102,7 +104,7 @@ A seção Despertares na barra lateral da tarefa lista as regras dela: a condiç
 | Ação | Resultado |
 |---|---|
 | Desligar o interruptor nos detalhes | Interrompe despertares futuros e retira da fila execuções que ainda não começaram. Uma execução já iniciada continua; pare-a pelo log de execução se precisar. |
-| **Despertar agora** | Desperta o agente uma vez imediatamente, sem esperar a condição. |
+| **Acionar agora** | Desperta o agente uma vez imediatamente, sem esperar a condição. |
 | Editar a instrução | Afeta apenas despertares futuros; uma execução em andamento não muda. |
 | **Excluir** | A regra não desperta mais ninguém. Execuções que ainda não começaram são retiradas; as já iniciadas continuam. |
 | **Ativar novamente** / **Definir novo horário** | Reativa uma regra única após ela disparar. Uma regra única em horário marcado precisa de um novo horário. |
@@ -173,7 +175,7 @@ Para gerenciar regras existentes:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Desliga a regra e retira execuções que ainda não começaram |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Desperta o agente uma vez agora |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Exclui a regra e retira execuções que ainda não começaram |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Encerra silenciosamente uma verificação periódica ou regra de evento repetida quando não há nada que precise de resposta; só uma execução iniciada por essa regra (sem prazo expirado nem outro despertar unido) pode chamá-lo |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Registrar uma verificação silenciosa com uma nota de 1 a 500 caracteres. Só uma execução iniciada por esta regra e que atenda aos critérios acima pode fazer isso. Se `update` substituir a regra, a execução anterior precisa publicar um comentário. |
 
 `list`, `get` e `runs` imprimem uma tabela com `--output table`. Para outros comandos, consulte [Usando a CLI](/cli).
 
