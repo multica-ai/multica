@@ -1,6 +1,7 @@
 import { createRef } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,8 @@ import { ProjectWakeupControl } from "./project-wakeup-control";
 
 const api = vi.hoisted(() => ({
   updateProject: vi.fn(),
+  getProjectCheckin: vi.fn(),
+  runProjectCheckin: vi.fn(),
   cancelChatWakeup: vi.fn(),
   fireChatWakeup: vi.fn(),
   retryChatWakeup: vi.fn(),
@@ -109,6 +112,7 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.getProjectCheckin.mockResolvedValue({ status: "idle" });
 });
 
 describe("Project wakeups", () => {
@@ -131,7 +135,7 @@ describe("Project wakeups", () => {
   it("does not count issues, ended rules or check-ins and preserves the cadence when turning off", async () => {
     const { trigger } = mount([conditional, timed, failed]);
     expect(trigger).toHaveAccessibleName("Wakeups · 2 follow-ups · Check-in every 4 hr");
-    fireEvent.click(await screen.findByRole("switch", { name: "Project check-in" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       checkin_enabled: false,
       checkin_interval_seconds: 14400,
@@ -201,5 +205,90 @@ describe("Project wakeups", () => {
     fireEvent.click(toggle);
     expect(api.updateProject).not.toHaveBeenCalled();
     expect(screen.queryByRole("tab")).toBeNull();
+  });
+});
+
+describe("Manual project check-ins", () => {
+  const started = { status: "running", manual: true, at: new Date().toISOString() };
+
+  it("runs once while automatic check-ins are paused and picks up the result on reopen", async () => {
+    const { trigger } = mount([conditional], { checkin_enabled: false, checkin_paused_reason: "idle_paused" });
+    const button = await screen.findByTestId("project-checkin-run");
+    await waitFor(() => expect(button).toBeEnabled());
+    api.runProjectCheckin.mockResolvedValueOnce(started);
+    api.getProjectCheckin.mockResolvedValue(started);
+    fireEvent.click(button);
+    await screen.findByText("Running...");
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(api.runProjectCheckin).toHaveBeenCalledTimes(1);
+    expect(api.runProjectCheckin).toHaveBeenCalledWith("project");
+    expect(api.updateProject).not.toHaveBeenCalled();
+    expect(api.fireChatWakeup).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByTestId("project-checkin-run")).toBeNull());
+    api.getProjectCheckin.mockResolvedValue({ ...started, status: "silent" });
+    fireEvent.click(trigger);
+    await screen.findByText(/Manual .*No report needed/);
+    expect(screen.getByRole("switch")).not.toBeChecked();
+    expect(screen.getByText(projects.wakeup.idle)).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(api.runProjectCheckin).toHaveBeenCalledTimes(1);
+  });
+
+  it("verifies a stale schedule before showing overdue and preserves the warning after success", async () => {
+    const old = new Date(0).toISOString();
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: new Date(Date.now() + 60_000).toISOString() });
+    mount([], { checkin_next_at: old });
+    await waitFor(() => expect(screen.getByTestId("project-checkin-run")).toBeEnabled());
+    expect(screen.queryByText(projects.wakeup.overdue)).toBeNull();
+    api.runProjectCheckin.mockResolvedValue({ ...started, next_at: old, overdue: true });
+    api.getProjectCheckin.mockResolvedValue({ ...started, status: "silent", next_at: old, overdue: true });
+    fireEvent.click(screen.getByTestId("project-checkin-run"));
+    await screen.findByText(/Manual .*No report needed/);
+    expect(screen.getByText(projects.wakeup.overdue)).toBeInTheDocument();
+  });
+
+  it("reflects a scheduled run in progress without requesting another", async () => {
+    api.getProjectCheckin.mockResolvedValue({ ...started, manual: false });
+    mount([]);
+    await screen.findByText(/Started /);
+    expect(screen.getByTestId("project-checkin-run")).toBeDisabled();
+    expect(api.runProjectCheckin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["chat_busy", projects.wakeup.busy],
+    ["lead_offline", projects.wakeup.outcomes.skipped_offline],
+  ])("explains %s and retries only on request", async (code, message) => {
+    api.runProjectCheckin.mockRejectedValueOnce(new ApiError(code, 409, "Conflict", { code }));
+    mount([]);
+    const button = await screen.findByTestId("project-checkin-run");
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText(message);
+    expect(button).toHaveTextContent("Retry");
+    expect(api.runProjectCheckin).toHaveBeenCalledTimes(1);
+    api.runProjectCheckin.mockResolvedValueOnce(started);
+    api.getProjectCheckin.mockResolvedValue(started);
+    fireEvent.click(button);
+    await screen.findByText("Running...");
+    expect(api.runProjectCheckin).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the saved brief even with automatic check-ins off", async () => {
+    api.getProjectCheckin.mockResolvedValue({ ...started, status: "reported", message_id: "reply", brief: "Choose a release." });
+    mount([], { checkin_enabled: false });
+    fireEvent.click(await screen.findByText("View brief"));
+    expect(await screen.findByText("Choose a release.")).toBeInTheDocument();
+    expect(api.runProjectCheckin).not.toHaveBeenCalled();
+  });
+
+  it("hides the action after loss of permission", async () => {
+    api.getProjectCheckin.mockRejectedValue(new ApiError("Forbidden", 403, "Forbidden"));
+    mount([]);
+    await screen.findByText(projects.wakeup.unavailable);
+    expect(screen.queryByTestId("project-checkin-run")).toBeNull();
+    expect(api.runProjectCheckin).not.toHaveBeenCalled();
   });
 });

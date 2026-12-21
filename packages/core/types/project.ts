@@ -91,6 +91,17 @@ export interface ProjectProgressForecast {
   weekly_velocity: number;
 }
 
+export interface ProjectCheckinStatus {
+  status: "idle" | "running" | "silent" | "reported" | "failed" | "timeout" | "offline" | "cancelled" | "unknown";
+  manual: boolean;
+  failure_reason?: string;
+  at?: string;
+  message_id?: string;
+  brief?: string;
+  next_at?: string;
+  overdue: boolean;
+}
+
 export interface ProjectProgressDetail {
   progress: ProjectProgress;
   by_assignee: ProjectProgressAssignee[];
