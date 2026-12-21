@@ -524,6 +524,7 @@ export function useChatController(opts?: {
     enabled: isActive,
     pendingTask: workspace.conversation.pendingTask,
     pendingTaskLoading: workspace.conversation.pendingTaskLoading,
+    optimisticMessages: workspace.conversation.optimisticMessages,
   });
 
   const conversation = {

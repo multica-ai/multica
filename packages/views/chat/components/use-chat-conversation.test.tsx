@@ -410,7 +410,15 @@ describe("useChatConversation shared engine", () => {
     qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
 
     let hasDraft = true;
-    const inputRef = { current: { hasDraft: () => hasDraft } };
+    const inputRef = {
+      current: {
+        hasDraft: () => hasDraft,
+        focus: () => {},
+        focusAndInsertText: () => {},
+        uploadFiles: () => {},
+        containsNode: () => false,
+      },
+    };
 
     const { result, rerender } = renderConversation(qc, {
       sessionId: SESSION_ID,

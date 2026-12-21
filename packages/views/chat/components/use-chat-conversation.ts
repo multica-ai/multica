@@ -37,6 +37,7 @@ import {
 import { useChatDraftRestore } from "./use-chat-draft-restore";
 import { useChatTaskActions } from "./use-chat-task-actions";
 import type { ChatInputHandle } from "./chat-input";
+import { markSteeredMessageId } from "./chat-view-memory";
 import { createLogger } from "@multica/core/logger";
 import type {
   Agent,
@@ -60,6 +61,37 @@ export const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 const EMPTY_WAKEUPS: ChatWakeup[] = [];
 const EMPTY_QUEUED_TASKS: ChatQueuedTask[] = [];
 const EMPTY_MESSAGE_PAGES: readonly ChatMessagesPage[] = [];
+const NEW_SESSION_OPTIMISTIC_KEY = "__new__";
+
+export interface OptimisticChatEntry {
+  id: string;
+  sessionKey: string;
+  kind: "message" | "queued";
+  message: ChatMessage;
+  createdAt: string;
+}
+
+function preloadAttachmentImages(attachments: readonly Attachment[]): void {
+  if (typeof Image === "undefined") return;
+  for (const att of attachments) {
+    if (!att.content_type?.startsWith("image/")) continue;
+    const src = att.url || att.download_url || att.markdown_url;
+    if (!src) continue;
+    const img = new Image();
+    img.src = src;
+  }
+}
+
+export function mergeOptimisticMessages(
+  messages: ChatMessage[],
+  optimisticMessages: readonly ChatMessage[],
+): ChatMessage[] {
+  if (optimisticMessages.length === 0) return messages;
+  const existingIds = new Set(messages.map((m) => m.id));
+  const extra = optimisticMessages.filter((m) => !existingIds.has(m.id));
+  if (extra.length === 0) return messages;
+  return [...messages, ...extra];
+}
 
 export type ChatStatusBannerKind =
   | "access_revoked"
@@ -206,11 +238,13 @@ export function useChatSessionMessages({
   enabled = true,
   pendingTask,
   pendingTaskLoading = false,
+  optimisticMessages = [],
 }: {
   sessionId: string | null;
   enabled?: boolean;
   pendingTask: ChatPendingTask | null | undefined;
   pendingTaskLoading?: boolean;
+  optimisticMessages?: readonly ChatMessage[];
 }) {
   const {
     data: rawMessagePages,
@@ -232,10 +266,17 @@ export function useChatSessionMessages({
   );
 
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const showSkeleton = Boolean(sessionId) && (messagesLoading || pendingTaskLoading);
+  const showSkeleton =
+    Boolean(sessionId) &&
+    optimisticMessages.length === 0 &&
+    (messagesLoading || pendingTaskLoading);
   const messages = useMemo(
-    () => hideQueuedChatMessages(allMessages, pendingTask ?? undefined),
-    [allMessages, pendingTask],
+    () =>
+      mergeOptimisticMessages(
+        hideQueuedChatMessages(allMessages, pendingTask ?? undefined),
+        optimisticMessages,
+      ),
+    [allMessages, optimisticMessages, pendingTask],
   );
   const visibleMessages = useMemo(
     () => messages.filter(isVisibleChatMessage),
@@ -365,12 +406,72 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const isAgentRuntimeRequired = Boolean(agent && !isAgentRuntimeBound);
   const uploadEnabled = Boolean(agent) && !inputDisabled && !inputNoAgent;
 
-  const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
+  const { data: rawPendingTask, isLoading: pendingTaskLoading } = useQuery(
     pendingChatTaskOptions(sessionId ?? ""),
   );
-  const pendingTaskId = pendingTask?.task_id ?? null;
 
-  usePendingChatTurnPolling(wsId, sessionId ?? "", isActive ? pendingTaskId : null);
+  // Optimistic send state: renders newly submitted user bubbles (and queued
+  // follow-ups or initial thinking pill) at 0ms while HTTP is in flight, then
+  // hands off seamlessly to the server-acknowledged cache entry.
+  const optimisticSeqRef = useRef(0);
+  const [optimisticEntries, setOptimisticEntries] = useState<OptimisticChatEntry[]>([]);
+  const [lastSentAnchor, setLastSentAnchor] = useState<{
+    id: string;
+    sessionKey: string;
+  } | null>(null);
+  const currentSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+
+  const sessionOptimisticMessages = useMemo(() => {
+    const matched = optimisticEntries.filter(
+      (entry) => entry.sessionKey === currentSessionKey && entry.kind === "message",
+    );
+    return matched.length > 0 ? matched.map((entry) => entry.message) : [];
+  }, [currentSessionKey, optimisticEntries]);
+
+  const sessionOptimisticQueued = useMemo<ChatQueuedTask[]>(() => {
+    const matched = optimisticEntries.filter(
+      (entry) => entry.sessionKey === currentSessionKey && entry.kind === "queued",
+    );
+    return matched.map((entry) => ({
+      task_id: entry.id,
+      status: "queued",
+      created_at: entry.createdAt,
+      message_id: entry.id,
+      content: entry.message.content,
+    }));
+  }, [currentSessionKey, optimisticEntries]);
+
+  const pendingTask = useMemo<ChatPendingTask | null | undefined>(() => {
+    const firstOptimisticMsg = optimisticEntries.find(
+      (entry) => entry.sessionKey === currentSessionKey && entry.kind === "message",
+    );
+    if (rawPendingTask?.task_id) {
+      if (sessionOptimisticQueued.length === 0) return rawPendingTask;
+      return {
+        ...rawPendingTask,
+        queued_tasks: [...(rawPendingTask.queued_tasks ?? []), ...sessionOptimisticQueued],
+      };
+    }
+    if (firstOptimisticMsg) {
+      return {
+        ...rawPendingTask,
+        task_id: firstOptimisticMsg.id,
+        status: "queued",
+        created_at: firstOptimisticMsg.createdAt,
+        queued_tasks: sessionOptimisticQueued.length > 0 ? sessionOptimisticQueued : rawPendingTask?.queued_tasks,
+      };
+    }
+    return rawPendingTask;
+  }, [currentSessionKey, optimisticEntries, rawPendingTask, sessionOptimisticQueued]);
+
+  const pendingTaskId = pendingTask?.task_id ?? null;
+  const serverPendingTaskId = rawPendingTask?.task_id ?? null;
+
+  usePendingChatTurnPolling(
+    wsId,
+    sessionId ?? "",
+    isActive && isTaskMessageTaskId(serverPendingTaskId) ? serverPendingTaskId : null,
+  );
 
   const { data: rawWakeups } = useQuery(chatWakeupsOptions(sessionId ?? ""));
   const wakeups = sessionId ? rawWakeups ?? EMPTY_WAKEUPS : EMPTY_WAKEUPS;
@@ -623,7 +724,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         });
         return false;
       }
-      if (pendingTaskId && pendingTask?.supports_queue !== true) {
+      if (serverPendingTaskId && rawPendingTask?.supports_queue !== true) {
         apiLogger.warn("sendChatMessage skipped: server does not support follow-up queues", {
           sessionId,
         });
@@ -645,7 +746,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
-      const isFirstTurnSend = !pendingTaskId || !isTaskMessageTaskId(pendingTaskId);
+      const isFirstTurnSend = !serverPendingTaskId || !isTaskMessageTaskId(serverPendingTaskId);
       const sendAttempt: InFlightSendAttempt | null = isFirstTurnSend
         ? { sessionId, stopRequested: false }
         : null;
@@ -654,12 +755,43 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         setInFlightSend({ attempt: sendAttempt, sessionId, stopping: false });
       }
 
+      // 0ms optimistic render + attachment image preload (A1).
+      preloadAttachmentImages(draftAttachments);
+      const originSessionKey = `${wsId}:${sessionId ?? NEW_SESSION_OPTIMISTIC_KEY}`;
+      const optimisticId = `optimistic:${++optimisticSeqRef.current}:${Date.now()}`;
+      const optimisticCreatedAt = new Date().toISOString();
+      const isOptimisticQueue = Boolean(serverPendingTaskId && sendOptions?.queue === true);
+      const optimisticEntry: OptimisticChatEntry = {
+        id: optimisticId,
+        sessionKey: originSessionKey,
+        kind: isOptimisticQueue ? "queued" : "message",
+        createdAt: optimisticCreatedAt,
+        message: {
+          id: optimisticId,
+          chat_session_id: sessionId ?? "",
+          role: "user",
+          content: finalContent,
+          task_id: null,
+          created_at: optimisticCreatedAt,
+          attachments: draftAttachments,
+        },
+      };
+      setOptimisticEntries((prev) => [...prev, optimisticEntry]);
+      if (!isOptimisticQueue) {
+        setLastSentAnchor({ id: optimisticId, sessionKey: originSessionKey });
+      }
+
+      const clearOptimistic = () => {
+        setOptimisticEntries((prev) => prev.filter((e) => e.id !== optimisticId));
+      };
+
       try {
         let targetSessionId: string | null = sessionId;
         if (ensureSession) {
           try {
             targetSessionId = await ensureSession();
           } catch (err) {
+            clearOptimistic();
             apiLogger.error("sendChatMessage.ensureSession.error", err);
             const reason = dispatchReasonCode(err);
             toast.error(
@@ -675,10 +807,12 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           }
         }
         if (!targetSessionId) {
+          clearOptimistic();
           apiLogger.warn("sendChatMessage aborted: missing target sessionId");
           return false;
         }
         if (isNewSession && sendAttempt?.stopRequested) {
+          clearOptimistic();
           apiLogger.info("sendChatMessage.aborted before dispatch (stopped during session creation)", {
             sessionId: targetSessionId,
           });
@@ -692,6 +826,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
             workspace: { workspaceId: wsId },
           });
         } catch (err) {
+          clearOptimistic();
           apiLogger.error("sendChatMessage.error", { sessionId: targetSessionId, err });
           const reason = dispatchReasonCode(err);
           toast.error(
@@ -721,6 +856,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           created_at: result.message_created_at ?? result.created_at,
           attachments: draftAttachments,
         };
+        if (result.steered === true) {
+          markSteeredMessageId(result.message_id);
+        }
         upsertChatMessageToCaches(qc, targetSessionId, sent, { seedIfMissing: true });
         if (result.steered !== true) {
           seedAcceptedPendingTask(qc, targetSessionId, {
@@ -732,6 +870,15 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
             queued: result.queued,
             queue_after_task_id: result.queue_after_task_id,
           });
+        }
+        // Hand off seamlessly from optimistic bubble to authoritative row.
+        clearOptimistic();
+        if (!isOptimisticQueue && result.queued !== true) {
+          setLastSentAnchor((prev) =>
+            prev?.id === optimisticId
+              ? { id: result.message_id, sessionKey: `${wsId}:${targetSessionId}` }
+              : prev,
+          );
         }
 
         const stillInSourceWorkspace = getCurrentWsId() === wsId;
@@ -790,9 +937,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       isAgentRuntimeBound,
       isReadOnly,
       onSendAccepted,
-      pendingTask?.supports_queue,
-      pendingTaskId,
       qc,
+      rawPendingTask?.supports_queue,
+      serverPendingTaskId,
       sessionId,
       t,
       wsId,
@@ -806,6 +953,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       inFlight.stopRequested = true;
       setInFlightSend((current) =>
         current?.attempt === inFlight ? { ...current, stopping: true } : current,
+      );
+      setOptimisticEntries((prev) =>
+        prev.filter((entry) => entry.sessionKey !== currentSessionKey),
       );
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
@@ -821,7 +971,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       restoreDraftToInput: true,
       source: "active-input",
     });
-  }, [cancelChatTask, pendingTaskId, sessionId]);
+  }, [cancelChatTask, currentSessionKey, pendingTaskId, sessionId]);
 
   return {
     wsId,
@@ -856,7 +1006,13 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     inputRef,
     queuedTasks,
     displayQueuedTasks,
+    editingQueuedTaskId: editingQueuedTask?.task_id ?? null,
     isRestoringQueuedEdit: Boolean(editingQueuedTask),
+    optimisticMessages: sessionOptimisticMessages,
+    anchorMessageId:
+      lastSentAnchor && lastSentAnchor.sessionKey === currentSessionKey
+        ? lastSentAnchor.id
+        : null,
     restoreDraftRequest,
     restoreDeferredMessage,
     handleRestoreDraftApplied,
@@ -894,6 +1050,7 @@ export function useChatConversation(options: UseChatConversationOptions) {
     enabled: keepMessagesLoaded || core.isActive,
     pendingTask: core.pendingTask,
     pendingTaskLoading: core.pendingTaskLoading,
+    optimisticMessages: core.optimisticMessages,
   });
 
   return {
