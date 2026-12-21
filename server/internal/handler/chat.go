@@ -870,7 +870,7 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 // Chat Messages
 
 type SendChatMessageRequest struct {
-	Steer         bool     `json:"steer"`
+	service.ChatSendMode
 	SubmissionID  *string  `json:"submission_id"`
 	Content       string   `json:"content"`
 	AttachmentIDs []string `json:"attachment_ids"`
@@ -932,7 +932,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 			return
 		}
-		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		response, err := h.TaskService.LookupDirectChatSubmission(r.Context(), session, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
 		if err != nil {
 			h.writeChatSubmissionError(w, err)
 			return
@@ -1032,9 +1032,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// resolved above for the invoke gate.
 	var sent *service.DirectChatSendResult
 	if submissionID.Valid {
-		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessageWithSubmission(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, req.ChatSendMode)
 	} else {
-		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
 	}
 	if err != nil {
 		switch {
@@ -1136,6 +1136,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		TaskID:           uuidToString(task.ID),
 		SupportsQueue:    true,
 		Queued:           sent.Queued,
+		QueueAfterTaskID: sent.QueueAfterTaskID,
 		Steered:          sent.Steered,
 		MessageTaskID:    uuidToString(msg.TaskID),
 		MessageCreatedAt: timestampToString(msg.CreatedAt),
@@ -1437,12 +1438,13 @@ func waitReasonForStatus(status string, reason pgtype.Text) string {
 }
 
 type QueuedChatTaskResponse struct {
-	TaskID      string `json:"task_id"`
-	Status      string `json:"status"`
-	CreatedAt   string `json:"created_at"`
-	MessageID   string `json:"message_id,omitempty"`
-	MessageKind string `json:"message_kind,omitempty"`
-	Content     string `json:"content,omitempty"`
+	QueueAfterTaskID string `json:"queue_after_task_id,omitempty"`
+	TaskID           string `json:"task_id"`
+	Status           string `json:"status"`
+	CreatedAt        string `json:"created_at"`
+	MessageID        string `json:"message_id,omitempty"`
+	MessageKind      string `json:"message_kind,omitempty"`
+	Content          string `json:"content,omitempty"`
 	// WakeupID marks a turn a chat wakeup started. Its input is for the
 	// runtime, so Content is empty and clients show the wakeup's title.
 	WakeupID string `json:"wakeup_id,omitempty"`
@@ -1832,12 +1834,13 @@ func queuedChatPreviews(tasks []db.ListPendingChatTasksForSessionRow) []QueuedCh
 			continue
 		}
 		item := QueuedChatTaskResponse{
-			TaskID:      uuidToString(task.ID),
-			Status:      task.Status,
-			CreatedAt:   timestampToString(task.CreatedAt),
-			MessageID:   uuidToString(task.MessageID),
-			MessageKind: task.MessageKind,
-			Content:     task.Content,
+			QueueAfterTaskID: task.QueueAfterTaskID,
+			TaskID:           uuidToString(task.ID),
+			Status:           task.Status,
+			CreatedAt:        timestampToString(task.CreatedAt),
+			MessageID:        uuidToString(task.MessageID),
+			MessageKind:      task.MessageKind,
+			Content:          task.Content,
 		}
 		if task.MessageKind == protocol.ChatMessageKindWakeup {
 			item.Content, item.WakeupID = "", uuidToString(task.WakeupID)
