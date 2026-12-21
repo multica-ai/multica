@@ -291,7 +291,7 @@ describe("DesktopShell sidebar trigger", () => {
       });
 
       const canvas = container.querySelector('[data-slot="main-canvas"]');
-      expect(canvas).toHaveClass("mb-2", "md:mb-0");
+      expect(canvas).toHaveClass("mb-2", "md:mb-0", "ring-hairline", "ring-page-border");
       expect(canvas).not.toHaveClass("md:pointer-coarse:mb-2");
 
       act(() => {
