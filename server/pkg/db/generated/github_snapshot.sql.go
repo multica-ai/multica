@@ -465,18 +465,20 @@ watched_chat_prs AS (
       AND cw.condition->>'type' = 'pull_request'
       AND cw.condition->>'event' = 'checks_finished'
 ),
+watched AS (
+    SELECT pr_id FROM watched_issue_prs
+    UNION
+    SELECT pr_id FROM watched_chat_prs
+),
 candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
-    FROM github_pull_request AS pr
+    FROM watched
+    JOIN github_pull_request AS pr ON pr.id = watched.pr_id
     WHERE pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
           OR pr.snapshot_fetched_at < $6
-      )
-      AND (
-          pr.id IN (SELECT pr_id FROM watched_issue_prs)
-          OR pr.id IN (SELECT pr_id FROM watched_chat_prs)
       )
     GROUP BY pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
 )
@@ -519,6 +521,11 @@ type ListStaleChecksWatchedGitHubPRsRow struct {
 // Sweeping watched PRs on a shorter TTL keeps --until-pr checks responsive
 // without relying on a manual page visit. Rotates an address cursor like the
 // other sweeps.
+// Both watcher sources are merged into one set before joining the PRs: two
+// OR'ed IN subqueries cannot become a semi-join, so the planner would filter
+// every open/draft PR through hashed subplans (MUL-11645).
+// The issue_wakeup predicate must stay identical to the partial index
+// idx_issue_wakeup_pr_checks_issue (migration 951).
 func (q *Queries) ListStaleChecksWatchedGitHubPRs(ctx context.Context, arg ListStaleChecksWatchedGitHubPRsParams) ([]ListStaleChecksWatchedGitHubPRsRow, error) {
 	rows, err := q.db.Query(ctx, listStaleChecksWatchedGitHubPRs,
 		arg.AfterInstallationID,

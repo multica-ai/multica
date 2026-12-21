@@ -219,7 +219,6 @@
       "title": "主题",
       "description": "全局的颜色、边框、阴影和圆角。",
       "default": "默认",
-      "pop": "波普",
       "built_in": "内置",
       "installed": "已安装",
       "remove": "移除 {{name}}",
@@ -251,8 +250,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主题商店",
+      "browse": "浏览主题商店...",
       "title": "主题",
-      "description": "你安装的主题，以及社区制作的主题。",
+      "description": "你安装的主题，以及官方和社区制作的主题。",
       "description_local": "你安装的主题。",
       "search": "搜索主题",
       "installed_only": "只看已安装",
@@ -278,7 +279,7 @@
       "installed_toast": "已安装\"{{name}}\"。",
       "updated": "已将\"{{name}}\"更新到 {{version}}。",
       "install_failed": "无法安装\"{{name}}\"",
-      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题会经过自动检查，但均由社区制作。"
+      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题上架前都会经过自动检查。"
     },
     "updates": {
       "title": "商店主题",
@@ -1297,7 +1298,7 @@
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
       "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
     },
-    "feature_co_author_bot_description": "托管 Bot 模式下智能体作为 commit 主作者，自动追加触发者的 Co-authored-by 署名（未绑定身份或无人值守任务时自动省略）。"
+    "feature_co_author_bot_description": "托管 Bot 模式下，此开关仅作用于非托管仓库（未连接 GitHub App 或自托管 Git）；已连接 GitHub 仓库独立使用成员在设置 → 个人资料中配置的触发者身份。"
   },
   "vcs": {
     "section_title": "自托管 Git",

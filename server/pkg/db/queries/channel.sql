@@ -355,7 +355,8 @@ WHERE reply.installation_id IN (SELECT id FROM previous)
 -- agents are hard-deleted, remove every channel installation they own — plus all
 -- of each installation's dependent rows — so no orphaned installation keeps
 -- occupying its bot's (channel_type, app_id) routing slot after its agent is gone
--- (#4810). MUST run in the same tx as, and BEFORE, DeleteSystemAgentsByRuntime.
+-- (#4810). MUST run in the same tx as, and BEFORE, the system agents are deleted
+-- (deleteRuntimeSystemAgents).
 -- Mirrors the agent hard-delete predicate (runtime_id, kind = 'system') exactly.
 --
 -- Scoped to kind = 'system' since MUL-5559: a user agent now survives its

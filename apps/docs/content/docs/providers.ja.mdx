@@ -80,7 +80,7 @@ Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も�
    ```
 
    Windows では 1 行目を `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` にします。セルフホストのインスタンスでは[セルフホストクイックスタート](/self-host-quickstart)のコマンドを使います。
-3. **ランタイム** ページでそのコンピューターの下にツールが表示されていることを確認します。`multica runtime list` でも確認できます。あとで別のツールを入れたら、`multica daemon restart` を実行するかデスクトップアプリを開き直します。
+3. **ランタイム** ページでそのコンピューターの下にツールが表示されていることを確認します。`multica runtime list` でも確認できます。起動中のデーモンは 2 分ごとに新しいツールを確認します。
 4. そのランタイムで[エージェントを作成](/agents-create)し、タスクを割り当てます。
 
 デーモンの `PATH` から見えない場所にツールを入れた場合は、`MULTICA_<PREFIX>_PATH` でその場所を指定します。[環境変数](/environment-variables#デーモン設定)を参照してください。1 台のコンピューターに複数のツールを載せられ、1 つのワークスペースに複数のコンピューターをつなげるので、同じボードの上で、あるマシンでは Claude Code、別のマシンでは Codex や Kimi を動かせます。

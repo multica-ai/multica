@@ -167,6 +167,8 @@
     "copy_source": "ソースをコピー",
     "show_all": "すべて表示",
     "rendering": "レンダリング中...",
+    "generating_html": "HTML プレビューを生成中...",
+    "generating_mermaid": "Mermaid 図を生成中...",
     "error_html": "プレビューでスクリプトエラーが発生しました",
     "error_mermaid": "この図を描画できませんでした",
     "error_at_line": "{{message}}（{{line}} 行目）",

@@ -197,6 +197,8 @@
     "copy_source": "Скопировать исходный код",
     "show_all": "Показать всё",
     "rendering": "Отрисовка...",
+    "generating_html": "Создание HTML-предпросмотра...",
+    "generating_mermaid": "Создание диаграммы Mermaid...",
     "error_html": "В предпросмотре произошла ошибка скрипта",
     "error_mermaid": "Не удалось построить диаграмму",
     "error_at_line": "{{message}} (строка {{line}})",

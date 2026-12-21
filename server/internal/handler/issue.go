@@ -5212,7 +5212,7 @@ func (h *Handler) deleteIssueAndCollectAttachmentURLs(ctx context.Context, issue
 // issue delete removes, go first, outside it: purgeIssueTasks deletes them a
 // committed page at a time. What the transaction itself deletes per issue is
 // a fixed set of index lookups on the issue's own rows, plus any task written
-// since the purge, which deleteOwnerTasks sweeps under the issue's lock.
+// since the purge, which service.DeleteOwnerTasks sweeps under the issue's lock.
 func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issues []db.Issue, excludedIssueIDs []pgtype.UUID) (issueDeleteResult, error) {
 	sort.Slice(issues, func(i, j int) bool {
 		return uuidToString(issues[i].ID) < uuidToString(issues[j].ID)
@@ -5338,7 +5338,7 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 // of these rows takes FOR KEY SHARE on the issue first, so none can add a row
 // between these statements and the commit.
 func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
-	if err := deleteOwnerTasks(ctx, qtx, issueTaskOwner, issue.ID); err != nil {
+	if err := service.DeleteOwnerTasks(ctx, qtx, service.IssueTasks, issue.ID); err != nil {
 		return fmt.Errorf("delete issue tasks: %w", err)
 	}
 	if err := qtx.DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
@@ -5366,7 +5366,7 @@ func (h *Handler) purgeIssueTasks(ctx context.Context, issues []db.Issue) error 
 		return fmt.Errorf("list issues with tasks: %w", err)
 	}
 	for _, issueID := range owners {
-		if err := purgeOwnerTasks(ctx, issueTaskOwner, issueID, h.inTaskPurgeBatch); err != nil {
+		if err := service.PurgeOwnerTasks(ctx, service.IssueTasks, issueID, h.inTaskPurgeBatch); err != nil {
 			return fmt.Errorf("purge issue tasks: %w", err)
 		}
 	}

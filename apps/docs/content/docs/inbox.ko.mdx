@@ -80,7 +80,7 @@ multica inbox list --archived     # 또는 --snoozed
 multica inbox read <id>...                      # unread <id>...로 되돌리기
 multica inbox read --issue MUL-123              # 한 태스크의 모든 알림
 multica inbox archive <id>...                   # unarchive <id>...로 복원
-multica inbox snooze <id>... --until "monday 9am" # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, fri 3pm, dec 25; unsnooze <id>...로 종료
+multica inbox snooze <id>... --until "monday 9am" # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, "fri 3pm", "dec 25"; unsnooze <id>...로 종료
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 

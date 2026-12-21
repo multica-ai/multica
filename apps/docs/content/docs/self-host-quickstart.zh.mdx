@@ -135,13 +135,27 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 然后配置 DNS，并用 Caddy 代理本机端口。Caddy 会申请 TLS 证书并转发 WebSocket。
 
+两个示例中，浏览器都在应用域名下登录。要按客户端 IP 分别限制登录请求，请把下面这段放在 `app.example.com` 或 `multica.example.com` 站点内，排在兜底的 `handle` 前面。这样 `POST /auth/*` 直达后端，`GET /auth/callback` 仍由前端处理。
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+还要在 `.env` 中把 [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) 设为后端实际看到的可信代理地址（单个 IPv4 用 `/32`，单个 IPv6 用 `/128`）。否则，即使没有 Redis，代理后的用户也会共用登录限额。示例中的 `/collab` 用于知识库文档的协同编辑。
+
 <Tabs items={["两个域名", "单一 origin"]}>
 <Tab value="两个域名">
 
 ```text
 app.example.com {
     # 浏览器的 WebSocket 直接交给 backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +187,8 @@ multica.example.com {
     }
 
     # 网页端 realtime WebSocket——前端镜像代理不了 WS 升级，直通 backend
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }

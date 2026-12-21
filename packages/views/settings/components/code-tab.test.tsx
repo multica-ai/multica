@@ -368,7 +368,7 @@ describe("CodeTab — pull requests", () => {
     });
   });
 
-  it("shows Managed Bot co-author description when bot mode is active", () => {
+  it("shows decoupled non-managed scope for Co-authored-by switch when bot mode is active", () => {
     workspaceRef.current = {
       ...workspaceRef.current,
       settings: { agent_git_identity_mode: "bot" },
@@ -379,7 +379,10 @@ describe("CodeTab — pull requests", () => {
       screen.getByRole("radio", { name: /Managed Bot identity/i }),
     ).toHaveAttribute("aria-checked", "true");
     expect(
-      screen.getByText(/agents author commits and append the human triggerer as Co-authored-by/i),
+      screen.getByText("Co-authored-by: multica-agent <github@multica.ai>"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/applies only to non-managed repositories/i),
     ).toBeInTheDocument();
   });
 

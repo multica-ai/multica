@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -202,9 +203,9 @@ func TestIssueDeleteWithoutForeignKeys(t *testing.T) {
 func testIssueDeleteCleansUp(t *testing.T, d *noFKIssueDB) {
 	ctx := t.Context()
 	fx := d.fx
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2 // three tasks per issue cross a page boundary
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2 // three tasks per issue cross a page boundary
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	label := fx.Insert(t, "issue_label", testutil.Cols{"workspace_id": fx.WorkspaceID, "name": "nofk", "color": "red"})
 	pullRequest := fx.Insert(t, "github_pull_request", testutil.Cols{
@@ -554,9 +555,9 @@ func TestDeleteIssues_PurgesTasksBeforeTakingTheGraphLock(t *testing.T) {
 		t.Skip("database not available")
 	}
 	ctx := t.Context()
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	runtime := handlerTestRuntimeID(t)
 	agent := dbfx.Agent(t, "Graph lock purge agent", runtime)
@@ -910,7 +911,7 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+	wakeupID := dbfx.Insert(t, "issue_wakeup", testutil.Cols{
 		"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": issueID,
 		"agent_id": agent, "created_by": testUserID, "instruction": "wake on comments",
 		"kind": "event", "mode": "continuous",
@@ -932,9 +933,11 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// This transaction's own row counts: nothing else writes through it.
+	// Receipt cleanup is part of the delete statement. Any receipt written
+	// by an AFTER trigger would remain for this wakeup after it returns.
+	// The statistics view can retain counts from earlier work on this connection.
 	var receipts int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(n_tup_ins), 0)::bigint FROM pg_stat_xact_user_tables WHERE relname = 'issue_wakeup_receipt'`).Scan(&receipts); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id = $1`, parseUUID(wakeupID)).Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
 	if receipts != 0 {

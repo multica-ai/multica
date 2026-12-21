@@ -80,7 +80,7 @@ Tous les outils du tableau se connectent de la même façon : le daemon Multica 
    ```
 
    Sous Windows, remplacez la première ligne par `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`. Les instances auto-hébergées utilisent les commandes du [Démarrage rapide en auto-hébergement](/self-host-quickstart).
-3. Vérifiez que l'outil apparaît sous cet ordinateur sur la page **Runtimes**, ou avec `multica runtime list`. Après avoir installé un autre outil, lancez `multica daemon restart` ou rouvrez Desktop.
+3. Vérifiez que l'outil apparaît sous cet ordinateur sur la page **Runtimes**, ou avec `multica runtime list`. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes.
 4. [Créez un agent](/agents-create) sur ce runtime et assignez-lui une tâche.
 
 Si l'outil est installé hors du `PATH` du daemon, indiquez son emplacement avec `MULTICA_<PREFIX>_PATH` ; voir [Variables d'environnement](/environment-variables#configuration-du-daemon). Un ordinateur peut héberger plusieurs outils et un espace de travail peut regrouper plusieurs ordinateurs : une équipe peut faire tourner Claude Code sur une machine et Codex ou Kimi sur une autre, depuis le même tableau.

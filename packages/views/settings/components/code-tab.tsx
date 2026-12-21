@@ -425,17 +425,20 @@ export function CodeTab() {
             anchor="co-author"
             label={t(($) => $.github.feature_co_author_label)}
             description={
-              flags.agentGitIdentityMode === "bot" ? (
-                t(($) => $.github.feature_co_author_bot_description)
-              ) : (
-                <>
+              <>
+                <span className="block">
                   {t(($) => $.github.feature_co_author_description_prefix)}{" "}
                   <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
                     {"Co-authored-by: multica-agent <github@multica.ai>"}
                   </code>
                   {t(($) => $.github.feature_co_author_description_suffix)}
-                </>
-              )
+                </span>
+                {flags.agentGitIdentityMode === "bot" ? (
+                  <span className="mt-1 block">
+                    {t(($) => $.github.feature_co_author_bot_description)}
+                  </span>
+                ) : null}
+              </>
             }
           >
             <Switch
