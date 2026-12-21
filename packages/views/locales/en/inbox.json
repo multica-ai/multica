@@ -90,8 +90,7 @@
     "autopilot_quota_portal_action": "Manage billing",
     "autopilot_quota_contact_upgrade": "Ask a workspace owner or admin to upgrade the plan.",
     "autopilot_quota_contact_addon": "Ask a workspace owner or admin to buy more runs.",
-    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan.",
-    "mark_done": "Done"
+    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan."
   },
   "types": {
     "issue_assigned": "Assigned",
