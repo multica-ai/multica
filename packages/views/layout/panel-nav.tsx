@@ -238,55 +238,41 @@ export function PanelStickyCollapse({
     const sentinelEl = sentinelRef.current;
     if (!scroller || !stickyEl || !sentinelEl) return;
 
+    if (typeof IntersectionObserver === "undefined") return;
+
+    // One observer watches the bar and the zero-height sentinel at the list's
+    // natural end. The bar is stuck while it shows in the scrollport and the
+    // sentinel still lies below it; scrolling, resizing and pagination all
+    // move one of the two across the scrollport's edge, which fires a change.
+    // `settled` re-creates the observer once a parent disclosure stops
+    // clipping, since clipping hides the bar from it while it animates.
+    let barVisible = false;
+    let sentinelBelow = false;
     let last: boolean | null = null;
-    let raf = 0;
-
-    const measure = () => {
-      if (raf) {
-        cancelAnimationFrame(raf);
-        raf = 0;
-      }
-      const scrollerRect = scroller.getBoundingClientRect();
-      if (scrollerRect.height <= 0) return;
-      const stickyRect = stickyEl.getBoundingClientRect();
-      const sentinelRect = sentinelEl.getBoundingClientRect();
-      // Stuck only when the natural end sentinel still lies below the scrollport
-      // and the sticky footer itself is currently visible within the scrollport.
-      const next =
-        sentinelRect.top > scrollerRect.bottom + 1 &&
-        stickyRect.top < scrollerRect.bottom - 1 &&
-        stickyRect.bottom > scrollerRect.top + 1;
-      if (next !== last) {
-        last = next;
-        setStuck(next);
-        stickyFooter?.reportStuck(id, next);
-      }
-    };
-
-    const schedule = () => {
-      if (!raf) raf = requestAnimationFrame(measure);
-    };
-
-    schedule();
-    // Synchronous scroll read avoids a one-frame lag at the bottom boundary.
-    scroller.addEventListener("scroll", measure, { passive: true });
-    const ro = new ResizeObserver(schedule);
-    ro.observe(scroller);
-    ro.observe(stickyEl);
-    if (stickyEl.parentElement) ro.observe(stickyEl.parentElement);
-
-    const io =
-      typeof IntersectionObserver !== "undefined"
-        ? new IntersectionObserver(schedule, { root: scroller, threshold: [0, 1] })
-        : null;
-    io?.observe(stickyEl);
-    io?.observe(sentinelEl);
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === stickyEl) {
+            barVisible = entry.isIntersecting;
+          } else {
+            const rootBottom = entry.rootBounds?.bottom ?? scroller.getBoundingClientRect().bottom;
+            sentinelBelow = !entry.isIntersecting && entry.boundingClientRect.top >= rootBottom;
+          }
+        }
+        const next = barVisible && sentinelBelow;
+        if (next !== last) {
+          last = next;
+          setStuck(next);
+          stickyFooter?.reportStuck(id, next);
+        }
+      },
+      { root: scroller },
+    );
+    io.observe(stickyEl);
+    io.observe(sentinelEl);
 
     return () => {
-      if (raf) cancelAnimationFrame(raf);
-      scroller.removeEventListener("scroll", measure);
-      ro.disconnect();
-      io?.disconnect();
+      io.disconnect();
       stickyFooter?.reportStuck(id, false);
     };
   }, [active, id, scrollRef, stickyFooter, settled]);
