@@ -287,15 +287,19 @@ describe("useChatConversation shared engine", () => {
       draftKeyOverride: "project-workbench:proj-1",
     });
 
+    expect(result.current.canStopInFlightSend).toBe(false);
+
     let sendPromise!: Promise<boolean>;
     act(() => {
       sendPromise = result.current.handleSend("stop before start");
     });
+    expect(result.current.canStopInFlightSend).toBe(true);
 
     // User clicks Stop before sendChatMessage returns a server task ID.
     act(() => {
       result.current.handleStop();
     });
+    expect(result.current.canStopInFlightSend).toBe(false);
 
     let accepted = true;
     await act(async () => {
@@ -309,6 +313,7 @@ describe("useChatConversation shared engine", () => {
     });
 
     expect(accepted).toBe(false);
+    expect(result.current.canStopInFlightSend).toBe(false);
     expect(mocks.cancelTaskById).toHaveBeenCalledWith(TASK_UUID, {
       workspace: { workspaceId: "ws-1" },
     });
@@ -321,6 +326,69 @@ describe("useChatConversation shared engine", () => {
         }),
       ),
     );
+  });
+
+  it("scopes in-flight Stop to the originating session so switching sessions cannot mis-cancel it", async () => {
+    const qc = makeQueryClient();
+    const OTHER_SESSION = "sess-other-2";
+    const OTHER_TASK_UUID = "22222222-2222-4222-8222-222222222222";
+    qc.setQueryData(chatKeys.messagesPage(OTHER_SESSION), {
+      pages: [{ messages: [], limit: 50, has_more: false }],
+      pageParams: [null],
+    });
+    qc.setQueryData(chatKeys.wakeups(OTHER_SESSION), []);
+    qc.setQueryData(chatKeys.pendingTask(OTHER_SESSION), {
+      task_id: OTHER_TASK_UUID,
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [],
+    });
+
+    let resolveSend!: (value: unknown) => void;
+    mocks.sendChatMessage.mockReturnValue(
+      new Promise((resolve) => {
+        resolveSend = resolve;
+      }),
+    );
+    mocks.cancelTaskById.mockResolvedValue({ id: OTHER_TASK_UUID });
+
+    const { result, rerender } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: ownedAgent,
+    });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = result.current.handleSend("keep running in A");
+    });
+    expect(result.current.canStopInFlightSend).toBe(true);
+
+    // Switch to another session while session A's send is still in flight.
+    rerender({ sessionId: OTHER_SESSION, agent: ownedAgent });
+    expect(result.current.canStopInFlightSend).toBe(false);
+
+    // Clicking Stop on session B cancels ONLY session B's task, never session A's in-flight send.
+    act(() => {
+      result.current.handleStop();
+    });
+    await waitFor(() => expect(mocks.cancelTaskById).toHaveBeenCalledTimes(1));
+    expect(mocks.cancelTaskById).toHaveBeenCalledWith(OTHER_TASK_UUID, {
+      workspace: { workspaceId: "ws-1" },
+    });
+
+    // Session A's send resolves cleanly and is NOT cancelled.
+    let accepted = false;
+    await act(async () => {
+      resolveSend({
+        message_id: "msg-a",
+        task_id: TASK_UUID,
+        created_at: "2026-12-21T00:00:00Z",
+        supports_queue: true,
+      });
+      accepted = await sendPromise;
+    });
+    expect(accepted).toBe(true);
+    expect(mocks.cancelTaskById).toHaveBeenCalledTimes(1);
   });
 
   it("protects unsaved drafts during queue edit, locks the queue in flight, and scopes edit state per session", async () => {

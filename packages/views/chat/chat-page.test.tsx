@@ -242,6 +242,7 @@ vi.mock("./components/use-chat-controller", async () => {
         pendingTaskLoading: false,
         pendingTaskId: null,
         isRunning: false,
+        canStopInFlightSend: false,
         allowSubmitWhileRunning: false,
         canSteerWhileRunning: undefined,
         hasOrderedFollowUps: false,

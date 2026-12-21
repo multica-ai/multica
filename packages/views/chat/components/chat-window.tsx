@@ -56,7 +56,7 @@ import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
 import { useFormatTimeAgo } from "./use-format-time-ago";
-import { useChatController } from "./use-chat-controller";
+import { useChatWorkspaceController } from "./use-chat-controller";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -71,12 +71,11 @@ export function ChatWindow() {
   const isExpanded = useChatStore((s) => s.isExpanded);
   const setOpen = useChatStore((s) => s.setOpen);
   const dismissChatFromBar = useChatStore((s) => s.dismissChatFromBar);
-  // Conversation state and behavior are shared via `useChatController` +
+  // Conversation state and behavior are shared via `useChatWorkspaceController` +
   // `ChatConversationBody`. `isOpen` gates everything that assumes the user is
-  // looking, and `loadMessages: false` delegates message queries to the
-  // animated `ChatWindowMessages` inside `ChatConversationBody` so closed
-  // windows keep zero message observers.
-  const c = useChatController({ isActive: isOpen, loadMessages: false });
+  // looking, while `ChatWindowMessages` inside `ChatConversationBody` owns the
+  // sole `messagesPage` query observer and drops it cleanly when closed.
+  const c = useChatWorkspaceController({ isActive: isOpen });
   const { wsId, activeSessionId, currentSession, activeAgent, pendingTaskId } = c;
 
   // The window adds its own focus moments — opening it, and Ask Multica starting

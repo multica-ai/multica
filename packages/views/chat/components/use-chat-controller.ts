@@ -24,7 +24,8 @@ import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list"
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import {
   seedAcceptedPendingTask,
-  useChatConversation,
+  useChatConversationCore,
+  useChatSessionMessages,
   type SendAcceptedContext,
 } from "./use-chat-conversation";
 import { createLogger } from "@multica/core/logger";
@@ -119,19 +120,15 @@ export function hasInFlightPendingTask(
 }
 
 /**
- * Multi-session workspace navigation layer for normal Chat surfaces
- * (`ChatPage` and floating `ChatWindow`).
- *
- * Owns workspace-level session selection, lazy session creation, agent/project
- * switching, archive advance, and dangling-session self-heal — and delegates
- * all single-conversation state and actions to `useChatConversation`.
+ * Multi-session workspace navigation layer WITHOUT a `messagesPage` infinite
+ * query observer — used directly by floating `ChatWindow` (whose animated
+ * `ChatWindowMessages` owns the sole message observer while open and releases
+ * it on close) and composed with `useChatSessionMessages` by `useChatController`.
  */
-export function useChatController(opts?: {
+export function useChatWorkspaceController(opts?: {
   isActive?: boolean;
-  loadMessages?: boolean;
 }) {
   const isActive = opts?.isActive ?? true;
-  const loadMessages = opts?.loadMessages ?? true;
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const activeSessionId = useChatStore((s) => s.activeSessionId);
@@ -287,7 +284,7 @@ export function useChatController(opts?: {
     [],
   );
 
-  const conversation = useChatConversation({
+  const conversation = useChatConversationCore({
     sessionId: activeSessionId,
     agent: activeAgent,
     slashSkillAgent,
@@ -295,7 +292,6 @@ export function useChatController(opts?: {
     isActive,
     isReadOnly: isSessionArchived,
     noAgent,
-    loadMessages,
     ensureSession,
     onSendAccepted,
     hasUnread: currentHasUnread,
@@ -477,17 +473,10 @@ export function useChatController(opts?: {
     slashSkills: conversation.slashSkills,
     noAgent,
     availability: conversation.availability,
-    // messages
-    messages: conversation.messages,
+    // pending task & wakeups
     pendingTask: conversation.pendingTask,
     pendingTaskLoading: conversation.pendingTaskLoading,
     pendingTaskId: conversation.pendingTaskId,
-    showSkeleton: conversation.showSkeleton,
-    hasMessages: conversation.hasMessages,
-    firstItemIndex: conversation.firstItemIndex,
-    hasOlderMessages: conversation.hasOlderMessages,
-    isFetchingOlderMessages: conversation.isFetchingOlderMessages,
-    fetchOlderMessages: conversation.fetchOlderMessages,
     wakeups: conversation.wakeups,
     // draft restore
     restoreDraftRequest: conversation.restoreDraftRequest,
@@ -518,5 +507,39 @@ export function useChatController(opts?: {
     // store setters (for surfaces that sync selection to the URL, etc.)
     setActiveSession,
     setSelectedAgentId,
+  };
+}
+
+/**
+ * Full workspace chat controller (workspace navigation + single `messagesPage`
+ * owner) used by full-page `ChatPage`.
+ */
+export function useChatController(opts?: {
+  isActive?: boolean;
+}) {
+  const isActive = opts?.isActive ?? true;
+  const workspace = useChatWorkspaceController({ isActive });
+  const sessionMessages = useChatSessionMessages({
+    sessionId: workspace.activeSessionId,
+    enabled: isActive,
+    pendingTask: workspace.conversation.pendingTask,
+    pendingTaskLoading: workspace.conversation.pendingTaskLoading,
+  });
+
+  const conversation = {
+    ...workspace.conversation,
+    ...sessionMessages,
+  };
+
+  return {
+    ...workspace,
+    conversation,
+    messages: sessionMessages.messages,
+    showSkeleton: sessionMessages.showSkeleton,
+    hasMessages: sessionMessages.hasMessages,
+    firstItemIndex: sessionMessages.firstItemIndex,
+    hasOlderMessages: sessionMessages.hasOlderMessages,
+    isFetchingOlderMessages: sessionMessages.isFetchingOlderMessages,
+    fetchOlderMessages: sessionMessages.fetchOlderMessages,
   };
 }

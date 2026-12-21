@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -12,6 +12,7 @@ import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import type { TaskStatusPillStageOverrides } from "./task-status-pill";
 import { useChatWakeups } from "./chat-wakeups";
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import {
   CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX,
   isProjectKickoffTurn,
@@ -31,6 +32,7 @@ export function ChatWindowMessages({
   onRegenerateQuickActions,
   wakeups: wakeupsProp,
   onReady,
+  onMessagesSourceChange,
   annotations,
   hideWakeupCards,
   listHeader,
@@ -49,6 +51,8 @@ export function ChatWindowMessages({
   wakeups?: ChatWakeup[];
   /** This area has something to show — the window can fade in around it. */
   onReady?: () => void;
+  /** Publishes this list's sole `messagesPage` query handle to sibling annotations. */
+  onMessagesSourceChange?: (source: ChatAnnotationPagesSource | null) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   hideWakeupCards?: boolean;
   /** Optional permanent conversation-start header placed at the top of the message list. */
@@ -76,6 +80,23 @@ export function ChatWindowMessages({
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
+  const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
+    () => ({
+      pages: sessionId ? data?.pages : undefined,
+      hasNextPage: Boolean(hasNextPage),
+      fetchNextPage,
+    }),
+    [sessionId, data?.pages, hasNextPage, fetchNextPage],
+  );
+  useEffect(() => {
+    onMessagesSourceChange?.(messagePagesSource);
+  }, [messagePagesSource, onMessagesSourceChange]);
+  useEffect(
+    () => () => {
+      onMessagesSourceChange?.(null);
+    },
+    [onMessagesSourceChange],
+  );
   const pages = sessionId ? data?.pages ?? [] : [];
   const messages = hideQueuedChatMessages(
     [...pages].reverse().flatMap((page) => page.messages),

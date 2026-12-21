@@ -43,11 +43,13 @@ import type {
   Attachment,
   ChatDraftRestore,
   ChatMessage,
+  ChatMessagesPage,
   ChatPendingTask,
   ChatQueuedTask,
   ChatSendOptions,
   ChatWakeup,
 } from "@multica/core/types";
+import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
 
@@ -57,7 +59,7 @@ const apiLogger = createLogger("chat.api");
 export const CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX = 1_000_000;
 const EMPTY_WAKEUPS: ChatWakeup[] = [];
 const EMPTY_QUEUED_TASKS: ChatQueuedTask[] = [];
-const EMPTY_MESSAGE_PAGES: ReadonlyArray<{ messages: ChatMessage[] }> = [];
+const EMPTY_MESSAGE_PAGES: readonly ChatMessagesPage[] = [];
 
 export type ChatStatusBannerKind =
   | "access_revoked"
@@ -153,7 +155,7 @@ export interface SendAcceptedContext {
   commitInput?: (options?: { extraDraftKeys?: string[]; clearEditor?: boolean }) => void;
 }
 
-export interface UseChatConversationOptions {
+export interface UseChatConversationCoreOptions {
   /** Resolved session ID, or null when composing a lazy-created chat. */
   sessionId: string | null;
   /** Target agent bound to this conversation. */
@@ -184,28 +186,104 @@ export interface UseChatConversationOptions {
   isStillActiveForRead?: (sessionId: string) => boolean;
   /** Optional filter for queued tasks shown/cleared in ChatQueue (e.g. Space filters out system/wakeup turns). */
   filterQueuedTask?: (task: ChatQueuedTask) => boolean;
-  /** Whether to fetch message pages inside this hook. Set false when another child (e.g. animated ChatWindowMessages) owns the query. */
-  loadMessages?: boolean;
-  /** Keep message pages loaded even while `isActive` flips false (e.g. narrow Space split toggling panes). */
-  keepMessagesLoaded?: boolean;
   /** Optional external composer handle ref; defaults to an internal ref exposed as `inputRef`. */
   inputRef?: RefObject<ChatInputHandle | null>;
 }
 
+export interface UseChatConversationOptions extends UseChatConversationCoreOptions {
+  /** Keep message pages loaded even while `isActive` flips false (e.g. narrow Space split toggling panes). */
+  keepMessagesLoaded?: boolean;
+}
+
 /**
- * Layout-agnostic, session-source-agnostic single-session conversation engine.
- *
- * Owns every piece of single-conversation behavior shared by full-page Chat,
- * floating Chat, and Space main chat:
- * - Permission & availability gates + unified status banner priority
- * - Message pagination, pending-turn polling, and wakeups
- * - Send / in-flight Stop deferral / Stop draft restore
- * - Queue actions with non-destructive edit-draft protection & optional system-turn filtering
- * - Isolated draft restore lifecycle
- * - Focus / starter / draft-insert composer requests
- * - Optional foreground-gated auto-mark-read
+ * Single `chatMessagesPageOptions` infinite query owner for surfaces whose
+ * message list stays mounted alongside the conversation engine (full-page Chat
+ * and Space). Exposes `messagePagesSource` so annotations reuse the exact same
+ * cache observer instead of registering a second one.
  */
-export function useChatConversation(options: UseChatConversationOptions) {
+export function useChatSessionMessages({
+  sessionId,
+  enabled = true,
+  pendingTask,
+  pendingTaskLoading = false,
+}: {
+  sessionId: string | null;
+  enabled?: boolean;
+  pendingTask: ChatPendingTask | null | undefined;
+  pendingTaskLoading?: boolean;
+}) {
+  const {
+    data: rawMessagePages,
+    isLoading: messagesLoading,
+    fetchNextPage: fetchOlderMessages,
+    hasNextPage: hasOlderMessages,
+    isFetchingNextPage: isFetchingOlderMessages,
+  } = useInfiniteQuery({
+    ...chatMessagesPageOptions(sessionId ?? ""),
+    enabled: Boolean(sessionId) && enabled,
+  });
+
+  const messagePages = sessionId
+    ? rawMessagePages?.pages ?? EMPTY_MESSAGE_PAGES
+    : EMPTY_MESSAGE_PAGES;
+  const allMessages = useMemo(
+    () => [...messagePages].reverse().flatMap((page) => page.messages),
+    [messagePages],
+  );
+
+  const pendingTaskId = pendingTask?.task_id ?? null;
+  const showSkeleton = Boolean(sessionId) && (messagesLoading || pendingTaskLoading);
+  const messages = useMemo(
+    () => hideQueuedChatMessages(allMessages, pendingTask ?? undefined),
+    [allMessages, pendingTask],
+  );
+  const visibleMessages = useMemo(
+    () => messages.filter(isVisibleChatMessage),
+    [messages],
+  );
+  const olderMessageCount = useMemo(
+    () =>
+      messagePages
+        .slice(1)
+        .reduce((sum, page) => sum + page.messages.length, 0),
+    [messagePages],
+  );
+  const firstItemIndex =
+    messages.length > 0
+      ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
+      : 0;
+  const hasMessages = visibleMessages.length > 0 || Boolean(pendingTaskId);
+
+  const messagePagesSource = useMemo<ChatAnnotationPagesSource>(
+    () => ({
+      pages: sessionId ? rawMessagePages?.pages : undefined,
+      hasNextPage: Boolean(hasOlderMessages),
+      fetchNextPage: fetchOlderMessages,
+    }),
+    [sessionId, rawMessagePages?.pages, hasOlderMessages, fetchOlderMessages],
+  );
+
+  return {
+    messages,
+    visibleMessages,
+    showSkeleton,
+    hasMessages,
+    firstItemIndex,
+    hasOlderMessages: Boolean(hasOlderMessages),
+    isFetchingOlderMessages,
+    fetchOlderMessages,
+    messagePagesSource,
+  };
+}
+
+/**
+ * Layout-agnostic, session-source-agnostic single-session conversation core
+ * WITHOUT a `messagesPage` infinite query observer — used directly by floating
+ * `ChatWindow` (whose animated `ChatWindowMessages` mounts and drops the sole
+ * message observer with open/close), and composed with `useChatSessionMessages`
+ * by `useChatConversation` / `useChatController`.
+ */
+export function useChatConversationCore(options: UseChatConversationCoreOptions) {
   const {
     sessionId,
     agent,
@@ -222,8 +300,6 @@ export function useChatConversation(options: UseChatConversationOptions) {
     hasUnread = false,
     isStillActiveForRead,
     filterQueuedTask,
-    loadMessages = true,
-    keepMessagesLoaded = false,
     inputRef: externalInputRef,
   } = options;
 
@@ -289,48 +365,10 @@ export function useChatConversation(options: UseChatConversationOptions) {
   const isAgentRuntimeRequired = Boolean(agent && !isAgentRuntimeBound);
   const uploadEnabled = Boolean(agent) && !inputDisabled && !inputNoAgent;
 
-  const {
-    data: rawMessagePages,
-    isLoading: messagesLoading,
-    fetchNextPage: fetchOlderMessages,
-    hasNextPage: hasOlderMessages,
-    isFetchingNextPage: isFetchingOlderMessages,
-  } = useInfiniteQuery({
-    ...chatMessagesPageOptions(sessionId ?? ""),
-    enabled: loadMessages && Boolean(sessionId) && (keepMessagesLoaded || isActive),
-  });
-
-  const messagePages = sessionId ? rawMessagePages?.pages ?? EMPTY_MESSAGE_PAGES : EMPTY_MESSAGE_PAGES;
-  const allMessages = useMemo(
-    () => [...messagePages].reverse().flatMap((page) => page.messages),
-    [messagePages],
-  );
-
   const { data: pendingTask, isLoading: pendingTaskLoading } = useQuery(
     pendingChatTaskOptions(sessionId ?? ""),
   );
   const pendingTaskId = pendingTask?.task_id ?? null;
-  const showSkeleton = Boolean(sessionId) && (messagesLoading || pendingTaskLoading);
-  const messages = useMemo(
-    () => hideQueuedChatMessages(allMessages, pendingTask),
-    [allMessages, pendingTask],
-  );
-  const visibleMessages = useMemo(
-    () => messages.filter(isVisibleChatMessage),
-    [messages],
-  );
-  const olderMessageCount = useMemo(
-    () =>
-      messagePages
-        .slice(1)
-        .reduce((sum, page) => sum + page.messages.length, 0),
-    [messagePages],
-  );
-  const firstItemIndex =
-    messages.length > 0
-      ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
-      : 0;
-  const hasMessages = visibleMessages.length > 0 || Boolean(pendingTaskId);
 
   usePendingChatTurnPolling(wsId, sessionId ?? "", isActive ? pendingTaskId : null);
 
@@ -534,10 +572,22 @@ export function useChatConversation(options: UseChatConversationOptions) {
     sessionId,
   ]);
 
-  // A Stop pressed while a send still waits for its server task id. The intent
-  // belongs to that one send: it acts on it once accepted, and a send that
-  // fails or is replaced simply drops it, so it can never cancel a later send.
-  const sendAwaitingTaskRef = useRef<{ stopRequested: boolean } | null>(null);
+  // A Stop pressed while a first-turn send still waits for its server task id.
+  // Scoped strictly to this attempt and its originating sessionId so switching
+  // sessions neither exposes Stop nor cancels another session's send, and a
+  // finished/failed send drops it so it can never cancel a later send.
+  type InFlightSendAttempt = { sessionId: string | null; stopRequested: boolean };
+  const sendAwaitingTaskRef = useRef<InFlightSendAttempt | null>(null);
+  const [inFlightSend, setInFlightSend] = useState<{
+    attempt: InFlightSendAttempt;
+    sessionId: string | null;
+    stopping: boolean;
+  } | null>(null);
+  const canStopInFlightSend = Boolean(
+    inFlightSend &&
+      inFlightSend.sessionId === sessionId &&
+      !inFlightSend.stopping,
+  );
 
   const handleSend = useCallback(
     async (
@@ -595,8 +645,14 @@ export function useChatConversation(options: UseChatConversationOptions) {
         attachmentCount: attachmentIds?.length ?? 0,
       });
 
-      const sendAttempt = { stopRequested: false };
-      sendAwaitingTaskRef.current = sendAttempt;
+      const isFirstTurnSend = !pendingTaskId || !isTaskMessageTaskId(pendingTaskId);
+      const sendAttempt: InFlightSendAttempt | null = isFirstTurnSend
+        ? { sessionId, stopRequested: false }
+        : null;
+      if (sendAttempt) {
+        sendAwaitingTaskRef.current = sendAttempt;
+        setInFlightSend({ attempt: sendAttempt, sessionId, stopping: false });
+      }
 
       try {
         let targetSessionId: string | null = sessionId;
@@ -620,6 +676,12 @@ export function useChatConversation(options: UseChatConversationOptions) {
         }
         if (!targetSessionId) {
           apiLogger.warn("sendChatMessage aborted: missing target sessionId");
+          return false;
+        }
+        if (isNewSession && sendAttempt?.stopRequested) {
+          apiLogger.info("sendChatMessage.aborted before dispatch (stopped during session creation)", {
+            sessionId: targetSessionId,
+          });
           return false;
         }
 
@@ -684,7 +746,7 @@ export function useChatConversation(options: UseChatConversationOptions) {
           commitInput?.({ clearEditor: true });
         }
 
-        if (sendAttempt.stopRequested) {
+        if (sendAttempt?.stopRequested) {
           await cancelChatTask(result.task_id, targetSessionId, {
             restoreDraftToInput: stillInSourceWorkspace,
             source: "deferred-send",
@@ -709,8 +771,13 @@ export function useChatConversation(options: UseChatConversationOptions) {
         qc.invalidateQueries({ queryKey: chatKeys.messagesPage(targetSessionId) });
         return true;
       } finally {
-        if (sendAwaitingTaskRef.current === sendAttempt) {
+        if (sendAttempt && sendAwaitingTaskRef.current === sendAttempt) {
           sendAwaitingTaskRef.current = null;
+        }
+        if (sendAttempt) {
+          setInFlightSend((current) =>
+            current?.attempt === sendAttempt ? null : current,
+          );
         }
       }
     },
@@ -733,8 +800,13 @@ export function useChatConversation(options: UseChatConversationOptions) {
   );
 
   const handleStop = useCallback(() => {
-    if (sendAwaitingTaskRef.current && (!pendingTaskId || !isTaskMessageTaskId(pendingTaskId))) {
-      sendAwaitingTaskRef.current.stopRequested = true;
+    const inFlight = sendAwaitingTaskRef.current;
+    if (inFlight && inFlight.sessionId === sessionId) {
+      if (inFlight.stopRequested) return;
+      inFlight.stopRequested = true;
+      setInFlightSend((current) =>
+        current?.attempt === inFlight ? { ...current, stopping: true } : current,
+      );
       apiLogger.info("cancelTask.deferred until server task id", {
         taskId: pendingTaskId,
         sessionId,
@@ -770,22 +842,15 @@ export function useChatConversation(options: UseChatConversationOptions) {
     inputDisabled,
     inputNoAgent,
     uploadEnabled,
-    // Messages & pending task
-    messages,
-    visibleMessages,
+    // Pending task & wakeups
     pendingTask,
     pendingTaskLoading,
     pendingTaskId,
     isRunning: Boolean(pendingTaskId),
+    canStopInFlightSend,
     allowSubmitWhileRunning: pendingTask?.supports_queue === true,
     canSteerWhileRunning: pendingTask?.can_supplement,
     hasOrderedFollowUps: computeHasOrderedFollowUps(pendingTask),
-    showSkeleton,
-    hasMessages,
-    firstItemIndex,
-    hasOlderMessages: Boolean(hasOlderMessages),
-    isFetchingOlderMessages,
-    fetchOlderMessages,
     wakeups,
     // Queue & draft restore
     inputRef,
@@ -817,4 +882,27 @@ export function useChatConversation(options: UseChatConversationOptions) {
   };
 }
 
+/**
+ * Full single-session conversation engine (core + single `messagesPage` owner)
+ * used by full-page Chat (via `useChatController`) and Space (`ProjectWorkbenchChat`).
+ */
+export function useChatConversation(options: UseChatConversationOptions) {
+  const { keepMessagesLoaded = false, ...coreOptions } = options;
+  const core = useChatConversationCore(coreOptions);
+  const sessionMessages = useChatSessionMessages({
+    sessionId: core.sessionId,
+    enabled: keepMessagesLoaded || core.isActive,
+    pendingTask: core.pendingTask,
+    pendingTaskLoading: core.pendingTaskLoading,
+  });
+
+  return {
+    ...core,
+    ...sessionMessages,
+  };
+}
+
+export type ChatConversationCore = ReturnType<typeof useChatConversationCore>;
+export type ChatSessionMessages = ReturnType<typeof useChatSessionMessages>;
 export type ChatConversation = ReturnType<typeof useChatConversation>;
+export type ChatConversationStageInput = ChatConversationCore & Partial<ChatSessionMessages>;

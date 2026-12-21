@@ -208,6 +208,7 @@ vi.mock("@multica/core/chat", () => {
 
 import { ChatInput, type ChatInputHandle } from "./chat-input";
 import { useChatStore } from "@multica/core/chat";
+import { useCommentDraftStore } from "@multica/core/issues/stores";
 
 const TEST_RESOURCES = { en: { common: enCommon, chat: enChat, editor: enEditor } };
 
@@ -306,6 +307,7 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     s.selectedAgentId = "agent-1";
     s.inputDrafts = {};
     s.inputDraftAttachments = {};
+    useCommentDraftStore.setState({ drafts: {} });
   });
 
   afterEach(() => {
@@ -355,6 +357,81 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
     expect(applied).toHaveBeenCalledTimes(1);
     act(() => { vi.advanceTimersByTime(200); });
     expect(store().inputDrafts[key]).toBe("original message");
+  });
+
+  it("defers a queued edit restore on normal Chat (no draftKeyOverride) during the 100ms debounce, then restores once cleared", () => {
+    mockSetContent.mockImplementationOnce((markdown: string) => { editorState.markdown = markdown; });
+    store().activeSessionId = "session-normal";
+    const applied = vi.fn();
+    const offer = {
+      restoreDraftRequest: { id: "queued-normal", sessionId: "session-normal", content: "queued original" },
+      onRestoreDraftApplied: applied,
+      restoreDeferredMessage: "Finish the current draft",
+    };
+    const { rerender } = render(element());
+    // User types while queued-edit cancel is in flight (still inside 100ms debounce).
+    type("new typing");
+    expect(store().inputDrafts["session-normal"]).toBeUndefined();
+
+    rerender(element(offer));
+    expect(applied).not.toHaveBeenCalled();
+    expect(editorState.markdown).toBe("new typing");
+    expect(store().inputDrafts["session-normal"]).toBe("new typing");
+    expect(notify).toHaveBeenCalledExactlyOnceWith(offer.restoreDeferredMessage);
+
+    // Clearing the typed text allows the original queued message to land once.
+    type("");
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(store().inputDrafts["session-normal"]).toBe("queued original");
+    expect(editorState.markdown).toBe("queued original");
+    expect(applied).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats saved selection annotations as an active draft in hasDraft() and defers restore until cleared", () => {
+    mockSetContent.mockImplementationOnce((markdown: string) => { editorState.markdown = markdown; });
+    const ref = createRef<ChatInputHandle>();
+    store().activeSessionId = "session-ann";
+    const draftKey = "chat:session-ann" as const;
+    useCommentDraftStore.getState().addAnnotation(draftKey, {
+      id: "ann-1",
+      sourceCommentId: "msg-1",
+      sourceActorName: "Lambda",
+      quote: "quoted text",
+      note: "fix this",
+      start: 0,
+      prefix: "",
+      suffix: "",
+    });
+    const annotationSlot = {
+      draftKey,
+      composer: undefined,
+      editAnnotation: vi.fn(() => true),
+    };
+    const applied = vi.fn();
+    const offer = {
+      ref,
+      annotations: annotationSlot,
+      restoreDraftRequest: { id: "queued-ann", sessionId: "session-ann", content: "queued original" },
+      onRestoreDraftApplied: applied,
+      restoreDeferredMessage: "Finish the current draft",
+    };
+
+    const { rerender } = render(element({ ref, annotations: annotationSlot }));
+    expect(ref.current?.hasDraft()).toBe(true);
+
+    rerender(element(offer));
+    expect(applied).not.toHaveBeenCalled();
+    expect(store().inputDrafts["session-ann"]).toBeUndefined();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(offer.restoreDeferredMessage);
+
+    // Removing the last saved annotation unblocks the deferred restore immediately.
+    act(() => {
+      useCommentDraftStore.getState().removeAnnotation(draftKey, "ann-1");
+    });
+    expect(store().inputDrafts["session-ann"]).toBe("queued original");
+    expect(editorState.markdown).toBe("queued original");
+    expect(applied).toHaveBeenCalledTimes(1);
+    expect(ref.current?.hasDraft()).toBe(true);
   });
 
   it("preserves unflushed typing when a starter is clicked inside the debounce window", async () => {

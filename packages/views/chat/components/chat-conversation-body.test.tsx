@@ -24,7 +24,7 @@ vi.mock("./use-quick-actions-failure-toast", () => ({
   useQuickActionsFailureToast: () => {},
 }));
 vi.mock("./use-chat-annotations", () => ({
-  useChatAnnotations: ({ enabled }: { enabled: boolean }) => ({
+  useChatAnnotationsFromPages: ({ enabled }: { enabled: boolean }) => ({
     draftKey: "chat:sess-1",
     enabled,
     composer: { render: () => null },
@@ -117,6 +117,7 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     pendingTaskLoading: false,
     pendingTaskId: null,
     isRunning: false,
+    canStopInFlightSend: false,
     allowSubmitWhileRunning: false,
     canSteerWhileRunning: undefined,
     hasOrderedFollowUps: false,

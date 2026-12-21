@@ -127,7 +127,7 @@ vi.mock("../../chat/components/chat-message-list", async () => {
   };
 });
 vi.mock("../../chat/components/use-chat-annotations", () => ({
-  useChatAnnotations: ({ enabled }: { enabled: boolean }) => ({
+  useChatAnnotationsFromPages: ({ enabled }: { enabled: boolean }) => ({
     draftKey: "chat:sess-wb-1",
     enabled,
     composer: { render: () => null },

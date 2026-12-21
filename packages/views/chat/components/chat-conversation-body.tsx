@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
@@ -25,13 +25,18 @@ import { NoAgentBanner } from "./no-agent-banner";
 import { OfflineBanner } from "./offline-banner";
 import { RuntimeRequiredBanner } from "./runtime-required-banner";
 import type { TaskStatusPillStageOverrides } from "./task-status-pill";
-import { useChatAnnotations } from "./use-chat-annotations";
+import {
+  useChatAnnotationsFromPages,
+  type ChatAnnotationPagesSource,
+} from "./use-chat-annotations";
 import {
   isProjectKickoffTurn,
-  type ChatConversation,
+  type ChatConversationStageInput,
   type ChatStatusBannerKind,
 } from "./use-chat-conversation";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
+
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 function ChatStatusBanner({
   kind,
@@ -62,7 +67,7 @@ function ChatStatusBanner({
 }
 
 export interface ChatConversationBodyProps {
-  conversation: ChatConversation;
+  conversation: ChatConversationStageInput;
   /** Empty state shown when there are no visible messages and no pending task. */
   emptyState: ReactNode;
   /**
@@ -146,20 +151,23 @@ export function ChatConversationBody({
     pendingTaskId,
     availability,
     statusBannerKind,
-    messages,
-    visibleMessages,
-    showSkeleton,
-    hasMessages,
-    firstItemIndex,
-    hasOlderMessages,
-    isFetchingOlderMessages,
+    messages = EMPTY_MESSAGES,
+    visibleMessages = EMPTY_MESSAGES,
+    showSkeleton = false,
+    hasMessages = false,
+    firstItemIndex = 0,
+    hasOlderMessages = false,
+    isFetchingOlderMessages = false,
     fetchOlderMessages,
+    messagePagesSource,
     wakeups,
     handleSend,
     insertIntoDraft,
   } = conversation;
 
   const isMessagesVisible = unmountMessagesWhenInactive ? isActive : true;
+  const [windowMessagesSource, setWindowMessagesSource] =
+    useState<ChatAnnotationPagesSource | null>(null);
 
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId ?? ""),
@@ -168,10 +176,13 @@ export function ChatConversationBody({
   useQuickActionsFailureToast(sessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
 
-  const annotations = useChatAnnotations({
+  const annotations = useChatAnnotationsFromPages({
     sessionId,
     agentName: agent?.name,
     enabled: canSend && isMessagesVisible,
+    messagePages: unmountMessagesWhenInactive
+      ? windowMessagesSource
+      : messagePagesSource,
   });
 
   const imageReply = useImageReply();
@@ -224,6 +235,7 @@ export function ChatConversationBody({
               onRegenerateQuickActions={handleRegenerateQuickActions}
               quickActionsPendingMessageId={quickActionsPendingMessageId}
               onReady={onMessagesReady}
+              onMessagesSourceChange={setWindowMessagesSource}
               annotations={annotations}
               hideWakeupCards={hideWakeupCards}
               listHeader={listHeader}
@@ -246,7 +258,7 @@ export function ChatConversationBody({
           firstItemIndex={firstItemIndex}
           hasOlderMessages={hasOlderMessages}
           isFetchingOlderMessages={isFetchingOlderMessages}
-          onLoadOlderMessages={() => void fetchOlderMessages()}
+          onLoadOlderMessages={() => void fetchOlderMessages?.()}
           onQuickAction={(action) => handleSend(action.prompt)}
           onEditQuickAction={(action) => insertIntoDraft(action.prompt)}
           quickActionsDisabled={quickActionsDisabled}
@@ -302,6 +314,7 @@ export function ChatConversationBody({
           uploadEnabled={conversation.uploadEnabled}
           onStop={conversation.handleStop}
           isRunning={conversation.isRunning}
+          canStopSubmitting={conversation.canStopInFlightSend}
           allowSubmitWhileRunning={conversation.allowSubmitWhileRunning}
           canSteerWhileRunning={conversation.canSteerWhileRunning}
           hasOrderedFollowUps={conversation.hasOrderedFollowUps}
