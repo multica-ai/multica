@@ -15,6 +15,8 @@ import (
 // GitLab merge request hooks carry no line counts, so the webhook looks them up
 // through GraphQL. A failed lookup must never block mirroring the merge request.
 func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
+	// The stats lookup calls the stored instance URL, an httptest server on loopback.
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	for _, tc := range []struct {
 		name      string
 		respond   func(w http.ResponseWriter, r *http.Request)
@@ -78,6 +80,10 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 				tc.respond(w, r)
 			}))
 			defer gitlab.Close()
+			if tc.name == "timeout" {
+				// The stats lookup shares the webhook's lookup budget.
+				withVCSWebhookLookupBudget(t, 200*time.Millisecond)
+			}
 			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
 			t.Cleanup(func() { cleanupVCS(ctx, "") })
 			if tc.noToken {
@@ -103,7 +109,7 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 				t.Fatalf("expected 202, got %d (%s)", w.Code, w.Body.String())
 			}
 			if elapsed := time.Since(started); elapsed > 5*time.Second {
-				t.Fatalf("stats lookup exceeded its three-second cap: %s", elapsed)
+				t.Fatalf("stats lookup exceeded its cap: %s", elapsed)
 			}
 			if calls.Load() != tc.wantCalls {
 				t.Fatalf("lookups = %d, want %d", calls.Load(), tc.wantCalls)
@@ -124,6 +130,7 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 // A failed lookup sends zeros. For the same head they must not erase counts an
 // earlier lookup stored; after a push to a new head, zeros (hidden) are right.
 func TestVCSWebhook_GitlabFailedStatsLookupKeepsStoredCounts(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	ctx := context.Background()
 	box := withVCSBox(t)
 	var fail atomic.Bool

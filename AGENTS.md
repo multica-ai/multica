@@ -2,12 +2,20 @@
 
 Multica is a task management platform where people and agents collaborate on issues. Architecture boundaries, icon imports, visual/radius/focus/motion/typography tokens, dependency catalogs, test cache inputs, and SQL migration safety rules (no foreign keys/cascades, `CREATE [UNIQUE] INDEX CONCURRENTLY` in single-statement files, cleanup registration, `gofmt`) are enforced by ESLint, Go tests, and CI check scripts—run the checks below rather than relying on memory.
 
+## Engineering Restraint
+
+- **Challenge premises before building**: If a literal constraint drives disproportionate complexity, surface the trade-off and simpler alternative before designing around it.
+- **Reuse before inventing**: Prefer existing repo mechanisms and mature libraries over hand-rolled parsers, engines, or parallel/dual-written state machines.
+- **Simplify instead of recursive patching**: When fixing an edge case requires another defensive layer or state machine, step back and simplify the underlying rule rather than piling on patches.
+- **Match rigor to blast radius**: Be strict on migrations, persistence, auth, concurrency, and public APIs; keep UI polish and convenience features lean without speculative abstractions or unrequested internal shims.
+
 ## Scope and On-Demand References
 
 - Before editing `apps/mobile/`, read [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md).
 - For naming, i18n glossary, or Chinese UI/docs copy, read [conventions.mdx](apps/docs/content/docs/developers/conventions.mdx) and [conventions.zh.mdx](apps/docs/content/docs/developers/conventions.zh.mdx).
 - For layout-changing UI motion (overlays, expand/collapse, list rows, drag and drop, content switches, indicators, value feedback), read [packages/ui/docs/motion.md](packages/ui/docs/motion.md) and attach a GIF + `scripts/motion/capture.mjs` output to the PR.
 - To draw a missing icon in `@multica/ui/icons`, follow `.agents/skills/multica-icons/SKILL.md`.
+- When superseding a community PR or crediting an external contributor, add their ID-based GitHub noreply `Co-authored-by:` trailer to a branch commit via `scripts/co-author` (not only the PR description); see [CONTRIBUTING.md](CONTRIBUTING.md#crediting-co-authors).
 
 ## Package Boundaries
 
@@ -63,4 +71,4 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 
 ## Public Repository Writing
 
-This repository is public and history on `main` is permanent. Write PR titles/descriptions, commit messages, code comments (English only), tests, fixtures, docs, and screenshots strictly from what a reader can verify from the code and published product. Reference internal tracking issues by key (`MUL-xxx`) only; never include unpublished business details (pricing, plan limits, costs, vendor terms, customers, roadmap), production data, private repo internals, internal hosts/paths, or exploit steps for unpatched vulnerabilities (use [SECURITY.md](SECURITY.md)). Keep changes scoped without speculative complexity or unrequested internal compatibility shims; follow `.github/PULL_REQUEST_TEMPLATE.md` and attach screenshots/recordings for UI changes.
+This repository is public and history on `main` is permanent. Write PR titles/descriptions, commit messages, code comments (English only), tests, fixtures, docs, and screenshots strictly from what a reader can verify from the code and published product. Reference internal tracking issues by key (`MUL-xxx`) only; never include unpublished business details (pricing, plan limits, costs, vendor terms, customers, roadmap), production data, private repo internals, internal hosts/paths, or exploit steps for unpatched vulnerabilities (use [SECURITY.md](SECURITY.md)). Follow `.github/PULL_REQUEST_TEMPLATE.md` and attach screenshots/recordings for UI changes.

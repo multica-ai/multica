@@ -8,7 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@multica/ui/components/ui/context-menu";
 import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isPickerAcceptKey } from "../../common/picker-keys";
 import { PatchedListItem } from "./list-item";
 
@@ -429,5 +433,48 @@ describe("suggestion Tab priority over the list-item keymap", () => {
 
     // Shift+Tab is not an accept key, so the suggestion never committed.
     expect(ed.getText()).not.toContain("@Alice");
+  });
+});
+
+describe("useScopedSelectionKey and usePointerHoverGuard", () => {
+  it("reuses state without re-rendering when moving repeatedly inside the same row", () => {
+    let renders = 0;
+
+    function DemoList({ query }: { query: string }) {
+      renders += 1;
+      const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+      const handleRowMouseMove = usePointerHoverGuard();
+      const activeKey = selectedKey ?? "a";
+      return (
+        <div>
+          {(["a", "b"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              data-selected={activeKey === id || undefined}
+              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(id))}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    render(<DemoList query="q" />);
+    const btnB = screen.getByRole("button", { name: "b" });
+    expect(renders).toBe(1);
+
+    // Move pointer into row "b" from outside: triggers exactly one selection re-render.
+    fireEvent.mouseMove(document, { clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(btnB, { clientX: 20, clientY: 10 });
+    expect(btnB).toHaveAttribute("data-selected", "true");
+    expect(renders).toBe(2);
+
+    // 19 subsequent mouse moves inside the already-selected row "b" must cause 0 re-renders.
+    for (let x = 21; x < 40; x += 1) {
+      fireEvent.mouseMove(btnB, { clientX: x, clientY: 10 });
+    }
+    expect(renders).toBe(2);
   });
 });

@@ -48,7 +48,10 @@
     "change_project_context": "Alterar contexto do projeto",
     "remove_project_context": "Remover contexto do projeto",
     "no_projects": "Nenhum projeto ainda",
-    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização"
+    "project_context_unsupported": "A descrição do projeto não será aplicada — o daemon deste agente precisa de atualização",
+    "queue_send_tooltip": "Enfileirar mensagem",
+    "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
+    "run_mode_queue_reason_unsupported": "Esta execução não suporta envio durante a execução; iniciará após terminar."
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
@@ -265,6 +268,11 @@
     "delete": "Excluir chat"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} prontos",
+    "waiting": "Aguardando {{name}}",
+    "due": "Prazo {{time}}",
+    "wake": "Ativar agora",
+    "wake_failed": "Não foi possível ativar o agente",
     "panel_title": "Retomadas",
     "panel_empty": "Nenhuma retomada nesta conversa",
     "panel_ended": "Encerradas recentemente",
@@ -309,6 +317,7 @@
       "check": "Verificação periódica"
     },
     "divider": {
+      "manual": "Retorno para reportar · ativação manual",
       "condition": "Retorno para reportar · aconteceu",
       "at": "Retorno para reportar · lembrete",
       "check": "Retorno para reportar · verificação",

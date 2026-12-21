@@ -31,6 +31,10 @@ export {
   useResolvedExpandStore,
   selectExpandedResolved,
 } from "./resolved-expand-store";
+export {
+  useHandoffExpandStore,
+  selectExpandedHandoffs,
+} from "./handoff-expand-store";
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
@@ -57,6 +61,7 @@ export {
 export {
   useIssueViewStore,
   createIssueViewStore,
+  createScopedIssueViewStore,
   viewStoreSlice,
   viewStorePersistOptions,
   useClearFiltersOnWorkspaceChange,

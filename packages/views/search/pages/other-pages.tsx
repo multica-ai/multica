@@ -2,9 +2,10 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FolderMinus, Monitor, Moon, SquarePen, Sun } from "@multica/ui/icons";
+import { FolderMinus, Monitor, Moon, Palette, SquarePen, Sun } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useAppearanceStore } from "@multica/core/appearance";
+import { useConfigStore } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -38,6 +39,7 @@ export function ThemePage({ query }: { query: string }) {
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
   const setAppearance = useAppearanceStore((s) => s.set);
+  const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
   const { themes, selected } = useColorThemes();
   const themeLabel = useThemeLabel();
   const currentMode = mode ?? "system";
@@ -51,6 +53,10 @@ export function ThemePage({ query }: { query: string }) {
   const visibleThemes = q
     ? themes.filter((manifest) => scoreRow(themeLabel(manifest), [manifest.id, manifest.name], q) > 0)
     : themes;
+  const browseStoreLabel = t(($) => $.theme.browse_store);
+  const showBrowseStore =
+    storeEnabled &&
+    (!q || scoreRow(browseStoreLabel, ["store", "theme store", "browse", "install", "more", "主题商店", "商店", "安装", "更多"], q) > 0);
   return (
     <>
       {visibleModes.length > 0 && (
@@ -76,7 +82,7 @@ export function ThemePage({ query }: { query: string }) {
           ))}
         </PaletteGroup>
       )}
-      {visibleThemes.length > 0 && (
+      {(visibleThemes.length > 0 || showBrowseStore) && (
         <PaletteGroup heading={tLayout(($) => $.account.theme)}>
           {visibleThemes.map((manifest) => (
             <CommandPrimitive.Item
@@ -97,6 +103,24 @@ export function ThemePage({ query }: { query: string }) {
               {selected.id === manifest.id && <RowCheck label={t(($) => $.commands.current_theme_aria)} />}
             </CommandPrimitive.Item>
           ))}
+          {showBrowseStore && (
+            <CommandPrimitive.Item
+              data-mc="palette-item"
+              data-type="option"
+              key="theme-store"
+              value="theme-store:browse"
+              onSelect={() => {
+                palette.close();
+                useModalStore.getState().open("theme-store");
+              }}
+              className={ROW_CLASS}
+            >
+              <Palette className={ROW_ICON_CLASS} />
+              <span className="min-w-0 flex-1 truncate">
+                <HighlightText text={browseStoreLabel} query={query} />
+              </span>
+            </CommandPrimitive.Item>
+          )}
         </PaletteGroup>
       )}
     </>

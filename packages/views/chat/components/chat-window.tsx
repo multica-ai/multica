@@ -416,9 +416,7 @@ export function ChatWindow() {
         {statusBanner}
       </CollapsibleSlot>
 
-      <div className="px-4">
-        <ChatAppRequests sessionId={activeSessionId} />
-      </div>
+      <ChatAppRequests sessionId={activeSessionId} />
 
       <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
         <ChatWakeupStrip sessionId={activeSessionId} wakeups={wakeups} />
@@ -545,19 +543,21 @@ export function AgentDropdown({
       triggerRender={
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-md px-1.5 py-1 -ml-1 cursor-pointer outline-none transition-colors hover:bg-accent aria-expanded:bg-accent"
+          className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-1 cursor-pointer outline-none transition-colors hover:bg-accent aria-expanded:bg-accent"
         />
       }
       trigger={
         <>
-          <ActorAvatar
-            actorType="agent"
-            actorId={activeAgent.id}
-            size="md"
-            enableHoverCard
-            showStatusDot
-          />
-          <span className="text-caption font-medium max-w-28 truncate">{activeAgent.name}</span>
+          <span className="shrink-0">
+            <ActorAvatar
+              actorType="agent"
+              actorId={activeAgent.id}
+              size="md"
+              enableHoverCard
+              showStatusDot
+            />
+          </span>
+          <span className="min-w-0 text-caption font-medium max-w-28 truncate">{activeAgent.name}</span>
           <ChevronDown className="size-3 text-muted-foreground shrink-0" />
         </>
       }

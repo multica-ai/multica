@@ -312,7 +312,11 @@ export function setupAutoUpdater(
   };
 
   let promptWindow: BrowserWindow | null = null;
+  let promptShownVersion: string | null = null;
   const watchedPromptWindows = new WeakSet<BrowserWindow>();
+
+  const isMinimized = (win: BrowserWindow): boolean =>
+    typeof win.isMinimized === "function" && win.isMinimized();
 
   const watchPromptWindow = (win: BrowserWindow): void => {
     if (watchedPromptWindows.has(win) || typeof win.once !== "function") return;
@@ -320,6 +324,7 @@ export function setupAutoUpdater(
     win.once("closed", () => {
       if (promptWindow !== win) return;
       promptWindow = null;
+      promptShownVersion = null;
       if (
         downloadState.status === "downloaded" &&
         dismissedVersion !== downloadState.version
@@ -331,17 +336,30 @@ export function setupAutoUpdater(
 
   const resolvePromptWindow = (fallback?: BrowserWindow | null): BrowserWindow | null => {
     const live = getMainWindows().filter((win) => !win.isDestroyed());
-    if (promptWindow && live.includes(promptWindow)) return promptWindow;
+    // Once a window has actually shown this version, keep ownership pinned to
+    // it while it remains alive (even if minimized) so new/reloaded windows do
+    // not show a duplicate Stage 1 prompt for the same version.
+    if (
+      promptWindow &&
+      live.includes(promptWindow) &&
+      downloadState.status === "downloaded" &&
+      promptShownVersion === downloadState.version
+    ) {
+      return promptWindow;
+    }
+    const visible = live.filter((win) => !isMinimized(win));
+    const candidates = visible.length > 0 ? visible : live;
+    if (promptWindow && candidates.includes(promptWindow)) return promptWindow;
     const preferred =
       options.getPreferredPromptWindow?.() ??
-      live.find((win) => typeof win.isFocused === "function" && win.isFocused()) ??
+      candidates.find((win) => typeof win.isFocused === "function" && win.isFocused()) ??
       null;
     const chosen =
-      preferred && live.includes(preferred)
+      preferred && candidates.includes(preferred)
         ? preferred
-        : fallback && live.includes(fallback)
+        : fallback && candidates.includes(fallback)
           ? fallback
-          : (live[0] ?? null);
+          : (candidates[0] ?? null);
     promptWindow = chosen;
     if (chosen) watchPromptWindow(chosen);
     return chosen;
@@ -349,15 +367,15 @@ export function setupAutoUpdater(
 
   const promptStateForWindow = (win: BrowserWindow | null): UpdatePromptState => {
     if (downloadState.status !== "downloaded") {
-      return { version: null, shouldAutoOpen: false };
+      return { version: null, shouldAutoOpen: false, dismissed: false };
     }
     const { version } = downloadState;
     if (dismissedVersion === version) {
-      return { version, shouldAutoOpen: false };
+      return { version, shouldAutoOpen: false, dismissed: true };
     }
     const target = resolvePromptWindow(win);
     const shouldAutoOpen = target !== null && (win === null || win === target);
-    return { version, shouldAutoOpen };
+    return { version, shouldAutoOpen, dismissed: false };
   };
 
   const broadcastPromptState = (): void => {
@@ -365,6 +383,25 @@ export function setupAutoUpdater(
       sendToLiveRenderer(win, "updater:prompt-state", promptStateForWindow(win));
     }
   };
+
+  // While a downloaded release has not actually been shown yet, let the
+  // proactive prompt follow whichever main window the user focuses so switching
+  // or minimizing the initial window never strands the update unseen. Once the
+  // renderer reports that it actually displayed the card (`mark-prompt-shown`),
+  // lock to that window so the same version only prompts once.
+  if (typeof app.on === "function") {
+    app.on("browser-window-focus", (_event, win: BrowserWindow) => {
+      if (!win || win.isDestroyed() || isMinimized(win)) return;
+      if (downloadState.status !== "downloaded") return;
+      const { version } = downloadState;
+      if (dismissedVersion === version || promptShownVersion === version) return;
+      const live = getMainWindows().filter((w) => !w.isDestroyed());
+      if (!live.includes(win) || promptWindow === win) return;
+      promptWindow = win;
+      watchPromptWindow(win);
+      broadcastPromptState();
+    });
+  }
 
   const runAutomaticCheck = (errorMessage: string): void => {
     void preferencesReady
@@ -489,7 +526,18 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
-    promptWindow = null;
+    // Duplicate download events for a version that is already shown in a live
+    // window must preserve ownership instead of re-prompting in another window.
+    const sameShownInLiveWindow =
+      promptShownVersion === info.version &&
+      promptWindow !== null &&
+      !promptWindow.isDestroyed();
+    if (!sameShownInLiveWindow) {
+      promptWindow = null;
+      if (promptShownVersion !== info.version) {
+        promptShownVersion = null;
+      }
+    }
     setDownloadState({ status: "downloaded", version: info.version });
     broadcast("updater:update-downloaded", {
       version: info.version,
@@ -522,6 +570,36 @@ export function setupAutoUpdater(
   );
 
   ipcMain.handle(
+    "updater:mark-prompt-shown",
+    async (event, version: unknown): Promise<void> => {
+      if (typeof version !== "string" || version.trim().length === 0) {
+        throw new TypeError("version must be a non-empty string");
+      }
+      const normalized = version.trim();
+      await preferencesReady;
+      if (
+        downloadState.status !== "downloaded" ||
+        downloadState.version !== normalized ||
+        dismissedVersion === normalized
+      ) {
+        return;
+      }
+      promptShownVersion = normalized;
+      const senderWin =
+        event?.sender && typeof BrowserWindow.fromWebContents === "function"
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null;
+      if (senderWin && !senderWin.isDestroyed()) {
+        const live = getMainWindows().filter((w) => !w.isDestroyed());
+        if (live.includes(senderWin)) {
+          promptWindow = senderWin;
+          watchPromptWindow(senderWin);
+        }
+      }
+    },
+  );
+
+  ipcMain.handle(
     "updater:dismiss-prompt",
     async (_event, version: unknown): Promise<void> => {
       if (typeof version !== "string" || version.trim().length === 0) {
@@ -532,6 +610,7 @@ export function setupAutoUpdater(
       if (dismissedVersion === normalized && promptWindow === null) return;
       dismissedVersion = normalized;
       promptWindow = null;
+      promptShownVersion = null;
       broadcastPromptState();
       await persistPreferences();
     },

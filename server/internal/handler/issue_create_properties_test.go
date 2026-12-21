@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -152,7 +153,7 @@ func TestCreateIssuePropertiesRejectDefinitionAndActorBoundaries(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_property WHERE id = $1`, foreignPropertyID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
 	if _, err := testPool.Exec(context.Background(), `INSERT INTO issue_property (id, workspace_id, name, type, config) VALUES ($1, $2, 'Foreign', 'text', '{}')`, foreignPropertyID, foreignWorkspaceID); err != nil {
 		t.Fatalf("create foreign property: %v", err)

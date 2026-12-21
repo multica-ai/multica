@@ -24,12 +24,11 @@ const TaskContextMarkerRelPath = ".multica/daemon_task_context.json"
 const TaskContextMarkerManagedBy = "multica-daemon-task"
 
 type taskContextMarkerFile struct {
-	ManagedBy       string `json:"managed_by"`
-	AgentID         string `json:"agent_id,omitempty"`
-	IssueID         string `json:"issue_id,omitempty"`
-	CommentThreadID string `json:"comment_thread_id,omitempty"`
-	ChatSessionID   string `json:"chat_session_id,omitempty"`
-	DocID           string `json:"doc_id,omitempty"`
+	ManagedBy     string `json:"managed_by"`
+	AgentID       string `json:"agent_id,omitempty"`
+	IssueID       string `json:"issue_id,omitempty"`
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	DocID         string `json:"doc_id,omitempty"`
 }
 
 // EnsureWorkspacesRootMarker writes a persistent daemon-task marker at
@@ -171,6 +170,13 @@ func writeContextFilesTracked(workDir, provider string, ctx TaskContextForEnv, m
 		return nil, err
 	}
 
+	// Quick-create runs only file an issue; skip materializing agent skills
+	// and project resource sidecars on disk so native provider skill discovery
+	// cannot auto-load execution skills during issue creation (MUL-11485).
+	if classifyTask(ctx) == kindQuickCreate {
+		return nil, nil
+	}
+
 	preparedSkillNames := resolveSkillSlugs(ctx.AgentSkills)
 	if len(ctx.AgentSkills) > 0 {
 		// Hermes materializes skills into its per-task HERMES_HOME/skills during
@@ -213,12 +219,11 @@ func writeTaskContextMarker(workDir string, ctx TaskContextForEnv, manifest *sid
 	// cleanup. If a crash leaves it behind, the CLI intentionally treats it
 	// as daemon context and fails closed instead of using a user PAT.
 	payload := taskContextMarkerFile{
-		ManagedBy:       TaskContextMarkerManagedBy,
-		AgentID:         ctx.AgentID,
-		IssueID:         ctx.IssueID,
-		CommentThreadID: ctx.CommentThreadID,
-		ChatSessionID:   ctx.ChatSessionID,
-		DocID:           ctx.DocID,
+		ManagedBy:     TaskContextMarkerManagedBy,
+		AgentID:       ctx.AgentID,
+		IssueID:       ctx.IssueID,
+		ChatSessionID: ctx.ChatSessionID,
+		DocID:         ctx.DocID,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

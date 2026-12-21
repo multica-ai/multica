@@ -36,7 +36,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useLocale, useTimeAgo } from "../../i18n";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
-import { ContentEditor, type ContentEditorRef, ReadonlyContent, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
+import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
 import { useCommentUploads } from "./use-comment-uploads";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { api, dispatchReasonCode, errorCode } from "@multica/core/api";
@@ -50,7 +50,13 @@ import { SteerBadge, SteerReceipts } from "./steer-receipts";
 import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { commentSupplementReceipts, isSupplementInFlight, matchesThreadLaneTask } from "@multica/core/issues/run-steering";
+import {
+  partitionThreadHandoffRows,
+  resolveHandoffDisplayUnits,
+  type HandoffTaskRef,
+  type SquadHandoffMeta,
+} from "@multica/core/issues/agent-handoff-fold";
+import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
 import { useConfigStore } from "@multica/core/config";
 import {
   orderStandaloneAttachments,
@@ -58,9 +64,11 @@ import {
   standaloneAttachmentGroup,
 } from "@multica/core/attachments/image-sequence";
 import { useCommentBodyFoldStore, useCommentCollapseStore, useCommentComposerStore, useCommentDraftStore } from "@multica/core/issues/stores";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
+import { HandoffCollapseBar, HandoffFoldBar, HandoffMotionRegion } from "./handoff-fold-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
@@ -73,9 +81,35 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
+import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { getSecretScanningExtension } from "../../extensions";
+
+function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
+  const Notice = getSecretScanningExtension()?.CommentNotice;
+  if (!Notice) return null;
+  return (
+    <div className={className}>
+      <Notice issueId={issueId} commentId={commentId} />
+    </div>
+  );
+}
+
+function SecretBadge({ issueId, commentId }: { issueId: string; commentId: string }) {
+  const Badge = getSecretScanningExtension()?.CommentBadge;
+  if (!Badge) return null;
+  return <Badge issueId={issueId} commentId={commentId} />;
+}
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
+
+/** Container- and density-responsive horizontal padding for comment card chrome. */
+const COMMENT_CARD_PX = "px-3 @[48rem]:px-[var(--comment-card-padding-x,1rem)]";
+/** Root comment body indent: flush under avatar on narrow panes (<48rem) or compact density. */
+const ROOT_BODY_INDENT = "pl-0 @[48rem]:pl-[var(--comment-body-indent,2rem)]";
+/** Reply body horizontal inset: flush under avatar on narrow panes (<48rem) or compact density. */
+const REPLY_BODY_INSET =
+  "px-3 @[48rem]:pl-[calc(var(--comment-card-padding-x,1rem)+var(--comment-body-indent,2rem))] @[48rem]:pr-[var(--comment-card-padding-x,1rem)]";
 
 const highlightedCommentBackgroundClass =
   "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
@@ -139,10 +173,10 @@ interface CommentCardProps {
   currentUserId?: string;
   /**
    * True when the current user is a workspace owner/admin and can therefore
-   * moderate comments authored by anyone — restoring the admin override that
-   * the backend already grants at `comment.go:507-512`. Computed once in
-   * `issue-detail.tsx` and threaded down so neither this component nor
-   * `CommentRow` has to rerun the rule per row.
+   * delete comments authored by anyone. Editing stays with the author: an
+   * edit keeps the author's name and re-runs its mentions (MUL-11708).
+   * Computed once in `issue-detail.tsx` and threaded down so neither this
+   * component nor `CommentRow` has to rerun the rule per row.
    */
   canModerate?: boolean;
   onReply: (
@@ -182,6 +216,15 @@ interface CommentCardProps {
    */
   expandedResolvedIds?: ReadonlySet<string>;
   onResolvedExpandChange?: (rootId: string, expand: boolean) => void;
+  /** Indexed `squad_handoff` activity metadata keyed by comment ID (MUL-11552). */
+  handoffsByComment?: ReadonlyMap<string, SquadHandoffMeta>;
+  /** Issue tasks for real routing verification when server flag is absent. */
+  handoffTasks?: readonly HandoffTaskRef[];
+  /** Shared handoff exempt comment IDs (e.g. draft annotations / editing). */
+  handoffExemptIds?: ReadonlySet<string>;
+  /** Per-session expanded agent-handoff comment IDs on this issue. */
+  expandedHandoffIds?: ReadonlySet<string>;
+  onHandoffExpandChange?: (commentIds: readonly string[], expand: boolean) => void;
   /** ID of the comment to highlight (flash animation). */
   highlightedCommentId?: string | null;
   /** ID of the latest comment in this issue (only passed when inside this thread). */
@@ -391,7 +434,6 @@ function useEditAttachmentState(
   issueId: string,
   entry: TimelineEntry,
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>,
-  taskFilter?: (task: AgentTask) => boolean,
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
@@ -426,7 +468,6 @@ function useEditAttachmentState(
     agents: triggerPreview.agents,
     allowSteer: false,
     steerByDefault: NEVER_STEER,
-    taskFilter,
     resetKey: `${issueId}:${entry.id}:${entry.parent_id ?? ""}`,
   });
 
@@ -890,7 +931,6 @@ function CommentRow({
   onDiscardPendingComment,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
-  taskFilter,
 }: {
   runHeader?: ReactNode;
   runMetadata?: ReactNode;
@@ -921,8 +961,6 @@ function CommentRow({
   hasDraftAnnotations?: boolean;
   /** True when this comment is exempt from automatic folding (latest, deep-link, pinned). */
   exemptFromAutoFold?: boolean;
-  /** Scopes edit recipient preview to this thread's execution lane. */
-  taskFilter?: (task: AgentTask) => boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -935,7 +973,7 @@ function CommentRow({
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
   const rowElRef = useRef<HTMLDivElement | null>(null);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit, taskFilter);
+  const edit = useEditAttachmentState(issueId, entry, onEdit);
   const showHeaderCollapse =
     autoFoldEnabled &&
     !edit.editing &&
@@ -950,7 +988,8 @@ function CommentRow({
   // A message that steered a run is part of that run's input: it cannot be
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
-  const canEditEntry = receipts.length === 0 && (isOwn || (canModerate && entry.actor_type === "member"));
+  // A question and its answer are a recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Right-click on the comment opens its ⋯ menu at the cursor; links, images
@@ -994,7 +1033,7 @@ function CommentRow({
       ref={attachRowRef}
       data-comment-block
       data-optimistic-status={entry.optimistic_status}
-      className={cn("pb-3", isPendingEntry && "opacity-70")}
+      className={cn("pb-[var(--comment-card-padding-y,0.75rem)]", isPendingEntry && "opacity-70")}
       onContextMenu={(e) => {
         if (edit.editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
         rowMenu.openAtPointer(e);
@@ -1007,7 +1046,7 @@ function CommentRow({
           highlight state while it occludes the body scrolling underneath. */}
       <StickyHeaderShell
         highlighted={isHighlighted}
-        className="flex items-center gap-2.5 px-4 max-md:px-3 pt-3 pb-1"
+        className={cn("flex items-center gap-2.5 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -1043,6 +1082,7 @@ function CommentRow({
           </Tooltip>
         )}
         <PinnedMarker entry={entry} />
+        <SecretBadge issueId={issueId} commentId={entry.id} />
 
         <SteerBadge issueId={issueId} entry={entry} />
         {runHeader}
@@ -1121,13 +1161,13 @@ function CommentRow({
           />
         </div>}
       </StickyHeaderShell>
-      {replyTo && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 pb-1.5">{replyTo}</div>}
+      {replyTo && <div className={cn(REPLY_BODY_INSET, "pb-1.5")}>{replyTo}</div>}
 
       {edit.editing ? (
         <div
           {...edit.dropZoneProps}
-          className="relative pl-12 pr-4 max-md:pl-3 max-md:pr-3 pt-1"
-          onKeyDown={(e) => { if (e.key === "Escape") edit.cancelEdit(); }}
+          className={cn("relative pt-1", REPLY_BODY_INSET)}
+          onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
         >
           <div className="text-body leading-relaxed">
             <ContentEditor
@@ -1211,18 +1251,19 @@ function CommentRow({
             content={entry.content ?? ""}
             highlighted={isHighlighted}
             hasDraftAnnotations={hasDraftAnnotations}
-            exemptFromAutoFold={exemptFromAutoFold}
+            exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
             onOverflowChange={setIsFoldableBody}
-            className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+            className={REPLY_BODY_INSET}
           >
             <div tabIndex={currentUserId ? 0 : undefined} role="group"
               aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
               data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
-              <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+              <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
-          <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
-          <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
+          <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <SecretNotice issueId={issueId} commentId={entry.id} className={REPLY_BODY_INSET} />
+          <div className={REPLY_BODY_INSET}>
             <SteerReceipts issueId={issueId} entry={entry} />
             {entry.actor_type === "agent" && entry.source_task_id && (
               <AppCallChips issueId={issueId} taskId={entry.source_task_id} />
@@ -1232,7 +1273,7 @@ function CommentRow({
             <TaskCommentRetryButton
               issueId={issueId}
               taskId={entry.source_task_id}
-              className="mt-2 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+              className={cn("mt-2", REPLY_BODY_INSET)}
             />
           )}
           <FailedCommentRecoveryBar
@@ -1240,18 +1281,18 @@ function CommentRow({
             onRetry={onRetryPendingComment}
             onEdit={onEditPendingComment}
             onDiscard={onDiscardPendingComment}
-            className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+            className={REPLY_BODY_INSET}
           />
         </>
       )}
-      <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>
+      <div className={REPLY_BODY_INSET}>{runMetadata}</div>
       {!edit.editing && !isOptimisticEntry && <ReactionBar
         reactions={reactions}
         showPicker={false}
         currentUserId={currentUserId}
         onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
         getActorName={getActorName}
-        className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+        className={cn("mt-1.5", REPLY_BODY_INSET)}
       />}
     </div>
   );
@@ -1350,7 +1391,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
           exemptFromAutoFold={exemptFromAutoFold}
           runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" />}
           runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} />} />
-      ) : <div className="px-4 max-md:px-3">
+      ) : <div className={COMMENT_CARD_PX}>
         <InlineCommentRun run={run} viewState={viewState} showIdentity replyTo={replyTo} replacesFailureNotice={!!notice} />
       </div>}
     </div>
@@ -1393,6 +1434,11 @@ function CommentCardImpl({
   onCollapseResolved,
   expandedResolvedIds,
   onResolvedExpandChange,
+  handoffsByComment,
+  handoffTasks,
+  handoffExemptIds: externalHandoffExemptIds,
+  expandedHandoffIds,
+  onHandoffExpandChange,
   highlightedCommentId,
   latestCommentId,
   deepLinkTargetId,
@@ -1407,22 +1453,17 @@ function CommentCardImpl({
   const isReplyTargetMissing = (id: string) => id !== entry.id
     && !replies.some((r) => r.id === id && !isDeletedComment(r));
   const replyTargetMissing = !!replyTarget && isReplyTargetMissing(replyTargetId);
-  // A reply here belongs to this thread's execution lane (MUL-11008): match
-  // projected thread runs first (so wakeup runs, whose comment_thread_id holds
-  // wakeup_id, keep steer/restart controls) and fall back to comment_thread_id
-  // matching for non-wakeup runs.
-  const matchesThreadTask = useCallback(
-    (task: AgentTask) => matchesThreadLaneTask(task, entry.id, runs.map((run) => run.task.id)),
-    [entry.id, runs],
-  );
+  // A reply here goes into the running turn of a run that belongs to this
+  // thread by default; another thread's turn is only reached by choice.
   const steerThreadRunByDefault = useCallback(
-    (task: AgentTask) => matchesThreadTask(task),
-    [matchesThreadTask],
+    (task: AgentTask) => runs.some((run) => run.task.id === task.id),
+    [runs],
   );
   const threadDraftKey = `reply:${issueId}:${entry.id}` as const;
   const threadAnnotations = useCommentDraftStore((s) => s.getAnnotations(threadDraftKey));
   const [isRootFoldableBody, setIsRootFoldableBody] = useState(false);
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const autoFoldAgentHandoffs = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
   const isRootBodyExpanded = useCommentBodyFoldStore((s) => s.expandedIds.has(entry.id));
   const isRootBodyManuallyCollapsed = useCommentBodyFoldStore((s) => s.manuallyCollapsedIds.has(entry.id));
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
@@ -1462,7 +1503,7 @@ function CommentCardImpl({
     return () => { anim?.cancel(); };
   }, [open]);
 
-  const edit = useEditAttachmentState(issueId, entry, onEdit, matchesThreadTask);
+  const edit = useEditAttachmentState(issueId, entry, onEdit);
 
   const isPendingEntry = entry.optimistic_status === "pending";
   const isFailedEntry = entry.optimistic_status === "failed";
@@ -1470,7 +1511,8 @@ function CommentCardImpl({
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
-  const canEditEntry = receipts.length === 0 && (isOwn || (canModerate && entry.actor_type === "member"));
+  // A question and its answer are a recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer && isOwn;
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rowMenu = useRowMenu();
@@ -1590,7 +1632,6 @@ function CommentCardImpl({
             onDiscardPendingComment={onDiscardPendingComment}
             hasDraftAnnotations={threadAnnotations.some((a) => a.sourceCommentId === reply.id)}
             exemptFromAutoFold={isExemptFromAutoFold(reply)}
-            taskFilter={matchesThreadTask}
           />
         </div>
       )}
@@ -1634,6 +1675,37 @@ function CommentCardImpl({
   // resolution stays visible along with any run that has not replied yet.
   const threadRows = orderVisibleThreadRows(entry, allNestedReplies, runs, replyFolded ? replyResolutionId : null);
 
+  // Partition middle intermediate agent-to-agent handoffs into A1 inset fold
+  // bars (MUL-11552). Root comment always stays visible; reply-resolution
+  // folding takes precedence when active. Deep-link targets are NOT put in
+  // `exemptIds` — deep-linking expands the enclosing group cleanly instead of
+  // splitting it into two collapse bars.
+  const handoffExemptIds = (() => {
+    const ids = new Set<string>(externalHandoffExemptIds);
+    for (const a of threadAnnotations) ids.add(a.sourceCommentId);
+    return ids;
+  })();
+  const handoffDisplayUnits = !replyFolded
+    ? resolveHandoffDisplayUnits(
+        partitionThreadHandoffRows(
+          threadRows,
+          (row) => ("run" in row ? { entry: row.reply, task: row.run.task } : { entry: row }),
+          {
+            enabled: autoFoldAgentHandoffs,
+            handoffsByComment,
+            exemptIds: handoffExemptIds,
+            tasks: handoffTasks,
+          },
+        ),
+        expandedHandoffIds,
+        handoffsByComment,
+      )
+    : threadRows.map((row) => ({ kind: "row" as const, row }));
+
+  // Per-group height snapshot for user-triggered expand/collapse motion.
+  const handoffMotionRef = useRef<Map<string, { fromHeight: number; mode: "expand" | "collapse" }>>(new Map());
+  const handoffGroupElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
   // Long threads mount replies on demand: many rows, or few rows carrying a
   // lot of Markdown (MUL-9409). Short threads render inline, but through the
   // same wrapper, so crossing the threshold never remounts a row (an open
@@ -1641,7 +1713,7 @@ function CommentCardImpl({
   const virtualizeRows = !!replyScrollParent && shouldVirtualizeThreadRows(
     threadRows.map((row) => ("run" in row ? row.reply?.content : row.content)?.length ?? 0),
   );
-  const renderRows = () => threadRows.map((row) => {
+  const renderSingleRow = (row: TimelineEntry | ThreadRunSlot) => {
     if (!replyScrollParent) return renderThreadRow(row);
     if (!("run" in row) && isDeletedComment(row)) return null;
     const anchorId = "run" in row
@@ -1657,7 +1729,70 @@ function CommentCardImpl({
       engaged={rowEngaged} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
       {() => renderThreadRow(row, virtualizeRows)}
     </VirtualThreadRow>;
-  });
+  };
+  const renderRows = () =>
+    handoffDisplayUnits.map((unit) => {
+      if (unit.kind === "row") return renderSingleRow(unit.row);
+      const motionKey = unit.commentIds[0]!;
+      const pendingMotion = handoffMotionRef.current.get(motionKey);
+      if (unit.kind === "handoff-folded") {
+        const collapseFromHeight = pendingMotion?.mode === "collapse" ? pendingMotion.fromHeight : null;
+        return (
+          <HandoffMotionRegion
+            key={unit.id}
+            mode="collapse"
+            fromHeight={collapseFromHeight}
+            onSettled={() => {
+              if (handoffMotionRef.current.get(motionKey)?.mode === "collapse") {
+                handoffMotionRef.current.delete(motionKey);
+              }
+            }}
+          >
+            <HandoffFoldBar
+              summary={unit.summary}
+              onExpand={(barHeight) => {
+                if (typeof barHeight === "number" && barHeight > 0) {
+                  handoffMotionRef.current.set(motionKey, { fromHeight: barHeight, mode: "expand" });
+                }
+                onHandoffExpandChange?.(unit.commentIds, true);
+              }}
+            />
+          </HandoffMotionRegion>
+        );
+      }
+      const expandFromHeight = pendingMotion?.mode === "expand" ? pendingMotion.fromHeight : null;
+      return (
+        <HandoffMotionRegion
+          key={unit.id}
+          mode="expand"
+          fromHeight={expandFromHeight}
+          onSettled={() => {
+            if (handoffMotionRef.current.get(motionKey)?.mode === "expand") {
+              handoffMotionRef.current.delete(motionKey);
+            }
+          }}
+        >
+          <div
+            ref={(el) => {
+              if (el) handoffGroupElRefs.current.set(motionKey, el);
+              else handoffGroupElRefs.current.delete(motionKey);
+            }}
+          >
+            <HandoffCollapseBar
+              summary={unit.summary}
+              onCollapse={() => {
+                const currentHeight = handoffGroupElRefs.current.get(motionKey)?.getBoundingClientRect().height;
+                if (typeof currentHeight === "number" && currentHeight > 0) {
+                  handoffMotionRef.current.set(motionKey, { fromHeight: currentHeight, mode: "collapse" });
+                }
+                onHandoffExpandChange?.(unit.commentIds, false);
+              }}
+            />
+            {unit.rows.map((row) => renderSingleRow(row))}
+          </div>
+        </HandoffMotionRegion>
+      );
+    });
 
   // Pin the root comment's header to the timeline's scroll parent while the
   // thread is open, so a LONG root comment keeps its author + actions visible
@@ -1694,7 +1829,7 @@ function CommentCardImpl({
           type="button"
           onClick={onCollapseResolved}
           data-thread-sticky-bar
-          className="sticky top-0 z-20 flex w-full items-center gap-2.5 border-b border-border/50 bg-muted px-4 max-md:px-3 py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground"
+          className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-b border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
           aria-label={t(($) => $.comment.resolve.collapse)}
         >
           <ListChevronsDownUp className="h-3.5 w-3.5" />
@@ -1722,7 +1857,14 @@ function CommentCardImpl({
           <StickyHeaderShell
             sticky={stickyHeader}
             highlighted={isHighlighted}
-            className={cn("px-4 max-md:px-3", !open ? "py-3" : stickyHeader ? "pt-3 pb-1" : "pt-3 pb-2")}
+            className={cn(
+              COMMENT_CARD_PX,
+              !open
+                ? "py-[var(--comment-card-padding-y,0.75rem)]"
+                : stickyHeader
+                  ? "pt-[var(--comment-card-padding-y,0.75rem)] pb-1"
+                  : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
+            )}
           >
             <div className="flex items-center gap-2.5">
               {deleted ? (
@@ -1766,6 +1908,7 @@ function CommentCardImpl({
                     </Tooltip>
                   )}
                   <PinnedMarker entry={entry} />
+                  <SecretBadge issueId={issueId} commentId={entry.id} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRunHeader(entry.id)}
@@ -1878,12 +2021,12 @@ function CommentCardImpl({
             `[id^="comment-"]` ancestor to a comment id, so a reading anchor
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
-          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className="px-4 max-md:px-3 pb-3">
+          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className={cn(COMMENT_CARD_PX, "pb-[var(--comment-card-padding-y,0.75rem)]")}>
             {edit.editing ? (
               <div
                 {...edit.dropZoneProps}
-                className="relative pl-8 max-md:pl-0"
-                onKeyDown={(e) => { if (e.key === "Escape") edit.cancelEdit(); }}
+                className={cn("relative", ROOT_BODY_INDENT)}
+                onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
               >
                 <div className="text-body leading-relaxed">
                   <ContentEditor
@@ -1967,18 +2110,19 @@ function CommentCardImpl({
                   content={entry.content ?? ""}
                   highlighted={isHighlighted}
                   hasDraftAnnotations={rootHasDraftAnnotations}
-                  exemptFromAutoFold={rootExemptFromAutoFold}
+                  exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
                   onOverflowChange={setIsRootFoldableBody}
-                  className="pl-8 max-md:pl-0"
+                  className={ROOT_BODY_INDENT}
                 >
                   <div tabIndex={currentUserId ? 0 : undefined} role="group"
                     aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
                     data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
-                    <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+                    <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
-                <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
-                <div className="pl-8 max-md:pl-0">
+                <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <SecretNotice issueId={issueId} commentId={entry.id} className={ROOT_BODY_INDENT} />
+                <div className={ROOT_BODY_INDENT}>
                   <SteerReceipts issueId={issueId} entry={entry} />
                   {entry.actor_type === "agent" && entry.source_task_id && (
                     <AppCallChips issueId={issueId} taskId={entry.source_task_id} />
@@ -1988,7 +2132,7 @@ function CommentCardImpl({
                   <TaskCommentRetryButton
                     issueId={issueId}
                     taskId={entry.source_task_id}
-                    className="mt-2 pl-8 max-md:pl-0"
+                    className={cn("mt-2", ROOT_BODY_INDENT)}
                   />
                 )}
                 <FailedCommentRecoveryBar
@@ -1996,18 +2140,18 @@ function CommentCardImpl({
                   onRetry={onRetryPendingComment}
                   onEdit={onEditPendingComment}
                   onDiscard={onDiscardPendingComment}
-                  className="pl-8 max-md:pl-0"
+                  className={ROOT_BODY_INDENT}
                 />
               </>
             )}
-            <div className="pl-8 max-md:pl-0">{renderRuns(entry.id)}</div>
+            <div className={ROOT_BODY_INDENT}>{renderRuns(entry.id)}</div>
             {!edit.editing && !isOptimisticEntry && <ReactionBar
               reactions={reactions}
               showPicker={false}
               currentUserId={currentUserId}
               onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
               getActorName={getActorName}
-              className="mt-1.5 pl-8 max-md:pl-0"
+              className={cn("mt-1.5", ROOT_BODY_INDENT)}
             />}
           </div>
         )}
@@ -2023,7 +2167,7 @@ function CommentCardImpl({
             <>
               {/* reply-mode folded: other replies behind a bar, resolution pinned below */}
               {foldedReplies.length > 0 && (
-                <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
+                <div className={cn("border-t border-border/50 py-2.5", COMMENT_CARD_PX)}>
                   <CommentsFoldBar
                     replies={foldedReplies}
                     onExpand={() => {
@@ -2043,7 +2187,7 @@ function CommentCardImpl({
                   type="button"
                   onClick={() => onResolvedExpandChange(entry.id, false)}
                   data-thread-sticky-bar
-                  className="sticky top-0 z-20 flex w-full items-center gap-2.5 border-t border-border/50 bg-muted px-4 max-md:px-3 py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground"
+                  className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-t border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
                   aria-label={t(($) => $.comment.resolve.collapse)}
                 >
                   <ListChevronsDownUp className="h-3.5 w-3.5" />
@@ -2054,7 +2198,7 @@ function CommentCardImpl({
               {renderRows()}
 
               {/* Reply input */}
-              <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
+              <div className={cn("border-t border-border/50 py-2.5", COMMENT_CARD_PX)}>
                 <ReplyInput
                   handleRef={replyBoxRef}
                   issueId={issueId}
@@ -2068,7 +2212,6 @@ function CommentCardImpl({
                   draftKey={threadDraftKey}
                   onEditAnnotation={(id) => annotation.editAnnotation(id, true)}
                   steerByDefault={steerThreadRunByDefault}
-                  taskFilter={matchesThreadTask}
                   onSubmit={(content, attachmentIds, suppressAgentIds, steerTaskIds, attachments) => {
                     // The popup can save the first annotation and submit in the same event.
                     const targetId = useCommentDraftStore.getState().drafts[threadDraftKey]?.replyTarget?.commentId ?? entry.id;

@@ -151,6 +151,21 @@ beforeEach(() => {
   toast.warning.mockClear();
 });
 
+it("offers bounded stage choices for a mixed selection of sub-issues", async () => {
+  const issues = [
+    makeIssue({ id: "a", parent_issue_id: "parent", stage: 2 }),
+    makeIssue({ id: "b", parent_issue_id: "parent", stage: 3_000_001 }),
+  ];
+  selection.selectedIds = new Set(["a", "b"]);
+  render(<BatchActionToolbar issues={issues} />);
+  fireEvent.click(screen.getByRole("button", { name: "batch.more" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "batch.stage" }));
+  const options = await screen.findAllByRole("menuitem", { name: "stage.value" });
+  expect(options).toHaveLength(12);
+  fireEvent.click(options[11]!);
+  expect(batchUpdate).toHaveBeenCalledWith({ ids: ["a", "b"], updates: { stage: 3_000_002 } });
+});
+
 describe("BatchActionToolbar status routing (MUL-4155)", () => {
   it("applies every status target directly, never opening the run-confirm modal", () => {
     for (const status of [...ACTIVE_STATUSES, ...TERMINAL_STATUSES, "backlog"]) {
@@ -183,6 +198,37 @@ describe("BatchActionToolbar status routing (MUL-4155)", () => {
       expect.objectContaining({ issueIds: ["a"], mode: "assign", assigneeType: "agent", assigneeId: "agent-1" }),
     );
     expect(batchUpdate).not.toHaveBeenCalled();
+  });
+
+  it("uses assign-parked mode when a single parked issue is assigned to an agent", () => {
+    render(<BatchActionToolbar issues={[makeIssue({ status: "backlog" })]} />);
+    fireEvent.click(screen.getByTestId("assign-agent"));
+    expect(openModal).toHaveBeenCalledWith(
+      "issue-run-confirm",
+      expect.objectContaining({
+        issueIds: ["a"],
+        mode: "assign-parked",
+        status: "backlog",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      }),
+    );
+    expect(batchUpdate).not.toHaveBeenCalled();
+  });
+
+  it("applies agent assignment directly when every selected issue is terminal", () => {
+    selection.selectedIds = new Set(["a", "b"]);
+    render(
+      <BatchActionToolbar
+        issues={[makeIssue({ id: "a", status: "done" }), makeIssue({ id: "b", status: "cancelled" })]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assign-agent"));
+    expect(openModal).not.toHaveBeenCalled();
+    expect(batchUpdate).toHaveBeenCalledWith({
+      ids: ["a", "b"],
+      updates: { assignee_type: "agent", assignee_id: "agent-1" },
+    });
   });
 
   it("applies member assignment directly (never starts a run)", () => {

@@ -20,6 +20,7 @@ export interface Workspace {
   repos: WorkspaceRepo[];
   issue_prefix: string;
   avatar_url: string | null;
+  feature_flags?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
   pinned_at?: string | null;

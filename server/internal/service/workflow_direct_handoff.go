@@ -16,7 +16,8 @@ import (
 // Otherwise the handoff queues its own run as a deferred row, as a squad stage
 // handoff does: it waits for the assignment slot, so a run claimed for the old
 // step cannot swallow the new one, and the promoter releases it once the slot
-// frees. reused reports a covering run that was already queued.
+// frees. reused reports a covering run that was already queued. A handoff a
+// newer write overtook admits nothing (ErrDuplicatePendingTask).
 func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue db.Issue, params db.CreateAgentTaskParams) (task db.AgentTaskQueue, reused bool, err error) {
 	if s.TxStarter == nil {
 		return db.AgentTaskQueue{}, false, errors.New("workflow handoff requires a transaction")
@@ -36,6 +37,16 @@ func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		// A newer write moved the issue on or gave it away before this one
+		// got the lock; that write decided the issue's run, so this step,
+		// which the issue already left, gets none.
+		current, err := q.GetIssue(ctx, issue.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status != issue.Status || current.AssigneeType != issue.AssigneeType || current.AssigneeID != issue.AssigneeID {
+			return ErrDuplicatePendingTask
 		}
 		rebound, err := q.RebindUnclaimedAssignmentTasks(ctx, db.RebindUnclaimedAssignmentTasksParams{
 			WorkflowStep:            step,

@@ -58,6 +58,14 @@
     "zoom_actual": "实际大小"
   },
   "attachment": {
+    "properties_and_files": "属性与产物",
+    "back_to": "返回{{name}}",
+    "write_reply": "写回复",
+    "hide_reply": "收起输入框",
+    "comment_on": "在 {{name}} 下评论",
+    "message_to": "给 {{name}} 发消息",
+    "back_to_split": "返回分屏",
+    "resize_preview": "调整预览宽度",
     "download_failed": "下载链接获取失败，请稍后重试。",
     "preparing_download": "准备文件中...",
     "download_ready": "{{filename}} 已准备好",
@@ -100,7 +108,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "地址",
     "address_hint": "?参数",
-    "reload": "刷新"
+    "reload": "刷新",
+    "view_diff": "差异",
+    "view_notebook": "笔记本",
+    "spreadsheet_sheets": "工作表",
+    "spreadsheet_truncated": "仅显示前 {{max}} 行",
+    "docx_frame_title": "Word 文档预览",
+    "archive_empty": "该压缩包为空。",
+    "archive_filter": "筛选文件...",
+    "archive_no_matches": "没有匹配的文件",
+    "archive_select_file": "选择一个文件以预览",
+    "archive_truncated": "已截断",
+    "archive_files_other": "{{count}} 个文件",
+    "diff_files_other": "{{count}} 个变更文件",
+    "notebook_cells_other": "{{count}} 个单元格"
   },
   "link_hover": {
     "copy_link": "复制链接",
@@ -110,6 +131,8 @@
   },
   "mention": {
     "group_users": "成员",
+    "group_agents": "智能体",
+    "group_recent_mentions": "最近",
     "group_issues": "任务",
     "group_projects": "项目",
     "group_docs": "文档",
@@ -121,14 +144,22 @@
     "group_current": "当前页面",
     "group_recent": "最近浏览",
     "group_search": "搜索结果",
-    "group_cancelled": "已取消"
+    "group_cancelled": "已取消",
+    "tab_all": "全部",
+    "tab_people": "协作者",
+    "tab_objects": "任务/文档",
+    "doc_badge": "文档",
+    "project_badge": "项目",
+    "search_objects_hint": "继续输入可搜索任务、项目或文档"
   },
   "slash_command": {
     "no_skills_configured": "暂无配置的 skill",
     "no_results": "没有匹配的 skill",
     "commands": {
       "note": "添加备注——不触发任何智能体"
-    }
+    },
+    "group_quick_actions": "快捷指令",
+    "group_commands": "控制指令"
   },
   "code_block": {
     "html_preview": "HTML 预览",
@@ -148,6 +179,8 @@
     "copy_source": "复制源码",
     "show_all": "展开全部",
     "rendering": "正在渲染...",
+    "generating_html": "正在生成 HTML 预览...",
+    "generating_mermaid": "正在绘制 Mermaid 图表...",
     "error_html": "预览中的脚本出错",
     "error_mermaid": "无法绘制这张图",
     "error_at_line": "{{message}}（第 {{line}} 行）",
@@ -311,5 +344,10 @@
     "created_from_doc": "创建自文档 {{doc}}。",
     "create_failed": "创建任务失败，请重试。",
     "create_failed_with_reason": "创建任务失败：{{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "当前智能体已启用",
+    "group_workspace": "工作区 skill（双方有权限时本次挂载）",
+    "group_workspace_reference": "工作区 skill（仅引用）"
   }
 }

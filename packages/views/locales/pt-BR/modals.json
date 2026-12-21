@@ -88,7 +88,19 @@
     "toast_failed": "A ação falhou",
     "create_will_start": "{{name}} começará a trabalhar logo após a criação.",
     "create_will_start_squad": "O líder de {{name}} revisará e começará a atribuir o trabalho logo após a criação.",
-    "create_parked": "Atribuída — não começará a trabalhar em Backlog."
+    "create_parked": "Atribuída — não começará a trabalhar em Backlog.",
+    "title_assign_parked": "A tarefa está em {{status}}",
+    "assign_parked_single": "Atribuir esta tarefa a {{name}}. Agentes ficam pausados enquanto ela estiver em {{status}}.",
+    "keep_parked": "Atribuir em {{status}}",
+    "move_todo_and_start": "Mover para A fazer e iniciar",
+    "title_assign_batch_parked": "As tarefas estão em status pausados",
+    "assign_batch_all_parked": "Todas as {{count}} tarefas selecionadas estão pausadas. Atribuir {{name}} não as iniciará automaticamente.",
+    "keep_batch_parked": "Atribuir e manter pausadas",
+    "assign_batch_mixed": "Atribuir {{count}} tarefas a {{name}}. {{parkedCount}} estão pausadas e não iniciarão automaticamente.",
+    "promote_batch_parked_checkbox": "Mover também essas {{parkedCount}} tarefas para A fazer e iniciar",
+    "confirm_assign_and_move": "Atribuir e mover para A fazer",
+    "create_parked_status": "Atribuída a {{name}}, mas {{status}} está pausado e não iniciará automaticamente.",
+    "switch_to_todo": "Mudar para A fazer"
   },
   "create_squad": {
     "title": "Criar squad",
@@ -164,7 +176,23 @@
     "local_invalid_dir": "Esta pasta não pode ser usada. Escolha outra.",
     "local_hint": "Agentes em outros computadores não conseguem acessar esta pasta e não serão iniciados. Use repositórios para trabalho compartilhado.",
     "repos_ref_default": "Branch padrão",
-    "repos_remove_aria": "Remover {{repo}}"
+    "repos_remove_aria": "Remover {{repo}}",
+    "goal_placeholder": "Adicione objetivo ou contexto inicial (opcional)...",
+    "lead_agent_label": "Lead Agent",
+    "lead_agent_hint": "· chat 1:1 do projeto e coordenação de tarefas",
+    "skip": "Pular",
+    "filter_agents_placeholder": "Filtrar agentes...",
+    "no_agents_available": "Nenhum agente disponível ainda. Você pode atribuir um Lead Agent depois no cabeçalho do projeto.",
+    "opens_with_agent": "Abre com",
+    "classic_project_note": "Projeto clássico (sem Lead Agent)",
+    "agent_online": "Online",
+    "agent_offline": "Offline",
+    "choose_lead_agent_title": "Escolher Lead Agent",
+    "lead_agent_required": "Obrigatório",
+    "lead_chat_private_note": "O chat é privado para você",
+    "create_agent_cta": "Criar agente",
+    "choose_lead_agent_placeholder": "Escolher um Lead Agent...",
+    "lead_agent_offline_hint": "Offline. Você pode deixar uma mensagem."
   },
   "create_issue": {
     "sr_manual": "Nova tarefa",
@@ -197,6 +225,8 @@
       "addon_description": "Compre mais execuções para retomar as execuções de automação neste mês, ou aguarde a redefinição da cota.",
       "contact_addon_description": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções, ou aguarde a redefinição da cota.",
       "contact_addon_or_upgrade_description": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano, ou aguarde a redefinição da cota.",
+      "trial_description": "Ao assinar, a cota deste mês recomeça e as execuções de autopilot voltam na hora. Ou aguarde a cota ser renovada.",
+      "contact_trial_description": "Peça a um proprietário ou administrador do espaço de trabalho para assinar — isso recomeça a cota deste mês. Ou aguarde a cota ser renovada.",
       "addon_action": "Comprar mais execuções",
       "upgrade_business_action": "Atualizar para o Business"
     },
@@ -264,7 +294,11 @@
       "error_daemon_version": "A CLI do daemon deste agente ({{current}}) está abaixo da versão exigida ({{min}}). Atualize o daemon para usar Criar com agente.",
       "error_unknown": "Falha ao enviar. Tente novamente.",
       "sub_issue_of": "Subtarefa de {{identifier}}"
-    }
+    },
+    "submit_parked": "Criar e pausar",
+    "toast_created_parked": "Tarefa criada (pausada em {{status}})",
+    "toast_move_todo_and_start": "Mover para A fazer e iniciar",
+    "toast_created_suppressed": "Tarefa criada (não iniciada)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

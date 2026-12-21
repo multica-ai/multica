@@ -15,6 +15,8 @@ interface SubmitButtonProps {
   onClick: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** Replaces the default ArrowUp glyph while in send state (e.g. ListEnd when queuing). */
+  sendIcon?: ReactNode;
   /**
    * Blocked on background work the user started (an attachment still
    * uploading) rather than on a missing precondition. Disables the button and
@@ -58,6 +60,7 @@ function SubmitButton({
   onClick,
   disabled,
   loading,
+  sendIcon,
   busy,
   running,
   onStop,
@@ -124,7 +127,7 @@ function SubmitButton({
             mode === "send" ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0",
           )}
         >
-          <ArrowUp />
+          {sendIcon ?? <ArrowUp />}
         </span>
       </span>
     </Button>

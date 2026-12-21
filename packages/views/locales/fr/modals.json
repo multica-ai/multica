@@ -88,7 +88,19 @@
     "toast_failed": "Échec de l'action",
     "create_will_start": "{{name}} commencera à travailler juste après la création.",
     "create_will_start_squad": "Le chef de {{name}} l'examinera et commencera à répartir le travail juste après la création.",
-    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier."
+    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier.",
+    "title_assign_parked": "La tâche est dans {{status}}",
+    "assign_parked_single": "Assigner cette tâche à {{name}}. Les agents restent en pause tant qu’elle est dans {{status}}.",
+    "keep_parked": "Assigner dans {{status}}",
+    "move_todo_and_start": "Passer à Faire et démarrer",
+    "title_assign_batch_parked": "Les tâches sont dans un statut en attente",
+    "assign_batch_all_parked": "Les {{count}} tâches sélectionnées sont en attente. Assigner {{name}} ne les démarrera pas automatiquement.",
+    "keep_batch_parked": "Assigner sans démarrer",
+    "assign_batch_mixed": "Assigner {{count}} tâches à {{name}}. {{parkedCount}} sont en attente et ne démarreront pas automatiquement.",
+    "promote_batch_parked_checkbox": "Déplacer aussi ces {{parkedCount}} tâches vers À faire et démarrer",
+    "confirm_assign_and_move": "Assigner et passer à Faire",
+    "create_parked_status": "Assigné à {{name}}, mais {{status}} est en attente et ne démarrera pas automatiquement.",
+    "switch_to_todo": "Passer à Faire"
   },
   "create_squad": {
     "title": "Créer un squad",
@@ -164,7 +176,23 @@
     "local_invalid_dir": "Ce dossier ne peut pas être utilisé. Choisissez-en un autre.",
     "local_hint": "Les agents d'autres ordinateurs n'ont pas accès à ce dossier et ne démarreront pas. Utilisez des dépôts pour le travail partagé.",
     "repos_ref_default": "Branche par défaut",
-    "repos_remove_aria": "Retirer {{repo}}"
+    "repos_remove_aria": "Retirer {{repo}}",
+    "goal_placeholder": "Ajoutez un objectif ou un contexte initial (facultatif)...",
+    "lead_agent_label": "Lead Agent",
+    "lead_agent_hint": "· chat 1:1 du projet et coordination des tâches",
+    "skip": "Ignorer",
+    "filter_agents_placeholder": "Filtrer les agents...",
+    "no_agents_available": "Aucun agent disponible pour le moment. Vous pourrez assigner un Lead Agent plus tard depuis l'en-tête du projet.",
+    "opens_with_agent": "S'ouvre avec",
+    "classic_project_note": "Projet classique (sans Lead Agent)",
+    "agent_online": "En ligne",
+    "agent_offline": "Hors ligne",
+    "choose_lead_agent_title": "Choisir un Lead Agent",
+    "lead_agent_required": "Requis",
+    "lead_chat_private_note": "La discussion vous est privée",
+    "create_agent_cta": "Créer un agent",
+    "choose_lead_agent_placeholder": "Choisir un Lead Agent...",
+    "lead_agent_offline_hint": "Hors ligne. Vous pouvez laisser un message."
   },
   "create_issue": {
     "sr_manual": "Nouvelle tâche",
@@ -197,6 +225,8 @@
       "addon_description": "Achetez des exécutions pour reprendre les exécutions d'autopilot ce mois-ci, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions, ou attendez la réinitialisation de l'allocation.",
       "contact_addon_or_upgrade_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait, ou attendez la réinitialisation de l'allocation.",
+      "trial_description": "S'abonner remet à zéro l'allocation de ce mois, et les exécutions d'autopilot reprennent aussitôt. Vous pouvez aussi attendre la réinitialisation de l'allocation.",
+      "contact_trial_description": "Demandez à un propriétaire ou administrateur de l'espace de travail de s'abonner : l'allocation de ce mois repartira de zéro. Vous pouvez aussi attendre sa réinitialisation.",
       "addon_action": "Acheter des exécutions",
       "upgrade_business_action": "Passer à Business"
     },
@@ -264,7 +294,11 @@
       "error_daemon_version": "Le CLI du daemon de cet agent ({{current}}) est inférieur au minimum requis {{min}}. Mettez le daemon à jour pour utiliser la création avec un agent.",
       "error_unknown": "Échec de l'envoi. Réessayez.",
       "sub_issue_of": "Sous-tâche de {{identifier}}"
-    }
+    },
+    "submit_parked": "Créer en attente",
+    "toast_created_parked": "Tâche créée (en pause dans {{status}})",
+    "toast_move_todo_and_start": "Passer à Faire et démarrer",
+    "toast_created_suppressed": "Tâche créée (non démarrée)"
   },
   "mark_duplicate": {
     "title": "Marquer comme doublon",

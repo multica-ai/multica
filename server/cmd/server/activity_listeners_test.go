@@ -401,6 +401,9 @@ func TestActivityTaskCompleted(t *testing.T) {
 	bus := events.New()
 	registerActivityListeners(bus, queries)
 
+	var published int
+	bus.Subscribe(protocol.EventActivityCreated, func(events.Event) { published++ })
+
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
 	t.Cleanup(func() {
 		cleanupActivities(t, issueID)
@@ -422,15 +425,15 @@ func TestActivityTaskCompleted(t *testing.T) {
 		},
 	})
 
-	activities := listActivitiesForIssue(t, queries, issueID)
-	if len(activities) != 1 {
-		t.Fatalf("expected 1 activity, got %d", len(activities))
+	var count int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM activity_log WHERE issue_id = $1`, issueID).Scan(&count); err != nil {
+		t.Fatalf("count activity_log rows: %v", err)
 	}
-	if activities[0].Action != "task_completed" {
-		t.Fatalf("expected action 'task_completed', got %q", activities[0].Action)
+	if count != 0 {
+		t.Fatalf("expected 0 activity_log rows for task:completed, got %d", count)
 	}
-	if util.UUIDToString(activities[0].ActorID) != agentID {
-		t.Fatalf("expected actor_id %s, got %s", agentID, util.UUIDToString(activities[0].ActorID))
+	if published != 0 {
+		t.Fatalf("expected 0 activity:created events for task:completed, got %d", published)
 	}
 }
 
@@ -438,6 +441,9 @@ func TestActivityTaskFailed(t *testing.T) {
 	queries := db.New(testPool)
 	bus := events.New()
 	registerActivityListeners(bus, queries)
+
+	var published int
+	bus.Subscribe(protocol.EventActivityCreated, func(events.Event) { published++ })
 
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
 	t.Cleanup(func() {
@@ -460,12 +466,15 @@ func TestActivityTaskFailed(t *testing.T) {
 		},
 	})
 
-	activities := listActivitiesForIssue(t, queries, issueID)
-	if len(activities) != 1 {
-		t.Fatalf("expected 1 activity, got %d", len(activities))
+	var count int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM activity_log WHERE issue_id = $1`, issueID).Scan(&count); err != nil {
+		t.Fatalf("count activity_log rows: %v", err)
 	}
-	if activities[0].Action != "task_failed" {
-		t.Fatalf("expected action 'task_failed', got %q", activities[0].Action)
+	if count != 0 {
+		t.Fatalf("expected 0 activity_log rows for task:failed, got %d", count)
+	}
+	if published != 0 {
+		t.Fatalf("expected 0 activity:created events for task:failed, got %d", published)
 	}
 }
 

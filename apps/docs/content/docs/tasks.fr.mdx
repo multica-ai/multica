@@ -23,7 +23,7 @@ Une même tâche peut être confiée successivement à différents agents, ou re
 
 ## Sources de déclenchement
 
-Chacun des éléments suivants déclenche une exécution :
+Les actions et événements suivants peuvent lancer une exécution.
 
 - Assigner une tâche à un agent ou à un squad.
 - Mentionner un agent dans un commentaire.
@@ -31,7 +31,9 @@ Chacun des éléments suivants déclenche une exécution :
 - Une automatisation qui se déclenche selon une planification ou à partir d'un événement externe.
 - Un [réveil de tâche](/issue-wakeups) dont l'événement, l'heure ou la condition arrive.
 
-Selon le point d'entrée, l'agent reçoit un contexte différent, mais l'exécution fonctionne de la même façon : Multica crée une exécution, un runtime la prend en charge, et le runtime invoque l'outil de codage IA configuré pour l'agent.
+Si l'agent travaille déjà, un [commentaire](/mentioning-agents) ou un [message](/chat) peut rejoindre l'exécution en cours. Dans la discussion, **Guider** ajoute vos instructions à cette exécution. **File** réserve le message pour une nouvelle exécution après la réponse en cours.
+
+Chaque nouvelle exécution reçoit le contexte de son déclencheur. Un runtime la prend en charge et lance l'outil de codage IA configuré pour l'agent.
 
 ## Cycle de vie d'une exécution
 
@@ -176,6 +178,8 @@ Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.
 | `running` | L'outil de codage IA est en cours d'exécution | Pas de durée maximale fixe ; la vivacité suit le signal de vie du runtime — un toutes les 15 secondes ; un runtime qui perd son signal de vie est marqué hors ligne au plus tard en 3 minutes environ. Ses exécutions n'échouent qu'une fois le signal de vie absent au-delà du délai de grâce de reconnexion (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 heures par défaut) ; un redémarrage du daemon les récupère directement |
 
 En cas de coupure confirmée du flux Trae CLI avec l’erreur `llm response empty stream`, le daemon doit aussi vérifier qu’aucun appel d’outil n’a démarré pendant ce tour avant de relancer automatiquement l’exécution. Si un appel a démarré ou si l’historique est indisponible, consultez le journal d’exécution avant de relancer manuellement.
+
+Une erreur Antigravity `NOT_FOUND (code 404)` n’est traitée comme une coupure réseau de l’outil que si un appel d’outil s’est déjà terminé pendant le même tour ; un 404 survenu avant indique généralement un nom de modèle erroné ou un accès manquant, et n’est pas relancé automatiquement.
 
 La relance automatique ne couvre que les défaillances transitoires ci-dessous, et ne s'applique qu'aux exécutions rattachées à une tâche ou à une discussion (hors mode **Exécution seule** des automatisations) :
 

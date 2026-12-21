@@ -63,7 +63,19 @@
     "toast_failed": "La acción falló",
     "create_will_start": "{{name}} empezará a trabajar justo después de la creación.",
     "create_will_start_squad": "El líder de {{name}} lo revisará y empezará a asignar trabajo justo después de la creación.",
-    "create_parked": "Asignada: no empezará a trabajar en el backlog."
+    "create_parked": "Asignada: no empezará a trabajar en el backlog.",
+    "title_assign_parked": "La tarea está en {{status}}",
+    "assign_parked_single": "Asignar esta tarea a {{name}}. Los agentes permanecen en pausa mientras esté en {{status}}.",
+    "keep_parked": "Asignar en {{status}}",
+    "move_todo_and_start": "Mover a Por hacer e iniciar",
+    "title_assign_batch_parked": "Las tareas están en estados en pausa",
+    "assign_batch_all_parked": "Las {{count}} tareas seleccionadas están en pausa. Asignar a {{name}} no las iniciará automáticamente.",
+    "keep_batch_parked": "Asignar y dejar en pausa",
+    "assign_batch_mixed": "Asignar {{count}} tareas a {{name}}. {{parkedCount}} están en pausa y no se iniciarán automáticamente.",
+    "promote_batch_parked_checkbox": "Mover también esas {{parkedCount}} tareas a Por hacer e iniciar",
+    "confirm_assign_and_move": "Asignar y mover a Por hacer",
+    "create_parked_status": "Asignada a {{name}}, pero {{status}} está en pausa y no iniciará automáticamente.",
+    "switch_to_todo": "Cambiar a Por hacer"
   },
   "create_squad": {
     "title": "Crear squad",
@@ -139,7 +151,23 @@
     "local_invalid_dir": "Esta carpeta no se puede usar. Elige otra.",
     "local_hint": "Los agentes de otros ordenadores no pueden acceder a esta carpeta y no arrancarán. Usa repositorios para el trabajo compartido.",
     "repos_ref_default": "Rama por defecto",
-    "repos_remove_aria": "Quitar {{repo}}"
+    "repos_remove_aria": "Quitar {{repo}}",
+    "goal_placeholder": "Agrega un objetivo o contexto inicial (opcional)...",
+    "lead_agent_label": "Lead Agent",
+    "lead_agent_hint": "· chat 1:1 del proyecto y coordinación de tareas",
+    "skip": "Omitir",
+    "filter_agents_placeholder": "Filtrar agentes...",
+    "no_agents_available": "Aún no hay agentes disponibles. Puedes asignar un Lead Agent más tarde desde la cabecera del proyecto.",
+    "opens_with_agent": "Se abre con",
+    "classic_project_note": "Proyecto clásico (sin Lead Agent)",
+    "agent_online": "En línea",
+    "agent_offline": "Sin conexión",
+    "choose_lead_agent_title": "Elegir Lead Agent",
+    "lead_agent_required": "Obligatorio",
+    "lead_chat_private_note": "El chat es privado para ti",
+    "create_agent_cta": "Crear agente",
+    "choose_lead_agent_placeholder": "Elegir un Lead Agent...",
+    "lead_agent_offline_hint": "Sin conexión. Puedes dejar un mensaje."
   },
   "create_issue": {
     "sr_manual": "Nueva tarea",
@@ -172,6 +200,8 @@
       "addon_description": "Compra más ejecuciones para reanudar las ejecuciones de autopilot este mes, o espera a que se restablezca la asignación.",
       "contact_addon_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones, o espera a que se restablezca la asignación.",
       "contact_addon_or_upgrade_description": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan, o espera a que se restablezca la asignación.",
+      "trial_description": "Al suscribirte, la asignación de este mes vuelve a empezar y las ejecuciones de autopilot se reanudan de inmediato. O espera a que se restablezca la asignación.",
+      "contact_trial_description": "Pide a un propietario o administrador del espacio de trabajo que se suscriba; así la asignación de este mes vuelve a empezar. O espera a que se restablezca la asignación.",
       "addon_action": "Comprar más ejecuciones",
       "upgrade_business_action": "Mejorar a Business"
     },
@@ -239,7 +269,11 @@
       "error_unknown": "No se ha podido enviar. Inténtalo de nuevo.",
       "sub_issue_of": "Subtarea de {{identifier}}",
       "qoder_attachments_unsupported": "Qoder Cloud Agents no puede leer adjuntos. Quítalos o elige otro agente."
-    }
+    },
+    "submit_parked": "Crear y pausar",
+    "toast_created_parked": "Tarea creada (en pausa en {{status}})",
+    "toast_move_todo_and_start": "Mover a Por hacer e iniciar",
+    "toast_created_suppressed": "Tarea creada (sin iniciar)"
   },
   "mark_duplicate": {
     "title": "Marcar como duplicada",

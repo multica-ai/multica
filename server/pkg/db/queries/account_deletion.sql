@@ -177,13 +177,6 @@ SELECT * FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC;
 
--- name: DeleteChatAttachmentsBySession :many
--- Files attached in a chat, returned so their stored objects can be removed
--- once the deletion commits.
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url;
-
 -- name: DeletePersonalDataByUser :exec
 -- Rows that only ever belonged to the account, in every workspace it ever
 -- joined: leaving a workspace keeps pins, unread markers and preferences, so

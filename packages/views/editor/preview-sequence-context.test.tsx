@@ -9,6 +9,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import type { Attachment } from "@multica/core/types";
+import { api } from "@multica/core/api";
 
 const { downloadMock, getBaseUrlMock, getAttachmentMock, toastErrorMock } = vi.hoisted(() => ({
   downloadMock: vi.fn(),
@@ -65,9 +66,20 @@ const STRINGS: Record<string, Record<string, string>> = {
     zoom_fit: "Fit to view",
     zoom_actual: "Actual size",
   },
+  code_block: { fullscreen: "Fullscreen" },
   attachment: {
+    properties_and_files: "Details & files",
+    back_to: "Back to {{name}}",
+    write_reply: "Write a reply",
+    message_to: "Message {{name}}",
+    hide_reply: "Hide reply",
+    resize_preview: "Resize preview",
+    back_to_split: "Back to split view",
     close: "Close",
     preview_unsupported: "This file type can't be previewed.",
+    structured_parse_failed: "Could not parse this file",
+    preview_loading: "Loading preview…",
+    preview_failed: "Couldn't load preview",
     open_in_new_tab: "Open in new tab",
     previous: "Previous",
     next: "Next",
@@ -95,6 +107,7 @@ import {
   collectPreviewSequence,
   usePreviewSequence,
 } from "./preview-sequence-context";
+import { usePreviewDock } from "./preview-dock";
 import { Attachment as InlineAttachment } from "./attachment";
 import { AttachmentDownloadProvider } from "./attachment-download-context";
 
@@ -180,6 +193,227 @@ beforeEach(() => {
   // Navigation tests use successful metadata; retry behavior belongs to the
   // streamed-media tests, rather than delaying keyboard and paging assertions.
   getAttachmentMock.mockImplementation(async (id: string) => imageAttachment(Number(id[0])));
+});
+
+const DOCUMENTS = [1, 2, 3].map((n) => fileAttachment(n, `paper-${n}.pdf`, "application/pdf"));
+
+function DockedSurface({ scope = "a", files = DOCUMENTS, fullscreen = false, details = true }: {
+  scope?: string;
+  files?: Attachment[];
+  fullscreen?: boolean;
+  details?: boolean;
+}) {
+  const dock = usePreviewDock(details);
+  return (
+    <PreviewSequenceProvider dock={dock} scope={scope} items={sequenceOf(files)} fullscreen={fullscreen}>
+      <div ref={dock.hostRef} data-testid="surface">
+        <Opener openKey={files[0]!.id} />
+        <button type="button" onClick={dock.toggle}>Toggle sidebar</button>
+        <textarea aria-label="Draft" />
+      </div>
+    </PreviewSequenceProvider>
+  );
+}
+
+function openDock(width = 1000) {
+  Object.defineProperty(screen.getByTestId("surface"), "clientWidth", { configurable: true, value: width });
+  fireEvent.click(screen.getByText("open"));
+}
+
+describe("Attachment dock", () => {
+  it("opens a resolved link alone without borrowing issue metadata", () => {
+    const metadata = vi.fn();
+    function LinkedSurface() {
+      const dock = usePreviewDock(true);
+      return (
+        <PreviewSequenceProvider dock={dock} items={sequenceOf(THREE)} describeItem={metadata}>
+          <div ref={dock.hostRef} data-testid="surface"><LinkedOpener /></div>
+        </PreviewSequenceProvider>
+      );
+    }
+    function LinkedOpener() {
+      const { openAt } = usePreviewSequence();
+      const file = fileAttachment(4, "linked.pdf", "application/pdf");
+      return <button onClick={() => openAt(file.id, { linkedAttachment: file, stayOnError: true })}>open</button>;
+    }
+    render(<LinkedSurface />);
+    openDock();
+    expect(screen.getByRole("region", { name: "linked.pdf" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(metadata).not.toHaveBeenCalled();
+  });
+
+  it("restores the document and its width when the whole sidebar is toggled", () => {
+    render(<DockedSurface />);
+    openDock();
+    const viewer = screen.getByRole("region", { name: "paper-1.pdf" });
+    const toggle = screen.getByText("Toggle sidebar");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("button", { name: "Back to Details & files" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.click(nextButton());
+    fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
+    fireEvent.click(toggle);
+    expect(viewer).toHaveAttribute("inert");
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+    fireEvent.click(toggle);
+    expect(viewer).not.toHaveAttribute("inert");
+    expect(screen.getByRole("region", { name: "paper-2.pdf" })).toBe(viewer);
+    expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "536");
+  });
+
+  it("keeps the same PDF under an image and gives Escape only to the image", async () => {
+    const files = [DOCUMENTS[0]!, imageAttachment(2), DOCUMENTS[2]!];
+    function Surface() {
+      const dock = usePreviewDock(false);
+      return (
+        <PreviewSequenceProvider dock={dock} items={sequenceOf(files)}>
+          <div ref={dock.hostRef} data-testid="surface">
+            {files.map((file) => <Opener key={file.id} openKey={file.id} />)}
+          </div>
+        </PreviewSequenceProvider>
+      );
+    }
+    render(<Surface />);
+    Object.defineProperty(screen.getByTestId("surface"), "clientWidth", { value: 1000 });
+    fireEvent.click(screen.getAllByText("open")[0]!);
+    const frame = await screen.findByTitle("paper-1.pdf");
+    fireEvent.click(screen.getAllByText("open")[1]!);
+    expect(screen.getByRole("dialog", { name: "shot-2.png" })).toBeInTheDocument();
+    expect(frame.closest("[role=region]")).toHaveAttribute("inert");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region")).toContainElement(frame);
+    expectCounter("1 / 2");
+    fireEvent.click(nextButton());
+    expect(screen.getByRole("region")).toHaveAttribute("aria-label", "paper-3.pdf");
+  });
+
+  it("yields page keys to a fullscreen preview from a different surface", async () => {
+    render(<DockedSurface />);
+    openDock();
+    const frame = await screen.findByTitle("paper-1.pdf");
+
+    // A floating chat has its own provider, so it cannot mark the issue
+    // viewer as covered via the issue's session state.
+    render(
+      <PreviewSequenceProvider items={sequenceOf(THREE)}>
+        <Opener openKey={THREE[0]!.id} />
+      </PreviewSequenceProvider>,
+    );
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    draft.focus();
+    fireEvent.click(screen.getAllByText("open")[1]!);
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    // Clicking non-focusable content can then move focus back to the body.
+    screen.getByRole("dialog").blur();
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-label", THREE[1]!.filename);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("region")).toContainElement(frame);
+  });
+
+  it("reserves G and I for the focused preview and leaves the page its shortcuts", () => {
+    const overview = vi.fn();
+    function IssueSurface() {
+      const dock = usePreviewDock(true);
+      return (
+        <PreviewSequenceProvider
+          items={sequenceOf(DOCUMENTS)}
+          dock={dock}
+          onOpenOverview={overview}
+          describeItem={() => ({ info: "Image details" })}
+        >
+          <div ref={dock.hostRef} data-testid="surface"><Opener openKey={DOCUMENTS[0]!.id} /></div>
+        </PreviewSequenceProvider>
+      );
+    }
+    render(<IssueSurface />);
+    openDock();
+    expect(screen.getByRole("region")).toHaveAttribute("aria-keyshortcuts", "G I");
+    expect(fireEvent.keyDown(document.body, { key: "g" })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: "i" })).toBe(true);
+    expect(overview).not.toHaveBeenCalled();
+    expect(screen.queryByText("Image details")).toBeNull();
+    fireEvent.keyDown(nextButton(), { key: "i" });
+    expect(screen.getByText("Image details")).toBeInTheDocument();
+    fireEvent.keyDown(nextButton(), { key: "g" });
+    expect(overview).toHaveBeenCalledWith(THREE[0]!.id);
+  });
+
+  it("uses the page theme for loading and failure, and dark controls only over the fullscreen backdrop", async () => {
+    let fail!: () => void;
+    vi.mocked(api.getAttachmentTextContent).mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new Error("Unavailable"));
+    }));
+    render(<DockedSurface files={[fileAttachment(1, "notes.md", "text/markdown")]} />);
+    openDock();
+    const loading = await screen.findByText("Loading preview…");
+    expect(loading.closest(".dark")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    expect(loading.closest(".dark")).not.toBeNull();
+    fail();
+    const error = await screen.findByText("Couldn't load preview");
+    expect(error.closest(".dark")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(error.closest(".dark")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Download" }).at(-1)?.closest(".dark")).toBeNull();
+  });
+
+  it("keeps editing keys in the draft and lets the divider own its arrows", () => {
+    render(<DockedSurface />);
+    openDock();
+    for (const key of ["ArrowRight", "Escape"]) fireEvent.keyDown(screen.getByRole("textbox"), { key });
+    const divider = screen.getByRole("separator");
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+    expect(divider).toHaveAttribute("aria-valuenow", "536");
+    expectCounter("1 / 3");
+    fireEvent.keyDown(nextButton(), { key: "ArrowRight" });
+    expectCounter("2 / 3");
+  });
+
+  it("returns to the same PDF frame with Escape, then closes to the original layout", async () => {
+    render(<DockedSurface files={[fileAttachment(1, "spec.pdf", "application/pdf")]} details={false} />);
+    openDock(740);
+    expect(screen.queryByText("Issue details")).toBeNull();
+    const frame = await screen.findByTitle("spec.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    expect(screen.getByRole("dialog")).toContainElement(frame);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("region")).toContainElement(frame);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+  });
+
+  it.each([
+    ["narrow", 739, DOCUMENTS, false],
+    ["wide image", 1200, THREE, false],
+    ["overview", 1000, DOCUMENTS, true],
+    ["plain text", 1000, [fileAttachment(1, "notes.txt", "text/plain")], false],
+  ] as const)("uses the ordinary modal for %s", (_, width, files, fullscreen) => {
+    render(<DockedSurface files={[...files]} fullscreen={fullscreen} />);
+    openDock(width);
+    expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("discards the old issue's viewer when the surrounding issue changes in place", () => {
+    function Surface() {
+      const [scope, setScope] = useState("a");
+      return (
+        <>
+          <button type="button" onClick={() => setScope("b")}>Switch</button>
+          <DockedSurface scope={scope} />
+        </>
+      );
+    }
+    render(<Surface />);
+    openDock();
+    fireEvent.click(screen.getByText("Switch"));
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
 
 describe("PreviewSequenceProvider", () => {

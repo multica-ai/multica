@@ -13,8 +13,12 @@ job starts. The vulnerability scan is fail-closed by default.
 Release notes use GoReleaser's GitHub changelog to credit commit authors and
 recognized co-authors between the previous and current tags. Keep all commits,
 including documentation, tests, and chores, so their authors are credited too.
-Squash commits take their message from the PR description, so co-authors are
-recognized from the `Co-authored-by:` lines at its end.
+Squash commits take their message from the PR description, and GitHub appends
+`Co-authored-by:` trailers collected from the branch's commits under a
+`---------` separator. Add co-authors to a branch commit (see
+`CONTRIBUTING.md#crediting-co-authors`) rather than only in the PR description,
+and do not override the merge body with `-b`/`--body` unless every
+`Co-authored-by:` line is preserved at its end.
 Commit-subject `@` characters are separated from the following text with an HTML
 comment; only the generated author mentions populate GitHub's Contributors list.
 

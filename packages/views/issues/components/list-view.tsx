@@ -3,7 +3,8 @@
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 
-import { memo, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { ListAnchorContext, useListAnchor } from "./list-anchor";
+import { memo, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { ChevronRight, Plus } from "@multica/ui/icons";
 import {
   Accordion,
@@ -87,6 +88,7 @@ function ListViewImpl({
   projectMap,
   statusPagination,
   projectId,
+  compact = false,
   onMoveIssue,
   onCreateIssue,
 }: {
@@ -96,6 +98,7 @@ function ListViewImpl({
   projectMap?: Map<string, Project>;
   statusPagination: IssueStatusPagination;
   projectId?: string;
+  compact?: boolean;
   onMoveIssue?: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
 }) {
@@ -378,7 +381,16 @@ function ListViewImpl({
   // Pull-based scroll restoration (MUL-4741): assign the saved offset when
   // the shared scroller attaches — the per-status seeds plus their estimate
   // spacers give it a truthful height on the first commit.
-  const restoreScrollRef = useRestoredScrollRef("list");
+  const anchor = useContext(ListAnchorContext);
+  const restoreScrollRef = useRestoredScrollRef("list", { disabled: !!anchor });
+  const locate = useCallback((id: string) => {
+    for (const status of visibleStatuses) {
+      const index = columns[statusGroupId(status)]?.indexOf(id) ?? -1;
+      if (index >= 0) return { status, index };
+    }
+    return undefined;
+  }, [columns, visibleStatuses]);
+  useListAnchor(scrollEl, anchor, locate);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       const row = el?.querySelector<HTMLElement>('[data-slot="issue-list-row"]');
@@ -393,16 +405,36 @@ function ListViewImpl({
     [restoreScrollRef],
   );
 
+  const renderedStatuses = useMemo(
+    () =>
+      compact
+        ? visibleStatuses.filter((status) => {
+            const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
+            const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
+            // Collapsed list branches intentionally skip row fetches (`ids` is
+            // empty), while server facets keep `page.total` authoritative.
+            return page.total > 0 || ids.length > 0 || page.isLoading || page.isError;
+          })
+        : visibleStatuses,
+    [compact, visibleStatuses, columns, statusPagination],
+  );
+
+  const expandedRenderedStatuses = useMemo(
+    () =>
+      renderedStatuses.filter((s) => !listCollapsedStatuses.includes(s)),
+    [renderedStatuses, listCollapsedStatuses],
+  );
+
   const content = (
     <>
       <Accordion
         multiple
         className="space-y-1"
-        value={expandedStatuses}
+        value={expandedRenderedStatuses}
         onValueChange={(value: string[]) => {
           if (isDraggingRef.current) return;
-          for (const status of visibleStatuses) {
-            const wasExpanded = expandedStatuses.includes(status);
+          for (const status of renderedStatuses) {
+            const wasExpanded = expandedRenderedStatuses.includes(status);
             const isExpanded = value.includes(status);
             if (wasExpanded !== isExpanded) {
               toggleListCollapsed(status as IssueStatus);
@@ -410,34 +442,43 @@ function ListViewImpl({
           }
         }}
       >
-        {visibleStatuses.map((status) => {
-          const isExpanded = expandedStatuses.includes(status);
-          return (
-            <StatusAccordionItem
-              key={status}
-              status={status}
-              issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
-              issueMap={issueMapRef.current}
-              childProgressMap={childProgressMap}
-              projectMap={projectMap}
-              page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
-              projectId={projectId}
-              onCreateIssue={onCreateIssue}
-              dragEnabled={dragEnabled}
-              isExpanded={isExpanded}
-              disableSorting={disableSorting}
-              scrollParent={scrollEl}
-              rowHeight={rowHeight}
-            />
-          );
-        })}
+        {renderedStatuses.map((status) => {
+            const isExpanded = expandedRenderedStatuses.includes(status);
+            return (
+              <StatusAccordionItem
+                key={status}
+                status={status}
+                issueIds={columns[statusGroupId(status)] ?? EMPTY_IDS}
+                issueMap={issueMapRef.current}
+                childProgressMap={childProgressMap}
+                projectMap={projectMap}
+                page={statusPagination[status] ?? EMPTY_STATUS_PAGE}
+                projectId={projectId}
+                compact={compact}
+                onCreateIssue={onCreateIssue}
+                dragEnabled={dragEnabled}
+                isExpanded={isExpanded}
+                disableSorting={disableSorting}
+                scrollParent={scrollEl}
+                rowHeight={rowHeight}
+              />
+            );
+          })}
       </Accordion>
     </>
   );
 
+  const scrollerClass = compact
+    ? "flex-1 min-h-0 overflow-y-auto pb-20 pt-0 @container/workbench-list"
+    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0";
+
   if (!dragEnabled) {
     return (
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto p-2 pt-0">
+      <div
+        ref={attachScroller}
+        data-tab-scroll-root="list"
+        className={scrollerClass}
+      >
         {content}
       </div>
     );
@@ -452,7 +493,11 @@ function ListViewImpl({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div ref={attachScroller} data-tab-scroll-root="list" className="flex-1 min-h-0 overflow-y-auto p-2 pt-0">
+      <div
+        ref={attachScroller}
+        data-tab-scroll-root="list"
+        className={scrollerClass}
+      >
         {content}
       </div>
 
@@ -476,6 +521,7 @@ function StatusAccordionItem({
   projectMap,
   page,
   projectId,
+  compact = false,
   onCreateIssue,
   dragEnabled,
   isExpanded,
@@ -490,6 +536,7 @@ function StatusAccordionItem({
   projectMap?: Map<string, Project>;
   page: IssueStatusPageState;
   projectId?: string;
+  compact?: boolean;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
   dragEnabled: boolean;
   isExpanded: boolean;
@@ -559,6 +606,7 @@ function StatusAccordionItem({
             : undefined
         }
         hideProjectSlot={!!projectId}
+        compact={compact}
         disableSorting={disableSorting}
       />
     ) : (
@@ -572,6 +620,7 @@ function StatusAccordionItem({
             : undefined
         }
         hideProjectSlot={!!projectId}
+        compact={compact}
       />
     );
 
@@ -618,13 +667,15 @@ function StatusAccordionItem({
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
-          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center rounded-issue-group-header bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
+          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
+            compact ? "rounded-none border-b border-border/40" : "rounded-issue-group-header"
+          } ${
             isOver && !isExpanded
               ? "ring-2 ring-brand/25 bg-accent/15"
               : ""
           }`}
         >
-          <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
+          <div className={`flex items-center ${compact ? "pl-4" : "pl-[var(--issue-row-padding-x,1rem)]"}`}>
             <Checkbox
               checked={allSelected}
               indeterminate={someSelected && !allSelected}

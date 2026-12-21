@@ -75,6 +75,14 @@ Revision 7 adds the `agent_invocation_members`, `runtime_member_sharing` and
 ignores features it does not know, and this consumer reads a policy without
 one as that feature `off` with reason `feature_missing`.
 
+The `skill_access_members` feature is safe in either order as well: an older
+consumer ignores it; this consumer reads a policy without it as that feature
+`off` with reason `feature_missing`.
+
+The `secret_scanning` feature is safe in either order as well: an older
+consumer ignores it; this consumer reads a policy without it as that feature
+`off` with reason `feature_missing`.
+
 `gates.dashboard_history_days` (revision 9) is optional like `members`: a
 missing or malformed gate, including a `limit` outside 1–365 or one carrying a
 period, is `off` with reason `gate_missing` or `gate_invalid` for that gate
@@ -89,6 +97,11 @@ malformed gate, including one without its period, is `off` with reason
 malformed gate is `off` with reason `gate_missing` or `gate_invalid` for that
 gate alone, leaving the `guests` feature in the same policy untouched. See
 [Guest limit](#guest-limit).
+
+`gates.api_requests` (revision 13) is optional like `members`: a missing or
+malformed gate, including a `limit` below 1 or one carrying a period, is `off`
+with reason `gate_missing` or `gate_invalid` for that gate alone. See
+[API request limit](#api-request-limit).
 
 Responses tolerate unknown JSON fields and gates for additive compatibility.
 Unknown schema/action, malformed fields, a missing `autopilot_runs` gate, HTTP
@@ -225,6 +238,24 @@ Clients read `GET /api/workspaces/{id}/guest-limit`, which returns `action`
 and, while a limit applies, `limit`, `guests` and `pending_invitations` (guest
 invitations only).
 
+## API request limit
+
+`api_requests` is the hourly request limit for each person's personal access
+tokens in a workspace. It is a rate, not a budget: a `limit` and no period.
+`middleware.APIRateLimiter` (`server/internal/middleware/api_ratelimit.go`)
+counts it in a Redis leaky bucket per person and workspace, where the
+workspace is the token's bound workspace or a verified `X-Workspace-ID` /
+`?workspace_id`; a request naming its workspace by slug, or naming two
+different IDs, counts per person.
+Requests without a workspace, sessions and agent-run tokens follow the
+deployment's `RATE_LIMIT_API_*` settings instead.
+
+`observe` admits a request past the limit and counts it as `would_reject`;
+`enforce` refuses it with `429 RATELIMITED` and `Retry-After`. Decisions are
+counted in `multica_api_rate_limit_decision_total`. A policy that is not cached
+is waited for at most 200 ms; past that, or when Redis fails, the request is
+admitted and counted as `fail_open`.
+
 ## Attachment storage limit
 
 `storage_bytes` caps the attachment bytes a workspace holds, on every plan:
@@ -339,6 +370,8 @@ it never waits on Cloud under a lock.
 | `agent_invocation_members` | create an agent that specific members may invoke (including duplicating one and the CLI `--public-to-member`); add someone to the list; switch from "only me" or "whole workspace" to specific members | remove someone; switch to "only me" or "whole workspace" (an emptied list is the whole workspace); re-save the same list; other fields; invoking the agent |
 | `runtime_member_sharing` | add someone to a private runtime's `shared_with`, including switching from "only me" or public to specific members (decided on the locked runtime row) | remove someone; make it public or "only me"; re-save the same list; using the runtime |
 | `team_app_accounts` | connect a team account for an app that has none, including after a disconnect (checked when the connect starts and again in the OAuth callback before the account is written); give an agent a team-account app or switch one from a personal account; raise an agent's level on a team account; set a team rule to a value that is neither its current value nor the default | reauthorize an app's existing team account; disconnect; remove an app from an agent; lower a level; restore default team rules (Allow all actions); personal accounts and rules; gateway calls, including existing `block` rules |
+| `skill_access_members` | create or import a skill visible only to specific members; switch a skill from the whole workspace to specific members; add someone to a skill's `visible_to` | remove someone; switch to the whole workspace; re-save the same list; delete; content edits; viewing and running the skill |
+| `secret_scanning` | scanning new or edited comments; switching workspace mode from `notify` to `redact` | reading settings and findings; switching `redact` back to `notify`; re-saving the same mode; redacting or dismissing existing findings |
 
 A stale cached `enforce` is downgraded to `observe` with reason `stale` and
 `Downgraded` set, then to `off`, exactly like gates, so a Cloud outage admits additions rather than

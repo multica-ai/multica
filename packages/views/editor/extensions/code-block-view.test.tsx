@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import type { JSONContent } from "@tiptap/core";
@@ -56,6 +56,8 @@ const BLOCK_POS = 8;
 
 async function mount(block: JSONContent, around: { before?: JSONContent[]; after?: JSONContent[] } = {}) {
   let editor: Editor | undefined;
+  // useEditor defers destruction to a timer that can outlive jsdom's window.
+  onTestFinished(() => editor?.destroy());
   const content = [...(around.before ?? [paragraph("before")]), block, ...(around.after ?? [paragraph("after")])];
   render(<TestEditor content={content} onEditor={(e) => (editor = e)} />);
   await waitFor(() => expect(document.querySelector("[data-dynamic-code-block], pre")).not.toBeNull());

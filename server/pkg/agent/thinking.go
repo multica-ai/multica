@@ -260,14 +260,15 @@ func claudeThinkingLevels(values []string) []ThinkingLevel {
 // value, matching Codex's own TUI (`Extra high`, `Minimal`, …) so
 // users see the same labels across our picker and `codex /model`.
 var codexEffortLabel = map[string]string{
-	"none":    "None",
-	"minimal": "Minimal",
-	"low":     "Low",
-	"medium":  "Medium",
-	"high":    "High",
-	"xhigh":   "Extra high",
-	"max":     "Max",
-	"ultra":   "Ultra",
+	"none":       "None",
+	"minimal":    "Minimal",
+	"low":        "Low",
+	"medium":     "Medium",
+	"high":       "High",
+	"xhigh":      "Extra high",
+	"max":        "Max",
+	"ultra":      "Ultra",
+	"persistent": "Persistent",
 }
 
 const (
@@ -814,7 +815,12 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 		// closed rather than guessing.
 		for _, m := range models {
 			if m.Default {
-				target = m.ID
+				// Normalise like the requested and catalog IDs: a Claude
+				// default reported with its context-window tag
+				// (`claude-opus-5[1m]`) would otherwise never match the
+				// normalised catalog entry, so every default-model task
+				// would drop the user's --effort (#12863).
+				target = modelIDForCapabilityLookup(providerType, m.ID)
 				break
 			}
 		}

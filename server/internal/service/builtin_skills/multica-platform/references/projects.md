@@ -20,11 +20,7 @@ display metadata; it is context later injected into task briefs and
 Projects are durable context containers. Resources attached to a project can
 affect future agent tasks.
 
-```bash
-multica project list --output json
-multica project get <project-id> --output json
-multica project resource list <project-id> --output json
-```
+For inspection commands, see **CLI** below.
 
 Project progress counts issues: `scope` leaves out cancelled issues, `completed`
 is the done category, and `started` issues are tracked separately without adding
@@ -262,11 +258,14 @@ issue inside a workflow needs none of them.
 - One step: `multica workflow handoff set <workflow> <status-key>` with
   `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad),
   `--instructions` / `--instructions-file`, `--next`, `--back`, or
-  `--route-by-instructions` to let the agent pick the next status from the
-  instructions, which reference a status as `{{status:<key>}}` (it clears
-  next and back). Flags you do not pass keep their current value. The change applies to every project on
-  that workflow; `--copy-for-project <project-id>` saves it on a copy only that
-  project uses.
+  `--route-by-instructions`. Flags you do not pass keep their current value,
+  except for routing. `--route-by-instructions` lets the handler pick the
+  next status from the instructions, which reference a status as
+  `{{status:<key>}}`. Only agent and squad handlers support it; a step saved
+  with any other handler loses it. Turning it on clears next and back;
+  passing `--next` or `--back` without it switches the step back to fixed
+  routes. The change applies to every project on that workflow;
+  `--copy-for-project <project-id>` saves it on a copy only that project uses.
 - Whole workflow: `multica workflow create|update --steps-file <json>`
   replaces all steps; `multica workflow delete` is refused for Default and for
   a workflow a project still uses.

@@ -46,7 +46,10 @@
     "change_project_context": "プロジェクトコンテキストを変更",
     "remove_project_context": "プロジェクトコンテキストを削除",
     "no_projects": "プロジェクトがまだありません",
-    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です"
+    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です",
+    "queue_send_tooltip": "キューに追加",
+    "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
+    "run_mode_queue_reason_unsupported": "この実行は割り込みに対応していないため、完了後に開始されます。"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
@@ -260,6 +263,11 @@
     "unarchive": "アーカイブを解除"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 件準備完了",
+    "waiting": "{{name}} を待機中",
+    "due": "{{time}} まで",
+    "wake": "今すぐ起動",
+    "wake_failed": "エージェントを起動できませんでした",
     "panel_title": "ウェイクアップ",
     "panel_empty": "この会話にウェイクアップはありません",
     "panel_ended": "最近終了",
@@ -304,6 +312,7 @@
       "check": "定期確認"
     },
     "divider": {
+      "manual": "報告に戻りました · 手動で起動",
       "condition": "報告に戻りました · 条件達成",
       "at": "報告に戻りました · 指定時刻",
       "check": "報告に戻りました · 確認",

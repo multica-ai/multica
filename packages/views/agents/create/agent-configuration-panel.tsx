@@ -130,12 +130,12 @@ export function AgentConfigurationPanel({
             <div className={cn(!compact && "sm:flex sm:justify-end")}>
               <AvatarUploadControl
                 variant="agent"
-                value={draft.avatarUrl}
+                value={draft.avatarUrl ?? draft.defaultAvatarUrl ?? null}
                 name={draft.name}
                 size={compact ? 52 : 56}
                 onUploaded={(url) => set("avatarUrl", url)}
                 onEmojiSelected={(value) => set("avatarUrl", value)}
-                onClear={() => set("avatarUrl", null)}
+                onClear={draft.avatarUrl ? () => set("avatarUrl", null) : undefined}
               />
             </div>
           </DraftFieldRow>

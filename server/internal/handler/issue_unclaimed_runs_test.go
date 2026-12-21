@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -256,5 +257,87 @@ func TestHandoffFromASquadToItsLeaderGetsItsOwnRun(t *testing.T) {
 		  AND status IN ('queued', 'deferred') AND workflow_step = 'in_review'`, f.issueID, leader).Scan(&own)
 	if own != 1 {
 		t.Fatalf("leader's own runs for in_review = %d, want one", own)
+	}
+}
+
+// A daemon claims the agent's waiting run while the handoff into its own step
+// is being decided. The claimed run keeps the step it was queued for, and the
+// handoff waits behind it with a run of its own, so the entered step runs
+// once.
+func TestHandoffRacingAClaimRunsTheStepOnce(t *testing.T) {
+	f, agent := handoffFixture(t, "handoff claim race", "", "")
+	waiting := f.task(t, agent, testutil.Cols{"workflow_step": "in_progress"})
+	afterUnclaimedRunsReconciledHook = func(ctx context.Context) {
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = now() WHERE id = $1`, waiting)
+	}
+	t.Cleanup(func() { afterUnclaimedRunsReconciledHook = nil })
+
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review"}).Want(http.StatusOK)
+
+	if got := taskWorkflowStep(t, waiting); got != "in_progress" {
+		t.Fatalf("claimed run step = %q, want it kept at in_progress", got)
+	}
+	var forStep int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND workflow_step = 'in_review'
+		  AND status IN ('queued', 'deferred', 'dispatched', 'running')`, f.issueID, agent).Scan(&forStep)
+	if forStep != 1 {
+		t.Fatalf("runs bound to in_review = %d, want one", forStep)
+	}
+}
+
+// A suppressed handoff into the agent's own step admits no run, but the
+// agent's waiting run still moves to the entered step.
+func TestSuppressedHandoffStillMovesTheWaitingRun(t *testing.T) {
+	f, agent := handoffFixture(t, "handoff suppressed", "", "")
+	waiting := f.task(t, agent, testutil.Cols{"workflow_step": "in_progress"})
+
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review", "suppress_run": true}).Want(http.StatusOK)
+
+	runs := assignmentRuns(t, f.issueID, agent)
+	if len(runs) != 1 || runs[0][0] != waiting || runs[0][2] != "in_review" {
+		t.Fatalf("runs = %v, want the waiting run moved to in_review", runs)
+	}
+}
+
+// A later handoff completes before the earlier suppressed write finishes.
+// The run reused by that later handoff must stay on the current step.
+func TestSuppressedHandoffKeepsNewerStep(t *testing.T) {
+	f, agent := handoffFixture(t, "overlapping handoffs", seededReadyAgentID(t), "")
+	waiting := f.task(t, agent, testutil.Cols{"workflow_step": "in_progress"})
+	afterUnclaimedRunsReconciledHook = func(context.Context) {
+		afterUnclaimedRunsReconciledHook = nil
+		updateIssueForTest(t, f.issueID, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+	}
+	t.Cleanup(func() { afterUnclaimedRunsReconciledHook = nil })
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review", "suppress_run": true}).Want(http.StatusOK)
+	status, _, _ := issueStatusAndAssignee(t, f.issueID)
+	if status != "in_progress" {
+		t.Fatalf("final issue status = %q, want in_progress", status)
+	}
+	if got := taskWorkflowStep(t, waiting); got != status {
+		t.Errorf("queued step = %q, want %q", got, status)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=now() WHERE id=$1", waiting)
+	agentUpdateIssue(t, f.issueID, agent, waiting, map[string]any{"status": "in_review"}).Want(http.StatusOK)
+}
+
+// The same overlap without suppress_run: the earlier handoff is overtaken
+// before its admission runs. It neither pulls the reused run back nor queues
+// a run for the step the issue left.
+func TestOvertakenHandoffAdmitsNoRun(t *testing.T) {
+	f, agent := handoffFixture(t, "overtaken handoff", seededReadyAgentID(t), "")
+	waiting := f.task(t, agent, testutil.Cols{"workflow_step": "in_progress"})
+	afterUnclaimedRunsReconciledHook = func(context.Context) {
+		afterUnclaimedRunsReconciledHook = nil
+		updateIssueForTest(t, f.issueID, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+	}
+	t.Cleanup(func() { afterUnclaimedRunsReconciledHook = nil })
+
+	updateIssueForTest(t, f.issueID, map[string]any{"status": "in_review"}).Want(http.StatusOK)
+
+	runs := assignmentRuns(t, f.issueID, agent)
+	if len(runs) != 1 || runs[0][0] != waiting || runs[0][2] != "in_progress" {
+		t.Fatalf("runs = %v, want only the waiting run, on in_progress", runs)
 	}
 }

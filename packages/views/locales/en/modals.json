@@ -88,7 +88,19 @@
     "toast_failed": "Action failed",
     "create_will_start": "{{name}} will start working right after creation.",
     "create_will_start_squad": "{{name}}'s leader will review it and start assigning work right after creation.",
-    "create_parked": "Assigned — won't start working in Backlog."
+    "create_parked": "Assigned — won't start working in Backlog.",
+    "title_assign_parked": "Issue is in {{status}}",
+    "assign_parked_single": "Assign this issue to {{name}}. Agents stay paused while an issue is in {{status}}.",
+    "keep_parked": "Assign in {{status}}",
+    "move_todo_and_start": "Move to Todo & start",
+    "title_assign_batch_parked": "Issues are in parked statuses",
+    "assign_batch_all_parked": "All {{count}} selected issues are in parked statuses. Assigning {{name}} will not start them automatically.",
+    "keep_batch_parked": "Assign & keep parked",
+    "assign_batch_mixed": "Assign {{count}} issues to {{name}}. {{parkedCount}} of them are in parked statuses and will not start automatically.",
+    "promote_batch_parked_checkbox": "Also move those {{parkedCount}} parked issues to Todo & start",
+    "confirm_assign_and_move": "Assign & move to Todo",
+    "create_parked_status": "Assigned to {{name}}, but {{status}} is parked and will not auto-start.",
+    "switch_to_todo": "Switch to Todo"
   },
   "create_squad": {
     "title": "Create squad",
@@ -164,7 +176,23 @@
     "local_invalid_dir": "This folder can't be used. Choose another.",
     "local_hint": "Agents on other computers can't reach this folder and won't start. Use repos for shared work.",
     "repos_ref_default": "Default branch",
-    "repos_remove_aria": "Remove {{repo}}"
+    "repos_remove_aria": "Remove {{repo}}",
+    "goal_placeholder": "Add goal or initial context (optional)...",
+    "lead_agent_label": "Lead Agent",
+    "lead_agent_hint": "· 1:1 project chat & issue coordination",
+    "skip": "Skip",
+    "filter_agents_placeholder": "Filter agents...",
+    "no_agents_available": "No agents available yet. You can assign a Lead Agent later from the project header.",
+    "opens_with_agent": "Opens with",
+    "classic_project_note": "Classic project (no Lead Agent)",
+    "agent_online": "Online",
+    "agent_offline": "Offline",
+    "choose_lead_agent_title": "Choose Lead Agent",
+    "lead_agent_required": "Required",
+    "lead_chat_private_note": "Chat is private to you",
+    "create_agent_cta": "Create agent",
+    "choose_lead_agent_placeholder": "Choose a Lead Agent...",
+    "lead_agent_offline_hint": "Offline. You can leave a message."
   },
   "create_issue": {
     "sr_manual": "New Issue",
@@ -197,6 +225,8 @@
       "addon_description": "Buy more runs to restore autopilot runs this month, or wait for the allowance to reset.",
       "contact_addon_description": "Ask a workspace owner or admin to buy more runs, or wait for the allowance to reset.",
       "contact_addon_or_upgrade_description": "Ask a workspace owner or admin to buy more runs or upgrade the plan, or wait for the allowance to reset.",
+      "trial_description": "Subscribing restarts this month's allowance, so autopilot runs resume right away. Or wait for the allowance to reset.",
+      "contact_trial_description": "Ask a workspace owner or admin to subscribe — that restarts this month's allowance. Or wait for the allowance to reset.",
       "addon_action": "Buy more runs",
       "upgrade_business_action": "Upgrade to Business"
     },
@@ -264,7 +294,11 @@
       "error_daemon_version": "This agent's daemon CLI ({{current}}) is below the required {{min}}. Upgrade the daemon to use Create with agent.",
       "error_unknown": "Failed to submit. Try again.",
       "sub_issue_of": "Sub-issue of {{identifier}}"
-    }
+    },
+    "submit_parked": "Create & park",
+    "toast_created_parked": "Issue created (paused in {{status}})",
+    "toast_move_todo_and_start": "Move to Todo & start",
+    "toast_created_suppressed": "Issue created (not started)"
   },
   "mark_duplicate": {
     "title": "Mark as duplicate",

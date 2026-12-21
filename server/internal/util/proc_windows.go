@@ -27,7 +27,14 @@ const swHide = 0
 // the inherited hidden console only protects children started after this
 // returns. A child spawned earlier will allocate its own visible console
 // window and reintroduce the popup-flash regression from #2357.
-func EnsureHiddenConsole() {
+//
+// It reports whether this process has the console to itself — no shell or
+// other process shares it. That is the case it hides, but it is also a
+// Windows Terminal tab opened straight on the daemon (`wt new-tab multica.exe
+// ...`), where the pseudoconsole's window handle says nothing about the tab
+// that shows the output. So the result says "maybe nobody is watching", not
+// "nobody is watching".
+func EnsureHiddenConsole() bool {
 	if hwnd, _, _ := procGetConsoleWnd.Call(); hwnd != 0 {
 		// A console already exists. When another process is attached — the
 		// cmd/PowerShell that the user typed into, Windows Terminal's shell
@@ -40,15 +47,17 @@ func EnsureHiddenConsole() {
 		// introduce.
 		if consoleProcessCount() == 1 {
 			procShowWindow.Call(hwnd, swHide)
+			return true
 		}
-		return
+		return false
 	}
 	if r, _, _ := procAllocConsole.Call(); r == 0 {
-		return // AllocConsole failed
+		return false // AllocConsole failed
 	}
 	if hwnd, _, _ := procGetConsoleWnd.Call(); hwnd != 0 {
 		procShowWindow.Call(hwnd, swHide)
 	}
+	return true
 }
 
 // consoleProcessCount reports how many processes are attached to this
