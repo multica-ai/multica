@@ -416,6 +416,49 @@ func TestLarkCLIInstaller_PrefersCompatibleHostPathOverManagedCopy(t *testing.T)
 	}
 }
 
+// Without a usable PATH binary, the managed copy keeps priority over a
+// lark-cli next to the multica binary, so the readiness source "managed"
+// always matches the binary that runs.
+func TestLarkCLIInstaller_ManagedCopyStaysAheadOfSibling(t *testing.T) {
+	cacheDir := t.TempDir()
+	managedBin := filepath.Join(cacheDir, "lark-cli")
+	if err := os.WriteFile(managedBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfDir := t.TempDir()
+	siblingBin := filepath.Join(selfDir, "lark-cli")
+	if err := os.WriteFile(siblingBin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origResolve := resolveSelfExecutable
+	t.Cleanup(func() { resolveSelfExecutable = origResolve })
+	resolveSelfExecutable = func() (string, error) { return filepath.Join(selfDir, "multica"), nil }
+
+	ins := &larkCLIInstaller{
+		goos:        "darwin",
+		goarch:      "arm64",
+		manifest:    larkCLIManifest{Version: "1.0.101", MinVersion: "1.0.46"},
+		cacheDir:    func() (string, error) { return cacheDir, nil },
+		probeBinary: func(context.Context, string) (string, error) { return "v1.0.101", nil },
+		lookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		getenv:      func(string) string { return "" },
+		now:         time.Now,
+	}
+	res, ok := ins.ResolveExisting(context.Background())
+	if !ok || res.Path != managedBin || res.Source != protocol.CLIToolSourceManaged {
+		t.Fatalf("expected managed copy ahead of sibling, got ok=%v res=%+v", ok, res)
+	}
+
+	// Without a managed copy the sibling is still used.
+	if err := os.Remove(managedBin); err != nil {
+		t.Fatal(err)
+	}
+	res, ok = ins.ResolveExisting(context.Background())
+	if !ok || res.Path != siblingBin {
+		t.Fatalf("expected sibling when no managed copy exists, got ok=%v res=%+v", ok, res)
+	}
+}
+
 func TestLarkCLIInstaller_ExplicitEnvValidatedAndNeverFalselyReady(t *testing.T) {
 	badBin := filepath.Join(t.TempDir(), "not-exec-lark-cli")
 	if err := os.WriteFile(badBin, []byte("not executable"), 0o644); err != nil {

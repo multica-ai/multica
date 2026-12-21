@@ -301,7 +301,7 @@ func probeLarkCLIVersion(ctx context.Context, path string) (string, error) {
 
 // resolveExistingChecked inspects already-present lark-cli candidates without
 // performing any network I/O, in the order MULTICA_LARK_CLI_PATH, PATH, the
-// sibling of the multica binary, then the managed copy in ~/.multica/bin.
+// managed copy in ~/.multica/bin, then the sibling of the multica binary.
 // Every candidate — including explicit MULTICA_LARK_CLI_PATH — is probed with
 // `--version` and checked against manifest.MinVersion (v1.0.46+, where upstream introduced Proxy-Plugin mode).
 // If MULTICA_LARK_CLI_PATH is set but invalid or incompatible, a non-nil error
@@ -350,12 +350,12 @@ func (ins *larkCLIInstaller) resolveExistingChecked(ctx context.Context) (larkCL
 		}
 	}
 
-	if selfBin, err := resolveSelfExecutable(); err == nil {
-		sibling := filepath.Join(filepath.Dir(selfBin), binName)
-		if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
-			if ver, perr := ins.probeBinary(ctx, sibling); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
+	if dir, err := ins.cacheDir(); err == nil && dir != "" {
+		cached := filepath.Join(dir, binName)
+		if info, err := os.Stat(cached); err == nil && !info.IsDir() {
+			if ver, perr := ins.probeBinary(ctx, cached); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
 				return larkCLIResolution{
-					Path:    sibling,
+					Path:    cached,
 					Version: ver,
 					Source:  protocol.CLIToolSourceManaged,
 				}, true, nil
@@ -363,12 +363,12 @@ func (ins *larkCLIInstaller) resolveExistingChecked(ctx context.Context) (larkCL
 		}
 	}
 
-	if dir, err := ins.cacheDir(); err == nil && dir != "" {
-		cached := filepath.Join(dir, binName)
-		if info, err := os.Stat(cached); err == nil && !info.IsDir() {
-			if ver, perr := ins.probeBinary(ctx, cached); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
+	if selfBin, err := resolveSelfExecutable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(selfBin), binName)
+		if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+			if ver, perr := ins.probeBinary(ctx, sibling); perr == nil && (minVer == "" || larkSemverAtLeast(ver, minVer)) {
 				return larkCLIResolution{
-					Path:    cached,
+					Path:    sibling,
 					Version: ver,
 					Source:  protocol.CLIToolSourceManaged,
 				}, true, nil
