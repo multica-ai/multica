@@ -13,7 +13,8 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useRetryChatWakeup: () => ({ mutate: retryMutate, isPending: false }),
 }));
 
-import { ChatQueue } from "./chat-queue";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
+import { InlineChatQueue } from "./chat-inline-queue";
 import {
   ChatWakeupCards,
   ChatWakeupDivider,
@@ -230,21 +231,23 @@ describe("wakeupReportState", () => {
   });
 });
 
-describe("ChatQueue wakeup turns", () => {
+describe("InlineChatQueue wakeup turns", () => {
   it("names a queued wakeup turn by its wakeup instead of the hidden input", () => {
     renderWithI18n(
-      <ChatQueue
-        headStatus="running"
-        tasks={[
-          { task_id: "t-1", status: "queued", created_at: "", wakeup_id: "w-1" },
-          { task_id: "t-2", status: "queued", created_at: "", wakeup_id: "w-gone" },
-        ]}
-        wakeups={[wakeup({ id: "w-1", title: "PR #42 merged" })]}
-        onSendNow={vi.fn()}
-        onEdit={vi.fn()}
-        onRemove={vi.fn()}
-        onClear={vi.fn()}
-      />,
+      <TooltipProvider>
+        <InlineChatQueue
+          headStatus="running"
+          tasks={[
+            { task_id: "t-1", status: "queued", created_at: "", wakeup_id: "w-1" },
+            { task_id: "t-2", status: "queued", created_at: "", wakeup_id: "w-gone" },
+          ]}
+          wakeups={[wakeup({ id: "w-1", title: "PR #42 merged" })]}
+          onSendNow={vi.fn()}
+          onEdit={vi.fn()}
+          onRemove={vi.fn()}
+          onClear={vi.fn()}
+        />
+      </TooltipProvider>,
     );
     expect(screen.getByText("Wakeup: PR #42 merged")).toBeInTheDocument();
     expect(screen.getByText("Wakeup")).toBeInTheDocument();

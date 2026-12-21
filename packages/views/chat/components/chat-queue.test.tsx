@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { describe, expect, it, vi } from "vitest";
 import enChat from "../../locales/en/chat.json";
-import { ChatQueue } from "./chat-queue";
+import { InlineChatQueue } from "./chat-inline-queue";
 
 const TEST_RESOURCES = { en: { chat: enChat } };
 
@@ -14,74 +15,60 @@ function renderQueue(headStatus = "running", sendNowDisabled = false) {
     onClear: vi.fn<() => Promise<void>>().mockResolvedValue(),
   };
   const view = render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <ChatQueue
-        headStatus={headStatus}
-        sendNowDisabled={sendNowDisabled}
-        tasks={[
-          {
-            task_id: "task-2",
-            status: "queued",
-            content: "First follow-up",
-            created_at: "2026-07-01T00:01:00Z",
-          },
-          {
-            task_id: "task-3",
-            status: "queued",
-            content: "",
-            created_at: "2026-07-01T00:02:00Z",
-          },
-        ]}
-        {...callbacks}
-      />
-    </I18nProvider>,
+    <TooltipProvider>
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <InlineChatQueue
+          headStatus={headStatus}
+          sendNowDisabled={sendNowDisabled}
+          tasks={[
+            {
+              task_id: "task-2",
+              status: "queued",
+              content: "First follow-up",
+              created_at: "2026-07-01T00:01:00Z",
+            },
+            {
+              task_id: "task-3",
+              status: "queued",
+              content: "",
+              created_at: "2026-07-01T00:02:00Z",
+            },
+          ]}
+          {...callbacks}
+        />
+      </I18nProvider>
+    </TooltipProvider>,
   );
   return { ...callbacks, container: view.container };
 }
 
-describe("ChatQueue", () => {
-  it("renders a standalone queue card without a separate header", () => {
+describe("InlineChatQueue", () => {
+  it("renders inline dashed queued bubbles with direct controls and clear-all for 2+ items", () => {
     const { container } = renderQueue();
 
     expect(screen.getByRole("region", { name: "2 queued messages" })).toBeInTheDocument();
-    expect(screen.queryByText("2 queued messages")).not.toBeInTheDocument();
     expect(screen.getByText("First follow-up")).toBeInTheDocument();
     expect(screen.getByText("Queued message")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Send now (stops current reply)" })).toHaveLength(2);
-    expect(screen.getAllByLabelText("Remove queued message")).toHaveLength(2);
-    expect(screen.getAllByLabelText("More queue actions")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Clear all" })).not.toBeInTheDocument();
-
-    const shell = container.querySelector('[data-slot="chat-queue-shell"]');
-    const queue = container.querySelector('[data-slot="chat-queue"]');
-    // Tucked stack, owned entirely by the queue: it slides under the composer
-    // (negative margin + z-0) while the composer's chrome stays untouched.
-    expect(shell).toHaveClass("z-0", "-mb-3");
-    expect(queue).toHaveClass(
-      "rounded-lg",
-      "border-surface-border",
-      "bg-surface",
-      "pb-4",
-    );
-    expect(container.querySelectorAll('[data-slot="chat-queue-row"]')).toHaveLength(2);
-    expect(container.querySelectorAll('[data-slot="chat-queue-item-icon"]')).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Edit queued message" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Remove queued message" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(2);
   });
 
-  it("runs steer, remove, and overflow actions against the selected queue state", async () => {
+  it("runs steer, edit, remove, and clear actions against the selected queue state", async () => {
     const actions = renderQueue();
 
     fireEvent.click(screen.getAllByRole("button", { name: "Send now (stops current reply)" })[1]!);
     await waitFor(() => expect(actions.onSendNow).toHaveBeenCalledWith("task-3"));
 
-    fireEvent.click(screen.getAllByLabelText("More queue actions")[0]!);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit queued message" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit queued message" })[0]!);
     await waitFor(() => expect(actions.onEdit).toHaveBeenCalledWith("task-2"));
 
-    fireEvent.click(screen.getAllByLabelText("Remove queued message")[1]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove queued message" })[1]!);
     await waitFor(() => expect(actions.onRemove).toHaveBeenCalledWith("task-3"));
 
-    fireEvent.click(screen.getAllByLabelText("More queue actions")[1]!);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     await waitFor(() => expect(actions.onClear).toHaveBeenCalledTimes(1));
   });
 
@@ -96,21 +83,15 @@ describe("ChatQueue", () => {
     expect(actions.onSendNow).not.toHaveBeenCalled();
   });
 
-  it("keeps long queues bounded and blocks duplicate actions while one is pending", async () => {
+  it("blocks duplicate actions while one is pending", async () => {
     let finishClear: (() => void) | undefined;
     const actions = renderQueue();
     actions.onClear.mockReturnValue(new Promise<void>((resolve) => {
       finishClear = resolve;
     }));
 
-    const scroller = actions.container.querySelector('[data-slot="chat-queue-list"]');
-    expect(scroller).toHaveClass("max-h-40");
-
-    const clearTrigger = screen.getAllByLabelText("More queue actions")[0]!;
-    fireEvent.click(clearTrigger);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     await waitFor(() => {
-      expect(clearTrigger.querySelector(".animate-spin")).toBeInTheDocument();
       for (const button of screen.getAllByRole("button")) {
         expect(button).toBeDisabled();
       }
@@ -118,7 +99,6 @@ describe("ChatQueue", () => {
 
     finishClear?.();
     await waitFor(() => {
-      expect(clearTrigger.querySelector(".animate-spin")).not.toBeInTheDocument();
       for (const button of screen.getAllByRole("button")) {
         expect(button).toBeEnabled();
       }
@@ -130,7 +110,7 @@ describe("ChatQueue", () => {
 // MUL-6380: steering a queued message dispatches it now, so it has to clear the
 // same invoke gate as a fresh send. When the caller has lost permission to run
 // the agent, a live-looking Steer button just walks them into a 403.
-describe("ChatQueue send-now gating", () => {
+describe("InlineChatQueue send-now gating", () => {
   it("blocks Steer when the caller may no longer invoke the agent", async () => {
     const { onSendNow } = renderQueue("running", true);
 

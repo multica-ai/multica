@@ -1137,9 +1137,6 @@ export function ChatInput({
         // spilling out of it.
         "flex max-h-[50%] min-h-0 flex-col pb-3 pt-0",
         CHAT_GUTTER,
-        // Static elevation, NOT queue-conditional: ChatQueue tucks its bottom
-        // edge under this surface (z-0 + negative margin on its side), and the
-        // composer simply always paints on top. Its own chrome never varies.
         "relative z-10",
         // Outer wrapper carries the disabled cursor. Inner card sets
         // pointer-events-none, which suppresses hover (and therefore

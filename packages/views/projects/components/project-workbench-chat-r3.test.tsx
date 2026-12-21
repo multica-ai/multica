@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   listChatWakeups: vi.fn(),
   listChatMessagesPage: vi.fn(),
   cancelTaskById: vi.fn(),
-  chatQueueProps: { last: null as Record<string, unknown> | null },
   messageListProps: { last: null as Record<string, unknown> | null },
   imageReplyAgent: { last: null as string | null },
   editorProps: {
@@ -137,12 +136,6 @@ vi.mock("../../chat/components/use-chat-annotations", () => ({
     popup: null,
     revealSourceRef: { current: null },
   }),
-}));
-vi.mock("../../chat/components/chat-queue", () => ({
-  ChatQueue: (props: Record<string, unknown>) => {
-    mocks.chatQueueProps.last = props;
-    return null;
-  },
 }));
 vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],

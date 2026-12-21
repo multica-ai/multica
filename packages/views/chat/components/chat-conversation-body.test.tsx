@@ -9,7 +9,6 @@ import type { ChatConversation } from "./use-chat-conversation";
 
 const captured = vi.hoisted(() => ({
   chatInputProps: null as Record<string, unknown> | null,
-  chatQueueProps: null as Record<string, unknown> | null,
   chatMessageListProps: null as Record<string, unknown> | null,
   imageReplyAgent: null as string | null,
 }));
@@ -55,12 +54,6 @@ vi.mock("./chat-input", () => ({
   ChatInput: (props: Record<string, unknown>) => {
     captured.chatInputProps = props;
     return <div data-testid="chat-input" />;
-  },
-}));
-vi.mock("./chat-queue", () => ({
-  ChatQueue: (props: Record<string, unknown>) => {
-    captured.chatQueueProps = props;
-    return <div data-testid="chat-queue" />;
   },
 }));
 vi.mock("./agent-access-revoked-banner", () => ({
