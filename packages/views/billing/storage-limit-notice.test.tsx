@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   toastError: vi.fn(),
   startTrial: vi.fn(),
   usage: null as { usedBytes: number; limitBytes: number } | null,
+  usageUpdatedAt: null as number | null,
+  usageFetching: false,
 }));
 
 function summary() {
@@ -38,6 +40,8 @@ beforeEach(() => {
   h.canStartTrial = false;
   h.startTrial.mockReset();
   h.usage = null;
+  h.usageUpdatedAt = null;
+  h.usageFetching = false;
 });
 
 vi.mock("@multica/core/paths", async () => {
@@ -61,7 +65,12 @@ vi.mock("@tanstack/react-query", async () => {
       const key = options.queryKey;
       if (options.enabled === false) return { data: undefined };
       if (key[0] === "workspace-storage-usage") {
-        return { data: h.usage, isSuccess: h.usage !== null, isFetching: false };
+        return {
+          data: h.usage,
+          isSuccess: h.usage !== null,
+          isFetching: h.usageFetching,
+          dataUpdatedAt: h.usageUpdatedAt ?? Date.now(),
+        };
       }
       if (key[0] === "workspaces" && key[2] === "members") {
         return { data: [{ user_id: "u1", role: h.role }] };
@@ -275,6 +284,35 @@ describe("StorageLimitNotice", () => {
       expect(retry).not.toHaveBeenCalled();
       fireEvent.click(button);
       expect(retry).toHaveBeenCalledWith(file);
+    });
+
+    it("ignores pre-conflict usage and keeps the confirmed retry during later refreshes", async () => {
+      h.startTrial.mockRejectedValue(new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }));
+      h.usage = { usedBytes: 0, limitBytes: 100 };
+      h.usageUpdatedAt = Date.now() - 60_000;
+      h.usageFetching = true;
+      const props = { refusal: { ...refusal, file }, onDismiss: vi.fn(), onRetry: vi.fn() };
+      const { rerender } = renderWithI18n(<StorageLimitNotice {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Try free for 14 days" }));
+      await screen.findByRole("button", { name: "View plans" });
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+
+      h.usageUpdatedAt = Date.now();
+      h.usageFetching = false;
+      rerender(<StorageLimitNotice {...props} />);
+      const retry = screen.getByRole("button", { name: "Upload again" });
+
+      h.usageFetching = true;
+      rerender(<StorageLimitNotice {...props} />);
+      expect(screen.getByRole("button", { name: "Upload again" })).toBe(retry);
+      expect(screen.queryByText(/storage is full/i)).toBeNull();
+
+      h.usage = { usedBytes: 100, limitBytes: 100 };
+      h.usageUpdatedAt = Date.now();
+      h.usageFetching = false;
+      rerender(<StorageLimitNotice {...props} />);
+      expect(screen.queryByRole("button", { name: "Upload again" })).toBeNull();
+      expect(screen.getByText(/storage is full/i)).toBeTruthy();
     });
 
     it("keeps the refusal when the trial does not start", async () => {

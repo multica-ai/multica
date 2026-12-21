@@ -209,19 +209,24 @@ export function StorageLimitNotice({
     workspace?.id ?? "",
     "storage_limit",
   );
-  const [attempt, setAttempt] = useState<{
+  const [lastAttempt, setAttempt] = useState<{
     refusal: StorageLimitRefusal;
     result: "started" | "unavailable";
+    settledAt: number;
   } | null>(null);
-  const result = attempt?.refusal === refusal ? attempt.result : null;
+  const attempt = lastAttempt?.refusal === refusal ? lastAttempt : null;
   // Another admin may have changed plans. Check the actual upload budget
   // before offering a retry, even if a previous usage read is cached.
   const usage = useQuery({
     ...storageUsageOptions(workspace?.id ?? ""),
-    enabled: result === "unavailable" && !!workspace,
+    enabled: attempt?.result === "unavailable" && !!workspace,
     staleTime: 0,
   });
-  const current = result === "unavailable" && usage.isSuccess && !usage.isFetching ? usage.data : null;
+  // Ignore pre-conflict cache entries, but keep confirmed usage during background refreshes.
+  const current =
+    attempt?.result === "unavailable" && usage.isSuccess && usage.dataUpdatedAt >= attempt.settledAt
+      ? usage.data
+      : null;
   const fileFits =
     refusal.file !== undefined &&
     current?.usedBytes != null &&
@@ -229,7 +234,7 @@ export function StorageLimitNotice({
     current.usedBytes + refusal.file.size <= current.limitBytes;
   // Don't offer the refused trial again if the summary refresh fails.
   const action: UpgradeAction | null =
-    result === "unavailable" && planAction?.kind === "start_trial"
+    attempt?.result === "unavailable" && planAction?.kind === "start_trial"
       ? { kind: "view_plans", href: planAction.href }
       : planAction;
   const { title, body, label, upgradeLabel, cleanupLabel } = describe(
@@ -262,7 +267,7 @@ export function StorageLimitNotice({
     </Button>
   );
 
-  if (result === "started" || fileFits) {
+  if (attempt?.result === "started" || fileFits) {
     const retryFile = refusal.kind !== "copy" && onRetry ? refusal.file : undefined;
     return (
       <div
@@ -275,7 +280,7 @@ export function StorageLimitNotice({
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-medium text-foreground">
-            {result === "started"
+            {attempt?.result === "started"
               ? t(($) => $.storage_limit.trial_started_title)
               : t(($) => $.storage_limit.space_available)}
           </p>
@@ -315,7 +320,7 @@ export function StorageLimitNotice({
           label,
           onClick: async () => {
             const result = await startTrial();
-            if (result !== "failed") setAttempt({ refusal, result });
+            if (result !== "failed") setAttempt({ refusal, result, settledAt: Date.now() });
           },
         }
       : action && label && navigation
