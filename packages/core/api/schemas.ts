@@ -1096,6 +1096,11 @@ export interface AppConfigResponse {
   /** Whether issue create atomically validates and persists `properties`.
    * Older servers silently ignore the field, so absent means unsupported. */
   issue_create_properties_supported?: boolean;
+  /** Whether POST /api/issues and comment sub-issue create support blank
+   * `title` with `auto_title: true` when `description` is non-empty. */
+  issue_auto_title_supported?: boolean;
+  /** Whether the deployment's assist LLM is configured for auto-titling. */
+  issue_auto_title_llm_enabled?: boolean;
   /** Whether deleting a comment keeps its replies and the server routes
    * DELETE /api/comments/{id}/keep-replies. Older servers deleted the replies
    * too, so absent must be treated as false (#8296). */
@@ -1461,6 +1466,8 @@ export const AppConfigSchema = z.object({
   agent_conversation_starters_supported: BooleanWithDefaultSchema(false),
   webhook_payload_conditions_supported: BooleanWithDefaultSchema(false),
   issue_create_properties_supported: BooleanWithDefaultSchema(false),
+  issue_auto_title_supported: BooleanWithDefaultSchema(false),
+  issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
@@ -1486,6 +1493,9 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   webhook_payload_conditions_supported: false,
   // Fail closed: old servers returned success while dropping create properties.
   issue_create_properties_supported: false,
+  // Fail closed: old servers reject blank titles with 400.
+  issue_auto_title_supported: false,
+  issue_auto_title_llm_enabled: false,
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
   theme_store_enabled: false,
