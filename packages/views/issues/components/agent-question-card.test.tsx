@@ -230,7 +230,7 @@ describe("agent question card", () => {
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
   });
 
-  it("collapses a dismissed question to what it asked and opens to its options", () => {
+  it("collapses a dismissed question to what it asked and opens to its options", async () => {
     render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true }));
     expect(screen.queryByTestId("agent-question-card")).toBeNull();
     const toggle = screen.getByRole("button", { name: "Dismissed · Which orders should the export include? · Which extra columns?" });
@@ -244,6 +244,11 @@ describe("agent question card", () => {
     // Read-only: nothing to pick or submit.
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("agent-question-submit")).toBeNull();
+
+    // Closing eases the rows out, then unmounts them.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(screen.queryByText("Current filter, All orders")).toBeNull());
   });
 
   it("falls back to the Markdown copy without a readable question", () => {

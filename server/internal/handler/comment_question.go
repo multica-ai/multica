@@ -537,7 +537,8 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // withdrawQuestionAnswer takes back an answer whose agent could not be
 // started. Nobody has been told about the answer yet. Deleting it goes
 // through the comment delete transaction, which reopens the question in the
-// same commit. Inside that transaction, with the answer row locked, it checks
+// same commit and leaves its inbox reminders as they are: the answer never
+// retired them, so one that is archived was archived by its recipient. Inside that transaction, with the answer row locked, it checks
 // once more whether a run has taken the answer meanwhile (a completion replay
 // of the asking run can): then the answer stands and errAnswerTaken is
 // returned. A run cannot take the answer after that check, because linking a
@@ -563,13 +564,11 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		var deleted commentDeletion
-		deleted, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
-		if err == nil {
-			h.publishRestoredQuestionReminders(deleted.RestoredReminders)
-			return nil
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
+		_, err = h.deleteCommentWith(ctx, answer.ID, issue.WorkspaceID, commentDeleteOptions{
+			guards:                 []commentDeleteGuard{taken},
+			leaveQuestionReminders: true,
+		})
+		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if errors.Is(err, errAnswerTaken) {

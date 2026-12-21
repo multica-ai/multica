@@ -4494,6 +4494,21 @@ var errTaskSupplementInFlight = errors.New("additional message is still being de
 type commentDeleteGuard func(qtx *db.Queries, target db.Comment) error
 
 func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgtype.UUID, guards ...commentDeleteGuard) (commentDeletion, error) {
+	return h.deleteCommentWith(ctx, commentID, workspaceID, commentDeleteOptions{guards: guards})
+}
+
+// commentDeleteOptions tunes deleteCommentWith for callers other than a
+// member deleting a comment.
+type commentDeleteOptions struct {
+	guards []commentDeleteGuard
+	// leaveQuestionReminders reopens an answered question without touching
+	// its inbox reminders. Taking back an answer nobody was told about
+	// (withdrawQuestionAnswer) never retired them, so any archived reminder
+	// was archived by its recipient and stays that way.
+	leaveQuestionReminders bool
+}
+
+func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID pgtype.UUID, opts commentDeleteOptions) (commentDeletion, error) {
 	var out commentDeletion
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -4509,7 +4524,7 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 	if err != nil {
 		return out, err
 	}
-	for _, guard := range guards {
+	for _, guard := range opts.guards {
 		if err := guard(qtx, target); err != nil {
 			return out, err
 		}
@@ -4637,18 +4652,20 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		// The reminder comes back in the same commit, under the question
 		// row's lock, so a dismissal that follows this delete retires it
 		// again instead of being undone by a late restore (MUL-11760).
-		for _, question := range reopened {
-			rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
-				WorkspaceID: question.WorkspaceID,
-				IssueID:     question.IssueID,
-				Type:        agentQuestionInboxType,
-				CommentID:   uuidToString(question.ID),
-			})
-			if err != nil {
-				return out, err
-			}
-			for _, row := range rows {
-				out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
+		if !opts.leaveQuestionReminders {
+			for _, question := range reopened {
+				rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
+					WorkspaceID: question.WorkspaceID,
+					IssueID:     question.IssueID,
+					Type:        agentQuestionInboxType,
+					CommentID:   uuidToString(question.ID),
+				})
+				if err != nil {
+					return out, err
+				}
+				for _, row := range rows {
+					out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
+				}
 			}
 		}
 	}

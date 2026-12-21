@@ -333,6 +333,44 @@ func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
 	}
 }
 
+// Taking back an answer whose agent could not start reopens the question
+// without touching its reminder: the answer was never published, so it never
+// retired the reminder, and one that is archived was archived by the member.
+// Only a member deleting a published answer brings the reminder back.
+func TestWithdrawQuestionAnswerLeavesAManuallyArchivedReminder(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true)
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The start failed: no run carries the answer.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("withdrawing the answer must reopen the question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
+		t.Fatalf("a reminder the member archived must stay archived, %d open", n)
+	}
+}
+
 func TestSuppressOpenQuestionAskerLeavesExplicitMentionsAlone(t *testing.T) {
 	asker := parseUUID("00000000-0000-4000-8000-0000000000a1")
 	open := &db.Comment{AuthorType: "agent", AuthorID: asker, Question: []byte(`{"questions":[]}`)}

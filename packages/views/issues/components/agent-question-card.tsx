@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleHelp, CircleSlash, CornerUpLeft, Loader2, X } from "@multica/ui/icons";
@@ -16,6 +16,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
@@ -430,84 +431,85 @@ function useTimelineEntry(issueId: string, id: string | null | undefined): Timel
 }
 
 /**
- * A dismissed question collapses to one line naming what it asked. It opens,
- * read-only, to each question's options, so the discussion that follows can
- * still refer to them.
+ * A closed question collapses to one line that opens to a row per question.
+ * The rows ease in and out, so the comments below move instead of jumping.
  */
-function DismissedQuestion({ question }: { question: AgentQuestion }) {
-  const { t } = useT("issues");
+function CollapsedQuestion({ testId, icon, summary, question, value }: {
+  testId: string;
+  icon: ReactNode;
+  summary: string;
+  question: AgentQuestion;
+  value: (q: AgentQuestionItem) => string;
+}) {
   const [open, setOpen] = useState(false);
+  const contentId = useId();
   return (
-    <div data-testid="agent-question-dismissed" className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
+    <div data-testid={testId} className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
       <button
         type="button"
         aria-expanded={open}
+        aria-controls={open ? contentId : undefined}
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
       >
-        <CircleSlash className="size-3.5 shrink-0" />
+        {icon}
         <span className="truncate">
-          {t(($) => $.comment.question.dismissed)}
+          {summary}
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
         </span>
-        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
       </button>
-      {open && (
+      <PanelDisclosure open={open} id={contentId}>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
           {question.questions.map((q) => (
             <div key={q.id} className="contents">
               <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">
-                {q.options.map((o) => o.label).join(t(($) => $.comment.question.list_separator))}
-              </dd>
+              <dd className="text-label text-foreground">{value(q)}</dd>
             </div>
           ))}
         </dl>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }
 
-/** An answered question collapses to one line; it opens to the answers. */
+/**
+ * A dismissed question opens, read-only, to each question's options, so the
+ * discussion that follows can still refer to them.
+ */
+function DismissedQuestion({ question }: { question: AgentQuestion }) {
+  const { t } = useT("issues");
+  const separator = t(($) => $.comment.question.list_separator);
+  return (
+    <CollapsedQuestion
+      testId="agent-question-dismissed"
+      icon={<CircleSlash className="size-3.5 shrink-0" />}
+      summary={t(($) => $.comment.question.dismissed)}
+      question={question}
+      value={(q) => q.options.map((o) => o.label).join(separator)}
+    />
+  );
+}
+
+/** An answered question opens to the answers. */
 function AnsweredQuestion({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
-  const [open, setOpen] = useState(false);
   const answerEntry = useTimelineEntry(issueId, entry.question_answer_comment_id);
   const answers = answerEntry && !isDeletedComment(answerEntry) ? answerEntry.question_answer?.answers : undefined;
   const answeredBy = answerEntry ? answerEntry.actor_name || getActorName(answerEntry.actor_type, answerEntry.actor_id) : null;
+  const separator = t(($) => $.comment.question.list_separator);
   return (
-    <div data-testid="agent-question-answered" className="mt-2.5 rounded-lg border border-border/70 bg-muted/40">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
-      >
-        <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-        <span className="truncate">
-          {answeredBy
-            ? t(($) => $.comment.question.answered_by, { name: answeredBy })
-            : t(($) => $.comment.question.answered)}
-          {" · "}
-          {question.questions.map((q) => q.title).join(" · ")}
-        </span>
-        <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
-      </button>
-      {open && (
-        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
-          {question.questions.map((q) => (
-            <div key={q.id} className="contents">
-              <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">
-                {answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(t(($) => $.comment.question.list_separator)) || "—"}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
+    <CollapsedQuestion
+      testId="agent-question-answered"
+      icon={<CheckCircle2 className="size-3.5 shrink-0 text-success" />}
+      summary={answeredBy
+        ? t(($) => $.comment.question.answered_by, { name: answeredBy })
+        : t(($) => $.comment.question.answered)}
+      question={question}
+      value={(q) => answerLabels(q, answers?.find((a) => a.question_id === q.id)).join(separator) || "—"}
+    />
   );
 }
 
