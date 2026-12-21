@@ -65,6 +65,10 @@ vi.mock("@tanstack/react-query", async () => {
   };
 });
 vi.mock("sonner", () => ({ toast: { error: h.toastError } }));
+vi.mock("./storage-cleanup-dialog", () => ({
+  StorageCleanupDialog: ({ wsId, open }: { wsId: string; open: boolean }) =>
+    open ? <div role="dialog" aria-label={`Free up attachment storage in ${wsId}`} /> : null,
+}));
 vi.mock("../navigation", () => ({
   useOptionalNavigation: () => ({ pathname: "/acme/issues", push: h.push }),
 }));
@@ -133,6 +137,16 @@ describe("StorageLimitNotice", () => {
     expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy();
   });
 
+  it("lets an admin free space in place, without leaving the composer (MUL-11338)", () => {
+    h.role = "admin";
+    renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Free up space" }));
+    expect(screen.getByRole("dialog", { name: "Free up attachment storage in ws-1" })).toBeTruthy();
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
   it("tells a member to ask an admin, with no upgrade button", () => {
     h.role = "member";
     renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
@@ -142,7 +156,7 @@ describe("StorageLimitNotice", () => {
         "Attachment storage is full. Ask an admin for more storage.",
       ),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Upgrade|Manage billing|View plans/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upgrade|Manage billing|View plans|Free up space/ })).toBeNull();
   });
 
   it("names a refused sub-issue copy instead of a file", () => {
@@ -209,8 +223,13 @@ describe("useStorageLimitToast", () => {
       expect.objectContaining({
         description: "Attachment storage is full (1 GB / 1 GB). Existing attachments aren't affected.",
         action: expect.objectContaining({ label: "Upgrade to Pro" }),
+        cancel: expect.objectContaining({ label: "Free up space" }),
       }),
     );
+    // The second button opens the storage cleanup on the billing page.
+    const options = h.toastError.mock.calls[0]![1] as { cancel: { onClick: () => void } };
+    options.cancel.onClick();
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&cleanup=storage");
   });
 
   it("offers the same Business storage guidance outside the editor", async () => {
@@ -239,6 +258,7 @@ describe("useStorageLimitToast", () => {
         description:
           "Attachment storage is full. Ask an admin for more storage.",
         action: undefined,
+        cancel: undefined,
       }),
     );
   });
