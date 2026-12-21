@@ -190,18 +190,13 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
 	}
-	if agent.ArchivedAt.Valid {
-		return db.AgentTaskQueue{}, ErrChatTaskAgentArchived
-	}
-	if !agent.RuntimeID.Valid {
-		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
-	}
-
 	requesterID := params.RequesterID
 	if !requesterID.Valid {
 		requesterID = session.CreatorID
 	}
-	prepared, err := s.PrepareChatTaskEnqueue(ctx, session.AgentID, requesterID)
+	// Other starters can hold every remaining pool connection while they wait
+	// on our project lock. Use the locked agent and transaction for all reads.
+	prepared, err := s.prepareChatTaskEnqueue(ctx, qtx, agent, requesterID)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}

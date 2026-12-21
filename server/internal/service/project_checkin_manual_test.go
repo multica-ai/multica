@@ -10,7 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -129,18 +132,62 @@ func TestProjectCheckinManual_OffPausedSilentAndReport(t *testing.T) {
 	}
 }
 
+// When all other connections are waiting for the project lock, the caller
+// holding it must be able to enqueue using its transaction alone.
+func TestProjectCheckinManual_SingleConnection(t *testing.T) {
+	f := newManualCheckin(t)
+	cfg := sharedTestPool(t).Config()
+	cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns = 1, 0, 0
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f.Tasks.Queries, f.Tasks.TxStarter = db.New(pool), pool
+	// Exercise the production overlay's account and policy reads too. Even
+	// without configured apps the initiating member gets a gateway.
+	apps, err := connectedapps.New(connectedapps.Config{
+		Queries: f.Tasks.Queries, Composio: &composio.Service{},
+		TokenSecret: []byte("test"), PublicBaseURL: "https://example.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Tasks.Composio = apps
+	f.Tasks.FeatureFlags = composioMCPAppsTestFlags(true)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != "running" || !state.Manual {
+		t.Fatalf("check-in did not enqueue: %+v", state)
+	}
+	task, err := f.Tasks.Queries.GetAgentTask(ctx, f.load(t).CheckinLastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.AccountableUserID != f.owner || len(task.RuntimeMcpOverlay) == 0 {
+		t.Fatal("missing check-in attribution or connected apps gateway")
+	}
+}
+
 func TestProjectCheckinManual_ConcurrentStartsAndDueSlot(t *testing.T) {
 	for _, change := range []bool{false, true} {
 		t.Run(fmt.Sprintf("change_during_run=%t", change), func(t *testing.T) {
 			f := newManualCheckin(t)
 			f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()+interval '23 minutes',description='first edit' WHERE id=$1`, f.project)
 			due := f.load(t).CheckinNextAt
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 			start := make(chan struct{})
 			done := make(chan error, 8)
 			for range cap(done) {
 				go func() {
 					<-start
-					state, err := f.ProjectCheckin(t.Context(), f.ws, f.project, f.owner, true)
+					state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true)
 					if err == nil && (state.Status != "running" || !state.Manual || state.NextAt == nil || !state.NextAt.Equal(due.Time)) {
 						err = fmt.Errorf("state %+v", state)
 					}
