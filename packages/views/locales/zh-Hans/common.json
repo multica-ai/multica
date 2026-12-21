@@ -145,6 +145,13 @@
   "navigation": {
     "open_in_new_tab": "在新标签页打开"
   },
+  "oneshot": {
+    "title": "单次运行",
+    "loading": "正在加载运行...",
+    "load_failed": "无法加载此运行。",
+    "retry": "重试",
+    "open_log": "查看运行日志"
+  },
   "date_input": {
     "placeholder": "试试 fri、下周五、12月25日...",
     "invalid": "请输入有效日期，例如 fri、下周五或 12月25日。"

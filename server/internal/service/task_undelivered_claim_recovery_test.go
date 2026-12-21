@@ -66,7 +66,7 @@ func TestClaimTasksForRuntimesWithRecovery_RedeliversUnheldTasksImmediately(t *t
 	}
 
 	held := dispatched[0]
-	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{held.ID},
 	})
@@ -98,7 +98,7 @@ func TestClaimTasksForRuntimesWithRecovery_RedeliversUnheldTasksImmediately(t *t
 
 	// An empty held list means the daemon holds nothing: the held task comes
 	// back too. maxTasks still bounds the batch.
-	got, _, err = svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 1, &UndeliveredClaimRecovery{
+	got, _, err = svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 1, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{},
 	})
@@ -122,7 +122,7 @@ func TestClaimTasksForRuntimesWithRecovery_LimitedToRecoveryRuntimes(t *testing.
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
 	dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
 
-	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  []pgtype.UUID{util.MustParseUUID(rt1)},
 		HeldTaskIDs: []pgtype.UUID{},
 	})
@@ -171,7 +171,7 @@ func TestUndeliveredDispatchedTasks_FailAfterDeliveryWindow(t *testing.T) {
 	age(recent, 70*time.Second, -time.Second)               // delivered 70s ago, lease just lapsed
 	age(leased, dispatchTimeout+time.Minute, time.Minute)   // a daemon is still preparing it
 
-	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{},
 	})
@@ -313,7 +313,7 @@ func TestFirstDispatchedAt_ResetOnRequeueAndOldClaim(t *testing.T) {
 		WHERE id = $1`, task.ID); err != nil {
 		t.Fatalf("old-server claim: %v", err)
 	}
-	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{dispatched[1].ID, dispatched[2].ID},
 	})
@@ -342,7 +342,7 @@ func TestClaimTasksForRuntimesWithRecovery_StaleReclaimSkipsHeldTasks(t *testing
 		t.Fatalf("age tasks: %v", err)
 	}
 
-	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	got, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{dispatched[0].ID, dispatched[1].ID, dispatched[2].ID},
 	})
@@ -374,7 +374,7 @@ func TestFinalizeTaskClaim_RejectsSupersededGeneration(t *testing.T) {
 	dispatched := dispatchAllBatchFixtureTasks(t, ctx, svc, ids)
 	stale := dispatched[0]
 
-	redelivered, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, &UndeliveredClaimRecovery{
+	redelivered, _, err := svc.ClaimTasksForRuntimesWithRecovery(ctx, ids, 5, TaskClaimCapabilities{}, &UndeliveredClaimRecovery{
 		RuntimeIDs:  ids,
 		HeldTaskIDs: []pgtype.UUID{dispatched[1].ID, dispatched[2].ID},
 	})

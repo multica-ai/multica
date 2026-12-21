@@ -169,6 +169,13 @@ func TestWorkspaceWriteFence_QueuedWriteWritesNothingAfterTeardown(t *testing.T)
 			})
 			return err
 		}},
+		{"one-shot carrier (CreateOneShotAgent)", func(ctx context.Context, q *db.Queries, ws, _ pgtype.UUID) error {
+			_, err := q.CreateOneShotAgent(ctx, db.CreateOneShotAgentParams{
+				WorkspaceID: ws, Name: "late one-shot", RuntimeMode: "local", OwnerID: user,
+				SystemKey: pgtype.Text{String: "oneshot:late", Valid: true},
+			})
+			return err
+		}},
 		{"upsert (UpsertNotificationPreference)", func(ctx context.Context, q *db.Queries, ws, _ pgtype.UUID) error {
 			_, err := q.UpsertNotificationPreference(ctx, db.UpsertNotificationPreferenceParams{
 				WorkspaceID: ws, UserID: user, Preferences: []byte(`{}`),

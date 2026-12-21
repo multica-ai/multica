@@ -2504,6 +2504,10 @@ func (h *Handler) repairStaleCommentPlanIfNeeded(ctx context.Context, task *db.A
 // daemon never asks for more than its free execution-slot count anyway.
 const claimBatchMaxTasksCap = 32
 
+func taskClaimCapabilities(r *http.Request) service.TaskClaimCapabilities {
+	return service.TaskClaimCapabilities{OneShotRuns: requestHasClientCapability(r, protocol.DaemonCapabilityOneShotRunsV1)}
+}
+
 // ClaimTasksByRuntime is the machine-level (MUL-4257) batch claim endpoint. A
 // daemon posts every runtime_id it hosts plus its free execution-slot count and
 // receives up to max_tasks already-claimed tasks in ONE round trip — each
@@ -2691,7 +2695,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
 	}
 
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, taskClaimCapabilities(r), recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
@@ -4840,6 +4844,24 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 
+	if agent.Kind == "system" && agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, service.OneShotAgentSystemKeyPrefix) {
+		ctx, valid := service.ParseOneShotContext(*task)
+		if !valid || ctx.RuntimeID != runtimeID || !task.OriginatorUserID.Valid || agent.OwnerID != task.OriginatorUserID {
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Invalid one-shot run context", taskfailure.ReasonAgentUnknown, "invalid_oneshot", http.StatusConflict, "invalid one-shot run context")
+		}
+		// A previously dispatched task can still reach an older daemon
+		// through lost-response recovery, bypassing queued candidate selection.
+		if !taskClaimCapabilities(r).OneShotRuns {
+			if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), *task); err != nil {
+				return resp, nil, nil, 0, 0, &claimBuildFailure{outcome: "oneshot_requeue_failed", status: http.StatusInternalServerError, message: "failed to defer one-shot task"}
+			}
+			return resp, nil, nil, 0, 0, &claimBuildFailure{outcome: "oneshot_unsupported", status: http.StatusConflict, message: "upgrade the daemon to run one-shot tasks"}
+		}
+		resp.WorkspaceID = ctx.WorkspaceID
+		resp.OneShotPrompt = ctx.UserPrompt
+		resp.ThreadName = "One-shot run"
+	}
+
 	// Quick-create task: no issue / chat / autopilot link — workspace and
 	// prompt come from the task's context JSONB. Resolve workspace from
 	// there so the isolation check below has something to compare.
@@ -5258,7 +5280,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	claimStart := time.Now()
-	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID))
+	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID), taskClaimCapabilities(r))
 	claimMs = time.Since(claimStart).Milliseconds()
 	if err != nil {
 		outcome = "error_claim"
@@ -6629,11 +6651,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:          protocol.EventTaskUsage,
-			WorkspaceID:   workspaceID,
-			ActorType:     "system",
-			TaskID:        uuidToString(task.ID),
-			ChatSessionID: uuidToString(task.ChatSessionID),
+			Type:                protocol.EventTaskUsage,
+			MemberPrivateUserID: service.OneShotOwner(task),
+			WorkspaceID:         workspaceID,
+			ActorType:           "system",
+			TaskID:              uuidToString(task.ID),
+			ChatSessionID:       uuidToString(task.ChatSessionID),
 			Payload: protocol.TaskUsageUpdatedPayload{
 				TaskID:        uuidToString(task.ID),
 				IssueID:       uuidToString(task.IssueID),
@@ -6837,11 +6860,10 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Broadcast reach is deliberately unchanged: only issue- and chat-backed
-	// tasks streamed live messages before, and widening that to autopilot /
-	// quick-create tasks is a product decision, not part of this optimization.
+	// One-shot messages go only to the submitting member. Other standalone
+	// task kinds retain their existing broadcast reach.
 	workspaceID := ""
-	if task.IssueID.Valid || task.ChatSessionID.Valid {
+	if task.IssueID.Valid || task.ChatSessionID.Valid || scope.MemberPrivateUserID != "" {
 		workspaceID = scope.WorkspaceID
 	}
 
@@ -6960,7 +6982,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if task.ChatSessionID.Valid {
 			chatSessionID = uuidToString(task.ChatSessionID)
 		}
-		memberPrivateUserID := ""
+		memberPrivateUserID := scope.MemberPrivateUserID
 		if scope.DocPrivate {
 			if scope.DocOwnerID == "" {
 				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
@@ -7778,6 +7800,10 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false
 	}
+	if _, oneShot := service.ParseOneShotContext(task); oneShot && (!task.OriginatorUserID.Valid || uuidToString(task.OriginatorUserID) != requestUserID(r) || isMachineCredentialActor(r)) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return db.AgentTaskQueue{}, false
+	}
 	// A chat task's transcript belongs to the chat session's creator alone;
 	// to anyone else it does not exist either.
 	if task.ChatSessionID.Valid && !h.requestIsUser(r, parseUUIDOrInvalid(scope.ChatSessionOwnerID)) {
@@ -7834,6 +7860,10 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 			TaskID: taskUUID,
 			Seq:    int32(sinceSeq),
 		})
+	} else if isTerminalTaskStatus(task.Status) && service.OneShotOwner(task) != "" {
+		// The one-shot page stops polling at completion and has no live
+		// message stream to fill gaps left by a lagging replica.
+		messages, queryErr = h.Queries.ListTaskMessages(r.Context(), taskUUID)
 	} else {
 		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
 	}

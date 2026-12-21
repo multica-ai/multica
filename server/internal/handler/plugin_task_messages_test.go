@@ -303,6 +303,26 @@ func TestPluginTaskMessagesPrivateChatAuthorization(t *testing.T) {
 	testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
 		map[string]any{"seq": 1, "type": "text", "content": "private chat content"},
 	})).Want(http.StatusOK)
+	assertPrivatePluginTaskMessages(t, installationID, taskID, otherUser)
+}
+
+func TestPluginTaskMessagesOneShotAuthorization(t *testing.T) {
+	runtimeID := oneShotRuntime(t)
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	withCallbackTokens(t)
+	installationID := installTaskReaderPlugin(t)
+	otherUser := dbfx.User(t, "one-shot admin", "oneshot-admin@example.test")
+	dbfx.Member(t, testWorkspaceID, otherUser, "admin")
+	taskID := submitOneShot(t, service.OneShotRunInput{RuntimeID: runtimeID, UserPrompt: "Private request"})
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"task_id": taskID, "seq": 1, "type": "text", "content": "private one-shot content",
+	})
+	assertPrivatePluginTaskMessages(t, installationID, taskID, otherUser)
+}
+
+func assertPrivatePluginTaskMessages(t *testing.T, installationID, taskID, otherUser string) {
+	t.Helper()
 	installToken := rotateToken(t, installationID).Token
 
 	for _, tc := range []struct {

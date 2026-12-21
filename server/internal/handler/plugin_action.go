@@ -512,8 +512,13 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	// Private transcripts require the session creator, even for workspace
-	// admins. Plugin actors have no member authorization for private chats.
+	// Only the submitter can read a one-shot run through a plugin.
+	if scope.MemberPrivateUserID != "" && (!actor.isMember() ||
+		scope.MemberPrivateUserID != uuidToString(actor.Member.UserID)) {
+		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
+		return
+	}
+	// Private chats require the session creator, even for workspace admins.
 	if task.ChatSessionID.Valid && (!actor.isMember() ||
 		scope.ChatSessionOwnerID == "" ||
 		scope.ChatSessionOwnerID != uuidToString(actor.Member.UserID)) {

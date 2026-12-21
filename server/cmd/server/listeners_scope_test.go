@@ -302,6 +302,7 @@ func TestRegisterListeners_MemberPrivateEventsGoOnlyToThatMember(t *testing.T) {
 	for _, eventType := range []string{
 		protocol.EventIssueViewPreferenceChanged, protocol.EventIssueViewChanged,
 		protocol.EventPinCreated, protocol.EventPinDeleted, protocol.EventPinReordered,
+		protocol.EventTaskDispatch,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			bus := events.New()

@@ -32,7 +32,8 @@
     "my_agents": "Trabalho dos meus agentes",
     "unknown": "Página desconhecida",
     "doc": "Documento",
-    "docFolder": "Pasta"
+    "docFolder": "Pasta",
+    "run": "Execução avulsa"
   },
   "help": {
     "trigger": "Ajuda",

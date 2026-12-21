@@ -145,6 +145,13 @@
   "navigation": {
     "open_in_new_tab": "Open in new tab"
   },
+  "oneshot": {
+    "title": "One-shot run",
+    "loading": "Loading run...",
+    "load_failed": "Could not load this run.",
+    "retry": "Retry",
+    "open_log": "View run log"
+  },
   "date_input": {
     "placeholder": "Try fri, in 2 weeks, dec 25...",
     "invalid": "Enter a date such as fri, in 2 weeks, or dec 25."

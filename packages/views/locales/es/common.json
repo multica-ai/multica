@@ -145,6 +145,13 @@
     "incomplete": "Los ajustes de conexión están incompletos. Pide a tu administrador que configure las URL públicas de este servidor."
   },
   "more_actions": "Más acciones",
+  "oneshot": {
+    "title": "Ejecución única",
+    "loading": "Cargando ejecución…",
+    "load_failed": "No se pudo cargar esta ejecución.",
+    "retry": "Reintentar",
+    "open_log": "Ver registro de ejecución"
+  },
   "date_input": {
     "placeholder": "Prueba fri, in 2 weeks, dec 25...",
     "invalid": "Introduce una fecha como fri, in 2 weeks o dec 25."

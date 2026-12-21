@@ -4361,6 +4361,18 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	return claimed, nil
 }
 
+// TaskClaimCapabilities describes the daemon making this poll. Check queued
+// candidates after the shared empty-cache decision and before dispatch. An
+// older daemon must neither hide work from a newer one nor spend its last
+// slot claiming and requeueing the same unsupported run on every poll.
+type TaskClaimCapabilities struct {
+	OneShotRuns bool
+}
+
+func (c TaskClaimCapabilities) supports(task *db.AgentTaskQueue) bool {
+	return c.OneShotRuns || !task.TriggerEvidenceKind.Valid || task.TriggerEvidenceKind.String != string(attribution.EvidenceOneShotRun)
+}
+
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
 // still respecting each agent's max_concurrent_tasks limit.
 //
@@ -4369,7 +4381,11 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 // without touching Postgres. The cache is invalidated synchronously on
 // every enqueue (notifyTaskAvailable), so a queued task becomes
 // claimable on the next call rather than waiting for the TTL.
-func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.UUID) (*db.AgentTaskQueue, error) {
+func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.UUID, capabilities ...TaskClaimCapabilities) (*db.AgentTaskQueue, error) {
+	var offered TaskClaimCapabilities
+	if len(capabilities) > 0 {
+		offered = capabilities[0]
+	}
 	start := time.Now()
 	var (
 		outcome          = "no_task"
@@ -4486,6 +4502,9 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	}
 	var claimed *db.AgentTaskQueue
 	for _, candidate := range tasks {
+		if !offered.supports(&candidate) {
+			continue
+		}
 		agentKey := util.UUIDToString(candidate.AgentID)
 		if _, seen := triedAgents[agentKey]; seen {
 			continue
@@ -4810,7 +4829,7 @@ func (s *TaskService) RequeueTaskForProcessCleanup(ctx context.Context, task db.
 // so a daemon can tell "this server acknowledged nothing" from "this server does
 // not know the field at all".
 func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
-	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, nil, forceRecheckRuntimeIDs...)
+	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, TaskClaimCapabilities{}, nil, forceRecheckRuntimeIDs...)
 }
 
 // UndeliveredClaimRecovery is a daemon's report that it may have lost a claim
@@ -4826,8 +4845,9 @@ type UndeliveredClaimRecovery struct {
 // step 2a: when recovery is non-nil, every dispatched, never-started task on
 // recovery.RuntimeIDs that the daemon does not hold is redelivered at once,
 // ahead of the time-based stale reclaim, instead of after the 90s recovery
-// window. A nil recovery is exactly ClaimTasksForRuntimes.
-func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
+// window. A nil recovery skips step 2a. The queued pass uses the capabilities
+// from this poll even when the daemon did not send a recovery report.
+func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, runtimeIDs []pgtype.UUID, maxTasks int, offered TaskClaimCapabilities, recovery *UndeliveredClaimRecovery, forceRecheckRuntimeIDs ...pgtype.UUID) ([]db.AgentTaskQueue, []string, error) {
 	if len(runtimeIDs) == 0 || maxTasks <= 0 {
 		return nil, nil, nil
 	}
@@ -5095,6 +5115,9 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 				"candidates_remaining", len(candidates)-i,
 			)
 			break
+		}
+		if !offered.supports(&candidates[i]) {
+			continue
 		}
 		agentKey := util.UUIDToString(candidates[i].AgentID)
 		if _, tried := triedAgents[agentKey]; tried {
@@ -8247,6 +8270,11 @@ func (s *TaskService) ReconcileAgentStatus(ctx context.Context, agentID pgtype.U
 }
 
 func (s *TaskService) publishAgentStatus(agent db.Agent) {
+	// Private execution carriers have no catalog entry; their task events
+	// carry run status without introducing an unavailable agent profile.
+	if agent.Kind == "system" && agent.SystemKey.Valid && strings.HasPrefix(agent.SystemKey.String, OneShotAgentSystemKeyPrefix) {
+		return
+	}
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventAgentStatus,
 		WorkspaceID: util.UUIDToString(agent.WorkspaceID),
@@ -8663,8 +8691,8 @@ func (s *TaskService) notifyRuntimeMayHaveWork(runtimeID pgtype.UUID, taskID str
 }
 
 func (s *TaskService) broadcastTaskDispatch(ctx context.Context, task db.AgentTaskQueue) {
-	// Dispatch is a workspace-wide invalidation hint. Task context may contain
-	// private prompts; the daemon receives it through the claim response.
+	// Dispatch carries identifiers; task context reaches the daemon through
+	// the claim response. Preserve member-private scopes on this hint.
 	payload := map[string]any{
 		"task_id":    util.UUIDToString(task.ID),
 		"runtime_id": util.UUIDToString(task.RuntimeID),
@@ -8678,16 +8706,17 @@ func (s *TaskService) broadcastTaskDispatch(ctx context.Context, task db.AgentTa
 		payload["chat_session_id"] = util.UUIDToString(task.ChatSessionID)
 	}
 
-	workspaceID := s.ResolveTaskWorkspaceID(ctx, task)
-	if workspaceID == "" {
+	scope := s.ResolveTaskScope(ctx, task)
+	if scope.WorkspaceID == "" {
 		return
 	}
 	s.Bus.Publish(events.Event{
-		Type:        protocol.EventTaskDispatch,
-		WorkspaceID: workspaceID,
-		ActorType:   "system",
-		ActorID:     "",
-		Payload:     payload,
+		Type:                protocol.EventTaskDispatch,
+		WorkspaceID:         scope.WorkspaceID,
+		ActorType:           "system",
+		ActorID:             "",
+		MemberPrivateUserID: scope.MemberPrivateUserID,
+		Payload:             payload,
 	})
 }
 
@@ -8715,6 +8744,7 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 		payload["chat_session_id"] = chatSessionID
 		e.ChatSessionID = chatSessionID
 	}
+	e.MemberPrivateUserID = OneShotOwner(task)
 	// doc_id lets an open doc refresh its discussions' run status.
 	if task.DocID.Valid {
 		payload["doc_id"] = util.UUIDToString(task.DocID)
@@ -8890,7 +8920,8 @@ func (s *TaskService) ResolveTaskWorkspaceIDChecked(ctx context.Context, task db
 
 // TaskScope is where a task's realtime events belong.
 type TaskScope struct {
-	WorkspaceID string
+	WorkspaceID         string
+	MemberPrivateUserID string
 	// IssueRevision is the task's issue revision as read for the lookup, or 0
 	// when the workspace did not come from an issue.
 	IssueRevision int64
@@ -8968,6 +8999,12 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			note(apErr)
 		}
 		note(err)
+	}
+	if ctx, ok := ParseOneShotContext(task); ok {
+		if !task.OriginatorUserID.Valid {
+			return TaskScope{}, fmt.Errorf("one-shot run has no originator")
+		}
+		return TaskScope{WorkspaceID: ctx.WorkspaceID, MemberPrivateUserID: util.UUIDToString(task.OriginatorUserID)}, nil
 	}
 	// Quick-create tasks have no issue / chat / autopilot link — workspace
 	// lives in the context JSONB. Returning "" here is what blocked
