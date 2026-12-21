@@ -1094,6 +1094,12 @@
     "is_working": "{{name}} is working",
     "is_working_round": "{{label}} · round {{round}}",
     "is_queued": "{{name}} is queued",
+    "is_finished": "{{name}} finished",
+    "live_step": "Live",
+    "round_badge": "Round {{round}}",
+    "running_and_queued": "{{running}} running · {{queued}} queued",
+    "jump_to_thread": "Jump to run",
+    "full_log_short": "Full log",
     "fallback_name": "Agent",
     "stop_tooltip": "Stop agent",
     "cancel_failed": "Failed to stop run"

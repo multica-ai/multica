@@ -1094,6 +1094,12 @@
     "is_working": "{{name}} está trabalhando",
     "is_working_round": "{{label}} · rodada {{round}}",
     "is_queued": "{{name}} está na fila",
+    "is_finished": "{{name}} concluiu",
+    "live_step": "Ao vivo",
+    "round_badge": "Rodada {{round}}",
+    "running_and_queued": "{{running}} em execução · {{queued}} na fila",
+    "jump_to_thread": "Ir para a execução",
+    "full_log_short": "Log completo",
     "fallback_name": "Agente",
     "stop_tooltip": "Parar agente",
     "cancel_failed": "Falha ao parar a execução"
