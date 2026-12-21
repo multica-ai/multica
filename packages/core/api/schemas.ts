@@ -2287,6 +2287,39 @@ export const ChildIssuesResponseSchema = z.object({
   issues: z.array(IssueSchema).default([]),
 }).loose();
 
+export const IssueTreeNodeSchema = z
+  .object({
+    id: z.string(),
+    workspace_id: z.string(),
+    number: z.number(),
+    identifier: z.string(),
+    title: z.string(),
+    status: z.string(),
+    status_category: z
+      .string()
+      .transform((value) => normalizeIssueStatusCategory(value) ?? value)
+      .optional(),
+    status_name: z.string().optional().catch(undefined),
+    priority: z.string().default("none").catch("none"),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
+    parent_issue_id: z.string().nullable().default(null).catch(null),
+    project_id: z.string().nullable().default(null).catch(null),
+    stage: z.number().nullable().default(null).catch(null),
+  })
+  .loose();
+
+export const IssueTreeResponseSchema = z
+  .object({
+    root_id: z.string().min(1),
+    current_id: z.string().min(1),
+    nodes: z.array(IssueTreeNodeSchema).default([]),
+    truncated: z.boolean().default(false),
+    truncated_reason: z.string().optional().catch(undefined),
+    max_depth: z.number().int().positive().optional().catch(undefined),
+  })
+  .loose();
+
 export const IssueDuplicatesResponseSchema = z.object({
   duplicate_of: IssueSchema.nullable().default(null),
   duplicates: z.array(IssueSchema).default([]),

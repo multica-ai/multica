@@ -199,6 +199,8 @@ export function cleanupDeletedIssueCaches(
   qc.removeQueries({ queryKey: issueKeys.attachments(issueId) });
   qc.removeQueries({ queryKey: issueKeys.tasks(issueId) });
   qc.removeQueries({ queryKey: issueKeys.children(wsId, issueId) });
+  qc.removeQueries({ queryKey: issueKeys.tree(wsId, issueId) });
+  qc.invalidateQueries({ queryKey: issueKeys.treeAll(wsId), refetchType: "none" });
   qc.removeQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
 
   qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
