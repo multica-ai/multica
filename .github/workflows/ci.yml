@@ -193,6 +193,11 @@ jobs:
         # ~50s of expo-lint + tsc to every web/desktop PR. Keep this
         # filter in sync with the root package.json scripts, which also
         # exclude @multica/mobile.
+        # `turbo typecheck` runs TypeScript 7 (`@typescript/native`) across all
+        # workspace packages — including @multica/web after `next typegen` — so
+        # skip the duplicate TypeScript 6 pass inside `next build`.
+        env:
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/mobile'
 
       - name: Check frontend quality
@@ -499,11 +504,13 @@ jobs:
             next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
+      # Type checking is owned by frontend-build (`turbo typecheck` with TS 7).
       - name: Build the web app
         env:
           NEXT_PUBLIC_API_URL: ""
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm --filter @multica/web build
 
       - name: Save Next.js build cache
