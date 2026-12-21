@@ -143,6 +143,9 @@ export interface IssueUpdatedPayload {
   project_changed?: boolean;
   stage_changed?: boolean;
   title_changed?: boolean;
+  priority_changed?: boolean;
+  start_date_changed?: boolean;
+  due_date_changed?: boolean;
   parent_changed?: boolean;
   // A blocker edge was added or removed; the issue at its other end lists
   // this one under `blocking`, so the change reaches past this issue.
