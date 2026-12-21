@@ -112,6 +112,8 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://123.example/callback",
 		"https://bücher.example/callback",
 		"https://xn--bcher-kva.example/callback",
+		"https://例子.example/callback?ref=%23",
+		"https://xn--fsqu00a.example/callback",
 		"https://93.184.216.34/callback",
 		"https://[2606:2800:220:1:248:1893:25c8:1946]/callback",
 		"http://127.0.0.1:54321/callback",
@@ -123,14 +125,9 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"com.example.harness:/oauth/callback",
 		"cline+dev://auth/cb",
 	}
-	for _, u := range valid {
-		if _, err := validateRedirectURIs([]string{u}); err != nil {
-			t.Errorf("expected %q to be valid, got error: %v", u, err)
-		}
-	}
 	// Host normalization is only used for classification; the registered URI
 	// must be returned unchanged so authorize/token exact matching still works.
-	for _, u := range []string{"https://bücher.example/callback", "https://93.184.216.34./callback"} {
+	for _, u := range valid {
 		got, err := validateRedirectURIs([]string{u})
 		if err != nil || len(got) != 1 || got[0] != u {
 			t.Errorf("validateRedirectURIs(%q) = %v, %v; want unchanged URI", u, got, err)
@@ -187,6 +184,11 @@ func TestValidateRedirectURIs(t *testing.T) {
 		"https://１００.６４.０.１/callback",
 		"https://100。64。0。1/callback",
 		"https://１００．６４．０．１/callback",
+		"https://100.64.0.\u00ad1/callback",
+		"https://100.64.0.\u200b1/callback",
+		"https://100.64.0.%C2%AD1/callback",
+		"https://\u00ad/callback",
+		"https://\u0301invalid.example/callback",
 		"https://１０．０．０．１．/callback",
 		"https://" + strings.Repeat("a", 1100) + ".example/callback",
 		"https://999.1.1.1/callback",

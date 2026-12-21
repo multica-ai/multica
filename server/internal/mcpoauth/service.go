@@ -28,7 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/text/unicode/norm"
+	"golang.org/x/net/idna"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -357,7 +357,7 @@ func (s *Service) HandleGetClientInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !clientAllowsRedirectURI(client.RedirectUris, redirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
 		return
 	}
 
@@ -451,7 +451,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !clientAllowsRedirectURI(client.RedirectUris, req.RedirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
 		return
 	}
 
@@ -1156,30 +1156,47 @@ func isForbiddenHTTPSRedirectAddr(addr netip.Addr) bool {
 	return false
 }
 
-var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri cannot target private or link-local IP addresses")
+var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri targets a disallowed IP address")
 
-// validateHTTPSRedirectHost classifies an https redirect host the way a
-// browser will when it follows the redirect. Hosts that are not canonical IP
-// literals but that the WHATWG URL host parser still treats as IPv4 (trailing
-// dot, hex/octal/integer forms, full-width digits folded by UTS #46) are
-// normalized before the IP range check; numeric hosts we cannot reduce to a
-// canonical IPv4 address are rejected rather than treated as domain names.
-// The registered URI itself is stored unchanged for exact matching.
+// Use the non-transitional UTS #46 options from the URL Standard's
+// non-strict domain-to-ASCII step. Only classify the host this way;
+// registration and OAuth matching must keep the original URI.
+var redirectIDNA = idna.New(
+	idna.MapForLookup(),
+	idna.Transitional(false),
+	idna.StrictDomainName(false),
+	idna.CheckHyphens(false),
+	idna.CheckJoiners(true),
+	idna.BidiRule(),
+)
+
+// Bound work before converting internationalized names to ASCII.
+const maxRedirectHostBytes = 1024
+
 func validateHTTPSRedirectHost(host string) error {
+	if len(host) > maxRedirectHostBytes {
+		return errors.New("https redirect_uri host is too long")
+	}
+	// Parse IP literals first so IPv6 and its zone stay intact.
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if isForbiddenHTTPSRedirectAddr(addr) {
 			return errForbiddenHTTPSRedirectIP
 		}
 		return nil
 	}
-	if len(host) > maxRedirectHostBytes {
-		return errors.New("https redirect_uri host is too long")
+	if !isASCII(host) {
+		ascii, err := redirectIDNA.ToASCII(host)
+		if err != nil || ascii == "" {
+			return errors.New("https redirect_uri has an invalid host")
+		}
+		host = ascii
 	}
-	normalized := strings.TrimSuffix(normalizeRedirectHostForIPCheck(host), ".")
-	if !hostEndsInIPv4Number(normalized) {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if !hostEndsInIPv4Number(host) {
 		return nil
 	}
-	addr, err := netip.ParseAddr(normalized)
+	// Numeric hosts must resolve unambiguously to dotted-decimal IPv4.
+	addr, err := netip.ParseAddr(host)
 	if err != nil || !addr.Is4() {
 		return errors.New("https redirect_uri IP addresses must use dotted-decimal notation")
 	}
@@ -1187,32 +1204,6 @@ func validateHTTPSRedirectHost(host string) error {
 		return errForbiddenHTTPSRedirectIP
 	}
 	return nil
-}
-
-// maxRedirectHostBytes bounds the host we normalize. A DNS name is at most 253
-// ASCII bytes; the UTF-8 form of an internationalized name can be longer, so
-// allow some headroom while keeping normalization cheap.
-const maxRedirectHostBytes = 1024
-
-// normalizeRedirectHostForIPCheck applies the parts of UTS #46 mapping that
-// can turn a host into an IPv4 literal in a browser: compatibility folding
-// (full-width digits, letters and dots) and the ideographic full stops that
-// UTS #46 maps to ".". It is only used to classify the host, never to rewrite
-// the registered URI. This deliberately avoids x/net/idna, whose ToASCII is
-// subject to GO-2026-7051 (excessive CPU on crafted input).
-func normalizeRedirectHostForIPCheck(host string) string {
-	if isASCII(host) {
-		return strings.ToLower(host)
-	}
-	folded := norm.NFKC.String(host)
-	folded = strings.Map(func(r rune) rune {
-		switch r {
-		case '\u3002', '\uff0e', '\uff61':
-			return '.'
-		}
-		return r
-	}, folded)
-	return strings.ToLower(folded)
 }
 
 func isASCII(s string) bool {
@@ -1262,7 +1253,7 @@ func validateSingleRedirectURI(raw string) error {
 	if err != nil {
 		return fmt.Errorf("invalid redirect_uri %q", raw)
 	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
+	if strings.Contains(raw, "#") {
 		return errors.New("redirect_uri must not contain a fragment")
 	}
 	if u.User != nil {
@@ -1271,7 +1262,7 @@ func validateSingleRedirectURI(raw string) error {
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "https":
-		host := strings.ToLower(u.Hostname())
+		host := u.Hostname()
 		if host == "" {
 			return errors.New("https redirect_uri must have a host")
 		}
@@ -1327,7 +1318,9 @@ func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {
 	}
 	for _, u := range uris {
 		if u == candidate {
-			return true
+			// Older registrations may predate the current policy. Recheck only
+			// the selected callback, both before showing consent and on approval.
+			return validateSingleRedirectURI(candidate) == nil
 		}
 	}
 	return false
