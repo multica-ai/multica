@@ -135,6 +135,11 @@ func (h *Handler) PinTaskSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "pin session failed")
 		return
 	}
+	if err := qtx.AdvanceCancelledChatSessionAgentState(r.Context(), params.ID); err != nil {
+		slog.Warn("advance cancelled chat session agent state failed", "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "pin session failed")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("pin-session commit failed", "task_id", taskID, "error", err)
 		writeError(w, http.StatusInternalServerError, "pin session failed")

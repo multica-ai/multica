@@ -50,10 +50,6 @@
     "no_projects": "Aún no hay proyectos",
     "project_context_unsupported": "La descripción del proyecto no se aplicará: el daemon de este agente necesita una actualización",
     "queue_send_tooltip": "Poner en cola",
-    "run_mode_aria": "Modo de envío durante la ejecución",
-    "run_mode_steer": "Dirigir",
-    "run_mode_steer_desc": "Se lee tras el paso actual sin detener la ejecución.",
-    "run_mode_queue": "En cola",
     "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
     "run_mode_queue_reason_unsupported": "Esta ejecución no admite indicaciones en curso; empezará al terminar."
   },
@@ -272,6 +268,11 @@
     "agent_settings": "Ajustes del agente"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} listos",
+    "waiting": "Falta {{name}}",
+    "due": "Límite {{time}}",
+    "wake": "Activar ahora",
+    "wake_failed": "No se pudo activar al agente",
     "panel_title": "Recordatorios",
     "panel_empty": "No hay recordatorios en esta conversación",
     "panel_ended": "Terminados recientemente",
@@ -316,6 +317,7 @@
       "check": "Revisión periódica"
     },
     "divider": {
+      "manual": "De vuelta para informar · activación manual",
       "condition": "De vuelta para informar · ocurrió",
       "at": "De vuelta para informar · aviso",
       "check": "De vuelta para informar · revisión",

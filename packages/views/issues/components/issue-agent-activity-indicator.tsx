@@ -53,6 +53,10 @@ interface IssueAgentActivityIndicatorProps {
   // Whether hovering opens the activity card. Opt OUT where the card's only
   // incremental information is not worth a popup (Inbox — see below).
   hoverCard?: boolean;
+  /** When the row already renders this actor's avatar (e.g. as assignee in a
+   *  compact right-pane list), suppress the duplicate avatar stack when the
+   *  sole active executor is that same actor, keeping only the status label. */
+  dedupeActorId?: string | null;
   className?: string;
 }
 
@@ -98,6 +102,7 @@ export const IssueAgentActivityIndicator = memo(
     issueId,
     size = "xs",
     hoverCard = true,
+    dedupeActorId,
     className,
   }: IssueAgentActivityIndicatorProps) {
     const { t } = useT("issues");
@@ -172,15 +177,22 @@ export const IssueAgentActivityIndicator = memo(
         : t(($) => $.agent_activity.status_queued)
       : waitingLabel;
 
+    const hideDuplicateAvatar =
+      !!dedupeActorId &&
+      actors.length === 1 &&
+      actors[0]?.id === dedupeActorId;
+
     const badge = hasTasks ? (
       <>
-        <AgentAvatarStack
-          agentIds={agentIds}
-          actors={actors}
-          size={size}
-          opacity={opacity}
-          max={3}
-        />
+        {!hideDuplicateAvatar && (
+          <AgentAvatarStack
+            agentIds={agentIds}
+            actors={actors}
+            size={size}
+            opacity={opacity}
+            max={3}
+          />
+        )}
         <ShimmerText
           active={isRunning}
           className="text-micro text-muted-foreground"

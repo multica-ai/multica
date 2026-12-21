@@ -38,6 +38,9 @@ func PrepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 		if err := qtx.AdvanceCancelledChatSessionPointer(ctx, task.ID); err != nil {
 			return nil, fmt.Errorf("advance cancelled chat pointer: %w", err)
 		}
+		if err := qtx.AdvanceCancelledChatSessionAgentState(ctx, task.ID); err != nil {
+			return nil, fmt.Errorf("advance cancelled chat agent state: %w", err)
+		}
 		if _, err := qtx.MarkChatFinalizeDeferred(ctx, task.ID); err != nil {
 			return nil, fmt.Errorf("mark revoked chat for settlement: %w", err)
 		}

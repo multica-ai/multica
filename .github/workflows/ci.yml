@@ -51,6 +51,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          # Pull requests check out refs/pull/<N>/merge; depth 2 exposes HEAD^1
+          # (base) so ci-scope.mjs can narrow PR-only E2E exclusions offline.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup Node.js
@@ -309,6 +312,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Report runner CPU
@@ -351,7 +355,12 @@ jobs:
         run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.full }}" != "true" ]; then
+            node scripts/run-views-tests-pr.mjs --shard "${{ matrix.index }}/${{ matrix.total }}" --base HEAD^1
+          else
+            pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+          fi
 
       - name: Prune turbo cache to this run's entries
         id: turboprune
@@ -691,6 +700,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -740,13 +750,27 @@ jobs:
         run: cd server && go run ./cmd/migrate up
 
       - name: Verify Go test wrapper
-        run: bash scripts/test-go.test.sh
+        run: |
+          bash scripts/test-go.test.sh
+          node --test scripts/go-affected-packages.test.mjs scripts/test-go-handler-shard.test.mjs
+
+      # On PRs, narrow `go test` to packages transitively affected by the diff
+      # (plus repo-wide static guards); merge_group, main pushes, and scheduled
+      # runs always execute the full suite.
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test
         # pkg/agent, internal/handler and cmd/migrate each run on their own
         # runner: backend-agent-tests, backend-handler-tests and
         # backend-migrate-tests below.
-        run: bash scripts/test-go.sh --race --only regular
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only regular --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only regular
+          fi
 
       # Go's own trim (cmd/go/internal/cache) with this run as the window
       # instead of five days: only `-a`/`-d` entries, and an executable entry
@@ -791,6 +815,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -819,19 +844,39 @@ jobs:
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
-      - name: Test agent package
-        run: bash scripts/test-go.sh --race --only agent
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
-  # internal/handler is the longest package by far: about 3600 tests that run
-  # serially against one database, ~3 minutes under -race. Inside
-  # backend-tests it could only start once its race build had competed with
-  # every other package's for the runner's four CPUs, and it set that job's
-  # length. Same trade as backend-agent-tests: more runner-minutes, less wall
-  # clock. It needs both service containers, and its own migrated database.
+      - name: Test agent package
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only agent --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only agent
+          fi
+
+  # internal/handler is the longest package by far: ~3,900 tests that run
+  # serially against one database, ~5-6 minutes under -race. Splitting it
+  # across three matrix runners (each with its own Postgres/Redis container)
+  # cuts the backend critical path on both handler PRs and Merge Queue runs.
+  # GitHub reports the matrix job's combined result under `backend-handler-tests`,
+  # so the `backend` aggregate gate keeps depending on this one job ID.
   # Caches are restore-only; see backend-tests.
   backend-handler-tests:
+    name: backend-handler-tests (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - index: 1
+            total: 3
+          - index: 2
+            total: 3
+          - index: 3
+            total: 3
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -864,6 +909,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -892,11 +938,20 @@ jobs:
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
-      - name: Test handler package
-        run: bash scripts/test-go.sh --race --only handler
+      - name: Test handler package shard ${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}" --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}"
+          fi
 
   # cmd/migrate ran after every other package in backend-tests, because its
   # parallel fixtures hold several pools each and had to stay within the
@@ -927,6 +982,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -974,8 +1030,17 @@ jobs:
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Test migrate package
-        run: bash scripts/test-go.sh --race --only migrate
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only migrate --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only migrate
+          fi
 
   # Keep the live vulnerability database from hiding build and test results.
   # The aggregate backend job below still treats both jobs as one merge gate.

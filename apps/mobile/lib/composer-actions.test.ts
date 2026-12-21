@@ -16,35 +16,35 @@ const chatDuringReply: ComposerActionInput = {
 };
 
 describe("composerActions", () => {
-  it("offers Send (steer) and secondary Queue by default during a confirmed steerable reply", () => {
+  it("offers Send (steer) with a long-press Queue alternative by default during a confirmed steerable reply", () => {
     expect(composerActions(chatDuringReply)).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: true,
+      offersAlternate: true,
       primaryQueues: false,
       alternateQueues: true,
     });
   });
 
-  it("swaps primary to Queue and secondary to Steer when defaultReplyMode is after_run", () => {
+  it("swaps primary to Queue and the long-press alternative to Steer when defaultReplyMode is after_run", () => {
     expect(
       composerActions({ ...chatDuringReply, defaultReplyMode: "after_run" }),
     ).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: true,
+      offersAlternate: true,
       primaryQueues: true,
       alternateQueues: false,
     });
   });
 
-  it("locks primary to Queue and hides secondary action when capability is false or unconfirmed", () => {
+  it("locks primary to Queue and offers no alternative when capability is false or unconfirmed", () => {
     expect(
       composerActions({ ...chatDuringReply, canSteerWhileSending: false }),
     ).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: true,
       alternateQueues: false,
     });
@@ -54,7 +54,7 @@ describe("composerActions", () => {
     ).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: true,
       alternateQueues: false,
     });
@@ -70,7 +70,7 @@ describe("composerActions", () => {
     ).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: true,
       alternateQueues: false,
     });
@@ -84,7 +84,7 @@ describe("composerActions", () => {
     ).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: true,
+      offersAlternate: true,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -94,7 +94,7 @@ describe("composerActions", () => {
     expect(composerActions({ ...chatDuringReply, hasContent: false })).toEqual({
       canSend: false,
       showStop: true,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -104,7 +104,7 @@ describe("composerActions", () => {
     expect(composerActions({ ...chatDuringReply, hasInFlightUpload: true })).toEqual({
       canSend: false,
       showStop: true,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -118,7 +118,7 @@ describe("composerActions", () => {
     })).toEqual({
       canSend: false,
       showStop: false,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -131,7 +131,7 @@ describe("composerActions", () => {
     })).toEqual({
       canSend: false,
       showStop: true,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -142,7 +142,7 @@ describe("composerActions", () => {
     expect(composerActions({ ...chatDuringReply, hasStop: false })).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: true,
+      offersAlternate: true,
       primaryQueues: false,
       alternateQueues: true,
     });
@@ -152,7 +152,7 @@ describe("composerActions", () => {
     expect(composerActions({ ...chatDuringReply, isSending: false })).toEqual({
       canSend: true,
       showStop: false,
-      showQueue: false,
+      offersAlternate: false,
       primaryQueues: false,
       alternateQueues: true,
     });

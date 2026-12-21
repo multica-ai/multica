@@ -367,7 +367,7 @@ export function ChatThreadList({
       );
     } else if (last?.failure_reason) {
       previewNode = <span className="block truncate text-destructive">{t(($) => $.list.failed)}</span>;
-    } else if (last?.message_kind === "wakeup") {
+    } else if (last?.message_kind === "wakeup" || last?.message_kind === "project_checkin") {
       previewNode = (
         <span className="block truncate italic text-muted-foreground">
           {t(($) => $.list.wakeup_preview)}

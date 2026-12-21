@@ -401,7 +401,7 @@ var issueCommentAddCmd = &cobra.Command{
 var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
-	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
+	Long: "Update a comment you authored. Only the author can edit a comment.\n\n" +
 		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
 		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
 		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
