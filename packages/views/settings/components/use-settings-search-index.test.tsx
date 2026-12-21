@@ -7,6 +7,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
 import { slackInstallationsOptions } from "@multica/core/slack";
 import type { MemberRole } from "@multica/core/types";
+import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import enSettings from "../../locales/en/settings.json";
 import {
   useSettingsSearchIndex,
@@ -19,6 +20,8 @@ vi.mock("@multica/core/paths", () => ({
 
 beforeEach(() => {
   configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: false });
+  useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
+  delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
 });
 
 function renderIndex(
@@ -134,5 +137,36 @@ describe("deployment config, role, and channel anchors in settings search", () =
     });
     expect(memberEntries.some((e) => e.tab === "channels" && e.anchor === "slack")).toBe(false);
     expect(memberEntries.some((e) => e.tab === "channels" && e.anchor === "lark")).toBe(true);
+  });
+
+  it("gates the 8 voice-input sub-items on voice enabled while keeping tab, toggle, and available history", () => {
+    (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
+      voice: {
+        listModels: vi.fn(),
+        onModelsChanged: vi.fn(),
+        transcribe: vi.fn(),
+        history: { list: vi.fn() },
+      },
+    };
+    const voicePages: SettingsSearchPage[] = [{ value: "voice-input", label: "Voice input" }];
+    const subAnchors = [
+      "voice-model",
+      "voice-shortcut",
+      "voice-activation",
+      "voice-language",
+      "voice-fillers",
+      "voice-vocabulary",
+      "voice-device",
+      "voice-test",
+    ];
+
+    const whenOff = renderIndex(voicePages, { role: "member" });
+    expect(whenOff.map((e) => e.anchor ?? "")).toEqual(["", "voice-enabled", "voice-history"]);
+
+    useVoiceSettingsStore.getState().update({ enabled: true });
+    const whenOn = renderIndex(voicePages, { role: "member" });
+    for (const anchor of ["voice-enabled", ...subAnchors, "voice-history"]) {
+      expect(whenOn.some((e) => e.anchor === anchor)).toBe(true);
+    }
   });
 });

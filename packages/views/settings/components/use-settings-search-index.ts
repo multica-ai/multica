@@ -11,6 +11,7 @@ import { notificationPreferenceValue } from "@multica/core/notification-preferen
 import { slackInstallationsOptions } from "@multica/core/slack";
 import { telegramInstallationsOptions } from "@multica/core/telegram";
 import type { MemberRole } from "@multica/core/types";
+import { useVoiceSettingsStore } from "@multica/core/voice";
 import { wecomInstallationsOptions } from "@multica/core/wecom";
 import { weixinInstallationsOptions } from "@multica/core/weixin";
 import { useT } from "../../i18n";
@@ -59,6 +60,7 @@ export function useSettingsSearchIndex(
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const vcsAvailable = useConfigStore((s) => s.vcsIntegrationAvailable);
+  const voiceInputEnabled = useVoiceSettingsStore((s) => s.enabled);
   const voiceHistoryAvailable = localVoiceAPI()?.history !== undefined;
   const role: MemberRole | null = options?.role ?? null;
   const isOwner = role === "owner";
@@ -335,50 +337,54 @@ export function useSettingsSearchIndex(
         title: t(($) => $.voice_input.enabled.title),
         description: t(($) => $.voice_input.enabled.hint),
       },
-      {
-        tab: "voice-input",
-        anchor: "voice-model",
-        title: t(($) => $.voice_input.model_title),
-        description: t(($) => $.voice_input.model_hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-shortcut",
-        title: t(($) => $.voice_input.shortcut.title),
-        description: t(($) => $.voice_input.shortcut.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-activation",
-        title: t(($) => $.voice_input.activation.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-language",
-        title: t(($) => $.voice_input.language.title),
-        description: t(($) => $.voice_input.language.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-fillers",
-        title: t(($) => $.voice_input.fillers.title),
-        description: t(($) => $.voice_input.fillers.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-vocabulary",
-        title: t(($) => $.voice_input.vocabulary.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-device",
-        title: t(($) => $.voice_input.device.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-test",
-        title: t(($) => $.voice_input.test.title),
-      },
+      ...(voiceInputEnabled
+        ? [
+            {
+              tab: "voice-input",
+              anchor: "voice-model",
+              title: t(($) => $.voice_input.model_title),
+              description: t(($) => $.voice_input.model_hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-shortcut",
+              title: t(($) => $.voice_input.shortcut.title),
+              description: t(($) => $.voice_input.shortcut.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-activation",
+              title: t(($) => $.voice_input.activation.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-language",
+              title: t(($) => $.voice_input.language.title),
+              description: t(($) => $.voice_input.language.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-fillers",
+              title: t(($) => $.voice_input.fillers.title),
+              description: t(($) => $.voice_input.fillers.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-vocabulary",
+              title: t(($) => $.voice_input.vocabulary.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-device",
+              title: t(($) => $.voice_input.device.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-test",
+              title: t(($) => $.voice_input.test.title),
+            },
+          ]
+        : []),
       ...(voiceHistoryAvailable
         ? [
             {
@@ -527,5 +533,6 @@ export function useSettingsSearchIndex(
     vcsAvailable,
     visibleChannelsKey,
     voiceHistoryAvailable,
+    voiceInputEnabled,
   ]);
 }

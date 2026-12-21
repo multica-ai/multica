@@ -32,6 +32,7 @@ import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
+import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import {
   agentListOptions,
   memberListOptions,
@@ -418,6 +419,7 @@ describe("SearchCommand", () => {
     configStore.getState().setThemeStoreEnabled(false);
     configStore.getState().setFeatureFlags({});
     configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: false });
+    useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
     delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
     mockCommentCollapseAll.mockReset();
     mockCommentExpandAll.mockReset();
@@ -2526,35 +2528,77 @@ describe("SearchCommand", () => {
       expect(selectedValue()).toBe("command:theme");
     });
 
-    it("preserves Enter targets for bare issue numbers, page keywords, and command keywords", async () => {
+    it("does not mis-navigate on immediate Enter for bare numbers or full identifiers before server results arrive, then lands on the issue once loaded", async () => {
       const user = userEvent.setup();
-      api("searchIssues").mockResolvedValue({
-        issues: [
-          {
-            ...makeIssue({
-              id: "issue-123",
-              number: 123,
-              identifier: "MUL-123",
-              title: "Fix login redirect",
-            }),
-            match_source: "title",
-          },
-        ],
-        total: 1,
-      });
+      let resolveSearch!: (value: { issues: unknown[]; total: number }) => void;
+      api("searchIssues").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSearch = resolve;
+          }),
+      );
       renderSearch();
 
-      // Bare number "123" directly hits MUL-123 instead of auto-link's "MUL-123" example description.
-      await user.type(input(), "123");
-      await waitFor(() => expect(selectedValue()).toBe("issue-123"), { timeout: 2000 });
-      expect(renderedValues()).toContain("setting:code#auto-link");
+      // Typing "12" or "123" and pressing Enter before the debounced server
+      // search settles keeps the palette open instead of jumping to Auto-link PRs.
+      await user.type(input(), "12");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockOpenModal).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.type(input(), "3");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.clear(input());
+      await user.type(input(), "MUL-123");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // Once the server returns MUL-123, Enter lands directly on the issue.
+      await waitFor(() => expect(resolveSearch).toBeDefined(), { timeout: 2000 });
+      act(() => {
+        resolveSearch({
+          issues: [
+            {
+              ...makeIssue({
+                id: "issue-123",
+                number: 123,
+                identifier: "MUL-123",
+                title: "Fix login redirect",
+              }),
+              match_source: "title",
+            },
+          ],
+          total: 1,
+        });
+      });
+      await waitFor(() => expect(selectedValue()).toBe("issue-123"));
       fireEvent.keyDown(input(), { key: "Enter" });
       expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/MUL-123");
 
-      // Page keyword "notifications" still opens Inbox on Enter ahead of Notifications settings.
+      // Normal settings queries still respond immediately before server results land.
       act(() => useSearchStore.getState().setOpen(true));
       mockPush.mockClear();
+      api("searchIssues").mockImplementation(() => new Promise(() => {}));
       await user.clear(input());
+      await user.type(input(), "side preview");
+      expect(selectedValue()).toBe("setting:preferences#issue-opening");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=preferences&section=issue-opening");
+    });
+
+    it("preserves Enter targets for page keywords and command keywords", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      // Page keyword "notifications" still opens Inbox on Enter ahead of Notifications settings.
       await user.type(input(), "notifications");
       expect(renderedValues()).toContain("setting:notifications");
       expect(selectedValue()).toBe("page:inbox");
@@ -2573,12 +2617,12 @@ describe("SearchCommand", () => {
       expect(mockPush).not.toHaveBeenCalled();
     });
 
-    it("keeps server snippet-only issues ahead of description-only settings (e.g. '123')", async () => {
+    it("keeps server snippet-only issues ahead of description-only settings", async () => {
       const user = userEvent.setup();
       api("searchIssues").mockResolvedValue({
         issues: [
           {
-            ...makeIssue({ id: "issue-comment-123", number: 77, identifier: "MUL-77", title: "Billing audit" }),
+            ...makeIssue({ id: "issue-desc-peek", number: 77, identifier: "MUL-77", title: "Layout polish" }),
             match_source: "description",
           },
         ],
@@ -2586,10 +2630,10 @@ describe("SearchCommand", () => {
       });
       renderSearch();
 
-      await user.type(input(), "123");
-      await waitFor(() => expect(renderedValues()).toContain("issue-comment-123"), { timeout: 2000 });
-      expect(renderedValues()).toContain("setting:code#auto-link");
-      expect(selectedValue()).toBe("issue-comment-123");
+      await user.type(input(), "side preview");
+      await waitFor(() => expect(renderedValues()).toContain("issue-desc-peek"), { timeout: 2000 });
+      expect(renderedValues()).toContain("setting:preferences#issue-opening");
+      expect(selectedValue()).toBe("issue-desc-peek");
     });
 
     it("ranks title-matched Settings ahead of description-only server issue hits", async () => {
@@ -2685,6 +2729,44 @@ describe("SearchCommand", () => {
       expect(selectedValue()).toBe("setting:channels#slack");
       fireEvent.keyDown(input(), { key: "Enter" });
       expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=channels&section=slack");
+    });
+
+    it("gates voice-input sub-items on the voice-input toggle while keeping tab, toggle, and available history", async () => {
+      const user = userEvent.setup();
+      (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
+        pickDirectory: vi.fn(),
+        voice: {
+          listModels: vi.fn(),
+          onModelsChanged: vi.fn(),
+          transcribe: vi.fn(),
+          history: { list: vi.fn() },
+        },
+      };
+      renderSearch();
+
+      // Voice input defaults to off: sub-items stay hidden, while the tab, toggle, and history remain searchable.
+      for (const hiddenQuery of ["Speech model", "Test microphone", "Vocabulary"]) {
+        await user.clear(input());
+        await user.type(input(), hiddenQuery);
+        expect(renderedValues().some((v) => v.startsWith("setting:voice-input#"))).toBe(false);
+      }
+
+      await user.clear(input());
+      await user.type(input(), "Voice input");
+      expect(renderedValues()).toContain("setting:voice-input");
+      expect(renderedValues()).toContain("setting:voice-input#voice-enabled");
+
+      await user.clear(input());
+      await user.type(input(), "History");
+      expect(renderedValues()).toContain("setting:voice-input#voice-history");
+
+      // Turning voice input on exposes the 8 sub-items and deep-links to their anchors.
+      act(() => useVoiceSettingsStore.getState().update({ enabled: true }));
+      await user.clear(input());
+      await user.type(input(), "Speech model");
+      expect(selectedValue()).toBe("setting:voice-input#voice-model");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=voice-input&section=voice-model");
     });
 
     it("respects guest permissions and feature flags", async () => {

@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
+import { parseSearchQueryNumber } from "@multica/core/search/cancelled-rank";
 import { descriptionSnippet } from "../settings/components/settings-search";
 import {
   useSettingsSearchIndex,
@@ -71,6 +72,11 @@ export function rankSettingsForPalette(
 ): Scored<PaletteSettingHit>[] {
   const q = query.trim().toLocaleLowerCase();
   if (!q) return [];
+  // Bare issue numbers ("12", "123") and full identifiers ("MUL-123") target
+  // an issue on the server; skip settings description matches (such as the
+  // "MUL-123" example in Auto-link PRs) so pressing Enter before the debounced
+  // server search finishes never opens a settings page by mistake.
+  const matchDescription = parseSearchQueryNumber(q) === null;
 
   const bestByLocation = new Map<
     string,
@@ -95,6 +101,7 @@ export function rankSettingsForPalette(
 
     if (
       score === 0 &&
+      matchDescription &&
       entry.description &&
       entry.description.toLocaleLowerCase().includes(q)
     ) {

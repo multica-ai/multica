@@ -114,6 +114,24 @@ describe("rankSettingsForPalette", () => {
     expect(rankSettingsForPalette(entries, tabs, "gh")).toEqual([]);
   });
 
+  it("skips description matches for bare issue numbers and full identifiers", () => {
+    const withExample: SettingsSearchIndexEntry[] = [
+      ...entries,
+      {
+        tab: "code",
+        anchor: "auto-link",
+        title: "Auto-link pull requests",
+        description: "Link pull requests mentioning MUL-123 automatically.",
+      },
+    ];
+    expect(rankSettingsForPalette(withExample, tabs, "12")).toEqual([]);
+    expect(rankSettingsForPalette(withExample, tabs, "123")).toEqual([]);
+    expect(rankSettingsForPalette(withExample, tabs, "MUL-123")).toEqual([]);
+    expect(
+      rankSettingsForPalette(withExample, tabs, "pull requests").map((h) => h.item.entry.anchor),
+    ).toContain("auto-link");
+  });
+
   it("drops entries whose tab is not in tabByValue and enforces the result cap", () => {
     expect(rankSettingsForPalette(entries, tabs, "plugins")).toEqual([]);
 
