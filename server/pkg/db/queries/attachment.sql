@@ -446,3 +446,48 @@ WHERE workspace_id = sqlc.arg(workspace_id);
 SELECT * FROM attachment
 WHERE comment_id = $1 AND workspace_id = $2
 ORDER BY created_at ASC;
+
+-- name: SummarizeClosedIssueAttachmentsBefore :one
+-- What the storage cleanup would free (MUL-11338): attachments uploaded before
+-- created_before to an issue, or a comment on an issue, whose status is in the
+-- done or closed lifecycle category. Docs images, avatars, chat files and
+-- captured source-context copies have no issue of their own (or are excluded)
+-- and are never counted. The built-in done and cancelled keys qualify on their
+-- own because a workspace's status catalog is seeded lazily and may not have
+-- their rows yet; a custom status qualifies through its catalog category.
+-- Walks the workspace's issues, then each one's attachments by
+-- idx_attachment_issue_workspace.
+SELECT COUNT(*)::bigint AS attachment_count,
+       COALESCE(SUM(a.size_bytes), 0)::bigint AS total_bytes
+FROM issue i
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+JOIN attachment a ON a.issue_id = i.id AND a.workspace_id = i.workspace_id
+WHERE i.workspace_id = sqlc.arg(workspace_id)
+  AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
+  AND a.created_at < sqlc.arg(created_before)
+  AND a.source_context_id IS NULL;
+
+-- name: DeleteClosedIssueAttachmentsBefore :many
+-- Deletes up to batch_size of the attachments SummarizeClosedIssueAttachmentsBefore
+-- counts and returns their storage URLs and sizes for cleanup after commit.
+-- It locks only attachment rows, never the issue or comment that owns them,
+-- and SKIP LOCKED means it never waits on one either: a row another writer
+-- holds (a comment edit, an issue teardown) is left for that writer, so this
+-- cannot close a lock cycle with the owner-first paths. Issue and comment
+-- revisions are left as they are for the same reason.
+WITH picked AS (
+  SELECT a.id
+  FROM issue i
+  LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+  JOIN attachment a ON a.issue_id = i.id AND a.workspace_id = i.workspace_id
+  WHERE i.workspace_id = sqlc.arg(workspace_id)
+    AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
+    AND a.created_at < sqlc.arg(created_before)
+    AND a.source_context_id IS NULL
+  LIMIT sqlc.arg(batch_size)
+  FOR UPDATE OF a SKIP LOCKED
+)
+DELETE FROM attachment
+WHERE attachment.workspace_id = sqlc.arg(workspace_id)
+  AND attachment.id IN (SELECT id FROM picked)
+RETURNING attachment.url, attachment.size_bytes;

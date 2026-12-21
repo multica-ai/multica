@@ -436,6 +436,63 @@ func (q *Queries) DeleteChatMessageAttachments(ctx context.Context, chatMessageI
 	return items, nil
 }
 
+const deleteClosedIssueAttachmentsBefore = `-- name: DeleteClosedIssueAttachmentsBefore :many
+WITH picked AS (
+  SELECT a.id
+  FROM issue i
+  LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+  JOIN attachment a ON a.issue_id = i.id AND a.workspace_id = i.workspace_id
+  WHERE i.workspace_id = $1
+    AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
+    AND a.created_at < $2
+    AND a.source_context_id IS NULL
+  LIMIT $3
+  FOR UPDATE OF a SKIP LOCKED
+)
+DELETE FROM attachment
+WHERE attachment.workspace_id = $1
+  AND attachment.id IN (SELECT id FROM picked)
+RETURNING attachment.url, attachment.size_bytes
+`
+
+type DeleteClosedIssueAttachmentsBeforeParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	CreatedBefore pgtype.Timestamptz `json:"created_before"`
+	BatchSize     int32              `json:"batch_size"`
+}
+
+type DeleteClosedIssueAttachmentsBeforeRow struct {
+	Url       string `json:"url"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// Deletes up to batch_size of the attachments SummarizeClosedIssueAttachmentsBefore
+// counts and returns their storage URLs and sizes for cleanup after commit.
+// It locks only attachment rows, never the issue or comment that owns them,
+// and SKIP LOCKED means it never waits on one either: a row another writer
+// holds (a comment edit, an issue teardown) is left for that writer, so this
+// cannot close a lock cycle with the owner-first paths. Issue and comment
+// revisions are left as they are for the same reason.
+func (q *Queries) DeleteClosedIssueAttachmentsBefore(ctx context.Context, arg DeleteClosedIssueAttachmentsBeforeParams) ([]DeleteClosedIssueAttachmentsBeforeRow, error) {
+	rows, err := q.db.Query(ctx, deleteClosedIssueAttachmentsBefore, arg.WorkspaceID, arg.CreatedBefore, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteClosedIssueAttachmentsBeforeRow{}
+	for rows.Next() {
+		var i DeleteClosedIssueAttachmentsBeforeRow
+		if err := rows.Scan(&i.Url, &i.SizeBytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteCommentAttachments = `-- name: DeleteCommentAttachments :many
 DELETE FROM attachment
 WHERE comment_id = ANY($1::uuid[]) AND workspace_id = $2
@@ -1594,4 +1651,42 @@ func (q *Queries) SumWorkspaceAttachmentBytes(ctx context.Context, workspaceID p
 	var used_bytes int64
 	err := row.Scan(&used_bytes)
 	return used_bytes, err
+}
+
+const summarizeClosedIssueAttachmentsBefore = `-- name: SummarizeClosedIssueAttachmentsBefore :one
+SELECT COUNT(*)::bigint AS attachment_count,
+       COALESCE(SUM(a.size_bytes), 0)::bigint AS total_bytes
+FROM issue i
+LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
+JOIN attachment a ON a.issue_id = i.id AND a.workspace_id = i.workspace_id
+WHERE i.workspace_id = $1
+  AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
+  AND a.created_at < $2
+  AND a.source_context_id IS NULL
+`
+
+type SummarizeClosedIssueAttachmentsBeforeParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	CreatedBefore pgtype.Timestamptz `json:"created_before"`
+}
+
+type SummarizeClosedIssueAttachmentsBeforeRow struct {
+	AttachmentCount int64 `json:"attachment_count"`
+	TotalBytes      int64 `json:"total_bytes"`
+}
+
+// What the storage cleanup would free (MUL-11338): attachments uploaded before
+// created_before to an issue, or a comment on an issue, whose status is in the
+// done or closed lifecycle category. Docs images, avatars, chat files and
+// captured source-context copies have no issue of their own (or are excluded)
+// and are never counted. The built-in done and cancelled keys qualify on their
+// own because a workspace's status catalog is seeded lazily and may not have
+// their rows yet; a custom status qualifies through its catalog category.
+// Walks the workspace's issues, then each one's attachments by
+// idx_attachment_issue_workspace.
+func (q *Queries) SummarizeClosedIssueAttachmentsBefore(ctx context.Context, arg SummarizeClosedIssueAttachmentsBeforeParams) (SummarizeClosedIssueAttachmentsBeforeRow, error) {
+	row := q.db.QueryRow(ctx, summarizeClosedIssueAttachmentsBefore, arg.WorkspaceID, arg.CreatedBefore)
+	var i SummarizeClosedIssueAttachmentsBeforeRow
+	err := row.Scan(&i.AttachmentCount, &i.TotalBytes)
+	return i, err
 }
