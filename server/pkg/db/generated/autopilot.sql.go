@@ -2859,6 +2859,16 @@ WITH updated_run AS (
         END
     WHERE ar.id = $5
     RETURNING ar.id, ar.autopilot_id, ar.trigger_id, ar.source, ar.status, ar.issue_id, ar.task_id, ar.triggered_at, ar.completed_at, ar.failure_reason, ar.trigger_payload, ar.result, ar.created_at, ar.squad_id, ar.planned_at, ar.webhook_delivery_id, ar.quota_reservation_id, ar.reason_code, ar.idempotency_key
+), queued_feishu_result AS (
+    INSERT INTO feishu_result_delivery (run_id, workspace_id, subscription_id, output_hash)
+    SELECT ar.id, s.workspace_id, s.id, sha256(convert_to(ar.result->>'output', 'UTF8'))
+    FROM updated_run ar
+    JOIN feishu_result_subscription s ON s.autopilot_id = ar.autopilot_id
+    WHERE ar.source = 'schedule' AND ar.status = 'completed'
+      AND ar.triggered_at >= s.enabled_at
+      AND jsonb_typeof(ar.result->'output') = 'string'
+      AND btrim(ar.result->>'output') <> ''
+    ON CONFLICT (run_id) DO NOTHING
 ), locked_reservation AS MATERIALIZED (
     SELECT qr.id, qr.workspace_id, qr.period_start, qr.period_end, qr.policy_revision, qr.subscription_version, qr.source, qr.idempotency_key, qr.state, qr.created_at, qr.finalized_at
     FROM autopilot_quota_reservation qr

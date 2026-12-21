@@ -382,7 +382,11 @@ func (c *httpAPIClient) SendInteractiveCard(ctx context.Context, p SendCardParam
 // content envelope Lark expects is a JSON-encoded `{"text": "..."}`
 // blob; we encode it here so callers pass raw text.
 func (c *httpAPIClient) SendTextMessage(ctx context.Context, p SendTextParams) (string, error) {
-	if p.ChatID == "" {
+	if p.OpenID != "" {
+		if p.ChatID != "" || p.ReplyTarget.IsSet() || p.DeliveryUUID == "" {
+			return "", errors.New("invalid private delivery target")
+		}
+	} else if p.ChatID == "" || p.DeliveryUUID != "" {
 		return "", errors.New("lark http client: missing chat_id")
 	}
 	if p.Text == "" {
@@ -396,6 +400,11 @@ func (c *httpAPIClient) SendTextMessage(ctx context.Context, p SendTextParams) (
 		return "", fmt.Errorf("lark http client: encode text content: %w", err)
 	}
 	path, body := outboundMessageRequest(p.ChatID, "text", string(contentBytes), p.ReplyTarget)
+	if p.OpenID != "" {
+		path = "/open-apis/im/v1/messages?receive_id_type=open_id"
+		body["receive_id"] = p.OpenID
+		body["uuid"] = p.DeliveryUUID
+	}
 	var resp struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
@@ -1473,4 +1482,25 @@ func bindingPromptTemplate(bindURL string) (string, error) {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// PermanentResultFailure identifies explicit rejections. A timeout, invalid
+// response or missing message ID is not proof that the send failed.
+func PermanentResultFailure(err error) bool {
+	var status *larkAPIStatusError
+	if errors.As(err, &status) {
+		// A rate limit or an in-flight duplicate may also arrive with HTTP 400.
+		if status.Code == 230020 || status.Code == 230049 || isTokenError(status.Code) {
+			return false
+		}
+		return status.StatusCode == 403 || status.StatusCode == 404 || status.Code == codeNoAvailability
+	}
+	var api *APIError
+	if errors.As(err, &api) {
+		switch api.Code {
+		case 99991672, codeNoAvailability:
+			return true
+		}
+	}
+	return false
 }

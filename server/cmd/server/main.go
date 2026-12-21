@@ -890,6 +890,9 @@ func main() {
 		go h.ChannelSupervisor.Run(sweepCtx)
 	}
 
+	if h.LarkInstallations != nil && h.LarkAPIClient != nil && h.LarkAPIClient.IsConfigured() {
+		go h.RunFeishuResults(sweepCtx)
+	}
 	if h.LarkTyping != nil {
 		go h.LarkTyping.Run(sweepCtx)
 	}
