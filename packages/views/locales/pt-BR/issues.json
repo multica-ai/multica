@@ -1695,6 +1695,7 @@
       "property": "Aguardando {{property}} = {{value}}",
       "children_all": "Aguardando subtarefas",
       "children_stage": "Aguardando etapa {{stage}}",
+      "blockers_done": "Aguardando bloqueios",
       "pr_checks": "Aguardando CI",
       "pr_merged": "Aguardando o merge do PR",
       "pr_conflicts": "Monitorando conflitos de merge",

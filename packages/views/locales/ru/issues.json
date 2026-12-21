@@ -1830,6 +1830,7 @@
       "property": "Ожидание {{property}} = {{value}}",
       "children_all": "Ожидание подзадач",
       "children_stage": "Ожидание этапа {{stage}}",
+      "blockers_done": "Ожидание блокеров",
       "pr_checks": "Ожидание CI",
       "pr_merged": "Ожидание слияния PR",
       "pr_conflicts": "Отслеживание конфликтов слияния",
