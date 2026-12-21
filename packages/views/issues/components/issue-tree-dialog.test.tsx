@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppearanceStore } from "@multica/core/appearance";
+import { onIssueDeleted } from "@multica/core/issues/ws-updaters";
 import type { IssueTreeNode, IssueTreeResponse } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enIssues from "../../locales/en/issues.json";
@@ -250,6 +251,41 @@ describe("IssueTreeDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("Recovered Task")).toBeInTheDocument();
     });
+  });
+
+  it("drops a deleted sub-issue from the open tree after the refresh window", async () => {
+    const root = makeNode("root-1", "TES-10", "Root Task", null, "in_progress", 10);
+    const current = makeNode("cur-1", "TES-11", "Current Task", "root-1", "todo", 11);
+    const doomed = makeNode("gone-1", "TES-12", "Deleted Task", "root-1", "todo", 12);
+    mockApiObj.getIssueTree
+      .mockResolvedValueOnce({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+        nodes: [root, current, doomed],
+      })
+      .mockResolvedValue({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+        nodes: [root, current],
+      });
+    const { qc } = renderTreeDialog();
+    await waitFor(() => {
+      expect(screen.getByText("Deleted Task")).toBeInTheDocument();
+    });
+
+    onIssueDeleted(qc, "ws-1", "gone-1");
+
+    await waitFor(
+      () => {
+        expect(screen.queryByText("Deleted Task")).not.toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
+    expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("link", { name: /TES-12/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Current Task")).toBeInTheDocument();
   });
 
   it("shows dismissible truncation notice when server truncates large tree", async () => {
