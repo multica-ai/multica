@@ -186,6 +186,8 @@
     "skills_label": "連携スキル",
     "skill_origin_link": "ソース URL",
     "skill_origin_bundled": "同梱",
+    "skill_origin_unsafe": "安全でない URL",
+    "unsafe_skill_hint": "「安全でない URL」のスキルはソース URL に認証情報やクエリパラメータを含むため除外されました。共有前に URL を整理してください。",
     "copy_to_workspace": "ワークスペースへコピー",
     "copy_menu_hint": "コピー先ワークスペースを選択",
     "copy_same_workspace": "{{workspace}} 内で複製",
@@ -206,7 +208,7 @@
     "choose_archive": ".squad / .zip を選択",
     "choose_folder": "フォルダを選択",
     "packing_folder": "フォルダをパッケージ化中...",
-    "drop_hint": ".squad または .zip ファイルをここにドロップ",
+    "drop_hint": ".squad / .zip ファイルまたはスクワッドフォルダをここにドロップ",
     "replace_file": "変更",
     "from_workspace": "{{workspace}} から",
     "file_count_other": "{{count}} ファイル",
@@ -216,6 +218,8 @@
     "select_agent": "エージェントを選択",
     "agent_online": "オンライン",
     "no_agents": "このワークスペースにはランタイムに紐づくエージェントがありません。先にランタイムを接続し、エージェントを作成してください。",
+    "no_online_agents": "現在オンラインのエージェントがいません。先にランタイムを接続してからインポートを開始してください。",
+    "connect_runtime_cta": "ランタイムを開く",
     "customization_label": "カスタマイズ指示",
     "customization_hint": "任意",
     "customization_placeholder": "例：Go + Next.js リポジトリに合わせて調整し、全メンバーをローカル Claude ランタイムに紐付け、DB 担当は省く",
@@ -232,6 +236,7 @@
     "error_too_many_files": "選択したフォルダのファイル数が多すぎます（上限 500 件）。",
     "error_invalid_extension": ".squad または .zip ファイルを選択してください。",
     "error_unreadable": "選択したファイルを読み込めませんでした。",
-    "error_invalid_github_url": "有効な GitHub リポジトリ URL を入力してください（例: https://github.com/owner/repo）。"
+    "error_invalid_github_url": "有効な GitHub リポジトリ URL を入力してください（例: https://github.com/owner/repo）。",
+    "error_github_url_credentials": "インポート前に GitHub URL から認証情報、トークン、クエリパラメータ、フラグメントを取り除いてください。"
   }
 }

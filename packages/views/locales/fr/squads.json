@@ -188,6 +188,8 @@
     "skills_label": "Skills liés",
     "skill_origin_link": "URL source",
     "skill_origin_bundled": "Inclus",
+    "skill_origin_unsafe": "URL non sûre",
+    "unsafe_skill_hint": "Les skills marqués URL non sûre contiennent des identifiants ou paramètres dans leur URL source et ne peuvent pas être partagés avant nettoyage.",
     "copy_to_workspace": "Copier vers un espace",
     "copy_menu_hint": "Choisir l’espace cible",
     "copy_same_workspace": "Dupliquer dans {{workspace}}",
@@ -208,7 +210,7 @@
     "choose_archive": "Choisir .squad / .zip",
     "choose_folder": "Choisir un dossier",
     "packing_folder": "Empaquetage du dossier...",
-    "drop_hint": "Déposez un fichier .squad ou .zip ici",
+    "drop_hint": "Déposez un fichier .squad / .zip ou un dossier de squad ici",
     "replace_file": "Remplacer",
     "from_workspace": "depuis {{workspace}}",
     "file_count_one": "{{count}} fichier",
@@ -219,6 +221,8 @@
     "select_agent": "Sélectionner un agent",
     "agent_online": "En ligne",
     "no_agents": "Aucun agent doté d’un runtime actif dans cet espace de travail. Connectez d’abord un runtime et ajoutez un agent.",
+    "no_online_agents": "Aucun agent n’est en ligne actuellement. Connectez d’abord un runtime pour lancer l’importation.",
+    "connect_runtime_cta": "Ouvrir les runtimes",
     "customization_label": "Personnalisation",
     "customization_hint": "Facultatif",
     "customization_placeholder": "Ex. : Adapter à notre dépôt Go + Next.js, lier les agents à mon runtime Claude local et ignorer le rôle BDD",
@@ -235,6 +239,7 @@
     "error_too_many_files": "Le dossier sélectionné contient trop de fichiers (max 500).",
     "error_invalid_extension": "Veuillez choisir un paquet .squad ou .zip.",
     "error_unreadable": "Impossible de lire les fichiers sélectionnés.",
-    "error_invalid_github_url": "Saisissez une URL de dépôt GitHub valide (ex. : https://github.com/owner/repo)."
+    "error_invalid_github_url": "Saisissez une URL de dépôt GitHub valide (ex. : https://github.com/owner/repo).",
+    "error_github_url_credentials": "Supprimez les identifiants, jetons, paramètres de requête ou fragments de l’URL GitHub avant d’importer."
   }
 }

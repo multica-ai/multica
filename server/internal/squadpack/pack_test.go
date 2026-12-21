@@ -205,3 +205,181 @@ func TestAllocateSlug_Deduplicates(t *testing.T) {
 		t.Fatalf("unexpected slugs: %q, %q, %q, %q", a, b, c, d)
 	}
 }
+
+func TestSanitizeText_ScrubsEmailsUUIDsSecretsAndURLCredentials(t *testing.T) {
+	const (
+		wsID      = "11111111-1111-4111-8111-111111111111"
+		sqID      = "22222222-2222-4222-8222-222222222222"
+		agentID   = "33333333-3333-4333-8333-333333333333"
+		humanID   = "44444444-4444-4444-8444-444444444444"
+		otherUUID = "55555555-5555-4555-8555-555555555555"
+	)
+	ctx := SanitizeContext{
+		WorkspaceID: wsID,
+		SquadID:     sqID,
+		SquadName:   "JSquad",
+		AgentHandles: map[string]string{
+			agentID: "lambda",
+		},
+		HumanHandles: map[string]string{
+			humanID: "decision-maker",
+		},
+		MemberEmails: map[string]string{
+			"owner@localhost":        "decision-maker",
+			"teammate@internal.corp": "",
+		},
+		KnownIDs: map[string]struct{}{
+			wsID:      {},
+			sqID:      {},
+			agentID:   {},
+			humanID:   {},
+			otherUUID: {},
+		},
+	}
+
+	raw := strings.Join([]string{
+		"Workspace " + wsID + " squad " + sqID + " agent " + agentID + " other " + otherUUID + ".",
+		"Contact owner@localhost or teammate@internal.corp or external@example.org.",
+		"Clone git@github.com:multica-ai/multica.git or browse https://github.com/multica-ai/multica.",
+		"Bad creds: https://user:secretpass@github.com/org/repo and https://api.example.com/hook?token=tok123&mode=fast#access_token=frag999.",
+		"Token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD and Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_val_1234567890.",
+		"Link [@Owner](mention://member/" + humanID + ") and [/review](slash://skill/" + otherUUID + ").",
+	}, "\n")
+
+	out := SanitizeText(raw, ctx)
+
+	for _, forbidden := range []string{
+		wsID,
+		sqID,
+		agentID,
+		humanID,
+		otherUUID,
+		"owner@localhost",
+		"teammate@internal.corp",
+		"external@example.org",
+		"secretpass",
+		"tok123",
+		"frag999",
+		"ghp_1234567890",
+		"eyJhbGciOiJIUzI1NiJ9",
+		"mention://",
+		"slash://",
+	} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("SanitizeText leaked %q:\n%s", forbidden, out)
+		}
+	}
+
+	for _, keep := range []string{
+		"<workspace-id>",
+		"<squad-id>",
+		"@lambda",
+		"@decision-maker",
+		"<redacted-id>",
+		"[REDACTED_EMAIL]",
+		"git@github.com:multica-ai/multica.git",
+		"https://github.com/multica-ai/multica",
+		"$review",
+	} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("SanitizeText missing expected token %q:\n%s", keep, out)
+		}
+	}
+}
+
+func TestValidateExternalSkillURL_RejectsCredentialsAndQuery(t *testing.T) {
+	valid := []string{
+		"https://github.com/anthropics/skills/tree/main/skills/skill-creator",
+		"https://skills.sh/owner/repo/skill",
+		"https://clawhub.ai/owner/skill",
+	}
+	for _, u := range valid {
+		if _, err := ValidateExternalSkillURL(u); err != nil {
+			t.Errorf("expected %q valid, got error: %v", u, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"https://ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD@github.com/org/repo",
+		"https://user:pass@github.com/org/repo",
+		"https://github.com/org/repo?token=secret123",
+		"https://github.com/org/repo#token=secret123",
+		"ftp://github.com/org/repo",
+	}
+	for _, u := range invalid {
+		if _, err := ValidateExternalSkillURL(u); err == nil {
+			t.Errorf("expected %q to be rejected", u)
+		}
+	}
+
+	// RenderFiles must also fail closed when a member carries an unsafe URL.
+	_, err := RenderFiles(Blueprint{
+		Name: "Unsafe",
+		Members: []Member{
+			{
+				Kind:   "agent",
+				Handle: "lead",
+				Name:   "Lead",
+				Leader: true,
+				Skills: []string{"https://github.com/org/repo?token=secret"},
+			},
+		},
+	})
+	if err == nil {
+		t.Fatalf("expected RenderFiles to reject credential-bearing external skill URL")
+	}
+}
+
+func TestUnpackZipToDir_RejectsNonEmptySquadDir(t *testing.T) {
+	twoMembersZip, err := PackZip(Blueprint{
+		Name:        "JSquad",
+		HandoffMode: "direct",
+		Members: []Member{
+			{Kind: "agent", Handle: "xeon", Name: "Xeon", Leader: true, Instructions: "Lead."},
+			{Kind: "agent", Handle: "lambda", Name: "Lambda", Instructions: "Build."},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneMemberZip, err := PackZip(Blueprint{
+		Name:        "JSquad",
+		HandoffMode: "direct",
+		Members: []Member{
+			{Kind: "agent", Handle: "xeon", Name: "Xeon", Leader: true, Instructions: "Lead only."},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outDir := t.TempDir()
+	if err := UnpackZipToDir(twoMembersZip, outDir); err != nil {
+		t.Fatalf("first UnpackZipToDir failed: %v", err)
+	}
+	userNote := filepath.Join(outDir, "jsquad", "README-user.md")
+	if err := os.WriteFile(userNote, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-exporting into the same non-empty target directory must fail and preserve existing files.
+	if err := UnpackZipToDir(oneMemberZip, outDir); err == nil {
+		t.Fatalf("expected second UnpackZipToDir into non-empty squad dir to fail")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "jsquad", "agents", "lambda.md")); err != nil {
+		t.Fatalf("existing files should be untouched on refused export: %v", err)
+	}
+	if data, err := os.ReadFile(userNote); err != nil || string(data) != "keep me" {
+		t.Fatalf("user file should be preserved on refused export")
+	}
+
+	// Exporting into a fresh empty directory succeeds with only the single member.
+	freshDir := t.TempDir()
+	if err := UnpackZipToDir(oneMemberZip, freshDir); err != nil {
+		t.Fatalf("UnpackZipToDir into empty dir failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(freshDir, "jsquad", "agents", "lambda.md")); !os.IsNotExist(err) {
+		t.Fatalf("fresh export should not contain excluded member lambda.md")
+	}
+}

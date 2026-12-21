@@ -188,6 +188,8 @@
     "skills_label": "Skills vinculadas",
     "skill_origin_link": "URL de origem",
     "skill_origin_bundled": "Incluído",
+    "skill_origin_unsafe": "URL insegura",
+    "unsafe_skill_hint": "Skills marcadas como URL insegura contêm credenciais ou parâmetros de consulta na URL de origem e não podem ser compartilhadas até serem limpas.",
     "copy_to_workspace": "Copiar para espaço",
     "copy_menu_hint": "Escolha o espaço de destino",
     "copy_same_workspace": "Duplicar em {{workspace}}",
@@ -208,7 +210,7 @@
     "choose_archive": "Escolher .squad / .zip",
     "choose_folder": "Escolher pasta",
     "packing_folder": "Empacotando pasta...",
-    "drop_hint": "Solte um arquivo .squad ou .zip aqui",
+    "drop_hint": "Solte um arquivo .squad / .zip ou pasta de squad aqui",
     "replace_file": "Substituir",
     "from_workspace": "de {{workspace}}",
     "file_count_one": "{{count}} arquivo",
@@ -219,6 +221,8 @@
     "select_agent": "Selecione um agente",
     "agent_online": "Online",
     "no_agents": "Ainda não há agentes com runtime ativo neste espaço de trabalho. Conecte um runtime e adicione um agente primeiro.",
+    "no_online_agents": "Nenhum agente está online no momento. Conecte um runtime primeiro para iniciar a importação.",
+    "connect_runtime_cta": "Abrir runtimes",
     "customization_label": "Personalização",
     "customization_hint": "Opcional",
     "customization_placeholder": "ex.: Adapte ao nosso repo Go + Next.js, vincule os agentes ao meu runtime local do Claude e pule a função de BD",
@@ -235,6 +239,7 @@
     "error_too_many_files": "A pasta selecionada contém arquivos demais (máx. 500).",
     "error_invalid_extension": "Escolha um pacote .squad ou .zip.",
     "error_unreadable": "Não foi possível ler os arquivos selecionados.",
-    "error_invalid_github_url": "Informe uma URL válida de repositório do GitHub (ex.: https://github.com/owner/repo)."
+    "error_invalid_github_url": "Informe uma URL válida de repositório do GitHub (ex.: https://github.com/owner/repo).",
+    "error_github_url_credentials": "Remova credenciais, tokens, parâmetros de consulta ou fragmentos da URL do GitHub antes de importar."
   }
 }

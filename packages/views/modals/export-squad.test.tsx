@@ -240,4 +240,43 @@ describe("ExportSquadModal", () => {
     expect(adapter.push).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("disables and excludes skills marked unsafe_source_url with guidance", async () => {
+    const user = userEvent.setup();
+    mocks.preview = {
+      ...PREVIEW,
+      members: PREVIEW.members.map((m) =>
+        m.member_id === "a-dev"
+          ? { ...m, skill_ids: ["sk-1", "sk-unsafe"] }
+          : m,
+      ),
+      skills: [
+        PREVIEW.skills[0]!,
+        {
+          id: "sk-unsafe",
+          name: "token-skill",
+          description: "Has query token",
+          origin_type: "github",
+          source_url: "",
+          unsafe_source_url: true,
+          agent_ids: ["a-dev"],
+        },
+      ],
+    };
+
+    renderModal();
+
+    expect(screen.getByText("Unsafe URL")).toBeInTheDocument();
+    expect(
+      screen.getByText(/cannot be shared until cleaned/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Download .squad" }));
+    await waitFor(() => {
+      expect(mocks.exportSquad).toHaveBeenCalledWith("sq-1", {
+        include_member_keys: ["agent:a-lead", "agent:a-dev", "member:u-1"],
+        include_skill_ids: ["sk-1"],
+      });
+    });
+  });
 });

@@ -3269,6 +3269,7 @@ const SquadExportSkillSchema = z.object({
   description: z.string().default(""),
   origin_type: z.string().default("manual"),
   source_url: z.string().default(""),
+  unsafe_source_url: z.boolean().default(false),
   agent_ids: z.array(z.string()).default([]),
 }).loose();
 

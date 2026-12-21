@@ -188,6 +188,8 @@
     "skills_label": "Skills vinculados",
     "skill_origin_link": "URL de origen",
     "skill_origin_bundled": "Incluido",
+    "skill_origin_unsafe": "URL no segura",
+    "unsafe_skill_hint": "Los skills marcados como URL no segura contienen credenciales o parámetros de consulta en su URL de origen y no pueden compartirse hasta limpiarla.",
     "copy_to_workspace": "Copiar al espacio",
     "copy_menu_hint": "Elige el espacio de destino",
     "copy_same_workspace": "Duplicar en {{workspace}}",
@@ -208,7 +210,7 @@
     "choose_archive": "Elegir .squad / .zip",
     "choose_folder": "Elegir carpeta",
     "packing_folder": "Empaquetando carpeta...",
-    "drop_hint": "Suelta un archivo .squad o .zip aquí",
+    "drop_hint": "Suelta un archivo .squad / .zip o una carpeta de squad aquí",
     "replace_file": "Reemplazar",
     "from_workspace": "desde {{workspace}}",
     "file_count_one": "{{count}} archivo",
@@ -219,6 +221,8 @@
     "select_agent": "Selecciona un agente",
     "agent_online": "En línea",
     "no_agents": "Aún no hay agentes con un runtime activo en este espacio de trabajo. Conecta un runtime y añade un agente primero.",
+    "no_online_agents": "No hay ningún agente en línea en este momento. Conecta primero un runtime para iniciar la importación.",
+    "connect_runtime_cta": "Abrir runtimes",
     "customization_label": "Personalización",
     "customization_hint": "Opcional",
     "customization_placeholder": "p. ej., Adapta el squad a nuestro repo Go + Next.js, vincula los agentes a mi runtime local de Claude y omite el rol de BD",
@@ -235,6 +239,7 @@
     "error_too_many_files": "La carpeta seleccionada contiene demasiados archivos (máximo 500).",
     "error_invalid_extension": "Elige un paquete .squad o .zip.",
     "error_unreadable": "No se pudieron leer los archivos seleccionados.",
-    "error_invalid_github_url": "Introduce una URL válida de repositorio de GitHub (p. ej., https://github.com/owner/repo)."
+    "error_invalid_github_url": "Introduce una URL válida de repositorio de GitHub (p. ej., https://github.com/owner/repo).",
+    "error_github_url_credentials": "Elimina credenciales, tokens, parámetros de consulta o fragmentos de la URL de GitHub antes de importar."
   }
 }

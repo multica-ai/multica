@@ -224,35 +224,212 @@ export async function prepareSquadArchiveFromPickerFiles(
   return prepareSquadArchiveFromEntries(entries);
 }
 
+export interface DroppedFileSystemEntry {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  fullPath?: string;
+  file?: (
+    success: (file: File) => void,
+    error?: (err: unknown) => void,
+  ) => void;
+  createReader?: () => {
+    readEntries: (
+      success: (entries: DroppedFileSystemEntry[]) => void,
+      error?: (err: unknown) => void,
+    ) => void;
+  };
+}
+
+export interface SquadDropDataTransferLike {
+  items?: ArrayLike<{
+    kind?: string;
+    webkitGetAsEntry?: () => DroppedFileSystemEntry | null;
+    getAsFile?: () => File | null;
+  }>;
+  files?: ArrayLike<File>;
+}
+
+function readAllDirectoryEntries(
+  dir: DroppedFileSystemEntry,
+): Promise<DroppedFileSystemEntry[]> {
+  return new Promise((resolve, reject) => {
+    const reader = dir.createReader?.();
+    if (!reader) {
+      resolve([]);
+      return;
+    }
+    const collected: DroppedFileSystemEntry[] = [];
+    const readBatch = () => {
+      reader.readEntries(
+        (batch) => {
+          if (batch.length === 0) {
+            resolve(collected);
+            return;
+          }
+          collected.push(...batch);
+          readBatch();
+        },
+        (err) => reject(err),
+      );
+    };
+    readBatch();
+  });
+}
+
+function readEntryFile(entry: DroppedFileSystemEntry): Promise<File> {
+  return new Promise((resolve, reject) => {
+    if (!entry.file) {
+      reject(new Error("Entry has no file reader"));
+      return;
+    }
+    entry.file(resolve, reject);
+  });
+}
+
+/**
+ * Accepts a browser drag-and-drop DataTransfer containing either a `.squad`/`.zip`
+ * archive, a dragged directory (`FileSystemDirectoryEntry`), or multiple files,
+ * and feeds folders through the exact same packing pipeline as the folder picker.
+ */
+export async function prepareSquadArchiveFromDataTransfer(
+  dataTransfer: SquadDropDataTransferLike | null | undefined,
+): Promise<PreparedSquadArchive | null> {
+  if (!dataTransfer) return null;
+
+  const rawItems = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+  const fsEntries: DroppedFileSystemEntry[] = [];
+  for (const item of rawItems) {
+    if (item.kind && item.kind !== "file") continue;
+    if (typeof item.webkitGetAsEntry === "function") {
+      const entry = item.webkitGetAsEntry();
+      if (entry) fsEntries.push(entry);
+    }
+  }
+
+  const hasDirectory = fsEntries.some((entry) => entry.isDirectory);
+  if (hasDirectory || fsEntries.length > 1) {
+    const collected: SquadFolderEntry[] = [];
+    let totalBytes = 0;
+
+    const visit = async (
+      entry: DroppedFileSystemEntry,
+      parentPrefix: string,
+    ): Promise<PreparedSquadArchiveError | null> => {
+      const relPath = normalizeRelPath(
+        parentPrefix ? `${parentPrefix}/${entry.name}` : entry.name,
+      );
+      if (!relPath || isIgnoredArchiveEntry(relPath)) return null;
+
+      if (entry.isDirectory) {
+        let children: DroppedFileSystemEntry[];
+        try {
+          children = await readAllDirectoryEntries(entry);
+        } catch {
+          return "unreadable";
+        }
+        for (const child of children) {
+          const err = await visit(child, relPath);
+          if (err) return err;
+        }
+        return null;
+      }
+
+      if (!entry.isFile) return null;
+      if (!isSquadMdPath(relPath) && isLikelyBinaryFilePath(relPath)) return null;
+
+      let file: File;
+      try {
+        file = await readEntryFile(entry);
+      } catch {
+        return "unreadable";
+      }
+      if (file.size > MAX_SQUAD_FILE_BYTES) return "too_large";
+      if (collected.length >= MAX_SQUAD_FILE_COUNT) return "too_many_files";
+      totalBytes += file.size;
+      if (totalBytes > MAX_SQUAD_ARCHIVE_BYTES) return "too_large";
+
+      try {
+        collected.push({
+          relativePath: relPath,
+          data: new Uint8Array(await file.arrayBuffer()),
+        });
+      } catch {
+        return "unreadable";
+      }
+      return null;
+    };
+
+    for (const root of fsEntries) {
+      const err = await visit(root, "");
+      if (err) return { ok: false, error: err };
+    }
+    return prepareSquadArchiveFromEntries(collected);
+  }
+
+  if (fsEntries.length === 1 && fsEntries[0]?.isFile) {
+    try {
+      const file = await readEntryFile(fsEntries[0]);
+      return wrapExistingSquadArchive(file);
+    } catch {
+      return { ok: false, error: "unreadable" };
+    }
+  }
+
+  const files = dataTransfer.files ? Array.from(dataTransfer.files) : [];
+  if (files.length === 0) return null;
+  if (
+    files.length > 1 ||
+    files.some((f) => typeof f.webkitRelativePath === "string" && f.webkitRelativePath.includes("/"))
+  ) {
+    return prepareSquadArchiveFromPickerFiles(files);
+  }
+  return wrapExistingSquadArchive(files[0]!);
+}
+
+const EMBEDDED_TOKEN_RE =
+  /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:mat|mul|mdt|mcn)_[0-9a-fA-F]{32,}|sk-[A-Za-z0-9_-]{20,})\b/i;
+
 export type ParsedGitHubSquadUrl =
   | { ok: true; normalizedUrl: string; displayName: string }
-  | { ok: false };
+  | { ok: false; reason: "empty" | "credentials" | "invalid" };
 
 /**
  * Validates a GitHub repository or tree/directory URL pointing at a SQUAD.md
  * package (e.g. https://github.com/owner/repo or .../tree/main/squads/jsquad).
+ * Rejects URLs containing embedded credentials, query strings, fragments, or
+ * sensitive tokens so tokens are never written into an Import Issue.
  */
 export function parseGitHubSquadUrl(raw: string): ParsedGitHubSquadUrl {
   const trimmed = raw.trim();
-  if (!trimmed) return { ok: false };
+  if (!trimmed) return { ok: false, reason: "empty" };
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false };
+    return { ok: false, reason: "invalid" };
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false };
+    return { ok: false, reason: "invalid" };
   }
   const host = parsed.hostname.toLowerCase();
   if (host !== "github.com" && host !== "www.github.com") {
-    return { ok: false };
+    return { ok: false, reason: "invalid" };
+  }
+  if (
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
+    EMBEDDED_TOKEN_RE.test(trimmed)
+  ) {
+    return { ok: false, reason: "credentials" };
   }
   const segments = parsed.pathname
     .replace(/\.git$/i, "")
     .split("/")
     .filter(Boolean);
-  if (segments.length < 2) return { ok: false };
+  if (segments.length < 2) return { ok: false, reason: "invalid" };
 
   const last = segments[segments.length - 1] ?? segments[1]!;
   const displayName =
@@ -261,7 +438,7 @@ export function parseGitHubSquadUrl(raw: string): ParsedGitHubSquadUrl {
       : last;
   return {
     ok: true,
-    normalizedUrl: trimmed,
+    normalizedUrl: `https://github.com/${segments.join("/")}`,
     displayName,
   };
 }
@@ -308,10 +485,18 @@ export function buildSquadImportIssuePayload(input: SquadImportIssueInput): {
       lines.push(`Source workspace: ${input.sourceWorkspaceName}`);
     }
   } else {
+    const validated = parseGitHubSquadUrl(input.source.url);
+    if (!validated.ok) {
+      throw new Error(
+        validated.reason === "credentials"
+          ? "GitHub URL must not contain credentials, tokens, or query parameters."
+          : "Invalid GitHub squad URL.",
+      );
+    }
     lines.push(
       `Import and reconstruct the squad from this GitHub \`SQUAD.md\` blueprint:`,
       "",
-      input.source.url,
+      validated.normalizedUrl,
     );
   }
 
@@ -328,7 +513,7 @@ export function buildSquadImportIssuePayload(input: SquadImportIssueInput): {
     "1. Download and unpack the attached `.squad` archive (or clone/fetch the GitHub repository directory) inside your working directory, then read `SQUAD.md`, `agents/*.md`, and any bundled `skills/`.",
     "2. Inspect this workspace's runtimes, agents, skills, members, and squads before writing.",
     "3. If runtime selection, existing-agent reuse, human role mapping, or skill conflicts need confirmation, ask in one interactive question card (`multica issue question ask`) with recommended defaults and wait for the answer.",
-    "4. Reconstruct skills, agents, and the squad in dependency order, apply any customization requests above, rewrite portable `@handle` mentions to real workspace member/agent mentions, verify with `multica squad briefs`, and post a concise summary comment with the new squad.",
+    "4. Reconstruct skills, agents, and the squad in dependency order, apply any customization requests above, backfill portable `@handle` mentions to real workspace member/agent mentions in both newly created agent instructions (after all member IDs exist, then verify via `multica agent get`) and squad rules, verify with `multica squad briefs`, and post a concise summary comment with a clickable link to the new squad.",
   );
 
   return { title, description: lines.join("\n") };

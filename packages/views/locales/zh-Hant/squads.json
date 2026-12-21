@@ -186,6 +186,8 @@
     "skills_label": "關聯技能",
     "skill_origin_link": "引用連結",
     "skill_origin_bundled": "打包檔案",
+    "skill_origin_unsafe": "連結含憑證",
+    "unsafe_skill_hint": "標記為「連結含憑證」的 skill 來源連結包含權杖或查詢參數，已自動排除；請先清理來源連結後再分享。",
     "copy_to_workspace": "複製到工作區",
     "copy_menu_hint": "選擇目標工作區",
     "copy_same_workspace": "在 {{workspace}} 內複製一份",
@@ -206,7 +208,7 @@
     "choose_archive": "選擇 .squad / .zip",
     "choose_folder": "選擇資料夾",
     "packing_folder": "正在打包資料夾...",
-    "drop_hint": "拖曳 .squad 或 .zip 檔案到此處",
+    "drop_hint": "拖曳 .squad / .zip 檔案或小隊資料夾到此處",
     "replace_file": "替換",
     "from_workspace": "來自 {{workspace}}",
     "file_count_other": "{{count}} 個檔案",
@@ -216,6 +218,8 @@
     "select_agent": "選擇 AI 代理",
     "agent_online": "線上",
     "no_agents": "目前工作區尚無綁定執行環境的 AI 代理，請先連接執行環境並建立代理。",
+    "no_online_agents": "目前沒有線上的 AI 代理，請先連接執行環境再發起匯入。",
+    "connect_runtime_cta": "前往執行環境",
     "customization_label": "客製化需求",
     "customization_hint": "選填",
     "customization_placeholder": "例如：調整為適合 Go + Next.js 專案，成員統一綁定本機 Claude 執行環境，略過 DB 角色",
@@ -232,6 +236,7 @@
     "error_too_many_files": "所選資料夾包含的檔案過多（上限 500 個）。",
     "error_invalid_extension": "請選擇 .squad 或 .zip 格式的小隊套件。",
     "error_unreadable": "無法讀取所選檔案。",
-    "error_invalid_github_url": "請輸入有效的 GitHub 儲存庫連結（例如 https://github.com/owner/repo）。"
+    "error_invalid_github_url": "請輸入有效的 GitHub 儲存庫連結（例如 https://github.com/owner/repo）。",
+    "error_github_url_credentials": "請先移除 GitHub 連結中的帳號憑證、權杖、查詢參數或錨點後再匯入。"
   }
 }

@@ -105,7 +105,15 @@ export function ExportSquadModal({
             .map((m) => m.key),
         ),
     );
-    setSelectedSkillIds((prev) => prev ?? new Set(preview.skills.map((s) => s.id)));
+    setSelectedSkillIds(
+      (prev) =>
+        prev ??
+        new Set(
+          preview.skills
+            .filter((s) => !s.unsafe_source_url)
+            .map((s) => s.id),
+        ),
+    );
   }, [preview]);
 
   const squadName = preview?.squad.name || initialSquadName;
@@ -139,8 +147,16 @@ export function ExportSquadModal({
   );
 
   const selectedVisibleSkillIds = useMemo(
-    () => visibleSkills.filter((s) => activeSkillIds.has(s.id)).map((s) => s.id),
+    () =>
+      visibleSkills
+        .filter((s) => !s.unsafe_source_url && activeSkillIds.has(s.id))
+        .map((s) => s.id),
     [visibleSkills, activeSkillIds],
+  );
+
+  const hasUnsafeVisibleSkills = useMemo(
+    () => visibleSkills.some((s) => s.unsafe_source_url),
+    [visibleSkills],
   );
 
   const selectableMembers = useMemo(
@@ -166,7 +182,8 @@ export function ExportSquadModal({
     });
   };
 
-  const toggleSkill = (skillId: string, checked: boolean) => {
+  const toggleSkill = (skillId: string, checked: boolean, unsafe?: boolean) => {
+    if (unsafe) return;
     setSelectedSkillIds((prev) => {
       const next = new Set(prev ?? []);
       if (checked) next.add(skillId);
@@ -397,8 +414,10 @@ export function ExportSquadModal({
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                     {visibleSkills.map((sk) => {
-                      const checked = activeSkillIds.has(sk.id);
+                      const unsafe = !!sk.unsafe_source_url;
+                      const checked = !unsafe && activeSkillIds.has(sk.id);
                       const external =
+                        !unsafe &&
                         !!sk.source_url &&
                         (sk.origin_type === "github" ||
                           sk.origin_type === "skills_sh" ||
@@ -407,31 +426,48 @@ export function ExportSquadModal({
                         <label
                           key={sk.id}
                           className={cn(
-                            "flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 hover:bg-accent/30",
-                            !checked && "opacity-60",
+                            "flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5",
+                            unsafe
+                              ? "cursor-not-allowed bg-muted/20 opacity-75"
+                              : "cursor-pointer hover:bg-accent/30",
+                            !checked && !unsafe && "opacity-60",
                           )}
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             <Checkbox
                               checked={checked}
-                              disabled={busyAction !== null}
+                              disabled={unsafe || busyAction !== null}
                               onCheckedChange={(val) =>
-                                toggleSkill(sk.id, val === true)
+                                toggleSkill(sk.id, val === true, unsafe)
                               }
                             />
                             <span className="truncate font-mono text-caption text-foreground">
                               {sk.name}
                             </span>
                           </div>
-                          <span className="shrink-0 text-micro text-muted-foreground">
-                            {external
-                              ? t(($) => $.export_dialog.skill_origin_link)
-                              : t(($) => $.export_dialog.skill_origin_bundled)}
+                          <span
+                            className={cn(
+                              "shrink-0 text-micro",
+                              unsafe
+                                ? "font-medium text-warning"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            {unsafe
+                              ? t(($) => $.export_dialog.skill_origin_unsafe)
+                              : external
+                                ? t(($) => $.export_dialog.skill_origin_link)
+                                : t(($) => $.export_dialog.skill_origin_bundled)}
                           </span>
                         </label>
                       );
                     })}
                   </div>
+                  {hasUnsafeVisibleSkills ? (
+                    <p role="status" className="text-caption text-warning">
+                      {t(($) => $.export_dialog.unsafe_skill_hint)}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </>

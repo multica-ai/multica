@@ -14,12 +14,14 @@ import {
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
+import { useWorkspacePresenceMap } from "@multica/core/agents/use-agent-presence";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { isMikaAgent } from "@multica/core/onboarding";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   buildSquadImportIssuePayload,
   parseGitHubSquadUrl,
+  prepareSquadArchiveFromDataTransfer,
   prepareSquadArchiveFromPickerFiles,
   wrapExistingSquadArchive,
   type PreparedSquadArchive,
@@ -28,6 +30,7 @@ import {
 import { issueKeys } from "@multica/core/issues/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Agent } from "@multica/core/types";
+import type { AgentPresenceDetail } from "@multica/core/agents";
 import {
   Dialog,
   DialogContent,
@@ -55,20 +58,28 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function isAgentOnline(agent: Agent): boolean {
-  return agent.status === "idle" || agent.status === "working";
+function isAgentOnline(
+  agent: Agent,
+  presenceByAgent: Map<string, AgentPresenceDetail>,
+): boolean {
+  return presenceByAgent.get(agent.id)?.availability === "online";
 }
 
-function pickDefaultImportAgent(agents: Agent[]): Agent | null {
-  const eligible = agents.filter((a) => !a.archived_at && !!a.runtime_id);
-  if (eligible.length === 0) return null;
-  const onlineMika = eligible.find((a) => isMikaAgent(a) && isAgentOnline(a));
-  if (onlineMika) return onlineMika;
-  const anyMika = eligible.find((a) => isMikaAgent(a));
-  if (anyMika) return anyMika;
-  const firstOnline = eligible.find((a) => isAgentOnline(a));
-  if (firstOnline) return firstOnline;
-  return eligible[0] ?? null;
+function pickDefaultImportAgent(
+  agents: Agent[],
+  presenceByAgent: Map<string, AgentPresenceDetail>,
+): Agent | null {
+  const online = agents
+    .filter(
+      (a) => !a.archived_at && !!a.runtime_id && isAgentOnline(a, presenceByAgent),
+    )
+    .sort((a, b) => {
+      const aMika = isMikaAgent(a) ? 0 : 1;
+      const bMika = isMikaAgent(b) ? 0 : 1;
+      if (aMika !== bMika) return aMika - bMika;
+      return a.name.localeCompare(b.name);
+    });
+  return online[0] ?? null;
 }
 
 export function ImportSquadModal({
@@ -99,23 +110,30 @@ export function ImportSquadModal({
   const { data: agents = [], isPending: agentsLoading } = useQuery(
     agentListOptions(wsId),
   );
+  const { byAgent: presenceByAgent, loading: presenceLoading } =
+    useWorkspacePresenceMap(wsId);
 
   const eligibleAgents = useMemo(() => {
     const active = agents.filter((a) => !a.archived_at && !!a.runtime_id);
     return [...active].sort((a, b) => {
+      const aOnline = isAgentOnline(a, presenceByAgent) ? 0 : 1;
+      const bOnline = isAgentOnline(b, presenceByAgent) ? 0 : 1;
+      if (aOnline !== bOnline) return aOnline - bOnline;
       const aMika = isMikaAgent(a) ? 0 : 1;
       const bMika = isMikaAgent(b) ? 0 : 1;
       if (aMika !== bMika) return aMika - bMika;
-      const aOnline = isAgentOnline(a) ? 0 : 1;
-      const bOnline = isAgentOnline(b) ? 0 : 1;
-      if (aOnline !== bOnline) return aOnline - bOnline;
       return a.name.localeCompare(b.name);
     });
-  }, [agents]);
+  }, [agents, presenceByAgent]);
+
+  const onlineAgents = useMemo(
+    () => eligibleAgents.filter((a) => isAgentOnline(a, presenceByAgent)),
+    [eligibleAgents, presenceByAgent],
+  );
 
   const defaultAgent = useMemo(
-    () => pickDefaultImportAgent(agents),
-    [agents],
+    () => pickDefaultImportAgent(agents, presenceByAgent),
+    [agents, presenceByAgent],
   );
 
   const [mode, setMode] = useState<ImportSourceMode>(initialMode);
@@ -143,10 +161,11 @@ export function ImportSquadModal({
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!selectedAgentId && defaultAgent) {
-      setSelectedAgentId(defaultAgent.id);
+    const selectedStillOnline = onlineAgents.some((a) => a.id === selectedAgentId);
+    if (!selectedStillOnline) {
+      setSelectedAgentId(defaultAgent?.id ?? "");
     }
-  }, [selectedAgentId, defaultAgent]);
+  }, [selectedAgentId, onlineAgents, defaultAgent]);
 
   const bindDirectoryInput = (el: HTMLInputElement | null) => {
     folderInputRef.current = el;
@@ -156,8 +175,8 @@ export function ImportSquadModal({
   };
 
   const selectedAgent = useMemo(
-    () => eligibleAgents.find((a) => a.id === selectedAgentId) ?? defaultAgent,
-    [eligibleAgents, selectedAgentId, defaultAgent],
+    () => onlineAgents.find((a) => a.id === selectedAgentId) ?? defaultAgent,
+    [onlineAgents, selectedAgentId, defaultAgent],
   );
 
   const archiveErrorText = (err: PreparedSquadArchiveError) =>
@@ -192,22 +211,41 @@ export function ImportSquadModal({
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
+    if (preparing || submitting) return;
     setError("");
     setMode("local");
-    setPrepared(wrapExistingSquadArchive(file));
+    setPreparing(true);
+    try {
+      const result = await prepareSquadArchiveFromDataTransfer(e.dataTransfer);
+      if (result) {
+        setPrepared(result);
+      }
+    } finally {
+      setPreparing(false);
+    }
   };
 
   const parsedGithub = useMemo(() => parseGitHubSquadUrl(githubUrl), [githubUrl]);
 
+  const githubInlineError = useMemo(() => {
+    if (mode !== "github" || !githubUrl.trim() || parsedGithub.ok) return "";
+    return parsedGithub.reason === "credentials"
+      ? t(($) => $.import_dialog.error_github_url_credentials)
+      : t(($) => $.import_dialog.error_invalid_github_url);
+  }, [mode, githubUrl, parsedGithub, t]);
+
+  const availabilityLoading = agentsLoading || presenceLoading;
   const hasValidSource =
     mode === "local" ? !!prepared?.ok : parsedGithub.ok;
   const canSubmit =
-    hasValidSource && !!selectedAgent && !preparing && !submitting;
+    hasValidSource &&
+    !!selectedAgent &&
+    !availabilityLoading &&
+    !preparing &&
+    !submitting;
 
   const handleSubmit = async () => {
     if (!canSubmit || !selectedAgent) return;
@@ -239,7 +277,11 @@ export function ImportSquadModal({
         };
       } else {
         if (!parsedGithub.ok) {
-          setError(t(($) => $.import_dialog.error_invalid_github_url));
+          setError(
+            parsedGithub.reason === "credentials"
+              ? t(($) => $.import_dialog.error_github_url_credentials)
+              : t(($) => $.import_dialog.error_invalid_github_url),
+          );
           setSubmitting(false);
           return;
         }
@@ -392,7 +434,7 @@ export function ImportSquadModal({
                   setDragging(true);
                 }}
                 onDragLeave={() => setDragging(false)}
-                onDrop={handleDrop}
+                onDrop={(e) => void handleDrop(e)}
                 className={cn(
                   "rounded-lg border transition-colors",
                   dragging
@@ -477,6 +519,11 @@ export function ImportSquadModal({
                 <p className="text-caption text-muted-foreground">
                   {t(($) => $.import_dialog.github_hint)}
                 </p>
+                {githubInlineError ? (
+                  <p role="alert" className="text-caption text-destructive">
+                    {githubInlineError}
+                  </p>
+                ) : null}
               </div>
             )}
 
@@ -498,10 +545,28 @@ export function ImportSquadModal({
               </span>
             </div>
 
-            {!agentsLoading && eligibleAgents.length === 0 ? (
-              <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-caption text-muted-foreground">
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                <span>{t(($) => $.import_dialog.no_agents)}</span>
+            {!availabilityLoading && onlineAgents.length === 0 ? (
+              <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-caption text-muted-foreground">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    {eligibleAgents.length === 0
+                      ? t(($) => $.import_dialog.no_agents)
+                      : t(($) => $.import_dialog.no_online_agents)}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="shrink-0"
+                  onClick={() => {
+                    onClose();
+                    router.push(wsPaths.runtimes());
+                  }}
+                >
+                  {t(($) => $.import_dialog.connect_runtime_cta)}
+                </Button>
               </div>
             ) : (
               <Popover open={agentPickerOpen} onOpenChange={setAgentPickerOpen}>
@@ -509,7 +574,7 @@ export function ImportSquadModal({
                   render={
                     <button
                       type="button"
-                      disabled={submitting || agentsLoading}
+                      disabled={submitting || availabilityLoading}
                       className="flex h-9 w-full items-center justify-between rounded-input border border-input bg-background px-3 text-left text-label text-foreground transition-colors hover:bg-accent/40 disabled:opacity-50"
                     >
                       {selectedAgent ? (
@@ -522,15 +587,9 @@ export function ImportSquadModal({
                           <span className="truncate font-medium">
                             {selectedAgent.name}
                           </span>
-                          {isAgentOnline(selectedAgent) ? (
-                            <span className="shrink-0 rounded-xs bg-success/12 px-1.5 py-0.5 text-micro text-success">
-                              {t(($) => $.import_dialog.agent_online)}
-                            </span>
-                          ) : (
-                            <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
-                              {t(($) => $.members_tab.status_offline)}
-                            </span>
-                          )}
+                          <span className="shrink-0 rounded-xs bg-success/12 px-1.5 py-0.5 text-micro text-success">
+                            {t(($) => $.import_dialog.agent_online)}
+                          </span>
                         </span>
                       ) : (
                         <span className="text-muted-foreground">
@@ -544,23 +603,29 @@ export function ImportSquadModal({
                 <PopoverContent align="start" className="w-[var(--anchor-width)] p-1">
                   <div className="max-h-56 overflow-y-auto">
                     {eligibleAgents.map((agent) => {
+                      const online = isAgentOnline(agent, presenceByAgent);
                       const active = agent.id === selectedAgent?.id;
                       return (
                         <button
                           key={agent.id}
                           type="button"
+                          disabled={!online}
                           onClick={() => {
+                            if (!online) return;
                             setSelectedAgentId(agent.id);
                             setAgentPickerOpen(false);
                           }}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-label transition-colors hover:bg-accent",
+                            "flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-label transition-colors",
+                            online
+                              ? "hover:bg-accent"
+                              : "cursor-not-allowed opacity-50",
                             active && "bg-accent/60 font-medium",
                           )}
                         >
                           <ActorAvatar actorType="agent" actorId={agent.id} size="xs" />
                           <span className="min-w-0 flex-1 truncate">{agent.name}</span>
-                          {isAgentOnline(agent) ? (
+                          {online ? (
                             <span className="text-micro text-success">
                               {t(($) => $.import_dialog.agent_online)}
                             </span>

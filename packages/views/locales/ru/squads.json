@@ -192,6 +192,8 @@
     "skills_label": "Связанные навыки",
     "skill_origin_link": "Ссылка на источник",
     "skill_origin_bundled": "В пакете",
+    "skill_origin_unsafe": "Небезопасная ссылка",
+    "unsafe_skill_hint": "Навыки с пометкой «Небезопасная ссылка» содержат учётные данные или параметры запроса в URL источника и исключены до очистки ссылки.",
     "copy_to_workspace": "Копировать в пространство",
     "copy_menu_hint": "Выберите целевое пространство",
     "copy_same_workspace": "Дублировать в «{{workspace}}»",
@@ -212,7 +214,7 @@
     "choose_archive": "Выбрать .squad / .zip",
     "choose_folder": "Выбрать папку",
     "packing_folder": "Упаковка папки...",
-    "drop_hint": "Перетащите файл .squad или .zip сюда",
+    "drop_hint": "Перетащите файл .squad / .zip или папку команды сюда",
     "replace_file": "Заменить",
     "from_workspace": "из «{{workspace}}»",
     "file_count_one": "{{count}} файл",
@@ -225,6 +227,8 @@
     "select_agent": "Выберите агента",
     "agent_online": "В сети",
     "no_agents": "В этом рабочем пространстве пока нет агентов с активной средой выполнения. Сначала подключите среду и добавьте агента.",
+    "no_online_agents": "Сейчас нет агентов в сети. Сначала подключите среду выполнения, чтобы запустить импорт.",
+    "connect_runtime_cta": "Открыть среды",
     "customization_label": "Пожелания по адаптации",
     "customization_hint": "Необязательно",
     "customization_placeholder": "Например: адаптируй под наш репозиторий Go + Next.js, привяжи агентов к моей локальной среде Claude и пропусти роль БД",
@@ -241,6 +245,7 @@
     "error_too_many_files": "В выбранной папке слишком много файлов (максимум 500).",
     "error_invalid_extension": "Выберите пакет в формате .squad или .zip.",
     "error_unreadable": "Не удалось прочитать выбранные файлы.",
-    "error_invalid_github_url": "Введите корректную ссылку на репозиторий GitHub (например, https://github.com/owner/repo)."
+    "error_invalid_github_url": "Введите корректную ссылку на репозиторий GitHub (например, https://github.com/owner/repo).",
+    "error_github_url_credentials": "Удалите учётные данные, токены, параметры запроса или фрагмент из ссылки GitHub перед импортом."
   }
 }

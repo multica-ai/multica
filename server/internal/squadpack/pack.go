@@ -318,7 +318,8 @@ func WriteZip(w io.Writer, bp Blueprint) error {
 }
 
 // UnpackZipToDir safely extracts a .squad ZIP archive into destDir, rejecting
-// zip-slip paths, symlinks, and oversized payloads.
+// zip-slip paths, symlinks, oversized payloads, and non-empty target squad
+// directories (so stale files from an earlier export are never mixed in).
 func UnpackZipToDir(zipBytes []byte, destDir string) error {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
@@ -331,9 +332,13 @@ func UnpackZipToDir(zipBytes []byte, destDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(absDest, 0o755); err != nil {
-		return err
+
+	type stagedFile struct {
+		target string
+		data   []byte
 	}
+	staged := make([]stagedFile, 0, len(zr.File))
+	targetRoots := make(map[string]struct{})
 
 	var totalBytes int64
 	for _, f := range zr.File {
@@ -351,9 +356,15 @@ func UnpackZipToDir(zipBytes []byte, destDir string) error {
 		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 			return fmt.Errorf("path escapes output directory: %s", f.Name)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
+
+		// Track the top-level squad folder (or absDest itself for flat archives)
+		// so we refuse to write into a non-empty target directory.
+		if slash := strings.IndexByte(f.Name, '/'); slash > 0 {
+			targetRoots[filepath.Join(absDest, filepath.FromSlash(f.Name[:slash]))] = struct{}{}
+		} else {
+			targetRoots[absDest] = struct{}{}
 		}
+
 		rc, err := f.Open()
 		if err != nil {
 			return err
@@ -368,7 +379,44 @@ func UnpackZipToDir(zipBytes []byte, destDir string) error {
 		if totalBytes > MaxExtractBytes {
 			return fmt.Errorf("squad archive exceeds %d byte extraction limit", MaxExtractBytes)
 		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
+		staged = append(staged, stagedFile{target: target, data: data})
+	}
+
+	// Refuse to write into any non-empty target squad directory so stale files
+	// from an earlier export are never left behind and user files stay intact.
+	sortedRoots := make([]string, 0, len(targetRoots))
+	for root := range targetRoots {
+		sortedRoots = append(sortedRoots, root)
+	}
+	sort.Strings(sortedRoots)
+	for _, root := range sortedRoots {
+		info, statErr := os.Stat(root)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return statErr
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("target path %q already exists and is not a directory; choose a new empty directory", root)
+		}
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			return readErr
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("target squad directory %q is not empty; choose an empty directory to avoid mixing stale files", root)
+		}
+	}
+
+	if err := os.MkdirAll(absDest, 0o755); err != nil {
+		return err
+	}
+	for _, item := range staged {
+		if err := os.MkdirAll(filepath.Dir(item.target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(item.target, item.data, 0o644); err != nil {
 			return err
 		}
 	}
@@ -376,11 +424,28 @@ func UnpackZipToDir(zipBytes []byte, destDir string) error {
 }
 
 func renderAgentMarkdown(m Member) (string, error) {
+	cleanSkills := make([]string, 0, len(m.Skills))
+	for _, ref := range m.Skills {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			validated, err := ValidateExternalSkillURL(trimmed)
+			if err != nil {
+				return "", fmt.Errorf("invalid external skill reference: %w", err)
+			}
+			cleanSkills = append(cleanSkills, validated)
+		} else {
+			cleanSkills = append(cleanSkills, trimmed)
+		}
+	}
 	fm := agentFrontmatter{
 		Name:                 m.Name,
 		Description:          strings.TrimSpace(m.Description),
 		Avatar:               PortableAvatar(m.Avatar),
-		Skills:               m.Skills,
+		Skills:               cleanSkills,
 		ConversationStarters: m.ConversationStarters,
 	}
 	return renderFrontmatterDoc(fm, m.Instructions)

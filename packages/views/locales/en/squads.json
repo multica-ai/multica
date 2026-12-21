@@ -188,6 +188,8 @@
     "skills_label": "Linked skills",
     "skill_origin_link": "Source URL",
     "skill_origin_bundled": "Bundled",
+    "skill_origin_unsafe": "Unsafe URL",
+    "unsafe_skill_hint": "Skills marked Unsafe URL contain credentials or query parameters in their source URL and cannot be shared until cleaned.",
     "copy_to_workspace": "Copy to workspace",
     "copy_menu_hint": "Choose target workspace",
     "copy_same_workspace": "Duplicate in {{workspace}}",
@@ -208,7 +210,7 @@
     "choose_archive": "Choose .squad / .zip",
     "choose_folder": "Choose folder",
     "packing_folder": "Packing folder...",
-    "drop_hint": "Drop a .squad or .zip file here",
+    "drop_hint": "Drop a .squad / .zip file or squad folder here",
     "replace_file": "Replace",
     "from_workspace": "from {{workspace}}",
     "file_count_one": "{{count}} file",
@@ -219,6 +221,8 @@
     "select_agent": "Select an agent",
     "agent_online": "Online",
     "no_agents": "No agents with an active runtime in this workspace yet. Connect a runtime and add an agent first.",
+    "no_online_agents": "No agents are online right now. Connect a runtime first to start an agent-driven import.",
+    "connect_runtime_cta": "Open runtimes",
     "customization_label": "Customization",
     "customization_hint": "Optional",
     "customization_placeholder": "e.g. Adapt to our Go + Next.js repo, bind all agents to my local Claude runtime, and skip the DB role",
@@ -235,6 +239,7 @@
     "error_too_many_files": "Selected folder contains too many files (max 500).",
     "error_invalid_extension": "Please choose a .squad or .zip package.",
     "error_unreadable": "Could not read the selected files.",
-    "error_invalid_github_url": "Enter a valid GitHub repository URL (e.g. https://github.com/owner/repo)."
+    "error_invalid_github_url": "Enter a valid GitHub repository URL (e.g. https://github.com/owner/repo).",
+    "error_github_url_credentials": "Remove embedded credentials, tokens, query parameters, or fragments from the GitHub URL before importing."
   }
 }

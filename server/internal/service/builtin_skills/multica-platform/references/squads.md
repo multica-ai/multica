@@ -367,14 +367,29 @@ or a GitHub URL (with optional user customization):
      - Bundled local directories (`./skills/<slug>`):
        `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
      - Record the resolved skill UUIDs (new or reused).
-   - **Agents second**:
-     - Strip YAML frontmatter from each `agents/<handle>.md` and apply any user
-       customizations to the body. Write each body to a UTF-8 file inside your
-       working directory and pass `--instructions-file` (never inline long
-       Markdown):
+   - **Agents second (two-pass for cross-member mentions)**:
+     - **Pass 1 — create or map all agents first**: strip YAML frontmatter from
+       each `agents/<handle>.md`, apply any user customizations to the body,
+       write each draft to a UTF-8 file inside your working directory, and
+       create each agent with `--instructions-file` (never inline long Markdown):
        `multica agent create --name "<name>" --runtime-id <runtime-id> --description "<desc>" --instructions-file ./agent-<handle>.md --public-to-workspace --output json`
      - Attach each agent's resolved skills:
        `multica agent skills add <agent-id> --skill-ids <skill-id>,<skill-id>`
+     - Record the complete roster map (`handle -> { id, name, type }`) for every
+       created/reused agent and mapped human member.
+     - **Pass 2 — backfill member mentions & read back**: because agent A's
+       instructions may reference agent B (created after A) or a mapped human
+       slot via portable `@handle`, do NOT leave plain `@handle` handoff tokens
+       inside newly created agent instructions (plain `@handle` will not wake
+       other agents). Once all member IDs exist, rewrite every portable
+       `@handle` in each newly created agent's instructions into the real
+       mention link (`[@Name](mention://agent/<uuid>)` or
+       `[@Name](mention://member/<uuid>)`), write to `./agent-<handle>-final.md`,
+       and run:
+       `multica agent update <agent-id> --instructions-file ./agent-<handle>-final.md --output json`
+       Then read back with `multica agent get <agent-id> --output json` to
+       confirm the stored instructions contain the real `mention://` links and
+       zero unresolved squad `@handle` handoffs.
    - **Squad third**:
      - Strip YAML frontmatter from `SQUAD.md`, apply any user customizations,
        and replace portable `@handle` references with real mention links for the
@@ -389,13 +404,19 @@ or a GitHub URL (with optional user customization):
 
 5. **Verify, clean up temp files, and deliver**:
    - Run `multica squad briefs <squad-id>` to verify the rendered roster, roles,
-     skills, and instructions have no broken links or missing members.
+     skills, and instructions have no broken links or missing members, and
+     confirm your Pass 2 `multica agent get` readbacks showed all member
+     instructions carry real `mention://` links.
    - Remove temporary files from your working directory (`./squad-import`,
      `./agent-*.md`, `./squad-rules.md`).
-   - Post a concise delivery comment listing the new squad (name and ID),
-     created/reused agents and skills, customizations applied, and any manual
-     follow-ups noted in the blueprint (such as connecting apps or creating
-     custom issue statuses). Set the issue to `in_review`.
+   - Post a concise delivery comment containing a clickable link to the new
+     squad page (`[<Squad Name>](/<workspace-slug>/squads/<squad-id>)` — look up
+     `<workspace-slug>` from `multica workspace list --output json`; do NOT use
+     `mention://squad/<squad-id>` in the delivery comment, because a squad
+     mention wakes the new squad's leader), plus created/reused agents and
+     skills, customizations applied, and any manual follow-ups noted in the
+     blueprint (such as connecting apps or creating custom issue statuses). Set
+     the issue to `in_review`.
 
 ## Common wrong assumptions
 
