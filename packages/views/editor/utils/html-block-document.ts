@@ -102,7 +102,11 @@ const BRIDGE_SCRIPT = [
   // Reposition the focused control or fragment after the host lifts its
   // clip. Keep DOM access inside the sandbox, including for named anchors.
   "if(m.type==='reveal'){var t=document.activeElement;",
-  "if(!t||t===document.body||t.tagName==='A'&&t.hash===window.location.hash)t=document.querySelector(':target')||t;",
+  "var hash=window.location.hash;",
+  "if(hash&&(!t||t===document.body||t.tagName==='A'&&t.hash===hash)){",
+  "t=document.querySelector(':target');",
+  "if(!t)try{var name=decodeURIComponent(hash.slice(1));",
+  "t=Array.from(document.getElementsByName(name)).find(function(a){return a.tagName==='A'})}catch(_){}}",
   "if(t&&t!==document.body)t.scrollIntoView({block:'nearest',behavior:'instant'})}});",
   "var failed=false;",
   "window.addEventListener('error',function(e){if(failed)return;var t=e.target;",

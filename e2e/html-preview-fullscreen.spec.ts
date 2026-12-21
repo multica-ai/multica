@@ -212,7 +212,9 @@ test.describe("HTML preview fullscreen", () => {
       <button id="first" style="position:absolute;top:440px;left:50%;transform:translateX(-50%)">Start</button>
       <div style="height:1800px"></div>
       <input id="last" aria-label="Notes"><section id="summary">Summary</section>
-      <a href="#summary" style="position:absolute;top:0;right:0">Jump</a>`;
+      <a name="legacy-anchor">Details</a>
+      <a href="#summary" style="position:absolute;top:0;right:0">Jump</a>
+      <a href="#legacy-anchor" style="position:absolute;top:0;left:0">Legacy</a>`;
     const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
     await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
     const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
@@ -235,6 +237,77 @@ test.describe("HTML preview fullscreen", () => {
     await expect(last).toBeInViewport();
     await expect(preview.locator("#summary")).toBeInViewport();
     await expect(last).toHaveValue("Keep me");
+    await less.click();
+    await expect(block).toHaveCSS("height", "754px");
+    await preview.getByText("Legacy").click();
+    await expect(less).toBeVisible();
+    // An element can be in the iframe viewport but far below the outer page.
+    const details = preview.getByText("Details");
+    await expect.poll(async () => (await details.boundingBox())!.y).toBeLessThan(page.viewportSize()!.height);
+    await expect(details).toBeInViewport();
+  });
+
+  test("collapsing a comment exposes the header without moving an already visible one", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1360 });
+    const issue = await api.createIssue("Collapse a long report");
+    const source = '<style>body{margin:0}</style><main style="height:2000px"></main>';
+    const comment = await api.createComment(issue.id, [
+      "Introduction.\n\n".repeat(12), "```html", source, "```", "\nFollowing text.\n\n".repeat(20),
+    ].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    const header = block.locator("[data-dynamic-block-header]");
+    const more = block.getByRole("button", { name: "Show all" });
+    const less = block.getByRole("button", { name: "Show less" });
+    await more.click();
+    await expect(block).toHaveCSS("height", "2082px");
+    await less.scrollIntoViewIfNeeded();
+    await expect(header).not.toBeInViewport();
+    await less.click();
+    await expect(block).toHaveCSS("height", "754px");
+    // A sticky author bar can cover a header that is geometrically in view.
+    await expect(header).toBeInViewport();
+    expect(await header.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.right - 16, r.top + r.height / 2));
+    })).toBe(true);
+
+    await block.frameLocator("iframe").locator("main").evaluate((el) => { el.style.height = "760px"; });
+    await more.click();
+    await expect(block).toHaveCSS("height", "842px");
+    await block.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(less).toBeInViewport();
+    const top = (await header.boundingBox())!.y;
+    await less.click();
+    await expect(block).toHaveCSS("height", "754px");
+    expect((await header.boundingBox())!.y).toBeCloseTo(top, 0);
+  });
+
+  test("fullscreen adds no disclosure row to a tall report's source or error panel", async ({ page }) => {
+    const issue = await api.createIssue("Inactive tall HTML preview");
+    const source = '<style>body{margin:0}</style><main style="height:900px"><button onclick="throw Error(123)">Fail</button></main>';
+    const comment = await api.createComment(issue.id, ["```html", source, "```"].join("\n"));
+    await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+    const block = page.locator(`[data-comment-content="${comment.id}"] [data-dynamic-block="html"]`);
+    const verifyHeight = async () => {
+      const before = (await block.boundingBox())!.height;
+      await block.getByRole("button", { name: "Fullscreen" }).click();
+      await expect(page.getByRole("dialog").locator("iframe")).toBeVisible();
+      expect((await block.boundingBox())!.height).toBe(before);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect((await block.boundingBox())!.height).toBe(before);
+    };
+    await block.getByRole("button", { name: "Show all" }).click();
+    await expect(block).toHaveCSS("height", "982px");
+    await block.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(block.locator("pre")).toBeVisible();
+    await verifyHeight();
+    await block.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(block.getByRole("button", { name: "Show less" })).toBeVisible();
+    await block.frameLocator("iframe").getByText("Fail").click();
+    await expect(block.getByRole("button", { name: "Copy error" })).toBeVisible();
+    await verifyHeight();
   });
 
   test("an expanded preview keeps its input and disclosure state across column reflow", async ({ page }) => {

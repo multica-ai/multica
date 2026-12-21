@@ -28,6 +28,7 @@ describe("HTML block bridge", () => {
     const window = {
       innerWidth: 640,
       innerHeight: initial,
+      location: { hash: "" },
       addEventListener(type: string, listener: (event?: unknown) => void) {
         // load has both a capture listener and a final measurement.
         const previous = listeners.get(type);
@@ -38,6 +39,7 @@ describe("HTML block bridge", () => {
       },
     };
     let measure!: () => void;
+    const getElementsByName = vi.fn();
     runInNewContext(__HTML_BLOCK_BRIDGE__, {
       parent,
       window,
@@ -51,6 +53,8 @@ describe("HTML block bridge", () => {
       document: {
         readyState: "complete",
         body: { children: [] },
+        querySelector: () => null,
+        getElementsByName,
         createRange: () => ({
           selectNodeContents: () => {},
           getBoundingClientRect: () => ({ width: 100, height: bottom, bottom }),
@@ -59,6 +63,7 @@ describe("HTML block bridge", () => {
       getComputedStyle: () => ({}),
     });
     return {
+      getElementsByName,
       listeners,
       parent,
       window,
@@ -69,6 +74,16 @@ describe("HTML block bridge", () => {
       flush() { while (frames.length) frames.shift()!(); },
     };
   }
+
+  it("reveals a named anchor when the browser has no :target match", () => {
+    const { listeners, parent, window, getElementsByName } = bridge();
+    const anchor = { tagName: "A", scrollIntoView: vi.fn() };
+    window.location.hash = "#last%20row";
+    getElementsByName.mockReturnValue([{ tagName: "INPUT" }, anchor]);
+    listeners.get("message")!({ source: parent, data: { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "reveal" } });
+    expect(getElementsByName).toHaveBeenCalledWith("last row");
+    expect(anchor.scrollIntoView).toHaveBeenCalledOnce();
+  });
 
   it("ignores deferred resize notifications without swallowing the first script error", () => {
     const { listeners, parent, window } = bridge();

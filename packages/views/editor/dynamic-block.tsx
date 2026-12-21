@@ -199,7 +199,7 @@ export function DynamicBlock({
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const active = view === "preview" && !error;
-  const overflowing = kind === "html" && (bodyHeight ?? 0) > HTML_BLOCK_COLLAPSE_AT_PX;
+  const overflowing = active && kind === "html" && (bodyHeight ?? 0) > HTML_BLOCK_COLLAPSE_AT_PX;
   const collapsed = overflowing && !expanded;
   const Icon = KIND_ICON[kind];
   const kindLabel = KIND_LABEL[kind];
@@ -237,7 +237,9 @@ export function DynamicBlock({
       data-dynamic-block-view={editing ? view : undefined}
       // No outer margin: the lazy shell around the block owns that spacing.
       className={cn(
-        "group/dynamic-block relative flex flex-col overflow-hidden rounded-lg border border-border/90 bg-surface dark:border-surface-border/85",
+        // A scroll container here would absorb the header's scroll margin
+        // before it reaches the timeline on collapse.
+        "group/dynamic-block relative flex flex-col overflow-clip rounded-lg border border-border/90 bg-surface dark:border-surface-border/85",
         error && view === "preview" && "border-destructive/35",
         editing?.selected && "outline-2 outline-offset-2 outline-brand",
         className,
@@ -600,7 +602,11 @@ function HtmlDisclosure({
     const to = collapsed ? clip.scrollHeight : HTML_BLOCK_CLIP_PX;
     onExpandedChange(collapsed);
     if (!collapsed) {
-      clip.closest("[data-dynamic-block]")?.scrollIntoView?.({ block: "start" });
+      // Align only the toolbar. An already visible toolbar stays put even
+      // when the expanded document extends well past the viewport.
+      clip.closest("[data-dynamic-block]")
+        ?.querySelector("[data-dynamic-block-header]")
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     if (!prefersReducedMotion() && clip.animate) {
       clip.animate(
