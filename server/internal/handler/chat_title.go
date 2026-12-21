@@ -162,7 +162,7 @@ func (h *Handler) generateChatSessionTitle(ctx context.Context, sessionID pgtype
 	// DefaultModel() is used implicitly by GenerateText when model == "": a
 	// deployment configures MULTICA_LLM_DEFAULT_MODEL (or the built-in
 	// gpt-6-luna fallback) — no model is threaded through from the frontend.
-	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, sourceText)
+	raw, err := h.LLM.GenerateText(ctx, "", chatTitleSystemPrompt, chatTitleSourceText(sourceText))
 	if err != nil {
 		return db.ChatSession{}, false, err
 	}
@@ -214,6 +214,35 @@ func chatTitleAnswer(raw string) string {
 		text = strings.TrimSpace(answer)
 	}
 	return text
+}
+
+// The title model sees at most chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+// runes of the opening message. A long first message is usually pasted code or
+// a log with the actual request at one end: "help me with this error:" above
+// it, or "why does this panic?" below it. Python tracebacks end with the
+// error; Java exceptions start with it. Keeping both ends preserves those
+// signals while still bounding the tokens and latency spent on a title.
+const (
+	chatTitleSourceHeadRunes = 1000
+	chatTitleSourceTailRunes = 1000
+	chatTitleSourceMaxRunes  = chatTitleSourceHeadRunes + chatTitleSourceTailRunes
+)
+
+// chatTitleSourceSeparator marks the elided middle. The line breaks keep the
+// head's last line from reading as one sentence with the tail's first line.
+const chatTitleSourceSeparator = "\n…\n"
+
+// chatTitleSourceText returns sourceText unchanged when it fits in
+// chatTitleSourceMaxRunes; otherwise it keeps the head and tail joined by
+// chatTitleSourceSeparator. Cuts fall on rune boundaries.
+func chatTitleSourceText(sourceText string) string {
+	runes := []rune(sourceText)
+	if len(runes) <= chatTitleSourceMaxRunes {
+		return sourceText
+	}
+	head := string(runes[:chatTitleSourceHeadRunes])
+	tail := string(runes[len(runes)-chatTitleSourceTailRunes:])
+	return head + chatTitleSourceSeparator + tail
 }
 
 // chatTitleLabelPrefixes are leading labels a model sometimes prepends despite
