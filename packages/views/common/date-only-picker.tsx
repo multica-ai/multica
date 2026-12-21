@@ -9,7 +9,7 @@ import {
 } from "@multica/core/issues/date";
 import { isNaturalTimePrefix, parseNaturalDateOnly } from "@multica/core/time/natural";
 import { isImeComposing } from "@multica/core/utils";
-import { CalendarClock, Check, CornerDownLeft, X } from "@multica/ui/icons";
+import { CalendarClock, Check, X } from "@multica/ui/icons";
 import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
 import {
   Popover,
@@ -225,27 +225,23 @@ export function DateOnlyPopoverBody({
                   type="button"
                   onMouseEnter={() => setNavState({ query, index })}
                   onClick={() => onSelect(candidate.dateOnly)}
-                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-body transition-colors ${
+                  className={`flex w-full flex-col rounded-md px-2 py-1 text-left text-body transition-colors ${
                     isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60"
                   }`}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">
+                  <span className="flex w-full items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">
                       {formatCandidate(candidate.dateOnly, candidate.date)}
                     </span>
-                    {note && (
-                      <span className="block truncate text-caption text-muted-foreground">
-                        {note}
-                      </span>
-                    )}
+                    <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
+                      {candidate.dateOnly}
+                    </span>
                   </span>
-                  <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
-                    {candidate.dateOnly}
-                  </span>
-                  <CornerDownLeft
-                    aria-hidden="true"
-                    className={`size-3 shrink-0 text-muted-foreground ${isActive ? "" : "invisible"}`}
-                  />
+                  {note && (
+                    <span className="block w-full truncate text-caption text-muted-foreground">
+                      {note}
+                    </span>
+                  )}
                 </button>
               );
             })}

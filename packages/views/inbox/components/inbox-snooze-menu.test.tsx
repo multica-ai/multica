@@ -226,46 +226,47 @@ describe("InboxSnoozeMenu", () => {
     expect(onSnooze).toHaveBeenCalledWith(new Date(2026, 11, 20, 9, 0));
   });
 
-  it("reserves the trailing Enter icon slot and truncates labels on every row to avoid hover reflow", async () => {
+  it("widens the menu, truncates every row label, and omits trailing Enter icons to avoid hover reflow", async () => {
     renderWithI18n(<Harness onCancel={vi.fn()} onUnsnooze={vi.fn()} />);
     const menu = await screen.findByRole("menu");
-    expect(SNOOZE_MENU_CLASS).toContain("w-96");
-    expect(menu.className).toContain("w-96");
+    expect(SNOOZE_MENU_CLASS).toContain("w-88");
+    expect(menu.className).toContain("w-88");
 
     const items = screen.getAllByRole("menuitem");
     expect(items.length).toBeGreaterThan(2);
 
-    // Every row mounts the trailing Enter icon (invisible while inactive) and
-    // keeps its primary label single-line truncated.
+    // Every row keeps its primary label single-line truncated and renders no
+    // trailing Enter icon (highlight alone indicates the active choice).
     for (const item of items) {
-      const enterIcon = item.querySelector("svg.icon-corner-down-left");
-      expect(enterIcon).not.toBeNull();
-      expect(enterIcon).toHaveClass("invisible");
+      expect(item.querySelector("svg.icon-corner-down-left")).toBeNull();
       expect(item.querySelector(".truncate")).not.toBeNull();
     }
 
-    // Hovering a row only flips visibility on that row's reserved Enter icon
-    // without adding/removing icons on any row.
+    // Hovering a row only toggles the active background class without
+    // inserting or removing any icon nodes.
     fireEvent.mouseEnter(items[2]!);
     items.forEach((item, index) => {
-      const enterIcon = item.querySelector("svg.icon-corner-down-left");
-      expect(enterIcon).not.toBeNull();
+      expect(item.querySelector("svg.icon-corner-down-left")).toBeNull();
       if (index === 2) {
-        expect(enterIcon).not.toHaveClass("invisible");
+        expect(item).toHaveClass("bg-menu-item-hover");
       } else {
-        expect(enterIcon).toHaveClass("invisible");
+        expect(item).not.toHaveClass("bg-menu-item-hover");
       }
     });
 
-    // Typed candidates keep the same reserved Enter icon invariant.
+    // Typed candidates follow the same layout invariant without trailing icons.
     vi.setSystemTime(new Date(2026, 11, 20, 2, 18));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "next monday" } });
     const typedItems = screen.getAllByRole("menuitem");
-    expect(typedItems[0]!.querySelector("svg.icon-corner-down-left")).not.toHaveClass("invisible");
-    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).toHaveClass("invisible");
+    expect(typedItems[0]).toHaveClass("bg-menu-item-hover");
+    expect(typedItems[1]).not.toHaveClass("bg-menu-item-hover");
+    expect(typedItems[0]!.querySelector("svg.icon-corner-down-left")).toBeNull();
+    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).toBeNull();
+
     fireEvent.mouseEnter(typedItems[1]!);
-    expect(typedItems[0]!.querySelector("svg.icon-corner-down-left")).toHaveClass("invisible");
-    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).not.toHaveClass("invisible");
+    expect(typedItems[0]).not.toHaveClass("bg-menu-item-hover");
+    expect(typedItems[1]).toHaveClass("bg-menu-item-hover");
+    expect(typedItems[1]!.querySelector("svg.icon-corner-down-left")).toBeNull();
   });
 });

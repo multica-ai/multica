@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { isImeComposing } from "@multica/core/utils";
-import { CalendarDays, Clock, CornerDownLeft, Undo2, X } from "@multica/ui/icons";
+import { CalendarDays, Clock, Undo2, X } from "@multica/ui/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,26 +12,12 @@ import { dropdownPrimitives, type MenuPrimitives } from "../../common/menu-primi
 import { useT } from "../../i18n";
 import { openSnoozeDialog, useSnoozeChoices } from "./use-snooze-choices";
 
-export const SNOOZE_MENU_CLASS = "w-96 max-w-[calc(100vw-1rem)]";
+export const SNOOZE_MENU_CLASS = "w-88 max-w-[calc(100vw-1rem)]";
 
 const SNOOZE_ROW_CLASS =
   "relative flex w-full cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors outline-hidden select-none hover:bg-menu-item-hover hover:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
 const SNOOZE_ROW_ACTIVE_CLASS = "bg-menu-item-hover text-menu-item-hover-foreground";
-
-/**
- * Always reserve the trailing Enter indicator's width (matching PickerItem's
- * invisible checkmark pattern) so hovering or arrow-navigating a row never
- * shifts timestamps horizontally or causes labels to wrap and jump row height.
- */
-function SnoozeEnterIcon({ active }: { active: boolean }) {
-  return (
-    <CornerDownLeft
-      aria-hidden="true"
-      className={`size-3.5 shrink-0 text-muted-foreground ${active ? "" : "invisible"}`}
-    />
-  );
-}
 
 interface SnoozeActions {
   onSnooze: (until: Date) => void;
@@ -252,7 +238,6 @@ export function SnoozeMenuItems({
                 </span>
               )}
             </span>
-            <SnoozeEnterIcon active={isActive} />
           </button>
         );
       })}
@@ -284,7 +269,6 @@ export function SnoozeMenuItems({
               >
                 <X className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.cancel)}</span>
-                <SnoozeEnterIcon active={isActive} />
               </button>
             );
           })()}
@@ -304,7 +288,6 @@ export function SnoozeMenuItems({
               >
                 <Undo2 className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.unsnooze)}</span>
-                <SnoozeEnterIcon active={isActive} />
               </button>
             );
           })()}
@@ -332,7 +315,6 @@ export function SnoozeMenuItems({
             <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
               {hint}
             </span>
-            <SnoozeEnterIcon active={isActive} />
           </button>
         );
       })}
@@ -352,7 +334,6 @@ export function SnoozeMenuItems({
           >
             <CalendarDays className="size-3.5 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.pick_time)}</span>
-            <SnoozeEnterIcon active={isActive} />
           </button>
         );
       })()}

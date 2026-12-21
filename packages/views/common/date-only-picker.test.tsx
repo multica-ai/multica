@@ -27,13 +27,14 @@ describe("date picker progressive disclosure", () => {
     await waitFor(() => expect(screen.queryByRole("grid")).not.toBeInTheDocument());
   });
 
-  it("reserves the trailing Enter icon slot across candidate rows so dates stay aligned on hover", async () => {
+  it("omits trailing Enter icons and places disambiguation notes on a full-width second line", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20, 12, 0)); // Sunday
+    const onChange = vi.fn();
     renderWithI18n(
       <DateOnlyPicker
         value={null}
-        onChange={vi.fn()}
+        onChange={onChange}
         icon={<span />}
         placeholder="Due date"
         emptyLabel="No due date"
@@ -45,16 +46,24 @@ describe("date picker progressive disclosure", () => {
 
     const first = screen.getByText("2026-12-21").closest("button")!;
     const second = screen.getByText("2026-12-28").closest("button")!;
-    const firstIcon = first.querySelector("svg.icon-corner-down-left");
-    const secondIcon = second.querySelector("svg.icon-corner-down-left");
 
-    expect(firstIcon).not.toBeNull();
-    expect(secondIcon).not.toBeNull();
-    expect(firstIcon).not.toHaveClass("invisible");
-    expect(secondIcon).toHaveClass("invisible");
+    expect(first.querySelector("svg.icon-corner-down-left")).toBeNull();
+    expect(second.querySelector("svg.icon-corner-down-left")).toBeNull();
+    expect(first).toHaveClass("bg-accent");
+    expect(second).not.toHaveClass("bg-accent");
+
+    // Auxiliary disambiguation note spans the full row width below the date line.
+    const firstNote = screen.getByText("Tomorrow (start of next week)");
+    const secondNote = screen.getByText("Following Monday");
+    expect(firstNote.parentElement).toBe(first);
+    expect(secondNote.parentElement).toBe(second);
 
     fireEvent.mouseEnter(second);
-    expect(firstIcon).toHaveClass("invisible");
-    expect(secondIcon).not.toHaveClass("invisible");
+    expect(first).not.toHaveClass("bg-accent");
+    expect(second).toHaveClass("bg-accent");
+    expect(second.querySelector("svg.icon-corner-down-left")).toBeNull();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("2026-12-28");
   });
 });
