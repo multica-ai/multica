@@ -23,7 +23,9 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica 完整实现了标准 MCP **OAuth 2.1** 协议，包括 RFC 9728 受保护资源元数据、RFC 8414 授权服务器元数据、RFC 7591 动态客户端注册（支持 HTTPS、回环 `http://127.0.0.1` / `localhost` 以及 RFC 8252 合法原生自定义 scheme）、PKCE `S256` 与 Refresh Token 轮换重放检测。首次连接时客户端会自动打开浏览器进入 Multica 授权确认页，无需手动粘贴静态密钥。
 
-自建客户端在注册、授权和换取令牌时，请始终使用完全相同的 `redirect_uri`，包括中文域名的写法。Multica 会在授权时重新校验本次使用的回调地址。如果该地址被拒绝，请先注册有效的回调地址，再重新连接。
+自建客户端在注册、授权和换取令牌时，请始终使用完全相同的 `redirect_uri`，包括中文域名的写法。Multica 会在授权时重新校验本次使用的回调地址。
+
+如果回调地址被拒绝，请更新 MCP 客户端后重新连接。自建客户端可改用已为该客户端注册的其他有效回调地址，也可以重新注册客户端。回调地址不能包含片段，包括末尾单独的 `#`。
 
 ### 通用 MCP JSON（OpenCode、Windsurf、Cline、Cursor 及自建 harness）
 
