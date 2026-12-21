@@ -1090,12 +1090,15 @@ describe("InboxSection", () => {
     expect(useInboxFilterStore.getState().filtersByWorkspace["ws-1"]).toBeUndefined();
   });
 
-  it("marks archived rows an agent is working on or queued for, aligning the avatar slot", async () => {
+  it("marks archived rows an agent is working on or queued for while keeping the timestamp beside the avatar", async () => {
+    const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [
-        item({ id: "a1", issue_id: "issue-a", title: "Archived working", archived: true }),
-        item({ id: "a2", issue_id: "issue-b", title: "Archived queued", archived: true, created_at: "2026-11-09T08:00:00Z" }),
-        item({ id: "a3", issue_id: "issue-c", title: "Archived idle", archived: true, created_at: "2026-11-08T08:00:00Z" }),
+        item({ id: "a1", issue_id: "issue-a", title: "Archived working", archived: true, created_at: fiveMinAgo }),
+        item({ id: "a2", issue_id: "issue-b", title: "Archived queued", archived: true, created_at: twoHoursAgo }),
+        item({ id: "a3", issue_id: "issue-c", title: "Archived idle", archived: true, created_at: oneDayAgo }),
       ],
       nextCursor: null,
       hasMore: false,
@@ -1108,22 +1111,31 @@ describe("InboxSection", () => {
     const working = await screen.findByRole("link", { name: /^Archived working/ });
     expect(working).toHaveTextContent("Working");
     expect(working.querySelector(".shimmer-text")).not.toBeNull();
-    expect(working.querySelector("[data-testid=agents]")).not.toBeNull();
+    const workingTime = working.querySelector(".tabular-nums")!;
+    const workingAgents = working.querySelector("[data-testid=agents]")!;
+    expect(workingTime).toHaveTextContent("5m");
+    expect(workingAgents).not.toBeNull();
+    expect(workingTime.compareDocumentPosition(workingAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(working.parentElement).toHaveClass("pr-2");
 
     const queued = screen.getByRole("link", { name: /^Archived queued/ });
     expect(queued).toHaveTextContent("Queued");
     expect(queued.querySelector(".shimmer-text")).toBeNull();
-    expect(queued.querySelector("[data-testid=agents]")).not.toBeNull();
+    const queuedTime = queued.querySelector(".tabular-nums")!;
+    const queuedAgents = queued.querySelector("[data-testid=agents]")!;
+    expect(queuedTime).toHaveTextContent("2h");
+    expect(queuedAgents).not.toBeNull();
+    expect(queuedTime.compareDocumentPosition(queuedAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(queued.parentElement).toHaveClass("pr-2");
 
     const idle = screen.getByRole("link", { name: /^Archived idle/ });
     expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector(".tabular-nums")).toHaveTextContent("1d");
     expect(idle.querySelector("[data-testid=agents]")).toBeNull();
     expect(idle.parentElement).not.toHaveClass("pr-2");
   });
 
-  it("marks snoozed rows an agent is working on or queued for, aligning the avatar slot", async () => {
+  it("marks snoozed rows an agent is working on or queued for while keeping the return time beside the avatar", async () => {
     const until = "2099-01-01T09:00:00Z";
     renderSection(
       [],
@@ -1143,17 +1155,26 @@ describe("InboxSection", () => {
     const working = await screen.findByRole("link", { name: /^Snoozed working/ });
     expect(working).toHaveTextContent("Working");
     expect(working.querySelector(".shimmer-text")).not.toBeNull();
-    expect(working.querySelector("[data-testid=agents]")).not.toBeNull();
+    const workingTime = working.querySelector(".tabular-nums")!;
+    const workingAgents = working.querySelector("[data-testid=agents]")!;
+    expect(workingTime.textContent?.trim().length).toBeGreaterThan(0);
+    expect(workingAgents).not.toBeNull();
+    expect(workingTime.compareDocumentPosition(workingAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(working.parentElement).toHaveClass("pr-2");
 
     const queued = screen.getByRole("link", { name: /^Snoozed queued/ });
     expect(queued).toHaveTextContent("Queued");
     expect(queued.querySelector(".shimmer-text")).toBeNull();
-    expect(queued.querySelector("[data-testid=agents]")).not.toBeNull();
+    const queuedTime = queued.querySelector(".tabular-nums")!;
+    const queuedAgents = queued.querySelector("[data-testid=agents]")!;
+    expect(queuedTime.textContent?.trim().length).toBeGreaterThan(0);
+    expect(queuedAgents).not.toBeNull();
+    expect(queuedTime.compareDocumentPosition(queuedAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(queued.parentElement).toHaveClass("pr-2");
 
     const idle = screen.getByRole("link", { name: /^Snoozed idle/ });
     expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector(".tabular-nums")?.textContent?.trim().length).toBeGreaterThan(0);
     expect(idle.querySelector("[data-testid=agents]")).toBeNull();
     expect(idle.parentElement).not.toHaveClass("pr-2");
   });

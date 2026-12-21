@@ -1502,18 +1502,15 @@ function SnoozedSectionRow({
           <ShimmerText active={running} className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS)}>
             {title}
           </ShimmerText>
-          {agents ? (
-            <span className="flex shrink-0 items-center group-hover/inbox:invisible group-focus-within/inbox:invisible">
-              <IssueAgentBadge agents={agents} />
-            </span>
-          ) : (
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
             <span
               title={t(($) => $.snooze.back_at, { time: backAt })}
-              className="shrink-0 text-caption tabular-nums text-faint-foreground group-hover/inbox:invisible group-focus-within/inbox:invisible"
+              className="text-caption tabular-nums text-faint-foreground"
             >
               {backAt}
             </span>
-          )}
+            {agents && <IssueAgentBadge agents={agents} />}
+          </span>
         </AppLink>
       </div>
       <TooltipHint label={unsnoozeLabel}>
@@ -1712,15 +1709,12 @@ function ArchivedSectionRow({
           >
             {title}
           </ShimmerText>
-          {agents ? (
-            <span className="flex shrink-0 items-center group-hover/inbox:invisible group-focus-within/inbox:invisible">
-              <IssueAgentBadge agents={agents} />
-            </span>
-          ) : (
-            <span className="shrink-0 text-caption tabular-nums text-faint-foreground group-hover/inbox:invisible group-focus-within/inbox:invisible">
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+            <span className="text-caption tabular-nums text-faint-foreground">
               {timeAgo(new Date(inboxRowTime(item)).toISOString())}
             </span>
-          )}
+            {agents && <IssueAgentBadge agents={agents} />}
+          </span>
         </AppLink>
       </div>
       <TooltipHint label={restoreLabel}>
