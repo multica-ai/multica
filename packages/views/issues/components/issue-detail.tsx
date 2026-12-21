@@ -2958,13 +2958,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Jump directly to an open AgentQuestionCard (MUL-11773). Unlike a plain
   // comment jump, a long proposal above the card can place the card itself
   // hundreds of pixels below `#comment-${id}`; expand any obscuring thread or
-  // filter layers, mount the row in Virtuoso if needed, then align the card
-  // element itself into the unoccluded viewport (both root and nested replies).
+  // filter layers, then delegate to scrollToTimelineComment so Virtuoso's
+  // post-mount row-height corrections stay pinned to the card rather than
+  // snapping back to the top of the comment.
   const questionJumpTokenRef = useRef(0);
   const [pendingQuestionJump, setPendingQuestionJump] = useState<{
     commentId: string;
     rootId: string;
-    scrollItemId?: string;
     token: number;
   } | null>(null);
   const jumpToOpenQuestion = useCallback(
@@ -2974,7 +2974,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const collapse = useCommentCollapseStore.getState();
       if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
       useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
-      const expandedTopHandoff = expandHandoffGroupFor(rootId);
+      expandHandoffGroupFor(rootId);
       if (isReply) expandHandoffGroupFor(commentId);
       const rootItem = ungroupedItems.find((it) => it.id === rootId);
       if (!expandedResolved.has(rootId)) {
@@ -2993,28 +2993,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         }
       }
 
-      const token = ++questionJumpTokenRef.current;
       if (effectiveTimelineFilter === "activity") {
         setTimelineFilter("all");
-        setPendingQuestionJump({ commentId, rootId, scrollItemId: rootId, token });
-        return;
       }
-      const index = items.findIndex((it) => it.id === rootId);
-      if (expandedTopHandoff || index < 0) {
-        setPendingQuestionJump({ commentId, rootId, scrollItemId: rootId, token });
-        return;
-      }
-      // If the card node is already mounted, skip scrolling to the thread's top
-      // so long comments above the card never flash back to paragraph 1 first.
-      const cardAlreadyMounted = !!scrollContainerEl?.querySelector<HTMLElement>(`[data-open-question-id="${commentId}"]`);
-      if (!cardAlreadyMounted) {
-        virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      }
-      setPendingQuestionJump({ commentId, rootId, token });
+      setPendingQuestionJump({ commentId, rootId, token: ++questionJumpTokenRef.current });
     },
     [
       id,
-      items,
       ungroupedItems,
       replyToRoot,
       effectiveTimelineFilter,
@@ -3022,79 +3007,30 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       timelineView.threadReplies,
       toggleResolvedExpand,
       expandHandoffGroupFor,
-      scrollContainerEl,
     ],
   );
   useEffect(() => {
     const container = scrollContainerEl;
     if (!pendingQuestionJump || !container) return;
-    const { commentId, rootId, scrollItemId } = pendingQuestionJump;
-    if (scrollItemId) {
-      if (effectiveTimelineFilter === "activity") return;
-      const idx = items.findIndex((it) => it.id === scrollItemId);
-      if (idx < 0) return;
-      if (!container.querySelector<HTMLElement>(`[data-open-question-id="${commentId}"]`)) {
-        virtuosoRef.current?.scrollToIndex({ index: idx, align: "start", offset: -16 });
-      }
+    if (effectiveTimelineFilter === "activity") return;
+    const { commentId, rootId } = pendingQuestionJump;
+    const index = items.findIndex((it) => it.id === rootId);
+    if (index < 0) return;
+    if (!timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, () => setPendingQuestionJump(null)) : undefined;
     }
-    let rafId = 0;
-    let frames = 0;
-    let last = -1;
-    let cancelled = false;
-    const cancel = () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      setPendingQuestionJump(null);
-    };
-    const userInputs = ["wheel", "touchstart", "pointerdown"] as const;
-    const doc = container.ownerDocument;
-    for (const type of userInputs) container.addEventListener(type, cancel, { passive: true, once: true });
-    doc.addEventListener("keydown", cancel, { capture: true, passive: true, once: true });
-    const align = () => {
-      if (cancelled) return;
-      const el = container.querySelector<HTMLElement>(`[data-open-question-id="${commentId}"]`);
-      if (!el) {
-        if (++frames < 60) rafId = requestAnimationFrame(align);
-        else setPendingQuestionJump(null);
-        return;
-      }
-      const stickyBar = document
-        .getElementById(`comment-${rootId}`)
-        ?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-      const stickyHeader = el
-        .closest<HTMLElement>("[data-comment-block]")
-        ?.querySelector<HTMLElement>("[data-comment-sticky-header]");
-      const stickyBarHeight = stickyBar && !el.contains(stickyBar)
-        ? stickyBar.offsetHeight || stickyBar.getBoundingClientRect().height
-        : 0;
-      const stickyHeaderHeight = stickyHeader && !el.contains(stickyHeader)
-        ? stickyHeader.offsetHeight || stickyHeader.getBoundingClientRect().height
-        : 0;
-      const topOcclusion = Math.max(stickyBarHeight, stickyHeaderHeight);
-      const c = container.getBoundingClientRect();
-      const e = el.getBoundingClientRect();
-      const target = Math.max(
-        0,
-        container.scrollTop + (e.top - c.top) - 16 - topOcclusion,
-      );
-      container.scrollTop = target;
-      const applied = container.scrollTop;
-      if (Math.abs(applied - last) > 1 && ++frames < 90) {
-        last = applied;
-        rafId = requestAnimationFrame(align);
-        return;
-      }
-      flashJumpTarget(commentId);
-      setPendingQuestionJump(null);
-    };
-    rafId = requestAnimationFrame(align);
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      for (const type of userInputs) container.removeEventListener(type, cancel);
-      doc.removeEventListener("keydown", cancel, true);
-    };
-  }, [pendingQuestionJump, items, effectiveTimelineFilter, scrollContainerEl, flashJumpTarget]);
+    return scrollToTimelineComment({
+      container,
+      virtualizer: virtuosoRef.current,
+      index,
+      commentId,
+      selector: `[data-open-question-id="${commentId}"]`,
+      align: "start",
+      onMounted: () => flashJumpTarget(commentId),
+      onComplete: () => setPendingQuestionJump((current) => (current === pendingQuestionJump ? null : current)),
+    });
+  }, [pendingQuestionJump, items, effectiveTimelineFilter, scrollContainerEl, timelineSized, flashJumpTarget]);
 
   // A pinned root that is resolved shows as a folded bar, and one the reader
   // collapsed shows only its header; open it so the jump lands on the comment
