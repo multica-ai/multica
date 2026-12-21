@@ -46,6 +46,7 @@ describe("StorageCleanupDialog", () => {
     vi.clearAllMocks();
     apiMock.previewStorageCleanup.mockImplementation(async (_ws: string, days: number) => ({
       createdBefore: `cutoff-${days}`,
+      asOf: "as-of",
       attachmentCount: BYTES_BY_DAYS[days] ? 10 : 0,
       issueCount: BYTES_BY_DAYS[days] ? 3 : 0,
       totalBytes: BYTES_BY_DAYS[days] ?? 0,
@@ -62,8 +63,8 @@ describe("StorageCleanupDialog", () => {
 
   it("shows what each age frees and deletes against the chosen preview's cutoff", async () => {
     apiMock.runStorageCleanup
-      .mockResolvedValueOnce({ deletedCount: 500, freedBytes: 3_000_000_000, hasMore: true })
-      .mockResolvedValueOnce({ deletedCount: 20, freedBytes: 1_200_000_000, hasMore: false });
+      .mockResolvedValueOnce({ deletedCount: 500, freedBytes: 3_000_000_000, hasMore: true, remainingCount: 0 })
+      .mockResolvedValueOnce({ deletedCount: 20, freedBytes: 1_200_000_000, hasMore: false, remainingCount: 0 });
     const user = userEvent.setup();
     const onOpenChange = renderDialog();
 
@@ -79,10 +80,31 @@ describe("StorageCleanupDialog", () => {
 
     // The server stops at its time budget; the dialog calls until done.
     await waitFor(() => expect(apiMock.runStorageCleanup).toHaveBeenCalledTimes(2));
-    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(1, "ws-1", "cutoff-30");
-    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(2, "ws-1", "cutoff-30");
+    const previewed = expect.objectContaining({ createdBefore: "cutoff-30", asOf: "as-of" });
+    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(1, "ws-1", previewed);
+    expect(apiMock.runStorageCleanup).toHaveBeenNthCalledWith(2, "ws-1", previewed);
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Freed 4.2 GB"));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("reports a cleanup that left rows behind as partial, not finished", async () => {
+    apiMock.runStorageCleanup.mockResolvedValueOnce({
+      deletedCount: 9,
+      freedBytes: 1_400_000_000,
+      hasMore: false,
+      remainingCount: 1,
+    });
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.click(await screen.findByRole("button", { name: "Free 1.5 GB" }));
+
+    await waitFor(() =>
+      expect(toastMock.success).toHaveBeenCalledWith(
+        "Freed 1.4 GB. Some attachments are left; run the cleanup again to free the rest.",
+      ),
+    );
+    expect(apiMock.runStorageCleanup).toHaveBeenCalledTimes(1);
   });
 
   it("cannot run when the chosen age has nothing to free", async () => {

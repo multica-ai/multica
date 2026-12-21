@@ -3063,25 +3063,25 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { createdBefore: "", attachmentCount: 0, issueCount: 0, totalBytes: 0 },
+      { createdBefore: "", asOf: "", attachmentCount: 0, issueCount: 0, totalBytes: 0 },
       { endpoint: "GET /api/workspaces/:id/storage-cleanup" },
     );
   }
 
-  // Deletes, against the cutoff a preview returned, as much as one request
-  // gets through; `hasMore` asks the caller to call again.
+  // Deletes, against the cutoff and as_of a preview returned, as much as one
+  // request gets through; `hasMore` asks the caller to call again.
   async runStorageCleanup(
     workspaceId: string,
-    createdBefore: string,
+    preview: Pick<StorageCleanupPreview, "createdBefore" | "asOf">,
   ): Promise<StorageCleanupResult> {
     const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup`, {
       method: "POST",
-      body: JSON.stringify({ created_before: createdBefore }),
+      body: JSON.stringify({ created_before: preview.createdBefore, as_of: preview.asOf }),
     });
     return parseWithFallback<StorageCleanupResult>(
       raw,
       StorageCleanupResultSchema,
-      { deletedCount: 0, freedBytes: 0, hasMore: false },
+      { deletedCount: 0, freedBytes: 0, hasMore: false, remainingCount: 0 },
       { endpoint: "POST /api/workspaces/:id/storage-cleanup" },
     );
   }

@@ -614,17 +614,24 @@ export interface StorageUsage {
  */
 export interface StorageCleanupPreview {
   createdBefore: string;
+  /** When the preview was read; the cleanup deletes only what qualified then. */
+  asOf: string;
   attachmentCount: number;
   /** How many done or closed issues those attachments belong to. */
   issueCount: number;
   totalBytes: number;
 }
 
-/** One cleanup request. `hasMore` means call again for the rest. */
+/**
+ * One cleanup request. `hasMore` means call again for the rest;
+ * `remainingCount` is what the previewed set still holds once the server is
+ * done, rows it skipped because someone else was writing them.
+ */
 export interface StorageCleanupResult {
   deletedCount: number;
   freedBytes: number;
   hasMore: boolean;
+  remainingCount: number;
 }
 
 /**

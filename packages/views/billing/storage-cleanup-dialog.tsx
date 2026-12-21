@@ -68,16 +68,21 @@ export function StorageCleanupDialog({
   const preview = previews[STORAGE_CLEANUP_AGE_OPTIONS.indexOf(age)];
   const selected = preview?.data;
   const canRun =
-    !!selected && selected.createdBefore !== "" && selected.attachmentCount > 0;
+    !!selected &&
+    selected.createdBefore !== "" &&
+    selected.asOf !== "" &&
+    selected.attachmentCount > 0;
   const busy = cleanup.isPending;
 
   const submit = () => {
     if (!canRun) return;
     setError(null);
-    cleanup.mutateAsync(selected.createdBefore).then(
+    cleanup.mutateAsync(selected).then(
       (result) => {
         const size = formatStorageBytes(result.freedBytes, locale);
-        if (result.hasMore) {
+        // Rows someone else was writing are skipped, not waited for: report
+        // those as left over rather than claim the cleanup finished.
+        if (result.hasMore || result.remainingCount > 0) {
           toast.success(t(($) => $.storage_cleanup.partial, { size }));
         } else {
           toast.success(t(($) => $.storage_cleanup.success, { size }));

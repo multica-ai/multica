@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/thumbnail"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Storage cleanup (MUL-11338). Until now the only way to free attachment
@@ -23,9 +24,14 @@ import (
 // of their own, or are excluded by the query.
 //
 // The cutoff is chosen as an age in days. The preview turns it into a
-// timestamp and returns it, and the cleanup deletes against that timestamp,
-// so what is deleted is exactly what the admin saw, not a set that grew while
-// the dialog was open.
+// timestamp and returns it with as_of, the moment it was read, and the cleanup
+// deletes against both: an attachment qualifies only through an issue that
+// was already closed, and unchanged since, at as_of. So the set deleted never
+// grows past what the admin saw while the dialog was open; it only shrinks
+// when an issue is reopened or edited meanwhile.
+//
+// Private projects are not filtered: the cleanup is for workspace owners and
+// admins, who may delete any attachment in the workspace one by one already.
 
 // Ages the preview accepts, in days.
 const (
@@ -46,22 +52,29 @@ const (
 // would delete.
 type StorageCleanupPreviewResponse struct {
 	CreatedBefore   string `json:"created_before"`
+	AsOf            string `json:"as_of"`
 	AttachmentCount int64  `json:"attachment_count"`
 	IssueCount      int64  `json:"issue_count"`
 	TotalBytes      int64  `json:"total_bytes"`
 }
 
-// StorageCleanupRequest names the cutoff a preview returned.
+// StorageCleanupRequest names the cutoff and as_of a preview returned.
 type StorageCleanupRequest struct {
 	CreatedBefore string `json:"created_before"`
+	AsOf          string `json:"as_of"`
 }
 
-// StorageCleanupResponse reports one cleanup request. has_more is set when
-// the request stopped at its time budget with attachments left to delete.
+// StorageCleanupResponse reports one cleanup request. has_more asks the
+// client to call again: the request stopped at its time budget, or failed
+// after some batches committed. remaining_count is how many attachments the
+// preview's set still holds once the request is done — rows another writer
+// had locked, which this skipped rather than waited for — so a cleanup that
+// left some behind is reported as partial, never as complete.
 type StorageCleanupResponse struct {
-	DeletedCount int64 `json:"deleted_count"`
-	FreedBytes   int64 `json:"freed_bytes"`
-	HasMore      bool  `json:"has_more"`
+	DeletedCount   int64 `json:"deleted_count"`
+	FreedBytes     int64 `json:"freed_bytes"`
+	HasMore        bool  `json:"has_more"`
+	RemainingCount int64 `json:"remaining_count"`
 }
 
 // PreviewStorageCleanup — GET /api/workspaces/{id}/storage-cleanup?older_than_days=N
@@ -81,9 +94,11 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 	}
 	// Microseconds are what Postgres keeps, so the timestamp the client sends
 	// back compares exactly as it did here.
-	createdBefore := time.Now().UTC().AddDate(0, 0, -days).Truncate(time.Microsecond)
+	asOf := time.Now().UTC().Truncate(time.Microsecond)
+	createdBefore := asOf.AddDate(0, 0, -days)
 	summary, err := h.Queries.SummarizeClosedIssueAttachmentsBefore(r.Context(), db.SummarizeClosedIssueAttachmentsBeforeParams{
 		WorkspaceID:   workspaceID,
+		AsOf:          pgtype.Timestamptz{Time: asOf, Valid: true},
 		CreatedBefore: pgtype.Timestamptz{Time: createdBefore, Valid: true},
 	})
 	if err != nil {
@@ -93,6 +108,7 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, StorageCleanupPreviewResponse{
 		CreatedBefore:   createdBefore.Format(time.RFC3339Nano),
+		AsOf:            asOf.Format(time.RFC3339Nano),
 		AttachmentCount: summary.AttachmentCount,
 		IssueCount:      summary.IssueCount,
 		TotalBytes:      summary.TotalBytes,
@@ -101,11 +117,12 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 
 // RunStorageCleanup — POST /api/workspaces/{id}/storage-cleanup
 //
-// Deletes, batch by batch, the attachments the preview for created_before
-// counted, then their stored files. A batch's rows are gone, and its bytes no
-// longer count against the storage limit, as soon as it commits; its files
-// are deleted right after, best-effort, as every other attachment delete
-// does.
+// Deletes, batch by batch, the attachments the preview for created_before and
+// as_of counted, then their stored files. A batch's rows are gone, and its
+// bytes no longer count against the storage limit, as soon as it commits;
+// right after, the issues and comments it touched move to a new revision and
+// open clients are told, as a single attachment delete does, and the files
+// are deleted best-effort.
 func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	wsID := workspaceIDFromURL(r, "id")
 	member, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin")
@@ -126,21 +143,35 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "created_before must be an RFC 3339 timestamp")
 		return
 	}
-	if createdBefore.After(time.Now()) {
-		writeError(w, http.StatusBadRequest, "created_before must not be in the future")
+	asOf, err := time.Parse(time.RFC3339Nano, req.AsOf)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "as_of must be an RFC 3339 timestamp")
 		return
 	}
+	if asOf.After(time.Now()) {
+		writeError(w, http.StatusBadRequest, "as_of must not be in the future")
+		return
+	}
+	if !createdBefore.Before(asOf) {
+		writeError(w, http.StatusBadRequest, "created_before must be before as_of")
+		return
+	}
+	actorID := uuidToString(member.UserID)
+	asOfTS := pgtype.Timestamptz{Time: asOf, Valid: true}
+	createdBeforeTS := pgtype.Timestamptz{Time: createdBefore, Valid: true}
 
 	// A batch that has committed must still have its files deleted when the
 	// client goes away, so the work runs detached from the request and the
 	// request only decides whether another batch starts.
 	ctx := context.WithoutCancel(r.Context())
+	detached := r.WithContext(ctx)
 	deadline := time.Now().Add(storageCleanupBudget)
 	var out StorageCleanupResponse
 	for {
 		rows, err := h.Queries.DeleteClosedIssueAttachmentsBefore(ctx, db.DeleteClosedIssueAttachmentsBeforeParams{
 			WorkspaceID:   workspaceID,
-			CreatedBefore: pgtype.Timestamptz{Time: createdBefore, Valid: true},
+			AsOf:          asOfTS,
+			CreatedBefore: createdBeforeTS,
 			BatchSize:     storageCleanupBatchSize,
 		})
 		if err != nil {
@@ -161,6 +192,7 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 			out.FreedBytes += row.SizeBytes
 		}
 		out.DeletedCount += int64(len(rows))
+		h.refreshCleanedOwners(detached, workspaceID, wsID, actorID, rows)
 		h.deleteStoredFiles(ctx, urls)
 		if len(rows) < storageCleanupBatchSize {
 			break
@@ -170,11 +202,121 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if !out.HasMore {
+		// A short batch means nothing was left that this could lock, not that
+		// nothing was left: rows another writer held were skipped. Count them.
+		left, err := h.Queries.SummarizeClosedIssueAttachmentsBefore(ctx, db.SummarizeClosedIssueAttachmentsBeforeParams{
+			WorkspaceID:   workspaceID,
+			AsOf:          asOfTS,
+			CreatedBefore: createdBeforeTS,
+		})
+		if err != nil {
+			slog.WarnContext(ctx, "storage cleanup: counting what is left failed", "workspace_id", wsID, "error", err)
+			// Unknown is not done: have the client check again.
+			out.HasMore = true
+		} else {
+			out.RemainingCount = left.AttachmentCount
+		}
+	}
 	slog.InfoContext(ctx, "storage cleanup",
-		"workspace_id", wsID, "user_id", uuidToString(member.UserID),
-		"created_before", createdBefore, "deleted_count", out.DeletedCount,
-		"freed_bytes", out.FreedBytes, "has_more", out.HasMore)
+		"workspace_id", wsID, "user_id", actorID,
+		"created_before", createdBefore, "as_of", asOf, "deleted_count", out.DeletedCount,
+		"freed_bytes", out.FreedBytes, "has_more", out.HasMore, "remaining_count", out.RemainingCount)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// refreshCleanedOwners does for one committed batch what DeleteAttachment does
+// for one attachment: it moves every issue and comment that lost attachments
+// to a new revision, then publishes issue_attachments:changed per issue and
+// comment:updated per live comment, so open pages drop the deleted files
+// instead of showing them until a reload.
+//
+// It runs after the delete committed, in its own transaction that locks the
+// issues and then the comments, each in id order — the owner-first order — so
+// it never holds an attachment lock while waiting on an owner. A failure here
+// is logged and the cleanup goes on: the rows are gone either way, and a
+// client that missed the event catches up on its next fetch.
+//
+// r carries the cleanup's detached context, so a client that goes away does
+// not cut this short.
+func (h *Handler) refreshCleanedOwners(r *http.Request, workspaceID pgtype.UUID, wsID, actorID string, rows []db.DeleteClosedIssueAttachmentsBeforeRow) {
+	ctx := r.Context()
+	var issueIDs, commentIDs []pgtype.UUID
+	seen := make(map[pgtype.UUID]struct{}, 2*len(rows))
+	add := func(ids []pgtype.UUID, id pgtype.UUID) []pgtype.UUID {
+		if _, dup := seen[id]; dup || !id.Valid {
+			return ids
+		}
+		seen[id] = struct{}{}
+		return append(ids, id)
+	}
+	for _, row := range rows {
+		issueIDs = add(issueIDs, row.IssueID)
+		commentIDs = add(commentIDs, row.CommentID)
+	}
+	if len(issueIDs) == 0 && len(commentIDs) == 0 {
+		return
+	}
+
+	var issues []db.BumpIssueRevisionsRow
+	var comments []db.Comment
+	err := func() error {
+		tx, err := h.TxStarter.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		qtx := h.Queries.WithTx(tx)
+		if len(issueIDs) > 0 {
+			if _, err := qtx.LockIssuesForRevisionBump(ctx, db.LockIssuesForRevisionBumpParams{WorkspaceID: workspaceID, IssueIds: issueIDs}); err != nil {
+				return err
+			}
+			if issues, err = qtx.BumpIssueRevisions(ctx, db.BumpIssueRevisionsParams{WorkspaceID: workspaceID, IssueIds: issueIDs}); err != nil {
+				return err
+			}
+		}
+		if len(commentIDs) > 0 {
+			if _, err := qtx.LockCommentsForRevisionBump(ctx, db.LockCommentsForRevisionBumpParams{WorkspaceID: workspaceID, CommentIds: commentIDs}); err != nil {
+				return err
+			}
+			if comments, err = qtx.BumpCommentRevisions(ctx, db.BumpCommentRevisionsParams{WorkspaceID: workspaceID, CommentIds: commentIDs}); err != nil {
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	}()
+	if err != nil {
+		slog.WarnContext(ctx, "storage cleanup: refreshing issues and comments failed",
+			"workspace_id", wsID, "issues", len(issueIDs), "comments", len(commentIDs), "error", err)
+		return
+	}
+
+	for _, issue := range issues {
+		h.publish(protocol.EventIssueAttachmentsChanged, wsID, "member", actorID, map[string]any{
+			"issue_id":       uuidToString(issue.ID),
+			"issue_revision": issue.Revision,
+		})
+	}
+	live := make([]db.Comment, 0, len(comments))
+	liveIDs := make([]pgtype.UUID, 0, len(comments))
+	for _, c := range comments {
+		if c.DeletedAt.Valid {
+			continue
+		}
+		live = append(live, c)
+		liveIDs = append(liveIDs, c.ID)
+	}
+	if len(live) == 0 {
+		return
+	}
+	reactions := h.groupReactions(r, liveIDs)
+	attachments := h.groupAttachments(r, liveIDs)
+	for _, c := range live {
+		id := uuidToString(c.ID)
+		h.publish(protocol.EventCommentUpdated, wsID, "member", actorID, map[string]any{
+			"comment": commentToResponse(c, reactions[id], attachments[id]),
+		})
+	}
 }
 
 // deleteStoredFiles removes files, and their thumbnails, by URL. A store that

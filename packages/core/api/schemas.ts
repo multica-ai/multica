@@ -4655,6 +4655,7 @@ export const GuestLimitSchema = z
 export const StorageCleanupPreviewSchema = z
   .object({
     created_before: z.string().catch("").default(""),
+    as_of: z.string().catch("").default(""),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
@@ -4663,6 +4664,7 @@ export const StorageCleanupPreviewSchema = z
   .transform(
     (value): StorageCleanupPreview => ({
       createdBefore: value.created_before,
+      asOf: value.as_of,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
       totalBytes: value.total_bytes,
@@ -4674,6 +4676,7 @@ export const StorageCleanupResultSchema = z
     deleted_count: z.number().int().nonnegative().catch(0).default(0),
     freed_bytes: z.number().int().nonnegative().catch(0).default(0),
     has_more: z.boolean().catch(false).default(false),
+    remaining_count: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
   .transform(
@@ -4681,6 +4684,7 @@ export const StorageCleanupResultSchema = z
       deletedCount: value.deleted_count,
       freedBytes: value.freed_bytes,
       hasMore: value.has_more,
+      remainingCount: value.remaining_count,
     }),
   );
 

@@ -1,13 +1,14 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { StorageCleanupResult } from "../types";
+import type { StorageCleanupPreview, StorageCleanupResult } from "../types";
 import { storageUsageKeys } from "./storage-limit";
 
 /**
  * Storage cleanup (MUL-11338): an admin frees attachment storage by deleting
  * the attachments uploaded more than N days ago to issues that are done or
- * closed. The preview reports what that deletes and the cutoff it used; the
- * cleanup runs against that cutoff, so it deletes what was previewed.
+ * closed. The preview reports what that deletes, the cutoff it used and when
+ * it was read; the cleanup runs against both, so it never deletes more than
+ * was previewed.
  */
 
 /** The ages the cleanup offers, in days. */
@@ -41,13 +42,21 @@ const MAX_CLEANUP_REQUESTS = 200;
 export function useRunStorageCleanup(wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (createdBefore: string): Promise<StorageCleanupResult> => {
-      const total: StorageCleanupResult = { deletedCount: 0, freedBytes: 0, hasMore: false };
+    mutationFn: async (
+      preview: Pick<StorageCleanupPreview, "createdBefore" | "asOf">,
+    ): Promise<StorageCleanupResult> => {
+      const total: StorageCleanupResult = {
+        deletedCount: 0,
+        freedBytes: 0,
+        hasMore: false,
+        remainingCount: 0,
+      };
       for (let i = 0; i < MAX_CLEANUP_REQUESTS; i++) {
-        const result = await api.runStorageCleanup(wsId, createdBefore);
+        const result = await api.runStorageCleanup(wsId, preview);
         total.deletedCount += result.deletedCount;
         total.freedBytes += result.freedBytes;
         total.hasMore = result.hasMore;
+        total.remainingCount = result.remainingCount;
         if (!result.hasMore || result.deletedCount === 0) break;
       }
       return total;
