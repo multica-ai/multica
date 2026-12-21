@@ -3666,7 +3666,9 @@ RETURNING *;
 -- Cancels a still-queued task and records task-scoped reassignment provenance
 -- in context JSONB so the inline comment timeline hides the superseded slot
 -- while Execution Log retains an audit link to the replacement agent/task.
-UPDATE agent_task_queue
+-- As in CancelAgentTaskByUser, acknowledge the source agent's planned
+-- revisions so delivery retries cannot requeue the inputs just handed off.
+UPDATE agent_task_queue AS task
 SET status = 'cancelled',
     completed_at = now(),
     prepare_lease_expires_at = NULL,
@@ -3676,7 +3678,14 @@ SET status = 'cancelled',
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', sqlc.arg('reassigned_to_task_id')::text,
-        'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text
+        'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text,
+        'cancelled_comment_revisions', COALESCE((
+            SELECT jsonb_object_agg(c.id::text, c.revision)
+            FROM comment c
+            JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+            WHERE i.id = task.issue_id
+              AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
+        ), '{}'::jsonb)
     )
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
