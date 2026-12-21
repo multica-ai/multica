@@ -278,9 +278,11 @@ interface ContentEditorBaseProps {
   /**
    * Flush a pending debounced `onUpdate` when the editor unmounts instead of
    * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * and then unmount (comment edit cancel, create-issue / feedback submit),
-   * and a flush there would hand the discarded content right back to
-   * `onUpdate`, resurrecting the cleared draft. Opt in only where closing
+   * without first consuming the pending update (comment edit cancel,
+   * feedback submit), and a flush there would hand the discarded content
+   * right back to `onUpdate`, resurrecting the cleared draft. A host that must
+   * order the write against its own cleanup (create-issue) calls
+   * `flushPendingUpdate()` itself instead. Opt in only where closing
    * means "keep what the user last saw" — e.g. the issue-detail description
    * editor, whose 1500ms debounce would otherwise drop a paste made just
    * before the modal closes.
