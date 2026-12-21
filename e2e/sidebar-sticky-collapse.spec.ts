@@ -172,6 +172,24 @@ async function expandPaginateAndVerifyReverseScroll(
     })
     .toEqual({ stuck: "true", gap: 0, overflow: 0, hit: true, hOverflow: 0 });
 
+  // A row brought into view the way "Show in sidebar" does it rests above the
+  // pinned bar, not behind it.
+  const located = await list.evaluate((listEl) => {
+    const footer = listEl.querySelector<HTMLElement>('[data-slot="panel-sticky-collapse"]')!;
+    const rows = Array.from(listEl.querySelectorAll<HTMLElement>("li")).filter((li) => li !== footer);
+    const footerTop = footer.getBoundingClientRect().top;
+    const covered = rows.find((li) => {
+      const r = li.getBoundingClientRect();
+      return r.bottom > footerTop && r.top < footerTop + footer.offsetHeight;
+    });
+    if (!covered) return null;
+    covered.scrollIntoView({ block: "nearest" });
+    return { rowBottom: covered.getBoundingClientRect().bottom, barTop: footer.getBoundingClientRect().top };
+  });
+  expect(located).not.toBeNull();
+  expect(located!.rowBottom).toBeLessThanOrEqual(located!.barTop + 0.5);
+  await waitForScrollSettled(list);
+
   // Wheel down to the natural end of the list -> seamless in-flow transition.
   const downDelta = await list.evaluate((listEl) => {
     const isScrollable = (el: HTMLElement) => {
@@ -201,6 +219,23 @@ async function expandPaginateAndVerifyReverseScroll(
     .toBe("true");
   await showLess.click();
   await expect(loadMore).toBeVisible({ timeout: 10000 });
+  // The collapsed list's Load more stays inside the panel and takes clicks.
+  await expect
+    .poll(() =>
+      loadMore.evaluate((button) => {
+        let scroller = button.parentElement;
+        while (scroller && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+        if (!scroller) return null;
+        const panel = scroller.getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          inside: rect.top >= panel.top && rect.bottom <= panel.bottom,
+          hit: !!hit && (hit === button || button.contains(hit)),
+        };
+      }),
+    )
+    .toEqual({ inside: true, hit: true });
 }
 
 test.describe("sidebar sticky collapse after fresh expand and pagination", () => {

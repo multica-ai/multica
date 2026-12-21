@@ -78,21 +78,27 @@ export function usePanelScrollRef() {
 }
 
 /**
- * After collapsing an expanded list while scrolled below its head, pulls the
- * scroll position back up if the collapsed target landed above the scrollport.
+ * After collapsing an expanded list, scrolls just enough to bring the
+ * collapsed target back into the scrollport, its bottom 16px above the
+ * scrollport's bottom edge. A list collapsed while scrolled below its head
+ * leaves the target above; a preview taller than the panel, collapsed from
+ * near its head, can leave it below. `"above"` corrects only the first, for
+ * use while exiting rows still hold the target lower than where it will rest.
  */
 export function keepCollapsedTargetInView(
   scroller: HTMLElement | null,
   target: HTMLElement | null,
+  edges: "both" | "above" = "both",
 ) {
   if (!scroller || !target) return;
   const scrollerRect = scroller.getBoundingClientRect();
   if (scrollerRect.height <= 0) return;
   const targetRect = target.getBoundingClientRect();
-  if (targetRect.top < scrollerRect.top) {
-    const nextTop = scroller.scrollTop + (targetRect.bottom - scrollerRect.bottom) + 16;
-    scroller.scrollTop = Math.max(0, nextTop);
-  }
+  const above = targetRect.top < scrollerRect.top;
+  const below = edges === "both" && targetRect.bottom > scrollerRect.bottom;
+  if (!above && !below) return;
+  const nextTop = scroller.scrollTop + (targetRect.bottom - scrollerRect.bottom) + 16;
+  scroller.scrollTop = Math.max(0, nextTop);
 }
 
 /**
@@ -132,7 +138,10 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel after:pointer-events-none after:block after:h-4 [&>section:first-child]:mt-0"
+      // While a list's collapse bar can pin to the bottom edge, reserve its
+      // height in scroll padding so "Show in sidebar" and keyboard focus
+      // bring a row to rest above the bar instead of behind it.
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel after:pointer-events-none after:block after:h-4 has-[[data-slot=panel-sticky-collapse]]:scroll-pb-[calc(var(--nav-item-height,2rem)+0.75rem)] [&>section:first-child]:mt-0"
     >
       <PanelScrollContext.Provider value={ref}>
         <PanelStickyFooterContext.Provider value={stickyFooterContext}>
@@ -181,28 +190,41 @@ export function PanelStickyCollapse({
     const target = stickyRef.current;
     if (!scroller || !target) return;
 
-    keepCollapsedTargetInView(scroller, target);
-
     // Lists inside AnimatePresence (e.g. InboxSection <= 50 rows) shrink their
-    // exiting rows over ~150ms, so keep tracking the parent briefly unless the
-    // user takes over scrolling.
+    // exiting rows over ~150ms, so the target only rises to where it rests as
+    // they go. Until then, pull it back only when it rose above the
+    // scrollport, keep tracking the parent unless the user takes over
+    // scrolling, and check the bottom edge once the rows are gone.
+    keepCollapsedTargetInView(scroller, target, "above");
+
     const parent = target.parentElement;
-    if (!parent) return;
+    if (!parent) {
+      keepCollapsedTargetInView(scroller, target);
+      return;
+    }
+    // Keyboard scrolling (PageDown, End, arrows, Space) can come from focus
+    // anywhere in the document, so listen there rather than on the scroller.
+    const doc = scroller.ownerDocument;
     const stop = () => {
       ro.disconnect();
       clearTimeout(timer);
       scroller.removeEventListener("wheel", stop);
       scroller.removeEventListener("pointerdown", stop);
       scroller.removeEventListener("touchstart", stop);
+      doc.removeEventListener("keydown", stop, true);
     };
     const ro = new ResizeObserver(() => {
-      keepCollapsedTargetInView(scroller, target);
+      keepCollapsedTargetInView(scroller, target, "above");
     });
     ro.observe(parent);
     scroller.addEventListener("wheel", stop, { passive: true });
     scroller.addEventListener("pointerdown", stop, { passive: true });
     scroller.addEventListener("touchstart", stop, { passive: true });
-    const timer = window.setTimeout(stop, 300);
+    doc.addEventListener("keydown", stop, true);
+    const timer = window.setTimeout(() => {
+      stop();
+      keepCollapsedTargetInView(scroller, target);
+    }, 300);
     return stop;
   }, [active, scrollRef]);
 

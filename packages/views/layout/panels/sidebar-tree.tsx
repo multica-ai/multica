@@ -377,12 +377,15 @@ export function SidebarIssueList({
   const scrollRef = usePanelScrollRef();
   const collapseRestoreRef = useRef(false);
 
+  // Restore once the first page itself renders: with a cold cache,
+  // `keepPreviousData` keeps the expanded rows on screen until it arrives,
+  // and measuring then would scroll against the old, longer list.
+  const showingFirstPage = limit === SIDEBAR_FIRST_PAGE && !query.isPlaceholderData;
   useLayoutEffect(() => {
-    if (collapseRestoreRef.current && limit === SIDEBAR_FIRST_PAGE) {
-      collapseRestoreRef.current = false;
-      keepCollapsedTargetInView(scrollRef?.current ?? null, listRef.current);
-    }
-  }, [limit, scrollRef]);
+    if (!collapseRestoreRef.current || !showingFirstPage) return;
+    collapseRestoreRef.current = false;
+    keepCollapsedTargetInView(scrollRef?.current ?? null, listRef.current);
+  }, [showingFirstPage, scrollRef]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowLeft") return;

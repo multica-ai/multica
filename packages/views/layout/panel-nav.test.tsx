@@ -413,6 +413,98 @@ describe("PanelStickyCollapse", () => {
     expect(scrollerEl.scrollTop).toBe(120);
   });
 
+  it("brings a target below the scrollport back up only when asked for both edges", () => {
+    const scrollerEl = document.createElement("div");
+    const targetEl = document.createElement("div");
+    scrollerEl.scrollTop = 100;
+    mockRect(scrollerEl, { top: 0, bottom: 400 });
+    mockRect(targetEl, { top: 450, bottom: 490 });
+
+    keepCollapsedTargetInView(scrollerEl, targetEl, "above");
+    expect(scrollerEl.scrollTop).toBe(100);
+
+    keepCollapsedTargetInView(scrollerEl, targetEl);
+    // nextTop = 100 + (490 - 400) + 16 = 206
+    expect(scrollerEl.scrollTop).toBe(206);
+  });
+
+  function CollapseHarness() {
+    const [expanded, setExpanded] = useState(true);
+    return (
+      <PanelBody>
+        <div data-testid="list-parent">
+          <PanelStickyCollapse active={expanded}>
+            <button type="button" onClick={() => setExpanded(!expanded)}>
+              {expanded ? "Show fewer" : "Show 10 more..."}
+            </button>
+          </PanelStickyCollapse>
+        </div>
+      </PanelBody>
+    );
+  }
+
+  it("keeps the same toggle button, and its focus, across collapse and expand", () => {
+    render(<CollapseHarness />);
+    const btn = screen.getByRole("button", { name: "Show fewer" });
+    btn.focus();
+
+    fireEvent.click(btn);
+    expect(screen.getByRole("button", { name: "Show 10 more..." })).toBe(btn);
+    expect(btn.parentElement).not.toHaveAttribute("data-slot");
+    expect(document.activeElement).toBe(btn);
+
+    fireEvent.click(btn);
+    expect(screen.getByRole("button", { name: "Show fewer" })).toBe(btn);
+    expect(btn.parentElement).toHaveAttribute("data-slot", "panel-sticky-collapse");
+    expect(document.activeElement).toBe(btn);
+  });
+
+  it("scrolls down to a collapsed target left below the scrollport once exiting rows are done", () => {
+    vi.useFakeTimers();
+    try {
+      render(<CollapseHarness />);
+      const btn = screen.getByRole("button", { name: "Show fewer" });
+      const scrollerEl = screen.getByTestId("list-parent").parentElement!;
+      scrollerEl.scrollTop = 100;
+      mockRect(scrollerEl, { top: 0, bottom: 400 });
+      // A 20-row preview collapsed from near its head still ends below the panel.
+      mockRect(btn.parentElement!, { top: 450, bottom: 490 });
+
+      fireEvent.click(btn);
+      // Exiting rows may still hold the target low, so nothing moves yet.
+      expect(scrollerEl.scrollTop).toBe(100);
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(scrollerEl.scrollTop).toBe(206);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the scroll alone after collapse once the user scrolls with the keyboard", () => {
+    vi.useFakeTimers();
+    try {
+      render(<CollapseHarness />);
+      const btn = screen.getByRole("button", { name: "Show fewer" });
+      const scrollerEl = screen.getByTestId("list-parent").parentElement!;
+      scrollerEl.scrollTop = 100;
+      mockRect(scrollerEl, { top: 0, bottom: 400 });
+      mockRect(btn.parentElement!, { top: 450, bottom: 490 });
+
+      fireEvent.click(btn);
+      fireEvent.keyDown(btn, { key: "PageDown" });
+      scrollerEl.scrollTop = 500;
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(scrollerEl.scrollTop).toBe(500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("follows animated parent shrink after collapse and stops on user wheel input", () => {
     const observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
     vi.stubGlobal(
