@@ -60,6 +60,17 @@ func NewWriterLoggerDefault(component string, w io.Writer, level string, noColor
 	return base.With("component", component)
 }
 
+// NewWriterLogger is NewWriterLoggerDefault without replacing the global slog
+// default, for a one-off sink.
+func NewWriterLogger(component string, w io.Writer, level string, noColor bool) *slog.Logger {
+	handler := tint.NewHandler(w, &tint.Options{
+		Level:      parseLevel(level),
+		TimeFormat: "15:04:05.000",
+		NoColor:    noColor,
+	})
+	return slog.New(handler).With("component", component)
+}
+
 // NewTeeLoggerDefault is NewWriterLoggerDefault writing to two sinks at once:
 // colored output on terminal and plain output on file. It also installs the
 // shared handler as the global slog default. The returned fileOnly logger
