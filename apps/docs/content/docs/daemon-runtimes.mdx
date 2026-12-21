@@ -65,6 +65,21 @@ On startup, the daemon detects supported AI coding tools on `PATH` and registers
 
 The daemon needs at least one built-in supported AI coding tool detected before it will start. Install methods and executable names are in [Install AI coding tools](/install-agent-runtime).
 
+### Default local directory for an agent [#agent-default-directory]
+
+Set `MULTICA_AGENT_LOCAL_DIRECTORIES` in the daemon's startup environment to map full agent UUIDs to absolute directory paths on this computer. Restart the daemon after changing the mapping.
+
+```bash
+export MULTICA_AGENT_LOCAL_DIRECTORIES='{"12ab5678-1234-4567-890a-123456789abc":"/path/to/workspace"}'
+multica daemon restart
+```
+
+For issues, chats, and autopilots, the daemon uses the agent's default directory only when the project has no `local_directory` binding. A binding on another machine also takes precedence. Quick-create runs and squad coordinators always use daemon-managed directories, regardless of either setting.
+
+The agent works directly in the default directory (`in_place`). It can use local instructions, skills, and tool settings and edit files there. Issue and autopilot runs share a lock on the directory. Chat turns skip that lock. The daemon leaves this directory intact during cleanup.
+
+Malformed JSON, invalid or duplicate agent UUIDs, and empty or relative paths prevent the daemon from starting. The directory must exist and be writable when a run starts.
+
 ### Run in a Linux container [#linux-container]
 
 Install the Multica CLI and at least one supported coding tool in the image. Run the container as a non-root user. Set `MULTICA_SERVER_URL` to the API URL reachable from inside the container. Mount a personal access token as a secret and pass it to login on standard input. Replace `my-workspace` with your workspace slug.
@@ -172,7 +187,7 @@ Cursor stores MCP OAuth logins per project directory, and every run has its own 
 
 When the agent has an MCP configuration, each run gets its own Cursor data directory, and the run's `mcp-auth.json` there is the copy. When it has none, the run uses your own Cursor data directory (`~/.cursor`, or the daemon's `CURSOR_DATA_DIR`) and the MCP servers configured there; the daemon only replaces the `mcp-auth.json` that Cursor keeps for the run's directory under `projects/` with a copy of the agent's file. The copy is removed when the run's directory is cleaned up.
 
-Without an MCP configuration, two kinds of run get no copy, because their Cursor project is one you work in too and the copy would replace your own login there: runs that work in place in a project's local directory, and runs whose directory is enclosed by a git repository, such as a dotfiles repository in your home folder, since Cursor then treats that repository as the project. These runs use whatever login Cursor already holds for that directory, and their transcript gives no login command; log in by running `cursor-agent mcp login <server>` in that directory yourself.
+Without an MCP configuration, two kinds of run get no copy, because their Cursor project is one you work in too and the copy would replace your own login there: runs that work in place in a local directory, and runs whose directory is enclosed by a git repository, such as a dotfiles repository in your home folder, since Cursor then treats that repository as the project. These runs use whatever login Cursor already holds for that directory, and their transcript gives no login command; log in by running `cursor-agent mcp login <server>` in that directory yourself.
 
 If a server still needs a login, the run's transcript says which one and gives the command to run on the runtime's computer. For an agent with an MCP configuration, for example:
 
@@ -200,7 +215,7 @@ The per-run `MODE` column marks in-place runs with `in place`. JSON reports thes
 
 Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs on the same issue reuse it.
 
-The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
+The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a local directory retain their separate record directory, as described below.
 
 | Run source | When it is removed |
 |---|---|
@@ -212,13 +227,13 @@ The table covers whole-directory cleanup for directories managed by Multica. Run
 
 While the issue is still open, 12 hours after a run completes only regenerable content is removed: matching build and dependency cache directories under `workdir/` (such as `node_modules`, `.next`, `.turbo`, `target`, `.venv`, `dist`, `build`, `Pods`, `.gradle`, etc.; tracked files, nested Git repositories, and links are preserved, and generic names require `.gitignore` confirmation inside a Git checkout), plus these exact paths under `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, and `cache/remote_plugin_catalog`. Other files, including SQLite databases and their WAL files, stay. After 24 hours idle (`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`), clean read-only `workdir/<repo>` checkouts on open issues are removed while keeping `logs/` and `output/`. Managed issue-run directories are also removed 14 days after completion by default, whether or not the issue is closed.
 
-For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a project's local directory, only the exact Codex cache paths above are cleaned.
+For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a local directory, only the exact Codex cache paths above are cleaned.
 
 When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
 
 Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
 
-When a run works in place, its working directory is your project directory. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
+When a run works in place, its working directory is the local directory set for the project or agent. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
 
 The record directory can therefore still appear in `multica daemon disk-usage --by-task` after the run ends. The completed-task TTL does not remove the record directory or expire other provider homes, such as a retained `hermes-home`.
 

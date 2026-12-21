@@ -65,6 +65,21 @@ Au démarrage, le daemon détecte les outils de codage IA pris en charge présen
 
 Pour démarrer, le daemon a besoin de détecter au moins un outil de codage IA intégré pris en charge. Les méthodes d'installation et les noms des exécutables figurent dans [Installer les outils de codage IA](/install-agent-runtime).
 
+### Répertoire local par défaut d’un agent [#agent-default-directory]
+
+Définissez `MULTICA_AGENT_LOCAL_DIRECTORIES` dans l’environnement de démarrage du daemon pour associer chaque UUID complet d’agent à un chemin absolu sur cet ordinateur. Redémarrez le daemon après toute modification.
+
+```bash
+export MULTICA_AGENT_LOCAL_DIRECTORIES='{"12ab5678-1234-4567-890a-123456789abc":"/path/to/workspace"}'
+multica daemon restart
+```
+
+Pour les tâches, les chats et les automatisations, le daemon utilise le répertoire par défaut de l’agent uniquement si le projet n’a aucune liaison `local_directory`. Même une liaison sur un autre ordinateur est prioritaire. La création rapide et la coordination d’un squad utilisent toujours des répertoires gérés par le daemon, quels que soient ces deux réglages.
+
+L’agent travaille directement dans le répertoire par défaut (`in_place`). Il peut utiliser les instructions, les skills et les réglages des outils locaux et modifier les fichiers sur place. Les tâches et les automatisations partagent un verrou sur le répertoire. Les chats ne prennent pas ce verrou. Le daemon préserve le répertoire lors du nettoyage.
+
+Le daemon ne démarre pas si le JSON est mal formé, si un UUID d’agent est invalide ou apparaît plusieurs fois, ou si un chemin est vide ou relatif. Le répertoire doit exister et être accessible en écriture au début de l’exécution.
+
 ### Exécuter dans un conteneur Linux [#linux-container]
 
 Installez le CLI Multica et au moins un outil de développement pris en charge dans l’image. Exécutez le conteneur avec un utilisateur non root. Définissez `MULTICA_SERVER_URL` sur l’URL de l’API accessible depuis le conteneur. Montez un jeton d’accès personnel comme secret et transmettez-le à la commande de connexion par l’entrée standard. Remplacez `my-workspace` par le slug de votre espace de travail.
@@ -172,7 +187,7 @@ Cursor enregistre les connexions OAuth MCP par répertoire de projet, et chaque 
 
 Lorsque l'agent a une configuration MCP, chaque exécution reçoit son propre répertoire de données Cursor, et le `mcp-auth.json` de l'exécution qui s'y trouve est cette copie. Lorsqu'il n'en a pas, l'exécution utilise votre propre répertoire de données Cursor (`~/.cursor`, ou le `CURSOR_DATA_DIR` du daemon) et les serveurs MCP qui y sont configurés ; le daemon remplace seulement par une copie du fichier de l'agent le `mcp-auth.json` que Cursor conserve sous `projects/` pour le répertoire de l'exécution. Cette copie est supprimée lors du nettoyage du répertoire de l'exécution.
 
-Sans configuration MCP, deux sortes d'exécutions ne reçoivent pas de copie, car leur projet Cursor est aussi le vôtre et la copie remplacerait votre propre connexion : les exécutions qui travaillent sur place dans le répertoire local d'un projet, et celles dont le répertoire se trouve dans un dépôt git qui l'englobe de l'extérieur, comme un dépôt de dotfiles dans votre dossier personnel, que Cursor traite alors comme le projet. Ces exécutions utilisent la connexion que Cursor détient déjà pour ce répertoire, et leur transcription ne donne pas de commande de connexion ; connectez-vous en lançant vous-même `cursor-agent mcp login <server>` dans ce répertoire.
+Sans configuration MCP, deux sortes d'exécutions ne reçoivent pas de copie, car leur projet Cursor est aussi le vôtre et la copie remplacerait votre propre connexion : les exécutions qui travaillent sur place dans un répertoire local, et celles dont le répertoire se trouve dans un dépôt git qui l'englobe de l'extérieur, comme un dépôt de dotfiles dans votre dossier personnel, que Cursor traite alors comme le projet. Ces exécutions utilisent la connexion que Cursor détient déjà pour ce répertoire, et leur transcription ne donne pas de commande de connexion ; connectez-vous en lançant vous-même `cursor-agent mcp login <server>` dans ce répertoire.
 
 Si un serveur demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime. Pour un agent avec une configuration MCP, par exemple :
 
@@ -200,7 +215,7 @@ La colonne `MODE` du tableau par exécution indique les exécutions sur place av
 
 Chaque exécution a un répertoire sous la racine des espaces de travail (par défaut `~/multica_workspaces`) contenant le code récupéré, les sorties et les journaux ; les exécutions suivantes sur la même tâche le réutilisent.
 
-Le tableau décrit la suppression complète des répertoires gérés par Multica. Les exécutions sur place dans le répertoire local d’un projet conservent leur répertoire de suivi distinct, comme expliqué ci-dessous.
+Le tableau décrit la suppression complète des répertoires gérés par Multica. Les exécutions sur place dans un répertoire local conservent leur répertoire de suivi distinct, comme expliqué ci-dessous.
 
 | Origine de l'exécution | Moment de la suppression |
 |---|---|
@@ -212,13 +227,13 @@ Le tableau décrit la suppression complète des répertoires gérés par Multica
 
 Tant que la tâche reste ouverte, seul le contenu régénérable est supprimé 12 heures après la fin d'une exécution : les caches de build et dépendances correspondants sous `workdir/` (comme `node_modules`, `.next`, `.turbo`, `target`, `.venv`, `dist`, `build`, `Pods`, `.gradle`, etc. ; les fichiers suivis par Git, dépôts imbriqués et liens sont préservés, et les noms génériques exigent une règle `.gitignore` dans un checkout Git) ainsi que les chemins exacts `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, `cache/remote_plugin_catalog` sous `codex-home`. Les autres fichiers, dont les bases SQLite et leurs WAL, sont conservés. Après 24 heures d'inactivité (`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`), les checkouts `workdir/<repo>` propres et en lecture seule sur une tâche ouverte sont supprimés tout en gardant `logs/` et `output/`. Les répertoires d'exécution de tâches gérés sont aussi supprimés entièrement 14 jours après la fin par défaut, que la tâche soit fermée ou non.
 
-Pour un chat non archivé dans un répertoire de travail géré par Multica, le daemon applique le même nettoyage régénérable par défaut 12 heures après la dernière exécution, et récupère les checkouts `workdir/<repo>` propres et poussés après 7 jours d'inactivité (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) tout en préservant les métadonnées et l'historique du chat. Après un nettoyage d'artefacts réussi, il mémorise le passage et évite les parcours répétés pour cette exécution ; une exécution ultérieure redevient éligible après le même délai. Pour un chat directement dans le répertoire local d'un projet, seuls les chemins exacts de cache Codex ci-dessus sont nettoyés.
+Pour un chat non archivé dans un répertoire de travail géré par Multica, le daemon applique le même nettoyage régénérable par défaut 12 heures après la dernière exécution, et récupère les checkouts `workdir/<repo>` propres et poussés après 7 jours d'inactivité (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) tout en préservant les métadonnées et l'historique du chat. Après un nettoyage d'artefacts réussi, il mémorise le passage et évite les parcours répétés pour cette exécution ; une exécution ultérieure redevient éligible après le même délai. Pour un chat directement dans un répertoire local, seuls les chemins exacts de cache Codex ci-dessus sont nettoyés.
 
 Lorsque l'utilisation totale sous la racine des espaces de travail dépasse `MULTICA_GC_MAX_BYTES` (`50GiB` par défaut ; `0` désactive), le daemon évince les entrées inactives des plus anciennes aux plus récentes selon quatre paliers de sûreté : répertoires terminés → artefacts régénérables → worktrees propres inchangés/fusionnés → worktrees propres poussés les plus anciens. L'éviction par quota ne supprime jamais les exécutions actives, les environnements locaux en cours, les répertoires de suivi sur place ni les checkouts contenant des modifications non commitées ou non poussées. Vous pouvez aussi prévisualiser ou lancer le nettoyage manuellement avec `multica daemon gc` (`--dry-run`, `--artifacts-only`, `--max-bytes`).
 
 Avant de supprimer un répertoire entier pour respecter le quota ou récupérer l'espace d'une branche fusionnée, le daemon vérifie les dépôts Git détectés, y compris les dépôts imbriqués et les sous-modules initialisés. Il ignore le répertoire s'il ne peut pas confirmer que toutes les modifications ont été validées et poussées. **L'expiration du délai de conservation peut tout de même effacer les modifications locales**. Avant l'échéance, poussez vos commits et copiez les autres fichiers à conserver hors du répertoire d'exécution.
 
-Lors d’une exécution sur place, le répertoire de travail est le répertoire local du projet. Le daemon le laisse intact pendant le nettoyage. Le répertoire de suivi conserve les journaux du daemon et `output/`. Après `MULTICA_GC_COMPLETED_TASK_TTL` (14 jours par défaut), il supprime tout le `codex-home` si les historiques de session sont stockés hors du répertoire de suivi. Les homes contenant l'unique historique local sont conservés. La valeur `0` désactive cette expiration. Une exécution ultérieure recrée le home et reconnecte le stockage de conversation ; celui-ci reste soumis à sa propre politique de conservation ci-dessous.
+Lors d’une exécution sur place, le répertoire de travail est le répertoire local défini pour le projet ou l’agent. Le daemon le laisse intact pendant le nettoyage. Le répertoire de suivi conserve les journaux du daemon et `output/`. Après `MULTICA_GC_COMPLETED_TASK_TTL` (14 jours par défaut), il supprime tout le `codex-home` si les historiques de session sont stockés hors du répertoire de suivi. Les homes contenant l'unique historique local sont conservés. La valeur `0` désactive cette expiration. Une exécution ultérieure recrée le home et reconnecte le stockage de conversation ; celui-ci reste soumis à sa propre politique de conservation ci-dessous.
 
 Le répertoire de suivi peut donc encore apparaître dans `multica daemon disk-usage --by-task` après la fin de l’exécution. Le délai des tâches terminées ne supprime ni le répertoire de suivi ni les répertoires personnels d’autres fournisseurs, comme un `hermes-home` conservé.
 

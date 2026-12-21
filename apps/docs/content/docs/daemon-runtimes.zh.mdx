@@ -65,6 +65,21 @@ multica daemon start
 
 守护进程至少需要检测到一款内置支持的 AI 编程工具才能启动。安装方法和可执行文件名见[安装 AI 编程工具](/install-agent-runtime)。
 
+### 智能体的默认本地目录 [#agent-default-directory]
+
+在守护进程的启动环境中设置 `MULTICA_AGENT_LOCAL_DIRECTORIES`，将智能体的完整 UUID 映射到本机的绝对路径。修改后请重启守护进程。
+
+```bash
+export MULTICA_AGENT_LOCAL_DIRECTORIES='{"12ab5678-1234-4567-890a-123456789abc":"/path/to/workspace"}'
+multica daemon restart
+```
+
+只有项目未绑定 `local_directory` 时，任务、聊天和自动化才会使用智能体的默认目录。即使项目绑定的是另一台设备上的目录，项目设置也优先。快速创建任务和小队队长协调工作时，始终使用守护进程管理的目录，不受这两项设置影响。
+
+智能体直接在默认目录中工作（`in_place`），可以使用本地指令、skill 和工具设置，也可以修改文件。任务和自动化共用同一把目录锁，聊天不受这把锁限制。守护进程清理时会保留这个目录。
+
+如果 JSON 格式有误、智能体 UUID 无效或重复、路径为空或使用相对路径，守护进程将无法启动。运行开始时，目录必须存在且可写。
+
 ### 在 Linux 容器中运行 [#linux-container]
 
 在镜像中安装 Multica CLI 和至少一种受支持的编程工具。以非 root 用户运行容器。将 `MULTICA_SERVER_URL` 设置为容器内可访问的 API 地址。将个人访问令牌作为密钥挂载，并通过标准输入传给登录命令。将 `my-workspace` 替换为你的工作区 slug。
@@ -173,7 +188,7 @@ Cursor 按项目目录保存 MCP 的 OAuth 登录，而每次运行都有自己�
 
 智能体有 MCP 配置时，每次运行都有自己的 Cursor 数据目录，运行在那里的 `mcp-auth.json` 就是这份副本。没有 MCP 配置时，运行使用你自己的 Cursor 数据目录（`~/.cursor`，或 daemon 的 `CURSOR_DATA_DIR`）和其中配置的 MCP 服务；daemon 只把 Cursor 在 `projects/` 下为运行目录保存的 `mcp-auth.json` 换成智能体登录文件的副本。运行的目录被清理时，这份副本会一并删除。
 
-没有 MCP 配置时，有两种运行不放副本，因为它们对应的 Cursor 项目你自己也在用，副本会替换掉你在那里的登录：在项目本地目录里原地工作的运行，以及目录外层套着一个 git 仓库的运行，例如主目录下的 dotfiles 仓库（Cursor 会把这个仓库当作项目）。这些运行使用 Cursor 在该目录下已有的登录，运行记录里也不会给出登录命令；需要时自己在该目录里执行 `cursor-agent mcp login <server>` 登录。
+没有 MCP 配置时，有两种运行不放副本，因为它们对应的 Cursor 项目你自己也在用，副本会替换掉你在那里的登录：在本地目录里原地工作的运行，以及目录外层套着一个 git 仓库的运行，例如主目录下的 dotfiles 仓库（Cursor 会把这个仓库当作项目）。这些运行使用 Cursor 在该目录下已有的登录，运行记录里也不会给出登录命令；需要时自己在该目录里执行 `cursor-agent mcp login <server>` 登录。
 
 如果某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令。有 MCP 配置的智能体，例如：
 
@@ -201,7 +216,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 每次运行在工作目录根目录（默认 `~/multica_workspaces`）下有一个目录，放检出的代码、输出和日志；同一任务的后续运行会续用它。
 
-下表说明 Multica 管理的目录何时会被整个删除。在项目本地目录中直接执行的运行会保留独立的运行记录目录，详见下文。
+下表说明 Multica 管理的目录何时会被整个删除。在本地目录中直接执行的运行会保留独立的运行记录目录，详见下文。
 
 | 运行来源 | 删除时机 |
 |---|---|
@@ -213,13 +228,13 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
 
-未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
+未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 
 当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。
 
 因超出配额或分支已合入而删除整个目录前，守护进程会检查找到的 Git 仓库，包括嵌套仓库和已初始化的子模块。无法确认改动都已提交并推送时，会跳过该目录。**到期清理仍可能丢弃本地改动**。请在到期前推送提交，并把需要保留的其他文件复制到运行目录之外。
 
-直接运行时，项目的本地目录就是工作目录。守护进程清理时会保留这个目录。运行记录目录保留 daemon 日志和 `output/`。运行完成超过 `MULTICA_GC_COMPLETED_TASK_TTL`（默认 14 天）后，如果会话记录保存在记录目录外，就删除整个 `codex-home`；仍保存任务本地会话记录的 home 会保留。将该变量设为 `0` 可关闭 home 到期清理。后续运行会重建 home 并重新连接会话存储；会话存储仍遵循下文独立的保留策略。
+直接运行时，项目或智能体设置的本地目录就是工作目录。守护进程清理时会保留这个目录。运行记录目录保留 daemon 日志和 `output/`。运行完成超过 `MULTICA_GC_COMPLETED_TASK_TTL`（默认 14 天）后，如果会话记录保存在记录目录外，就删除整个 `codex-home`；仍保存任务本地会话记录的 home 会保留。将该变量设为 `0` 可关闭 home 到期清理。后续运行会重建 home 并重新连接会话存储；会话存储仍遵循下文独立的保留策略。
 
 因此，即使运行已经结束，`multica daemon disk-usage --by-task` 仍可能列出运行记录目录。已完成任务的保留期不会删除运行记录目录，也不会让其他提供方的 home 到期，例如仍保留的 `hermes-home`。
 
