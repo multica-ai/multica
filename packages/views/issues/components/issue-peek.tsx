@@ -48,12 +48,15 @@ import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
 import {
   IssuePeekActionsContext,
+  IssuePeekAnchorContext,
   IssuePeekColumnsContext,
   IssuePeekIdContext,
   IssuePeekPositionContext,
   PEEK_TARGET_ATTR,
   hasIssueInColumns,
   locateInColumns,
+  nextOpenPeekState,
+  nextTogglePeekState,
   useIssuePeekActions,
   useIssuePeekColumns,
   useIssuePeekPosition,
@@ -61,6 +64,7 @@ import {
   type IssuePeekColumns,
   type IssuePeekOrigin,
   type IssuePeekPosition,
+  type IssuePeekState,
 } from "../surface/peek-context";
 
 const NEXT_KEY = createShortcutChord("J");
@@ -110,7 +114,9 @@ export function IssuePeekHost({
   layout?: "float" | "dock";
   scopeLabel?: string;
 }) {
-  const [peekId, setPeekId] = useState<string | null>(null);
+  const [peek, setPeek] = useState<IssuePeekState | null>(null);
+  const peekId = peek?.issueId ?? null;
+  const peekAnchorId = peek?.anchorId ?? null;
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
   // Where the next opening grows from; consumed by the panel as it mounts.
   const originRef = useRef<IssuePeekOrigin | null>(null);
@@ -128,20 +134,22 @@ export function IssuePeekHost({
       open: (issueId, options) => {
         originRef.current = options?.origin ?? null;
         showDetails();
-        setPeekId(issueId);
+        setPeek((prev) => nextOpenPeekState(prev, issueId, options));
       },
       toggle: (issueId, options) => {
         originRef.current = options?.origin ?? null;
         showDetails();
         const visible = !hiddenRef.current;
-        setPeekId((current) => (visible && current === issueId ? null : issueId));
+        setPeek((prev) => nextTogglePeekState(prev, issueId, visible, options));
       },
-      close: () => setPeekId(null),
+      close: () => setPeek(null),
       publishColumns: setColumns,
     }),
     [showDetails],
   );
   const openId = peekId;
+  const visiblePeekId = peekHidden ? null : openId;
+  const visibleAnchorId = peekHidden ? null : peekAnchorId;
   // A dock needs room for both columns; in a narrower host the panel floats.
   const docked = layout === "dock" && !dock.narrow;
   const takeOrigin = useCallback(() => {
@@ -181,8 +189,8 @@ export function IssuePeekHost({
   }
 
   const handleDelete = useCallback((deletedId: string) => {
-    setPeekId((current) => {
-      if (current !== deletedId) return current;
+    setPeek((current) => {
+      if (current?.issueId !== deletedId) return current;
       const cols = columnsRef.current;
       const pos = locateInColumns(cols, deletedId);
       const fallback =
@@ -196,7 +204,7 @@ export function IssuePeekHost({
         fallback?.prevId,
       ]) {
         if (candidate && candidate !== deletedId && hasIssueInColumns(cols, candidate)) {
-          return candidate;
+          return { issueId: candidate, anchorId: null };
         }
       }
       return null;
@@ -225,9 +233,10 @@ export function IssuePeekHost({
 
   return (
     <IssuePeekActionsContext.Provider value={actions}>
-      <IssuePeekIdContext.Provider value={openId}>
-        <IssuePeekPositionContext.Provider value={position}>
-          <IssuePeekColumnsContext.Provider value={columns}>
+      <IssuePeekIdContext.Provider value={visiblePeekId}>
+        <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
+          <IssuePeekPositionContext.Provider value={position}>
+            <IssuePeekColumnsContext.Provider value={columns}>
           <div
             ref={hostRef}
             data-peek-open={openId ? "" : undefined}
@@ -287,8 +296,9 @@ export function IssuePeekHost({
               )}
             </AnimatePresence>
           </div>
-          </IssuePeekColumnsContext.Provider>
-        </IssuePeekPositionContext.Provider>
+            </IssuePeekColumnsContext.Provider>
+          </IssuePeekPositionContext.Provider>
+        </IssuePeekAnchorContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
   );
@@ -395,15 +405,17 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             </div>
           )}
         >
-          <IssueDetail
-            key={issueId}
-            issueId={issueId}
-            variant="peek"
-            defaultSidebarOpen={false}
-            leadingAction={<>{back}<IssuePeekNav scopeLabel={back ? undefined : scopeLabel} /></>}
-            trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
-            onDelete={handleDelete}
-          />
+          <IssuePeekAnchorContext.Provider value={null}>
+            <IssueDetail
+              key={issueId}
+              issueId={issueId}
+              variant="peek"
+              defaultSidebarOpen={false}
+              leadingAction={<>{back}<IssuePeekNav scopeLabel={back ? undefined : scopeLabel} /></>}
+              trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
+              onDelete={handleDelete}
+            />
+          </IssuePeekAnchorContext.Provider>
         </ErrorBoundary>
       </WindowTitleBarProvider>
     </motion.aside>
