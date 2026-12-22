@@ -81,7 +81,7 @@ function RealtimeStatusPill({
           <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
         )}
         <span className="truncate font-medium">{label}</span>
-        <span aria-hidden="true" className="text-muted-foreground/60">
+        <span aria-hidden="true" className="text-faint-foreground">
           ·
         </span>
         <span className="shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
