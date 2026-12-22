@@ -194,7 +194,7 @@ function CommentReplyActionsBar({
       <span
         aria-disabled="true"
         data-reply-action-unavailable="true"
-        className="inline-flex h-7 items-center gap-1.5 rounded-button-sm border border-border/60 bg-muted/35 px-2.5 text-label text-muted-foreground/70 select-none"
+        className="inline-flex h-7 items-center gap-1.5 rounded-button-sm border border-border/60 bg-muted/35 px-2.5 text-label text-muted-foreground select-none"
       >
         <span className="truncate">{label}</span>
       </span>
@@ -231,7 +231,7 @@ function CommentReplyActionsBar({
             variant="outline"
             disabled={anyBusy}
             data-reply-action="set_status"
-            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-2xs"
+            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-surface"
             onClick={() => {
               if (workflow && stepHandsOff(workflowStep(workflow, action.status))) {
                 openModal("issue-workflow-handoff", {
@@ -275,7 +275,7 @@ function CommentReplyActionsBar({
             variant="outline"
             disabled={anyBusy}
             data-reply-action="mark_duplicate"
-            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-2xs"
+            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-surface"
             onClick={() => {
               void runMarkDuplicate(index, action.duplicate_of_issue_id, identifier);
             }}
@@ -308,7 +308,7 @@ function CommentReplyActionsBar({
               variant="outline"
               disabled={anyBusy}
               data-reply-action="assign"
-              className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-2xs"
+              className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-surface"
               onClick={() => {
                 onUpdateIssue({ assignee_type: null, assignee_id: null });
               }}
@@ -337,7 +337,7 @@ function CommentReplyActionsBar({
             variant="outline"
             disabled={anyBusy}
             data-reply-action="assign"
-            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-2xs"
+            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-surface"
             onClick={() => {
               onUpdateIssue({ assignee_type: actorType, assignee_id: actorId });
             }}
@@ -365,7 +365,7 @@ function CommentReplyActionsBar({
             variant="outline"
             disabled={anyBusy}
             data-reply-action="set_priority"
-            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-2xs"
+            className="h-7 gap-1.5 px-2.5 text-label font-medium text-foreground shadow-surface"
             onClick={() => {
               onUpdateIssue({ priority: action.priority });
             }}
@@ -396,7 +396,7 @@ function CommentReplyActionsBar({
               "h-7 gap-1.5 text-label",
               hasNonResolveAction
                 ? "px-2 text-muted-foreground"
-                : "px-2.5 font-medium text-foreground shadow-2xs",
+                : "px-2.5 font-medium text-foreground shadow-surface",
             )}
             onClick={() => {
               onResolveToggle(entry.id, true);
