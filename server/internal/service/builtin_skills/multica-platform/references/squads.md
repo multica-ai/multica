@@ -338,9 +338,14 @@ members/skills with `--exclude-member` / `--exclude-skill` before sharing.
 When asked to import or reconstruct a squad from a `.squad` / `.zip` attachment
 or a GitHub URL (with optional user customization):
 
-1. **Read the blueprint into your working directory** (never `/tmp`):
-   - Attachment: `multica attachment download <attachment-id> -o ./squad-import`, then unzip into `./squad-import/unpacked`.
-   - GitHub URL (root `SQUAD.md` repo or subdirectory like `.../tree/<ref>/squads/<name>`): fetch the repository or subdirectory into `./squad-import/repo` (`git clone --depth 1` or `gh api` / `gh repo clone`) and locate `SQUAD.md`.
+1. **Read the blueprint into a new import directory** inside your working
+   directory (never `/tmp`). Create a directory whose name is not taken yet
+   (for example `mktemp -d ./squad-import.XXXXXX`, which prints its path) and
+   use that path as `<import-dir>` below. Everything this import writes stays
+   under it: the archive, the extracted or cloned blueprint, agent drafts, and
+   the squad rules.
+   - Attachment: `multica attachment download <attachment-id> -o <import-dir>`, then unzip into `<import-dir>/unpacked`.
+   - GitHub URL (root `SQUAD.md` repo or subdirectory like `.../tree/<ref>/squads/<name>`): fetch the repository or subdirectory into `<import-dir>/repo` (`git clone --depth 1` or `gh api` / `gh repo clone`) and locate `SQUAD.md`.
    - Read `SQUAD.md`, every referenced `agents/<handle>.md`, the `skills/` directory, and any customization instructions in the issue body.
 
 2. **Inspect the target workspace before proposing or writing**:
@@ -349,15 +354,34 @@ or a GitHub URL (with optional user customization):
    - `multica skill list --output json`
    - `multica workspace member list --output json`
    - `multica squad list --output json`
+   - **Check who will own the result.** This run acts as the owner of the
+     runtime it runs on, so the agents and squad it creates belong to that
+     person, who may not be the requester. Compare the requester, this agent's
+     owner (`multica agent get <your-agent-id>`), and this runtime's owner
+     (`owner_id` in `multica runtime list`). Unless they are one person, or all
+     of them are workspace owners/admins, the run is refused (403) once it
+     edits what it created (attaching skills, Pass 2, squad roles and members),
+     leaving a half-built squad. In that case create nothing: say who would
+     own the result and why the import would stop, recommend re-running it
+     with an agent the requester owns on the requester's own runtime, and end
+     the turn.
 
-3. **Confirm decisions in one question card when choices exist**:
+3. **Confirm open decisions with question cards before creating anything**:
    - If the user has not already settled which runtime to bind for new agents,
      whether to reuse an existing agent for a slot, which workspace member fills
-     a `human` slot, or how to handle a same-name skill with different content,
-     put all open choices into ONE `multica issue question ask` card (see
-     `references/questions.md`) and end the turn to wait for the answer.
+     a `human` slot, how to handle a same-name skill with different content,
+     or (when the workspace has other members) who may invoke the new agents,
+     ask with `multica issue question ask` (see `references/questions.md`) and
+     end the turn to wait for the answer. A card holds at most four questions:
+     ask up to four open choices, then the rest on a new card once those are
+     answered. Create nothing until every open choice, access included, is
+     settled.
    - Recommend safe defaults (online runtime, requester for human slots, reuse
-     existing skill when content differs unless user wants a separate copy).
+     existing skill when content differs unless user wants a separate copy,
+     private agents). For access, name who will own the new agents and what
+     private means: a private agent runs only for its owner. The leader's
+     access decides who can assign the squad; each member's own access
+     decides whether it runs when the squad hands it work.
    - If there are zero ambiguities (e.g. only one online runtime, explicit user
      choices, no conflicts), proceed directly without interrupting.
 
@@ -365,16 +389,20 @@ or a GitHub URL (with optional user customization):
    - **Skills first**:
      - External URLs (`github.com`, `skills.sh`, `clawhub.ai`):
        `multica skill import --url <url> --on-conflict skip|rename --output json`
-       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into `./squad-import/` and import the skill directory with `--dir`.)
-     - Bundled local directories (`./skills/<slug>`):
+       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into `<import-dir>` and import the skill directory with `--dir`.)
+     - Bundled local directories (`skills/<slug>` in the blueprint):
        `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
      - Record the resolved skill UUIDs (new or reused).
    - **Agents second (two-pass for cross-member mentions)**:
      - **Pass 1 — create or map all agents first**: strip YAML frontmatter from
        each `agents/<handle>.md`, apply any user customizations to the body,
-       write each draft to a UTF-8 file inside your working directory, and
-       create each agent with `--instructions-file` (never inline long Markdown):
-       `multica agent create --name "<name>" --runtime-id <runtime-id> --description "<desc>" --instructions-file ./agent-<handle>.md --public-to-workspace --output json`
+       write each draft to a UTF-8 file under `<import-dir>`, and create each
+       agent with `--instructions-file` (never inline long Markdown):
+       `multica agent create --name "<name>" --runtime-id <runtime-id> --description "<desc>" --instructions-file <import-dir>/agent-<handle>.md --output json`
+       New agents are private (owner only) by default. Add
+       `--public-to-workspace` only when the user chose workspace-wide access,
+       or `--public-to-member <user-id>` for the members they named. An agent
+       run cannot change an agent's access after creation; only its owner can.
      - Attach each agent's resolved skills:
        `multica agent skills add <agent-id> --skill-ids <skill-id>,<skill-id>`
      - Record the complete roster map (`handle -> { id, name, type }`) for every
@@ -386,9 +414,9 @@ or a GitHub URL (with optional user customization):
        other agents). Once all member IDs exist, rewrite every portable
        `@handle` in each newly created agent's instructions into the real
        mention link (`[@Name](mention://agent/<uuid>)` or
-       `[@Name](mention://member/<uuid>)`), write to `./agent-<handle>-final.md`,
-       and run:
-       `multica agent update <agent-id> --instructions-file ./agent-<handle>-final.md --output json`
+       `[@Name](mention://member/<uuid>)`), write to
+       `<import-dir>/agent-<handle>-final.md`, and run:
+       `multica agent update <agent-id> --instructions-file <import-dir>/agent-<handle>-final.md --output json`
        Then read back with `multica agent get <agent-id> --output json` to
        confirm the stored instructions contain the real `mention://` links and
        zero unresolved squad `@handle` handoffs.
@@ -397,8 +425,8 @@ or a GitHub URL (with optional user customization):
        and replace portable `@handle` references with real mention links for the
        created/reused workspace members (`[@Name](mention://agent/<uuid>)` /
        `[@Name](mention://member/<uuid>)`) where squad rules direct handoffs.
-     - Write the final rules body to `./squad-rules.md` and create the squad:
-       `multica squad create --name "<name>" --leader <leader-agent-id> --description "<desc>" --handoff-mode leader|direct --avatar-url "<emoji:...>" --instructions-file ./squad-rules.md --output json`
+     - Write the final rules body to `<import-dir>/squad-rules.md` and create the squad:
+       `multica squad create --name "<name>" --leader <leader-agent-id> --description "<desc>" --handoff-mode leader|direct --avatar-url "<emoji:...>" --instructions-file <import-dir>/squad-rules.md --output json`
      - Update the leader's role if non-default:
        `multica squad member set-role <squad-id> --member-id <leader-agent-id> --member-type agent --role "<role>"`
      - Add every remaining agent and mapped human member:
@@ -409,16 +437,21 @@ or a GitHub URL (with optional user customization):
      skills, and instructions have no broken links or missing members, and
      confirm your Pass 2 `multica agent get` readbacks showed all member
      instructions carry real `mention://` links.
-   - Remove temporary files from your working directory (`./squad-import`,
-     `./agent-*.md`, `./squad-rules.md`).
+   - Remove `<import-dir>` and nothing else. Never clean up with a pattern
+     across the working directory: it can match files that were there before
+     this import.
    - Post a concise delivery comment containing a clickable link to the new
      squad page (`[<Squad Name>](/<workspace-slug>/squads/<squad-id>)` — look up
      `<workspace-slug>` from `multica workspace list --output json`; do NOT use
      `mention://squad/<squad-id>` in the delivery comment, because a squad
      mention wakes the new squad's leader), plus created/reused agents and
-     skills, customizations applied, and any manual follow-ups noted in the
-     blueprint (such as connecting apps or creating custom issue statuses). Set
-     the issue to `in_review`.
+     skills, who may invoke the new agents, customizations applied, and any
+     manual follow-ups noted in the blueprint (such as connecting apps or
+     creating custom issue statuses).
+   - Then set the status by the runtime brief's rules: `in_review` by default;
+     under a `[Project workflow]` block, the status its map gives for finished
+     work (`references/projects.md`); no write when your Agent Identity forbids
+     status changes.
 
 ## Common wrong assumptions
 

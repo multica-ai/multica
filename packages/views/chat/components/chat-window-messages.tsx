@@ -40,6 +40,7 @@ export function ChatWindowMessages({
   onPromptHistoryChange,
   annotations,
   hideWakeupCards,
+  hideActiveWakeupCards,
   listHeader,
   kickoffStatusLabels,
   queue,
@@ -69,6 +70,7 @@ export function ChatWindowMessages({
   onPromptHistoryChange?: (prompts: string[]) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   hideWakeupCards?: boolean;
+  hideActiveWakeupCards?: boolean;
   /** Optional permanent conversation-start header placed at the top of the message list. */
   listHeader?: ReactNode;
   /** Optional stage label overrides applied to the native status row during a project kickoff turn. */
@@ -210,6 +212,7 @@ export function ChatWindowMessages({
           annotations={annotations}
           wakeups={wakeups}
           hideWakeupCards={hideWakeupCards}
+          hideActiveWakeupCards={hideActiveWakeupCards}
           listHeader={listHeader}
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
           queue={queue}

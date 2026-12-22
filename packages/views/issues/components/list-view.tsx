@@ -80,6 +80,40 @@ const LIST_ROW_HEIGHT = "var(--issue-row-height)";
 // while typical groups reserve their exact row height without jumping on load.
 const LIST_BRANCH_SKELETON_MAX = 10;
 
+// Viewport-bounded collapse/expand curtain for large/paginated virtualized
+// groups: size the curtain and closing preview snapshot from the actual visible
+// scroll container height (+ 1 row buffer) so the next status group always
+// moves past the fold before `data-settled` releases to `height: auto`, while
+// capping preview DOM rows so very tall/unbounded viewports stay lightweight.
+const VIRTUAL_GROUP_DEFAULT_ROW_HEIGHT = 36;
+const VIRTUAL_GROUP_MIN_PREVIEW_ROWS = 12;
+const VIRTUAL_GROUP_MAX_PREVIEW_ROWS = 60;
+const VIRTUAL_GROUP_DEFAULT_VIEWPORT_HEIGHT = 720;
+
+function computeVirtualGroupCurtain(
+  viewportHeight: number,
+  rowHeight: number | undefined,
+): { previewRows: number; maxTransitionHeight: string } {
+  const effectiveRowHeight =
+    rowHeight && rowHeight > 0 ? rowHeight : VIRTUAL_GROUP_DEFAULT_ROW_HEIGHT;
+  const fallbackViewport =
+    typeof window !== "undefined" && window.innerHeight > 0
+      ? window.innerHeight
+      : VIRTUAL_GROUP_DEFAULT_VIEWPORT_HEIGHT;
+  const effectiveViewport = viewportHeight > 0 ? viewportHeight : fallbackViewport;
+  const previewRows = Math.min(
+    VIRTUAL_GROUP_MAX_PREVIEW_ROWS,
+    Math.max(
+      VIRTUAL_GROUP_MIN_PREVIEW_ROWS,
+      Math.ceil(effectiveViewport / effectiveRowHeight) + 1,
+    ),
+  );
+  return {
+    previewRows,
+    maxTransitionHeight: `${Math.ceil(previewRows * effectiveRowHeight)}px`,
+  };
+}
+
 const EMPTY_PROGRESS_MAP = new Map<string, ChildProgress>();
 const EMPTY_IDS: string[] = [];
 const EMPTY_STATUS_PAGE: IssueStatusPageState = {
@@ -398,6 +432,7 @@ function ListViewImpl({
   // inside each expanded panel virtualize.
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [rowHeight, setRowHeight] = useState<number>();
+  const [viewportHeight, setViewportHeight] = useState<number>(0);
   // Pull-based scroll restoration (MUL-4741): assign the saved offset when
   // the shared scroller attaches — the per-status seeds plus their estimate
   // spacers give it a truthful height on the first commit.
@@ -411,6 +446,18 @@ function ListViewImpl({
     return undefined;
   }, [columns, visibleStatuses]);
   useListAnchor(scrollEl, anchor, locate);
+  useEffect(() => {
+    if (!scrollEl) return;
+    const syncViewport = () => {
+      const next = Math.ceil(scrollEl.clientHeight);
+      if (next > 0) setViewportHeight((prev) => (prev === next ? prev : next));
+    };
+    syncViewport();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncViewport);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, [scrollEl]);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       const row = el?.querySelector<HTMLElement>('[data-slot="issue-list-row"]');
@@ -419,10 +466,16 @@ function ListViewImpl({
       // measure its first item when a group is expanded or data arrives.
       const height = row ? Number.parseFloat(getComputedStyle(row).height) : 0;
       setRowHeight(height > 0 ? height : undefined);
+      const clientHeight = el ? Math.ceil(el.clientHeight) : 0;
+      if (clientHeight > 0) setViewportHeight(clientHeight);
       setScrollEl(el);
       restoreScrollRef(el);
     },
     [restoreScrollRef],
+  );
+  const virtualCurtain = useMemo(
+    () => computeVirtualGroupCurtain(viewportHeight, rowHeight),
+    [viewportHeight, rowHeight],
   );
 
   const prevRenderedStatusesRef = useRef<Set<IssueStatus>>(new Set());
@@ -509,6 +562,8 @@ function ListViewImpl({
         disableSorting={disableSorting}
         scrollParent={scrollEl}
         rowHeight={rowHeight}
+        virtualPreviewRows={virtualCurtain.previewRows}
+        virtualMaxTransitionHeight={virtualCurtain.maxTransitionHeight}
         usePlainRows={usePlainRows}
         reducedMotion={reducedMotion}
         allowRowExit={allowRowExit}
@@ -628,6 +683,8 @@ function StatusAccordionItem({
   disableSorting,
   scrollParent,
   rowHeight,
+  virtualPreviewRows,
+  virtualMaxTransitionHeight,
   usePlainRows,
   reducedMotion,
   allowRowExit,
@@ -649,6 +706,8 @@ function StatusAccordionItem({
   disableSorting: boolean;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
+  virtualPreviewRows: number;
+  virtualMaxTransitionHeight: string;
   usePlainRows: boolean;
   reducedMotion: boolean;
   allowRowExit: boolean;
@@ -764,10 +823,55 @@ function StatusAccordionItem({
     !page.isError &&
     !(page.total > 0 && (page.isLoading || page.isFetching));
 
+  // Snapshot bounded rows when collapsing so Base UI's AccordionPanel can ease
+  // smoothly from its visible height to 0 even though the controller drops rows
+  // for a collapsed status on frame 0. Plain-DOM groups keep their bounded rows
+  // (<= 40); large/paginated virtualized groups keep only one viewport's worth
+  // (`virtualPreviewRows`) and never retain full virtualized arrays.
+  // Clear the snapshot on collapse settle via `onTransitionEnd` / unmount.
+  const closingSnapshotRef = useRef<{
+    issues: Issue[];
+    showEmptyStatus: boolean;
+    wasVirtualized: boolean;
+  }>({ issues: [], showEmptyStatus: false, wasVirtualized: false });
+  const canAnimatePanel = !reducedMotion;
+  if (isExpanded && canAnimatePanel) {
+    closingSnapshotRef.current = {
+      issues: usePlainRows ? issues : issues.slice(0, virtualPreviewRows),
+      showEmptyStatus,
+      wasVirtualized: !usePlainRows,
+    };
+  } else if (!canAnimatePanel) {
+    closingSnapshotRef.current = {
+      issues: [],
+      showEmptyStatus: false,
+      wasVirtualized: false,
+    };
+  }
+  const isVirtualizedPanel = isExpanded
+    ? !usePlainRows
+    : closingSnapshotRef.current.wasVirtualized;
+
   // Keep `AnimatePresence` mounted across `1 ↔ 0` transitions in plain-DOM
   // groups so the last leaving row finishes its smooth exit collapse while the
   // empty placeholder enters (and vice versa on `0 → 1`), instead of snapping.
-  const panelContent = !isExpanded ? null : showErrorFooter ? (
+  // When collapsing, render the bounded closing snapshot so AccordionPanel eases
+  // smoothly to 0; Base UI marks the closing panel `inert` and unmounts it once
+  // the exit ends.
+  const panelContent = !isExpanded ? (
+    canAnimatePanel ? (
+      <>
+        {closingSnapshotRef.current.issues.map((issue, index) => (
+          <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
+        ))}
+        {closingSnapshotRef.current.showEmptyStatus ? (
+          <p className="py-6 text-center text-caption text-muted-foreground">
+            {emptyStatusLabel}
+          </p>
+        ) : null}
+      </>
+    ) : null
+  ) : showErrorFooter ? (
     <ListLoadMoreFooter
       hasMore={page.hasMore}
       isLoading={page.isLoading || page.isFetching}
@@ -883,7 +987,7 @@ function StatusAccordionItem({
             />
           </div>
           <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
             <StatusHeading status={status} count={page.total} />
           </AccordionTrigger>
           {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
@@ -913,7 +1017,19 @@ function StatusAccordionItem({
           )}
         </AccordionHeader>
       </div>
-      <AccordionPanel animated={false}>
+      <AccordionPanel
+        animated={canAnimatePanel}
+        maxTransitionHeight={isVirtualizedPanel ? virtualMaxTransitionHeight : undefined}
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
+            closingSnapshotRef.current = {
+              issues: [],
+              showEmptyStatus: false,
+              wasVirtualized: false,
+            };
+          }
+        }}
+      >
         {dragEnabled ? (
           <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
             {panelContent}

@@ -248,13 +248,13 @@ func runOwned(cmd *exec.Cmd, logger *slog.Logger) error {
 	if err := startOwnedProcessTree(cmd, logger); err != nil {
 		return err
 	}
+	// A plain Wait, not waitOwnedProcessTree: a wrapper can exit before the
+	// program it started has printed the answer, and only os/exec's wait for
+	// pipe EOF (bounded above) collects it.
 	err := cmd.Wait()
-	// The probe is over the moment its leader is: nothing it spawned should
-	// outlive the answer. Signalling before the release covers Unix, where
-	// releasing a process group is a no-op; on Windows closing the Job Object
-	// would take the tree down on its own.
-	signalProcessGroup(cmd, syscall.SIGKILL)
-	releaseProcessGroup(cmd)
+	// The probe is over the moment its output is: nothing it spawned should
+	// outlive the answer.
+	releaseOwnedProcessTree(cmd)
 	return err
 }
 

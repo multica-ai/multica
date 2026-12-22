@@ -733,7 +733,7 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 				writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
 				return
 			}
-			if err = service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+			if err = service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
 				return
 			}
@@ -763,6 +763,10 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 		}
 		if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to clear chat session channel binding")
+			return
+		}
+		if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle terminal autopilot runs")
 			return
 		}
 	}

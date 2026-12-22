@@ -40,6 +40,7 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
+  useIsCompact: () => mockViewport.isMobile,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -874,19 +875,16 @@ export function renderIssueDetailWithHighlight(
   return { ...result, queryClient };
 }
 
-export const highlightedCommentBackgroundClass =
-  "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
+export const COMMENT_HIGHLIGHTED_ATTR = "data-comment-highlighted";
 
-export function hasHighlightedCommentBackground(root: ParentNode | null): boolean {
+export function isCommentHighlighted(el: Element | null): boolean {
+  return el?.getAttribute(COMMENT_HIGHLIGHTED_ATTR) === "true";
+}
+
+export function hasHighlightedComment(root: ParentNode | null): boolean {
   if (!root) return false;
-
-  const elements = root instanceof Element
-    ? [root, ...Array.from(root.querySelectorAll("[class]"))]
-    : Array.from(root.querySelectorAll("[class]"));
-
-  return elements.some(
-    (el) => typeof el.className === "string" && el.className.includes(highlightedCommentBackgroundClass),
-  );
+  if (root instanceof Element && isCommentHighlighted(root)) return true;
+  return root.querySelector(`[${COMMENT_HIGHLIGHTED_ATTR}="true"]`) !== null;
 }
 
 // ---------------------------------------------------------------------------

@@ -76,6 +76,8 @@ With **Members hand off directly**, the issue goes back to the leader when:
 
 These limits are fixed. Each handoff appears on the issue timeline, with its round and, when the issue went back to the leader, the reason.
 
+In both modes, a member's first failed run wakes the leader, who can retry it or pick someone else. Automatic recovery stops when the leader hands the work back to the same member and that member fails again after its provider refused an earlier run over quota or access, or fails 3 times for any other reason. A notice on the issue says why. Fix the cause and retry manually, or choose another member.
+
 ## Leader re-trigger rules
 
 After the first dispatch, the leader is woken up automatically by **most subsequent comments** on the issue. The exact rules:
@@ -133,7 +135,7 @@ Archiving cannot be undone.
 You can export any squad you can access into a portable `.squad` package (a standard ZIP archive built around a `SQUAD.md` manifest, `agents/<handle>.md` prompts, and bundled or URL-referenced `skills/`). Multica automatically excludes managed configs (environment variables, MCP configs, runtime bindings) and member profile data (such as emails), and rewrites internal mentions to portable handles. Prompts, skill files, and source URLs are exported as written — review them before sharing and uncheck any sensitive members or skills if needed.
 
 - **Export from the app**: open **Export squad** from a squad's row menu or detail page to select which members and linked skills to include, download a `.squad` archive, or use **Copy to workspace** to hand the package straight into another workspace's import flow.
-- **Import with an agent**: click **+** on the Squads page and choose **Import squad**. Upload a `.squad`/`.zip` archive, select a local folder containing `SQUAD.md`, or paste a public GitHub URL, pick an agent in this workspace, and add optional customization notes. Multica creates an issue assigned to that agent, which reads the package, asks about workspace-specific mappings (runtimes, member slots, skill conflicts) if needed, and reconstructs the skills, agents, and squad.
+- **Import with an agent**: click **+** on the Squads page and choose **Import squad**. Upload a `.squad`/`.zip` archive, select a local folder containing `SQUAD.md`, or paste a public GitHub URL, pick an agent in this workspace, and add optional customization notes. Multica creates an issue assigned to that agent, which reads the package, asks about workspace-specific mappings (runtimes, member slots, skill conflicts) if needed, and reconstructs the skills, agents, and squad. Pick an agent you own that runs on your own runtime: new agents belong to that runtime's owner and get **Only me** access unless you ask for wider access.
 
 ## Using the CLI
 

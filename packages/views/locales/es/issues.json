@@ -1073,6 +1073,10 @@
     "is_working": "{{name}} está trabajando",
     "is_working_round": "{{label}} · ronda {{round}}",
     "is_queued": "{{name}} está en cola",
+    "is_finished": "{{name}} finalizó",
+    "round_badge": "Ronda {{round}}",
+    "running_and_queued": "{{running}} en curso · {{queued}} en cola",
+    "full_log_short": "Registro",
     "fallback_name": "Agente",
     "stop_tooltip": "Detener agente",
     "cancel_failed": "No se pudo detener la ejecución"
@@ -1747,6 +1751,7 @@
     "open": "Vista previa",
     "click_key": "Clic",
     "conversation_scope": "En este chat",
+    "issue_scope": "En esta incidencia",
     "resize": "Cambiar el ancho de la vista previa"
   },
   "runs_timeline": {

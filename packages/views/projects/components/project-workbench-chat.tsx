@@ -19,9 +19,10 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatConversationBody } from "../../chat/components/chat-conversation-body";
 import { useChatContextItems } from "../../chat/components/use-chat-context-items";
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
+import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
-import { usePageHeaderTitleBar } from "../../layout/page-header";
+import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
 import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
@@ -164,6 +165,8 @@ export function ProjectWorkbenchChat({
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
   const isArchived = Boolean(project.archived_at);
+  // Hide the corner floating ChatFab while this embedded chat composer is on screen.
+  useSuppressChatFab(visible && present);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const leadAgent = useMemo(
@@ -253,6 +256,7 @@ export function ProjectWorkbenchChat({
         style={titleBar.style}
       >
         <div className="flex min-w-0 items-center gap-1.5 @min-[568px]:gap-2">
+          <CollapsedNavTrigger />
           <ProjectIcon project={project} size="md" className="shrink-0 text-muted-foreground" />
           <span className="truncate text-label font-medium text-foreground" title={project.title}>
             {project.title}

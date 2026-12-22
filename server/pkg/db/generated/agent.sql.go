@@ -5702,6 +5702,59 @@ func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatest
 	return session_rollout_missing, err
 }
 
+const getWorkerFailuresInRecoveryChain = `-- name: GetWorkerFailuresInRecoveryChain :one
+WITH RECURSIVE chain AS (
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, 1 AS depth
+    FROM agent_task_queue recovery
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.id = $4
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+    UNION ALL
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, later.depth + 1
+    FROM chain later
+    JOIN agent_task_queue recovery ON recovery.id = later.delegated_from_task_id
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.trigger_evidence_kind = 'delegated_failure'
+      AND later.depth < 50
+)
+SELECT count(*) AS failures,
+       COALESCE(bool_or(chain.failure_reason = ANY($1::text[])), false)::boolean AS refused
+FROM chain
+WHERE chain.agent_id = $2::uuid
+  AND chain.issue_id IS NOT DISTINCT FROM $3::uuid
+`
+
+type GetWorkerFailuresInRecoveryChainParams struct {
+	RefusalReasons []string    `json:"refusal_reasons"`
+	WorkerID       pgtype.UUID `json:"worker_id"`
+	WorkerIssueID  pgtype.UUID `json:"worker_issue_id"`
+	SourceTaskID   pgtype.UUID `json:"source_task_id"`
+}
+
+type GetWorkerFailuresInRecoveryChainRow struct {
+	Failures int64 `json:"failures"`
+	Refused  bool  `json:"refused"`
+}
+
+// Counts the earlier failures of one worker on one issue in the automatic
+// recovery chain that led to @source_task_id: failed run -> the recovery run it
+// woke -> the run that recovery dispatched -> and so on. The walk covers other
+// workers' failures too, so a coordinator alternating between two workers is
+// still counted. Any run that is not a dedicated recovery run (a human request,
+// an ordinary worker reply) ends the chain. Each hop is an index lookup,
+// and the depth cap bounds chains left behind by an older server.
+func (q *Queries) GetWorkerFailuresInRecoveryChain(ctx context.Context, arg GetWorkerFailuresInRecoveryChainParams) (GetWorkerFailuresInRecoveryChainRow, error) {
+	row := q.db.QueryRow(ctx, getWorkerFailuresInRecoveryChain,
+		arg.RefusalReasons,
+		arg.WorkerID,
+		arg.WorkerIssueID,
+		arg.SourceTaskID,
+	)
+	var i GetWorkerFailuresInRecoveryChainRow
+	err := row.Scan(&i.Failures, &i.Refused)
+	return i, err
+}
+
 const getWorkspaceAgentActivity30d = `-- name: GetWorkspaceAgentActivity30d :many
 SELECT
     atq.agent_id,
@@ -10212,8 +10265,10 @@ SET agent_id = $1,
     originator_source = $6,
     trigger_evidence_kind = $7,
     trigger_evidence_ref_id = $8
-WHERE id = $9
-  AND status IN ('queued', 'deferred')
+WHERE agent_task_queue.id = $9
+  AND agent_task_queue.status IN ('queued', 'deferred')
+  AND EXISTS (SELECT 1 FROM agent a WHERE a.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $2 FOR KEY SHARE)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -10229,6 +10284,16 @@ type ReassignQueuedChatTaskToAgentParams struct {
 	ID                   pgtype.UUID `json:"id"`
 }
 
+// The new runtime comes from an agent read before the caller's transaction, so
+// it may have been unbound and deleted since. The EXISTS checks take FOR KEY
+// SHARE on the new agent and runtime, the locks the agent_id and runtime_id
+// foreign keys take, so the move either waits for a concurrent delete of either
+// row or writes nothing (pgx.ErrNoRows) once it is gone, and the caller cancels
+// the task. They deliberately skip lock_task_owner_rows: the Lead Agent swap
+// calls this while holding chat_session and agent FOR UPDATE, and that
+// function's FOR KEY SHARE on the workspace would invert DeleteWorkspace's
+// workspace -> chat_session order and deadlock with it. The swap does not
+// change the task's workspace, so the workspace lock adds nothing here.
 func (q *Queries) ReassignQueuedChatTaskToAgent(ctx context.Context, arg ReassignQueuedChatTaskToAgentParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, reassignQueuedChatTaskToAgent,
 		arg.AgentID,

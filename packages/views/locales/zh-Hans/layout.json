@@ -136,7 +136,10 @@
   },
   "bottom_bar": {
     "label": "状态栏",
-    "working_other": "{{count}} 个智能体正在工作"
+    "working_other": "{{count}} 个智能体正在工作",
+    "realtime_paused": "实时更新已暂停",
+    "realtime_reconnect": "重连",
+    "realtime_paused_hint": "实时连接已断开，当前正在后台定时刷新，点击立即重连并刷新。"
   },
   "panels": {
     "work": {

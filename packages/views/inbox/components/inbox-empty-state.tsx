@@ -28,7 +28,6 @@ import {
   undoUnsubscribeArchiveInbox,
   useUnsnoozeInbox,
 } from "@multica/core/inbox/mutations";
-import { inboxKeys } from "@multica/core/inbox/queries";
 import {
   useInboxSelectionStore,
   type InboxTab,
@@ -40,9 +39,10 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { inboxTabHref } from "./inbox-view";
 import { formatSnoozeTime } from "./inbox-snooze-time";
+import { beginInboxUndoAction } from "./inbox-undo-toast";
 import { useInboxUndoShortcut } from "./use-inbox-shortcut";
 import { useSnoozedInboxRows } from "./use-inbox-tab-rows";
-import { useRestoreInbox } from "./use-leave-inbox-row";
+import { completeInboxUndoReturn, runInboxUndoOnce, useRestoreInbox } from "./use-leave-inbox-row";
 import { executeMarkDoneUndo } from "./use-mark-done-archive";
 
 /**
@@ -85,7 +85,6 @@ export function InboxEmptyState({
   const { mutateAsync: unsnoozeAsync } = useUnsnoozeInbox();
 
   const lastCleared = useInboxSelectionStore((s) => s.lastClearedByWorkspace[wsId] ?? null);
-  const clearLastCleared = useInboxSelectionStore((s) => s.clearLastCleared);
 
   const isLive = tab === "inbox";
   const isFilteredEmpty = isLive && hasActiveFilters && visibleCount === 0 && totalActiveCount > 0;
@@ -124,15 +123,6 @@ export function InboxEmptyState({
     }
   };
 
-  // The restored row must be in the Inbox list before its link opens: the
-  // Inbox page drops a `?issue=` selection it cannot find there. The write
-  // refreshes the list without waiting, and that refresh starts first, so this
-  // one (cancel, then refetch) is the last and the one awaited.
-  const refreshInboxList = async () => {
-    await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
-    await qc.invalidateQueries({ queryKey: inboxKeys.list(wsId) });
-  };
-
   const handleUndoCleared = async (entry: LastInboxCleared) => {
     if (undoing || !canUndoCleared(entry)) return;
     if (entry.kind === "done_archived") {
@@ -157,22 +147,25 @@ export function InboxEmptyState({
       }
       return;
     }
-    setUndoing(true);
-    const undone = await requestUndo(entry);
-    if (undone) await refreshInboxList();
-    setUndoing(false);
-    // A failed undo keeps the entry, so it can be tried again.
-    if (!undone) return;
-
-    const store = useInboxSelectionStore.getState();
-    clearLastCleared(wsId, entry.key ?? undefined);
-    if (entry.kind === "batch_archived") {
-      if (entry.key) store.returnRow(wsId, entry.key);
-      return;
-    }
-    store.returnRow(wsId, entry.key);
-    store.recordTransition(wsId, entry.key, "prev");
-    push?.(entry.href);
+    const token = `${wsId}:${entry.kind}:${entry.kind === "batch_archived" ? entry.itemIds.join(",") : entry.itemId}`;
+    await runInboxUndoOnce(token, async () => {
+      const turn = beginInboxUndoAction();
+      setUndoing(true);
+      try {
+        const undone = await requestUndo(entry);
+        // A failed undo keeps the entry, so it can be tried again.
+        if (!undone) return;
+        await completeInboxUndoReturn(qc, wsId, {
+          key: entry.key,
+          returnHref: entry.href,
+          push,
+          turn,
+          clearBatchCleared: entry.kind === "batch_archived",
+        });
+      } finally {
+        setUndoing(false);
+      }
+    });
   };
 
   const clearedSummary = (entry: LastInboxCleared): string => {

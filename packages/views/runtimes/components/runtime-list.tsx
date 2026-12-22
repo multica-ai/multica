@@ -651,7 +651,7 @@ export function RuntimeList({
     {
       key: "rate_limits",
       header: t(($) => $.list.col_rate_limits),
-      width: 88,
+      width: 116,
       cell: (row) =>
         isPendingCustomRuntime(row.runtime) ? (
           <CollectionEmptyValue />

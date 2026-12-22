@@ -60,6 +60,7 @@ import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
+import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
@@ -551,6 +552,12 @@ export function AppRail({
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
         {footerSlot}
+        {!guest && wsId && (
+          <RuntimeQuotaStatus
+            wsId={wsId}
+            tooltipDelay={showLabels ? undefined : 0}
+          />
+        )}
         <HelpLauncher />
         <TooltipHint
           label={t(($) => $.nav.settings)}

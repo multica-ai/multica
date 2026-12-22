@@ -506,6 +506,7 @@
     "open": "Pré-visualizar",
     "click_key": "Clique",
     "conversation_scope": "Neste chat",
+    "issue_scope": "Nesta tarefa",
     "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
@@ -1094,6 +1095,10 @@
     "is_working": "{{name}} está trabalhando",
     "is_working_round": "{{label}} · rodada {{round}}",
     "is_queued": "{{name}} está na fila",
+    "is_finished": "{{name}} concluiu",
+    "round_badge": "Rodada {{round}}",
+    "running_and_queued": "{{running}} em execução · {{queued}} na fila",
+    "full_log_short": "Log completo",
     "fallback_name": "Agente",
     "stop_tooltip": "Parar agente",
     "cancel_failed": "Falha ao parar a execução"

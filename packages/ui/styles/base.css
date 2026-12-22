@@ -243,7 +243,7 @@
 }
 
 .animate-inbox-enter-fade {
-  animation: inbox-enter-fade 130ms ease-out backwards;
+  animation: inbox-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -299,7 +299,7 @@
 }
 
 .animate-chat-enter-fade {
-  animation: chat-enter-fade 130ms ease-out backwards;
+  animation: chat-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -348,6 +348,23 @@
 
 .animate-chat-impulse {
   animation: chat-impulse 1.6s ease-in-out infinite;
+}
+
+/* Checkbox self-drawing check stroke: subtle tactile draw-in over 150ms. */
+@keyframes checkbox-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-checkbox-draw path,
+.animate-checkbox-draw polyline {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: checkbox-draw var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
 }
 
 /* Status badge live indicator: a soft halo expands from the leading dot and
@@ -460,113 +477,6 @@
     skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-/* Border beam: a brand-tinted highlight sweeps continuously around the
- * host's rounded border, drawing the eye to a CTA that would otherwise blend
- * into the chrome (e.g. the "switch to agent" affordance in manual create).
- * Rendered by <BorderBeam /> inside a positioned host. The ring is a static
- * mask that carves a 1px band out of the host's border box and inherits its
- * radius; inside it, a square conic gradient rotates via transform. Rotating
- * the gradient about the host's center looks the same as sweeping its start
- * angle, but the compositor can run it without repainting the ring every
- * frame. Pair with a subtle background tint on the host so the highlight has
- * something to ride on at low contrast. */
-@keyframes border-beam-rotate {
-  from { transform: translate(-50%, -50%) rotate(0turn); }
-  to { transform: translate(-50%, -50%) rotate(1turn); }
-}
-
-.border-beam-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: var(--border-beam-width, 1px);
-  overflow: hidden;
-  pointer-events: none;
-  container-type: size;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-          mask-composite: exclude;
-}
-
-.border-beam-light {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  /* Width + height is at least the diagonal, so the square covers the ring at
-   * every angle. */
-  width: calc(100cqw + 100cqh);
-  aspect-ratio: 1;
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 220deg,
-    #ffbe7b 245deg,
-    #ff777f 270deg,
-    #ff8ab4 295deg,
-    #a07cfe 320deg,
-    #5b9dff 345deg,
-    transparent 360deg
-  );
-  animation: border-beam-rotate 3.2s linear infinite;
-}
-
-.border-beam-ring[data-variant="brand"] {
-  background: color-mix(in oklch, var(--brand) 10%, transparent);
-}
-
-.dark .border-beam-ring[data-variant="brand"] {
-  background: color-mix(in oklch, var(--brand) 14%, transparent);
-}
-
-.border-beam-ring[data-variant="brand"] .border-beam-light {
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 225deg,
-    color-mix(in oklch, var(--brand) 28%, transparent) 265deg,
-    color-mix(in oklch, var(--brand) 85%, transparent) 305deg,
-    var(--brand) 335deg,
-    transparent 360deg
-  );
-  animation-duration: 4.5s;
-}
-
-.dark .border-beam-ring[data-variant="brand"] .border-beam-light {
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 225deg,
-    color-mix(in oklch, var(--brand) 35%, transparent) 265deg,
-    var(--brand) 305deg,
-    color-mix(in oklch, var(--brand) 55%, var(--foreground)) 335deg,
-    transparent 360deg
-  );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .border-beam-ring {
-    background: linear-gradient(
-      90deg,
-      #ffbe7b,
-      #ff777f,
-      #ff8ab4,
-      #a07cfe,
-      #5b9dff
-    );
-  }
-
-  .border-beam-ring[data-variant="brand"] {
-    background: color-mix(in oklch, var(--brand) 28%, transparent);
-  }
-
-  .dark .border-beam-ring[data-variant="brand"] {
-    background: color-mix(in oklch, var(--brand) 38%, transparent);
-  }
-
-  .border-beam-light {
-    display: none;
-  }
-}
-
 /* Sidebar: open triggers (dropdown/popover) get active background */
 [data-sidebar="menu-button"][data-popup-open] {
   background-color: var(--sidebar-accent);
@@ -621,8 +531,8 @@ html[data-sidebar-resizing="true"] {
  * directly to the final state. */
 [data-right-sidebar-panel][data-right-sidebar-motion="enabled"] {
   transition-property: flex-grow;
-  transition-duration: 220ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: var(--duration-ui-standard, 200ms);
+  transition-timing-function: var(--ease-ui-out);
 }
 
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
@@ -644,7 +554,7 @@ html[data-resizing] [data-right-sidebar-panel] {
  * Keep space reserved and keyboard access intact when mouse actions fade out.
  * Portaled menus hold their trigger visible even after focus leaves the block. */
 [data-comment-actions] {
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -669,6 +579,9 @@ html[data-resizing] [data-right-sidebar-panel] {
   .animate-onboarding-enter,
   .animate-chat-impulse,
   .animate-badge-live,
+  .animate-checkbox-draw,
+  .animate-checkbox-draw path,
+  .animate-checkbox-draw polyline,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {

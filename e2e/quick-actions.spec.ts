@@ -137,10 +137,12 @@ test("renders assistant quick actions and sends the visible label directly", asy
 
     await primaryAction.click();
     await expect(
-      page.getByText("Draft the launch brief", { exact: true }).nth(1),
+      page
+        .locator('[data-mc="chat-message"][data-role="user"]')
+        .filter({ hasText: "Draft the launch brief" }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(legacyHiddenPrompt)).toHaveCount(0);
-    await expect(primaryAction).toBeDisabled();
+    await expect(primaryAction).toBeHidden();
   } finally {
     if (sessionId) {
       await db.query(`DELETE FROM agent_task_queue WHERE chat_session_id = $1`, [

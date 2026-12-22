@@ -498,6 +498,7 @@
     "open": "プレビュー",
     "click_key": "クリック",
     "conversation_scope": "このチャットのタスク",
+    "issue_scope": "このタスク内",
     "resize": "プレビューの幅を変更"
   },
   "detail": {
@@ -1045,6 +1046,10 @@
     "is_working": "{{name}} が作業中",
     "is_working_round": "{{label}} · {{round}} 往復目",
     "is_queued": "{{name}} が待機中",
+    "is_finished": "{{name}} が完了",
+    "round_badge": "{{round}} 往復目",
+    "running_and_queued": "{{running}} 件実行中 · {{queued}} 件待機",
+    "full_log_short": "完全なログ",
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",
     "cancel_failed": "実行の停止に失敗しました"

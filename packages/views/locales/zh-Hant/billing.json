@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "未知套餐"
+      "unknown": "未知套餐",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "未啟用",
@@ -100,7 +101,10 @@
       "title_with_seats": "訂閱與席位",
       "renews_on": "{{date}} 續訂",
       "ends_on": "{{date}} 結束",
-      "dashboard_history_meta": "分析歷史記錄 {{days}} 天"
+      "dashboard_history_meta": "分析歷史記錄 {{days}} 天",
+      "unlimited_members": "不數人頭，全公司一口價",
+      "scale_savings_title": "換成 Scale 更省錢",
+      "scale_savings_description": "依 {{members}} 計算，Scale 一口價 {{scalePrice}}，低於 {{plan}} 的 {{currentPrice}}，且不限人數。"
     },
     "upgrade": {
       "title": "升級",
@@ -130,8 +134,24 @@
         "business_app_calls": "應用呼叫每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件儲存",
         "business_dashboard": "365 天分析歷史記錄",
-        "business_secret_scanning": "留言敏感資訊掃描"
-      }
+        "business_secret_scanning": "留言敏感資訊掃描",
+        "scale_everything": "Business 的全部功能",
+        "scale_members": "成員不限，不數人頭",
+        "scale_autopilots": "每月 {{limit}} 次自動化執行（全員共享）",
+        "scale_app_calls": "每月 {{limit}} 次應用呼叫（全員共享）",
+        "scale_storage": "{{size}} 附件儲存空間（全員共享）",
+        "scale_dashboard": "統計檢視最近 {{days}} 天",
+        "scale_autopilots_fallback": "全員共享每月自動化執行額度",
+        "scale_app_calls_fallback": "全員共享每月應用呼叫額度",
+        "scale_storage_fallback": "全員共享固定附件儲存空間"
+      },
+      "flat_price_month": "每月 {{price}}",
+      "flat_price_year_monthly": "每月 {{price}}，按年付費",
+      "flat_price_year": "每年 {{price}}",
+      "total_for_members": "{{members}}共 {{price}} / 月",
+      "total_for_members_year": "{{members}}共 {{price}} / 年",
+      "members_with_pending": "{{members}} + {{pending}}，",
+      "flat_members_note": "不數人頭，全公司不限人數"
     },
     "management": {
       "title": "訂閱管理",
@@ -260,14 +280,27 @@
       "unresolved": "上一次套餐變更的結果沒有確認。請先聯絡支援，再更換套餐。",
       "check_failed": "無法檢查套餐變更，請重試。",
       "addon_downgrade_notice": "切換後本月上限變為 {{limit}} 次（含已加購的次數），本月已用 {{used}} 次。",
-      "addon_downgrade_notice_limit_only": "切換後本月上限變為 {{limit}} 次（含已加購的次數）。"
+      "addon_downgrade_notice_limit_only": "切換後本月上限變為 {{limit}} 次（含已加購的次數）。",
+      "unlimited_members": "不限成員",
+      "immediate_description": "立即生效。",
+      "credit_description": "立即生效。未用完的差額將折抵下一期帳單。",
+      "next_invoice_charge_description": "立即生效。本計費週期剩餘時間的差額將計入下一期帳單。",
+      "business_features_retained": "已設定好的 Business 設定繼續生效，仍可移除，但新增需要 Business。",
+      "per_seat_resumes": "之後將依目前成員與待接受邀請恢復按席位計費。",
+      "scale_to_business_note": "所有 Business 功能繼續保留，之後將依目前成員與待接受邀請恢復按席位計費。",
+      "scale_flat_note": "包含全部 Business 功能，不數人頭、採一口價計費。",
+      "next_invoice_adjustment": "計入下期帳單"
     },
     "confirm": {
       "title": "前往 Stripe Checkout？",
       "description": "套餐：{{plan}}。付款週期：{{interval}}。席位：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
       "description_members": "套餐：{{plan}}。付款週期：{{interval}}。當前成員：{{count}}。Stripe 會重新統計席位，並在付款前顯示最終金額。",
       "pending": "待接受的邀請也佔付費席位（目前 {{pending}} 個）。",
-      "held_invite": "另含 1 個付費席位，留給發給 {{email}} 的邀請。付款完成後，在「帳單與套餐」裡發出這份邀請。"
+      "held_invite": "另含 1 個付費席位，留給發給 {{email}} 的邀請。付款完成後，在「帳單與套餐」裡發出這份邀請。",
+      "description_scale": "方案：{{plan}}。付款週期：{{interval}}。整個工作區固定價格，不數人頭，不限成員。",
+      "estimated_total": "依 {{members}} 估算：{{price}}。",
+      "scale_cheaper_hint": "依 {{members}} 計算，Scale 更划算（一口價 {{scalePrice}}，低於 {{planPrice}}）。",
+      "held_invite_scale": "付款完成後，可在「帳單與方案」中寄出給 {{email}} 的邀請。"
     },
     "held_invite": {
       "title": "工作區已升級到 {{plan}}",
@@ -355,7 +388,12 @@
       "keep_free": "繼續使用 Free",
       "upgrade": "升級到 Business",
       "member_title": "工作區已切換到 Free",
-      "member_description": "已有的設定照常生效。如需更多功能，請聯絡工作區管理員。"
+      "member_description": "已有的設定照常生效。如需更多功能，請聯絡工作區管理員。",
+      "upgrade_to": "升級至 {{plan}}",
+      "scale_recommended_title": "適合 {{members}} 的推薦方案：Scale · {{scalePrice}}",
+      "scale_recommended_body": "{{members}}全部保留，完整 Business 功能一口價，比 Business（{{businessPrice}}）更划算。",
+      "team_prices_summary": "依 {{members}} 計算：Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "依 {{members}} 計算：Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business 試用",
@@ -432,7 +470,10 @@
     "trial_started_body": "重新加入檔案即可上傳。",
     "trial_started_copy_body": "重新建立子任務即可複製附件。",
     "retry": "重新上傳",
-    "dismiss": "關閉"
+    "dismiss": "關閉",
+    "flat_plan": "不限成員",
+    "business_seats_or_scale": "每增加一個付費席位可擴充 {{storage}}（未用席位不會續費），或升級至 Scale 獲得 {{scaleStorage}} 共享空間。",
+    "business_seats_or_scale_priced": "每增加一個付費席位可擴充 {{storage}}（{{seatPrice}}），或升級至 Scale 獲得 {{scaleStorage}} 共享空間（{{scalePrice}}）。"
   },
   "autopilot_addon": {
     "title": "加購自動化執行",

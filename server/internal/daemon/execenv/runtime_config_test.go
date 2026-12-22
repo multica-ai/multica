@@ -1017,7 +1017,7 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 		want string
 	}{
 		{"ready", base, "CLI `multica app feishu`"},
-		{"not connected", notConnected, "not connected — call `apps_request_connection` on `multica_apps` if needed"},
+		{"not connected", notConnected, "Feishu / Lark (`feishu`, personal, write, not connected)"},
 		{"proxy unavailable", proxyDown, "CLI proxy unavailable"},
 		{"binary missing", missing, "multica daemon ensure-lark-cli"},
 	}
@@ -1028,6 +1028,10 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 		}
 		if tc.name != "ready" && strings.Contains(block, "CLI `multica app feishu`") {
 			t.Errorf("%s: must not print ready CLI invocation when not ready:\n%s", tc.name, block)
+		}
+		hasEndTurn := strings.Contains(block, connectedAppsRequestConnectionLine)
+		if wantEndTurn := tc.name == "not connected"; hasEndTurn != wantEndTurn {
+			t.Errorf("%s: request-connection-and-end-turn line present=%v, want %v:\n%s", tc.name, hasEndTurn, wantEndTurn, block)
 		}
 	}
 }
@@ -1057,7 +1061,7 @@ func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
 			"CLI `multica app feishu`",
 		}},
 		{"cli not connected", []runtimeapps.ConnectedApp{notConnected}, []string{
-			"ask triggerer to connect in Multica if needed",
+			"not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn",
 		}},
 	}
 	for _, tc := range cases {
@@ -1093,6 +1097,8 @@ func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 	}
 }
 
+const connectedAppsRequestConnectionLine = "If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn."
+
 func TestConnectedAppsDeltaBlock(t *testing.T) {
 	t.Parallel()
 	discord := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord", AccountScope: "personal", Level: "write", AccountStatus: "connected"}
@@ -1109,6 +1115,12 @@ func TestConnectedAppsDeltaBlock(t *testing.T) {
 	}
 	if strings.Contains(delta, "Discord") {
 		t.Fatalf("unchanged app must not be repeated in delta:\n%s", delta)
+	}
+	disconnected := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord, feishuOff})
+	for _, want := range []string{"Updated: Feishu / Lark (`feishu`, personal, write, not connected).", connectedAppsRequestConnectionLine} {
+		if !strings.Contains(disconnected, want) {
+			t.Fatalf("CLI-only disconnect delta missing %q:\n%s", want, disconnected)
+		}
 	}
 	removed := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord})
 	if !strings.Contains(removed, "removed `feishu`") {

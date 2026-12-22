@@ -506,6 +506,7 @@
     "open": "Aperçu",
     "click_key": "Clic",
     "conversation_scope": "Dans cette discussion",
+    "issue_scope": "Dans ce ticket",
     "resize": "Redimensionner l'aperçu"
   },
   "detail": {
@@ -1094,6 +1095,10 @@
     "is_working": "{{name}} travaille",
     "is_working_round": "{{label}} · tour {{round}}",
     "is_queued": "{{name}} est en file d'attente",
+    "is_finished": "{{name}} a terminé",
+    "round_badge": "Tour {{round}}",
+    "running_and_queued": "{{running}} en cours · {{queued}} en attente",
+    "full_log_short": "Journal",
     "fallback_name": "Agent",
     "stop_tooltip": "Arrêter l'agent",
     "cancel_failed": "Échec de l'arrêt de l'exécution"

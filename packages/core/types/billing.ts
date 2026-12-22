@@ -199,7 +199,7 @@ export type WorkspaceSubscriptionInterval = "month" | "year";
  * a workspace has without an active subscription. `entitlement.plan` stays an
  * open string because Cloud may report plans this client does not know.
  */
-export type WorkspaceSubscriptionPaidPlan = "pro" | "business";
+export type WorkspaceSubscriptionPaidPlan = "pro" | "business" | "scale";
 
 export type WorkspaceEntitlementLimit =
   | { mode: "limited"; limit: number }
@@ -240,6 +240,7 @@ export interface WorkspaceSubscriptionSummary {
     seats: number;
     proBytes: number;
     businessBytes: number;
+    scaleBytes?: number | null;
     trialBytes: number | null;
   } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
@@ -354,6 +355,11 @@ export interface WorkspaceSubscriptionPrices {
   pro: WorkspaceSubscriptionPlanPrices;
   business: WorkspaceSubscriptionPlanPrices;
   /**
+   * Flat-rate unlimited-seat Business tier. Null when Cloud has not configured
+   * Scale Stripe Prices yet or on an older Cloud.
+   */
+  scale?: WorkspaceSubscriptionPlanPrices | null;
+  /**
    * The one-time autopilot add-on pack. Null when Cloud does not sell one, or
    * on a cloud that predates add-ons.
    */
@@ -388,9 +394,20 @@ export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;
 export interface WorkspacePlanLimit {
   /** Calendar days the dashboard can read on this plan; null when unknown. */
   dashboardHistoryDays: number | null;
+  /** Fixed workspace-wide monthly autopilot runs (populated for flat-rate plans). */
+  autopilotRuns?: number | null;
+  /** Fixed workspace-wide monthly app calls (populated for flat-rate plans). */
+  appToolCalls?: number | null;
+  /** Fixed workspace-wide storage in bytes (populated for flat-rate plans). */
+  storageBytes?: number | null;
 }
 
-export type WorkspacePlanLimits = Record<WorkspacePlanLimitPlan, WorkspacePlanLimit>;
+export interface WorkspacePlanLimits {
+  free: WorkspacePlanLimit;
+  pro: WorkspacePlanLimit;
+  business: WorkspacePlanLimit;
+  scale?: WorkspacePlanLimit;
+}
 
 /** Autopilot runs bought this month, valid until the month ends. */
 export interface WorkspaceAutopilotAddonSummary {

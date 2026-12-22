@@ -26,6 +26,8 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			askQuestionStep4Line,
 			"belongs on a card",
 			"A posted question IS your reply for that thread",
+			// A multi-thread run must not end at the first card (MUL-11802).
+			"in a run that answers several threads, once every thread has its reply in the listed order",
 			"it replaces the `blocked` route",
 		} {
 			if !strings.Contains(brief, want) {

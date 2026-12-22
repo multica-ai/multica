@@ -388,6 +388,8 @@ export interface UnsubscribeArchiveVariables {
   scope: InboxUnsubscribeScope;
   /** Undo turn claimed at action initiation so late responses never hijack Z. */
   undoTurn?: number;
+  /** Route to return to on Undo when the actioned row was open. */
+  returnHref?: string;
 }
 
 /**
