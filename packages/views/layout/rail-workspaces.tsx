@@ -2,7 +2,8 @@
 
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { AppWindow, Check, Link2, Mail, Pin, Plus, Settings, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -103,7 +104,7 @@ function PinButton({ pinned, unread, onToggle }: { pinned: boolean; unread: bool
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
       >
-        <Pin className={cn("size-4", pinned && "fill-current")} />
+        <PinToggleIcon pinned={pinned} className="size-4" />
       </button>
     </TooltipHint>
   );
@@ -304,7 +305,7 @@ function WorkspaceTileMenu({
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPinned.mutate({ workspaceId: workspace.id, pinned: !pinned })}>
-          {pinned ? <PinOff /> : <Pin />}
+          <PinToggleIcon pinned={pinned} className="size-4" />
           {pinned ? t(($) => $.rail.unpin_workspace) : t(($) => $.rail.pin_workspace)}
         </DropdownMenuItem>
         <DropdownMenuSeparator />

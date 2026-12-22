@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Archive, ArchiveRestore, ExternalLink, Link2, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ExternalLink, Link2, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -234,11 +235,7 @@ export function ProjectRowActions({
         {ProjectFolderItems && <ProjectFolderItems project={project} />}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={togglePin}>
-          {pinned ? (
-            <PinOff className="size-3.5" />
-          ) : (
-            <Pin className="size-3.5" />
-          )}
+          <PinToggleIcon pinned={pinned} className="size-3.5" />
           {pinned ? t(($) => $.page.unpin) : t(($) => $.page.pin)}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void copyLink()}>

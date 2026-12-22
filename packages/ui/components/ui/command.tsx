@@ -165,7 +165,7 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex min-h-9 cursor-default items-center gap-2.5 rounded-menu-item px-2.5 py-1.5 text-body transition-colors outline-hidden select-none in-data-[slot=popover-content]:min-h-8 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-2 data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:[&_svg_.icon-body]:fill-current data-selected:[&_svg_.icon-body]:[fill-opacity:0.2]",
+        "group/command-item relative flex min-h-9 cursor-default items-center gap-2.5 rounded-menu-item px-2.5 py-1.5 text-body transition-colors outline-hidden select-none in-data-[slot=popover-content]:min-h-8 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-2 data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:[&_svg_.icon-body]:fill-current",
         className
       )}
       {...props}

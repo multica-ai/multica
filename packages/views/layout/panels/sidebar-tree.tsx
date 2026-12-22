@@ -74,7 +74,7 @@ interface TreeRowProps extends React.ComponentProps<"div"> {
 // A step below the selected row: no fill, so it marks the place without
 // competing with a lit row.
 const TREE_ROW_LOCATED_CLASS =
-  "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
+  "data-located:font-medium data-located:text-foreground";
 
 function treeRowKeyHandler(expanded: boolean, onExpandedChange: ((expanded: boolean) => void) | undefined) {
   return (event: React.KeyboardEvent) => {
