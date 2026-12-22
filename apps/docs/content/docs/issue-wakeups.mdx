@@ -22,6 +22,8 @@ Open the issue and click **+** next to **Wakeups** in the issue sidebar. While t
 
 After **When**, choose a condition and fill in what it needs, such as a time, the person to wait for, or the status to wait for.
 
+On Web and Desktop, choose **At a time → Pick a time** and type `fri 3pm` or use the calendar and clock. Check the local time shown before saving. You can also use this picker when rescheduling a one-time wakeup.
+
 </Step>
 <Step>
 
@@ -72,8 +74,10 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 
 ## After the wakeup fires [#after-wake]
 
-- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and ends with one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
-- When a regular check finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry.
+- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and normally posts one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
+- When a scheduled check or repeating event rule finds nothing that needs a reply, the agent can leave a **silent check**. The note appears in the rule’s history and replaces the trigger and empty run in the timeline once the run finishes without a comment.
+- For the same agent and rule, consecutive silent checks share one row with the latest note. **Wake now** stays separate and names the person who triggered it.
+- One-time rules, platform conditions, system rules and timeout wakes require a comment. So does a run that another wakeup joined or that received a comment via **Add to current run**.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
 
@@ -137,8 +141,8 @@ Workspace owners and admins set the defaults on the card at the top of the **Iss
 During a run, an agent uses `multica issue wakeup` to arrange the next run on the issue, then finishes the current run. Without `--agent-id`, the wakeup targets the agent running the command. You can use the same commands from your own terminal; then pass `--agent-id` to choose the agent.
 
 ```bash
-# Look again tomorrow at 09:00 (Shanghai time)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Check again in one hour
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Check whether every supplier has sent a quote; if so, build a comparison table"
 
 # Check every weekday at 09:00 for a week
@@ -171,7 +175,7 @@ To manage existing rules:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Turn it off and withdraw runs that have not started |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Wake the agent once now |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Delete the rule and withdraw runs that have not started |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | End a regular check silently when it found nothing that needs a reply; only a run that this rule started can call it |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Record a silent check with a note of 1–500 characters. Only an eligible run started by this rule can check in. Replacing the rule with `update` invalidates that option for the earlier run. |
 
 `list`, `get`, and `runs` print a table with `--output table`. For other commands, see [Using the CLI](/cli).
 

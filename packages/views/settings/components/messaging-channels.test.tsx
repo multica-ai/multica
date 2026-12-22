@@ -684,6 +684,11 @@ describe("workspace overview", () => {
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
     expect(screen.getByText("Who can connect")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6);
+    for (const channel of ["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"]) {
+      expect(
+        document.querySelector(`[data-settings-anchor="${channel}"]`),
+      ).not.toBeNull();
+    }
   });
 
   it("reports failed reads as unavailable and keeps a retry control", async () => {

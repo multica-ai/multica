@@ -72,7 +72,8 @@ func (q *Queries) ListNotificationPreferencesByUsers(ctx context.Context, arg Li
 
 const patchNotificationPreference = `-- name: PatchNotificationPreference :one
 INSERT INTO notification_preference (workspace_id, user_id, preferences)
-VALUES ($1, $2, $3)
+SELECT $1, $2, $3
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
 DO UPDATE SET
     preferences = notification_preference.preferences || EXCLUDED.preferences,
@@ -86,6 +87,7 @@ type PatchNotificationPreferenceParams struct {
 	Preferences []byte      `json:"preferences"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) PatchNotificationPreference(ctx context.Context, arg PatchNotificationPreferenceParams) (NotificationPreference, error) {
 	row := q.db.QueryRow(ctx, patchNotificationPreference, arg.WorkspaceID, arg.UserID, arg.Preferences)
 	var i NotificationPreference
@@ -121,7 +123,8 @@ func (q *Queries) ResolveAutoArchivePrompt(ctx context.Context, arg ResolveAutoA
 
 const upsertNotificationPreference = `-- name: UpsertNotificationPreference :one
 INSERT INTO notification_preference (workspace_id, user_id, preferences)
-VALUES ($1, $2, $3)
+SELECT $1, $2, $3
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
 DO UPDATE SET preferences = $3, updated_at = now()
 RETURNING id, workspace_id, user_id, preferences, updated_at
@@ -133,6 +136,7 @@ type UpsertNotificationPreferenceParams struct {
 	Preferences []byte      `json:"preferences"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) UpsertNotificationPreference(ctx context.Context, arg UpsertNotificationPreferenceParams) (NotificationPreference, error) {
 	row := q.db.QueryRow(ctx, upsertNotificationPreference, arg.WorkspaceID, arg.UserID, arg.Preferences)
 	var i NotificationPreference

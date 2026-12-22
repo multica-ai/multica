@@ -273,26 +273,36 @@ Docker Compose では、デフォルトの `backend_uploads` volume がローカ
 </Accordion>
 <Accordion title="使用量（Usage）が 0 のまま" id="usage-shows-zero" value="usage-shows-zero">
 
-Usage ページは 1 時間ごとのロールアップを読み取り、各実行の生の使用量を直接読みません。まず生データとロールアップテーブルを確認します。
+ダッシュボードは時間単位の集計を使います。元データと集計データの有無を確認し、スケジューラーの記録とキューを調べます。
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-`task_usage` にデータがあり、ロールアップテーブルが空で、スケジューラーの記録が失敗を示している場合は、まず migration がすべて適用されていることを確認してください。migration 103 に拒否されてアップグレードできない場合は、[Migration 103 がアップグレードを妨げる](#migration-103-blocks-an-upgrade)を参照してください。SQL の問題とスケジューリングの問題を切り分けるため、手動でロールアップを 1 回実行することもできます。
+1 トランザクションで再集計するのは最大 6 個の時間枠です。`SUCCESS` でも未処理分が残ることがあります。`pending_before_watermark` が真なら、その後数回の記録を比較します。ウォーターマークは読み取り済みの時点を、`drain_batches` は最初のバッチに続く追加バッチの数を示します。
+
+失敗が続く場合はエラーを調べ、マイグレーションが完了したか確認します。[Migration 103 がアップグレードを妨げる](#migration-103-blocks-an-upgrade)も参照してください。SQL を単独で試すには、次の関数を手動で呼び出します。集計データを最大 1 バッチ**書き込みます**。
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-手動実行後に数値が正しければ、ロールアップ関数は動作しており、問題は backend の定期スケジューリング側にあります。手動 SQL は 1 回分のロールアップを補うだけで、スケジューリングを復旧させません。1 時間ごとのロールアップは backend 内蔵のスケジューラーが実行するため、pg_cron を自分で設定する必要はありません。
+別の処理がロックを保持している場合も 0 が返ります。1 回の呼び出しだけではスケジューラーの状態を判定したり、大量の未処理分を解消したりできません。バックエンドが 5 分ごとに実行するため、`pg_cron` の設定は不要です。
 
 </Accordion>
 <Accordion title="Migration 103 がアップグレードを妨げる" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

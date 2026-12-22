@@ -235,6 +235,13 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
+  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  storageUpgrade?: {
+    seats: number;
+    proBytes: number;
+    businessBytes: number;
+    trialBytes: number | null;
+  } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
   billingInterval: WorkspaceSubscriptionInterval | null;
   /** Authoritative current human-member count. Agents never take a seat. */
@@ -437,6 +444,8 @@ export interface WorkspaceAutopilotAddonCheckout {
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutRequest {
+  /** Optional precondition only. The server still chooses the seat count. */
+  expectedStorageBytes?: number;
   plan: WorkspaceSubscriptionPaidPlan;
   interval: WorkspaceSubscriptionInterval;
   idempotencyKey: string;
@@ -605,6 +614,41 @@ export interface StorageUsage {
   limitBytes: number | null;
   /** Set only under enforce: observe never refuses an upload. */
   reached: boolean | null;
+}
+
+/**
+ * What a storage cleanup would delete (MUL-11338): attachments uploaded
+ * before `createdBefore` to issues that are done or closed. The cleanup is
+ * run against this same `createdBefore`, so it deletes what was previewed.
+ */
+/** What a cleanup of attachments older than `olderThanDays` would delete. */
+export interface StorageCleanupOption {
+  olderThanDays: number;
+  attachmentCount: number;
+  /** How many done or closed issues those attachments belong to. */
+  issueCount: number;
+  totalBytes: number;
+}
+
+/**
+ * A storage cleanup preview. The server pins the attachments it counted under
+ * `previewId`; a cleanup run against it deletes only those.
+ */
+export interface StorageCleanupPreview {
+  previewId: string;
+  options: StorageCleanupOption[];
+}
+
+/**
+ * One cleanup request. `hasMore` means call again for the rest;
+ * `remainingCount` is what the previewed set still holds once the server is
+ * done, rows it skipped because someone else was writing them.
+ */
+export interface StorageCleanupResult {
+  deletedCount: number;
+  freedBytes: number;
+  hasMore: boolean;
+  remainingCount: number;
 }
 
 /**

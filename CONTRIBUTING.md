@@ -52,16 +52,17 @@ screenshot rule below applies to PRs that change UI or interactions.
 
 ## Pull Request Requirements
 
-Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these five sections:
+Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these sections:
 
-1. **Problem:** Describe the concrete problem, who is affected, and why it matters.
-2. **Goal:** State the intended outcome of the change.
-3. **Proposal:** Explain the high-level design and why it achieves the goal.
+1. **ELI5 (recommended, optional):** 2–3 plain-English sentences (~60 words max) explaining what was broken or hard before, what changed, and what it means for users, with no file paths, symbol names, jargon, or childish metaphors. Keep **Problem** and **Goal** below focused on concrete details without repeating ELI5.
+2. **Problem:** Describe the concrete problem, who is affected, and why it matters.
+3. **Goal:** State the intended outcome of the change.
+4. **Proposal:** Explain the high-level design and why it achieves the goal.
    Make it understandable to a reader without much project background. Keep
    implementation details to a minimum.
-4. **Alternatives (optional):** When useful, briefly describe other approaches
+5. **Alternatives (optional):** When useful, briefly describe other approaches
    and why you did not choose them.
-5. **Screenshots:** For UI or interaction changes, attach screenshots or a
+6. **Screenshots:** For UI or interaction changes, attach screenshots or a
    screen recording from the running app showing the affected screens and
    states. Before/after comparisons are strongly preferred; for a new screen,
    show the after state. If there is no UI or interaction impact, write "N/A"

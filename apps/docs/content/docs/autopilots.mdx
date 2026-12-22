@@ -47,6 +47,8 @@ The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), trig
 
 The schedule editor lets you pick the run time, repeat days, time window, and timezone, and previews the upcoming run times. One autopilot can have multiple schedules. To change, enable, or disable one trigger, click the edit button on its row under **Triggers**, or use the CLI's `autopilot trigger-update` — see [Using the CLI](/cli) for the parameters.
 
+Changing the cron expression or the effective time zone applies the new schedule only to future times. If you move a daily run from 11:00 to 09:00 at 10:00, its next scheduled run is tomorrow at 09:00. Renaming the trigger leaves catch-up unchanged. The scheduler can still retry a dispatch it already claimed.
+
 For more complex rules, edit the standard 5-field cron directly:
 
 ```text
@@ -153,10 +155,12 @@ When debugging a sender, check Multica's responses against this table:
 | 401 | `rejected` | The trigger has a signing secret configured, but the request is missing a signature or the signature doesn't match. |
 | 404 | Error message | The token in the URL is invalid or has been rotated. |
 | 413 | Error message | The body exceeds 256 KiB. |
-| 429 | Error message | Too many requests; retry later per the `Retry-After` response header. |
+| 429 | Error message | Too many requests: the sender's IP hit the safety limit, or this trigger's queue is full (see below). Retry after the `Retry-After` response header. |
 | 500 | Error message | Multica internal error; the sender can retry later. |
 
 Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly. On Multica Cloud, a delivery received after the workspace has used its monthly autopilot runs also returns 200 `ignored`, with `reason_code` `quota_exceeded`, and creates no run.
+
+Each webhook trigger runs at most 60 deliveries per minute, in bursts of up to 60. Deliveries above that rate are still accepted and wait in the trigger's queue, so their runs start later. Once the queue holds 5 minutes of deliveries, new requests to that trigger return 429 without being queued. Senders that don't retry automatically, such as GitHub, need those deliveries resent.
 
 Event and action inference order:
 

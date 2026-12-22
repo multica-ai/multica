@@ -115,6 +115,8 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return settle()
 	}
 	if coverage.Planned {
+		// The release backs off the next check; the task's terminal event
+		// wakes this input when the task ends (registerCommentDeliveryWakeups).
 		return nil
 	}
 	// Coverage and routing reads can wait while the author withdraws or edits
@@ -153,9 +155,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	// Route like the other replays of accepted input: an answer keeps its
 	// asker, and an agent hand-off accepted through the fallback route keeps
 	// that route.
-	answerOpts := opts
-	answerOpts.QuestionAnswer = comment.QuestionAnswer != nil
-	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, answerOpts)
+	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts)
 	if reads.err != nil {
 		return reads.err
 	}

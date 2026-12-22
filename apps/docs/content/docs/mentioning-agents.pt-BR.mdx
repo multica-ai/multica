@@ -49,7 +49,7 @@ As respostas permanecem com o agente de destino mesmo quando seu runtime está o
 
 ## Direcionar um agente em execução [#steer-a-running-agent]
 
-Quando um agente está no meio do trabalho e indo na direção errada, você não precisa interrompê-lo e recomeçar do zero. Escreva a correção na caixa de comentários e envie: a mensagem entra na execução atual, o agente a lê assim que a etapa atual termina e continua a tarefa original na nova direção.
+Para orientar o agente durante o trabalho, escreva um comentário e selecione **Adicionar à execução atual** abaixo da caixa de texto antes de enviar. O agente lê a instrução ao fim da etapa atual e continua na mesma tarefa.
 
 <SteerDemo />
 
@@ -69,7 +69,7 @@ Abra o registro completo para ver cada mensagem entregue junto às etapas da exe
 - Mensagens sem links de skills podem entrar em uma execução em andamento, anexos incluídos. Mensagens com links de skills são tratadas após o término da execução.
 - O direcionamento depende de suporte da ferramenta de código com IA do agente. Sem esse suporte, a opção **Adicionar à execução atual** não é oferecida.
 - Defina o padrão em **Configurações → Preferências**, em **Ao responder a um agente em execução**. Você ainda pode alterar a opção em qualquer mensagem antes de enviar.
-- No Chat, enviar uma mensagem sem links de skills (anexos incluídos) durante uma resposta com suporte direciona essa resposta sem interrompê-la. Mensagens com links de skills, mensagens enviadas antes de a resposta começar e mensagens enviadas a runtimes sem suporte a direcionamento entram na fila automaticamente; consulte [Chat](/chat#send-messages-while-a-reply-is-in-progress).
+- No Chat, durante uma resposta com suporte, mensagens sem links de skills (anexos incluídos) seguem seu padrão **Ao responder a um agente em execução** (salvo por dispositivo; configurado separadamente no mobile). Para enviar uma única mensagem pelo outro modo, segure `Option` / `Alt` com o atalho de envio ou clique com o botão direito em **Enviar** (pressione e segure no celular). Mensagens com links de skills, mensagens enviadas antes de a resposta começar e mensagens enviadas a runtimes sem suporte a direcionamento entram na fila automaticamente; consulte [Chat](/chat#send-messages-while-a-reply-is-in-progress). Na web e no Desktop, se uma mensagem precisar entrar na fila durante a inicialização, as próximas seguem em ordem até a remoção dessas mensagens ou o próximo turno.
 
 ## Mesclagem de comentários consecutivos
 

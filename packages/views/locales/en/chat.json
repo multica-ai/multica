@@ -48,7 +48,14 @@
     "change_project_context": "Change project context",
     "remove_project_context": "Remove project context",
     "no_projects": "No projects yet",
-    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade"
+    "project_context_unsupported": "Project description won't apply — this agent's daemon needs an upgrade",
+    "steer": "Steer",
+    "queue": "Queue",
+    "queue_send_tooltip": "Queue message",
+    "run_mode_queue_reason_skill": "Messages with an explicit skill run in their own turn.",
+    "run_mode_queue_reason_unsupported": "Steering is unavailable right now. Your message will start after this run.",
+    "send_failed_copy_hint": "Failed to send message — your new draft was kept.",
+    "steer_waiting": "Steer · Waiting to be read"
   },
   "queue": {
     "title_one": "{{count}} queued message",
@@ -62,7 +69,19 @@
     "remove": "Remove queued message",
     "more": "More queue actions",
     "fallback": "Queued message",
-    "action_failed_toast": "Couldn't update the queued message"
+    "action_failed_toast": "Couldn't update the queued message",
+    "finish_draft": "Send or clear the current draft before editing another message.",
+    "edit_waiting": "The queued message will appear here when you send or clear your draft.",
+    "queued_badge": "Queued",
+    "editing_badge": "Editing in composer...",
+    "send_now_short": "Send now",
+    "show_more": "Show {{count}} more",
+    "show_less": "Show fewer",
+    "editing_inline_badge": "Editing",
+    "move_up": "Move up",
+    "move_down": "Move down",
+    "save_edit": "Save",
+    "cancel_edit": "Cancel"
   },
   "message_list": {
     "jump_to_latest": "Jump to latest",
@@ -109,8 +128,29 @@
     "quick_actions_aria": "Suggested follow-ups",
     "quick_actions_regenerate": "Regenerate suggestions",
     "quick_actions_regenerate_failed": "Couldn't refresh suggestions. Please try again.",
-    "quick_actions_edit": "Edit",
-    "quick_actions_send": "Send"
+    "replying": "Replying",
+    "worked_for_steps": "Worked {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} call",
+    "worklog_group_calls_other": "{{count}} calls",
+    "retry_action": "Retry",
+    "resend_action": "Resend",
+    "expand_message": "Show full message",
+    "collapse_message": "Show less",
+    "thinking": {
+      "worked_for": "Worked for {{elapsed}}",
+      "finished_thinking": "Finished thinking",
+      "sources_more": "+{{count}} more",
+      "earlier_steps_one": "Show {{count}} earlier step",
+      "earlier_steps_other": "Show {{count}} earlier steps",
+      "step_search_web": "Search \"{{query}}\"",
+      "step_search_web_active": "Searching \"{{query}}\"",
+      "step_read_files_one": "Read {{count}} file",
+      "step_read_files_other": "Read {{count}} files",
+      "step_read_file": "Read {{target}}",
+      "step_search_code": "Search code \"{{query}}\"",
+      "step_run_command": "Run {{command}}",
+      "step_edit_target": "Edit {{target}}"
+    }
   },
   "session_history": {
     "untitled": "Untitled",
@@ -262,9 +302,15 @@
     "rename": "Rename chat",
     "archive": "Archive chat",
     "unarchive": "Unarchive chat",
-    "delete": "Delete chat"
+    "delete": "Delete chat",
+    "title_menu_hint": "Click for options, double-click to rename"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} ready",
+    "waiting": "Waiting on {{name}}",
+    "due": "Due {{time}}",
+    "wake": "Wake now",
+    "wake_failed": "Couldn’t wake the agent",
     "panel_title": "Wakeups",
     "panel_empty": "No wakeups in this conversation",
     "panel_ended": "Ended recently",
@@ -309,6 +355,7 @@
       "check": "Periodic check"
     },
     "divider": {
+      "manual": "Back to report · woken manually",
       "condition": "Back to report · it happened",
       "at": "Back to report · reminder",
       "check": "Back to report · check",
@@ -317,5 +364,12 @@
     },
     "queue_label": "Wakeup: {{title}}",
     "queue_fallback": "Wakeup"
+  },
+  "minimap": {
+    "aria_label": "Conversation outline",
+    "heading": "Conversation · {{count}} turns",
+    "empty_turn": "Message",
+    "jump_top": "Jump to top",
+    "jump_bottom": "Jump to bottom"
   }
 }

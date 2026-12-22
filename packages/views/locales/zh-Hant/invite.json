@@ -10,6 +10,7 @@
     "inviter_fallback": "某人",
     "invited_admin": "{{inviter}} 邀請你以管理員身份加入",
     "invited_member": "{{inviter}} 邀請你以成員身份加入",
+    "invited_guest": "{{inviter}} 邀請你以訪客身分加入",
     "accept": "加入",
     "joining": "加入中...",
     "decline": "拒絕",
@@ -32,6 +33,7 @@
     "accept_failed": "接受邀請失敗",
     "decline_failed": "拒絕邀請失敗",
     "member_limit_reached": "{{workspace}} 的成員已滿。請聯絡邀請你的人，工作區升級後就能加入。",
+    "guest_plan_required": "{{workspace}} 需要恢復 Business 方案才能新增訪客。請聯絡邀請你的人。",
     "guest_limit_reached": "{{workspace}} 的訪客數量已達上限，請聯絡管理員移除訪客，或撤回待接受的訪客邀請。"
   },
   "join": {

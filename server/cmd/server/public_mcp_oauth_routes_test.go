@@ -25,7 +25,101 @@ import (
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 )
 
+func TestPublicMCPOAuthLegacyRedirects(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+
+	// An older client can have a mix of valid and retired callbacks.
+	const valid = "https://例子.example/callback"
+	const retired = "https://client.example/callback#"
+	const userinfo = "https://legacy-user@client.example/callback"
+	clientID := "moc_" + uuid.NewString()
+	uris, _ := json.Marshal([]string{valid, retired, userinfo})
+	if _, err := testPool.Exec(t.Context(), `
+		INSERT INTO mcp_oauth_client (client_id, client_name, redirect_uris)
+		VALUES ($1, 'Legacy client', $2)`, clientID, uris); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_oauth_auth_code WHERE client_id = $1", clientID)
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_oauth_client WHERE client_id = $1", clientID)
+	})
+
+	for _, tc := range []struct {
+		uri  string
+		want int
+		hint string
+	}{
+		{retired, http.StatusBadRequest, "trailing #"},
+		{userinfo, http.StatusBadRequest, "unsupported"},
+		{"https://unregistered.example/callback#", http.StatusBadRequest, "trailing #"},
+		{"https://client.example/callback", http.StatusBadRequest, ""},
+		{"https://xn--fsqu00a.example/callback", http.StatusBadRequest, ""},
+		{valid, http.StatusOK, ""},
+	} {
+		params := url.Values{"client_id": {clientID}, "redirect_uri": {tc.uri}}
+		body, _ := json.Marshal(map[string]string{
+			"client_id":             clientID,
+			"redirect_uri":          tc.uri,
+			"workspace_id":          testWorkspaceID,
+			"code_challenge_method": "S256",
+			"code_challenge":        strings.Repeat("a", 43),
+		})
+		for _, req := range []*http.Request{
+			httptest.NewRequest(http.MethodGet, "/api/oauth/mcp/client?"+params.Encode(), nil),
+			httptest.NewRequest(http.MethodPost, "/api/oauth/mcp/authorize", bytes.NewReader(body)),
+		} {
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			testServer.Config.Handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("%s for %q returned %d, want %d", req.URL.Path, tc.uri, rec.Code, tc.want)
+			}
+			if tc.want != http.StatusBadRequest {
+				continue
+			}
+			if rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), `"redirect_to"`) {
+				t.Errorf("%s returned a redirect for an invalid callback", req.URL.Path)
+			}
+			var refusal struct{ Code, Error string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hint == "" {
+				if refusal.Error != "redirect_uri is not allowed for this client" || refusal.Code != "" {
+					t.Errorf("unexpected registration mismatch response: %+v", refusal)
+				}
+				continue
+			}
+			if refusal.Code != "unsupported_redirect_uri" || !strings.Contains(refusal.Error, tc.hint) ||
+				!strings.Contains(refusal.Error, "reconnect") || !strings.Contains(refusal.Error, "register a new client") {
+				t.Errorf("%s missing recovery guidance: %+v", req.URL.Path, refusal)
+			}
+			if strings.Contains(rec.Body.String(), tc.uri) || strings.Contains(rec.Body.String(), valid) {
+				t.Errorf("%s disclosed a callback URI", req.URL.Path)
+			}
+		}
+	}
+	var unexpected int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT count(*) FROM mcp_oauth_auth_code WHERE client_id = $1 AND redirect_uri <> $2`,
+		clientID, valid).Scan(&unexpected); err != nil || unexpected != 0 {
+		t.Fatalf("unexpected authorization codes: %d, error: %v", unexpected, err)
+	}
+}
+
 func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
+	t.Run("loopback", func(t *testing.T) {
+		testPublicMCPOAuthFlow(t, "http://127.0.0.1:54321/callback")
+	})
+	t.Run("internationalized domain", func(t *testing.T) {
+		testPublicMCPOAuthFlow(t, "https://例子.example/callback")
+	})
+}
+
+func testPublicMCPOAuthFlow(t *testing.T, redirectURI string) {
 	if testPool == nil {
 		t.Skip("no database connection")
 	}
@@ -113,7 +207,6 @@ func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
 	}
 
 	// 3. Dynamic Client Registration (RFC 7591).
-	redirectURI := "http://127.0.0.1:54321/callback"
 	dcrBody, _ := json.Marshal(map[string]any{
 		"client_name":                "Cursor Test",
 		"redirect_uris":              []string{redirectURI},
@@ -218,6 +311,9 @@ func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
 	parsedRedirect, err := url.Parse(authResp.RedirectTo)
 	if err != nil {
 		t.Fatalf("parse redirect_to: %v", err)
+	}
+	if parsedRedirect.Scheme+"://"+parsedRedirect.Host+parsedRedirect.Path != redirectURI {
+		t.Fatalf("callback did not preserve registered destination %q", redirectURI)
 	}
 	code := parsedRedirect.Query().Get("code")
 	if !strings.HasPrefix(code, "mocd_") || parsedRedirect.Query().Get("state") != "st-123" {

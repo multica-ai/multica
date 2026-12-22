@@ -6,6 +6,8 @@ export const projectKeys = {
   list: (wsId: string) => [...projectKeys.all(wsId), "list"] as const,
   detail: (wsId: string, id: string) =>
     [...projectKeys.all(wsId), "detail", id] as const,
+  checkin: (wsId: string, id: string, sessionId: string) =>
+    [...projectKeys.detail(wsId, id), "checkin", sessionId] as const,
   members: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "members"] as const,
   subscription: (wsId: string, id: string) =>
     [...projectKeys.detail(wsId, id), "subscription"] as const,
@@ -33,7 +35,33 @@ export function projectListOptions(wsId: string) {
 export function projectDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: projectKeys.detail(wsId, id),
-    queryFn: () => api.getProject(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getProject(id, wsId ? { workspaceId: wsId } : undefined),
+  });
+}
+
+// Keep polling scoped to the open panel. Verify a due time against the
+// server before calling it overdue, including after resuming a sleeping tab.
+export function projectCheckinOptions(wsId: string, id: string, sessionId: string) {
+  return queryOptions({
+    queryKey: projectKeys.checkin(wsId, id, sessionId),
+    queryFn: () => api.getProjectCheckin(id),
+    enabled: !!sessionId,
+    staleTime: 0,
+    retry: false,
+    networkMode: "always",
+    refetchOnMount: "always",
+    refetchInterval: ({ state }) => {
+      if (state.error) return false;
+      const run = state.data;
+      if (run?.status === "running") return 1500;
+      if (run?.overdue) return 15_000;
+      if (!run?.next_at) return false;
+      const boundary = Date.parse(run.quiet_boundary ?? "");
+      const due = Date.parse(run.next_at);
+      const ms = (Number.isFinite(boundary) ? Math.min(boundary, due) : due) - Date.now();
+      return Number.isFinite(ms) ? (ms > 0 ? ms + 100 : 15_000) : false;
+    },
   });
 }
 

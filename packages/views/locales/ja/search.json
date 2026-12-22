@@ -17,6 +17,7 @@
     "chats": "チャット",
     "skills": "スキル",
     "docs": "ドキュメント",
+    "settings": "設定",
     "cancelled": "キャンセル済み",
     "recent": "最近の項目",
     "workspaces": "ワークスペース",
@@ -115,7 +116,8 @@
   "theme": {
     "light": "ライト",
     "dark": "ダーク",
-    "system": "システム"
+    "system": "システム",
+    "browse_store": "テーマストアを見る..."
   },
   "toast": {
     "link_copied": "リンクをコピーしました",

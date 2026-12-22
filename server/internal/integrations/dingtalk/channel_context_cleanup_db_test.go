@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -68,12 +69,12 @@ func seedDingTalkContextCleanupOwner(
 		cleanupCtx := context.Background()
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_chat_context_generation WHERE chat_session_id = $1`, owner.chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_chat_session_binding WHERE chat_session_id = $1`, owner.chatSessionID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM chat_session WHERE id = $1`, owner.chatSessionID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, owner.chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_installation WHERE id = $1`, owner.installationID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent WHERE id = $1`, owner.agentID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteAgentByID, owner.agentID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, owner.runtimeID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM workspace WHERE id = $1`, owner.workspaceID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, owner.creatorID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, owner.workspaceID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteUserByID, owner.creatorID)
 	})
 	return owner
 }

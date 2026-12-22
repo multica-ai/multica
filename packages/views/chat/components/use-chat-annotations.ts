@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useInfiniteQuery, type InfiniteData, type UseInfiniteQueryResult } from "@tanstack/react-query";
+import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
@@ -23,36 +23,67 @@ type RevealChatMessage = (messageId: string) => boolean;
 
 const REVEAL_RETRY_FRAMES = 30;
 
-type MessagesQuery = UseInfiniteQueryResult<InfiniteData<ChatMessagesPage>>;
+export interface ChatAnnotationPagesFetchResult {
+  data?: InfiniteData<ChatMessagesPage>;
+  hasNextPage?: boolean;
+  isFetchNextPageError?: boolean;
+}
+
+/**
+ * Shared read/pagination handle passed from whichever single owner holds the
+ * session's `chatMessagesPageOptions` infinite query (full-page/Space engine or
+ * mounted `ChatWindowMessages`), avoiding duplicate query observers.
+ */
+export interface ChatAnnotationPagesSource {
+  pages: readonly ChatMessagesPage[] | undefined;
+  hasNextPage: boolean;
+  fetchNextPage: (options?: {
+    cancelRefetch?: boolean;
+  }) => Promise<ChatAnnotationPagesFetchResult>;
+}
 
 function hasMessage(pages: readonly ChatMessagesPage[] | undefined, messageId: string): boolean {
   return !!pages?.some((page) => page.messages.some((message) => message.id === messageId));
 }
 
 /** Page older history in until the message is loaded or history runs out. */
-async function loadOlderUntil(query: MessagesQuery, messageId: string): Promise<boolean> {
-  let result = query;
-  while (!hasMessage(result.data?.pages, messageId) && result.hasNextPage) {
+async function loadOlderUntil(
+  source: ChatAnnotationPagesSource,
+  messageId: string,
+): Promise<boolean> {
+  let pages = source.pages;
+  let hasNextPage = source.hasNextPage;
+  while (!hasMessage(pages, messageId) && hasNextPage) {
     // Join a page load the list already started rather than cancelling it.
-    result = await result.fetchNextPage({ cancelRefetch: false });
+    const result = await source.fetchNextPage({ cancelRefetch: false });
     if (result.isFetchNextPageError) return false;
+    pages = result.data?.pages;
+    hasNextPage = Boolean(result.hasNextPage);
   }
-  return hasMessage(result.data?.pages, messageId);
+  return hasMessage(pages, messageId);
 }
 
-export type ChatAnnotations = ReturnType<typeof useChatAnnotations>;
+export type ChatAnnotations = ReturnType<typeof useChatAnnotationsFromPages>;
 
-/** Issue reply annotations, sourced from one chat session's assistant replies. */
-export function useChatAnnotations({ sessionId, agentName, enabled }: {
+/**
+ * Issue reply annotations sourced from an already-owned message pagination
+ * handle (registers zero additional TanStack Query cache observers).
+ */
+export function useChatAnnotationsFromPages({
+  sessionId,
+  agentName,
+  enabled,
+  messagePages,
+}: {
   sessionId: string | null;
   agentName: string | undefined;
   enabled: boolean;
+  messagePages: ChatAnnotationPagesSource | null | undefined;
 }) {
   const { t } = useT("issues");
-  const query = useInfiniteQuery(chatMessagesPageOptions(sessionId ?? ""));
-  const queryRef = useRef(query);
-  queryRef.current = query;
-  const pages = sessionId ? query.data?.pages : undefined;
+  const sourceRef = useRef(messagePages);
+  sourceRef.current = messagePages;
+  const pages = sessionId ? messagePages?.pages : undefined;
   const sources = useMemo(
     () => (pages ?? []).flatMap((page) => page.messages)
       .filter(isAnnotatableChatMessage)
@@ -100,11 +131,12 @@ export function useChatAnnotations({ sessionId, agentName, enabled }: {
     if (!annotation) return false;
     if (!scrollToSource) return editRef.current(id);
     const messageId = annotation.sourceCommentId;
+    const source = sourceRef.current;
     // A restored draft can quote a reply older than the pages loaded so far.
-    if (!hasMessage(queryRef.current.data?.pages, messageId)) {
-      if (!queryRef.current.hasNextPage) return editRef.current(id, true);
+    if (!hasMessage(source?.pages, messageId)) {
+      if (!source?.hasNextPage) return editRef.current(id, true);
       const attempt = attemptRef.current;
-      void loadOlderUntil(queryRef.current, messageId).then((found) => {
+      void loadOlderUntil(source, messageId).then((found) => {
         if (attempt !== attemptRef.current) return;
         if (found) openWhenMounted(id, messageId, false);
         else toast.error(t(($) => $.reply.annotations.source_changed));
@@ -118,4 +150,25 @@ export function useChatAnnotations({ sessionId, agentName, enabled }: {
   }, [draftKey, t, cancelRetry, openWhenMounted]);
 
   return { ...annotations, draftKey, editAnnotation, revealSourceRef };
+}
+
+/** Standalone convenience wrapper for callers without a shared pages source. */
+export function useChatAnnotations({ sessionId, agentName, enabled }: {
+  sessionId: string | null;
+  agentName: string | undefined;
+  enabled: boolean;
+}) {
+  const { data, hasNextPage, fetchNextPage } = useInfiniteQuery({
+    ...chatMessagesPageOptions(sessionId ?? ""),
+    enabled: enabled && !!sessionId,
+  });
+  const messagePages = useMemo<ChatAnnotationPagesSource>(
+    () => ({
+      pages: sessionId ? data?.pages : undefined,
+      hasNextPage: Boolean(hasNextPage),
+      fetchNextPage,
+    }),
+    [sessionId, data?.pages, hasNextPage, fetchNextPage],
+  );
+  return useChatAnnotationsFromPages({ sessionId, agentName, enabled, messagePages });
 }

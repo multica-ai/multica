@@ -1,9 +1,18 @@
 -- name: LockRunningChatTaskForSupplement :one
 SELECT t.* FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
 JOIN task_supplement_capability cap ON cap.task_id = t.id
-WHERE t.chat_session_id = @chat_session_id AND t.status = 'running'
+WHERE t.chat_session_id = @chat_session_id
+  AND t.agent_id = cs.agent_id
+  AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
+  -- A pre-upgrade daemon may have negotiated a capability for this check-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_message m
+      WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, t.id)
+        AND m.role = 'user' AND m.message_kind = 'project_checkin'
+  )
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
 ORDER BY t.created_at, t.id
 LIMIT 1
@@ -17,7 +26,27 @@ VALUES (@task_id, @message_id, @chat_session_id, @workspace_id, @author_id, 'pen
 WITH next AS MATERIALIZED (
     SELECT s.message_id FROM chat_task_supplement s
     JOIN agent_task_queue t ON t.id = s.task_id
-    WHERE s.task_id = @task_id AND s.status = 'pending' AND t.status = 'running'
+    JOIN chat_session cs ON cs.id = t.chat_session_id
+    WHERE s.task_id = @task_id
+      AND s.status = 'pending'
+      AND t.status = 'running'
+      AND cs.status = 'active'
+      AND cs.agent_id = t.agent_id
+      AND (
+          NOT cs.is_project_main
+          OR EXISTS (
+              SELECT 1 FROM project p
+              WHERE p.chat_session_id = cs.id
+                AND p.workspace_id = cs.workspace_id
+                AND p.archived_at IS NULL
+                AND p.lead_agent_id = t.agent_id
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, s.task_id)
+            AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ORDER BY s.created_at, s.message_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), claimed AS (
@@ -66,6 +95,14 @@ WHERE s.workspace_id = @workspace_id AND s.message_id = ANY(@message_ids::uuid[]
   AND s.status = 'delivered'
   AND t.session_id = @session_id AND t.runtime_id = @runtime_id;
 
+-- name: ListChatGuidanceDeliveredByOtherAgent :many
+SELECT DISTINCT s.message_id FROM chat_task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+WHERE s.workspace_id = @workspace_id
+  AND s.message_id = ANY(@message_ids::uuid[])
+  AND s.status = 'delivered'
+  AND t.agent_id <> @agent_id;
+
 -- name: DeleteChatTaskSupplementsByWorkspace :exec
 DELETE FROM chat_task_supplement WHERE workspace_id = $1;
 
@@ -86,3 +123,39 @@ WHERE task_id = ANY(@task_ids::uuid[]) AND status IN ('pending', 'delivering');
 UPDATE chat_task_supplement SET status = 'withdrawn'
 WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)
   AND status IN ('pending', 'delivering');
+
+-- name: LockRunningChatTasksForSessionByAgent :many
+SELECT * FROM agent_task_queue
+WHERE chat_session_id = @chat_session_id
+  AND agent_id = @agent_id
+  AND status IN ('dispatched', 'running', 'waiting_local_directory')
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: LockPendingChatTaskSupplementsByTasks :many
+SELECT s.*, m.content AS message_content
+FROM chat_task_supplement s
+JOIN chat_message m ON m.id = s.message_id
+WHERE s.task_id = ANY(@task_ids::uuid[])
+  AND s.status = 'pending'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE OF s;
+
+-- name: WithdrawChatTaskSupplement :exec
+UPDATE chat_task_supplement SET status = 'withdrawn'
+WHERE message_id = @message_id AND status IN ('pending', 'delivering');
+
+-- name: LockRetainedChatTaskSupplementsForTask :many
+SELECT s.* FROM chat_task_supplement s
+WHERE s.task_id = @task_id AND s.status = 'withdrawn'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE;
+
+-- name: RequeueRetainedChatTaskSupplement :exec
+WITH moved AS (
+    UPDATE chat_task_supplement SET status = 'requeued'
+    WHERE message_id = @message_id AND status = 'withdrawn'
+    RETURNING message_id
+)
+UPDATE chat_message SET task_id = @next_task_id
+WHERE id IN (SELECT message_id FROM moved);

@@ -174,7 +174,9 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
         icon: SquarePen,
         keywords: ["new", "issue", "create", "新建", "任务"],
         run: guard(() =>
-          useModalStore.getState().open("quick-create-issue", { agent_id: agent.id }),
+          useModalStore
+            .getState()
+            .open("create-issue", { assignee_type: "agent", assignee_id: agent.id }),
         ),
       },
       {

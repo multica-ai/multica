@@ -535,7 +535,7 @@ func TestLarkRefreshTerminalReasonAndJSONEncoding(t *testing.T) {
 // `lark-cli` on PATH (MUL-11230).
 func TestCLIAppHintDefersToVerifiedBinary(t *testing.T) {
 	text := cliAppHint()["content"].([]map[string]any)[0]["text"].(string)
-	for _, want := range []string{"LARK_CLI_PATH", "never `lark-cli` from `PATH`", "apps_request_connection", "unavailable"} {
+	for _, want := range []string{"multica app feishu", "LARK_CLI_PATH", "never `lark-cli` from `PATH`", "apps_request_connection", "unavailable"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in %q", want, text)
 		}

@@ -245,6 +245,8 @@ function PaletteBody({
 const PALETTE_NAV_DURATION = 0.14;
 const PALETTE_PREFETCH_DEBOUNCE_MS = 80;
 const ENABLED_ITEM = '[cmdk-item=""]:not([aria-disabled="true"])';
+const AUTO_SELECT_ITEM = '[cmdk-item=""]:not([aria-disabled="true"]):not([data-no-auto-select="true"])';
+const NO_AUTO_SELECT_SENTINEL = "__palette_no_selection__";
 
 /** Keys cmdk moves the selection on: arrows, and ⌃N/⌃J/⌃P/⌃K. */
 function isSelectionKey(e: Pick<KeyboardEvent, "key" | "ctrlKey">) {
@@ -382,13 +384,19 @@ function PaletteFrame({
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!active || !list || selectionMovedRef.current) return;
-    const first = list.querySelector(ENABLED_ITEM);
-    const value = first?.getAttribute("data-value");
-    if (!first || !value || value === selected) return;
-    setSelected(value);
-    // cmdk scrolls only selections it makes itself, and this one lands first.
-    list.scrollTop = 0;
-    first.scrollIntoView({ block: "nearest" });
+    const first = list.querySelector(AUTO_SELECT_ITEM);
+    if (first) {
+      const value = first.getAttribute("data-value");
+      if (!value || value === selected) return;
+      setSelected(value);
+      // cmdk scrolls only selections it makes itself, and this one lands first.
+      list.scrollTop = 0;
+      first.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (list.querySelector(ENABLED_ITEM) && selected !== NO_AUTO_SELECT_SENTINEL) {
+      setSelected(NO_AUTO_SELECT_SENTINEL);
+    }
   }, [active, selected, model, current, pageQuery]);
 
   // Warm the highlighted issue or doc once the selection settles so Enter opens
@@ -437,6 +445,11 @@ function PaletteFrame({
         value={selected}
         onValueChange={setSelected}
         onPointerDownCapture={recordIntent}
+        onPointerMoveCapture={(e) => {
+          if ((e.target as Element | null)?.closest?.(ENABLED_ITEM)) {
+            selectionMovedRef.current = true;
+          }
+        }}
         onClickCapture={recordIntent}
         onKeyDownCapture={(e) => {
           if (e.key === "Enter") {

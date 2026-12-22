@@ -304,6 +304,12 @@ RETURNING *;
 SELECT * FROM app_tool_class_override
 WHERE workspace_id = $1 AND toolkit_slug = $2;
 
+-- name: ListAppToolClassOverridesForRun :many
+-- Every tool classification override applicable to a run's apps in one query.
+SELECT * FROM app_tool_class_override
+WHERE workspace_id = $1
+  AND toolkit_slug = ANY(sqlc.arg('toolkit_slugs')::text[]);
+
 -- name: GetAppToolClassOverride :one
 SELECT action_class FROM app_tool_class_override
 WHERE workspace_id = $1 AND toolkit_slug = $2 AND tool_slug = $3;

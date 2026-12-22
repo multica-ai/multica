@@ -137,9 +137,10 @@ type PrepareParams struct {
 
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
-	IssueID          string
-	TriggerCommentID string // comment that triggered this task (empty for on_assign)
-	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
+	IsProjectMainChat bool
+	IssueID           string
+	TriggerCommentID  string // comment that triggered this task (empty for on_assign)
+	TriggerThreadID   string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
 	// spanning MORE THAN ONE root thread (MUL-4348). When it has >=2 entries the
 	// workflow's reply step fans out — one reply per thread — instead of the
@@ -963,26 +964,12 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 	// the standard providers in line with the Codex path, where
 	// hydrateCodexSkills already wipes its skills dir before re-hydrating.
 	//
-	// Two steps, in order:
-	//   1. removeReusedManagedSkillDirs reclaims the platform's own skill
-	//      directories even when a prior-run agent left a file inside one.
-	//      CleanupSidecars alone can't do this — it preserves any recorded dir
-	//      the agent populated (correct on the local_directory teardown path),
-	//      which would otherwise keep the canonical slug occupied and push the
-	//      refresh back to issue-review-multica.
-	//   2. CleanupSidecars rolls back the remaining sidecar files (project
-	//      resources today, plus any issue_context.md recorded by a manifest
-	//      an older build wrote — legacy upgrade cleanup, not a live writer)
-	//      and the manifest itself.
-	//
-	// No-op when RootDir is empty (legacy local_directory reuse, which the
-	// daemon skips anyway) or when no prior manifest exists (older build).
+	// A prior manifest may include paths outside the environment. Reclaim
+	// only managed entries, falling back to fresh preparation on uncertainty.
 	if env.RootDir != "" {
-		if err := removeReusedManagedSkillDirs(env.RootDir, skillsDirPath(params.WorkDir, params.Provider)); err != nil {
-			logger.Warn("execenv: reclaim managed skill dirs on reuse failed", "error", err)
-		}
-		if err := CleanupSidecars(env.RootDir); err != nil {
-			logger.Warn("execenv: roll back prior sidecars on reuse failed", "error", err)
+		if err := cleanupSidecars(env.RootDir, skillsDirPath(params.WorkDir, params.Provider), params.WorkspacesRoot); err != nil {
+			logger.Warn("execenv: cannot safely clean prior sidecars; forcing fresh prepare", "error", err)
+			return nil
 		}
 	}
 
