@@ -50,6 +50,43 @@ func hermesMemoryProvider(t *testing.T, configPath string) (string, bool) {
 	return *parsed.Memory.Provider, true
 }
 
+func TestHermesNamedProfileInheritsRootCodexOAuth(t *testing.T) {
+	root := t.TempDir()
+	profile := filepath.Join(root, "profiles", "reviewer")
+	const local = `{"providers":{"other":{}}}`
+	const oauth = `{"providers":{"openai-codex":{"tokens":{"access_token":"fixture"}}}}`
+	mustWrite(t, filepath.Join(profile, "auth.json"), local)
+	mustWrite(t, filepath.Join(root, "auth.json"), oauth)
+	task := filepath.Join(t.TempDir(), "hermes-home")
+	store := filepath.Join(t.TempDir(), "conversation")
+	for _, session := range []string{store, store, ""} {
+		mount, err := prepareHermesHome(task, profile, true, nil, nil, "", session, testLogger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Hermes consults the profile store first, then its layout root.
+		fallback := hermesRootFromHome(mount.Home)
+		if fallback == mount.Home {
+			t.Fatal("managed home has no distinct fallback auth store")
+		}
+		if data, err := os.ReadFile(filepath.Join(mount.Home, ".env")); err != nil || !strings.Contains(string(data), "HERMES_HOME='"+mount.Home+"'") {
+			t.Fatalf("derived environment lost profile layout: %v", err)
+		}
+		for home, want := range map[string]string{mount.Home: local, fallback: oauth} {
+			got, err := os.ReadFile(filepath.Join(home, "auth.json"))
+			if err != nil || string(got) != want {
+				t.Fatalf("wrong auth store at %s (session %q): %v", home, session, err)
+			}
+		}
+		if session != "" {
+			mustWrite(t, filepath.Join(mount.Home, "state.db"), "history")
+			if got, err := os.ReadFile(filepath.Join(store, "state.db")); err != nil || string(got) != "history" {
+				t.Fatalf("conversation state not in store: %v", err)
+			}
+		}
+	}
+}
+
 // TestPrepareHermesHomeOverlay verifies the compatibility overlay: shared state
 // is mirrored via symlink, the derived config references the user's real skills
 // as an external root, and only the bound skill lands in the task-local skills/
@@ -777,7 +814,7 @@ func TestPrepareHermesNoSkillsLeavesHomeUnset(t *testing.T) {
 // overlay.
 func TestReuseHermesTearsDownWhenSkillsRemoved(t *testing.T) {
 	t.Parallel()
-	sharedHome := t.TempDir()
+	sharedHome := filepath.Join(t.TempDir(), "profiles", "reviewer")
 	mustWrite(t, filepath.Join(sharedHome, "config.yaml"), "model: hermes-4\n")
 
 	withSkill := TaskContextForEnv{
@@ -818,6 +855,9 @@ func TestReuseHermesTearsDownWhenSkillsRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(overlayDir); !os.IsNotExist(err) {
 		t.Error("stale hermes-home overlay should be removed on teardown")
+	}
+	if _, err := os.Lstat(filepath.Dir(filepath.Dir(env.HermesHome))); !os.IsNotExist(err) {
+		t.Error("profile root should be removed on teardown")
 	}
 }
 

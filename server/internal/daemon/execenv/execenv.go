@@ -799,7 +799,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 				env.HermesSessionHistoryPresent = sessions.HistoryPresent
 			}
 		} else if params.ReuseEnvRoot != "" {
-			if err := os.RemoveAll(hermesHome); err != nil && logger != nil {
+			if err := removeHermesOverlay(hermesHome); err != nil && logger != nil {
 				logger.Warn("execenv: remove stale hermes-home failed", "error", err)
 			}
 		}
@@ -1161,7 +1161,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 			env.HermesHome = ""
 			env.HermesSessionStore = ""
 			env.HermesSessionHistoryPresent = false
-			if err := os.RemoveAll(hermesHome); err != nil {
+			if err := removeHermesOverlay(hermesHome); err != nil {
 				logger.Warn("execenv: remove stale hermes-home failed", "error", err)
 			}
 		}
