@@ -123,6 +123,48 @@ func TestRemoveLocalWorktreeDirCleansUpJunctionOnFirstAttempt(t *testing.T) {
 	}
 }
 
+// Finalize moves the worktree to the trash directory and deletes it there. A
+// junction in it must go without anything behind it being touched, whether it
+// is a shared link Multica recorded or one the agent's package manager made.
+func TestRemoveLocalWorktreeDirThroughTrashKeepsJunctionTargets(t *testing.T) {
+	repo := newTestRepo(t)
+	writeFile(t, filepath.Join(repo, ".gitignore"), "node_modules\nvendor\n")
+	writeFile(t, filepath.Join(repo, ".multica", "worktree.toml"), "shared = [\"node_modules\"]\n")
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-m", "share node_modules")
+	wt, trashDir := prepareWithTrash(t, repo)
+	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
+
+	markers := map[string]string{}
+	for _, name := range []string{"node_modules", "vendor"} {
+		target := t.TempDir()
+		markers[name] = filepath.Join(target, "package.json")
+		writeFile(t, markers[name], "{}")
+		junction := filepath.Join(wt.Path, name)
+		if out, err := exec.Command("cmd", "/d", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil {
+			t.Fatalf("mklink /J %s: %s: %v", name, out, err)
+		}
+	}
+	deletions := 0
+	swapDetachedWorktreeRemoval(t, func(dir string) error {
+		deletions++
+		return os.RemoveAll(dir)
+	})
+
+	finalizeOK(t, wt)
+
+	if deletions != 1 {
+		t.Errorf("%d deletions in the trash directory, want 1", deletions)
+	}
+	assertRemovedWorktree(t, repo, wt.Path, wt.Branch)
+	assertEmptyTrash(t, trashDir)
+	for name, marker := range markers {
+		if body, err := os.ReadFile(marker); err != nil || string(body) != "{}" {
+			t.Errorf("the target of the %s junction was changed: contents %q, error %v", name, body, err)
+		}
+	}
+}
+
 func assertRemovedWorktree(t *testing.T, repo, worktreePath, branch string) {
 	t.Helper()
 	if _, err := os.Lstat(worktreePath); !os.IsNotExist(err) {

@@ -178,6 +178,11 @@ type LocalWorktree struct {
 	// agent commits in this worktree's private index. Exported so it survives
 	// environment serialization and can always be restored during teardown.
 	RuntimeConfigSkipWorktree string `json:"runtime_config_skip_worktree,omitempty"`
+	// TrashPath returns a fresh path, in a directory the daemon sweeps, for
+	// Finalize to move the worktree to before deleting it. Like aborted it is
+	// set by the daemon after Prepare returns, so it does not cross the helper
+	// boundary. Nil removes the worktree in place, under the repository lock.
+	TrashPath func(worktreePath string) (string, error) `json:"-"`
 	// Branch is the branch created for this task, in the user's repo.
 	Branch string
 	// BaseCommit is the commit the worktree started from — this turn's baseline
@@ -784,7 +789,7 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 	}
 
 	var removeErr error
-	if detached, removeErr = detachLocalWorktreeDir(w.GitRoot, w.Path, logger); removeErr != nil {
+	if detached, removeErr = w.detachDir(logger); removeErr != nil {
 		outcome.PreservedPath = w.Path
 		return outcome, fmt.Errorf(
 			"could not remove finalized worktree for branch %s: %w; the task worktree remains at %s",
@@ -1132,12 +1137,17 @@ func removeLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) e
 // also have their own timeout.
 const worktreeRemoveMaxAttempts = 5
 
-func removeLocalWorktreeDirOnce(gitRoot, worktreePath string, logger *slog.Logger) error {
-	// Safely unlink any materialized shared symlinks/junctions before git
-	// worktree remove or os.RemoveAll so link targets in gitRoot are never touched.
-	if _, unlinkErr := worktreemat.UnlinkMaterializedLinks(worktreePath); unlinkErr != nil && logger != nil {
-		logger.Warn("execenv: unlink materialized worktree links failed", "path", worktreePath, "error", unlinkErr)
+// unlinkSharedLinks safely unlinks any materialized shared symlinks/junctions
+// before the worktree is removed or moved away, so link targets in the user's
+// repository are never touched.
+func unlinkSharedLinks(worktreePath string, logger *slog.Logger) {
+	if _, err := worktreemat.UnlinkMaterializedLinks(worktreePath); err != nil && logger != nil {
+		logger.Warn("execenv: unlink materialized worktree links failed", "path", worktreePath, "error", err)
 	}
+}
+
+func removeLocalWorktreeDirOnce(gitRoot, worktreePath string, logger *slog.Logger) error {
+	unlinkSharedLinks(worktreePath, logger)
 	out, gitErr := runGit(gitRoot, "worktree", "remove", "--force", worktreePath)
 	if gitErr == nil {
 		// Git for Windows can unregister a worktree and exit successfully
@@ -1185,68 +1195,69 @@ var (
 	removeDetachedWorktree = os.RemoveAll
 )
 
-// detachLocalWorktreeDir unregisters the worktree like removeLocalWorktreeDir,
-// but leaves the deletion to the caller, to run after the repository lock is
-// released. Deleting takes as long as whatever the agent left in the worktree
-// (an installed node_modules takes tens of seconds), and sibling tasks would
-// wait on the lock for all of it (#11829). A rename within the env root is
-// constant time, and once prune drops the registration nothing in the user's
+// detachDir unregisters the worktree like removeLocalWorktreeDir, but leaves
+// the deletion to the caller, to run after the repository lock is released.
+// Deleting takes as long as whatever the agent left in the worktree (an
+// installed node_modules takes tens of seconds), and sibling tasks would wait
+// on the lock for all of it (#11829). Moving it to the daemon's trash directory
+// is constant time, and once prune drops the registration nothing in the user's
 // repository refers to the moved directory.
 //
 // It returns the directory to delete, or "" when it fell back to
-// removeLocalWorktreeDir: the platform refused the rename (a handle still open
-// on Windows), or the registration survived the prune.
-func detachLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) (string, error) {
-	adminDir, err := runGitTrimmed(worktreePath, "rev-parse", "--absolute-git-dir")
+// removeLocalWorktreeDir: there is no trash directory, the platform refused the
+// rename (a handle still open on Windows, another filesystem), or the
+// registration survived the prune.
+func (w *LocalWorktree) detachDir(logger *slog.Logger) (string, error) {
+	if w.TrashPath == nil {
+		return "", removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
+	}
+	adminDir, err := runGitTrimmed(w.Path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return "", removeLocalWorktreeDir(gitRoot, worktreePath, logger)
+		return "", removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
 	}
 	adminDir = filepath.Clean(filepath.FromSlash(adminDir))
-	// A fresh sibling directory keeps the rename on one filesystem and never
-	// collides with what an earlier attempt left behind.
-	trashDir, err := os.MkdirTemp(filepath.Dir(worktreePath), "."+localWorktreeDirName+"-removing-")
+	// Before the move, not before the deletion: the list of shared links lives
+	// in the worktree's admin dir, which prune deletes.
+	unlinkSharedLinks(w.Path, logger)
+	moved, err := w.TrashPath(w.Path)
+	if err == nil {
+		err = renameDetachedWorktree(w.Path, moved)
+	}
 	if err != nil {
-		return "", removeLocalWorktreeDir(gitRoot, worktreePath, logger)
-	}
-	moved := filepath.Join(trashDir, localWorktreeDirName)
-	if err := renameDetachedWorktree(worktreePath, moved); err != nil {
 		if logger != nil {
-			logger.Info("execenv: could not move the worktree aside; removing it under the repository lock",
-				"path", worktreePath, "error", err)
+			logger.Info("execenv: could not move the worktree to the trash directory; removing it under the repository lock",
+				"path", w.Path, "error", err)
 		}
-		os.Remove(trashDir)
-		return "", removeLocalWorktreeDir(gitRoot, worktreePath, logger)
+		return "", removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
 	}
-	out, pruneErr := runGit(gitRoot, "worktree", "prune")
+	out, pruneErr := runGit(w.GitRoot, "worktree", "prune")
 	if _, statErr := os.Lstat(adminDir); errors.Is(statErr, os.ErrNotExist) {
-		return trashDir, nil
+		return moved, nil
 	}
 	if logger != nil {
 		logger.Warn("execenv: worktree registration survived prune; removing the worktree under the repository lock",
-			"path", worktreePath, "admin_dir", adminDir, "output", out, "error", pruneErr)
+			"path", w.Path, "admin_dir", adminDir, "output", out, "error", pruneErr)
 	}
-	if err := os.Rename(moved, worktreePath); err != nil {
+	if err := os.Rename(moved, w.Path); err != nil {
 		// The worktree path is already free. The registration prune kept
 		// (a locked worktree, say) stays behind, as it would have if the
 		// in-place removal had failed; it needs `git worktree unlock` and
 		// a prune, by hand, before it goes.
 		if logger != nil {
-			logger.Warn("execenv: could not move the worktree back for removal", "path", worktreePath, "error", err)
+			logger.Warn("execenv: could not move the worktree back for removal", "path", w.Path, "error", err)
 		}
-		return trashDir, nil
+		return moved, nil
 	}
-	os.Remove(trashDir)
-	return "", removeLocalWorktreeDir(gitRoot, worktreePath, logger)
+	return "", removeLocalWorktreeDir(w.GitRoot, w.Path, logger)
 }
 
-// deleteDetachedWorktree deletes a directory detachLocalWorktreeDir moved
-// aside. It runs after the repository lock is released, so its retries on
-// Windows (a handle an indexer or antivirus opened after the rename) hold up
-// only this task. A failure does not fail the task: the branch already holds
-// the work and the worktree path is free. Nothing reclaims the directory on
-// its own, though — env root GC keeps a local_directory env root, and the
-// artifact sweep cannot read a worktree whose registration is gone — so the
-// error names the path to delete by hand.
+// deleteDetachedWorktree deletes a directory detachDir moved to the trash. It
+// runs after the repository lock is released, so its retries on Windows (a
+// handle an indexer or antivirus opened after the rename) hold up only this
+// task. A failure does not fail the task: the branch already holds the work and
+// the worktree path is free. The daemon sweeps the trash directory when it
+// starts and whenever GC adds to it, so what is left there — by a failure, or
+// by a daemon that exits partway — is deleted then.
 func deleteDetachedWorktree(dir string, logger *slog.Logger) {
 	if dir == "" {
 		return
@@ -1258,7 +1269,7 @@ func deleteDetachedWorktree(dir string, logger *slog.Logger) {
 		}
 		if runtime.GOOS != "windows" || attempt >= worktreeRemoveMaxAttempts-1 {
 			if logger != nil {
-				logger.Error("execenv: could not delete the finalized worktree after releasing the repository lock; the task's branch holds its work, and the directory must be deleted by hand",
+				logger.Warn("execenv: could not delete the finalized worktree; it stays in the trash directory for the daemon's next sweep",
 					"path", dir, "error", err)
 			}
 			return

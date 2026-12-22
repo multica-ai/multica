@@ -20,6 +20,16 @@ func swapDetachedWorktreeRemoval(t *testing.T, remove func(string) error) {
 	t.Cleanup(func() { removeDetachedWorktree = original })
 }
 
+// prepareWithTrash is prepareForTest with a trash directory for Finalize to move
+// the worktree to, as the daemon provides one.
+func prepareWithTrash(t *testing.T, repo string) (wt *LocalWorktree, trashDir string) {
+	t.Helper()
+	wt = prepareForTest(t, repo)
+	trashDir = t.TempDir()
+	wt.TrashPath = func(string) (string, error) { return filepath.Join(trashDir, "entry"), nil }
+	return wt, trashDir
+}
+
 func registeredWorktreeCount(t *testing.T, repo string) int {
 	t.Helper()
 	count := 0
@@ -38,7 +48,7 @@ func registeredWorktreeCount(t *testing.T, repo string) int {
 // the lock is released.
 func TestFinalizeDeletesTheWorktreeAfterReleasingTheRepositoryLock(t *testing.T) {
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt, _ := prepareWithTrash(t, repo)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
 	writeFile(t, filepath.Join(wt.Path, "node_modules", "dep", "index.js"), "dependency\n")
 
@@ -91,13 +101,57 @@ func TestFinalizeDeletesTheWorktreeAfterReleasingTheRepositoryLock(t *testing.T)
 	}
 }
 
-func detachedWorktreeLeftovers(t *testing.T, wt *LocalWorktree) []string {
+func assertEmptyTrash(t *testing.T, trashDir string) {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(filepath.Dir(wt.Path), "."+localWorktreeDirName+"-removing-*"))
+	entries, err := os.ReadDir(trashDir)
 	if err != nil {
-		t.Fatalf("glob detached worktrees: %v", err)
+		t.Fatal(err)
 	}
-	return matches
+	if len(entries) != 0 {
+		t.Errorf("left in the trash directory: %v", entries)
+	}
+}
+
+// A repository can share its installed dependencies with its worktrees through
+// links. Deleting the worktree must drop the link and leave the target alone,
+// and the list of links is in the admin dir that prune deletes, so the links
+// have to be gone before the worktree is moved.
+func TestFinalizeUnlinksSharedPathsBeforeDeletingTheDetachedWorktree(t *testing.T) {
+	repo := newTestRepo(t)
+	writeFile(t, filepath.Join(repo, ".gitignore"), "node_modules\n")
+	writeFile(t, filepath.Join(repo, ".multica", "worktree.toml"), "shared = [\"node_modules\"]\n")
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-m", "share node_modules")
+	dependency := filepath.Join(repo, "node_modules", "dep", "index.js")
+	writeFile(t, dependency, "dependency\n")
+
+	wt, trashDir := prepareWithTrash(t, repo)
+	if info, err := os.Lstat(filepath.Join(wt.Path, "node_modules")); err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+		t.Fatalf("node_modules is not a shared link in the worktree: %v, %v", info, err)
+	}
+	// The agent dropped the configuration, so only the recorded list of links
+	// still names this one.
+	if err := os.Remove(filepath.Join(wt.Path, ".multica", "worktree.toml")); err != nil {
+		t.Fatal(err)
+	}
+	deletions := 0
+	swapDetachedWorktreeRemoval(t, func(dir string) error {
+		deletions++
+		if _, err := os.Lstat(filepath.Join(dir, "node_modules")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the shared link is still in the worktree when its deletion starts: %v", err)
+		}
+		return os.RemoveAll(dir)
+	})
+
+	finalizeOK(t, wt)
+
+	if deletions != 1 {
+		t.Errorf("%d deletions after unlock, want 1", deletions)
+	}
+	if body, err := os.ReadFile(dependency); err != nil || string(body) != "dependency\n" {
+		t.Errorf("the repository's own dependency was changed: %q, %v", body, err)
+	}
+	assertEmptyTrash(t, trashDir)
 }
 
 // git refuses to delete a branch still checked out in a registered worktree,
@@ -106,7 +160,7 @@ func detachedWorktreeLeftovers(t *testing.T, wt *LocalWorktree) []string {
 func TestFinalizeDropsAnEmptyBranchOnceTheWorktreeIsDetached(t *testing.T) {
 	t.Parallel()
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt, trashDir := prepareWithTrash(t, repo)
 
 	outcome := finalizeOK(t, wt)
 
@@ -119,16 +173,14 @@ func TestFinalizeDropsAnEmptyBranchOnceTheWorktreeIsDetached(t *testing.T) {
 	if n := registeredWorktreeCount(t, repo); n != 1 {
 		t.Errorf("%d worktrees registered after Finalize, want only the main one", n)
 	}
-	if left := detachedWorktreeLeftovers(t, wt); len(left) != 0 {
-		t.Errorf("detached worktree left in the env root: %v", left)
-	}
+	assertEmptyTrash(t, trashDir)
 }
 
 // A rename the platform refuses, such as a directory with an open handle on
 // Windows, falls back to removing the worktree in place under the lock.
 func TestFinalizeRemovesTheWorktreeInPlaceWhenItCannotBeMoved(t *testing.T) {
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt, trashDir := prepareWithTrash(t, repo)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
 
 	original := renameDetachedWorktree
@@ -150,24 +202,18 @@ func TestFinalizeRemovesTheWorktreeInPlaceWhenItCannotBeMoved(t *testing.T) {
 	if n := registeredWorktreeCount(t, repo); n != 1 {
 		t.Errorf("%d worktrees registered after Finalize, want only the main one", n)
 	}
-	if left := detachedWorktreeLeftovers(t, wt); len(left) != 0 {
-		t.Errorf("empty trash directory left in the env root: %v", left)
-	}
+	assertEmptyTrash(t, trashDir)
 }
 
 // Once the worktree is unregistered and its path is free, the delivery is
 // complete. A directory that cannot be deleted afterwards is not a reason to
-// report the delivered task as failed, but nothing reclaims it on its own, so
-// the daemon log must say, as an error, where it was left.
+// report the delivered task as failed: it stays in the trash directory, which
+// the daemon sweeps, and the log says where.
 func TestFinalizeSucceedsWhenTheDetachedWorktreeCannotBeDeleted(t *testing.T) {
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt, trashDir := prepareWithTrash(t, repo)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
-	var leftover string
-	swapDetachedWorktreeRemoval(t, func(dir string) error {
-		leftover = dir
-		return errors.New("permission denied")
-	})
+	swapDetachedWorktreeRemoval(t, func(string) error { return errors.New("permission denied") })
 	var logs bytes.Buffer
 
 	outcome, err := wt.Finalize(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -184,14 +230,18 @@ func TestFinalizeSucceedsWhenTheDetachedWorktreeCannotBeDeleted(t *testing.T) {
 	if n := registeredWorktreeCount(t, repo); n != 1 {
 		t.Errorf("%d worktrees registered after Finalize, want only the main one", n)
 	}
+	leftover := filepath.Join(trashDir, "entry")
+	if _, err := os.Lstat(filepath.Join(leftover, "agent.txt")); err != nil {
+		t.Errorf("the leftover is not in the trash directory: %v", err)
+	}
 	var reported bool
 	for _, line := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(line, "level=ERROR") && leftover != "" && strings.Contains(line, leftover) {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, leftover) {
 			reported = true
 		}
 	}
 	if !reported {
-		t.Errorf("no error log names the leftover directory %q:\n%s", leftover, logs.String())
+		t.Errorf("no warning names the leftover directory %q:\n%s", leftover, logs.String())
 	}
 }
 
@@ -199,7 +249,7 @@ func TestFinalizeSucceedsWhenTheDetachedWorktreeCannotBeDeleted(t *testing.T) {
 // removal sees the worktree where git has it registered.
 func TestFinalizeRemovesTheWorktreeInPlaceWhenPruneKeepsItsRegistration(t *testing.T) {
 	repo := newTestRepo(t)
-	wt := prepareForTest(t, repo)
+	wt, trashDir := prepareWithTrash(t, repo)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
 	gitRun(t, repo, "worktree", "lock", wt.Path)
 	swapDetachedWorktreeRemoval(t, func(dir string) error {
@@ -215,7 +265,5 @@ func TestFinalizeRemovesTheWorktreeInPlaceWhenPruneKeepsItsRegistration(t *testi
 	if _, err := os.Lstat(wt.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("worktree path still exists after Finalize: %v", err)
 	}
-	if left := detachedWorktreeLeftovers(t, wt); len(left) != 0 {
-		t.Errorf("detached worktree left in the env root: %v", left)
-	}
+	assertEmptyTrash(t, trashDir)
 }
