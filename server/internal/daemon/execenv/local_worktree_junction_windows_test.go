@@ -11,9 +11,8 @@ import (
 )
 
 // A local_directory may be a directory junction to the repository. Git reports
-// the repository root with the junction unfollowed, so the configured path has
-// to be placed inside the repository in that same form, while the recorded
-// source names the directory the junction leads to (#12301).
+// the repository root at the junction's target, so the configured path has to be
+// resolved the same way before it can be placed inside the repository (#12301).
 func TestPrepareLocalWorktreeThroughJunction(t *testing.T) {
 	repo := newTestRepo(t)
 	if err := os.MkdirAll(filepath.Join(repo, "services", "api"), 0o755); err != nil {

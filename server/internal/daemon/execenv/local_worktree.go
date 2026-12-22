@@ -351,25 +351,13 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// the configured path routinely isn't (on macOS every /tmp and /var path is
 	// a symlink into /private). Comparing the two forms directly reads a repo
 	// root as "outside itself".
-	localPath := params.LocalPath
-	if resolved, evalErr := filepath.EvalSymlinks(localPath); evalErr == nil {
-		localPath = resolved
-	}
+	localPath := canonicalRepoPath(params.LocalPath)
 	rel, err := filepath.Rel(gitRoot, localPath)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: locate %q inside repo %q: %w", localPath, gitRoot, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, fmt.Errorf("execenv: %q is not inside its repository root %q", localPath, gitRoot)
-	}
-
-	// The recorded source also follows Windows directory junctions, so a
-	// junction repointed at another repository reads as a different source.
-	// localPath must not: git reports gitRoot with the junction unfollowed, and
-	// the two would no longer be comparable.
-	sourcePath := localPath
-	if resolved, evalErr := util.ResolveSymlinks(params.LocalPath); evalErr == nil {
-		sourcePath = resolved
 	}
 
 	worktreePath := filepath.Join(params.EnvRoot, localWorktreeDirName)
@@ -440,7 +428,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		GitRoot:       gitRoot,
 		Path:          worktreePath,
 		WorkDir:       filepath.Join(worktreePath, rel),
-		SourcePath:    sourcePath,
+		SourcePath:    localPath,
 		Branch:        actualBranch,
 		BaseCommit:    plan.base,
 		Continued:     plan.continues,
@@ -1210,13 +1198,24 @@ func resolveGitRoot(dir string) (string, error) {
 			"but its project resource is set to execution_mode=worktree; "+
 			"initialise a repository there or switch the resource back to in_place", dir)
 	}
-	// EvalSymlinks so the root matches the path git reports from inside the
+	// Canonical so the root matches the path git reports from inside the
 	// worktree later — on macOS /tmp vs /private/tmp otherwise produce two
 	// different lock keys for one repo.
-	if resolved, evalErr := filepath.EvalSymlinks(root); evalErr == nil {
-		root = resolved
+	return canonicalRepoPath(filepath.FromSlash(root)), nil
+}
+
+// canonicalRepoPath is the one spelling repository paths are compared in. Git
+// for Windows reports a repository reached through a directory junction at the
+// junction's target, and filepath.EvalSymlinks does not follow junctions, so
+// the configured path and git's answer have to be resolved the same way.
+func canonicalRepoPath(path string) string {
+	if resolved, err := util.ResolveSymlinks(path); err == nil {
+		return resolved
 	}
-	return filepath.Clean(root), nil
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // captureUserSnapshot records the user's working directory as one commit: their
