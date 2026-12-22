@@ -238,6 +238,7 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | GitHub | `GITHUB_APP_CLIENT_ID` | Client ID do App. Necessário para verificar se o usuário que conecta tem acesso à instalação |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client Secret pareado ao Client ID; obrigatório para novas conexões |
 | GitHub | `GITHUB_APP_ID` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | ID numérico do usuário bot do GitHub App para atribuição de commits (opcional). O Multica prioriza o ID do bot verificado no GitHub. Preencha apenas se precisar de um valor de reserva. Não use o ID do aplicativo. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | Opcional. URL de um proxy HTTP CONNECT fixo usada apenas no handshake WebSocket do bot. Se não for definida, o handshake segue as variáveis padrão `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que as demais requisições HTTP do Lark sempre usam |

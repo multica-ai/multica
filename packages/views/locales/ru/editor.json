@@ -199,6 +199,7 @@
     "view": "Вид",
     "copy_source": "Скопировать исходный код",
     "show_all": "Показать всё",
+    "show_less": "Свернуть",
     "rendering": "Отрисовка...",
     "generating_html": "Создание HTML-предпросмотра...",
     "generating_mermaid": "Создание диаграммы Mermaid...",

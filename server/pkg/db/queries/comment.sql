@@ -774,6 +774,25 @@ WHERE id = @id
   AND deleted_at IS NULL
 RETURNING *;
 
+-- name: DismissCommentQuestion :one
+-- Closes an open agent question without an answer (MUL-11760). It shares
+-- question_answered_at with an answer, so the "first one wins" guard above
+-- covers both and every reader that asks "is it still open?" stays correct;
+-- an empty question_answer_comment_id is what marks the question dismissed.
+-- Deleting a comment never reopens it, since ReopenCommentQuestion matches on
+-- the answer's id.
+UPDATE comment
+SET question_answered_at = now(),
+    question_answer_comment_id = NULL,
+    revision = revision + 1,
+    updated_at = now()
+WHERE id = @id
+  AND workspace_id = @workspace_id
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+RETURNING *;
+
 -- name: ReopenCommentQuestion :many
 -- Opens an agent question again after its accepted answer was deleted: the
 -- answer's follow-up run is cancelled with it, so the question must take a

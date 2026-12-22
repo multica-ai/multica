@@ -442,7 +442,7 @@ describe("IssueDetail (shared)", () => {
     // The summary replaces the plain parent row rather than adding a second one.
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
-    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1");
+    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
   });
 
   it("opts the description editor into the unmount flush", async () => {

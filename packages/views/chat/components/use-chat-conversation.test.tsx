@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   cancelTaskById: vi.fn(),
   clearQueuedChatTasks: vi.fn(),
   prioritizeQueuedChatTask: vi.fn(),
+  reorderQueuedChatTasks: vi.fn(),
+  updateQueuedChatTask: vi.fn(),
   listChatDraftRestores: vi.fn(),
   consumeChatDraftRestore: vi.fn(),
   listChatMessagesPage: vi.fn(),
@@ -48,6 +50,8 @@ vi.mock("@multica/core/api", async (importOriginal) => {
       cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
       clearQueuedChatTasks: (...args: unknown[]) => mocks.clearQueuedChatTasks(...args),
       prioritizeQueuedChatTask: (...args: unknown[]) => mocks.prioritizeQueuedChatTask(...args),
+      reorderQueuedChatTasks: (...args: unknown[]) => mocks.reorderQueuedChatTasks(...args),
+      updateQueuedChatTask: (...args: unknown[]) => mocks.updateQueuedChatTask(...args),
       listChatDraftRestores: (...args: unknown[]) => mocks.listChatDraftRestores(...args),
       consumeChatDraftRestore: (...args: unknown[]) => mocks.consumeChatDraftRestore(...args),
       listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
@@ -410,7 +414,15 @@ describe("useChatConversation shared engine", () => {
     qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
 
     let hasDraft = true;
-    const inputRef = { current: { hasDraft: () => hasDraft } };
+    const inputRef = {
+      current: {
+        hasDraft: () => hasDraft,
+        focus: () => {},
+        focusAndInsertText: () => {},
+        uploadFiles: () => {},
+        containsNode: () => false,
+      },
+    };
 
     const { result, rerender } = renderConversation(qc, {
       sessionId: SESSION_ID,
@@ -612,5 +624,130 @@ describe("useChatConversation shared engine", () => {
     });
     expect(sent).toBe(false);
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("edits a queued message in place even when the composer has an active draft", async () => {
+    const qc = makeQueryClient();
+    const pending: ChatPendingTask = {
+      task_id: TASK_UUID,
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [
+        {
+          task_id: "task-q-1",
+          status: "queued",
+          created_at: "2026-12-21T00:00:01Z",
+          message_id: "msg-q-1",
+          message_kind: "message",
+          content: "Original queued text",
+        },
+      ],
+    };
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
+    mocks.getPendingChatTask.mockReturnValue(new Promise(() => {}));
+    mocks.updateQueuedChatTask.mockResolvedValue({
+      task_id: "task-q-1",
+      status: "queued",
+      created_at: "2026-12-21T00:00:01Z",
+      message_id: "msg-q-1",
+      message_kind: "message",
+      content: "Edited queued text",
+    });
+
+    const inputRef = {
+      current: {
+        focus: vi.fn(),
+        focusAndInsertText: vi.fn(),
+        uploadFiles: vi.fn(),
+        containsNode: () => false,
+        hasDraft: () => true,
+      },
+    };
+
+    const { result } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: ownedAgent,
+      inputRef,
+    });
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.handleUpdateQueuedTask("task-q-1", "Edited queued text");
+    });
+
+    expect(ok).toBe(true);
+    expect(mocks.updateQueuedChatTask).toHaveBeenCalledWith(
+      SESSION_ID,
+      "task-q-1",
+      "Edited queued text",
+    );
+    expect(mocks.cancelTaskById).not.toHaveBeenCalled();
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
+    expect(inputRef.current.focusAndInsertText).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(result.current.displayQueuedTasks[0]?.content).toBe("Edited queued text"),
+    );
+  });
+
+  it("reorders visible filtered queued tasks around hidden wakeups", async () => {
+    const qc = makeQueryClient();
+    const wakeup: ChatQueuedTask = {
+      task_id: "task-wakeup",
+      status: "queued",
+      created_at: "2026-12-21T00:00:02Z",
+      wakeup_id: "wk-1",
+    };
+    const user1: ChatQueuedTask = {
+      task_id: "task-u-1",
+      status: "queued",
+      created_at: "2026-12-21T00:00:01Z",
+      message_id: "msg-u-1",
+      message_kind: "message",
+      content: "First",
+    };
+    const user2: ChatQueuedTask = {
+      task_id: "task-u-2",
+      status: "queued",
+      created_at: "2026-12-21T00:00:03Z",
+      message_id: "msg-u-2",
+      message_kind: "message",
+      content: "Second",
+    };
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), {
+      task_id: TASK_UUID,
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [user1, wakeup, user2],
+    } satisfies ChatPendingTask);
+    mocks.getPendingChatTask.mockReturnValue(new Promise(() => {}));
+    mocks.reorderQueuedChatTasks.mockResolvedValue({
+      queued_tasks: [user2, wakeup, user1],
+    });
+
+    const { result } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: ownedAgent,
+      filterQueuedTask: (task) => Boolean(task.message_id && !task.wakeup_id),
+    });
+
+    expect(result.current.displayQueuedTasks.map((t) => t.task_id)).toEqual([
+      "task-u-1",
+      "task-u-2",
+    ]);
+
+    await act(async () => {
+      await result.current.handleMoveQueuedTask("task-u-2", "up");
+    });
+
+    expect(mocks.reorderQueuedChatTasks).toHaveBeenCalledWith(SESSION_ID, [
+      "task-u-2",
+      "task-u-1",
+    ]);
+    await waitFor(() =>
+      expect(result.current.displayQueuedTasks.map((t) => t.task_id)).toEqual([
+        "task-u-2",
+        "task-u-1",
+      ]),
+    );
   });
 });

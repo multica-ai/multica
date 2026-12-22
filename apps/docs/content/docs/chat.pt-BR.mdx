@@ -92,9 +92,13 @@ Se a sessão local não existir mais, o contexto não puder ser continuado ou o 
 
 ## Acompanhar e parar uma execução
 
-Enquanto o agente executa, a interface exibe a fase atual e a atividade de ferramentas. Expanda **Ver detalhes** para inspecionar a execução completa.
+Na Web e no aplicativo para desktop, o chat mostra as seis etapas mais recentes enquanto o agente trabalha. Você pode expandir as etapas anteriores. Por padrão, a lista se recolhe quando a resposta final começa. Clique no tempo decorrido ou no número de etapas para reabri-la.
+
+Quando o chat tem espaço suficiente na horizontal e pelo menos três trocas de mensagens, passe o cursor sobre as marcas na borda direita para ver uma prévia de cada troca. Clique em uma marca para ir até ela. A janela flutuante não exibe essas marcas.
 
 Na web e no Desktop, o chat e a [transcrição da execução](/tasks) reservam espaço enquanto o agente escreve um bloco `html` ou `mermaid`. A prévia aparece ali assim que o bloco é fechado, mesmo que a resposta continue. Se a resposta parar no meio do bloco, você pode copiar o código-fonte incompleto.
+
+Na web e no Desktop, clique em **Mostrar tudo** abaixo de uma prévia HTML longa para expandi-la. **Mostrar menos** recolhe a prévia e mantém o que você digitou.
 
 Para interromper, clique no botão de parar ao lado do campo de entrada (exibido enquanto o campo está vazio). O conteúdo já retornado à conversa é mantido.
 
@@ -112,7 +116,7 @@ No celular, abra **More**, toque no seu perfil e configure **Preferences → Whe
 
 Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
 
-Mensagens na fila aparecem acima do campo de entrada e são executadas em ordem. Você pode removê-las, usar **⋯ → Editar mensagem na fila** para restaurá-las no campo de entrada ou **⋯ → Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
+Mensagens na fila aparecem inline ao final da conversa e são executadas em ordem. Cada mensagem traz ações diretas de **Mover para cima / Mover para baixo** (com várias mensagens na fila), **Enviar agora**, **Editar mensagem na fila** (edita no local sem mexer no seu rascunho atual) e **Remover**, e quando há várias mensagens na fila você pode usar **Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
 
 O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e mobile atualizados. No mobile, mensagens na fila aparecem no final da conversa; remova ou edite na web ou no desktop. Clientes mais antigos e conversas de canais do Slack e Lark mantêm o comportamento de fila anterior.
 

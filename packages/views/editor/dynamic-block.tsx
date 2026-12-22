@@ -7,8 +7,8 @@
  * A dynamic block sits in the message body as a quiet, flat hairline canvas
  * (MUL-11755). A dedicated borderless top bar keeps actions outside the
  * preview body so interactive HTML controls are never covered on desktop or
- * touch; untitled previews hide placeholder kind text at rest. Content past
- * DYNAMIC_BLOCK_COLLAPSE_AT_PX folds behind a fade and "Show all". Loading
+ * touch; untitled previews hide placeholder kind text at rest. Long HTML
+ * previews keep their disclosure below the interactive surface. Loading
  * and error states live inside the same frame.
  *
  * The kinds supply only the preview; the frame owns the chrome, the source
@@ -21,6 +21,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -52,12 +53,18 @@ import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { CodeBlockStatic } from "./code-block-static";
+import { HTML_BLOCK_MESSAGE_KEY } from "./utils/html-block-document";
 import { usePreviewReady } from "./hooks/use-preview-ready";
 
 export type DynamicBlockKind = "html" | "mermaid";
 
-/** Content taller than this is collapsed until the reader asks for all of it. */
+/** Source view and fitted diagram budget. */
 export const DYNAMIC_BLOCK_COLLAPSE_AT_PX = 480;
+// The disclosure row is part of the collapsed budget, including in lazy
+// placeholders and while fullscreen. A document that fits needs no row.
+export const HTML_BLOCK_COLLAPSE_AT_PX = 720;
+const HTML_DISCLOSURE_PX = 48;
+export const HTML_BLOCK_CLIP_PX = HTML_BLOCK_COLLAPSE_AT_PX - HTML_DISCLOSURE_PX;
 /** Floor for a preview body, so a loading or near-empty block keeps a shape. */
 export const DYNAMIC_BLOCK_MIN_BODY_PX = 120;
 /** Calm fixed height while a dynamic block is still streaming in Chat/Transcript. */
@@ -141,20 +148,11 @@ interface DynamicBlockProps {
   /**
    * The rendered content. It stays mounted while the source view is showing,
    * so switching back is instant; `active` says whether it is on screen.
-   * `collapsed` says the frame is clipping the body at the collapse point, so
-   * the preview must lay out at the clamp, never at its full height — a tall
-   * document that paints unclamped for even a frame slams virtualized
-   * timelines with a total-height shock (visible flicker on scroll jumps).
+   * `collapsed` lets HTML reserve its clipped footprint during fullscreen.
    */
   preview: (options: { active: boolean; collapsed: boolean }) => ReactNode;
-  /**
-   * The preview body's content height in px, when the preview knows it (the
-   * html block's measured document height). Passing it moves the collapse
-   * decision out of DOM measurement: the frame flips to collapsed in the same
-   * render the height arrives, so the clamp and the height cannot land a
-   * frame apart. Omit — or pass null while the height is still unknown —
-   * for previews the frame must measure (mermaid).
-   */
+  /** Reported HTML height. Clip in the same render to avoid a tall frame
+   * flashing at full height and displacing a virtualized timeline. */
   bodyHeight?: number | null;
   /**
    * True while this block's fence is still open in a streaming response.
@@ -200,34 +198,9 @@ export function DynamicBlock({
   const [copied, setCopied] = useState(false);
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  // Overflow state for previews the frame must measure itself (mermaid). A
-  // preview that reports its height makes this read obsolete — the collapse
-  // decision then lands in the same render the height arrives, so the clamp
-  // and the height can never paint a frame apart.
-  const measuredBodyRef = useRef<HTMLDivElement>(null);
-  const [measuredOverflowing, setMeasuredOverflowing] = useState(false);
-  useLayoutEffect(() => {
-    if (bodyHeight != null) return;
-    const el = measuredBodyRef.current;
-    if (!el) return;
-    const measure = () =>
-      setMeasuredOverflowing(el.offsetHeight > DYNAMIC_BLOCK_COLLAPSE_AT_PX);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [bodyHeight]);
-  const overflowing =
-    bodyHeight != null
-      ? bodyHeight > DYNAMIC_BLOCK_COLLAPSE_AT_PX
-      : measuredOverflowing;
-  // The clamp is an inline-layout concern and stays on while the surface is
-  // enlarged: the dialog is fixed-position, so it escapes the clip and fills
-  // its own box, while the in-place footprint keeps holding the clamp —
-  // dropping the clip for the enlargement would re-expand the timeline for as
-  // long as the dialog is open, the very height jump this frame prevents.
-  const collapsed = !generating && overflowing && !expanded;
+  const active = view === "preview" && !error;
+  const overflowing = active && kind === "html" && (bodyHeight ?? 0) > HTML_BLOCK_COLLAPSE_AT_PX;
+  const collapsed = overflowing && !expanded;
   const Icon = KIND_ICON[kind];
   const kindLabel = KIND_LABEL[kind];
   const trimmedTitle = title?.trim();
@@ -264,7 +237,9 @@ export function DynamicBlock({
       data-dynamic-block-view={editing ? view : undefined}
       // No outer margin: the lazy shell around the block owns that spacing.
       className={cn(
-        "group/dynamic-block relative flex flex-col overflow-hidden rounded-lg border border-border/90 bg-surface dark:border-surface-border/85",
+        // A scroll container here would absorb the header's scroll margin
+        // before it reaches the timeline on collapse.
+        "group/dynamic-block relative flex flex-col overflow-clip rounded-lg border border-border/90 bg-surface dark:border-surface-border/85",
         error && view === "preview" && "border-destructive/35",
         editing?.selected && "outline-2 outline-offset-2 outline-brand",
         className,
@@ -403,18 +378,21 @@ export function DynamicBlock({
               />
             )}
             <div hidden={!!error && !fullscreen}>
-              <CollapsibleBody
-                collapsed={collapsed}
-                onExpand={() => setExpanded(true)}
-                measureRef={bodyHeight == null ? measuredBodyRef : undefined}
-                animateFromHeightPx={
-                  fromGenerating && view === "preview" && !error && previewReady
-                    ? DYNAMIC_BLOCK_GENERATING_BODY_PX
-                    : null
-                }
-              >
-                {preview({ active: view === "preview" && !error, collapsed })}
-              </CollapsibleBody>
+              <PreviewBody animate={fromGenerating && active && previewReady}>
+                {kind === "html" ? (
+                  <HtmlDisclosure
+                    collapsed={collapsed}
+                    overflowing={overflowing}
+                    onExpandedChange={setExpanded}
+                  >
+                    {preview({ active, collapsed })}
+                  </HtmlDisclosure>
+                ) : (
+                  <SelfCollapsingBody>
+                    {preview({ active, collapsed: false })}
+                  </SelfCollapsingBody>
+                )}
+              </PreviewBody>
             </div>
           </>
         )}
@@ -521,15 +499,7 @@ function DynamicBlockTitleInput({
   );
 }
 
-/**
- * Clips the preview body past DYNAMIC_BLOCK_COLLAPSE_AT_PX with a fade and
- * "Show all". Whether to clip is decided by the frame (`collapsed`): either
- * from a preview-reported height in the same render the height arrives, or —
- * for previews the frame measures — from the ResizeObserver below. The content
- * keeps laying out at full height underneath the clip (the preview clamps
- * its own layout height when `collapsed`), so expanding only lifts the clip
- * — an HTML preview or diagram is not rebuilt.
- */
+/** The read-only source and diagram use a one-way disclosure. */
 function useSmoothExpandStyle(collapsed: boolean, innerRef: React.RefObject<HTMLDivElement | null>) {
   const prevCollapsedRef = useRef(collapsed);
   const [animatingHeight, setAnimatingHeight] = useState<number | null>(null);
@@ -571,100 +541,124 @@ function useSmoothExpandStyle(collapsed: boolean, innerRef: React.RefObject<HTML
   };
 }
 
-function CollapsibleBody({
-  collapsed,
-  onExpand,
-  measureRef,
-  animateFromHeightPx = null,
-  children,
-}: {
-  collapsed: boolean;
-  onExpand: () => void;
-  /** Overflow measurement target for previews the frame must measure itself. */
-  measureRef?: Ref<HTMLDivElement>;
-  /**
-   * When set on the first settled render after a `generating` state, plays a
-   * single monotonic WAAPI height ease from this height to the measured preview
-   * height (skipped under reduced motion).
-   */
-  animateFromHeightPx?: number | null;
-  children: ReactNode;
-}) {
-  const { t } = useT("editor");
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const innerRef = useRef<HTMLDivElement | null>(null);
-  const setInnerRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      innerRef.current = node;
-      if (typeof measureRef === "function") measureRef(node);
-      else if (measureRef && "current" in measureRef) (measureRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
-    },
-    [measureRef],
-  );
-  const expandProps = useSmoothExpandStyle(collapsed, innerRef);
-  const settledHandoffRef = useRef(false);
+/** Ease once from the streaming placeholder to the final inline footprint,
+ * including any disclosure row. Never animate a historical mount. */
+function PreviewBody({ animate, children }: { animate: boolean; children: ReactNode }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const settled = useRef(false);
 
   useLayoutEffect(() => {
-    if (animateFromHeightPx == null || settledHandoffRef.current) return;
-    settledHandoffRef.current = true;
-    if (prefersReducedMotion()) return;
-    const container = containerRef.current;
-    const inner = innerRef.current;
-    if (!container || !inner || typeof container.animate !== "function") return;
-    const rawTarget = inner.offsetHeight || inner.scrollHeight;
-    if (rawTarget <= 0) return;
-    const targetHeight = collapsed
-      ? Math.min(rawTarget, DYNAMIC_BLOCK_COLLAPSE_AT_PX)
-      : rawTarget;
-    if (Math.abs(targetHeight - animateFromHeightPx) < 1) return;
-    const anim = container.animate(
-      [{ height: `${animateFromHeightPx}px` }, { height: `${targetHeight}px` }],
-      {
-        duration: UI_MOTION_DURATION.standard * 1000,
-        easing: UI_EASE_OUT_CSS,
-      },
+    if (!animate || settled.current) return;
+    settled.current = true;
+    const el = containerRef.current;
+    if (!el?.animate || prefersReducedMotion()) return;
+    const height = el.offsetHeight;
+    if (!height || height === DYNAMIC_BLOCK_GENERATING_BODY_PX) return;
+    const animation = el.animate(
+      [{ height: `${DYNAMIC_BLOCK_GENERATING_BODY_PX}px` }, { height: `${height}px` }],
+      { duration: UI_MOTION_DURATION.standard * 1000, easing: UI_EASE_OUT_CSS },
     );
-    return () => {
-      anim.cancel();
-    };
-  }, [animateFromHeightPx, collapsed]);
+    return () => animation.cancel();
+  }, [animate]);
 
-  return (
-    <div
-      ref={containerRef}
-      className="relative overflow-hidden transition-[max-height] duration-200 ease-ui-out motion-reduce:transition-none"
-      data-collapsed={collapsed ? "" : undefined}
-      style={expandProps.style}
-      onTransitionEnd={expandProps.onTransitionEnd}
-    >
-      <div ref={setInnerRef}>{children}</div>
-      {collapsed && (
-        <>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-b from-transparent to-surface" />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-surface shadow-surface"
-            onClick={onExpand}
-          >
-            <ChevronDown />
-            {t(($) => $.dynamic_block.show_all)}
-          </Button>
-        </>
-      )}
-    </div>
-  );
+  return <div ref={containerRef} className="overflow-clip">{children}</div>;
 }
 
 /**
- * The source view's body keeps its own measuring collapse (the behavior the
- * preview's body had before the reported-height clamp): the frame cannot know
- * a code block's height, and folding long sources stays useful there. Only
- * the preview moved to the frame-decided clamp — its height is known, and the
- * measure-after-paint race on that path is what the html-block flicker fix
- * removes.
+ * Keep the live iframe mounted at its document height. Only the clip changes,
+ * and only an explicit toggle animates (never a virtualized row mounting).
  */
+function HtmlDisclosure({
+  collapsed,
+  overflowing,
+  onExpandedChange,
+  children,
+}: {
+  collapsed: boolean;
+  overflowing: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  children: ReactNode;
+}) {
+  const { t } = useT("editor");
+  const id = useId();
+  const clipRef = useRef<HTMLDivElement>(null);
+  const navigation = useRef(false);
+
+  // Browsers can scroll overflow:hidden to reveal a Tab stop or fragment.
+  // Lift the clip and let the sandbox position the target in the outer page.
+  useLayoutEffect(() => {
+    if (collapsed || !navigation.current) return;
+    navigation.current = false;
+    clipRef.current?.querySelector("iframe")?.contentWindow?.postMessage(
+      { [HTML_BLOCK_MESSAGE_KEY]: 1, type: "reveal" },
+      "*",
+    );
+  }, [collapsed]);
+
+  function toggle() {
+    const clip = clipRef.current;
+    if (!clip) return;
+    const from = clip.offsetHeight;
+    const to = collapsed ? clip.scrollHeight : HTML_BLOCK_CLIP_PX;
+    onExpandedChange(collapsed);
+    if (!collapsed) {
+      // Align only the toolbar. An already visible toolbar stays put even
+      // when the expanded document extends well past the viewport.
+      clip.closest("[data-dynamic-block]")
+        ?.querySelector("[data-dynamic-block-header]")
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+    if (!prefersReducedMotion() && clip.animate) {
+      clip.animate(
+        [{ maxHeight: `${from}px` }, { maxHeight: `${to}px` }],
+        { duration: UI_MOTION_DURATION.standard * 1000, easing: UI_EASE_OUT_CSS },
+      );
+    }
+  }
+
+  return (
+    <>
+      <div
+        id={id}
+        ref={clipRef}
+        className="overflow-hidden"
+        data-collapsed={collapsed ? "" : undefined}
+        style={{ maxHeight: collapsed ? HTML_BLOCK_CLIP_PX : undefined }}
+        onScroll={(event) => {
+          if (collapsed && event.currentTarget.scrollTop > 0) {
+            navigation.current = true;
+            onExpandedChange(true);
+          }
+        }}
+      >
+        {children}
+      </div>
+      {overflowing && (
+        <div className="flex items-center justify-center" style={{ height: HTML_DISCLOSURE_PX }}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            aria-controls={id}
+            aria-expanded={!collapsed}
+            onClick={toggle}
+          >
+            <ChevronDown
+              className={cn(
+                "transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
+                !collapsed && "rotate-180",
+              )}
+            />
+            {collapsed ? t(($) => $.dynamic_block.show_all) : t(($) => $.dynamic_block.show_less)}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Read-only source and diagram fallback measure their own rendered height. */
 function SelfCollapsingBody({ children }: { children: ReactNode }) {
   const { t } = useT("editor");
   const contentRef = useRef<HTMLDivElement>(null);

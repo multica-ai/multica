@@ -155,7 +155,9 @@ import type {
   ChatWakeup,
   ChatWakeupTiming,
   ChatPendingTask,
+  ChatQueuedTask,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
   ChatSendOptions,
@@ -372,8 +374,10 @@ import {
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
@@ -402,8 +406,10 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
   EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
@@ -2123,11 +2129,17 @@ export class ApiClient {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
   }
 
-  async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${encodeURIComponent(id)}`,
-      options?.signal ? { signal: options.signal } : undefined,
-    );
+  // `workspace` pins the read to the workspace its cache entry belongs to, so a
+  // request issued or retried after a workspace switch cannot be answered by
+  // another workspace.
+  async getIssue(
+    id: string,
+    options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
+  ): Promise<Issue> {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}`, {
+      signal: options?.signal,
+      headers: workspaceHeader(options?.workspace),
+    });
     const issue = parseWithFallback<Issue | null>(raw, IssueSchema, null, {
       endpoint: "GET /api/issues/:id",
     });
@@ -2494,6 +2506,18 @@ export class ApiClient {
     });
     return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
       endpoint: "POST /api/comments/:id/question-answer",
+    });
+  }
+
+  /**
+   * Dismiss an agent question card without answering it (MUL-11760). The
+   * server answers with the question, now closed; nothing is posted and no
+   * agent starts. A question that already closed rejects with 409.
+   */
+  async dismissCommentQuestion(commentId: string): Promise<Comment> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-dismiss`, { method: "POST" });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, {
+      endpoint: "POST /api/comments/:id/question-dismiss",
     });
   }
 
@@ -5291,6 +5315,45 @@ export class ApiClient {
     );
   }
 
+  async reorderQueuedChatTasks(
+    sessionId: string,
+    taskIds: string[],
+  ): Promise<ReorderQueuedChatTasksResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/reorder`,
+      {
+        method: "POST",
+        body: JSON.stringify({ task_ids: taskIds }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ReorderQueuedChatTasksResponseSchema,
+      EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+    );
+  }
+
+  async updateQueuedChatTask(
+    sessionId: string,
+    taskId: string,
+    content: string,
+  ): Promise<ChatQueuedTask> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/${taskId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ content }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ChatQueuedTaskSchema,
+      EMPTY_CHAT_QUEUED_TASK,
+      { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+    );
+  }
+
   async clearQueuedChatTasks(sessionId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/queued-tasks`, {
       method: "DELETE",
@@ -5562,8 +5625,10 @@ export class ApiClient {
     });
   }
 
-  async getProject(id: string): Promise<Project> {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}`);
+  async getProject(id: string, workspace?: WorkspaceScope): Promise<Project> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}`, {
+      headers: workspaceHeader(workspace),
+    });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
   }
 

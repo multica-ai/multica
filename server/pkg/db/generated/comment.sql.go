@@ -448,6 +448,68 @@ func (q *Queries) DeleteReplylessCommentTombstone(ctx context.Context, arg Delet
 	return i, err
 }
 
+const dismissCommentQuestion = `-- name: DismissCommentQuestion :one
+UPDATE comment
+SET question_answered_at = now(),
+    question_answer_comment_id = NULL,
+    revision = revision + 1,
+    updated_at = now()
+WHERE id = $1
+  AND workspace_id = $2
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
+`
+
+type DismissCommentQuestionParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Closes an open agent question without an answer (MUL-11760). It shares
+// question_answered_at with an answer, so the "first one wins" guard above
+// covers both and every reader that asks "is it still open?" stays correct;
+// an empty question_answer_comment_id is what marks the question dismissed.
+// Deleting a comment never reopens it, since ReopenCommentQuestion matches on
+// the answer's id.
+func (q *Queries) DismissCommentQuestion(ctx context.Context, arg DismissCommentQuestionParams) (Comment, error) {
+	row := q.db.QueryRow(ctx, dismissCommentQuestion, arg.ID, arg.WorkspaceID)
+	var i Comment
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.Content,
+		&i.Type,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParentID,
+		&i.WorkspaceID,
+		&i.ResolvedAt,
+		&i.ResolvedByType,
+		&i.ResolvedByID,
+		&i.SourceTaskID,
+		&i.QuickActionID,
+		&i.ViaPluginID,
+		&i.Revision,
+		&i.RecoverySettledAt,
+		&i.DeletedAt,
+		&i.SuppressedAgentIds,
+		&i.PinnedAt,
+		&i.PinnedByType,
+		&i.PinnedByID,
+		&i.ActorSource,
+		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
+	)
+	return i, err
+}
+
 const getComment = `-- name: GetComment :one
 SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id FROM comment
 WHERE id = $1

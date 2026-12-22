@@ -1365,6 +1365,36 @@ export function useAnswerCommentQuestion(issueId: string) {
   });
 }
 
+/**
+ * Dismiss an agent question card without answering it (MUL-11760). The
+ * server answers with the question, now closed, which replaces the cached
+ * entry. A failure (including 409, it closed meanwhile) refetches the
+ * timeline so the card shows how it actually closed.
+ */
+export function useDismissCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (commentId: string) => api.dismissCommentQuestion(commentId),
+    onSuccess: (question) => {
+      if (!question.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) =>
+        old?.map((e) =>
+          e.id === questionEntry.id
+            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            : e,
+        ),
+      );
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
+}
+
 export function useResolveComment(issueId: string) {
   const qc = useQueryClient();
   return useMutation({

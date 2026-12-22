@@ -35,3 +35,49 @@
   margin-top: 0.5rem;
   margin-bottom: 0.5rem;
 }
+
+/* Chat editorial tables: drop the heavy outer box border and header fill in
+   favor of clean horizontal hairline dividers (keeping copy/expand/resize
+   toolbar intact). Scoped strictly to chat messages so issue/doc tables keep
+   their document grid frame. */
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact .tableWrapper {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact thead,
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact tr:has(> th) {
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact tbody tr {
+  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact tbody tr:first-child {
+  border-top: 0;
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact th,
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact td {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact th:first-child,
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact td:first-child {
+  padding-left: 0;
+}
+
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact th:last-child,
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact td:last-child {
+  padding-right: 0;
+}
+
+/* Borderless chat media images with a subtle 1px inner ring (U3). */
+[data-mc="chat-message"] .rich-text-editor.rich-content-compact img {
+  border-radius: 0.75rem;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+}

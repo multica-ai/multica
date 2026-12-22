@@ -326,6 +326,10 @@ export interface PrioritizeQueuedChatTaskResponse {
   active_task_id?: string;
 }
 
+export interface ReorderQueuedChatTasksResponse {
+  queued_tasks: ChatQueuedTask[];
+}
+
 export interface ChatPendingTask {
   /** Empty while waiting for an Agents API turn. A fetched head without
    * this capability uses null; optimistic head updates may omit it. */

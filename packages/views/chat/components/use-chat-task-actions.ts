@@ -11,6 +11,8 @@ import { chatKeys } from "@multica/core/chat/queries";
 import {
   prioritizePendingChatTask,
   removePendingChatTask,
+  reorderPendingChatTasks,
+  updatePendingChatTaskContent,
 } from "@multica/core/chat/pending";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { createLogger } from "@multica/core/logger";
@@ -248,7 +250,15 @@ export function useChatTaskActions(
             restoreDraftToInput: true,
             source: "queued-message-send-now",
           });
-          if (!cancelled) toast.error(t(($) => $.queue.action_failed_toast));
+          // If the active task already completed in the millisecond between
+          // prioritize and cancel, the prioritized task is already next to run.
+          if (!cancelled) {
+            apiLogger.info("sendQueuedTaskNow: active task already settled", {
+              taskId,
+              activeTaskId: result.active_task_id,
+              sessionId: activeSessionId,
+            });
+          }
         }
       } catch (err) {
         apiLogger.warn("sendQueuedTaskNow.error", {
@@ -273,11 +283,89 @@ export function useChatTaskActions(
     [activeSessionId, cancelChatTask, qc, sessionRuntimeId, t, visiblePending, wsId],
   );
 
+  const handleReorderQueuedTasks = useCallback(
+    async (taskIds: string[]): Promise<boolean> => {
+      if (!activeSessionId || taskIds.length < 2) return false;
+      const pendingKey = chatKeys.pendingTask(activeSessionId);
+      await qc.cancelQueries({ queryKey: pendingKey });
+      const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
+      qc.setQueryData<ChatPendingTask>(
+        pendingKey,
+        (old) => reorderPendingChatTasks(old, taskIds),
+      );
+      try {
+        const result = await api.reorderQueuedChatTasks(activeSessionId, taskIds);
+        if (result.queued_tasks.length > 0) {
+          qc.setQueryData<ChatPendingTask>(pendingKey, (old) =>
+            old ? { ...old, queued_tasks: result.queued_tasks } : old,
+          );
+        }
+        return true;
+      } catch (err) {
+        qc.setQueryData(pendingKey, pendingSnapshot);
+        apiLogger.warn("reorderQueuedTasks.error", {
+          taskIds,
+          sessionId: activeSessionId,
+          err,
+        });
+        toast.error(t(($) => $.queue.action_failed_toast));
+        return false;
+      } finally {
+        qc.invalidateQueries({ queryKey: pendingKey });
+      }
+    },
+    [activeSessionId, qc, t],
+  );
+
+  const handleUpdateQueuedTask = useCallback(
+    async (taskId: string, content: string): Promise<boolean> => {
+      if (!activeSessionId || !content.trim()) return false;
+      const pendingKey = chatKeys.pendingTask(activeSessionId);
+      await qc.cancelQueries({ queryKey: pendingKey });
+      const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
+      qc.setQueryData<ChatPendingTask>(
+        pendingKey,
+        (old) => updatePendingChatTaskContent(old, taskId, content),
+      );
+      try {
+        const updated = await api.updateQueuedChatTask(activeSessionId, taskId, content);
+        if (updated.task_id !== taskId) {
+          throw new Error("invalid update queued task response");
+        }
+        qc.setQueryData<ChatPendingTask>(pendingKey, (old) =>
+          old
+            ? {
+                ...old,
+                queued_tasks: (old.queued_tasks ?? []).map((task) =>
+                  task.task_id === taskId ? { ...task, ...updated } : task,
+                ),
+              }
+            : old,
+        );
+        return true;
+      } catch (err) {
+        qc.setQueryData(pendingKey, pendingSnapshot);
+        apiLogger.warn("updateQueuedTask.error", {
+          taskId,
+          sessionId: activeSessionId,
+          err,
+        });
+        toast.error(t(($) => $.queue.action_failed_toast));
+        return false;
+      } finally {
+        qc.invalidateQueries({ queryKey: pendingKey });
+      }
+    },
+    [activeSessionId, qc, t],
+  );
+
   return {
     nativeSteer,
     displayPendingTask,
     cancelChatTask,
     handleEditQueuedTask,
+    handleUpdateQueuedTask,
+    handleReorderQueuedTasks,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
     handleSendQueuedTaskNow,

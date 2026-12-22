@@ -35,7 +35,8 @@ export function projectListOptions(wsId: string) {
 export function projectDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: projectKeys.detail(wsId, id),
-    queryFn: () => api.getProject(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getProject(id, wsId ? { workspaceId: wsId } : undefined),
   });
 }
 

@@ -214,6 +214,7 @@
     "view": "Ver",
     "copy_source": "Copiar fuente",
     "show_all": "Mostrar todo",
+    "show_less": "Mostrar menos",
     "rendering": "Renderizando...",
     "generating_html": "Generando vista previa HTML...",
     "generating_mermaid": "Generando diagrama Mermaid...",

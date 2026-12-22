@@ -182,6 +182,48 @@ export function prioritizePendingChatTask(
   };
 }
 
+export function reorderPendingChatTasks(
+  current: ChatPendingTask | undefined,
+  taskIDs: string[],
+): ChatPendingTask {
+  if (!current?.task_id) return EMPTY_PENDING_TASK;
+  const queue = current.queued_tasks ?? [];
+  if (queue.length < 2 || taskIDs.length < 2) return current;
+  const byID = new Map(queue.map((task) => [task.task_id, task] as const));
+  const requestedSet = new Set<string>();
+  const orderedRequested: ChatQueuedTask[] = [];
+  for (const id of taskIDs) {
+    if (requestedSet.has(id)) return current;
+    const found = byID.get(id);
+    if (!found) return current;
+    requestedSet.add(id);
+    orderedRequested.push(found);
+  }
+  let idx = 0;
+  return {
+    ...current,
+    queued_tasks: queue.map((task) =>
+      requestedSet.has(task.task_id) ? orderedRequested[idx++]! : task
+    ),
+  };
+}
+
+export function updatePendingChatTaskContent(
+  current: ChatPendingTask | undefined,
+  taskID: string,
+  content: string,
+): ChatPendingTask {
+  if (!current?.task_id) return EMPTY_PENDING_TASK;
+  const queue = current.queued_tasks ?? [];
+  let changed = false;
+  const nextQueue = queue.map((task) => {
+    if (task.task_id !== taskID) return task;
+    changed = true;
+    return { ...task, content };
+  });
+  return changed ? { ...current, queued_tasks: nextQueue } : current;
+}
+
 export function hideQueuedChatMessages(
   messages: ChatMessage[],
   pending: ChatPendingTask | undefined,

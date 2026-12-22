@@ -4,6 +4,7 @@ import { memo, useCallback, useRef, type Ref } from "react";
 import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { CalendarClock, CalendarDays, Folder } from "@multica/ui/icons";
 import { AppLink } from "../../navigation";
 import type {
@@ -564,12 +565,12 @@ function ListRowContent({
           <IssueParkedMarker issue={issue} className="relative z-10" />
           <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
           {showChildProgress && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
+            <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
               <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-              <span className="text-micro text-muted-foreground tabular-nums font-medium">
+              <span>
                 {childProgress!.done}/{childProgress!.total}
               </span>
-            </span>
+            </Badge>
           )}
           {showPullRequests && (
             // Capped so a long PR set never squeezes the title away.

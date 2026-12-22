@@ -154,7 +154,7 @@ describe("CodeBlockView — ```html in the editor", () => {
 
     postHeight(900);
     expect(frame().parentElement!.style.height).toBe("900px");
-    expect(document.querySelector<HTMLElement>("[data-collapsed]")!.style.maxHeight).toBe("480px");
+    expect(document.querySelector<HTMLElement>("[data-collapsed]")!.style.maxHeight).toBe("672px");
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(document.querySelector("[data-collapsed]")).toBeNull();
   });

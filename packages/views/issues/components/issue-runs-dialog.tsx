@@ -1012,7 +1012,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
                 aria-controls={detailsId}
                 aria-label={t(($) => $.runs_timeline.details_toggle)}
                 onClick={() => setExpanded((v) => !v)}
-                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>

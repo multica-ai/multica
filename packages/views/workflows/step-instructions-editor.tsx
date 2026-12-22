@@ -152,7 +152,7 @@ function StepRefChip({ node, updateAttributes }: NodeViewProps) {
               <button
                 type="button"
                 aria-label={t(($) => $.workflows.handoff.ref_swap, { status: label })}
-                className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               />
             }
           >

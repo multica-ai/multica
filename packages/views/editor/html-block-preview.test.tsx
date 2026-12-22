@@ -28,7 +28,7 @@ vi.mock("./code-block-static", () => ({
   ),
 }));
 
-import { HtmlBlockPreview } from "./html-block-preview";
+import { HtmlBlockPreview, reservedHtmlBlockHeightPx } from "./html-block-preview";
 import { HTML_BLOCK_MESSAGE_KEY } from "./utils/html-block-document";
 
 let restoreDialog: () => void;
@@ -126,14 +126,14 @@ describe("HtmlBlockPreview — height", () => {
     const frame = inlineFrame();
     post(frame, { type: "height", height: 160 });
     for (const height of [200, 240, 280, 320]) {
-      post(frame, { type: "height", height, interaction: true });
+      post(frame, { type: "height", height, reset: true });
       expect(body(frame).style.height).toBe(`${height}px`);
     }
     for (const height of [360, 400, 440, 480]) {
       post(frame, { type: "height", height });
     }
     expect(body(frame).style.height).toBe("400px");
-    post(frame, { type: "height", height: 160, interaction: true });
+    post(frame, { type: "height", height: 160, reset: true });
     expect(body(frame).style.height).toBe("160px");
   });
 
@@ -183,12 +183,34 @@ describe("HtmlBlockPreview — height", () => {
     expect(body(frame).style.height).toBe("3000px");
     const clip = frame.closest<HTMLElement>("[data-collapsed]");
     expect(clip).not.toBeNull();
-    expect(clip!.style.maxHeight).toBe("480px");
+    expect(clip!.style.maxHeight).toBe("672px");
     expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(frame.closest("[data-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  });
+
+  it("reserves the disclosure inside 720px and remembers manual expansion across reflow", () => {
+    const html = "<p>changing</p>";
+    render(<HtmlBlockPreview html={html} />);
+    const frame = inlineFrame();
+    const resize = (height: number) => post(frame, { type: "height", height });
+    resize(720);
+    expect(frame.closest("[data-collapsed]")).toBeNull();
+    resize(721);
+    const toggle = screen.getByRole("button", { name: "Show all" });
+    expect(frame.closest("[data-collapsed]")!.contains(toggle)).toBe(false);
+    expect(reservedHtmlBlockHeightPx(html)).toBe(754);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    resize(567);
+    expect(reservedHtmlBlockHeightPx(html)).toBe(601);
+    resize(900);
+    expect(frame.closest("[data-collapsed]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(frame.closest("[data-collapsed]")).not.toBeNull();
+    expect(inlineFrame()).toBe(frame);
   });
 
   it("starts a tall cached document clipped too, not unclipped", () => {
@@ -199,7 +221,7 @@ describe("HtmlBlockPreview — height", () => {
     render(<HtmlBlockPreview html="<p>tall</p>" />);
     const clip = inlineFrame().closest<HTMLElement>("[data-collapsed]");
     expect(clip).not.toBeNull();
-    expect(clip!.style.maxHeight).toBe("480px");
+    expect(clip!.style.maxHeight).toBe("672px");
   });
 
   // Regression: re-authoring a block must restart measurement. The body used
@@ -301,7 +323,7 @@ describe("HtmlBlockPreview — reload", () => {
     expect(clip()).toBeNull();
     post(inlineFrame(), { type: "height", height: 3000 });
     expect(clip()).not.toBeNull();
-    expect(clip()!.style.maxHeight).toBe("480px");
+    expect(clip()!.style.maxHeight).toBe("672px");
   });
 
   it("waits for the reloaded document before restarting the missing-bridge timeout", () => {
@@ -419,9 +441,9 @@ describe("HtmlBlockPreview — fullscreen", () => {
 
     const dialog = screen.getByRole("dialog");
     const reserved = dialog.parentElement as HTMLElement;
-    expect(reserved.style.height).toBe("480px");
+    expect(reserved.style.height).toBe("672px");
     expect(frame.closest("[data-collapsed]")).toBe(clip);
-    expect(clip!.style.maxHeight).toBe("480px");
+    expect(clip!.style.maxHeight).toBe("672px");
     // The enlarged surface fills its own box; closing restores the inline
     // layout, which keeps the document's full height under the clip.
     expect(frame.parentElement?.style.height).toBe("100%");

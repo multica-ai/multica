@@ -11,6 +11,7 @@ import {
   keepCollapsedTargetInView,
   usePanelDisclosureSettled,
 } from "./panel-nav";
+import { PANEL_SURFACE_CLASS } from "./rail-styles";
 
 // jsdom drops `mask-image`, so the fade stands in as a style it keeps.
 const useScrollFadeMock = vi.hoisted(() =>
@@ -345,7 +346,7 @@ describe("PanelStickyCollapse", () => {
 
       expect(sticky).toHaveAttribute("data-stuck", "true");
       expect(sticky.className).toContain("border-surface-border");
-      expect(sticky.className).toContain("bg-page-canvas");
+      expect(sticky.className).toContain(PANEL_SURFACE_CLASS);
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
 
       // Scrolling to the list end restores natural flow and bottom scroll fade.
@@ -393,7 +394,7 @@ describe("PanelStickyCollapse", () => {
       // above to below without crossing into view, so only the bar reports.
       report({ bar: { el: sticky, top: 360 }, sentinel: { el: sentinel, top: 680 } }, [sticky]);
       expect(sticky).toHaveAttribute("data-stuck", "true");
-      expect(sticky.className).toContain("bg-page-canvas");
+      expect(sticky.className).toContain(PANEL_SURFACE_CLASS);
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
     } finally {
       vi.unstubAllGlobals();

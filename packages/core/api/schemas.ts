@@ -30,9 +30,11 @@ import type {
   ChatMessage,
   ChatDraftRestoresResponse,
   ChatPendingTask,
+  ChatQueuedTask,
   ChatSession,
   ChatWakeup,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   Comment,
@@ -1332,6 +1334,7 @@ const agentQuestionFields = {
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+  question_dismissed: z.boolean().optional().catch(undefined),
 };
 
 const TimelineEntrySchema = z.object({
@@ -3022,7 +3025,7 @@ export const ChatDraftRestoresResponseSchema = z.object({
   restores: z.array(ChatDraftRestoreSchema).default([]),
 }).loose();
 
-const ChatQueuedTaskSchema = z.object({
+export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
   queue_after_task_id: z.string().optional().catch(undefined),
   task_id: z.string(),
   status: z.string().default("queued"),
@@ -3041,6 +3044,12 @@ const ChatQueuedTaskSchema = z.object({
   content: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();
+
+export const EMPTY_CHAT_QUEUED_TASK: ChatQueuedTask = {
+  task_id: "",
+  status: "queued",
+  created_at: "",
+};
 
 const ChatQueuedTasksSchema = z.array(z.unknown()).transform((tasks) =>
   tasks.flatMap((task) => {
@@ -3153,6 +3162,14 @@ export const PrioritizeQueuedChatTaskResponseSchema:
 
 export const EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE:
   PrioritizeQueuedChatTaskResponse = { task_id: "" };
+
+export const ReorderQueuedChatTasksResponseSchema:
+  z.ZodType<ReorderQueuedChatTasksResponse> = z.object({
+    queued_tasks: ChatQueuedTasksSchema,
+  }).loose();
+
+export const EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE:
+  ReorderQueuedChatTasksResponse = { queued_tasks: [] };
 
 export const EMPTY_CHAT_DRAFT_RESTORES: ChatDraftRestoresResponse = {
   restores: [],

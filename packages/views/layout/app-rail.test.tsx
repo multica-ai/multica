@@ -8,7 +8,9 @@ import {
   DEFAULT_SIDEBAR_INBOX_SETTINGS,
   useSidebarTreeStore,
 } from "@multica/core/issues/stores/sidebar-tree-store";
+import { createShortcutSequence, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
+import { TOOLTIP_OPEN_DELAY, TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { renderWithI18n } from "../test/i18n";
 import { AppRail } from "./app-rail";
 import { AppShellProvider, useAppShell } from "./app-shell-context";
@@ -88,7 +90,6 @@ vi.mock("@multica/core/chat", () => ({
     { getState: () => state.chat },
   ),
 }));
-vi.mock("@multica/core/shortcuts", () => ({ useShortcut: () => null }));
 vi.mock("../common/use-app-foreground", () => ({
   useAppForeground: () => state.appForeground,
 }));
@@ -98,9 +99,6 @@ vi.mock("./panels/team-status", () => ({
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));
-vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
-  TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
 
 function CollapseButton() {
   const { setOpen } = useSidebar();
@@ -119,13 +117,15 @@ function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />) {
   if (state.inboxItems) client.setQueryData(["inbox", "ws-1", "list"], state.inboxItems);
   const tree = () => (
     <QueryClientProvider client={client}>
-      <SidebarProvider>
-        <AppShellProvider>
-          {rail}
-          <CollapseButton />
-          {children}
-        </AppShellProvider>
-      </SidebarProvider>
+      <TooltipProvider delay={TOOLTIP_OPEN_DELAY}>
+        <SidebarProvider>
+          <AppShellProvider>
+            {rail}
+            <CollapseButton />
+            {children}
+          </AppShellProvider>
+        </SidebarProvider>
+      </TooltipProvider>
     </QueryClientProvider>
   );
   const result = renderWithI18n(tree());
@@ -155,6 +155,7 @@ beforeEach(() => {
   useRailOrderStore.setState({ order: null });
   useSidebarTreeStore.setState({ inboxSettings: DEFAULT_SIDEBAR_INBOX_SETTINGS });
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
+  useShortcutStore.getState().resetAll();
 });
 
 const railOrder = () =>
@@ -234,6 +235,22 @@ describe("AppRail spaces", () => {
 describe("AppRail label disclosure", () => {
   const tooltip = () => document.querySelector("[data-slot=tooltip-content]");
 
+  async function hover(element: HTMLElement) {
+    await act(async () => {
+      fireEvent.pointerEnter(element, { pointerType: "mouse" });
+      fireEvent.mouseEnter(element);
+      fireEvent.pointerMove(element, { pointerType: "mouse" });
+      fireEvent.mouseMove(element);
+    });
+  }
+
+  async function unhover(element: HTMLElement) {
+    await act(async () => {
+      fireEvent.pointerLeave(element, { pointerType: "mouse" });
+      fireEvent.mouseLeave(element);
+    });
+  }
+
   // jsdom does not lay out the rail: model a label too long for the item.
   function clipLabel(el: HTMLElement) {
     el.style.overflowX = "hidden";
@@ -243,18 +260,109 @@ describe("AppRail label disclosure", () => {
     });
   }
 
-  it("names a space whose label is cut off even when it is already the full name", async () => {
-    renderRail();
-    const chat = link("/acme/chat")!;
-    clipLabel(within(chat).getByText("Chat"));
-    await act(async () => chat.focus());
-    expect(tooltip()).toHaveTextContent("Chat");
+  it("renders icon-only space links with rail-item radius, instant hover tooltips, and bound shortcuts", async () => {
+    vi.useFakeTimers();
+    try {
+      renderRail();
+      const chat = link("/acme/chat")!;
+      const work = link("/acme/issues")!;
+      const autopilots = link("/acme/autopilots")!;
+
+      // Icon-only links keep the public `--rail-item-radius` token utility and sr-only labels.
+      expect(chat.className).toContain("rounded-rail-item");
+      expect(within(chat).getByText("Chat")).toHaveClass("sr-only");
+      expect(chat).toHaveAccessibleName("Chat");
+
+      // First hover opens immediately (delay={0}) with the default G C shortcut for Chat.
+      await hover(chat);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(tooltip()).toHaveTextContent("Chat");
+      expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).not.toBeNull();
+      expect(tooltip()).toHaveTextContent(/G.*C/);
+
+      // Unbound spaces show their full name without keycaps.
+      await unhover(chat);
+      await hover(work);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(tooltip()).toHaveTextContent("Work");
+      expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).toBeNull();
+
+      await unhover(work);
+      await hover(autopilots);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(tooltip()).toHaveTextContent("Autopilots");
+      expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).toBeNull();
+
+      // Reusing the shortcut store: binding goAutopilots shows its keycaps immediately.
+      act(() => {
+        useShortcutStore.getState().setShortcut("goAutopilots", createShortcutSequence("G", createShortcutChord("U")));
+      });
+      expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).not.toBeNull();
+      expect(tooltip()).toHaveTextContent(/G.*U/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("stays quiet when the full-name label fits", async () => {
-    renderRail();
-    await act(async () => link("/acme/chat")!.focus());
-    expect(tooltip()).toBeNull();
+  it("preserves unread counts in the accessible name of icon-only space links", () => {
+    state.inboxUnread = 4;
+    state.chatSessions = [
+      { id: "a", unread_count: 5 },
+      { id: "b", unread_count: 2 },
+    ];
+    const { unmount } = renderRail();
+    const iconWorkName = link("/acme/issues")!.textContent;
+    const iconChatName = link("/acme/chat")!.textContent;
+    expect(link("/acme/issues")).toHaveAccessibleName(/Work.*4/);
+    expect(link("/acme/chat")).toHaveAccessibleName(/Chat.*7/);
+    unmount();
+
+    renderRail(null, <AppRail showLabels />);
+    expect(link("/acme/issues")!.textContent).toBe(iconWorkName);
+    expect(link("/acme/chat")!.textContent).toBe(iconChatName);
+    expect(link("/acme/issues")).toHaveAccessibleName(/Work.*4/);
+    expect(link("/acme/chat")).toHaveAccessibleName(/Chat.*7/);
+  });
+
+  it("keeps visible labels on touch/compact sheets, keeps standard tooltip delay, and only shows tooltips when truncated", async () => {
+    vi.useFakeTimers();
+    try {
+      renderRail(null, <AppRail showLabels />);
+      const chat = link("/acme/chat")!;
+      const autopilots = link("/acme/autopilots")!;
+      expect(within(chat).getByText("Chat")).not.toHaveClass("sr-only");
+      expect(chat.className).toContain("rounded-rail-item");
+
+      // Abbreviated labeled tile ("Auto" -> "Autopilots") does not open instantaneously on first hover.
+      await hover(autopilots);
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(tooltip()).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(TOOLTIP_OPEN_DELAY);
+      });
+      expect(tooltip()).toHaveTextContent("Autopilots");
+      expect(tooltip()?.querySelector('[data-slot="shortcut-keycaps"]')).toBeNull();
+      await unhover(autopilots);
+
+      // Full-name labeled tile stays quiet until truncated.
+      await act(async () => chat.focus());
+      expect(tooltip()).toBeNull();
+
+      clipLabel(within(chat).getByText("Chat"));
+      await act(async () => chat.blur());
+      await act(async () => chat.focus());
+      expect(tooltip()).toHaveTextContent("Chat");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

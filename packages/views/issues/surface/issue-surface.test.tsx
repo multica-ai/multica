@@ -954,6 +954,24 @@ describe("IssueSurface — filtered empty state", () => {
     expect(store.getState().relationFilters).toEqual(["subscribed"]);
   });
 
+  it("seeds Working with no hidden statuses on first open so running Done and Cancelled issues stay visible", async () => {
+    useActiveIssueViewStore.getState().setActive("ws-1:workspace", "working");
+    render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "workspace", actorKind: "all" }}
+          modes={["list"]}
+          renderHeader={() => null}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    const store = getIssueSurfaceViewStore("view:working");
+    await waitFor(() => expect(store.getState().agentRunningFilter).toBe(true));
+    expect(store.getState().hiddenStatuses).toEqual([]);
+  });
+
   it("keeps Working to running agents: adding idle would list every issue", async () => {
     const store = getIssueSurfaceViewStore("view:working");
     useActiveIssueViewStore.getState().setActive("ws-1:workspace", "working");

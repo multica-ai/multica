@@ -864,7 +864,16 @@
       "answered_by": "Respondida por {{name}}",
       "answered_question_of": "Respondeu à pergunta de {{name}}",
       "list_separator": ", ",
-      "header_chip": "Aguardando resposta · {{count}}"
+      "dock_single": "{{name}} tem uma pergunta sem resposta",
+      "dock_count_one": "{{count}} pergunta sem resposta",
+      "dock_count_other": "{{count}} perguntas sem resposta",
+      "dock_action": "Ver",
+      "dismiss": "Dispensar pergunta",
+      "dismiss_hint": "Dispensar pergunta · {{name}} não será iniciado",
+      "dismissed": "Dispensada",
+      "dismiss_failed": "Não foi possível dispensar a pergunta. Tente novamente.",
+      "dismiss_not_allowed": "Você não pode iniciar {{name}}, então não pode dispensar esta pergunta. Peça a alguém que possa.",
+      "already_dismissed": "Alguém já dispensou esta pergunta."
     },
     "add_reaction": "Adicionar reação",
     "collapse_thread": "Recolher thread",

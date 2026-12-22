@@ -956,7 +956,7 @@ function RuntimeStatusCell({
     case "managed": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="secondary" className="bg-warning/10 text-warning">
+          <Badge variant="warning">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );

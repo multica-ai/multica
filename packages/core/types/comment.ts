@@ -60,9 +60,11 @@ export interface AgentQuestionAnswer {
 export interface AgentQuestionFields {
   question?: AgentQuestion | null;
   question_answer?: AgentQuestionAnswer | null;
-  /** When the question's first valid answer was accepted. */
+  /** When the question closed: its first valid answer, or its dismissal. */
   question_answered_at?: string | null;
   question_answer_comment_id?: string | null;
+  /** True when a member closed the question without answering it (MUL-11760). */
+  question_dismissed?: boolean;
 }
 
 export interface Comment extends AgentQuestionFields {
