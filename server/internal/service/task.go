@@ -94,6 +94,10 @@ type TaskService struct {
 	// state for a self-hosted deployment with no MULTICA_LLM_* configuration.
 	// Wired in router.go from the same *llm.Client that backs chat auto-titling.
 	QuickActions ChatQuickActionsLLM
+	// CommentTriggers starts the agents mentioned in a run's final output when
+	// CompleteTask saves that output as the agent's comment. Posted comments run
+	// the trigger pipeline from their own request. Nil disables the dispatch.
+	CommentTriggers CommentTriggerDispatcher
 	// quickActionsInFlight (chat session id -> struct{}{}) and
 	// quickActionsRunning admit suggestion passes: one per session, and a
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
@@ -110,6 +114,14 @@ type TaskService struct {
 type SourceContextObjectStore interface {
 	DeleteObject(ctx context.Context, key string) error
 	KeyFromURL(rawURL string) string
+}
+
+// CommentTriggerDispatcher runs the comment trigger pipeline for a comment the
+// service wrote on an agent's behalf. Implemented by internal/handler.Handler,
+// which owns that pipeline. It returns nothing because the comment and the
+// completion are already committed: a failed dispatch is logged, not reported.
+type CommentTriggerDispatcher interface {
+	DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment)
 }
 
 // ComposioOverlayBuilder is the seam TaskService uses to build the per-task
@@ -5635,20 +5647,28 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// for assignment-triggered tasks it is NULL and the fallback is top-level.
 	// Chat tasks have no IssueID and are handled separately below.
 	if task.IssueID.Valid {
-		suppressNoActionComment, err := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
-		if err != nil {
+		suppressNoActionComment, noActionErr := HasSquadLeaderNoActionEvaluationForTask(ctx, s.Queries, task)
+		if noActionErr != nil {
 			slog.Warn("checking squad leader no_action evaluation failed",
 				"task_id", util.UUIDToString(task.ID),
 				"issue_id", util.UUIDToString(task.IssueID),
 				"agent_id", util.UUIDToString(task.AgentID),
-				"error", err,
+				"error", noActionErr,
 			)
 		}
-		agentCommented, _ := s.Queries.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
+		agentCommented, commentedErr := s.Queries.HasAgentCommentedSince(ctx, db.HasAgentCommentedSinceParams{
 			IssueID:  task.IssueID,
 			AuthorID: task.AgentID,
 			Since:    task.StartedAt,
 		})
+		if commentedErr != nil {
+			slog.Warn("checking agent comments before fallback comment failed",
+				"task_id", util.UUIDToString(task.ID),
+				"issue_id", util.UUIDToString(task.IssueID),
+				"agent_id", util.UUIDToString(task.AgentID),
+				"error", commentedErr,
+			)
+		}
 		hasSupplement, err := s.Queries.TaskHasSupplement(ctx, task.ID)
 		if err != nil {
 			slog.Warn("checking task supplements before fallback comment failed",
@@ -5681,7 +5701,13 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 						// Redact first, then bound: a runaway raw-stream Output (GH #5455)
 						// must never reach the issue thread, even as a clipped excerpt.
 						content := truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes)
-						s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+						issue, comment, created := s.createAgentComment(ctx, task.IssueID, task.AgentID, content, "comment", task.TriggerCommentID, task.ID)
+						// A failed check still shows the output, but it may repeat a
+						// comment that already started its mentions, or follow a
+						// recorded no_action, so it must not start anyone.
+						if created && noActionErr == nil && commentedErr == nil && s.CommentTriggers != nil {
+							s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+						}
 					}
 				}
 			}
@@ -9232,7 +9258,9 @@ func commentEventFields(c db.Comment) map[string]any {
 	}
 }
 
-func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) {
+// createAgentComment saves and publishes a comment on an agent's behalf. ok is
+// false when nothing was saved. It never starts an agent: see CommentTriggers.
+func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (_ db.Issue, _ db.Comment, ok bool) {
 	if content == "" {
 		return
 	}
@@ -9288,6 +9316,7 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Payload:     payload,
 	})
 	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	return issue, comment, true
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a
