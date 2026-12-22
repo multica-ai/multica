@@ -323,7 +323,7 @@
     "sent_comment": "Added to the issue",
     "send_failed": "Could not send the notes.",
     "close_confirm": "This tab has unsent notes. Close it and discard them?",
-    "screenshot_uploading": "Uploading screenshot…",
+    "screenshot_uploading": "Uploading screenshot...",
     "screenshot_retry": "Screenshot upload failed · Retry",
     "note_label": "Element note",
     "note_save": "Save",

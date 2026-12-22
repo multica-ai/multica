@@ -43,6 +43,8 @@ vi.mock("@multica/core/platform", () => ({
     state.currentSlug = slug;
   }),
   getCurrentSlug: () => state.currentSlug,
+  // The annotation store registers itself when the layout imports the tab store.
+  registerForWorkspaceRehydration: () => {},
 }));
 
 vi.mock("@multica/core/workspace/pending-delete", () => ({

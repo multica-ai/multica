@@ -342,8 +342,6 @@
     "tray_title_many": "{{count}} заметок",
     "remove": "Удалить заметку",
     "no_screenshot": "Нет изображения",
-    "send_title_few": "Отправить {{count}} заметки",
-    "send_title_many": "Отправить {{count}} заметок",
     "sending": "Отправка…",
     "sent_comment": "Добавлено в issue",
     "send_failed": "Не удалось отправить заметки.",
