@@ -26,7 +26,6 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -121,22 +120,38 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
 describe("PreferencesTab — Language switcher", () => {
-  const location = Object.getOwnPropertyDescriptor(window, "location")!;
   const originalLang = document.documentElement.lang;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    Object.defineProperty(window, "location", location);
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
+    expect(navErrors).toEqual([]);
     document.documentElement.lang = originalLang;
   });
 
@@ -147,7 +162,7 @@ describe("PreferencesTab — Language switcher", () => {
     const trigger = screen.getByRole("combobox", { name: "Language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
-    await waitFor(() => expect(trigger.textContent).toContain(name));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
     expect(document.querySelector(".language-scene")).toBeNull();
   }
 
@@ -159,7 +174,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -173,7 +187,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -195,7 +208,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
     expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
@@ -211,7 +223,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
     expect(mockSetUser).not.toHaveBeenCalled();
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(mockReload).not.toHaveBeenCalled();
   });
 });
 

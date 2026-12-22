@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { SUPPORTED_LOCALES } from "@multica/core/i18n";
 import { compareVersions, parseVersion } from "@multica/core/whats-new";
