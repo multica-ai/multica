@@ -3,16 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -442,6 +447,129 @@ func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 	})
 }
 
+// An answer is taken back when the asking agent cannot be started, which opens
+// the question again. Everyone it is for then needs their card, including those
+// whose card was written while the answer held the question closed. These cases
+// go through the real answer endpoint, with only the start made to fail.
+func TestAgentQuestionRecipient_AnswerTakenBack(t *testing.T) {
+	fx := newQuestionFixture(t)
+	hub := realtime.NewHub()
+	go hub.Run()
+	router, _ := NewRouterWithOptions(testPool, hub, fx.bus, analytics.NoopClient{}, nil, RouterOptions{})
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	// Starting this fixture's agent first waits for an advisory lock a test
+	// may hold, then fails.
+	trigger := "test_fail_start_" + strings.ReplaceAll(fx.workerA, "-", "")
+	if err := testutil.ExecDDL(t.Context(), testPool, `
+		CREATE FUNCTION `+trigger+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(hashtextextended(NEW.agent_id::text, 0));
+			RAISE EXCEPTION 'injected start failure';
+		END $$;
+		CREATE TRIGGER `+trigger+` BEFORE INSERT ON comment_delivery_obligation
+		FOR EACH ROW WHEN (NEW.agent_id = '`+fx.workerA+`') EXECUTE FUNCTION `+trigger+`();
+	`); err != nil {
+		t.Fatalf("inject start failure: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := testutil.ExecDDL(context.Background(), testPool, `
+			DROP TRIGGER IF EXISTS `+trigger+` ON comment_delivery_obligation;
+			DROP FUNCTION IF EXISTS `+trigger+`();
+		`); err != nil {
+			t.Errorf("remove injected start failure: %v", err)
+		}
+	})
+
+	var mu sync.Mutex
+	var announced []string
+	fx.bus.Subscribe(protocol.EventInboxNew, func(e events.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		announced = append(announced, e.Payload.(map[string]any)["item"].(map[string]any)["recipient_id"].(string))
+	})
+	wantAnnounced := func(t *testing.T, want ...string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		got := slices.Sorted(slices.Values(announced))
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("announced to %v, want %v", got, want)
+		}
+	}
+	setup := func(t *testing.T) handler.CommentResponse {
+		t.Helper()
+		mu.Lock()
+		announced = nil
+		mu.Unlock()
+		issueID := fx.issue(t, nil)
+		return fx.store(t, issueID, fx.autopilotRun(t, issueID), memberMention(fx.ann)+" "+memberMention(fx.ben)+" Merge?", nil)
+	}
+	answer := func(questionID string) (int, error) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/comments/"+questionID+"/question-answer",
+			strings.NewReader(`{"answers":[{"question_id":"q","option_ids":["a"]}]}`))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		return resp.StatusCode, resp.Body.Close()
+	}
+	wantTakenBack := func(t *testing.T, questionID string, status int, err error) {
+		t.Helper()
+		if err != nil || status != http.StatusServiceUnavailable {
+			t.Fatalf("answer = %d, %v; want 503", status, err)
+		}
+		if n := fx.f.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, questionID); n != 1 {
+			t.Fatal("the question did not open again")
+		}
+	}
+
+	t.Run("cards written after the answer", func(t *testing.T) {
+		question := setup(t)
+		tx, pid := beginBlocker(t)
+		if _, err := tx.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, fx.workerA); err != nil {
+			t.Fatalf("hold the start: %v", err)
+		}
+		var status int
+		var answerErr error
+		done := make(chan struct{})
+		go func() { defer close(done); status, answerErr = answer(question.ID) }()
+		waitBlockedBy(t, pid)
+
+		fx.publish(question)
+		fx.wantOnlyQuestion(t, question.IssueID)
+		wantAnnounced(t)
+
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatalf("release the start: %v", err)
+		}
+		<-done
+		wantTakenBack(t, question.ID, status, answerErr)
+		fx.wantOnlyQuestion(t, question.IssueID, fx.ann, fx.ben)
+		wantAnnounced(t, fx.ann, fx.ben)
+	})
+
+	t.Run("card its recipient archived before the answer", func(t *testing.T) {
+		question := setup(t)
+		fx.publish(question)
+		fx.f.Exec(t, `UPDATE inbox_item SET archived = true WHERE issue_id = $1 AND recipient_id = $2`, question.IssueID, fx.ann)
+
+		status, err := answer(question.ID)
+		wantTakenBack(t, question.ID, status, err)
+		fx.wantOnlyQuestion(t, question.IssueID, fx.ben)
+		// Both heard of it on delivery, and neither hears of it again.
+		wantAnnounced(t, fx.ann, fx.ben)
+	})
+}
+
 // beginBlocker opens a transaction other connections can be made to wait on.
 func beginBlocker(t *testing.T) (pgx.Tx, int) {
 	t.Helper()
@@ -469,7 +597,7 @@ func waitBlockedBy(t *testing.T, pid int) {
 			return
 		}
 	}
-	t.Fatal("delivery never waited, so the interleaving under test did not happen")
+	t.Fatal("nothing waited on the held locks, so the interleaving under test did not happen")
 }
 
 // The unread dot follows the same recipient rule as the card.

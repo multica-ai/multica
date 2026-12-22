@@ -66,7 +66,9 @@ func deliverAgentQuestion(
 // waits and then archives every card, or came first and is seen here. In the
 // second case the cards are written already archived and nobody is told, which
 // leaves what closing a moment later would have, including a card to bring back
-// if the answer is deleted.
+// if the answer is deleted. Such a card names the answer, because an answer can
+// also be taken back before anyone hears of it, and then these recipients are
+// still waiting for their first notification.
 func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *events.Bus, workspaceID, issueID, questionID pgtype.UUID, cards []inbox.Notification) (map[string]bool, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -86,6 +88,9 @@ func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *event
 	delivered := map[string]bool{}
 	var announce inbox.Deferred
 	for _, card := range cards {
+		if question.QuestionAnswerCommentID.Valid {
+			card.Params.Details = withDetail(card.Params.Details, inbox.ClosedByAnswerDetail, util.UUIDToString(question.QuestionAnswerCommentID))
+		}
 		_, inserted, err := inbox.Deliver(ctx, q, &announce, card)
 		if err != nil {
 			return nil, err
