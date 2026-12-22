@@ -832,3 +832,45 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 		t.Errorf("sweep after a restart = (%d removed, %d failed), want (1, 0)", removed, failed)
 	}
 }
+
+// Concurrent tasks share one daemon log, so the git-section lines of both the
+// prepare and the finalize must say which task they belong to.
+func TestRunTask_LocalWorktreeGitSectionLogsCarryTheTask(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
+IFS= read -r _
+printf '%s\n' '{"type":"system","session_id":"session-wt-log"}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-wt-log","result":"done"}'
+`))
+	repo := createDaemonTestRepo(t)
+	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
+	const taskID = "task-log-111111111111"
+
+	if _, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, taskID, "issue-log", "MUL-70", "agent-1", nil), "claude", 0, d.logger.With("task", taskID)); err != nil {
+		t.Fatalf("runTask: %v", err)
+	}
+
+	released := map[string]string{}
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if !strings.Contains(line, "released the repository's git section") {
+			continue
+		}
+		for _, op := range []string{"prepare", "finalize"} {
+			if strings.Contains(line, "op="+op) {
+				released[op] = line
+			}
+		}
+	}
+	for op, phase := range map[string]string{"prepare": "materialize=", "finalize": "detach_worktree="} {
+		line := released[op]
+		if !strings.Contains(line, "task="+taskID) {
+			t.Errorf("%s release log does not carry the task: %q", op, line)
+		}
+		if !strings.Contains(line, phase) {
+			t.Errorf("%s release log is missing phase %q: %q", op, phase, line)
+		}
+	}
+}

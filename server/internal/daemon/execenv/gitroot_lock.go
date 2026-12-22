@@ -94,6 +94,8 @@ var gitRootHolderCheckEvery = 500 * time.Millisecond
 
 // gitRootLockMaxWait caps the whole wait however often the holder changes, so
 // a waiter that keeps losing the race to newcomers still gives its slot back.
+// It is the effective cap for finalize and discard; a prepare is stopped earlier
+// by the daemon's own prepare timeout.
 //
 // A var only so tests can shrink it; nothing at runtime writes it.
 var gitRootLockMaxWait = 15 * time.Minute
@@ -260,9 +262,15 @@ func acquireGitRootFileLock(gitRoot string, section gitSection, logger *slog.Log
 		}
 
 		now := time.Now()
-		if !now.Before(nextCheck) {
+		var (
+			current  gitRootHolder
+			recorded bool
+		)
+		// Also read right before giving up: the holder may have changed since
+		// the last periodic check, and then its bound has not expired yet.
+		if !now.Before(nextCheck) || now.After(deadline) || now.After(hardDeadline) {
 			nextCheck = now.Add(gitRootHolderCheckEvery)
-			if current, ok := readGitRootHolder(path); ok && (!knowHolder || !current.sameHold(holder)) {
+			if current, recorded = readGitRootHolder(path); recorded && (!knowHolder || !current.sameHold(holder)) {
 				// A new holder means the queue moved: the previous one finished.
 				// Its time does not count against this waiter.
 				holder, knowHolder = current, true
@@ -293,8 +301,11 @@ func acquireGitRootFileLock(gitRoot string, section gitSection, logger *slog.Log
 		if now.After(deadline) || now.After(hardDeadline) {
 			f.Close()
 			who := "another Multica task"
-			if knowHolder {
-				who = "another Multica task, " + holder.describe(now) + ","
+			// The record as just read, not the holder remembered from polling:
+			// that one may have finished and been followed by a holder that
+			// writes no record.
+			if recorded {
+				who = "another Multica task, " + current.describe(now) + ","
 			}
 			waited := gitRootLockWait
 			if now.After(hardDeadline) {

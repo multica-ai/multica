@@ -98,20 +98,22 @@ func TestGitRootLockTimeoutNamesTheHolder(t *testing.T) {
 // A waiter behind a queue that keeps moving must not time out: each holder
 // that finishes restarts the bound, so only one wedged holder fails it.
 func TestGitRootLockWaitRestartsWhenTheHolderChanges(t *testing.T) {
-	setGitRootLockTimings(t, 400*time.Millisecond, time.Minute, 20*time.Millisecond)
+	const hold = 550 * time.Millisecond
+	setGitRootLockTimings(t, time.Second, time.Minute, 20*time.Millisecond)
 	repo := newTestRepo(t)
 	lockPath, release := holdGitRootLock(t, repo)
 
 	base := time.Now()
 	writeGitRootHolderRecord(t, lockPath, gitRootHolder{TaskID: "sibling-1", Op: "finalize", PID: 1, Since: base})
 	go func() {
-		// Three holders of 300ms each: 900ms in all, more than twice the bound.
-		for i, id := range []string{"sibling-2", "sibling-3"} {
-			time.Sleep(300 * time.Millisecond)
+		// Four holders of 550ms each: 2.2s in all, more than twice the bound,
+		// while each stays far enough below it for a loaded CI machine.
+		for i, id := range []string{"sibling-2", "sibling-3", "sibling-4"} {
+			time.Sleep(hold)
 			data, _ := json.Marshal(gitRootHolder{TaskID: id, Op: "prepare", PID: 2 + i, Since: time.Now()})
 			_ = os.WriteFile(gitRootHolderPath(lockPath), data, 0o644)
 		}
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(hold)
 		release()
 	}()
 
@@ -122,11 +124,11 @@ func TestGitRootLockWaitRestartsWhenTheHolderChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lockGitRoot behind a moving queue: %v", err)
 	}
-	if waited := time.Since(base); waited < 800*time.Millisecond {
-		t.Fatalf("acquired after %s; the holder should have kept it for about 900ms", waited)
+	if waited := time.Since(base); waited < 4*hold {
+		t.Fatalf("acquired after %s; the holders should have kept it for about %s", waited, 4*hold)
 	}
 	out := logs.String()
-	for _, want := range []string{"holder_task=sibling-1", "holder_task=sibling-3", "holders_seen=3"} {
+	for _, want := range []string{"holder_task=sibling-1", "holder_task=sibling-4", "holders_seen=4"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log missing %q:\n%s", want, out)
 		}
@@ -162,6 +164,99 @@ func TestGitRootLockMaxWaitBoundsAMovingQueue(t *testing.T) {
 	}
 	if waited := time.Since(start); waited < 700*time.Millisecond || waited > 5*time.Second {
 		t.Fatalf("gave up after %s, want about gitRootLockMaxWait (700ms)", waited)
+	}
+}
+
+// waitForLog blocks until logs contains want, so a test can act once a waiter
+// is known to have reached a given point.
+func waitForLog(logs *syncBuffer, want string, within time.Duration) bool {
+	for deadline := time.Now().Add(within); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if strings.Contains(logs.String(), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// A holder that writes no record (an older daemon) can take the lock after one
+// that did. The timeout must not blame the task that already finished.
+func TestGitRootLockTimeoutDoesNotNameAFinishedHolder(t *testing.T) {
+	setGitRootLockTimings(t, 400*time.Millisecond, time.Minute, 20*time.Millisecond)
+	repo := newTestRepo(t)
+	lockPath, _ := holdGitRootLock(t, repo)
+	writeGitRootHolderRecord(t, lockPath, gitRootHolder{TaskID: "task-finished", Op: "finalize", PID: 1, Since: time.Now()})
+
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, nil))
+	removed := make(chan bool, 1)
+	go func() {
+		seen := waitForLog(logs, "holder_task=task-finished", 10*time.Second)
+		removed <- seen && os.Remove(gitRootHolderPath(lockPath)) == nil
+	}()
+
+	lease, err := lockGitRoot(repo, gitSection{TaskID: "task-waiting", Op: "prepare"}, logger)
+	lease.unlock()
+	if !<-removed {
+		t.Fatalf("the waiter never saw the first holder:\n%s", logs.String())
+	}
+	if !errors.Is(err, errGitRootLockBusy) {
+		t.Fatalf("lockGitRoot error = %v, want errGitRootLockBusy", err)
+	}
+	if strings.Contains(err.Error(), "task-finished") {
+		t.Fatalf("timeout names a task that no longer holds the lock: %v", err)
+	}
+}
+
+// A crashed holder leaves its record behind. An unchanging record must not
+// restart the bound, so a holder without one still times out after a single
+// gitRootLockWait.
+func TestGitRootLockStaleHolderRecordDoesNotExtendTheWait(t *testing.T) {
+	setGitRootLockTimings(t, 300*time.Millisecond, time.Minute, 20*time.Millisecond)
+	repo := newTestRepo(t)
+	lockPath, _ := holdGitRootLock(t, repo)
+	writeGitRootHolderRecord(t, lockPath, gitRootHolder{TaskID: "task-crashed", Op: "prepare", PID: 1, Since: time.Now().Add(-time.Hour)})
+
+	start := time.Now()
+	lease, err := lockGitRoot(repo, gitSection{TaskID: "task-waiting", Op: "finalize"}, worktreeTestLogger())
+	lease.unlock()
+	if !errors.Is(err, errGitRootLockBusy) {
+		t.Fatalf("lockGitRoot error = %v, want errGitRootLockBusy", err)
+	}
+	if waited := time.Since(start); waited < 300*time.Millisecond || waited > 5*time.Second {
+		t.Fatalf("gave up after %s, want about gitRootLockWait (300ms)", waited)
+	}
+}
+
+// The holder can change after the last periodic check and before the bound
+// expires. That still counts as the queue moving.
+func TestGitRootLockSeesAHolderChangeRightBeforeTheDeadline(t *testing.T) {
+	// A check interval longer than the test leaves only the first read and the
+	// one at the deadline.
+	setGitRootLockTimings(t, time.Second, time.Minute, time.Minute)
+	repo := newTestRepo(t)
+	lockPath, release := holdGitRootLock(t, repo)
+	writeGitRootHolderRecord(t, lockPath, gitRootHolder{TaskID: "sibling-1", Op: "finalize", PID: 1, Since: time.Now()})
+	second, err := json.Marshal(gitRootHolder{TaskID: "sibling-2", Op: "finalize", PID: 2, Since: time.Now()})
+	if err != nil {
+		t.Fatalf("marshal holder: %v", err)
+	}
+
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	go func() {
+		waitForLog(logs, "holder_task=sibling-1", 10*time.Second)
+		_ = os.WriteFile(gitRootHolderPath(lockPath), second, 0o644)
+		time.Sleep(1400 * time.Millisecond)
+		release()
+	}()
+
+	lease, err := lockGitRoot(repo, gitSection{TaskID: "task-waiting", Op: "finalize"}, logger)
+	lease.unlock()
+	if err != nil {
+		t.Fatalf("lockGitRoot after the holder changed: %v", err)
+	}
+	if !strings.Contains(logs.String(), "holders_seen=2") {
+		t.Fatalf("the waiter missed the second holder:\n%s", logs.String())
 	}
 }
 
@@ -237,6 +332,39 @@ func TestHelperStderrForwardsLogRecordsAndKeepsTheRest(t *testing.T) {
 	}
 }
 
+// Integers survive the replay exactly: a pid or byte count in scientific
+// notation cannot be searched for.
+func TestHelperStderrKeepsIntegersExact(t *testing.T) {
+	t.Parallel()
+	var helperOut bytes.Buffer
+	NewPreparationHelperLogger(&helperOut).Info("numbers", "holder_pid", 1234567, "max_bytes", int64(2<<30))
+
+	logs := &syncBuffer{}
+	h := &helperStderr{logger: slog.New(slog.NewTextHandler(logs, nil))}
+	_, _ = h.Write(helperOut.Bytes())
+	for _, want := range []string{"holder_pid=1234567", "max_bytes=2147483648"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("forwarded log missing %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+// A line that only starts with a log record is not one. Forwarding it would
+// drop the rest, which can be the reason the helper failed.
+func TestHelperStderrKeepsARecordWithTrailingText(t *testing.T) {
+	t.Parallel()
+	const line = `{"level":"INFO","msg":"ready"} panic: boom`
+	logs := &syncBuffer{}
+	h := &helperStderr{logger: slog.New(slog.NewTextHandler(logs, nil))}
+	_, _ = h.Write([]byte(line + "\n"))
+	if got := h.detail.String(); got != line+"\n" {
+		t.Fatalf("detail = %q, want the whole line", got)
+	}
+	if logs.String() != "" {
+		t.Fatalf("a partial record was forwarded:\n%s", logs.String())
+	}
+}
+
 // End to end: a prepare waiting in its helper process for a sibling's git
 // section shows up in the daemon's log while it waits, naming the sibling.
 func TestIsolatedPrepareLogsItsWaitForTheGitSection(t *testing.T) {
@@ -281,6 +409,7 @@ func TestIsolatedPrepareLogsItsWaitForTheGitSection(t *testing.T) {
 		"source=preparation_helper",
 		"released the repository's git section",
 		"phases=",
+		" materialize=",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("parent log missing %q:\n%s", want, out)

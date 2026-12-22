@@ -292,8 +292,17 @@ func (h *helperStderr) forward(line []byte) bool {
 	if len(line) == 0 || line[0] != '{' {
 		return false
 	}
+	// UseNumber keeps integers exact; as float64 a large pid or byte count
+	// would be logged in scientific notation.
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
 	var record map[string]any
-	if json.Unmarshal(line, &record) != nil {
+	if dec.Decode(&record) != nil {
+		return false
+	}
+	// Decode stops after the first value. Text behind it means the line is not
+	// just a record, so keep all of it as failure detail.
+	if _, err := dec.Token(); err != io.EOF {
 		return false
 	}
 	msg, okMsg := record[slog.MessageKey].(string)

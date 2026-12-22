@@ -563,6 +563,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 			"budget_exceeded", len(matRes.BudgetExceeded),
 		)
 	}
+	lease.mark("materialize")
 
 	if logger != nil {
 		logger.Info("execenv: local worktree ready",
