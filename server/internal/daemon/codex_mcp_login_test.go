@@ -45,6 +45,9 @@ func TestCodexMcpLoginNotice(t *testing.T) {
 			t.Fatalf("notice missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "unencrypted") {
+		t.Fatalf("a keychain login is not saved unencrypted:\n%s", got)
+	}
 	if strings.Contains(got, l.TaskCodexHome) {
 		t.Fatalf("notice points at the task's own home:\n%s", got)
 	}
@@ -62,16 +65,24 @@ func TestCodexMcpLoginNotice(t *testing.T) {
 		t.Fatalf("without a login home the notice should name the server and give no command:\n%s", got)
 	}
 
-	// Where Codex encrypts logins per home, sharing one is the user's choice and
-	// the notice says what it costs.
+	// Where Codex encrypts logins per home, a shared one is a plain file: the
+	// user learns that before the command, and has no setting to change.
 	encrypted := writeCodexLoginTask(t, canva)
 	encrypted.GOOS = "windows"
 	shareCodexCredentials(t, encrypted)
 	got = encrypted.notice("canva")
-	setting := strings.Index(got, "\n    mcp_oauth_credentials_store = \"file\"\n")
+	warning := strings.Index(got, "unencrypted in `"+encrypted.AuthHome+"`")
 	command := strings.Index(got, encrypted.command("canva"))
-	if setting < 0 || command < setting || !strings.Contains(got, "unencrypted") {
-		t.Fatalf("notice should give the setting, its cost and then the command:\n%s", got)
+	if warning < 0 || command < warning || strings.Contains(got, "mcp_oauth_credentials_store") {
+		t.Fatalf("notice should warn about the plain file and then give the command:\n%s", got)
+	}
+
+	// Only an explicit keyring setting has to change, and not to plain text.
+	keyring := writeCodexLoginTask(t, "mcp_oauth_credentials_store = \"keyring\"\n"+canva)
+	keyring.GOOS = "windows"
+	got = keyring.notice("canva")
+	if !strings.Contains(got, `change it to "auto"`) || strings.Contains(got, "mcp login canva") {
+		t.Fatalf("a login that runs cannot use should not be offered:\n%s", got)
 	}
 }
 

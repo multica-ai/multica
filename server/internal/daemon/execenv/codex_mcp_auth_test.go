@@ -183,22 +183,24 @@ func TestCodexMcpRefreshLocksAreShared(t *testing.T) {
 	}
 }
 
-// Giving up Codex's encryption is the user's choice: the daemon leaves the
-// store alone and only says when it has to change for runs to share a login.
-func TestCodexMcpLoginNeedsOptInWhereCodexEncryptsPerHome(t *testing.T) {
+// The user's own store setting is never changed. Where Codex encrypts logins per
+// home, only the login home uses the file, which "auto" runs fall back to.
+func TestCodexMcpLoginStore(t *testing.T) {
 	cases := []struct {
 		name, goos, config string
-		optIn              bool
+		wantStore          string
+		wantErr            error
 	}{
-		{"windows default", "windows", "", true},
-		{"windows auto", "windows", "mcp_oauth_credentials_store = \"auto\"\n", true},
-		{"windows quoted auto", "windows", "\"mcp_oauth_credentials_store\" = \"auto\"\n", true},
-		{"windows keyring", "windows", "mcp_oauth_credentials_store = \"keyring\"\n", true},
-		{"windows file", "windows", "mcp_oauth_credentials_store = \"file\"\n", false},
-		{"windows with encrypted storage off", "windows", "features.secret_auth_storage = false\n", false},
-		{"macos default", "darwin", "", false},
-		{"linux default", "linux", "", false},
-		{"macos with encrypted storage on", "darwin", "features.secret_auth_storage = true\n", true},
+		{"windows default", "windows", "", "file", nil},
+		{"windows auto", "windows", "mcp_oauth_credentials_store = \"auto\"\n", "file", nil},
+		{"windows quoted auto", "windows", "\"mcp_oauth_credentials_store\" = \"auto\"\n", "file", nil},
+		{"windows keyring", "windows", "mcp_oauth_credentials_store = \"keyring\"\n", "", ErrCodexMcpLoginNotShareable},
+		{"windows file", "windows", "mcp_oauth_credentials_store = \"file\"\n", "file", nil},
+		{"windows with encrypted storage off", "windows", "features.secret_auth_storage = false\n", "", nil},
+		{"macos default", "darwin", "", "", nil},
+		{"macos keyring", "darwin", "mcp_oauth_credentials_store = \"keyring\"\n", "keyring", nil},
+		{"linux default", "linux", "", "", nil},
+		{"macos with encrypted storage on", "darwin", "features.secret_auth_storage = true\n", "file", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,24 +225,28 @@ func TestCodexMcpLoginNeedsOptInWhereCodexEncryptsPerHome(t *testing.T) {
 			root := t.TempDir()
 			authHome := CodexMcpAuthHome(root, "a")
 			home := prepareTestCodexHome(t, root, "task", authHome, tc.goos)
-			chosen := store(userConfig)
-			if got := store(filepath.Join(home, "config.toml")); got != chosen {
-				t.Fatalf("task store = %q, want the user's %q", got, chosen)
+			if got, want := store(filepath.Join(home, "config.toml")), store(userConfig); got != want {
+				t.Fatalf("task store = %q, want the user's %q", got, want)
+			}
+			if !codexMcpCredentialsLinked(home, authHome) {
+				t.Fatal("the task does not share the agent's credentials file")
 			}
 
-			optInConfig, err := PrepareCodexMcpLogin(home, authHome, "canva", tc.goos)
+			unencrypted, err := PrepareCodexMcpLogin(home, authHome, "canva", tc.goos)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if data, _ := os.ReadFile(userConfig); string(data) != tc.config+canvaServerTOML {
+				t.Fatalf("the user's own config changed:\n%s", data)
+			}
 			if err != nil {
-				t.Fatal(err)
+				return
 			}
-			wantConfig, wantStore := "", chosen
-			if tc.optIn {
-				wantConfig, wantStore = userConfig, "file"
+			if unencrypted != (tc.wantStore == "file") {
+				t.Fatalf("unencrypted = %t with store %q", unencrypted, tc.wantStore)
 			}
-			if optInConfig != wantConfig {
-				t.Fatalf("opt-in config = %q, want %q", optInConfig, wantConfig)
-			}
-			if got := store(filepath.Join(authHome, "config.toml")); got != wantStore {
-				t.Fatalf("login store = %q, want %q", got, wantStore)
+			if got := store(filepath.Join(authHome, "config.toml")); got != tc.wantStore {
+				t.Fatalf("login store = %q, want %q", got, tc.wantStore)
 			}
 		})
 	}

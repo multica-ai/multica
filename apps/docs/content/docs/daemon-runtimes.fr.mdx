@@ -197,10 +197,9 @@ La connexion s'applique à partir de l'exécution suivante de l'agent, qui la r�
 L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du runtime :
 
 - **Trousseau du système** (macOS, et Linux avec un trousseau) : les exécutions utilisent la même connexion que votre propre Codex si le serveur y a le même nom et la même URL. Une seule connexion suffit pour tous les agents Codex de cet ordinateur.
-- **Fichier** (Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion.
-- **Fichier chiffré** (Windows) : Codex chiffre chaque connexion pour un seul répertoire personnel Codex, les exécutions ne peuvent donc pas l'utiliser. Pour qu'elles en partagent une, définissez `mcp_oauth_credentials_store = "file"` au niveau racine du `config.toml` de votre propre Codex, puis connectez-vous comme indiqué ci-dessous. Les connexions sont alors conservées comme décrit sous **Fichier**, sans chiffrement. Ce réglage s'applique aussi à votre propre Codex, qui devra se reconnecter à ses serveurs MCP.
+- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion ; sous Windows, votre propre Codex continue de chiffrer ses connexions.
 
-Les exécutions lancées par d'autres membres utilisent aussi cette connexion.
+Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
 
 Si un serveur de la configuration de l'agent demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime, par exemple :
 
@@ -208,7 +207,7 @@ Si un serveur de la configuration de l'agent demande encore une connexion, la tr
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
-La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`.
+La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`. Sous Windows, `mcp_oauth_credentials_store = "keyring"` dans votre configuration Codex empêche les exécutions de partager une connexion ; supprimez ce réglage ou choisissez `"auto"`.
 
 ## Nettoyage et conservation [#cleanup]
 

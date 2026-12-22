@@ -197,10 +197,9 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Codex가 MCP OAuth 로그인을 저장하는 위치는 런타임 컴퓨터에 따라 다릅니다.
 
 - **시스템 키체인**(macOS, 키링이 있는 Linux): 서버의 이름과 URL이 내 Codex와 같으면 실행도 같은 로그인을 씁니다. 한 번 로그인하면 이 컴퓨터의 모든 Codex 에이전트가 씁니다.
-- **파일**(키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 암호화되지 않으므로 읽을 수 있는 사람은 누구나 이 로그인을 쓸 수 있습니다.
-- **암호화된 파일**(Windows): Codex는 로그인을 Codex 홈 하나에서만 쓸 수 있게 암호화하므로 실행은 이 로그인을 쓸 수 없습니다. 실행끼리 로그인을 함께 쓰게 하려면 내 Codex의 `config.toml` 최상위에 `mcp_oauth_credentials_store = "file"`을 설정한 뒤 아래 방법으로 로그인하세요. 이후 로그인은 위의 "파일" 방식으로 저장되며 암호화되지 않습니다. 이 설정은 내 Codex에도 적용되므로 그 MCP 서버에 다시 로그인해야 합니다.
+- **파일**(Windows, 키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 암호화되지 않으므로 읽을 수 있는 사람은 누구나 이 로그인을 쓸 수 있습니다. Windows에서 내 Codex의 로그인은 계속 암호화됩니다.
 
-다른 멤버가 시작한 실행도 이 로그인을 씁니다.
+두 경우 모두 다른 멤버가 시작한 실행도 이 로그인을 씁니다.
 
 에이전트 구성에 있는 서버에 아직 로그인이 필요하면 실행 기록에 서버 이름과 런타임 컴퓨터에서 실행할 명령이 표시됩니다. 예:
 
@@ -208,7 +207,7 @@ Codex가 MCP OAuth 로그인을 저장하는 위치는 런타임 컴퓨터에 �
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
-로그인은 에이전트의 다음 실행부터 적용되며, 현재 실행에는 반영되지 않습니다. 브라우저가 없는 컴퓨터에서는 `--no-browser`를 붙이세요. 로그아웃하려면 같은 명령에서 `login`을 `logout`으로 바꾸세요.
+로그인은 에이전트의 다음 실행부터 적용되며, 현재 실행에는 반영되지 않습니다. 브라우저가 없는 컴퓨터에서는 `--no-browser`를 붙이세요. 로그아웃하려면 같은 명령에서 `login`을 `logout`으로 바꾸세요. Windows에서는 Codex 구성에 `mcp_oauth_credentials_store = "keyring"`을 설정하면 실행이 로그인을 함께 쓸 수 없으니, 이 설정을 지우거나 `"auto"`로 바꾸세요.
 
 ## 정리와 보존 [#cleanup]
 
