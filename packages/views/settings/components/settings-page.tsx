@@ -491,7 +491,13 @@ export function SettingsPage({
             "group/settings-header transition-[border-color] duration-150 ease-ui-out motion-reduce:transition-none",
             showTopChromeTitle ? "border-surface-border" : "border-transparent",
           )}
-          leading={v1Enabled || listCollapsed ? <CollapsedNavTrigger /> : false}
+          leading={
+            (v1Enabled ? Boolean(sidebar?.isCompact) : listCollapsed) ? (
+              <CollapsedNavTrigger />
+            ) : (
+              false
+            )
+          }
         >
           <div className={SETTINGS_HEADER_RAIL}>
             <div

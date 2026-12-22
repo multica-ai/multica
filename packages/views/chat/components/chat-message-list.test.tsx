@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -1094,16 +1093,24 @@ describe("ChatMessageList quick action direct send & shift-click edit", () => {
   }
 
   it("does not open a hover preview card or render a redundant heading", async () => {
-    const user = userEvent.setup();
     renderWithAction({ onQuickAction: vi.fn(), onEditQuickAction: vi.fn() });
 
     const chip = await screen.findByRole("button", { name: "Implement it" });
     expect(screen.queryByText("Follow-up questions")).toBeNull();
-    await user.hover(chip);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(screen.queryByText(legacyAction.prompt)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.pointerEnter(chip);
+      fireEvent.mouseEnter(chip);
+      fireEvent.mouseOver(chip);
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByText(legacyAction.prompt)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("wraps unbroken long labels cleanly without overflowing narrow panes", async () => {

@@ -3,7 +3,8 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
-import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
 import { Card } from "@multica/ui/components/ui/card";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
@@ -752,9 +753,12 @@ function useCommentMenuGroups({
   if (resolve) act.push({ key: "resolve", ...resolve });
   if (onPinToggle) {
     const pinned = !!entry.pinned_at;
-    act.push(pinned
-      ? { key: "pin", icon: <PinOff className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.unpin_action), onSelect: () => onPinToggle(entry.id, false) }
-      : { key: "pin", icon: <Pin className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.pin_action), onSelect: () => onPinToggle(entry.id, true) });
+    act.push({
+      key: "pin",
+      icon: <PinToggleIcon pinned={pinned} className="size-3.5" />,
+      label: pinned ? t(($) => $.comment.pin.unpin_action) : t(($) => $.comment.pin.pin_action),
+      onSelect: () => onPinToggle(entry.id, !pinned),
+    });
   }
   if (onCreateSubIssue && entry.comment_type === "comment") {
     act.push({

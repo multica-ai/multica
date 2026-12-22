@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { forwardRef, useImperativeHandle, useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { useDocDraftStore } from "@multica/core/docs";
+import { docKeys, useDocDraftStore } from "@multica/core/docs";
 import { getShortcutPlatform, isReservedShortcut } from "@multica/core/shortcuts";
 import type { Doc } from "@multica/core/types";
 import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
@@ -17,18 +17,34 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, live, collabState, editorProps, toastError, composerFocusCalls } = vi.hoisted(() => ({
-  editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
-  toastError: vi.fn(),
-  composerFocusCalls: [] as string[],
-  apiMock: {
-    getDoc: vi.fn(), listDocTree: vi.fn(),
-    listDocComments: vi.fn(), createDocComment: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
-  },
-  live: { answer: undefined as unknown },
-  collabState: { value: { mode: "checking" } as Record<string, unknown> },
-}));
-vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError: class extends Error {} }));
+const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditingOff, toastError, composerFocusCalls } = vi.hoisted(() => {
+  class ApiError extends Error {
+    constructor(
+      message: string,
+      public status: number,
+      public statusText = "",
+      public body?: unknown,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ApiError,
+    editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
+    editorMode: { buffered: false, consumeLiveAnswerOnCollab: false },
+    liveEditingOff: new Set<string>(),
+    toastError: vi.fn(),
+    composerFocusCalls: [] as string[],
+    apiMock: {
+      getDoc: vi.fn(), updateDoc: vi.fn(), listDocTree: vi.fn(),
+      listDocVersions: vi.fn(), getDocVersion: vi.fn(),
+      listDocComments: vi.fn(), createDocComment: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
+    },
+    live: { answer: undefined as unknown },
+    collabState: { value: { mode: "checking" } as Record<string, unknown> },
+  };
+});
+vi.mock("@multica/core/api", () => ({ api: apiMock, ApiError }));
 vi.mock("@multica/core/hooks", async (original) => ({
   ...await original<object>(), useWorkspaceId: () => "review-ws",
 }));
@@ -64,12 +80,35 @@ vi.mock("../../editor", () => ({
     selectionAction?: { onSelect: () => boolean | void };
   }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction }, ref) {
     const [text, setText] = useState(value ?? defaultValue);
-    const current = value !== undefined ? value : text;
+    const pending = useRef<string | null>(null);
+    const current = !editorMode.buffered && value !== undefined ? value : text;
     useImperativeHandle(ref, () => ({
       getMarkdown: () => current,
       clearContent: () => setText(""),
       focus: () => composerFocusCalls.push(placeholder ?? ""),
+      flushPendingUpdate: () => {
+        const md = pending.current;
+        pending.current = null;
+        return md;
+      },
     }));
+    if (editorMode.buffered) {
+      return (
+        <textarea
+          aria-label="Body"
+          value={text}
+          onChange={(event) => {
+            pending.current = event.target.value;
+            setText(event.target.value);
+          }}
+          onBlur={() => {
+            if (pending.current === null) return;
+            onUpdate?.(pending.current);
+            pending.current = null;
+          }}
+        />
+      );
+    }
     if (selectionAction) {
       editorProps.selectionAction = selectionAction;
       return (
@@ -98,13 +137,19 @@ vi.mock("../../editor", () => ({
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
 // The live session is still connecting by default: no editor yet.
-vi.mock("./use-doc-collab", () => ({ useDocCollab: () => collabState.value }));
+vi.mock("./use-doc-collab", () => ({
+  useDocCollab: () => {
+    if (editorMode.consumeLiveAnswerOnCollab) live.answer = undefined;
+    return collabState.value;
+  },
+}));
 vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
 vi.mock("./doc-live-session", () => ({
-  liveEditingOff: new Set(),
+  liveEditingOff,
   peekDocLive: () => live.answer,
   findDocSession: () => undefined,
-  prefetchDocLive: () => new Promise(() => {}),
+  prefetchDocLive: () =>
+    liveEditingOff.size > 0 ? Promise.resolve({ enabled: false }) : new Promise(() => {}),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../layout/breadcrumb-header", () => ({
@@ -132,8 +177,11 @@ let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
   composerFocusCalls.length = 0;
+  editorMode.buffered = false;
+  editorMode.consumeLiveAnswerOnCollab = false;
+  liveEditingOff.clear();
   useDocDraftStore.getState().clearDraft();
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   live.answer = { enabled: true, token: "t", document: "doc:runbook", expiresAt: "" };
   collabState.value = { mode: "checking" };
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [doc] });
@@ -142,7 +190,7 @@ beforeEach(() => {
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); qc.clear(); });
 
 function mount(content: string, children = <DocPage docId={doc.id} />) {
   apiMock.getDoc.mockResolvedValue({ ...doc, content });
@@ -534,4 +582,140 @@ it("repaints the draft highlight when moving selection between identical words i
     Object.defineProperty(globalThis, "Highlight", { value: origHighlight, configurable: true });
     Object.defineProperty(globalThis, "CSS", { value: origCss, configurable: true });
   }
+});
+
+it("renders the doc title as an auto-wrapping textarea that strips pasted newlines and blurs on Enter", async () => {
+  collabState.value = { mode: "solo" };
+  mount("Steps");
+
+  const title = (await screen.findByRole("textbox", { name: "Title" })) as HTMLTextAreaElement;
+  expect(title.tagName).toBe("TEXTAREA");
+  expect(title.maxLength).toBe(300);
+  expect(title.value).toBe(doc.title);
+
+  // Pasted multi-line text is flattened to a single paragraph.
+  fireEvent.change(title, { target: { value: "Line 1\n\nLine 2" } });
+  expect(title.value).toBe("Line 1 Line 2");
+  expect(title.parentElement?.getAttribute("data-replicated-value")).toBe("Line 1 Line 2");
+
+  // Enter while composing (IME) must not blur; plain Enter blurs without inserting a newline.
+  title.focus();
+  fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+  expect(document.activeElement).toBe(title);
+
+  fireEvent.keyDown(title, { key: "Enter" });
+  expect(document.activeElement).not.toBe(title);
+});
+
+describe("DocPage live-settle preservation", () => {
+  beforeEach(() => {
+    editorMode.consumeLiveAnswerOnCollab = true;
+    collabState.value = { mode: "solo" };
+  });
+
+  it("keeps the editor through a refetch after its session took the prefetched answer", async () => {
+    mount(doc.content);
+    const body = await screen.findByLabelText("Body");
+    apiMock.getDoc.mockResolvedValue({ ...doc, revision: 2, updatedAt: "2026-11-18T01:00:00Z" });
+    await act(async () => { await qc.invalidateQueries({ queryKey: docKeys.all("review-ws") }); });
+    expect(screen.getByLabelText("Body")).toBe(body);
+  });
+
+  it("keeps the editor when a save updates the doc", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    apiMock.updateDoc.mockImplementation(async (_id: string, { content }: { content?: string }) => {
+      const saved = { ...doc, content: content ?? doc.content, revision: 2 };
+      apiMock.getDoc.mockResolvedValue(saved);
+      return saved;
+    });
+    mount(doc.content);
+    const body = await screen.findByLabelText("Body");
+    fireEvent.change(body, { target: { value: "Steps, edited" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled());
+    await waitFor(() => expect(qc.getQueryData<Doc>(docKeys.detail("review-ws", "runbook"))?.revision).toBe(2));
+    expect(screen.getByLabelText("Body")).toBe(body);
+  });
+});
+
+describe("DocPage solo draft persistence (MUL-10424)", () => {
+  const storedBody = () => useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.content;
+
+  beforeEach(() => {
+    editorMode.buffered = true;
+    liveEditingOff.add("ws://collab.test/collab");
+    live.answer = undefined;
+    collabState.value = { mode: "solo" };
+    apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [] });
+  });
+
+  it("distinguishes solo editing from a rejected save and counts emoji once", async () => {
+    mount("🙂".repeat(65_536));
+    const body = await screen.findByLabelText("Body");
+    expect(screen.queryByText(/Live co-editing is off/)).toBeNull();
+    fireEvent.change(body, { target: { value: "🙂".repeat(65_536) + "a" } });
+    fireEvent.blur(body);
+    expect(await screen.findByText(/Live co-editing is off/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hands text typed inside the editor's pause to the draft when the page goes away", async () => {
+    mount(doc.content);
+    fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });
+    expect(storedBody()).toBeUndefined();
+
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(storedBody()).toBe("Steps and the last words");
+  });
+
+  it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const latest = { ...doc, content: "Steps from another editor", revision: 2 };
+    mount(doc.content);
+    apiMock.getDoc.mockResolvedValue(latest);
+    apiMock.updateDoc.mockRejectedValue(
+      new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+    );
+    const body = await screen.findByLabelText("Body");
+    fireEvent.change(body, { target: { value: "Edit before the conflict" } });
+    fireEvent.blur(body);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const reload = await screen.findByRole("button", { name: "Reload latest" });
+
+    fireEvent.change(body, { target: { value: "Edit typed after the conflict" } });
+    fireEvent.click(reload);
+
+    await waitFor(() => expect(storedBody()).toBe(latest.content));
+    expect(useDocDraftStore.getState().draft.entries["review-ws:runbook"]?.backup?.content).toBe(
+      "Edit typed after the conflict",
+    );
+  });
+
+  it("says why a doc refused as too long is not saved, and saves again once it is shorter", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    apiMock.updateDoc.mockRejectedValueOnce(
+      new ApiError("too long", 413, "Payload Too Large", {
+        code: "field_too_long", field: "content", max_chars: 65536, actual_chars: 65600,
+      }),
+    );
+    mount(doc.content);
+    const body = await screen.findByLabelText("Body");
+    fireEvent.change(body, { target: { value: "A doc grown past the limit" } });
+    fireEvent.blur(body);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Docs can be up to 65,536 characters; this one has 65,600. Changes aren't saved until you shorten it.",
+    );
+    expect(screen.queryByText("Saved")).toBeNull();
+
+    apiMock.updateDoc.mockResolvedValue({ ...doc, content: "Shorter", revision: 2 });
+    fireEvent.change(body, { target: { value: "Shorter" } });
+    fireEvent.blur(body);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2));
+  });
 });

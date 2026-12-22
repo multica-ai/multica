@@ -2,21 +2,17 @@
 
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useAuthStore } from "@multica/core/auth";
 import { configStore } from "@multica/core/config";
 import { getCurrentWsId } from "@multica/core/platform";
-import type { Agent, AgentConversationStarter, User } from "@multica/core/types";
+import type { Agent, AgentConversationStarter, AgentRuntime, User } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { signInForTest, signOutForTest } from "../../test/session";
-import {
-  AgentAdvancedSettings,
-  type AdvancedSection,
-} from "./agent-advanced-settings";
+import { AgentDetailInspector } from "./agent-detail-inspector";
+import { AgentAdvancedSettings, type AdvancedSection } from "./agent-advanced-settings";
 
-// Leaving General is driven through the real settings dialog; the other
-// sections and the execution pickers are stubs.
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: () => ({ data: undefined, isSuccess: false }),
@@ -46,6 +42,212 @@ vi.mock("./tabs/mcp-config-tab", () => ({ McpConfigTab: () => null }));
 vi.mock("./tabs/agent-apps-tab", () => ({ AgentAppsTab: () => null }));
 vi.mock("./tabs/qoder-agent-tab", () => ({ QoderAgentTab: () => null }));
 vi.mock("./tabs/runtime-config-tab", () => ({ RuntimeConfigTab: () => null }));
+
+const baseAgent = {
+  id: "agent-1",
+  workspace_id: "workspace-1",
+  name: "Lambda",
+  description: "Coding agent",
+  runtime_id: "runtime-1",
+  avatar_url: null,
+  conversation_starters: [],
+  max_concurrent_tasks: 1,
+} as unknown as Agent;
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+function renderInspector({
+  agent = baseAgent,
+  runtime = null,
+  onUpdate,
+}: {
+  agent?: Agent;
+  runtime?: AgentRuntime | null;
+  onUpdate?: (id: string, data: Record<string, unknown>) => Promise<void>;
+} = {}) {
+  const spy = vi.fn(onUpdate ?? (async (_id: string, _data: Record<string, unknown>) => {}));
+  renderWithI18n(
+    <AgentDetailInspector
+      agent={agent}
+      runtime={runtime}
+      runtimes={[]}
+      members={[]}
+      currentUserId="user-1"
+      canEdit
+      onUpdate={spy}
+    />,
+  );
+  return spy;
+}
+
+describe("AgentDetailInspector profile", () => {
+  const initial = { ...baseAgent, description: "Old description" } as unknown as Agent;
+  let setAgent: (patch: Partial<Agent>) => void;
+
+  function renderProfileHarness(onUpdate: (id: string, data: Record<string, unknown>) => Promise<void>) {
+    function Harness() {
+      const [agent, set] = useState(initial);
+      setAgent = (patch) => act(() => set((current) => ({ ...current, ...patch })));
+      return (
+        <AgentDetailInspector
+          agent={agent}
+          runtime={null}
+          runtimes={[]}
+          members={[]}
+          currentUserId="user-1"
+          canEdit
+          onUpdate={onUpdate}
+        />
+      );
+    }
+    renderWithI18n(<Harness />);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    signInForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+    signOutForTest();
+    vi.useRealTimers();
+  });
+
+  it("saves a rename without writing back a description changed elsewhere", async () => {
+    const onUpdate = vi.fn(async () => {});
+    renderProfileHarness(onUpdate);
+
+    setAgent({ description: "New description" });
+    expect(screen.getByLabelText("Description")).toHaveValue("New description");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mu" } });
+    await advance(1000);
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith("agent-1", { name: "Mu" });
+  });
+
+  it("keeps the typed name when an optimistic save is rolled back", async () => {
+    renderProfileHarness(async (_id, data) => {
+      setAgent(data);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      setAgent({ name: "Lambda" });
+    });
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mu" } });
+    await advance(1000);
+
+    expect(screen.getByLabelText("Name")).toHaveValue("Mu");
+  });
+});
+
+// The description counter, the autosave gate and the server all count Unicode
+// code points. 128 emoji are 256 UTF-16 units, which the old `description.length`
+// gate refused to save while the counter read 128 / 255.
+describe("AgentDetailInspector description limit", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    signInForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+    signOutForTest();
+    vi.useRealTimers();
+  });
+
+  it("saves 128 emoji: counter and autosave both count code points", async () => {
+    const onUpdate = renderInspector();
+    const value = "😀".repeat(128);
+
+    fireEvent.change(screen.getByLabelText("Description"), {
+      target: { value },
+    });
+
+    expect(screen.getByText("128 / 255")).toBeInTheDocument();
+    await advance(1000);
+    expect(onUpdate).toHaveBeenCalledWith("agent-1", { description: value });
+  });
+
+  it("does not save 256 emoji and says by how much it is over", async () => {
+    const onUpdate = renderInspector();
+
+    fireEvent.change(screen.getByLabelText("Description"), {
+      target: { value: "😀".repeat(256) },
+    });
+
+    expect(screen.getByText(/256 \/ 255/)).toHaveClass("text-destructive");
+    await advance(1200);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("has no UTF-16 maxLength on the textarea", () => {
+    renderInspector();
+    expect(screen.getByLabelText("Description")).not.toHaveAttribute("maxlength");
+  });
+});
+
+describe("AgentDetailInspector conversation starters", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    configStore.getState().setAgentConversationStartersSupported(true);
+    signInForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+    signOutForTest();
+    act(() => {
+      configStore.getState().setAgentConversationStartersSupported(false);
+    });
+    vi.useRealTimers();
+  });
+
+  it("lives in the profile beside a new-chat preview", () => {
+    renderInspector();
+
+    expect(screen.getByText("Conversation starters")).toBeInTheDocument();
+    expect(screen.getByText("Using 3 built-in suggestions")).toBeInTheDocument();
+    expect(screen.getByText("New chat preview")).toBeInTheDocument();
+    expect(screen.getByText("Chat with Lambda")).toBeInTheDocument();
+  });
+
+  it("autosaves once a starter is complete, and not before", async () => {
+    const onUpdate = renderInspector();
+
+    fireEvent.click(screen.getByRole("button", { name: "Customize" }));
+    fireEvent.change(screen.getByLabelText("Suggestion 1 label"), {
+      target: { value: "Review my PR" },
+    });
+    await advance(1000);
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Suggestion 1 prompt"), {
+      target: { value: "Review it." },
+    });
+    await advance(1000);
+
+    expect(onUpdate).toHaveBeenCalledWith("agent-1", {
+      conversation_starters: [{ label: "Review my PR", prompt: "Review it." }],
+    });
+  });
+
+  it("offers starters and a chat preview for a Qoder agent", () => {
+    renderInspector({
+      runtime: { id: "runtime-1", provider: "qoder_cloud" } as AgentRuntime,
+    });
+
+    expect(screen.getByText("Conversation starters")).toBeInTheDocument();
+    expect(screen.getByText("New chat preview")).toBeInTheDocument();
+  });
+
+  it("omits the editor on a backend that does not persist starters", () => {
+    configStore.getState().setAgentConversationStartersSupported(false);
+    renderInspector();
+
+    expect(screen.queryByText("Conversation starters")).toBeNull();
+    expect(screen.getByText("What can you help with?")).toBeInTheDocument();
+  });
+});
 
 function makeAgent(
   id: string,
@@ -109,13 +311,17 @@ function renderSettings(agent = makeAgent("agent-1"), onUpdate?: Update) {
 }
 
 async function startStarter(
-  user: ReturnType<typeof userEvent.setup>,
+  _user: ReturnType<typeof userEvent.setup>,
   { complete }: { complete: boolean },
 ) {
-  await user.click(screen.getByRole("button", { name: "Customize" }));
-  await user.type(screen.getByLabelText("Suggestion 1 label"), "Review");
+  fireEvent.click(screen.getByRole("button", { name: "Customize" }));
+  fireEvent.change(screen.getByLabelText("Suggestion 1 label"), {
+    target: { value: "Review" },
+  });
   if (complete) {
-    await user.type(screen.getByLabelText("Suggestion 1 prompt"), "Check it");
+    fireEvent.change(screen.getByLabelText("Suggestion 1 prompt"), {
+      target: { value: "Check it" },
+    });
   }
 }
 
@@ -126,13 +332,17 @@ const reviewStarter = {
   conversation_starters: [{ label: "Review", prompt: "Check it" }],
 };
 
+const flushAutosave = () => act(() => vi.advanceTimersByTimeAsync(900));
+
 describe("AgentDetailInspector leaving General", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     configStore.getState().setAgentConversationStartersSupported(true);
     signInForTest();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     signOutForTest();
     act(() => {
@@ -249,9 +459,8 @@ describe("AgentDetailInspector leaving General", () => {
     await user.click(screen.getByRole("button", { name: "Edit suggestion 1" }));
     const prompt = screen.getByLabelText("Suggestion 1 prompt");
     await user.type(prompt, " it");
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), {
-      timeout: 2000,
-    });
+    await flushAutosave();
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
 
     // Back to the saved value while "Check it" is still saving, then leave.
     await user.type(prompt, "{Backspace}{Backspace}{Backspace}");
@@ -329,9 +538,8 @@ describe("AgentDetailInspector leaving General", () => {
     await user.click(screen.getByRole("button", { name: "Edit suggestion 1" }));
     const prompt = screen.getByLabelText("Suggestion 1 prompt");
     await user.type(prompt, " it");
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), {
-      timeout: 2000,
-    });
+    await flushAutosave();
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     // Queued behind the save in flight, then the user signs out.
     await user.type(prompt, " again");
     await user.keyboard("{Escape}");
@@ -367,9 +575,8 @@ describe("AgentDetailInspector leaving General", () => {
 
     await startStarter(user, { complete: true });
     await user.type(screen.getByLabelText("Suggestion 1 prompt"), " ");
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), {
-      timeout: 2000,
-    });
+    await flushAutosave();
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     // The page applies the optimistic patch, then the trimmed response.
     rerender({
       agent: makeAgent("agent-1", [{ label: "Review", prompt: "Check it " }]),
@@ -470,7 +677,8 @@ describe("AgentDetailInspector leaving General", () => {
       const expected = field === "starters" ? "Check it" : "LambdaX";
       const label = field === "starters" ? "Suggestion 1 prompt" : "Name";
       const cache = screen.getByTestId("cache");
-      await waitFor(() => expect(cache).toHaveTextContent(expected), { timeout: 2500 });
+      await flushAutosave();
+      await waitFor(() => expect(cache).toHaveTextContent(expected));
       await act(async () => fail());
       await waitFor(() => expect(cache).not.toHaveTextContent(expected));
       expect(screen.queryByLabelText(label)).toHaveValue(expected);
@@ -481,9 +689,10 @@ describe("AgentDetailInspector leaving General", () => {
     const user = userEvent.setup();
     const { update, rerender } = renderSettings();
     await user.type(screen.getByLabelText("Name"), "X ");
+    await flushAutosave();
     await waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith(
       "agent-1", { name: "LambdaX" },
-    ), { timeout: 2500 });
+    ));
     rerender({ agent: { ...makeAgent("agent-1"), name: "LambdaX" } });
     rerender({ agent: { ...makeAgent("agent-1"), name: "Theirs" } });
     await user.keyboard("{Escape}");
@@ -501,7 +710,8 @@ describe("AgentDetailInspector leaving General", () => {
         if (scenario === "undo before rejection") throw new Error("Rejected");
       });
       await startStarter(user, { complete: true });
-      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      await flushAutosave();
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
       // The optimistic cache now contains the starter in the outgoing request.
       rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
       if (scenario === "space during save") {
@@ -531,7 +741,8 @@ describe("AgentDetailInspector leaving General", () => {
     });
 
     await startStarter(user, { complete: true });
-    await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+    await flushAutosave();
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
     await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
     await act(async () => finish());
@@ -555,7 +766,8 @@ describe("AgentDetailInspector leaving General", () => {
         if (!accepted) throw new Error("Rejected");
       });
       await startStarter(user, { complete: true });
-      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      await flushAutosave();
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
       rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
       await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));
       await user.keyboard("{Escape}");
@@ -605,7 +817,7 @@ describe("AgentDetailInspector leaving General", () => {
     await waitFor(() => expect(cache).toHaveTextContent(/^LambdaX$/));
     await user.type(name, "Y");
     // Keep focus on the name. The 650ms debounce queues the second save.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 750)); });
+    await flushAutosave();
     expect(update).toHaveBeenCalledTimes(1);
     await act(async () => fail[0]!());
     await waitFor(() => expect(cache).toHaveTextContent(/^LambdaXY$/));
@@ -632,7 +844,8 @@ describe("AgentDetailInspector leaving General", () => {
         if (!accepted) throw new Error("Rejected");
       });
       await startStarter(user, { complete: true });
-      await waitFor(() => expect(update).toHaveBeenCalledTimes(1), { timeout: 2500 });
+      await flushAutosave();
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
       rerender({ agent: makeAgent("agent-1", reviewStarter.conversation_starters) });
       if (undo) {
         await user.click(screen.getByRole("button", { name: "Remove suggestion 1" }));

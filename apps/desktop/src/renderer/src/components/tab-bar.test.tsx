@@ -201,9 +201,14 @@ describe("TabBar hover action buttons", () => {
       { id: "tA", url: "/acme/issues", title: "Issues", pinned: true },
       { id: "tB", url: "/acme/projects", title: "Projects", pinned: false },
     ];
-    const { getAllByLabelText } = render(<TabBar />);
-    expect(getAllByLabelText("Unpin tab")).toHaveLength(1);
-    expect(getAllByLabelText("Pin tab")).toHaveLength(1);
+    const { getAllByLabelText, container } = render(<TabBar />);
+    const unpinButtons = getAllByLabelText("Unpin tab");
+    const pinButtons = getAllByLabelText("Pin tab");
+    expect(unpinButtons).toHaveLength(1);
+    expect(pinButtons).toHaveLength(1);
+    expect(unpinButtons[0].querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+    expect(pinButtons[0].querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "false");
+    expect(container.querySelector(".icon-pin-off")).toBeNull();
   });
 
   it("clicking the Pin button calls togglePin for the tab", () => {
@@ -794,9 +799,27 @@ describe("TabBar context menu", () => {
 
     const { findByText, getByLabelText, queryByText } = render(<TabBar />);
     fireEvent.contextMenu(getByLabelText("Issues"));
-    await findByText("Pin tab");
+    const pinItem = await findByText("Pin tab");
 
+    expect(pinItem.closest('[role="menuitem"]')?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute(
+      "data-pinned",
+      "false",
+    );
     expect(queryByText("Open as new window")).toBeNull();
+  });
+
+  it("renders the unified PinToggleIcon state in the pinned tab context menu", async () => {
+    state.byWorkspace.acme.tabs = [
+      { id: "tA", url: "/acme/issues", title: "Issues", pinned: true },
+    ];
+
+    const { findByText, getByLabelText } = render(<TabBar />);
+    fireEvent.contextMenu(getByLabelText(/Issues/));
+    const unpinItem = await findByText("Unpin tab");
+    const menuItem = unpinItem.closest('[role="menuitem"]');
+
+    expect(menuItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+    expect(menuItem?.querySelector(".icon-pin-off")).toBeNull();
   });
 
   it("closes other tabs from the context menu", async () => {

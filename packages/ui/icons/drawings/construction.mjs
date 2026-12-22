@@ -75,4 +75,4 @@ export function head(x, y, dir, depth, half) {
 }
 
 export const S = 'fill="currentColor" stroke="none"';
-export const dot = (x, y, r = 1.15) => `<circle ${S} cx="${x}" cy="${y}" r="${r}"/>`;
+export const dot = (x, y, r = 1.25) => `<circle ${S} cx="${x}" cy="${y}" r="${r}"/>`;

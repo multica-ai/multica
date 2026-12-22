@@ -144,7 +144,7 @@ export function TimezonePicker({
                 onChange(tz);
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 {isSelected && (

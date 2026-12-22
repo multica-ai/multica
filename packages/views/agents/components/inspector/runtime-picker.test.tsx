@@ -242,4 +242,22 @@ describe("RuntimePicker (agent settings)", () => {
     expect(screen.getByRole("button", { name: /^Claude/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Codex/ })).toBeTruthy();
   });
+
+  it("stacks level-1 machine rows above the gliding MenuHighlight pill", () => {
+    renderPicker();
+    openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Back to machines" }));
+
+    const machineRow = screen.getByRole("button", {
+      name: /^Jiayuan's MacBook Pro/,
+    });
+    expect(machineRow.className).toContain("relative");
+    expect(machineRow.className).toContain("in-data-[menu-gliding]:bg-transparent");
+    expect(machineRow.className).toContain("in-data-[menu-gliding]:hover:bg-transparent");
+
+    const pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']");
+    expect(pill).not.toBeNull();
+    expect(pill?.className).toContain("-z-10");
+    expect(pill?.parentElement?.className).toContain("isolate");
+  });
 });
