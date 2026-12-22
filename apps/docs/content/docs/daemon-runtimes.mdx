@@ -192,6 +192,23 @@ Both commands run in a login folder kept next to the agent's login file, so they
 
 The login applies from the agent's next run, which collects it from the login folder before it starts; the current run does not pick it up. To use a login file of your own instead, set `CURSOR_MCP_AUTH_SOURCE` in the agent's environment variables to an absolute path to an `mcp-auth.json` or the Cursor project directory containing it; it takes priority over the per-agent file. Two runs of one agent that refresh the same token at the same moment can still sign each other out; log in again if that happens.
 
+### Codex MCP logins [#codex-mcp-login]
+
+Where Codex keeps an MCP OAuth login depends on the runtime's computer:
+
+- **System keychain** (macOS, and Linux with a keyring): runs use the same login as your own Codex when the server has the same name and URL in both. One login covers every Codex agent on that computer.
+- **File** (Windows, Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is not encrypted, so anyone who can read it can use the login; on Windows, your own Codex keeps encrypting its logins.
+
+Either way, runs that other members trigger use the login too.
+
+If a server in the agent's configuration still needs a login, the run's transcript says which one and gives the command to run on the runtime's computer, for example:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+The login applies from the agent's next run; the current run does not pick it up. Add `--no-browser` on a computer without a browser. To log out, run the same command with `logout` instead of `login`. On Windows, `mcp_oauth_credentials_store = "keyring"` in your Codex configuration prevents runs from sharing a login; remove it or set it to `"auto"`.
+
 ## Cleanup and retention [#cleanup]
 
 The daemon runs its first cleanup about 30 seconds after starting, then every 2 hours. Directories in use by a running run are never cleaned. `multica daemon disk-usage` shows usage per workspace or per run. The durations below are defaults; the matching `MULTICA_GC_*` variables are in [Environment variables](/environment-variables#gc).
@@ -253,6 +270,7 @@ On Linux and macOS, the daemon recognizes a run's processes by the runtime's pro
 | Hermes session records | `hermes-sessions/` in the Multica config directory (default `~/.multica`; `~/.multica/profiles/<name>` for a named profile) | Removed after 14 days unused |
 | Hermes memory (one per agent) | `hermes-state/` in the same directory | Removed after 90 days unused |
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |
+| Codex MCP logins (one per agent) | `.codex-mcp-auth/` in the workspaces root | Kept |
 | Each run's private temporary directory (`TMPDIR`) | `multica-task-*` in the system temp directory | Removed when the run ends; if the daemon was killed, a later cleanup removes it |
 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.

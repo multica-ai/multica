@@ -1226,6 +1226,11 @@ jobs:
         # the failed cleanup keeps .task_lock (without it the directory reads
         # as a pre-lock leftover and stops being reclaimable on liveness), and
         # the next cycle removes the directory once the handle closes.
+        #
+        # Codex MCP logins (MUL-11909): runs share an agent's login through a
+        # hard-linked file and a linked lock directory, which is a junction on
+        # a host without symlink rights. Only Windows proves that a correct
+        # junction is recognized and kept while other runs use it.
         run: |
           $run = @(
             '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir|TestPrepareLocalWorktreeThroughJunction$)'
@@ -1233,6 +1238,7 @@ jobs:
             '^TestCursorManaged'
             '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
             '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
+            '^Test(CodexMcp|PrepareCodexMcpLogin)'
           ) -join '|'
           go test ./internal/daemon/execenv -v -run $run -count=1 -timeout=10m
 
@@ -1260,12 +1266,16 @@ jobs:
         # was refused as "not owned by the active task" and every follow-up
         # silently lost its workdir. The internal/util step covers the strict
         # resolver itself; the ubuntu backend job covers the symlink shapes.
+        #
+        # Codex MCP login command (MUL-11909): users paste it into their own
+        # PowerShell session, so a real host proves CODEX_HOME is restored.
         run: |
           $run = @(
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
             '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$'
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
             '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
+            '^TestCodexMcpLogin'
           ) -join '|'
           go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 

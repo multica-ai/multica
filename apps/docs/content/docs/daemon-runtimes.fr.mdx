@@ -192,6 +192,23 @@ Les deux commandes s'exécutent dans un dossier de connexion conservé à côté
 
 La connexion s'applique à partir de l'exécution suivante de l'agent, qui la récupère dans le dossier de connexion avant de démarrer ; l'exécution en cours ne la prend pas en compte. Pour utiliser votre propre fichier de connexion, définissez `CURSOR_MCP_AUTH_SOURCE` dans les variables d'environnement de l'agent avec le chemin absolu d'un `mcp-auth.json` ou du répertoire de projet Cursor qui le contient ; il est prioritaire sur le fichier par agent. Deux exécutions d'un même agent qui rafraîchissent le même jeton au même moment peuvent encore se déconnecter l'une l'autre ; reconnectez-vous si cela arrive.
 
+### Connexions MCP de Codex [#codex-mcp-login]
+
+L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du runtime :
+
+- **Trousseau du système** (macOS, et Linux avec un trousseau) : les exécutions utilisent la même connexion que votre propre Codex si le serveur y a le même nom et la même URL. Une seule connexion suffit pour tous les agents Codex de cet ordinateur.
+- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion ; sous Windows, votre propre Codex continue de chiffrer ses connexions.
+
+Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
+
+Si un serveur de la configuration de l'agent demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime, par exemple :
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`. Sous Windows, `mcp_oauth_credentials_store = "keyring"` dans votre configuration Codex empêche les exécutions de partager une connexion ; supprimez ce réglage ou choisissez `"auto"`.
+
 ## Nettoyage et conservation [#cleanup]
 
 Le daemon fait un premier nettoyage environ 30 secondes après son démarrage, puis toutes les 2 heures. Les répertoires utilisés par une exécution en cours ne sont jamais nettoyés. `multica daemon disk-usage` affiche l'occupation par espace de travail ou par exécution. Les durées ci-dessous sont les valeurs par défaut ; les variables `MULTICA_GC_*` correspondantes figurent dans [Variables d'environnement](/environment-variables#gc).
@@ -253,6 +270,7 @@ Sous Linux et macOS, le daemon reconnaît les processus d'une exécution à leur
 | Historiques de session Hermes | `hermes-sessions/` dans le répertoire de configuration Multica (par défaut `~/.multica` ; `~/.multica/profiles/<name>` pour un profil nommé) | Supprimés après 14 jours sans usage |
 | Mémoire Hermes (une par agent) | `hermes-state/` dans le même répertoire | Supprimée après 90 jours sans usage |
 | Connexions MCP de Cursor (une par agent) | `cursor-mcp-auth/` dans le même répertoire | Conservées |
+| Connexions MCP de Codex (une par agent) | `.codex-mcp-auth/` à la racine des espaces de travail | Conservées |
 | Répertoire temporaire privé de chaque exécution (`TMPDIR`) | `multica-task-*` dans le répertoire temporaire du système | Supprimé à la fin de l'exécution ; si le daemon a été tué, un nettoyage ultérieur s'en charge |
 
 Les exécutions Hermes liées à une tâche ou à un chat utilisent le répertoire persistant de leur conversation comme `HERMES_HOME` isolé, avec un fichier `state.db` ordinaire et ses journaux SQLite à l’intérieur. Cette disposition fonctionne aussi bien avec l’ACP exécuté dans le processus qu’avec l’ACP passant par la Gateway. Les historiques existants sont réutilisés et les historiques locaux sont migrés avant l’exécution suivante.

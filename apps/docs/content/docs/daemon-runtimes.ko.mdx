@@ -192,6 +192,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 로그인은 에이전트의 다음 실행부터 적용되며(그 실행이 시작 전에 로그인 디렉터리에서 로그인을 가져옵니다), 현재 실행에는 반영되지 않습니다. 내 로그인 파일을 쓰려면 에이전트 환경 변수에서 `CURSOR_MCP_AUTH_SOURCE`를 `mcp-auth.json` 또는 그 파일이 있는 Cursor 프로젝트 디렉터리의 절대 경로로 설정하세요. 에이전트별 파일보다 우선합니다. 같은 에이전트의 두 실행이 같은 토큰을 동시에 갱신하면 서로를 로그아웃시킬 수 있으니, 그럴 때는 다시 로그인하세요.
 
+### Codex MCP 로그인 [#codex-mcp-login]
+
+Codex가 MCP OAuth 로그인을 저장하는 위치는 런타임 컴퓨터에 따라 다릅니다.
+
+- **시스템 키체인**(macOS, 키링이 있는 Linux): 서버의 이름과 URL이 내 Codex와 같으면 실행도 같은 로그인을 씁니다. 한 번 로그인하면 이 컴퓨터의 모든 Codex 에이전트가 씁니다.
+- **파일**(Windows, 키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 암호화되지 않으므로 읽을 수 있는 사람은 누구나 이 로그인을 쓸 수 있습니다. Windows에서 내 Codex의 로그인은 계속 암호화됩니다.
+
+두 경우 모두 다른 멤버가 시작한 실행도 이 로그인을 씁니다.
+
+에이전트 구성에 있는 서버에 아직 로그인이 필요하면 실행 기록에 서버 이름과 런타임 컴퓨터에서 실행할 명령이 표시됩니다. 예:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+로그인은 에이전트의 다음 실행부터 적용되며, 현재 실행에는 반영되지 않습니다. 브라우저가 없는 컴퓨터에서는 `--no-browser`를 붙이세요. 로그아웃하려면 같은 명령에서 `login`을 `logout`으로 바꾸세요. Windows에서는 Codex 구성에 `mcp_oauth_credentials_store = "keyring"`을 설정하면 실행이 로그인을 함께 쓸 수 없으니, 이 설정을 지우거나 `"auto"`로 바꾸세요.
+
 ## 정리와 보존 [#cleanup]
 
 데몬은 시작하고 약 30초 뒤에 처음 정리하고, 그 뒤로는 2시간마다 정리합니다. 진행 중인 실행이 쓰는 디렉터리는 정리하지 않습니다. `multica daemon disk-usage`로 워크스페이스별, 실행별 사용량을 볼 수 있습니다. 아래 기간은 기본값이며 해당 `MULTICA_GC_*` 변수는 [환경 변수](/environment-variables#gc)에 있습니다.
@@ -253,6 +270,7 @@ Linux와 macOS에서 데몬은 런타임의 프로세스 그룹과 프로세스�
 | Hermes 세션 기록 | Multica 설정 디렉터리(기본값 `~/.multica`, 이름 있는 프로필은 `~/.multica/profiles/<name>`)의 `hermes-sessions/` | 14일 동안 쓰지 않으면 삭제 |
 | Hermes 메모리(에이전트마다 하나) | 같은 디렉터리의 `hermes-state/` | 90일 동안 쓰지 않으면 삭제 |
 | Cursor MCP 로그인(에이전트마다 하나) | 같은 디렉터리의 `cursor-mcp-auth/` | 보존 |
+| Codex MCP 로그인(에이전트마다 하나) | 워크스페이스 루트의 `.codex-mcp-auth/` | 보존 |
 | 실행마다 쓰는 전용 임시 디렉터리(`TMPDIR`) | 시스템 임시 디렉터리의 `multica-task-*` | 실행이 끝나면 삭제. 데몬이 강제 종료된 경우 이후 정리에서 삭제 |
 
 Hermes의 태스크 및 채팅 실행은 대화의 영구 디렉터리를 격리된 `HERMES_HOME`으로 사용하며, 일반 파일인 `state.db`와 SQLite 저널을 그 안에 둡니다. 이 구조는 기존의 프로세스 내 ACP와 Gateway 기반 ACP를 모두 지원합니다. 기존 세션 기록은 그대로 재사용하고, 실행 로컬 디렉터리의 기록은 다음 실행 전에 이전합니다.

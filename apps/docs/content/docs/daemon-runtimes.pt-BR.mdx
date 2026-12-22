@@ -192,6 +192,23 @@ Ambos os comandos rodam em uma pasta de login mantida ao lado do arquivo de logi
 
 O login passa a valer a partir da próxima execução do agente, que o coleta da pasta de login antes de iniciar; a execução atual não o aproveita. Para usar um arquivo de login seu em vez disso, defina `CURSOR_MCP_AUTH_SOURCE` nas variáveis de ambiente do agente com o caminho absoluto para um `mcp-auth.json` ou para o diretório de projeto do Cursor que o contém; ele tem prioridade sobre o arquivo por agente. Duas execuções de um mesmo agente que renovem o mesmo token exatamente no mesmo instante ainda podem desconectar uma à outra; faça login novamente se isso acontecer.
 
+### Logins MCP do Codex [#codex-mcp-login]
+
+O local onde o Codex guarda um login OAuth de MCP depende do computador do runtime:
+
+- **Chaveiro do sistema** (macOS, e Linux com um chaveiro): as execuções usam o mesmo login do seu próprio Codex quando o servidor tem o mesmo nome e a mesma URL nos dois. Um único login vale para todos os agentes Codex naquele computador.
+- **Arquivo** (Windows, Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. O arquivo não é criptografado, então quem puder lê-lo pode usar o login; no Windows, o seu próprio Codex continua criptografando os logins dele.
+
+Nos dois casos, execuções disparadas por outros membros também usam o login.
+
+Se um servidor da configuração do agente ainda precisar de login, a transcrição da execução informa qual servidor e fornece o comando para executar no computador do runtime, por exemplo:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`. No Windows, `mcp_oauth_credentials_store = "keyring"` na sua configuração do Codex impede que as execuções compartilhem um login; remova essa configuração ou defina-a como `"auto"`.
+
 ## Limpeza e retenção [#cleanup]
 
 O daemon executa sua primeira limpeza cerca de 30 segundos após iniciar e, depois, a cada 2 horas. Diretórios em uso por uma execução em andamento nunca são limpos. `multica daemon disk-usage` mostra o uso por espaço de trabalho ou por execução. As durações abaixo são os padrões; as variáveis `MULTICA_GC_*` correspondentes estão em [Variáveis de ambiente](/environment-variables#gc).
@@ -253,6 +270,7 @@ No Linux e no macOS, o daemon reconhece os processos de uma execução pelo grup
 | Registros de sessão do Hermes | `hermes-sessions/` no diretório de configuração do Multica (padrão `~/.multica`; `~/.multica/profiles/<name>` para um perfil nomeado) | Removidos após 14 dias sem uso |
 | Memória do Hermes (uma por agente) | `hermes-state/` no mesmo diretório | Removida após 90 dias sem uso |
 | Logins MCP do Cursor (um por agente) | `cursor-mcp-auth/` no mesmo diretório | Mantidos |
+| Logins MCP do Codex (um por agente) | `.codex-mcp-auth/` na raiz dos workspaces | Mantidos |
 | Diretório temporário privado de cada execução (`TMPDIR`) | `multica-task-*` no diretório temporário do sistema | Removido quando a execução termina; se o daemon foi encerrado à força, uma limpeza posterior o remove |
 
 Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa como um `HERMES_HOME` isolado, com um `state.db` regular e seus journals SQLite dentro dele. Isso funciona tanto com ACP em processo quanto com Hermes via gateway. Armazenamentos de sessão existentes são reutilizados, e o histórico local da execução é migrado antes de a próxima execução começar.
