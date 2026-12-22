@@ -173,7 +173,8 @@
       "search": "Buscar zonas horarias..."
     },
     "sticky_comment_bar": {
-      "title": "Fijar la barra de comentarios abajo"
+      "title": "Fijar la barra de comentarios abajo",
+      "short_hint": "Fijar barra de comentarios abajo"
     },
     "running_agent_reply": {
       "title": "Al responder a un agente en ejecución",
@@ -189,9 +190,10 @@
     },
     "auto_fold_comments": {
       "title": "Plegar comentarios largos automáticamente",
-      "hint": "Contrae los comentarios largos anteriores para mantener la línea de tiempo legible. El último comentario, los fijados y el comentario enlazado permanecen expandidos."
+      "hint": "Contrae los comentarios largos anteriores para mantener la línea de tiempo legible. El último comentario, los fijados y el comentario enlazado permanecen expandidos.",
+      "short_hint": "Mantener hilos largos compactos"
     },
-    "comments_title": "Comentarios",
+    "comments_title": "Comentarios y debates",
     "issue_fields": {
       "field": "Campo",
       "manual": "Creación manual",
@@ -199,11 +201,16 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
-    "region_title": "Idioma y región",
+    "region_title": "Idioma y hora",
     "auto_fold_agent_handoffs": {
       "title": "Contraer pases internos del equipo",
-      "hint": "Contrae los pases intermedios entre agentes en la cronología. El primer comentario, las menciones a personas, preguntas, ejecuciones activas o fallidas y la respuesta final permanecen desplegados."
-    }
+      "hint": "Contrae los pases intermedios entre agentes en la cronología. El primer comentario, las menciones a personas, preguntas, ejecuciones activas o fallidas y la respuesta final permanecen desplegados.",
+      "short_hint": "Ocultar traspasos intermedios"
+    },
+    "chat_agents_title": "Chat y agentes",
+    "issues_section_title": "Incidencias",
+    "reset_fields": "Restablecer",
+    "issue_fields_short_hint": "El resto queda en el menú ⋯"
   },
   "appearance": {
     "reset": "Restablecer valores predeterminados",
@@ -727,19 +734,21 @@
       "properties": "Propiedades",
       "quick_actions": "Acciones rápidas",
       "plugins": "Plugins",
-      "mcp": "MCP",
+      "mcp": "Herramientas MCP compartidas",
       "billing": "Facturación",
       "channels": "Mensajería",
       "code": "Código",
-      "workflows": "Flujos de trabajo",
+      "workflows": "Flujos y estados",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Acceso para desarrolladores",
+      "taxonomy": "Etiquetas y propiedades"
     },
     "groups": {
       "personal": "Personal",
       "workspace": "Espacio de trabajo",
-      "issues": "Configuración de tareas",
-      "connections": "Conexiones y extensiones",
+      "issues": "Incidencias",
+      "connections": "Integraciones",
       "device": "Aplicación de escritorio"
     },
     "navigate": "Ir a la página de configuración",
@@ -1056,7 +1065,8 @@
       "toast_disconnect_failed": "Error al desvincular la identidad de GitHub",
       "toast_not_configured": "La integración con GitHub no está configurada en esta instancia",
       "toast_save_failed": "Error al guardar la identidad Git"
-    }
+    },
+    "email_label": "Correo electrónico"
   },
   "notifications": {
     "title": "Bandeja de entrada",
@@ -1719,7 +1729,8 @@
       "waiting_logs": "Esperando logs…",
       "reconnect_failed": "No se ha podido reconectar el daemon",
       "try_again_moment": "Inténtalo de nuevo en un momento.",
-      "try_again": "Inténtalo de nuevo."
+      "try_again": "Inténtalo de nuevo.",
+      "copy_diagnostics": "Copiar"
     },
     "errors": {
       "not_found_title": "Esta página no existe",
@@ -1980,7 +1991,9 @@
       "upgrade_action": "Cambiar ahora",
       "toast_updated": "Modo de identidad Git actualizado",
       "toast_failed": "Error al actualizar el modo de identidad Git"
-    }
+    },
+    "apps_pointer_text": "¿Buscas Gmail, Linear o Notion? Las apps externas están en Aplicaciones conectadas.",
+    "apps_pointer_action": "Abrir apps"
   },
   "layout": {
     "read_only": {
@@ -2693,5 +2706,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sin clave",
     "endpoint_hint": "Pega esta URL en cualquier cliente MCP estándar (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline o harnesses propios) para autorizar desde el navegador.",
     "quick_setup_title": "Configuración rápida por cliente"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clientes externos (MCP)",
+      "tokens": "Tokens de API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Etiquetas de incidencias",
+      "skill_labels": "Etiquetas de skills",
+      "properties": "Propiedades"
+    }
   }
 }

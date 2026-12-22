@@ -45,6 +45,9 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
   SettingsTab,
 } from "./settings-layout";
 
@@ -88,7 +91,7 @@ export function NotificationsTab() {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
-  const { data } = useQuery(notificationPreferenceOptions(wsId));
+  const { data, isLoading } = useQuery(notificationPreferenceOptions(wsId));
   const mutation = useUpdateNotificationPreferences();
   const resolvePrompt = useResolveAutoArchivePrompt();
   const [autoArchiveCustom, setAutoArchiveCustom] = useState(false);
@@ -153,12 +156,26 @@ export function NotificationsTab() {
   const systemEnabled = preferences.system_notifications !== "muted";
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.notifications)} scope="workspace-only">
+    <SettingsTab title={t(($) => $.page.tabs.notifications)} scope="workspace-only" showScopeBadge>
       <SettingsSection
         title={t(($) => $.notifications.title)}
         description={t(($) => $.notifications.description)}
         anchor="inbox"
       >
+        {isLoading ? (
+          <SettingsSkeleton label={t(($) => $.notifications.title)}>
+            {INBOX_CATEGORIES.flatMap((category) =>
+              category.groups.map((key) => (
+                <SettingsSkeletonRow
+                  key={key}
+                  title={t(($) => $.notifications.groups[key].label)}
+                  description={t(($) => $.notifications.groups[key].description)}
+                  control={<SettingsSkeletonControl kind="switch" />}
+                />
+              )),
+            )}
+          </SettingsSkeleton>
+        ) : (
         <SettingsCard>
           {INBOX_CATEGORIES.map((category, index) => (
             <Fragment key={category.key}>
@@ -233,22 +250,14 @@ export function NotificationsTab() {
             </Fragment>
           ))}
         </SettingsCard>
+        )}
       </SettingsSection>
 
       <SettingsSection
         title={t(($) => $.notifications.leaving.title)}
-        description={t(($) => $.notifications.leaving.description)}
         anchor="leaving_inbox"
       >
         <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.notifications.leaving.manual_label)}
-            description={t(($) => $.notifications.leaving.manual_description)}
-          >
-            <span className="text-caption text-muted-foreground">
-              {t(($) => $.notifications.leaving.manual_value)}
-            </span>
-          </SettingsRow>
           <div>
             <SettingsRow
               anchor="auto_archive_completed"

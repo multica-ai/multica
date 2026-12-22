@@ -172,7 +172,8 @@
       "empty": "일치하는 시간대가 없습니다"
     },
     "sticky_comment_bar": {
-      "title": "댓글 입력란을 하단에 고정"
+      "title": "댓글 입력란을 하단에 고정",
+      "short_hint": "댓글 입력창을 하단에 고정"
     },
     "running_agent_reply": {
       "title": "실행 중인 에이전트에 답장할 때",
@@ -188,10 +189,11 @@
     },
     "auto_fold_comments": {
       "title": "긴 댓글 자동 접기",
-      "hint": "오래된 긴 댓글을 접어 타임라인을 간결하게 유지합니다. 최신, 고정, 링크로 이동한 댓글은 펼쳐진 상태로 유지됩니다."
+      "hint": "오래된 긴 댓글을 접어 타임라인을 간결하게 유지합니다. 최신, 고정, 링크로 이동한 댓글은 펼쳐진 상태로 유지됩니다.",
+      "short_hint": "긴 댓글 자동 접기"
     },
-    "comments_title": "댓글 및 채팅",
-    "region_title": "언어 및 지역",
+    "comments_title": "댓글 및 토론",
+    "region_title": "언어 및 시간",
     "issue_fields_title": "태스크 생성 시 표시할 필드",
     "issue_fields": {
       "field": "필드",
@@ -201,8 +203,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "스쿼드 내부 인계 댓글 접기",
-      "hint": "타임라인의 에이전트 간 중간 인계 댓글을 접습니다. 첫 댓글, 멤버 @멘션, 질문, 실행 중이거나 실패한 실행, 최종 답변은 펼친 상태로 유지됩니다."
-    }
+      "hint": "타임라인의 에이전트 간 중간 인계 댓글을 접습니다. 첫 댓글, 멤버 @멘션, 질문, 실행 중이거나 실패한 실행, 최종 답변은 펼친 상태로 유지됩니다.",
+      "short_hint": "에이전트 중간 과정 접기"
+    },
+    "chat_agents_title": "채팅 및 에이전트",
+    "issues_section_title": "이슈",
+    "reset_fields": "기본값 복원",
+    "issue_fields_short_hint": "나머지는 ⋯ 메뉴에서 선택"
   },
   "appearance": {
     "reset": "기본값으로 재설정",
@@ -721,19 +728,21 @@
       "properties": "속성",
       "quick_actions": "퀵 액션",
       "plugins": "플러그인",
-      "mcp": "MCP 서버",
+      "mcp": "공유 MCP 도구",
       "billing": "결제 및 요금제",
       "code": "코드",
       "channels": "메신저",
-      "workflows": "워크플로",
+      "workflows": "워크플로 및 상태",
       "voice_input": "음성 입력",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "개발자 액세스",
+      "taxonomy": "라벨 및 속성"
     },
     "groups": {
       "personal": "개인",
       "workspace": "워크스페이스",
-      "issues": "태스크 및 워크플로",
-      "connections": "연결 및 확장",
+      "issues": "이슈 설정",
+      "connections": "연동",
       "device": "이 기기"
     },
     "navigate": "설정 페이지로 이동",
@@ -1046,7 +1055,8 @@
       "toast_disconnect_failed": "GitHub 신원 연결 해제에 실패했습니다",
       "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
       "toast_save_failed": "Git 신원 저장에 실패했습니다"
-    }
+    },
+    "email_label": "이메일"
   },
   "notifications": {
     "title": "인박스",
@@ -1539,7 +1549,8 @@
       "waiting_logs": "로그를 기다리는 중...",
       "reconnect_failed": "데몬에 다시 연결하지 못했습니다",
       "try_again_moment": "잠시 후 다시 시도하세요.",
-      "try_again": "다시 시도하세요."
+      "try_again": "다시 시도하세요.",
+      "copy_diagnostics": "복사"
     },
     "errors": {
       "not_found_title": "이 페이지는 존재하지 않습니다",
@@ -1949,7 +1960,9 @@
       "upgrade_action": "지금 전환",
       "toast_updated": "에이전트 Git 신원 모드가 업데이트되었습니다",
       "toast_failed": "에이전트 Git 신원 모드 업데이트에 실패했습니다"
-    }
+    },
+    "apps_pointer_text": "Gmail, Linear, Notion 같은 외부 앱은 연결된 앱 페이지에서 관리할 수 있습니다.",
+    "apps_pointer_action": "앱 열기"
   },
   "channels": {
     "breadcrumb": "탐색 경로",
@@ -2670,5 +2683,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · 키 불필요",
     "endpoint_hint": "표준 MCP OAuth 2.1을 지원하는 모든 클라이언트(OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline 등)에 이 URL을 입력하면 브라우저에서 바로 승인할 수 있습니다.",
     "quick_setup_title": "클라이언트 빠른 설정"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "외부 클라이언트 (MCP)",
+      "tokens": "API 토큰"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "이슈 라벨",
+      "skill_labels": "스킬 라벨",
+      "properties": "속성"
+    }
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy } from "@multica/ui/icons";
+import { Copy, Trash2 } from "@multica/ui/icons";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Button } from "@multica/ui/components/ui/button";
@@ -317,26 +317,24 @@ export function WorkspaceTab() {
         : detailsAutoSave.status;
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.general)} scope="workspace">
+    <SettingsTab
+      title={t(($) => $.page.tabs.general)}
+      scope="workspace"
+      actions={
+        <SettingsSaveState
+          status={saveStatus}
+          savingLabel={t(($) => $.auto_save.saving)}
+          savedLabel={t(($) => $.auto_save.saved)}
+          errorLabel={t(($) => $.auto_save.failed)}
+        />
+      }
+    >
       {readOnly ? <SettingsReadOnlyNotice wsId={workspace.id} /> : null}
-      <SettingsSection
-        title={t(($) => $.workspace.section_general)}
-        action={
-          <SettingsSaveState
-            status={saveStatus}
-            savingLabel={t(($) => $.auto_save.saving)}
-            savedLabel={t(($) => $.auto_save.saved)}
-            errorLabel={t(($) => $.auto_save.failed)}
-          />
-        }
-      >
+      <SettingsSection>
         <SettingsCard>
           <SettingsRow
             anchor="logo"
             label={t(($) => $.workspace.logo_label)}
-            description={
-              canManageWorkspace ? t(($) => $.workspace.click_logo_hint) : undefined
-            }
             size="none"
           >
             <div className="flex justify-start sm:justify-end">
@@ -344,7 +342,7 @@ export function WorkspaceTab() {
                 variant="workspace"
                 value={workspace.avatar_url ?? null}
                 name={workspace.name}
-                size={64}
+                size={48}
                 disabled={!canManageWorkspace}
                 textIconEnabled
                 ariaLabel={t(($) => $.workspace.change_logo_aria)}
@@ -395,47 +393,20 @@ export function WorkspaceTab() {
             anchor="description"
             label={t(($) => $.workspace.description_label)}
             size={readOnly ? undefined : "text"}
-            align="start"
           >
             {readOnly ? (
               readOnlyText(workspace.description ?? "")
             ) : (
-              <Textarea
+              <Input
+                type="text"
                 name="workspace-description"
                 autoComplete="off"
                 aria-label={t(($) => $.workspace.description_label)}
                 value={description}
                 onChange={(event) => descriptionField.edit(event.target.value)}
                 onBlur={detailsAutoSave.flush}
-                rows={3}
                 disabled={!canManageWorkspace}
-                className="resize-none"
                 placeholder={t(($) => $.workspace.description_placeholder)}
-              />
-            )}
-          </SettingsRow>
-
-          <SettingsRow
-            anchor="context"
-            label={t(($) => $.workspace.context_label)}
-            description={t(($) => $.workspace.context_hint)}
-            size={readOnly ? undefined : "text"}
-            align="start"
-          >
-            {readOnly ? (
-              readOnlyText(workspace.context ?? "")
-            ) : (
-              <Textarea
-                name="workspace-context"
-                autoComplete="off"
-                aria-label={t(($) => $.workspace.context_label)}
-                value={context}
-                onChange={(event) => contextField.edit(event.target.value)}
-                onBlur={detailsAutoSave.flush}
-                rows={4}
-                disabled={!canManageWorkspace}
-                className="resize-y"
-                placeholder={t(($) => $.workspace.context_placeholder)}
               />
             )}
           </SettingsRow>
@@ -446,7 +417,9 @@ export function WorkspaceTab() {
             description={t(($) => $.workspace.slug_hint)}
           >
             <span className="flex items-center gap-1">
-              <code className="font-mono text-label text-foreground">{workspace.slug}</code>
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption text-foreground">
+                {workspace.slug}
+              </code>
               <IconButton
                 variant="ghost"
                 size="icon-xs"
@@ -469,8 +442,8 @@ export function WorkspaceTab() {
               example: `${workspace.issue_prefix}-123`,
             })}
           >
-            <span className="flex items-center gap-3">
-              <code className="font-mono text-label text-foreground">
+            <span className="flex items-center gap-2.5">
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption font-medium text-foreground">
                 {workspace.issue_prefix}
               </code>
               {canManageWorkspace ? (
@@ -490,11 +463,35 @@ export function WorkspaceTab() {
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection
+        anchor="context"
+        title={t(($) => $.workspace.context_label)}
+        description={t(($) => $.workspace.context_hint)}
+      >
+        {readOnly ? (
+          <SettingsCard>
+            <div className="px-4 py-3 text-body text-foreground">
+              {workspace.context || <span className="text-faint-foreground">—</span>}
+            </div>
+          </SettingsCard>
+        ) : (
+          <Textarea
+            name="workspace-context"
+            autoComplete="off"
+            aria-label={t(($) => $.workspace.context_label)}
+            value={context}
+            onChange={(event) => contextField.edit(event.target.value)}
+            onBlur={detailsAutoSave.flush}
+            rows={4}
+            disabled={!canManageWorkspace}
+            className="resize-y bg-surface shadow-surface"
+            placeholder={t(($) => $.workspace.context_placeholder)}
+          />
+        )}
+      </SettingsSection>
+
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}
 
-      {/* Danger Zone — gated on the member query settling so the owner-only
-          Delete button and the sole-owner Leave guidance don't flash in
-          after mount. */}
       {membersFetched && (
         <SettingsSection title={t(($) => $.workspace.danger_zone)}>
           <SettingsCard>
@@ -506,7 +503,7 @@ export function WorkspaceTab() {
                   ? isSoleMember
                     ? t(($) => $.workspace.leave_sole_member)
                     : t(($) => $.workspace.leave_sole_owner)
-                  : t(($) => $.workspace.leave_default)
+                  : undefined
               }
             >
               <Button
@@ -522,19 +519,17 @@ export function WorkspaceTab() {
             {isOwner && (
               <SettingsRow
                 anchor="delete"
-                label={
-                  <span className="text-destructive">
-                    {t(($) => $.workspace.delete_title)}
-                  </span>
-                }
+                label={t(($) => $.workspace.delete_title)}
                 description={t(($) => $.workspace.delete_description)}
               >
                 <Button
-                  variant="destructive"
+                  variant="outline"
                   size="sm"
+                  className="border-destructive/35 text-destructive hover:bg-destructive-soft hover:text-destructive"
                   onClick={() => setDeleteDialogOpen(true)}
                   disabled={actionId === "delete-workspace"}
                 >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                   {actionId === "delete-workspace" ? t(($) => $.workspace.deleting) : t(($) => $.workspace.delete_button)}
                 </Button>
               </SettingsRow>

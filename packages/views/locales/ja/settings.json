@@ -172,7 +172,8 @@
       "empty": "一致するタイムゾーンはありません"
     },
     "sticky_comment_bar": {
-      "title": "コメント欄を下部に固定"
+      "title": "コメント欄を下部に固定",
+      "short_hint": "入力欄を下部に固定"
     },
     "running_agent_reply": {
       "title": "実行中のエージェントに返信するとき",
@@ -188,10 +189,11 @@
     },
     "auto_fold_comments": {
       "title": "長いコメントを自動で折りたたむ",
-      "hint": "過去の長いコメントを折りたたんでタイムラインを見やすく保ちます。最新・ピン留め・リンク先のコメントは展開したままになります。"
+      "hint": "過去の長いコメントを折りたたんでタイムラインを見やすく保ちます。最新・ピン留め・リンク先のコメントは展開したままになります。",
+      "short_hint": "長いコメントを折りたたむ"
     },
-    "comments_title": "コメントとチャット",
-    "region_title": "言語と地域",
+    "comments_title": "コメントとディスカッション",
+    "region_title": "言語と時間",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
       "field": "フィールド",
@@ -201,8 +203,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "スクワッド内部の引き継ぎを折りたたむ",
-      "hint": "タイムライン上のエージェント間の中間引き継ぎコメントを折りたたみます。先頭コメント、メンバーへの @メンション、質問、実行中・失敗の実行、最終返信は展開されたままになります。"
-    }
+      "hint": "タイムライン上のエージェント間の中間引き継ぎコメントを折りたたみます。先頭コメント、メンバーへの @メンション、質問、実行中・失敗の実行、最終返信は展開されたままになります。",
+      "short_hint": "エージェントの中間やり取りを折りたたむ"
+    },
+    "chat_agents_title": "チャットとエージェント",
+    "issues_section_title": "イシュー",
+    "reset_fields": "デフォルトに戻す",
+    "issue_fields_short_hint": "その他は ⋯ メニューに収納"
   },
   "appearance": {
     "reset": "デフォルトに戻す",
@@ -721,19 +728,21 @@
       "properties": "プロパティ",
       "quick_actions": "クイックアクション",
       "plugins": "プラグイン",
-      "mcp": "MCP サーバー",
+      "mcp": "共有 MCP ツール",
       "billing": "請求とプラン",
       "code": "コード",
       "channels": "メッセージング",
-      "workflows": "ワークフロー",
+      "workflows": "ワークフローとステータス",
       "voice_input": "音声入力",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "開発者アクセス",
+      "taxonomy": "ラベルとプロパティ"
     },
     "groups": {
       "personal": "個人",
       "workspace": "ワークスペース",
-      "issues": "タスクとワークフロー",
-      "connections": "接続と拡張機能",
+      "issues": "イシュー設定",
+      "connections": "連携",
       "device": "このデバイス"
     },
     "navigate": "設定ページへ移動",
@@ -1046,7 +1055,8 @@
       "toast_disconnect_failed": "GitHub ID の解除に失敗しました",
       "toast_not_configured": "この環境では GitHub 連携が設定されていません",
       "toast_save_failed": "Git ID の保存に失敗しました"
-    }
+    },
+    "email_label": "メールアドレス"
   },
   "notifications": {
     "title": "インボックス",
@@ -1703,7 +1713,8 @@
       "waiting_logs": "ログを待機中…",
       "reconnect_failed": "デーモンに再接続できませんでした",
       "try_again_moment": "しばらくしてからもう一度お試しください。",
-      "try_again": "もう一度お試しください。"
+      "try_again": "もう一度お試しください。",
+      "copy_diagnostics": "コピー"
     },
     "errors": {
       "not_found_title": "このページは存在しません",
@@ -1949,7 +1960,9 @@
       "upgrade_action": "今すぐ切り替え",
       "toast_updated": "エージェントの Git ID モードを更新しました",
       "toast_failed": "エージェントの Git ID モードの更新に失敗しました"
-    }
+    },
+    "apps_pointer_text": "Gmail、Linear、Notion などの外部アプリは「アプリ連携」ページで管理できます。",
+    "apps_pointer_action": "アプリを開く"
   },
   "channels": {
     "breadcrumb": "パンくずリスト",
@@ -2670,5 +2683,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · キー不要",
     "endpoint_hint": "標準の MCP OAuth 2.1 に対応する任意のクライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline など）にこの URL を設定すると、ブラウザで認可できます。",
     "quick_setup_title": "クライアント別クイック設定"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "外部クライアント (MCP)",
+      "tokens": "API トークン"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "イシューラベル",
+      "skill_labels": "スキルラベル",
+      "properties": "プロパティ"
+    }
   }
 }

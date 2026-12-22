@@ -173,7 +173,8 @@
       "empty": "Aucun fuseau horaire correspondant"
     },
     "sticky_comment_bar": {
-      "title": "Épingler la barre de commentaire en bas"
+      "title": "Épingler la barre de commentaire en bas",
+      "short_hint": "Épingler la zone de commentaire"
     },
     "running_agent_reply": {
       "title": "En répondant à un agent en cours d'exécution",
@@ -189,10 +190,11 @@
     },
     "auto_fold_comments": {
       "title": "Replier automatiquement les longs commentaires",
-      "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés."
+      "hint": "Replie les anciens longs commentaires pour garder la chronologie lisible. Le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés.",
+      "short_hint": "Garder les fils longs compacts"
     },
-    "comments_title": "Commentaires et discussion",
-    "region_title": "Langue et région",
+    "comments_title": "Commentaires et discussions",
+    "region_title": "Langue et heure",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {
       "field": "Champ",
@@ -202,8 +204,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "Replier les relais internes de l'équipe",
-      "hint": "Replie les relais intermédiaires entre agents dans la chronologie. Le premier commentaire, les mentions de membres, questions, exécutions actives ou échouées et la réponse finale restent affichés."
-    }
+      "hint": "Replie les relais intermédiaires entre agents dans la chronologie. Le premier commentaire, les mentions de membres, questions, exécutions actives ou échouées et la réponse finale restent affichés.",
+      "short_hint": "Masquer les relais intermédiaires"
+    },
+    "chat_agents_title": "Chat et agents",
+    "issues_section_title": "Tickets",
+    "reset_fields": "Réinitialiser",
+    "issue_fields_short_hint": "Les autres restent dans le menu ⋯"
   },
   "appearance": {
     "reset": "Rétablir les valeurs par défaut",
@@ -727,19 +734,21 @@
       "properties": "Propriétés",
       "quick_actions": "Actions rapides",
       "plugins": "Plugins",
-      "mcp": "Serveurs MCP",
+      "mcp": "Outils MCP partagés",
       "billing": "Facturation",
       "code": "Code",
       "channels": "Messagerie",
-      "workflows": "Workflows",
+      "workflows": "Workflows et statuts",
       "voice_input": "Saisie vocale",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Accès développeur",
+      "taxonomy": "Libellés et propriétés"
     },
     "groups": {
       "personal": "Personnel",
       "workspace": "Espace de travail",
-      "issues": "Tâches et flux de travail",
-      "connections": "Connexions et extensions",
+      "issues": "Tickets",
+      "connections": "Intégrations",
       "device": "Cet appareil"
     },
     "navigate": "Aller aux paramètres",
@@ -1056,7 +1065,8 @@
       "toast_disconnect_failed": "Échec de la dissociation GitHub",
       "toast_not_configured": "L'intégration GitHub n'est pas configurée sur ce déploiement",
       "toast_save_failed": "Échec de l'enregistrement de l'identité Git"
-    }
+    },
+    "email_label": "E-mail"
   },
   "notifications": {
     "title": "Boîte de réception",
@@ -1719,7 +1729,8 @@
       "waiting_logs": "En attente de journaux…",
       "reconnect_failed": "Impossible de reconnecter le démon",
       "try_again_moment": "Veuillez réessayer dans un instant.",
-      "try_again": "Veuillez réessayer."
+      "try_again": "Veuillez réessayer.",
+      "copy_diagnostics": "Copier"
     },
     "errors": {
       "not_found_title": "Cette page n'existe pas",
@@ -1966,7 +1977,9 @@
       "upgrade_action": "Basculer",
       "toast_updated": "Mode d'identité Git des agents mis à jour",
       "toast_failed": "Échec de la mise à jour du mode d'identité Git"
-    }
+    },
+    "apps_pointer_text": "Vous cherchez Gmail, Linear ou Notion ? Les apps externes se trouvent dans Applications connectées.",
+    "apps_pointer_action": "Ouvrir les apps"
   },
   "channels": {
     "breadcrumb": "Fil d'Ariane",
@@ -2693,5 +2706,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
     "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
     "quick_setup_title": "Configuration rapide par client"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clients externes (MCP)",
+      "tokens": "Jetons API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Libellés de tickets",
+      "skill_labels": "Libellés de skills",
+      "properties": "Propriétés"
+    }
   }
 }

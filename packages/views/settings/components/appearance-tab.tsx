@@ -152,6 +152,7 @@ export function AppearanceTab() {
     <SettingsTab
       title={t(($) => $.page.tabs.appearance)}
       scope="device"
+      showScopeBadge
       actions={
         <Button
           variant="ghost"

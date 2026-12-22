@@ -173,7 +173,8 @@
       "empty": "Nenhum fuso horário correspondente"
     },
     "sticky_comment_bar": {
-      "title": "Fixar barra de comentários na parte inferior"
+      "title": "Fixar barra de comentários na parte inferior",
+      "short_hint": "Fixar barra de comentários"
     },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
@@ -189,10 +190,11 @@
     },
     "auto_fold_comments": {
       "title": "Recolher comentários longos automaticamente",
-      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos."
+      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos.",
+      "short_hint": "Manter discussões longas compactas"
     },
-    "comments_title": "Comentários e chat",
-    "region_title": "Idioma e região",
+    "comments_title": "Comentários e discussões",
+    "region_title": "Idioma e fuso",
     "issue_fields_title": "Campos exibidos ao criar tarefas",
     "issue_fields": {
       "field": "Campo",
@@ -202,8 +204,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "Recolher repasses internos da equipe",
-      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos."
-    }
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos.",
+      "short_hint": "Ocultar repasses intermediários"
+    },
+    "chat_agents_title": "Chat e agentes",
+    "issues_section_title": "Tarefas",
+    "reset_fields": "Restaurar padrão",
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯"
   },
   "appearance": {
     "reset": "Restaurar padrões",
@@ -727,19 +734,21 @@
       "properties": "Propriedades",
       "quick_actions": "Ações rápidas",
       "plugins": "Plugins",
-      "mcp": "Servidores MCP",
+      "mcp": "Ferramentas MCP compartilhadas",
       "billing": "Faturamento",
       "code": "Código",
       "channels": "Mensageria",
-      "workflows": "Fluxos de trabalho",
+      "workflows": "Fluxos e status",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Acesso de desenvolvedor",
+      "taxonomy": "Etiquetas e propriedades"
     },
     "groups": {
       "personal": "Pessoal",
       "workspace": "Espaço de trabalho",
-      "issues": "Tarefas e fluxos",
-      "connections": "Conexões e extensões",
+      "issues": "Tarefas",
+      "connections": "Integrações",
       "device": "Este dispositivo"
     },
     "navigate": "Ir para a página de configurações",
@@ -1056,7 +1065,8 @@
       "toast_disconnect_failed": "Falha ao desconectar identidade do GitHub",
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
-    }
+    },
+    "email_label": "E-mail"
   },
   "notifications": {
     "title": "Caixa de entrada",
@@ -1719,7 +1729,8 @@
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
       "try_again": "Tente novamente.",
-      "start_local": "Iniciar daemon local"
+      "start_local": "Iniciar daemon local",
+      "copy_diagnostics": "Copiar"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -1966,7 +1977,9 @@
       "upgrade_action": "Mudar agora",
       "toast_updated": "Modo de identidade Git atualizado",
       "toast_failed": "Falha ao atualizar o modo de identidade Git"
-    }
+    },
+    "apps_pointer_text": "Procurando Gmail, Linear ou Notion? Apps externos ficam em Apps conectados.",
+    "apps_pointer_action": "Abrir apps"
   },
   "channels": {
     "breadcrumb": "Trilha de navegação",
@@ -2693,5 +2706,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sem chave",
     "endpoint_hint": "Cole esta URL em qualquer cliente MCP padrão (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline ou harnesses próprios) para autorizar no navegador.",
     "quick_setup_title": "Configuração rápida por cliente"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clientes externos (MCP)",
+      "tokens": "Tokens de API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Etiquetas de tarefas",
+      "skill_labels": "Etiquetas de skills",
+      "properties": "Propriedades"
+    }
   }
 }

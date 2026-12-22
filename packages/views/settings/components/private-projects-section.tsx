@@ -24,7 +24,8 @@ import type { PrivateProjectOverview } from "@multica/core/types";
 import { AppLink } from "../../navigation";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
-import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { SettingsCard, SettingsRow, SettingsSection, SettingsSkeletonControl, SettingsSkeletonRow } from "./settings-layout";
 
 const SHOWN_MEMBERS = 8;
 
@@ -86,7 +87,11 @@ export function PrivateProjectsSection() {
             </Button>
           </SettingsRow>
         ) : !projects ? (
-          <div className="min-h-16" aria-busy="true" />
+          <SettingsSkeletonRow
+            title={<Skeleton className="h-3.5 w-36 rounded-full" />}
+            description={<Skeleton className="h-2.5 w-48 rounded-full" />}
+            control={<SettingsSkeletonControl kind="button" />}
+          />
         ) : projects.length === 0 ? (
           <p className="px-4 py-5 text-body text-muted-foreground">
             {t(($) => $.private_projects.empty)}
