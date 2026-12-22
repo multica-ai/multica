@@ -183,7 +183,7 @@ describe("AgentDetailInspector runtime access", () => {
   });
 
   it("still discovers models for the private runtime owner", async () => {
-    renderAccessInspector(privateRuntime.owner_id);
+    renderAccessInspector(privateRuntime.owner_id!);
 
     await waitFor(() => {
       expect(mockInitiateListModels).toHaveBeenCalledWith(privateRuntime.id, undefined, undefined);

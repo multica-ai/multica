@@ -76,6 +76,21 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+const mockNavigateExternal = vi.hoisted(() => vi.fn());
+vi.mock("./cli-callback", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./cli-callback")>();
+  return {
+    ...actual,
+    navigateExternal: mockNavigateExternal,
+    redirectToCliCallback: (url: string, token: string, state: string) => {
+      const separator = url.includes("?") ? "&" : "?";
+      mockNavigateExternal(
+        `${url}${separator}token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`,
+      );
+    },
+  };
+});
+
 vi.mock("@multica/core/types", () => ({}));
 
 // ---------------------------------------------------------------------------
@@ -111,11 +126,7 @@ describe("LoginPage", () => {
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
     sessionStorage.clear();
-    // Reset window.location for tests that change it
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "http://localhost:3000" },
-    });
+    mockNavigateExternal.mockReset();
   });
 
   afterEach(() => {
@@ -468,7 +479,8 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue with google/i }),
     );
 
-    const redirectUrl = new URL(window.location.href);
+    expect(mockNavigateExternal).toHaveBeenCalledTimes(1);
+    const redirectUrl = new URL(mockNavigateExternal.mock.calls[0]![0] as string);
     expect(redirectUrl.origin).toBe("https://accounts.google.com");
     const stateParam = redirectUrl.searchParams.get("state");
     expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
@@ -583,8 +595,10 @@ describe("LoginPage", () => {
     await user.click(screen.getByRole("button", { name: /^authorize$/i }));
 
     expect(onTokenObtained).toHaveBeenCalled();
-    expect(window.location.href).toContain(
-      "http://localhost:9876/callback?token=existing-jwt&state=abc",
+    expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        "http://localhost:9876/callback?token=existing-jwt&state=abc",
+      ),
     );
   });
 
@@ -675,8 +689,10 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(mockApiIssueCliToken).toHaveBeenCalled();
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+        ),
       );
     });
   });
@@ -723,7 +739,7 @@ describe("LoginPage", () => {
     });
 
     // Must NOT redirect before the user clicks Authorize.
-    expect(window.location.href).toBe("http://localhost:3000");
+    expect(mockNavigateExternal).not.toHaveBeenCalled();
     expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
     expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
       "localhost:9876",
@@ -733,8 +749,10 @@ describe("LoginPage", () => {
 
     await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+        ),
       );
     });
 

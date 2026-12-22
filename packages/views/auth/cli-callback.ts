@@ -70,8 +70,19 @@ export function formatCliCallbackHost(cliCallback: string): string {
   }
 }
 
+/**
+ * Perform a full-page external navigation (OAuth redirect or local CLI
+ * callback). Isolated in a helper so browser tests can observe redirect URLs
+ * without redefining the unforgeable `window.location` property.
+ */
+export function navigateExternal(url: string) {
+  // eslint-disable-next-line no-restricted-syntax -- full-page OAuth / local CLI callback redirect in web app
+  window.location.href = url;
+}
+
 export function redirectToCliCallback(url: string, token: string, state: string) {
   const separator = url.includes("?") ? "&" : "?";
-  // eslint-disable-next-line no-restricted-syntax -- CLI login runs in the web app only; the token must reach the CLI's local listener in this tab
-  window.location.href = `${url}${separator}token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`;
+  navigateExternal(
+    `${url}${separator}token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`,
+  );
 }

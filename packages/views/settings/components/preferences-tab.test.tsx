@@ -26,7 +26,6 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -122,21 +121,23 @@ function I18nWrapper({ children }: { children: ReactNode }) {
 }
 
 describe("PreferencesTab — Language switcher", () => {
-  const location = Object.getOwnPropertyDescriptor(window, "location")!;
   const originalLang = document.documentElement.lang;
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    // jsdom logs "Not implemented: navigation" to console.error if window.location.reload()
+    // is ever invoked, letting us guard against reloads without redefining unforgeable window.location.
+    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {
-    Object.defineProperty(window, "location", location);
+    const navErrors = consoleErrorSpy.mock.calls.filter((args: unknown[]) =>
+      args.some((arg: unknown) => String(arg).includes("Not implemented: navigation")),
+    );
+    expect(navErrors).toEqual([]);
+    consoleErrorSpy.mockRestore();
     document.documentElement.lang = originalLang;
   });
 
@@ -159,7 +160,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -173,7 +173,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -195,7 +194,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
     expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
@@ -211,7 +209,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
     expect(mockSetUser).not.toHaveBeenCalled();
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(mockReload).not.toHaveBeenCalled();
   });
 });
 
