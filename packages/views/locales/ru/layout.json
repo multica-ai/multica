@@ -364,6 +364,22 @@
     "browse_agents_to_chat": "Все агенты ({{count}})",
     "no_sidebar_projects": "На панели пока нет проектов",
     "browse_projects": "Все проекты ({{count}})",
-    "issues_working_summary": "Задачи · в работе: {{count}}"
+    "issues_working_summary": "Задачи · в работе: {{count}}",
+    "customize_sidebar": "Настроить боковую панель...",
+    "customize_sidebar_title": "Настройка боковой панели",
+    "reset_sidebar_layout": "Сбросить",
+    "top_entries_label": "Верхнее меню",
+    "always_shown": "Всегда видно",
+    "sidebar_sections_label": "Разделы панели",
+    "drag_to_reorder": "Перетащите для сортировки",
+    "section_sub_pinned": "Показывается при закреплении",
+    "section_sub_agents": "Недавние чаты",
+    "section_sub_projects": "Ручной список",
+    "section_sub_issues": "Быстрые списки",
+    "customize_sync_hint": "Синхронизация между устройствами · Скрытые пункты доступны через ⌘K",
+    "hide_section": "Скрыть раздел «{{section}}»",
+    "hide_entry": "Скрыть «{{name}}» с панели",
+    "toggle_item_visibility": "Показать или скрыть «{{name}}»",
+    "drag_section_handle": "Изменить порядок раздела «{{section}}»"
   }
 }

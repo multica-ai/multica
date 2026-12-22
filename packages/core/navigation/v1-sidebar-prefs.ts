@@ -14,12 +14,18 @@ import {
   computeRemoveProject,
   computeReorderPinnedAgents,
   computeReorderProjects,
+  computeReorderSections,
+  computeResetSidebarLayout,
   computeSectionCollapsed,
+  computeSetSectionVisible,
+  computeSetTopItemVisible,
   normalizeV1SidebarPrefs,
   useV1SidebarStore,
   v1SidebarPrefsFromDoc,
   v1SidebarPrefsToDoc,
   type V1AgentEntryKey,
+  type V1SidebarSectionKey,
+  type V1TopGlobalItemKey,
   type V1WorkspaceSidebarPrefs,
 } from "./v1-sidebar-store";
 
@@ -87,6 +93,13 @@ export function useV1SidebarActions(wsId: string) {
         commit((prev) => computeReorderProjects(prev, orderedIds)),
       setSectionCollapsed: (section: "agents" | "projects" | "issues", collapsed: boolean) =>
         commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
+      setTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) =>
+        commit((prev) => computeSetTopItemVisible(prev, item, visible)),
+      setSectionVisible: (section: V1SidebarSectionKey, visible: boolean) =>
+        commit((prev) => computeSetSectionVisible(prev, section, visible)),
+      reorderSections: (orderedSections: V1SidebarSectionKey[]) =>
+        commit((prev) => computeReorderSections(prev, orderedSections)),
+      resetSidebarLayout: () => commit((prev) => computeResetSidebarLayout(prev)),
     }),
     [commit],
   );

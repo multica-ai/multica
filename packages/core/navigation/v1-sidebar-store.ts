@@ -11,6 +11,19 @@ import type { WorkspacePaths } from "../paths";
 export const V1_DYNAMIC_AGENT_LIMIT = 8;
 
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
+export type V1SidebarSectionKey = "pinned" | "agents" | "projects" | "issues";
+export type V1TopGlobalItemKey = "docs" | "automation";
+
+export const DEFAULT_V1_SECTION_ORDER: readonly V1SidebarSectionKey[] = [
+  "pinned",
+  "agents",
+  "projects",
+  "issues",
+];
+
+export function isV1SidebarSectionKey(value: string): value is V1SidebarSectionKey {
+  return value === "pinned" || value === "agents" || value === "projects" || value === "issues";
+}
 
 export function agentEntryKey(id: string): `agent:${string}` {
   return `agent:${id}`;
@@ -69,6 +82,14 @@ export interface V1WorkspaceSidebarPrefs {
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
   issuesCollapsed: boolean;
+  /** Whether the top-level Docs utility link is shown beneath Inbox. */
+  showDocs: boolean;
+  /** Whether the top-level Automation utility link is shown beneath Inbox. */
+  showAutomation: boolean;
+  /** Sections explicitly hidden from the sidebar via Customize Sidebar or context menu. */
+  hiddenSections: V1SidebarSectionKey[];
+  /** Display order of the four configurable sidebar sections. */
+  sectionOrder: V1SidebarSectionKey[];
 }
 
 export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
@@ -80,6 +101,10 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   agentsCollapsed: false,
   projectsCollapsed: false,
   issuesCollapsed: false,
+  showDocs: true,
+  showAutomation: true,
+  hiddenSections: [],
+  sectionOrder: [...DEFAULT_V1_SECTION_ORDER],
 };
 
 const EMPTY_DOC: V1SidebarPrefsDoc = {
@@ -88,6 +113,8 @@ const EMPTY_DOC: V1SidebarPrefsDoc = {
   addedProjectIds: [],
   removedProjectIds: [],
   projectOrder: [],
+  hiddenSections: undefined,
+  sectionOrder: undefined,
 };
 
 function dedupeStrings<T extends string>(items: readonly T[]): T[] {
@@ -100,6 +127,36 @@ function dedupeStrings<T extends string>(items: readonly T[]): T[] {
     }
   }
   return out;
+}
+
+function normalizeSectionOrder(raw: readonly string[] | undefined): V1SidebarSectionKey[] {
+  const out: V1SidebarSectionKey[] = [];
+  const seen = new Set<V1SidebarSectionKey>();
+  for (const key of raw ?? []) {
+    if (isV1SidebarSectionKey(key) && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  for (const key of DEFAULT_V1_SECTION_ORDER) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+export function isV1SidebarLayoutDefault(
+  prefs: Pick<
+    V1WorkspaceSidebarPrefs,
+    "showDocs" | "showAutomation" | "hiddenSections" | "sectionOrder"
+  >,
+): boolean {
+  if (!prefs.showDocs || !prefs.showAutomation) return false;
+  if (prefs.hiddenSections.length > 0) return false;
+  if (prefs.sectionOrder.length !== DEFAULT_V1_SECTION_ORDER.length) return false;
+  return DEFAULT_V1_SECTION_ORDER.every((key, index) => prefs.sectionOrder[index] === key);
 }
 
 export function normalizeV1SidebarPrefs(
@@ -130,6 +187,10 @@ export function normalizeV1SidebarPrefs(
     agentsCollapsed: raw.agentsCollapsed ?? false,
     projectsCollapsed: raw.projectsCollapsed ?? false,
     issuesCollapsed: raw.issuesCollapsed ?? false,
+    showDocs: raw.showDocs ?? true,
+    showAutomation: raw.showAutomation ?? true,
+    hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
+    sectionOrder: normalizeSectionOrder(raw.sectionOrder),
   };
 }
 
@@ -146,6 +207,10 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     agentsCollapsed: parsed.agentsCollapsed,
     projectsCollapsed: parsed.projectsCollapsed,
     issuesCollapsed: parsed.issuesCollapsed,
+    showDocs: parsed.showDocs,
+    showAutomation: parsed.showAutomation,
+    hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
+    sectionOrder: parsed.sectionOrder?.filter(isV1SidebarSectionKey),
   });
 }
 
@@ -159,6 +224,10 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     agentsCollapsed: prefs.agentsCollapsed,
     projectsCollapsed: prefs.projectsCollapsed,
     issuesCollapsed: prefs.issuesCollapsed,
+    showDocs: prefs.showDocs,
+    showAutomation: prefs.showAutomation,
+    hiddenSections: prefs.hiddenSections,
+    sectionOrder: prefs.sectionOrder,
   };
 }
 
@@ -281,6 +350,56 @@ export function computeSectionCollapsed(
   return { ...prev, issuesCollapsed: collapsed };
 }
 
+export function computeSetTopItemVisible(
+  prev: V1WorkspaceSidebarPrefs,
+  item: V1TopGlobalItemKey,
+  visible: boolean,
+): V1WorkspaceSidebarPrefs {
+  if (item === "docs") return { ...prev, showDocs: visible };
+  return { ...prev, showAutomation: visible };
+}
+
+export function computeSetSectionVisible(
+  prev: V1WorkspaceSidebarPrefs,
+  section: V1SidebarSectionKey,
+  visible: boolean,
+): V1WorkspaceSidebarPrefs {
+  if (visible) {
+    return {
+      ...prev,
+      hiddenSections: prev.hiddenSections.filter((key) => key !== section),
+    };
+  }
+  return {
+    ...prev,
+    hiddenSections: prev.hiddenSections.includes(section)
+      ? prev.hiddenSections
+      : [...prev.hiddenSections, section],
+  };
+}
+
+export function computeReorderSections(
+  prev: V1WorkspaceSidebarPrefs,
+  orderedSections: readonly V1SidebarSectionKey[],
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    sectionOrder: normalizeSectionOrder(orderedSections),
+  };
+}
+
+export function computeResetSidebarLayout(
+  prev: V1WorkspaceSidebarPrefs,
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    showDocs: true,
+    showAutomation: true,
+    hiddenSections: [],
+    sectionOrder: [...DEFAULT_V1_SECTION_ORDER],
+  };
+}
+
 interface V1SidebarState {
   byWorkspace: Record<string, V1WorkspaceSidebarPrefs>;
   /** Session-only return target for "Back to workspace" from Settings. */
@@ -297,6 +416,10 @@ interface V1SidebarState {
     section: "agents" | "projects" | "issues",
     collapsed: boolean,
   ) => void;
+  setTopItemVisible: (wsId: string, item: V1TopGlobalItemKey, visible: boolean) => void;
+  setSectionVisible: (wsId: string, section: V1SidebarSectionKey, visible: boolean) => void;
+  reorderSections: (wsId: string, orderedSections: V1SidebarSectionKey[]) => void;
+  resetSidebarLayout: (wsId: string) => void;
   rememberWorkspacePath: (wsId: string, path: string) => void;
 }
 
@@ -348,6 +471,20 @@ export const useV1SidebarStore = create<V1SidebarState>()(
         set((state) =>
           updatePrefs(state, wsId, (prev) => computeSectionCollapsed(prev, section, collapsed)),
         ),
+      setTopItemVisible: (wsId, item, visible) =>
+        set((state) =>
+          updatePrefs(state, wsId, (prev) => computeSetTopItemVisible(prev, item, visible)),
+        ),
+      setSectionVisible: (wsId, section, visible) =>
+        set((state) =>
+          updatePrefs(state, wsId, (prev) => computeSetSectionVisible(prev, section, visible)),
+        ),
+      reorderSections: (wsId, orderedSections) =>
+        set((state) =>
+          updatePrefs(state, wsId, (prev) => computeReorderSections(prev, orderedSections)),
+        ),
+      resetSidebarLayout: (wsId) =>
+        set((state) => updatePrefs(state, wsId, (prev) => computeResetSidebarLayout(prev))),
       rememberWorkspacePath: (wsId, path) =>
         set((state) => {
           if (state.lastWorkspacePath[wsId] === path) return state;

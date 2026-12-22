@@ -3,12 +3,14 @@ import { paths } from "../paths";
 import type { Agent, ChatSession, Project, Squad } from "../types";
 import type { AgentPresenceDetail } from "../agents";
 import {
+  DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
   V1_DYNAMIC_AGENT_LIMIT,
   agentEntryKey,
   isV1IssuesPath,
   isV1ProjectInSidebar,
   isV1SettingsPath,
+  isV1SidebarLayoutDefault,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -311,6 +313,10 @@ describe("useV1SidebarStore & cloud doc serialization", () => {
       agentsCollapsed: false,
       projectsCollapsed: true,
       issuesCollapsed: true,
+      showDocs: false,
+      showAutomation: false,
+      hiddenSections: ["pinned" as const, "issues" as const],
+      sectionOrder: ["issues" as const, "agents" as const, "projects" as const, "pinned" as const],
     };
     const roundTripped = v1SidebarPrefsFromDoc(v1SidebarPrefsToDoc(original));
     expect(roundTripped).toEqual(original);
@@ -319,10 +325,49 @@ describe("useV1SidebarStore & cloud doc serialization", () => {
       pinnedAgentKeys: ["agent:a-1", "bogus", 123],
       dismissedAgents: { "agent:a-2": 42, "bad-key": 100, "agent:nan": "nope" },
       issuesCollapsed: "not-a-bool",
+      showDocs: "yes",
+      hiddenSections: ["agents", "unknown", 42],
+      sectionOrder: ["issues", "issues", "bogus"],
     });
     expect(resilient.pinnedAgentKeys).toEqual(["agent:a-1"]);
     expect(resilient.dismissedAgents).toEqual({ "agent:a-2": 42 });
     expect(resilient.issuesCollapsed).toBe(false);
+    expect(resilient.showDocs).toBe(true);
+    expect(resilient.showAutomation).toBe(true);
+    expect(resilient.hiddenSections).toEqual(["agents"]);
+    // Always normalizes to contain all 4 valid sections with no duplicates
+    expect(resilient.sectionOrder).toEqual(["issues", "pinned", "agents", "projects"]);
+  });
+
+  it("toggles top items, hides/reorders sections, and resets only layout without erasing curated items", () => {
+    const store = useV1SidebarStore.getState();
+    store.setAgentPinned("ws-1", "agent:a-1", true);
+    store.addProject("ws-1", "p-1");
+
+    expect(isV1SidebarLayoutDefault(useV1SidebarStore.getState().byWorkspace["ws-1"]!)).toBe(true);
+
+    store.setTopItemVisible("ws-1", "docs", false);
+    store.setTopItemVisible("ws-1", "automation", false);
+    store.setSectionVisible("ws-1", "issues", false);
+    store.reorderSections("ws-1", ["issues", "projects", "agents", "pinned"]);
+
+    const customized = useV1SidebarStore.getState().byWorkspace["ws-1"]!;
+    expect(customized.showDocs).toBe(false);
+    expect(customized.showAutomation).toBe(false);
+    expect(customized.hiddenSections).toEqual(["issues"]);
+    expect(customized.sectionOrder).toEqual(["issues", "projects", "agents", "pinned"]);
+    expect(isV1SidebarLayoutDefault(customized)).toBe(false);
+
+    store.setSectionVisible("ws-1", "issues", true);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.hiddenSections).toEqual([]);
+
+    store.resetSidebarLayout("ws-1");
+    const reset = useV1SidebarStore.getState().byWorkspace["ws-1"]!;
+    expect(isV1SidebarLayoutDefault(reset)).toBe(true);
+    expect(reset.sectionOrder).toEqual([...DEFAULT_V1_SECTION_ORDER]);
+    // Preserves curated sidebar membership
+    expect(reset.pinnedAgentKeys).toEqual(["agent:a-1"]);
+    expect(reset.addedProjectIds).toEqual(["p-1"]);
   });
 
   it("updates pin, dismiss, add/remove project, and reorder deterministically", () => {

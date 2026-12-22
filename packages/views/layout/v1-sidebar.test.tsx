@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -382,7 +382,16 @@ vi.mock("../navigation", () => ({
 }));
 
 vi.mock("./rail-workspaces", () => ({
-  RailWorkspaces: () => <div data-testid="workspace-switcher">Acme</div>,
+  RailWorkspaces: ({ onCustomizeSidebar }: { onCustomizeSidebar?: () => void }) => (
+    <div data-testid="workspace-switcher">
+      <span>Acme</span>
+      {onCustomizeSidebar ? (
+        <button type="button" data-testid="open-customize-sidebar" onClick={onCustomizeSidebar}>
+          Customize sidebar...
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
 
 vi.mock("./account-menu", () => ({
@@ -599,6 +608,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.getByText("All views")).toBeInTheDocument();
     expect(container.querySelector('[data-slot="v1-working-count"]')).toHaveTextContent("2");
 
+    // Top global utility block: Inbox -> Docs -> Automation at the top of nav
+    const topNavLinks = Array.from(
+      container.querySelectorAll('[data-slot="v1-top-global-nav"] a'),
+    ).map((el) => el.textContent?.trim());
+    expect(topNavLinks).toEqual(["Inbox", "Docs", "Automation"]);
+
     // Sections inside scroll nav: Agents, Projects, Issues — NO Workbench section anywhere
     const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
       el.getAttribute("aria-label"),
@@ -606,13 +621,84 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(scrollSections).toEqual(["Agents", "Projects", "Issues"]);
     expect(screen.queryByText("Workbench")).toBeNull();
 
-    // Standalone Docs & Automation live below the scroll nav
-    expect(screen.getByText("Docs")).toBeInTheDocument();
-    expect(screen.getByText("Automation")).toBeInTheDocument();
-
     // Zero legacy customize popovers / sliders buttons
     expect(screen.queryByRole("button", { name: "Customize agents" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Customize projects" })).toBeNull();
+  });
+
+  it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
+    const { container, unmount } = renderV1Sidebar();
+    await screen.findByText("Lambda");
+
+    // Open Customize Sidebar from Workspace menu hook
+    fireEvent.click(screen.getByTestId("open-customize-sidebar"));
+    expect(await screen.findByText("Customize sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Always shown")).toBeInTheDocument();
+
+    // Toggle Docs & Automation off
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Docs" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Automation" }));
+    expect(
+      Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["Inbox"]);
+
+    // Hide Issues section via switch
+    fireEvent.click(screen.getByRole("switch", { name: "Toggle Issues" }));
+    expect(
+      Array.from(container.querySelectorAll("nav section")).map((el) =>
+        el.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Agents", "Projects"]);
+
+    // Reorder sections via store (simulating drag reorder) and re-enable Issues at the top
+    act(() => {
+      useV1SidebarStore.getState().setSectionVisible("ws-1", "issues", true);
+      useV1SidebarStore
+        .getState()
+        .reorderSections("ws-1", ["issues", "projects", "agents", "pinned"]);
+    });
+    expect(
+      Array.from(container.querySelectorAll("nav section")).map((el) =>
+        el.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Issues", "Projects", "Agents"]);
+
+    // Reset restores top entries & default section order
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["Inbox", "Docs", "Automation"]);
+    expect(
+      Array.from(container.querySelectorAll("nav section")).map((el) =>
+        el.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Agents", "Projects", "Issues"]);
+    unmount();
+
+    // Verify 52px collapsed rail mirrors top-block toggles, hidden sections, and custom section order
+    act(() => {
+      useV1SidebarStore.getState().setTopItemVisible("ws-1", "docs", false);
+      useV1SidebarStore.getState().setSectionVisible("ws-1", "agents", false);
+      useV1SidebarStore
+        .getState()
+        .reorderSections("ws-1", ["issues", "projects", "agents", "pinned"]);
+    });
+
+    const collapsed = renderV1Sidebar(false);
+    await screen.findByLabelText("Working (2)");
+    const rail = collapsed.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    expect(rail.querySelector('a[aria-label="Inbox"]')).not.toBeNull();
+    expect(rail.querySelector('a[aria-label="Docs"]')).toBeNull();
+    expect(rail.querySelector('a[aria-label="Automation"]')).not.toBeNull();
+    expect(rail.querySelector('[data-slot="v1-rail-section-agents"]')).toBeNull();
+    const railSectionSlots = Array.from(
+      rail.querySelectorAll('[data-slot^="v1-rail-section-"]'),
+    ).map((el) => el.getAttribute("data-slot"));
+    expect(railSectionSlots).toEqual(["v1-rail-section-issues", "v1-rail-section-projects"]);
   });
 
   it("assigns every section + button strictly to creation (New agent / New project / New issue)", async () => {

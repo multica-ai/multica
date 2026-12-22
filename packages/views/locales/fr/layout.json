@@ -342,6 +342,22 @@
     "browse_agents_to_chat": "Voir tous les agents ({{count}})",
     "no_sidebar_projects": "Aucun projet dans la barre latérale",
     "browse_projects": "Voir tous les projets ({{count}})",
-    "issues_working_summary": "Tâches · {{count}} en cours"
+    "issues_working_summary": "Tâches · {{count}} en cours",
+    "customize_sidebar": "Personnaliser la barre latérale...",
+    "customize_sidebar_title": "Personnaliser la barre latérale",
+    "reset_sidebar_layout": "Réinitialiser",
+    "top_entries_label": "Navigation supérieure",
+    "always_shown": "Toujours affiché",
+    "sidebar_sections_label": "Sections",
+    "drag_to_reorder": "Glisser pour réordonner",
+    "section_sub_pinned": "Affiché si épinglé",
+    "section_sub_agents": "Discussions récentes",
+    "section_sub_projects": "Liste manuelle",
+    "section_sub_issues": "Vues rapides",
+    "customize_sync_hint": "Synchronisé partout · Les éléments masqués restent dans ⌘K",
+    "hide_section": "Masquer la section {{section}}",
+    "hide_entry": "Masquer {{name}} de la barre latérale",
+    "toggle_item_visibility": "Afficher ou masquer {{name}}",
+    "drag_section_handle": "Réordonner {{section}}"
   }
 }

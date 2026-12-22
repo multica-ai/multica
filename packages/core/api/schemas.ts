@@ -948,6 +948,18 @@ export const V1SidebarPrefsDocSchema = z.object({
   agentsCollapsed: z.boolean().optional().catch(undefined),
   projectsCollapsed: z.boolean().optional().catch(undefined),
   issuesCollapsed: z.boolean().optional().catch(undefined),
+  showDocs: z.boolean().optional().catch(undefined),
+  showAutomation: z.boolean().optional().catch(undefined),
+  hiddenSections: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
+  sectionOrder: z
+    .array(z.unknown())
+    .optional()
+    .catch(undefined)
+    .transform((keys) => keys?.filter((k): k is string => typeof k === "string")),
 });
 
 export type V1SidebarPrefsDoc = z.infer<typeof V1SidebarPrefsDocSchema>;
