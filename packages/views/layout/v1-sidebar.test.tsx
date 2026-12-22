@@ -432,9 +432,9 @@ describe("V1Sidebar", () => {
     const opsSquadLink = screen.getByText("OpsSquad").closest("a");
     const leaderLink = screen.getByText("Lambda").closest("a");
 
-    // Each squad links to its own squad detail route, never the leader's 1-on-1 chat.
-    expect(jsquadLink).toHaveAttribute("href", "/acme/squads/sq-1");
-    expect(opsSquadLink).toHaveAttribute("href", "/acme/squads/sq-2");
+    // Each squad links to its own private thread, never the leader's 1-on-1 chat.
+    expect(jsquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-1");
+    expect(opsSquadLink).toHaveAttribute("href", "/acme/chat?main=ag-1&squad=sq-2");
     expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
 
     // Chatting with the leader highlights ONLY the leader agent, never either squad.

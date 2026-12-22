@@ -465,7 +465,7 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, is_agent_main FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, is_agent_main, squad_id, is_squad_main FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -500,6 +500,8 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.ExplicitlyCreatedAt,
 			&i.IsProjectMain,
 			&i.IsAgentMain,
+			&i.SquadID,
+			&i.IsSquadMain,
 		); err != nil {
 			return nil, err
 		}

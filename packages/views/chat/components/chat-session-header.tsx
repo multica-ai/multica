@@ -49,6 +49,7 @@ export function ChatSessionHeader({
   session,
   agent,
   onArchive,
+  squadName,
   mainLabel,
   directAction,
   leading,
@@ -63,6 +64,7 @@ export function ChatSessionHeader({
    * Far-left control: the nav toggle while the list is collapsed, or the way
    * back to the list at compact widths. Nothing renders there without one.
    */
+  squadName?: string;
   mainLabel?: string;
   directAction?: ReactNode;
   leading?: ReactNode;
@@ -157,6 +159,7 @@ export function ChatSessionHeader({
       : setArchived.mutate({ sessionId: session.id, archived: true });
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
 
+  const profile = session.squad_id ? wsPaths.squadDetail(session.squad_id) : agent ? wsPaths.agentDetail(agent.id) : "";
   const sessionMenuItems = (
     <>
       <DropdownMenuItem onClick={startRename}>
@@ -165,7 +168,7 @@ export function ChatSessionHeader({
       </DropdownMenuItem>
       {agent && (
         <DropdownMenuItem
-          onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
+          onClick={() => push(`${profile}?view=general`)}
         >
           <Settings2 className="h-4 w-4" />
           {t(($) => $.header.agent_settings)}
@@ -286,17 +289,17 @@ export function ChatSessionHeader({
           agent
             ? [
                 {
-                  href: wsPaths.agentDetail(agent.id),
+                  href: profile,
                   label: (
                     <>
                       <ActorAvatar
-                        actorType="agent"
-                        actorId={agent.id}
+                        actorType={session.squad_id ? "squad" : "agent"}
+                        actorId={session.squad_id ?? agent.id}
                         size="sm"
                         profileLink={false}
                         showStatusDot
                       />
-                      <span className="truncate">{agent.name}</span>
+                      <span className="truncate">{squadName ?? agent.name}</span>
                     </>
                   ),
                   className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",

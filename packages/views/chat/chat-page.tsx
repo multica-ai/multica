@@ -1,5 +1,7 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+import { squadListOptions } from "@multica/core/workspace/queries";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -56,7 +58,8 @@ export function ChatPage() {
   // Keep the previous composer and its URL synchronization unmounted
   // while resolving a first visit. Explicit session links always win.
   if (v1Enabled && main && pathname === paths.chat() && !searchParams.get("session")) {
-    return <AgentMainChat key={paths.chat() + main} agentId={main} />;
+    const squadId = searchParams.get("squad") || undefined;
+    return <AgentMainChat key={paths.chat() + main + squadId} agentId={main} squadId={squadId} />;
   }
   return <ChatPageContent v1Enabled={v1Enabled} />;
 }
@@ -80,6 +83,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
   const c = useChatController({
     isActive: isSurfaceActive,
     sideAgentId: urlSide,
+    squadId: urlSide ? searchParams.get("squad") || undefined : undefined,
   });
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
@@ -268,6 +272,9 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     />
   );
 
+  const { data: squads } = useQuery({ ...squadListOptions(c.wsId), enabled: v1Enabled && !!c.wsId });
+  const squadId = c.currentSession?.squad_id ?? (urlSide ? searchParams.get("squad") || undefined : undefined);
+  const squad = squads?.find((s) => s.id === squadId);
   const agent = c.activeAgent;
   const mainLabel = v1Enabled ? t(($) => $.page.main_chat) : undefined;
   const canChat = agent && !c.isAgentArchived && !c.isAgentAccessRevoked &&
@@ -278,7 +285,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       variant="ghost"
       size="sm"
       className="text-muted-foreground"
-      onClick={() => push(agentMainHref(wsPaths.chat(), agent.id, c.sessions))}
+      onClick={() => push(agentMainHref(wsPaths.chat(), agent.id, c.sessions, squadId))}
     >
       <ArrowLeft />
       {t(($) => $.page.back_main)}
@@ -289,7 +296,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       variant="ghost"
       size="sm"
       onClick={() => {
-        push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}`);
+        push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}${squadId ? `&squad=${encodeURIComponent(squadId)}` : ""}`);
         setV1HistoryOpen(false);
       }}
     >
@@ -307,6 +314,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
   const listBody = (
     <div className="min-h-0 flex-1 px-2 py-1">
       <ChatThreadList
+        squads={squads}
         mainLabel={mainLabel}
         sessions={c.sessions}
         agents={c.agents}
@@ -368,6 +376,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
         <ChatSessionHeader
+          squadName={squad?.name}
           mainLabel={mainLabel}
           leading={
             compactConversation ? (
@@ -414,7 +423,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
             className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
           >
             <EmptyState
-              agent={c.activeAgent}
+              agent={squad && c.activeAgent ? { ...c.activeAgent, name: squad.name, description: squad.description } : c.activeAgent}
               hasSessions={c.sessions.length > 0}
               onPickPrompt={c.sendConversationStarter}
             />
@@ -501,14 +510,14 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
           {v1Enabled && c.activeAgent ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <ActorAvatar
-                actorType="agent"
-                actorId={c.activeAgent.id}
+                actorType={squadId ? "squad" : "agent"}
+                actorId={squadId ?? c.activeAgent.id}
                 size="sm"
                 profileLink={false}
                 showStatusDot
               />
               <span className="truncate text-body font-medium text-foreground">
-                {c.activeAgent.name}
+                {squad?.name ?? c.activeAgent.name}
               </span>
             </div>
           ) : (

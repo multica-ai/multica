@@ -126,6 +126,7 @@ export function hasInFlightPendingTask(
  * it on close) and composed with `useChatSessionMessages` by `useChatController`.
  */
 export function useChatWorkspaceController(opts?: {
+  squadId?: string;
   sideAgentId?: string | null;
   isActive?: boolean;
 }) {
@@ -216,7 +217,7 @@ export function useChatWorkspaceController(opts?: {
   const sideAgentId = opts?.sideAgentId;
   // An explicit side chat has its own draft. The normal new-chat picker
   // continues to share one draft across recipients.
-  const draftKey = !activeSessionId && sideAgentId ? `agent-side:${sideAgentId}` : undefined;
+  const draftKey = !activeSessionId && sideAgentId ? `agent-side:${opts?.squadId ?? sideAgentId}` : undefined;
   const sessionPromiseRef = useRef<{ wsId: string; draftKey?: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(async (): Promise<string | null> => {
     if (
@@ -237,7 +238,7 @@ export function useChatWorkspaceController(opts?: {
         workspaceId: wsId,
         agent_id: activeAgent.id,
         project_id: activeProjectId,
-        ...(sideAgentId && !activeProjectId ? { agent_chat: "side" as const } : {}),
+        ...(sideAgentId && !activeProjectId ? { agent_chat: "side" as const, squad_id: opts?.squadId } : {}),
       })
       .then((session) => session.id);
     sessionPromiseRef.current = { wsId, draftKey, promise };
@@ -253,6 +254,7 @@ export function useChatWorkspaceController(opts?: {
     activeProjectId,
     createSession,
     sideAgentId,
+    opts?.squadId,
     draftKey,
     sessions,
     sessionsLoaded,
@@ -528,11 +530,12 @@ export function useChatWorkspaceController(opts?: {
  * owner) used by full-page `ChatPage`.
  */
 export function useChatController(opts?: {
+  squadId?: string;
   sideAgentId?: string | null;
   isActive?: boolean;
 }) {
   const isActive = opts?.isActive ?? true;
-  const workspace = useChatWorkspaceController({ isActive, sideAgentId: opts?.sideAgentId });
+  const workspace = useChatWorkspaceController(opts);
   const sessionMessages = useChatSessionMessages({
     sessionId: workspace.activeSessionId,
     enabled: isActive,

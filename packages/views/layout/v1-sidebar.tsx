@@ -654,6 +654,8 @@ function V1WorkspaceSidebarContent({
     if (agentId && agentId !== "new") return agentEntryKey(agentId);
     if (pathname === p.chat()) {
       const sessionId = searchParams.get("session");
+      const squad = sessionId ? sessions.find((s) => s.id === sessionId)?.squad_id : searchParams.get("squad");
+      if (squad) return squadEntryKey(squad);
       const queryAgentId = chatAgentParam(searchParams);
       const resolvedAgentId =
         (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
@@ -885,12 +887,9 @@ function V1WorkspaceSidebarContent({
                       </li>
                     ) : (
                       visibleAgents.map((entry) => {
-                        // ChatSession currently keys strictly on agent_id (no squad_id),
-                        // so Squads route to their own squad page instead of colliding
-                        // with their leader agent's 1-on-1 chat history.
                         const primaryHref =
                           entry.kind === "squad"
-                            ? p.squadDetail(entry.squad.id)
+                            ? agentMainHref(p.chat(), entry.squad.leader_id, sessions, entry.squad.id)
                             : agentMainHref(p.chat(), entry.agent.id, sessions);
                         const profileHref =
                           entry.kind === "squad"
@@ -1261,12 +1260,15 @@ function V1CollapsedRailContent({
     if (isPathWithin(pathname, p.chat())) {
       if (activeSessionId) {
         const session = sessions.find((s) => s.id === activeSessionId);
+        if (session?.squad_id) return squadEntryKey(session.squad_id);
         if (session) return agentEntryKey(session.agent_id);
       }
+      const squad = searchParams.get("squad");
+      if (squad) return squadEntryKey(squad);
       if (activeAgentParam) return agentEntryKey(activeAgentParam);
     }
     return null;
-  }, [pathname, p, activeSessionId, activeAgentParam, sessions]);
+  }, [pathname, p, activeSessionId, activeAgentParam, sessions, searchParams]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
   const { visible: visibleAgents } = useMemo(
@@ -1386,7 +1388,7 @@ function V1CollapsedRailContent({
                 entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
               const href =
                 entry.kind === "squad"
-                  ? p.squadDetail(entry.squad.id)
+                  ? agentMainHref(p.chat(), entry.squad.leader_id, sessions, entry.squad.id)
                   : agentMainHref(p.chat(), entry.agent.id, sessions);
               return (
                 <TooltipHint key={entry.key} label={name} side="right">

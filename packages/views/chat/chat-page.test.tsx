@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import { AppShellProvider } from "../layout/app-shell-context";
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";

@@ -544,6 +544,17 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update squad")
 		return
 	}
+	if req.LeaderID != nil && updated.LeaderID != squad.LeaderID {
+		var busy bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM chat_session c JOIN agent_task_queue t ON t.chat_session_id=c.id WHERE c.squad_id=$1 AND t.status IN ('queued','dispatched','running','waiting_local_directory'))`, squad.ID).Scan(&busy); err != nil || busy {
+			writeError(w, 409, "finish or cancel pending squad chats before changing leader")
+			return
+		}
+		if err := qtx.RotateSquadChats(r.Context(), db.RotateSquadChatsParams{WorkspaceID: wsUUID, SquadID: squad.ID, AgentID: updated.LeaderID}); err != nil {
+			writeError(w, 500, "failed to transfer chats")
+			return
+		}
+	}
 	var pausedAutopilots []db.Autopilot
 	if req.LeaderID != nil && !newLeaderRuntimeBound {
 		pausedAutopilots, err = qtx.PauseAutopilotsByUnrunnableSquad(r.Context(), squad.ID)

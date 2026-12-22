@@ -696,6 +696,8 @@ type ChatSession struct {
 	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
 	IsProjectMain       bool               `json:"is_project_main"`
 	IsAgentMain         pgtype.Bool        `json:"is_agent_main"`
+	SquadID             pgtype.UUID        `json:"squad_id"`
+	IsSquadMain         bool               `json:"is_squad_main"`
 }
 
 type ChatSessionAgentState struct {

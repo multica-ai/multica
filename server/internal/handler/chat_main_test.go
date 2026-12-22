@@ -68,3 +68,30 @@ func TestAgentMainChat(t *testing.T) {
 		t.Fatalf("concurrent main chats: %s / %s", first.ID, second.ID)
 	}
 }
+
+func TestSquadMainChatIsolation(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database unavailable")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	agent := createHandlerTestAgent(t, "Shared leader", []byte("[]"))
+	first := createCommentTriggerPreviewSquad(t, "One", agent)
+	second := createCommentTriggerPreviewSquad(t, "Two", agent)
+	create := func(squad, kind string) ChatSessionResponse {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.CreateChatSession(w, withChatTestWorkspaceCtx(t, newRequest("POST", "/api/chat/sessions", map[string]any{"agent_id": agent, "squad_id": squad, "agent_chat": kind})))
+		var row ChatSessionResponse
+		if json.Unmarshal(w.Body.Bytes(), &row) != nil || row.ID == "" || row.IsAgentMain != (kind == "main") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if w.Code == 201 {
+			t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, row.ID) })
+		}
+		return row
+	}
+	a, b, c, d := create(first, "main"), create(second, "main"), create("", "main"), create(first, "side")
+	if a.SquadID == nil || *a.SquadID != first || b.ID == a.ID || c.ID == a.ID || c.ID == b.ID || d.ID == a.ID || create(first, "main").ID != a.ID {
+		t.Fatal("squad and leader conversations must stay separate")
+	}
+}
