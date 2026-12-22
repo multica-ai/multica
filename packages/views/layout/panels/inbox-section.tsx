@@ -297,13 +297,15 @@ export function InboxSection({
     markUnread: (item: InboxItem) => markItemUnread(item),
     archive: (item: InboxItem) => {
       const key = inboxRowKey(item);
-      archive(item.id, key);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      archive(item.id, key, { returnHref: wasOpen ? href : undefined });
       leaveIfOpen(item, {
         kind: "archived",
         itemId: item.id,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
         clearedAt: Date.now(),
       });
     },
@@ -335,27 +337,35 @@ export function InboxSection({
     },
     unsubscribe: (item: InboxItem) => {
       const key = inboxRowKey(item);
-      unsubscribeArchive({ id: item.id, issueId: item.issue_id! });
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      unsubscribeArchive({
+        id: item.id,
+        issueId: item.issue_id!,
+        returnHref: wasOpen ? href : undefined,
+      });
       leaveIfOpen(item, {
         kind: "unsubscribed",
         itemId: item.id,
         issueId: item.issue_id!,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
         undoable: true,
         clearedAt: Date.now(),
       });
     },
     snooze: (item: InboxItem, until: Date) => {
       const key = inboxRowKey(item);
-      snooze(item, until);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      snooze(item, until, { returnHref: wasOpen ? href : undefined });
       leaveIfOpen(item, {
         kind: "snoozed",
         itemId: item.id,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
         until: until.toISOString(),
         wasRead: item.read === true,
         clearedAt: Date.now(),
@@ -834,6 +844,7 @@ function InboxSectionActions({
   const { t } = useT("layout");
   const { t: tInbox } = useT("inbox");
   const { t: tIssues } = useT("issues");
+  const p = useWorkspacePaths();
   const qc = useQueryClient();
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxBatchWithUndo();
@@ -847,8 +858,11 @@ function InboxSectionActions({
   ) => {
     const open = openRowKey ? rows.find((item) => inboxRowKey(item) === openRowKey) : undefined;
     const takesOpen = !!open && archives(open);
+    const openHref = takesOpen && open ? inboxRowHref(p, open) : undefined;
     const takenIds = takesOpen ? collectBatchArchiveIds(qc, wsId, archives) : [];
-    void archiveWithUndo(archive, archives, failed, takesOpen ? openRowKey : null);
+    void archiveWithUndo(archive, archives, failed, takesOpen ? openRowKey : null, {
+      returnHref: openHref,
+    });
     if (takesOpen) {
       leave(
         openRowKey!,
@@ -859,6 +873,7 @@ function InboxSectionActions({
               count: takenIds.length,
               itemIds: takenIds,
               key: openRowKey,
+              href: openHref,
               clearedAt: Date.now(),
             }
           : undefined,
