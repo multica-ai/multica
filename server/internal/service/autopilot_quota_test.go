@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type autopilotQuotaFixture struct {
@@ -1244,5 +1246,596 @@ func TestAutopilotQuotaSchedulePersistsSkippedRun(t *testing.T) {
 	}
 	if run.Status != "skipped" || !run.ReasonCode.Valid || run.ReasonCode.String != "quota_exceeded" {
 		t.Fatalf("scheduled run = status %q reason %q, want skipped/quota_exceeded", run.Status, run.ReasonCode.String)
+	}
+}
+
+func seedMeteredRunOnlyTask(
+	t *testing.T,
+	fixture *autopilotQuotaFixture,
+	source, key string,
+	agentID, runtimeID pgtype.UUID,
+	linkRunTaskID bool,
+) (db.AutopilotRun, db.AgentTaskQueue) {
+	t.Helper()
+	ctx := context.Background()
+	params := fixture.createRunArgs
+	params.Source = source
+	run, _, err := fixture.service.createAutopilotRunWithQuota(ctx, fixture.workspaceID, source, key, params)
+	if err != nil {
+		t.Fatalf("admit %s run (%s): %v", source, key, err)
+	}
+	task, err := fixture.queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
+		AgentID:              agentID,
+		RuntimeID:            runtimeID,
+		AutopilotRunID:       run.ID,
+		OriginatorUserID:     fixture.publisherID,
+		AccountableUserID:    fixture.publisherID,
+		OriginatorSource:     pgtype.Text{String: "direct_human", Valid: true},
+		TriggerEvidenceKind:  pgtype.Text{String: "autopilot_run", Valid: true},
+		TriggerEvidenceRefID: run.ID,
+	})
+	if err != nil {
+		t.Fatalf("create autopilot task (%s): %v", key, err)
+	}
+	if linkRunTaskID {
+		run, err = fixture.queries.UpdateAutopilotRunRunning(ctx, db.UpdateAutopilotRunRunningParams{
+			ID:     run.ID,
+			TaskID: task.ID,
+		})
+		if err != nil {
+			t.Fatalf("link run task_id (%s): %v", key, err)
+		}
+	}
+	return run, task
+}
+
+// TestSettleTerminalTaskStateSettlesAutopilotRunsAndQuota verifies that
+// CompleteTask, FailTask, and CancelTask settle linked run_only autopilot runs
+// and their quota reservations atomically inside the task's own transaction —
+// without any event listener subscribed to Bus.
+func TestSettleTerminalTaskStateSettlesAutopilotRunsAndQuota(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 10)
+	ctx := context.Background()
+	agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	t.Cleanup(func() {
+		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+	})
+
+	// Deliberately register zero autopilot listeners on this Bus.
+	bus := events.New()
+	fixture.service.Bus = bus
+	taskSvc := NewTaskService(fixture.queries, fixture.pool, nil, bus)
+
+	runDoneEvents := 0
+	bus.Subscribe(protocol.EventAutopilotRunDone, func(events.Event) {
+		runDoneEvents++
+	})
+
+	runCompleted, taskCompleted := seedMeteredRunOnlyTask(t, fixture, "schedule", "tx-complete", fixture.agentID, agent.RuntimeID, true)
+	runFailed, taskFailed := seedMeteredRunOnlyTask(t, fixture, "webhook", "tx-fail", fixture.agentID, agent.RuntimeID, true)
+	runCancelled, taskCancelled := seedMeteredRunOnlyTask(t, fixture, "webhook", "tx-cancel", fixture.agentID, agent.RuntimeID, false)
+
+	// Mark the first two running so CompleteTask / FailTask CAS predicates match.
+	if _, err := fixture.pool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = ANY($1::uuid[])`,
+		[]uuid.UUID{uuid.UUID(taskCompleted.ID.Bytes), uuid.UUID(taskFailed.ID.Bytes)}); err != nil {
+		t.Fatalf("mark tasks running: %v", err)
+	}
+
+	resultPayload, _ := json.Marshal(map[string]any{"output": "all clear"})
+	completedTask, err := taskSvc.CompleteTask(ctx, taskCompleted.ID, resultPayload, "", "", "", false, "", "")
+	if err != nil {
+		t.Fatalf("CompleteTask: %v", err)
+	}
+	failedTask, err := taskSvc.FailTask(ctx, taskFailed.ID, "provider crashed", "agent_error", "", "", "", false, "", "")
+	if err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+	cancelledTask, err := taskSvc.CancelTask(ctx, taskCancelled.ID)
+	if err != nil {
+		t.Fatalf("CancelTask: %v", err)
+	}
+
+	// Verify DB state before SyncRunFromTask ever runs.
+	gotCompleted, err := fixture.queries.GetAutopilotRun(ctx, runCompleted.ID)
+	var gotResult map[string]string
+	if err != nil || gotCompleted.Status != "completed" || !gotCompleted.CompletedAt.Valid || json.Unmarshal(gotCompleted.Result, &gotResult) != nil || gotResult["output"] != "all clear" {
+		t.Fatalf("completed run = %+v, %v; want status=completed with output='all clear'", gotCompleted, err)
+	}
+	gotFailed, err := fixture.queries.GetAutopilotRun(ctx, runFailed.ID)
+	if err != nil || gotFailed.Status != "failed" || !gotFailed.CompletedAt.Valid || gotFailed.FailureReason.String != "provider crashed" {
+		t.Fatalf("failed run = %+v, %v; want status=failed with error text", gotFailed, err)
+	}
+	gotCancelled, err := fixture.queries.GetAutopilotRun(ctx, runCancelled.ID)
+	if err != nil || gotCancelled.Status != "failed" || !gotCancelled.CompletedAt.Valid || gotCancelled.FailureReason.String != "task failed" || gotCancelled.TaskID != taskCancelled.ID {
+		t.Fatalf("cancelled run = %+v, %v; want status=failed, task_id linked, reason='task failed'", gotCancelled, err)
+	}
+
+	// A late UpdateAutopilotRunRunning racing after cancellation must keep the
+	// terminal status rather than resurrecting the run back to 'running'.
+	afterLateLink, err := fixture.queries.UpdateAutopilotRunRunning(ctx, db.UpdateAutopilotRunRunningParams{
+		ID:     runCancelled.ID,
+		TaskID: taskCancelled.ID,
+	})
+	if err != nil || afterLateLink.Status != "failed" {
+		t.Fatalf("late UpdateAutopilotRunRunning = %+v, %v; want status to stay failed", afterLateLink, err)
+	}
+
+	usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+	if err != nil || *usage.Used != 1 || *usage.Reserved != 0 {
+		t.Fatalf("usage after transactional settlements = %+v, %v; want used=1 reserved=0", usage, err)
+	}
+
+	// Post-commit SyncRunFromTask stays idempotent (preserves completed_at and
+	// quota counters) while still publishing autopilot:run_done for live UI.
+	completedAtBefore := gotCompleted.CompletedAt.Time
+	fixture.service.SyncRunFromTask(ctx, *completedTask)
+	fixture.service.SyncRunFromTask(ctx, *failedTask)
+	fixture.service.SyncRunFromTask(ctx, *cancelledTask)
+
+	gotCompletedAfterSync, err := fixture.queries.GetAutopilotRun(ctx, runCompleted.ID)
+	if err != nil || !gotCompletedAfterSync.CompletedAt.Time.Equal(completedAtBefore) {
+		t.Fatalf("SyncRunFromTask mutated completed_at: before=%v after=%v err=%v", completedAtBefore, gotCompletedAfterSync.CompletedAt.Time, err)
+	}
+	if runDoneEvents != 3 {
+		t.Fatalf("autopilot:run_done count = %d, want 3", runDoneEvents)
+	}
+	usageAfterSync, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+	if err != nil || *usageAfterSync.Used != 1 || *usageAfterSync.Reserved != 0 {
+		t.Fatalf("usage after SyncRunFromTask = %+v, %v; want used=1 reserved=0", usageAfterSync, err)
+	}
+}
+
+// TestCancelTasksForAgentBulkDisconnectSettlesAllAutopilotRunsAndQuota
+// reproduces MUL-11774: cancelling >1,000 run_only autopilot tasks for an agent
+// and disconnecting the request context mid-broadcast must still leave every
+// linked autopilot_run failed and reserved_count at 0.
+func TestCancelTasksForAgentBulkDisconnectSettlesAllAutopilotRunsAndQuota(t *testing.T) {
+	const totalTasks = 1200
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, totalTasks+100)
+	ctx := context.Background()
+	agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	t.Cleanup(func() {
+		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+	})
+
+	// Bulk-seed 1,200 reserved quota rows, running autopilot runs, and active tasks
+	// in a single SQL transaction so the test runs in milliseconds while matching
+	// the exact production schema and reserved_count state.
+	if _, err := fixture.pool.Exec(ctx, `
+		WITH period AS (
+			INSERT INTO autopilot_quota_period (workspace_id, period_start, period_end, reserved_count)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (workspace_id, period_start, period_end)
+			DO UPDATE SET reserved_count = autopilot_quota_period.reserved_count + $4
+		),
+		seq AS (
+			SELECT g, gen_random_uuid() AS res_id, gen_random_uuid() AS run_id, gen_random_uuid() AS task_id
+			FROM generate_series(1, $4) AS g
+		),
+		ins_res AS (
+			INSERT INTO autopilot_quota_reservation (
+				id, workspace_id, period_start, period_end, policy_revision,
+				subscription_version, source, idempotency_key, state
+			)
+			SELECT res_id, $1, $2, $3, 7, 11, 'webhook', 'bulk-' || g::text, 'reserved'
+			FROM seq
+		),
+		ins_run AS (
+			INSERT INTO autopilot_run (
+				id, autopilot_id, source, status, task_id, quota_reservation_id
+			)
+			SELECT run_id, $5, 'webhook', 'running', task_id, res_id
+			FROM seq
+		)
+		INSERT INTO agent_task_queue (
+			id, agent_id, runtime_id, status, priority, autopilot_run_id,
+			originator_user_id, accountable_user_id, originator_source,
+			trigger_evidence_kind, trigger_evidence_ref_id
+		)
+		SELECT task_id, $6, $7,
+		       CASE WHEN g <= 10 THEN 'running' ELSE 'queued' END,
+		       0, run_id, $8, $8, 'direct_human', 'autopilot_run', run_id
+		FROM seq
+	`, fixture.workspaceID, fixture.periodStart, fixture.periodEnd, totalTasks,
+		fixture.autopilotID, fixture.agentID, agent.RuntimeID, fixture.publisherID); err != nil {
+		t.Fatalf("bulk seed %d tasks: %v", totalTasks, err)
+	}
+
+	bus := events.New()
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var broadcastCount atomic.Int64
+	bus.Subscribe(protocol.EventTaskCancelled, func(events.Event) {
+		if broadcastCount.Add(1) == 10 {
+			// Simulate the HTTP client disconnecting right after commit while
+			// post-commit broadcasts are still iterating.
+			cancel()
+		}
+	})
+
+	taskSvc := NewTaskService(fixture.queries, fixture.pool, nil, bus)
+	cancelled, err := taskSvc.CancelTasksForAgent(cancelCtx, fixture.agentID)
+	if err != nil {
+		t.Fatalf("CancelTasksForAgent: %v", err)
+	}
+	if len(cancelled) != totalTasks {
+		t.Fatalf("cancelled task count = %d, want %d", len(cancelled), totalTasks)
+	}
+	if got := broadcastCount.Load(); got >= totalTasks {
+		t.Fatalf("expected broadcast loop to stop early after client disconnect, got %d broadcasts", got)
+	}
+
+	var failedRuns, nonFailedRuns, releasedReservations, nonReleasedReservations int64
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'failed' AND completed_at IS NOT NULL),
+		       count(*) FILTER (WHERE status <> 'failed' OR completed_at IS NULL)
+		FROM autopilot_run WHERE autopilot_id = $1 AND quota_reservation_id IS NOT NULL
+	`, fixture.autopilotID).Scan(&failedRuns, &nonFailedRuns); err != nil {
+		t.Fatalf("check autopilot_run statuses: %v", err)
+	}
+	if failedRuns != totalTasks || nonFailedRuns != 0 {
+		t.Fatalf("runs: failed=%d non_failed=%d, want %d/0", failedRuns, nonFailedRuns, totalTasks)
+	}
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE state = 'released' AND finalized_at IS NOT NULL),
+		       count(*) FILTER (WHERE state <> 'released' OR finalized_at IS NULL)
+		FROM autopilot_quota_reservation WHERE workspace_id = $1
+	`, fixture.workspaceID).Scan(&releasedReservations, &nonReleasedReservations); err != nil {
+		t.Fatalf("check reservation states: %v", err)
+	}
+	if releasedReservations != totalTasks || nonReleasedReservations != 0 {
+		t.Fatalf("reservations: released=%d non_released=%d, want %d/0", releasedReservations, nonReleasedReservations, totalTasks)
+	}
+
+	usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+	if err != nil || usage.Reserved == nil || *usage.Reserved != 0 || *usage.Used != 0 {
+		t.Fatalf("usage after bulk disconnect = %+v, %v; want reserved=0 used=0", usage, err)
+	}
+}
+
+// TestBulkCancellationPathsSettleAutopilotRunsAndQuota verifies that archiving
+// an agent, tearing down a runtime, and retiring a departing member's assets
+// all settle linked run_only autopilot runs and release quota reservations
+// inside their cancellation transactions.
+func TestBulkCancellationPathsSettleAutopilotRunsAndQuota(t *testing.T) {
+	t.Run("CancelTasksForArchivedAgent", func(t *testing.T) {
+		fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 5)
+		ctx := context.Background()
+		agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+		if err != nil {
+			t.Fatalf("load agent: %v", err)
+		}
+		t.Cleanup(func() {
+			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		})
+
+		run, _ := seedMeteredRunOnlyTask(t, fixture, "schedule", "archive-agent-run", fixture.agentID, agent.RuntimeID, true)
+		taskSvc := NewTaskService(fixture.queries, fixture.pool, nil, events.New())
+		cancelled, err := taskSvc.CancelTasksForArchivedAgent(ctx, fixture.agentID)
+		if err != nil || len(cancelled) != 1 {
+			t.Fatalf("CancelTasksForArchivedAgent = %d, %v; want 1", len(cancelled), err)
+		}
+
+		gotRun, err := fixture.queries.GetAutopilotRun(ctx, run.ID)
+		if err != nil || gotRun.Status != "failed" || !gotRun.CompletedAt.Valid {
+			t.Fatalf("run after agent archive = %+v, %v; want failed", gotRun, err)
+		}
+		usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+		if err != nil || *usage.Reserved != 0 || *usage.Used != 0 {
+			t.Fatalf("usage after agent archive = %+v, %v; want reserved=0 used=0", usage, err)
+		}
+	})
+
+	t.Run("TeardownRuntime", func(t *testing.T) {
+		fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 5)
+		ctx := context.Background()
+		agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+		if err != nil {
+			t.Fatalf("load agent: %v", err)
+		}
+		t.Cleanup(func() {
+			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		})
+
+		run, _ := seedMeteredRunOnlyTask(t, fixture, "webhook", "teardown-runtime-run", fixture.agentID, agent.RuntimeID, true)
+		tx, err := fixture.pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+		res, err := TeardownRuntime(ctx, fixture.queries.WithTx(tx), agent.RuntimeID, RuntimeTeardownOptions{
+			CancelNonTerminalTasks: true,
+		})
+		if err != nil || len(res.CancelledTasks) != 1 {
+			t.Fatalf("TeardownRuntime = %d cancelled, %v; want 1", len(res.CancelledTasks), err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit teardown: %v", err)
+		}
+
+		gotRun, err := fixture.queries.GetAutopilotRun(ctx, run.ID)
+		if err != nil || gotRun.Status != "failed" || !gotRun.CompletedAt.Valid {
+			t.Fatalf("run after runtime teardown = %+v, %v; want failed", gotRun, err)
+		}
+		usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+		if err != nil || *usage.Reserved != 0 || *usage.Used != 0 {
+			t.Fatalf("usage after runtime teardown = %+v, %v; want reserved=0 used=0", usage, err)
+		}
+	})
+
+	t.Run("RetireMemberAssets", func(t *testing.T) {
+		fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 5)
+		ctx := context.Background()
+		agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+		if err != nil {
+			t.Fatalf("load agent: %v", err)
+		}
+		t.Cleanup(func() {
+			fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+		})
+
+		run, _ := seedMeteredRunOnlyTask(t, fixture, "schedule", "retire-member-run", fixture.agentID, agent.RuntimeID, true)
+		tx, err := fixture.pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+		retired, err := RetireMemberAssets(ctx, fixture.queries.WithTx(tx), fixture.workspaceID, fixture.publisherID, fixture.publisherID, pgtype.UUID{})
+		if err != nil || len(retired.CancelledTasks) != 1 {
+			t.Fatalf("RetireMemberAssets = %d cancelled, %v; want 1", len(retired.CancelledTasks), err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit retire: %v", err)
+		}
+
+		gotRun, err := fixture.queries.GetAutopilotRun(ctx, run.ID)
+		if err != nil || gotRun.Status != "failed" || !gotRun.CompletedAt.Valid {
+			t.Fatalf("run after RetireMemberAssets = %+v, %v; want failed", gotRun, err)
+		}
+		usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+		if err != nil || *usage.Reserved != 0 || *usage.Used != 0 {
+			t.Fatalf("usage after RetireMemberAssets = %+v, %v; want reserved=0 used=0", usage, err)
+		}
+	})
+}
+
+// TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask verifies the
+// reconciler safety net for non-terminal task-backed runs whose task already
+// ended past the grace window, while leaving fresh tasks, unlaunched webhook
+// runs, and create_issue runs untouched — and settling only once across
+// concurrent reconciler replicas.
+func TestAutopilotQuotaReconcilerSettlesRunningRunWithTerminalTask(t *testing.T) {
+	fixture := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 10)
+	ctx := context.Background()
+	agent, err := fixture.queries.GetAgent(ctx, fixture.agentID)
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	t.Cleanup(func() {
+		fixture.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, fixture.agentID)
+	})
+
+	// Seed a recoverable orphan reservation in a completely unrelated workspace
+	// (older than this fixture's rows) to prove the test asserts per-run
+	// outcomes and workspace usage rather than brittle global database totals.
+	otherWorkspace := newAutopilotQuotaFixture(t, entitlement.ActionEnforce, 5)
+	otherOrphan, _, err := otherWorkspace.service.createAutopilotRunWithQuota(
+		ctx, otherWorkspace.workspaceID, "api", "other-ws-orphan", otherWorkspace.createRunArgs,
+	)
+	if err != nil {
+		t.Fatalf("admit other workspace orphan run: %v", err)
+	}
+	if _, err := otherWorkspace.pool.Exec(ctx, `DELETE FROM autopilot_run WHERE id = $1`, otherOrphan.ID); err != nil {
+		t.Fatalf("delete other workspace run to create orphan reservation: %v", err)
+	}
+	if _, err := otherWorkspace.pool.Exec(ctx, `
+		UPDATE autopilot_quota_reservation SET created_at = now() - interval '2 hours' WHERE id = $1
+	`, otherOrphan.QuotaReservationID); err != nil {
+		t.Fatalf("age other workspace orphan reservation: %v", err)
+	}
+
+	var doneMu sync.Mutex
+	doneByRun := make(map[string]int)
+	fixture.service.Bus.Subscribe(protocol.EventAutopilotRunDone, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		runID, _ := payload["run_id"].(string)
+		if runID == "" {
+			return
+		}
+		doneMu.Lock()
+		doneByRun[runID]++
+		doneMu.Unlock()
+	})
+
+	// 1. Schedule run stuck running, linked task cancelled 15m ago -> failed + released.
+	runCancelled, taskCancelled := seedMeteredRunOnlyTask(t, fixture, "schedule", "rec-cancelled", fixture.agentID, agent.RuntimeID, true)
+	// 2. Webhook run stuck running, linked task completed 15m ago -> completed + consumed.
+	runCompleted, taskCompleted := seedMeteredRunOnlyTask(t, fixture, "webhook", "rec-completed", fixture.agentID, agent.RuntimeID, true)
+	// 3. Crash-window run (task_id NULL on run, autopilot_run_id set on task), failed 15m ago -> failed + released + task_id linked.
+	runUnlinked, taskUnlinked := seedMeteredRunOnlyTask(t, fixture, "schedule", "rec-unlinked-failed", fixture.agentID, agent.RuntimeID, false)
+	// 4. Recently cancelled task (2m ago, within 10m grace) -> stays running/reserved.
+	runRecent, taskRecent := seedMeteredRunOnlyTask(t, fixture, "webhook", "rec-recent", fixture.agentID, agent.RuntimeID, true)
+	// 5. Unlaunched webhook run (no task yet, 24h old) -> stays running/reserved.
+	webhookParams := fixture.createRunArgs
+	webhookParams.Source = "webhook"
+	runQueuedWebhook, _, err := fixture.service.createAutopilotRunWithQuota(ctx, fixture.workspaceID, "webhook", "rec-queued-webhook", webhookParams)
+	if err != nil {
+		t.Fatalf("admit unlaunched webhook run: %v", err)
+	}
+	// 6. create_issue run with issue_id set and a cancelled dispatch task -> stays untouched.
+	createIssueParams := fixture.createRunArgs
+	createIssueParams.Source = "schedule"
+	createIssueParams.Status = "issue_created"
+	runCreateIssue, _, err := fixture.service.createAutopilotRunWithQuota(ctx, fixture.workspaceID, "schedule", "rec-create-issue", createIssueParams)
+	if err != nil {
+		t.Fatalf("admit create_issue run: %v", err)
+	}
+	if _, err := fixture.queries.UpdateAutopilotRunIssueCreated(ctx, db.UpdateAutopilotRunIssueCreatedParams{
+		ID:      runCreateIssue.ID,
+		IssueID: fixture.issueID,
+	}); err != nil {
+		t.Fatalf("link create_issue run: %v", err)
+	}
+	var issueTaskID pgtype.UUID
+	if err := fixture.pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, completed_at,
+			originator_user_id, accountable_user_id, originator_source,
+			trigger_evidence_kind, trigger_evidence_ref_id
+		)
+		VALUES ($1, $2, $3, 'cancelled', 0, now() - interval '20 minutes', $4, $4, 'direct_human', 'autopilot_run', $5)
+		RETURNING id
+	`, fixture.agentID, agent.RuntimeID, fixture.issueID, fixture.publisherID, runCreateIssue.ID).Scan(&issueTaskID); err != nil {
+		t.Fatalf("seed create_issue task: %v", err)
+	}
+	if _, err := fixture.queries.SetAutopilotRunDispatchTask(ctx, db.SetAutopilotRunDispatchTaskParams{
+		ID:     runCreateIssue.ID,
+		TaskID: issueTaskID,
+	}); err != nil {
+		t.Fatalf("set create_issue dispatch task: %v", err)
+	}
+
+	// Directly flip the tasks in SQL (bypassing SettleTerminalTaskState) to
+	// simulate pre-fix / missed-sync rows where the run stayed 'running'.
+	completedResult := `{"output":"reconciled ok"}`
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() - interval '15 minutes' WHERE id = $1
+	`, taskCancelled.ID); err != nil {
+		t.Fatalf("mark taskCancelled: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE agent_task_queue SET status = 'completed', result = $2::jsonb, completed_at = now() - interval '15 minutes' WHERE id = $1
+	`, taskCompleted.ID, completedResult); err != nil {
+		t.Fatalf("mark taskCompleted: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE agent_task_queue SET status = 'failed', error = 'runtime vanished', completed_at = now() - interval '15 minutes' WHERE id = $1
+	`, taskUnlinked.ID); err != nil {
+		t.Fatalf("mark taskUnlinked: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() - interval '2 minutes' WHERE id = $1
+	`, taskRecent.ID); err != nil {
+		t.Fatalf("mark taskRecent: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		UPDATE autopilot_quota_reservation SET created_at = now() - interval '24 hours' WHERE id = $1
+	`, runQueuedWebhook.QuotaReservationID); err != nil {
+		t.Fatalf("age queued webhook reservation: %v", err)
+	}
+
+	// Run two reconciler replicas concurrently to confirm CAS idempotency.
+	// Use a generous batch limit so unrelated workspaces' recoverable rows in
+	// a shared DB cannot starve this fixture's runs.
+	now := time.Now()
+	type recOut struct {
+		settled int
+		err     error
+	}
+	ch := make(chan recOut, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			n, rerr := fixture.service.ReconcileAutopilotQuotaReservations(
+				ctx, now.Add(-10*time.Minute), now.Add(-6*time.Hour), 100,
+			)
+			ch <- recOut{settled: n, err: rerr}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		out := <-ch
+		if out.err != nil {
+			t.Fatalf("reconcile replica %d: %v", i, out.err)
+		}
+	}
+
+	reservationState := func(t *testing.T, id pgtype.UUID) string {
+		t.Helper()
+		var state string
+		if err := fixture.pool.QueryRow(ctx, `SELECT state FROM autopilot_quota_reservation WHERE id = $1`, id).Scan(&state); err != nil {
+			t.Fatalf("load reservation %s state: %v", util.UUIDToString(id), err)
+		}
+		return state
+	}
+	doneCount := func(id pgtype.UUID) int {
+		doneMu.Lock()
+		defer doneMu.Unlock()
+		return doneByRun[util.UUIDToString(id)]
+	}
+
+	gotCancelled, err := fixture.queries.GetAutopilotRun(ctx, runCancelled.ID)
+	if err != nil || gotCancelled.Status != "failed" || gotCancelled.FailureReason.String != "task failed" {
+		t.Fatalf("reconciled cancelled run = %+v, %v; want failed", gotCancelled, err)
+	}
+	if state := reservationState(t, runCancelled.QuotaReservationID); state != "released" {
+		t.Fatalf("cancelled run reservation state = %q, want released", state)
+	}
+	if got := doneCount(runCancelled.ID); got != 1 {
+		t.Fatalf("cancelled run autopilot:run_done count = %d, want 1", got)
+	}
+
+	gotCompleted, err := fixture.queries.GetAutopilotRun(ctx, runCompleted.ID)
+	var recResult map[string]string
+	if err != nil || gotCompleted.Status != "completed" || json.Unmarshal(gotCompleted.Result, &recResult) != nil || recResult["output"] != "reconciled ok" {
+		t.Fatalf("reconciled completed run = %+v, %v; want completed with output='reconciled ok'", gotCompleted, err)
+	}
+	if state := reservationState(t, runCompleted.QuotaReservationID); state != "consumed" {
+		t.Fatalf("completed run reservation state = %q, want consumed", state)
+	}
+	if got := doneCount(runCompleted.ID); got != 1 {
+		t.Fatalf("completed run autopilot:run_done count = %d, want 1", got)
+	}
+
+	gotUnlinked, err := fixture.queries.GetAutopilotRun(ctx, runUnlinked.ID)
+	if err != nil || gotUnlinked.Status != "failed" || gotUnlinked.FailureReason.String != "runtime vanished" || gotUnlinked.TaskID != taskUnlinked.ID {
+		t.Fatalf("reconciled unlinked run = %+v, %v; want failed with linked task_id and error", gotUnlinked, err)
+	}
+	if state := reservationState(t, runUnlinked.QuotaReservationID); state != "released" {
+		t.Fatalf("unlinked run reservation state = %q, want released", state)
+	}
+	if got := doneCount(runUnlinked.ID); got != 1 {
+		t.Fatalf("unlinked run autopilot:run_done count = %d, want 1", got)
+	}
+
+	for name, run := range map[string]db.AutopilotRun{
+		"recent cancelled": runRecent,
+		"queued webhook":   runQueuedWebhook,
+	} {
+		got, err := fixture.queries.GetAutopilotRun(ctx, run.ID)
+		if err != nil || got.Status != "running" {
+			t.Fatalf("%s run = %+v, %v; want running", name, got, err)
+		}
+		if state := reservationState(t, run.QuotaReservationID); state != "reserved" {
+			t.Fatalf("%s run reservation state = %q, want reserved", name, state)
+		}
+		if got := doneCount(run.ID); got != 0 {
+			t.Fatalf("%s run autopilot:run_done count = %d, want 0", name, got)
+		}
+	}
+	gotCreateIssue, err := fixture.queries.GetAutopilotRun(ctx, runCreateIssue.ID)
+	if err != nil || gotCreateIssue.Status != "issue_created" {
+		t.Fatalf("create_issue run = %+v, %v; want issue_created", gotCreateIssue, err)
+	}
+	if state := reservationState(t, runCreateIssue.QuotaReservationID); state != "reserved" {
+		t.Fatalf("create_issue run reservation state = %q, want reserved", state)
+	}
+	if got := doneCount(runCreateIssue.ID); got != 0 {
+		t.Fatalf("create_issue run autopilot:run_done count = %d, want 0", got)
+	}
+
+	// Out of 6 reservations in this workspace: 1 consumed (taskCompleted),
+	// 2 released (taskCancelled + taskUnlinked), 3 still reserved.
+	usage, err := fixture.service.AutopilotQuotaUsage(ctx, fixture.workspaceID)
+	if err != nil || *usage.Used != 1 || *usage.Reserved != 3 {
+		t.Fatalf("usage after reconcile = %+v, %v; want used=1 reserved=3", usage, err)
 	}
 }
