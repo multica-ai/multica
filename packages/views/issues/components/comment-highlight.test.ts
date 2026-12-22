@@ -9,7 +9,8 @@ import {
 } from "./comment-highlight";
 
 describe("comment-highlight", () => {
-  it("renders the card hairline border as an inset overlay so sticky headers never break corner arcs", () => {
+  it("renders the card hairline border as an inset overlay inside an isolated stacking context", () => {
+    expect(commentHighlightCardClass).toContain("isolate");
     expect(commentHighlightCardClass).toContain("border-0");
     expect(commentHighlightCardClass).toContain("after:rounded-[inherit]");
     expect(commentHighlightCardClass).toContain("after:border-surface-border");
@@ -56,6 +57,7 @@ describe("comment-highlight", () => {
     expect(commentHighlightStandaloneClass).toContain("before:inset-y-[var(--radius-xl)]");
     expect(commentHighlightStandaloneClass).not.toContain("before:rounded-l-xl");
 
+    expect(commentHighlightQuietRowClass).toContain("isolate");
     expect(commentHighlightQuietRowClass).toContain("before:w-0.5");
     expect(commentHighlightQuietRowClass).toContain("before:rounded-full");
     expect(commentHighlightQuietRowClass).toContain("motion-reduce:before:transition-none");
