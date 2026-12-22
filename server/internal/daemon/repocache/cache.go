@@ -53,7 +53,7 @@ func gitEnv() []string {
 // gitEnvWithConfig is gitEnv plus extra per-command config entries, appended
 // after safe.directory so they apply to this one Git process only.
 func gitEnvWithConfig(extra [][2]string) []string {
-	base := os.Environ()
+	base := withCMessages(os.Environ())
 
 	// Find the existing GIT_CONFIG_COUNT so we append at the next index
 	// rather than overwriting any env-scoped git config (auth, URL
@@ -69,7 +69,6 @@ func gitEnvWithConfig(extra [][2]string) []string {
 
 	idx := strconv.Itoa(existing)
 	env := append(base,
-		"LC_ALL=C",
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 		"GIT_CONFIG_COUNT="+strconv.Itoa(existing+1+len(extra)),
@@ -81,6 +80,29 @@ func gitEnvWithConfig(extra [][2]string) []string {
 		env = append(env, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
 	}
 	return env
+}
+
+// withCMessages pins git's messages to untranslated English, because the cache
+// matches git output to decide what to do next. Only LC_MESSAGES changes:
+// checkout hooks, smudge filters and credential helpers inherit this
+// environment, and LC_ALL=C would make them treat UTF-8 content as raw bytes.
+//
+// A non-empty LC_ALL overrides LC_MESSAGES, so it is replaced by an equivalent
+// LANG with no LC_* entries, which gives every other category the same value.
+func withCMessages(base []string) []string {
+	lcAll := os.Getenv("LC_ALL")
+	env := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if lcAll != "" && (name == "LANG" || strings.HasPrefix(name, "LC_")) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if lcAll != "" {
+		env = append(env, "LANG="+lcAll)
+	}
+	return append(env, "LC_MESSAGES=C")
 }
 
 var agentGitExcludePatterns = []string{

@@ -3159,15 +3159,46 @@ func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
 	})
 }
 
-func TestGitEnvForcesCLocale(t *testing.T) {
-	t.Setenv("LC_ALL", "pt_BR.UTF-8")
-	effective := ""
-	for _, entry := range gitEnv() {
-		if strings.HasPrefix(entry, "LC_ALL=") {
-			effective = entry
-		}
+func TestGitEnvForcesCMessagesOnly(t *testing.T) {
+	tests := []struct {
+		name                 string
+		lcAll, lang, lcCType string
+		wantLang, wantCType  string // wantCType is the effective LC_CTYPE
+	}{
+		{"LC_ALL set", "pt_BR.UTF-8", "en_US.UTF-8", "C", "pt_BR.UTF-8", "pt_BR.UTF-8"},
+		{"LC_ALL empty", "", "zh_CN.UTF-8", "", "zh_CN.UTF-8", "zh_CN.UTF-8"},
+		{"LC_CTYPE set", "", "zh_CN.UTF-8", "en_US.UTF-8", "zh_CN.UTF-8", "en_US.UTF-8"},
 	}
-	if effective != "LC_ALL=C" {
-		t.Fatalf("last LC_ALL entry = %q, want LC_ALL=C", effective)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("LC_ALL", tt.lcAll)
+			t.Setenv("LANG", tt.lang)
+			t.Setenv("LC_CTYPE", tt.lcCType)
+			t.Setenv("LC_MESSAGES", "zh_CN.UTF-8")
+
+			env := map[string]string{}
+			for _, entry := range gitEnv() {
+				name, value, _ := strings.Cut(entry, "=")
+				env[name] = value
+			}
+			// An empty locale variable counts as unset.
+			resolve := func(category string) string {
+				for _, name := range []string{"LC_ALL", category, "LANG"} {
+					if env[name] != "" {
+						return env[name]
+					}
+				}
+				return ""
+			}
+			if got := resolve("LC_MESSAGES"); got != "C" {
+				t.Errorf("effective LC_MESSAGES = %q, want C", got)
+			}
+			if got := resolve("LC_CTYPE"); got != tt.wantCType {
+				t.Errorf("effective LC_CTYPE = %q, want %q", got, tt.wantCType)
+			}
+			if env["LANG"] != tt.wantLang {
+				t.Errorf("LANG = %q, want %q", env["LANG"], tt.wantLang)
+			}
+		})
 	}
 }
