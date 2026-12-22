@@ -15,8 +15,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, animate, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronDown, ChevronUp, Maximize2, X } from "@multica/ui/icons";
-import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { ChevronDown, ChevronUp, X } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
@@ -27,7 +27,6 @@ import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useModalStore } from "@multica/core/modals";
-import { useWorkspacePaths } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
@@ -39,7 +38,6 @@ import {
   isPortalLayerShortcutTarget,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
-import { AppLink } from "../../navigation";
 import { ChatPreviewDockContext, hasFullscreenPreview, PreviewBack, usePreviewDock } from "../../editor/preview-dock";
 import { DockDivider, MIN_CONTENT_WIDTH } from "../../layout/dock-divider";
 import { PAGE_GUTTER } from "../../layout/page-header";
@@ -453,7 +451,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             <div className="flex flex-1 min-h-0 flex-col">
               <div className={cn("flex h-12 shrink-0 items-center justify-end gap-1 border-b", PAGE_GUTTER)}>
                 {back}
-                <IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />
+                <IssuePeekTrailingActions hasBack={!!back} />
               </div>
               <div className="flex flex-1 min-h-0 items-center justify-center px-4 text-center text-body text-muted-foreground">
                 {error.message}
@@ -468,7 +466,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
               variant="peek"
               defaultSidebarOpen={false}
               leadingAction={<>{back}<IssuePeekNav onStep={onStep} scopeLabel={back ? undefined : scopeLabel} scopeIcon={scopeIcon} /></>}
-              trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
+              trailingActions={<IssuePeekTrailingActions hasBack={!!back} />}
               onDelete={handleDelete}
             />
           </IssuePeekAnchorContext.Provider>
@@ -720,48 +718,32 @@ function IssuePeekNav({
   );
 }
 
-function IssuePeekTrailingActions({ issueId, hasBack }: { issueId: string; hasBack: boolean }) {
+function IssuePeekTrailingActions({ hasBack }: { hasBack: boolean }) {
   const { t } = useT("issues");
   const actions = useIssuePeekActions()!;
-  const paths = useWorkspacePaths();
-  const issueRef = useIssueRouteRef(useWorkspaceId(), issueId);
+
+  if (hasBack) return null;
 
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <AppLink
-              href={paths.issueDetail(issueRef)}
-              aria-label={t(($) => $.peek.open_full_page)}
-              className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
-            />
-          }
-        >
-          <Maximize2 />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{t(($) => $.peek.open_full_page)}</TooltipContent>
-      </Tooltip>
-      {!hasBack && <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label={t(($) => $.peek.close)}
-              onClick={actions.close}
-            />
-          }
-        >
-          <X />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {t(($) => $.peek.close)}
-          <ShortcutKeycaps shortcut={CLOSE_KEY} decorative className="ml-1.5" />
-        </TooltipContent>
-      </Tooltip>}
-    </>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground"
+            aria-label={t(($) => $.peek.close)}
+            onClick={actions.close}
+          />
+        }
+      >
+        <X />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {t(($) => $.peek.close)}
+        <ShortcutKeycaps shortcut={CLOSE_KEY} decorative className="ml-1.5" />
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

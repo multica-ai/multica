@@ -708,8 +708,15 @@ describe("IssueDetail (shared)", () => {
     // The host's controls replace the sidebar toggle.
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
-    // The header leaf names the issue by identifier only — the title is right below.
-    expect(screen.getByRole("link", { name: mockIssue.identifier })).toBeInTheDocument();
+    // The header leaf opens the full issue page via the compact identifier hover link
+    // (reusing the Inbox slug pattern, with its trailing arrow visible even in narrow panes).
+    const openFullPageLink = screen.getByRole("link", { name: "Open full page" });
+    expect(openFullPageLink).toHaveAttribute("href", `/test/issues/${mockIssue.identifier}`);
+    expect(openFullPageLink).toHaveTextContent(mockIssue.identifier);
+    expect(openFullPageLink).not.toHaveTextContent("Implement authentication");
+    const arrowIcon = openFullPageLink.querySelector("svg");
+    expect(arrowIcon).not.toBeNull();
+    expect(arrowIcon?.getAttribute("class") ?? "").not.toContain("@max-[28rem]/issue-header:hidden");
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {

@@ -274,24 +274,12 @@ describe("IssuePeekHost", () => {
     await waitForClosed();
   });
 
-  it("links to the full issue page", () => {
+  it("leaves opening the full issue page to IssueDetail's peek header without rendering a duplicate trailing link", () => {
     renderHost();
     openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/i-3",
-    );
-  });
-
-  // The address the issue page settles on, so opening it navigates once.
-  it("links to the full page by identifier once the issue is loaded", () => {
-    qc.setQueryData(issueKeys.detail("ws-1", "i-3"), { id: "i-3", identifier: "MUL-3" } as Issue);
-    renderHost();
-    openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/MUL-3",
-    );
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-variant", "peek");
+    expect(screen.queryByRole("link", { name: "Open full page" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
   });
 
   it("stays open when the view changes, stepping in the new view's order", () => {

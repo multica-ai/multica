@@ -1143,7 +1143,7 @@ interface IssueDetailProps {
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
    */
   variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  /** Peek only: host controls at the end of the header (e.g. close). */
   trailingActions?: ReactNode;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
@@ -4733,9 +4733,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const titleSizeClass = isPeek ? "text-title-lg font-semibold" : ISSUE_PAGE_TITLE_CLASS;
 
-  // What the header names the issue: the identifier only in a peek, where the
-  // title is right below it; identifier and title on the page.
-  const headerLeafLabel = isPeek ? issue.identifier : `${issue.identifier} ${issue.title}`;
+  const headerLeafLabel = `${issue.identifier} ${issue.title}`;
   const openHeaderMoreMenu = () => pageMenu.rowMenu.setMenu({ open: true, point: null });
   const inboxBar = inbox?.bar({ openMoreMenu: openHeaderMoreMenu, guest });
   const jumpToLatestButton = jumpToLatest.visible ? (
@@ -4825,16 +4823,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            inbox ? (
-              // On the Inbox page the H1 title sits directly below the header,
-              // so default to the compact identifier link (opening the full
-              // issue page) and fade the title in only once the H1 has
-              // scrolled completely out of the scroll container.
-              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+            inbox || isPeek ? (
+              // On Inbox and peek surfaces the H1 title sits directly below the
+              // header, so keep the leaf to a compact identifier link that opens
+              // the full issue page (hover background, trailing arrow, tooltip).
+              // Inbox also fades the title in once the H1 has scrolled completely
+              // out of the scroll container.
+              <TooltipHint
+                label={isPeek ? t(($) => $.peek.open_full_page) : t(($) => $.detail.open_issue_page)}
+                side="bottom"
+              >
                 <AppLink
                   href={paths.issueDetail(issueRouteRef(issue))}
-                  aria-label={t(($) => $.detail.open_issue_page)}
-                  className="group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent @[28rem]/issue-header:-ml-1.5"
+                  aria-label={isPeek ? t(($) => $.peek.open_full_page) : t(($) => $.detail.open_issue_page)}
+                  className={cn(
+                    "group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent",
+                    inbox ? "@[28rem]/issue-header:-ml-1.5" : breadcrumbSegments.length > 0 && "-ml-1.5",
+                  )}
                 >
                   <span
                     className={cn(
@@ -4863,7 +4868,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </AnimatePresence>
                   <ArrowUpRight
                     aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 @max-[28rem]/issue-header:hidden"
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+                      !isPeek && "@max-[28rem]/issue-header:hidden",
+                    )}
                   />
                 </AppLink>
               </TooltipHint>
