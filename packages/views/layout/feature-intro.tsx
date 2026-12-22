@@ -208,7 +208,7 @@ export function FeatureIntroCarousel({
     >
       <div
         // The translated track can overlap the intro actions; only slides receive pointer events.
-        className="pointer-events-none flex gap-6 transition-transform duration-300 ease-out motion-reduce:transition-none"
+        className="pointer-events-none flex gap-6 transition-transform duration-200 ease-ui-out motion-reduce:transition-none"
         style={{ transform: `translateX(calc(${-index} * (100% + 1.5rem)))` }}
       >
         {slides.map((slide, i) => {
@@ -225,11 +225,11 @@ export function FeatureIntroCarousel({
               aria-hidden={!active}
               inert={!active}
               className={cn(
-                "pointer-events-auto w-full shrink-0 transition-opacity duration-300 motion-reduce:transition-none",
+                "pointer-events-auto w-full shrink-0 transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
                 active ? "opacity-100" : i === index + 1 ? "opacity-40" : "opacity-0",
               )}
             >
-              <div className="h-full overflow-hidden rounded-xl bg-surface shadow-[var(--menu-shadow)] ring-1 ring-surface-border">
+              <div className="h-full overflow-hidden rounded-xl bg-surface shadow-menu ring-1 ring-surface-border">
                 <div
                   aria-hidden="true"
                   className="flex h-64 items-center justify-center overflow-hidden border-b bg-brand/5 bg-[radial-gradient(var(--border)_1px,transparent_1px)] [background-size:16px_16px] px-5 py-4"
@@ -306,7 +306,7 @@ export function IntroArtCard({
   return (
     <div
       className={cn(
-        "w-full rounded-lg bg-surface p-2.5 text-caption shadow-[var(--menu-shadow)] ring-1",
+        "w-full rounded-lg bg-surface p-2.5 text-caption shadow-menu ring-1",
         highlighted ? "ring-brand" : "ring-surface-border",
         className,
       )}

@@ -22,6 +22,8 @@ Open the issue and click **+** next to **Wakeups** in the issue sidebar. While t
 
 After **When**, choose a condition and fill in what it needs, such as a time, the person to wait for, or the status to wait for.
 
+On Web and Desktop, choose **At a time → Pick a time** and type `fri 3pm` or use the calendar and clock. Check the local time shown before saving. You can also use this picker when rescheduling a one-time wakeup.
+
 </Step>
 <Step>
 
@@ -72,8 +74,10 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 
 ## After the wakeup fires [#after-wake]
 
-- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and ends with one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
-- When a regular check finds nothing that needs a reply, the agent can end with a **silent check**: no comment, only a note in the issue timeline and in the rule's trigger history. Consecutive silent checks collapse into one timeline entry.
+- The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and normally posts one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
+- When a scheduled check or repeating event rule finds nothing that needs a reply, the agent can leave a **silent check**. The note appears in the rule’s history and replaces the trigger and empty run in the timeline once the run finishes without a comment.
+- For the same agent and rule, consecutive silent checks share one row with the latest note. **Wake now** stays separate and names the person who triggered it.
+- One-time rules, platform conditions, system rules and timeout wakes require a comment. So does a run that another wakeup joined or that received a comment via **Add to current run**.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
 
@@ -120,13 +124,13 @@ To see every wakeup in the workspace, open **Auto** in the app rail and switch t
 
 When an issue has sub-issues, a chip next to its **Sub-issues** heading shows a rule marked **System**, such as "Wakes Lambda when all finish". Click it for the rule's progress, its instruction, and the switch that turns it off for this issue. Nobody needs to create it:
 
-- When every sub-issue in a stage is closed while the next stage has sub-issues parked in `backlog` to promote, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already in `todo` start automatically once earlier stages finish without waking the parent in between. Sub-issues without stages wake the parent once, when the last one closes.
-- Adding or reopening a sub-issue does not wake anyone, including a stage added after every sub-issue closed: move it out of `backlog` to start it, or mention the assignee to organize it.
+- When every sub-issue in a stage is closed while the next stage has parked or unassigned sub-issues waiting for promotion, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already assigned in an auto-start status (such as `todo`) start automatically once earlier stages finish without waking the parent in between. Sub-issues without stages wake the parent once, when the last one closes.
+- Adding or reopening a sub-issue does not wake anyone, including a stage added after every sub-issue closed: move it out of its parked status (or assign it) to start it, or mention the assignee to organize it.
 - An agent assignee is woken; for a squad, its leader is woken; a member assignee gets an inbox notification instead. Without an assignee, nobody is woken.
-- While the parent is in `backlog`, nothing is woken; it catches up once the parent leaves `backlog`.
-- The default instruction tells the agent which stage closed and which comes next: check its dependencies, then move the next stage's sub-issues out of `backlog`. When every sub-issue is closed, it brings their results together on the parent.
+- While the parent is in a parked status, nothing is woken; it catches up once the parent leaves that parked status.
+- The default instruction tells the agent which stage closed and which comes next: check its dependencies, then promote or assign the next stage's sub-issues. When every sub-issue is closed, it brings their results together on the parent.
 
-The parent's assignee is already woken by this rule, so do not add a "Sub-issues finish" wakeup for the same thing. To set up stages, see [Issues](/issues#projects-and-sub-issues). Issues waiting on manual or stage [blockers](/issues#relations) also have a system dependency wakeup that automatically starts their assignee (or notifies a member) once every blocker ends, unless the issue is in `backlog`.
+The parent's assignee is already woken by this rule, so do not add a "Sub-issues finish" wakeup for the same thing. To set up stages, see [Issues](/issues#projects-and-sub-issues). Issues waiting on manual or stage [blockers](/issues#relations) also have a system dependency wakeup that automatically starts their assignee (or notifies a member) once every blocker ends, unless the issue is in a parked status.
 
 On a single issue, any workspace member can turn this rule off or rewrite its instruction (up to 4,000 bytes); agents cannot change it. Once changed, that issue no longer follows the workspace default.
 
@@ -137,8 +141,8 @@ Workspace owners and admins set the defaults on the card at the top of the **Iss
 During a run, an agent uses `multica issue wakeup` to arrange the next run on the issue, then finishes the current run. Without `--agent-id`, the wakeup targets the agent running the command. You can use the same commands from your own terminal; then pass `--agent-id` to choose the agent.
 
 ```bash
-# Look again tomorrow at 09:00 (Shanghai time)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Check again in one hour
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Check whether every supplier has sent a quote; if so, build a comparison table"
 
 # Check every weekday at 09:00 for a week
@@ -171,7 +175,7 @@ To manage existing rules:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Turn it off and withdraw runs that have not started |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Wake the agent once now |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Delete the rule and withdraw runs that have not started |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | End a regular check silently when it found nothing that needs a reply; only a run that this rule started can call it |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Record a silent check with a note of 1–500 characters. Only an eligible run started by this rule can check in. Replacing the rule with `update` invalidates that option for the earlier run. |
 
 `list`, `get`, and `runs` print a table with `--output table`. For other commands, see [Using the CLI](/cli).
 

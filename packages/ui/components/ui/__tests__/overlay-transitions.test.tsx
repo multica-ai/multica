@@ -1,5 +1,8 @@
-import { cleanup, render } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { ReducedMotionProvider } from "@multica/ui/lib/reduced-motion";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from "../alert-dialog";
 import { ContextMenu, ContextMenuContent, ContextMenuItem } from "../context-menu";
 import { Dialog, DialogContent, DialogTitle } from "../dialog";
@@ -11,6 +14,7 @@ import {
   DropdownMenuSubContent,
 } from "../dropdown-menu";
 import { HoverCard, HoverCardContent } from "../hover-card";
+import { MenuHighlight } from "../menu-highlight";
 import { Popover, PopoverContent } from "../popover";
 import { Select, SelectContent, SelectItem } from "../select";
 
@@ -22,19 +26,48 @@ function slotClasses(slot: string): string[] {
   return (el?.getAttribute("class") ?? "").split(/\s+/);
 }
 
-function expectAnimationOnlyDuration(classes: string[], expected: string[]) {
-  for (const token of expected) {
-    expect(classes).toContain(token);
-  }
-  // `duration-*` emits `transition-duration` against default `transition-property: all`;
-  // `animation-duration-*` scopes timing strictly to keyframe animations without adding
-  // `transition-none` (which would override caller-supplied arbitrary geometry transitions).
-  expect(classes.filter((c) => /(^|:)duration-/.test(c))).toEqual([]);
-  expect(classes).not.toContain("transition-none");
+function expectInterruptibleDialogTransition(classes: string[], enterDuration = "duration-150") {
+  expect(classes).toContain(enterDuration);
+  expect(classes).toContain("ease-ui-out");
+  expect(classes).toContain("data-ending-style:duration-100");
+  expect(classes).toContain("data-ending-style:ease-ui-in");
+  expect(classes).toContain("data-starting-style:opacity-0");
+  expect(classes).toContain("data-ending-style:opacity-0");
+  expect(classes).toContain("motion-reduce:transition-none");
+  expect(classes).not.toContain("data-open:animate-in");
+  expect(classes).not.toContain("data-closed:animate-out");
 }
 
-describe("keyframe-animated Base UI overlays", () => {
-  it("uses animation-duration tokens on Dialog overlay and content", () => {
+function expectInterruptiblePopupTransition(classes: string[]) {
+  expect(classes).toContain("transition-[opacity,scale,translate]");
+  expect(classes).toContain("duration-150");
+  expect(classes).toContain("ease-ui-out");
+  expect(classes).toContain("data-ending-style:duration-100");
+  expect(classes).toContain("data-ending-style:ease-ui-in");
+  expect(classes).toContain("motion-reduce:transition-none");
+  expect(classes).toContain("data-starting-style:opacity-0");
+  expect(classes).toContain("data-starting-style:scale-95");
+  expect(classes).toContain("data-ending-style:opacity-0");
+  expect(classes).toContain("data-ending-style:scale-95");
+  expect(classes).not.toContain("data-open:animate-in");
+  expect(classes).not.toContain("data-closed:animate-out");
+}
+
+describe("Shared UI motion tokens", () => {
+  it("defines the 4-tier duration ladder and 3 easing curves in tokens.css", () => {
+    const css = readFileSync(resolve(__dirname, "../../../styles/tokens.css"), "utf8");
+    expect(css).toContain("--duration-ui-micro: 100ms;");
+    expect(css).toContain("--duration-ui-fast: 150ms;");
+    expect(css).toContain("--duration-ui-standard: 200ms;");
+    expect(css).toContain("--duration-ui-narrative: 260ms;");
+    expect(css).toContain("--ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);");
+    expect(css).toContain("--ease-ui-in: cubic-bezier(0.4, 0, 1, 1);");
+    expect(css).toContain("--ease-ui-spring: cubic-bezier(0.34, 1.56, 0.64, 1);");
+  });
+});
+
+describe("Base UI interruptible dialog transitions", () => {
+  it("uses starting/ending-style CSS transitions on Dialog overlay and content", () => {
     render(
       <Dialog open>
         <DialogContent>
@@ -42,29 +75,32 @@ describe("keyframe-animated Base UI overlays", () => {
         </DialogContent>
       </Dialog>,
     );
-    const expected = [
-      "data-open:animation-duration-[var(--dialog-enter-duration)]",
-      "data-closed:animation-duration-[var(--dialog-exit-duration)]",
-    ];
-    expectAnimationOnlyDuration(slotClasses("dialog-overlay"), expected);
-    expectAnimationOnlyDuration(slotClasses("dialog-content"), expected);
+    const overlay = slotClasses("dialog-overlay");
+    expectInterruptibleDialogTransition(overlay);
+    expect(overlay).toContain("transition-opacity");
+
+    const content = slotClasses("dialog-content");
+    expectInterruptibleDialogTransition(content);
+    expect(content).toContain("transition-[opacity,scale]");
+    expect(content).toContain("data-starting-style:scale-95");
+    expect(content).toContain("data-ending-style:scale-95");
   });
 
-  it("preserves caller arbitrary geometry transitions on DialogContent", () => {
+  it("supports smooth size transitions via animateSize without sacrificing interruptibility", () => {
     render(
       <Dialog open>
-        <DialogContent className="[transition-property:width,max-width,height] [transition-duration:200ms]">
+        <DialogContent animateSize>
           <DialogTitle>Create issue</DialogTitle>
         </DialogContent>
       </Dialog>,
     );
     const classes = slotClasses("dialog-content");
-    expect(classes).toContain("[transition-property:width,max-width,height]");
-    expect(classes).toContain("[transition-duration:200ms]");
-    expect(classes).not.toContain("transition-none");
+    expectInterruptibleDialogTransition(classes, "duration-200");
+    expect(classes).toContain("transition-[opacity,scale,width,max-width,height]");
+    expect(classes).toContain("[interpolate-size:allow-keywords]");
   });
 
-  it("uses animation-duration tokens on AlertDialog overlay and content", () => {
+  it("uses starting/ending-style CSS transitions on AlertDialog overlay and content", () => {
     render(
       <AlertDialog open>
         <AlertDialogContent>
@@ -72,24 +108,174 @@ describe("keyframe-animated Base UI overlays", () => {
         </AlertDialogContent>
       </AlertDialog>,
     );
-    const expected = [
-      "data-open:animation-duration-[var(--dialog-enter-duration)]",
-      "data-closed:animation-duration-[var(--dialog-exit-duration)]",
-    ];
-    expectAnimationOnlyDuration(slotClasses("alert-dialog-overlay"), expected);
-    expectAnimationOnlyDuration(slotClasses("alert-dialog-content"), expected);
+    const overlay = slotClasses("alert-dialog-overlay");
+    expectInterruptibleDialogTransition(overlay);
+    expect(overlay).toContain("transition-opacity");
+
+    const content = slotClasses("alert-dialog-content");
+    expectInterruptibleDialogTransition(content);
+    expect(content).toContain("transition-[opacity,scale]");
+    expect(content).toContain("data-starting-style:scale-95");
+    expect(content).toContain("data-ending-style:scale-95");
+  });
+});
+
+describe("Gliding menu highlight", () => {
+  it("tracks [data-highlighted] across menu items and glides only after first reveal", async () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuContent>
+          <DropdownMenuItem data-testid="item-1">Edit</DropdownMenuItem>
+          <DropdownMenuItem data-testid="item-2" variant="destructive">
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    const popup = document.querySelector<HTMLElement>("[data-slot='dropdown-menu-content']")!;
+    const item1 = document.querySelector<HTMLElement>("[data-testid='item-1']")!;
+    const item2 = document.querySelector<HTMLElement>("[data-testid='item-2']")!;
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    popup.getBoundingClientRect = () => makeRect(0, 0, 180, 90);
+    Object.defineProperty(popup, "offsetWidth", { configurable: true, value: 180 });
+    Object.defineProperty(popup, "offsetHeight", { configurable: true, value: 90 });
+    item1.getBoundingClientRect = () => makeRect(6, 6, 168, 32);
+    item2.getBoundingClientRect = () => makeRect(6, 40, 168, 32);
+
+    // Drain Base UI's initial open frame before driving highlight transitions.
+    act(() => flushRaf());
+
+    // First highlight snaps without gliding so the pill never flies from (0,0).
+    await act(async () => {
+      item1.setAttribute("data-highlighted", "");
+    });
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot='menu-highlight']")).toHaveAttribute("data-visible");
+    });
+    let pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']");
+    expect(pill).not.toHaveAttribute("data-gliding");
+    expect(pill).toHaveAttribute("data-variant", "default");
+    expect(popup).toHaveAttribute("data-menu-gliding");
+
+    // Advance one animation frame to arm gliding transitions, then move to item 2.
+    act(() => flushRaf());
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot='menu-highlight']")).toHaveAttribute("data-gliding");
+    });
+    await act(async () => {
+      item1.removeAttribute("data-highlighted");
+      item2.setAttribute("data-highlighted", "");
+    });
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot='menu-highlight']")).toHaveAttribute("data-variant", "destructive");
+    });
+    pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']");
+    expect(pill?.style.translate).toBe("6px 40px");
+    expect(pill).toHaveClass("-z-10");
+    expect(popup).toHaveClass("isolate");
+    expect(popup).toHaveAttribute("data-menu-highlight-host");
   });
 
-  it("uses animation-duration-100 on Popover content", () => {
+  it("isolates nested MenuHighlight hosts so an outer submenu does not double-highlight inner picker rows", async () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuContent>
+          <div data-testid="inner-host" className="relative isolate">
+            <MenuHighlight />
+            <button type="button" data-testid="inner-item">
+              Inner row
+            </button>
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+
+    const outer = document.querySelector<HTMLElement>("[data-slot='dropdown-menu-content']")!;
+    const inner = document.querySelector<HTMLElement>("[data-testid='inner-host']")!;
+    const innerItem = document.querySelector<HTMLElement>("[data-testid='inner-item']")!;
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    outer.getBoundingClientRect = () => makeRect(0, 0, 220, 120);
+    Object.defineProperty(outer, "offsetWidth", { configurable: true, value: 220 });
+    Object.defineProperty(outer, "offsetHeight", { configurable: true, value: 120 });
+    inner.getBoundingClientRect = () => makeRect(0, 32, 220, 88);
+    Object.defineProperty(inner, "offsetWidth", { configurable: true, value: 220 });
+    Object.defineProperty(inner, "offsetHeight", { configurable: true, value: 88 });
+    innerItem.getBoundingClientRect = () => makeRect(4, 36, 212, 32);
+
+    act(() => flushRaf());
+
+    await act(async () => {
+      innerItem.setAttribute("data-highlighted", "");
+    });
+
+    const outerPill = outer.querySelector<HTMLElement>(":scope > [data-slot='menu-highlight']")!;
+    const innerPill = inner.querySelector<HTMLElement>(":scope > [data-slot='menu-highlight']")!;
+
+    await waitFor(() => {
+      expect(innerPill).toHaveAttribute("data-visible");
+    });
+    expect(inner).toHaveAttribute("data-menu-gliding");
+    expect(outerPill).not.toHaveAttribute("data-visible");
+    expect(outer).not.toHaveAttribute("data-menu-gliding");
+  });
+
+  it("omits gliding highlight under ReducedMotionProvider", async () => {
+    render(
+      <ReducedMotionProvider value>
+        <DropdownMenu open>
+          <DropdownMenuContent>
+            <DropdownMenuItem data-testid="item-rm">Action</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ReducedMotionProvider>,
+    );
+    const item = document.querySelector<HTMLElement>("[data-testid='item-rm']")!;
+    item.getBoundingClientRect = () => new DOMRect(6, 6, 168, 32);
+    await act(async () => {
+      item.setAttribute("data-highlighted", "");
+      await Promise.resolve();
+    });
+    expect(document.querySelector("[data-slot='menu-highlight']")).toBeNull();
+  });
+});
+
+describe("Base UI interruptible popup transitions", () => {
+  it("uses starting/ending-style CSS transitions on Popover content", () => {
     render(
       <Popover open>
         <PopoverContent>Body</PopoverContent>
       </Popover>,
     );
-    expectAnimationOnlyDuration(slotClasses("popover-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("popover-content"));
   });
 
-  it("uses animation-duration-100 on DropdownMenu content and sub-content", () => {
+  it("uses starting/ending-style CSS transitions on DropdownMenu content and sub-content", () => {
     render(
       <DropdownMenu open>
         <DropdownMenuContent>
@@ -102,11 +288,11 @@ describe("keyframe-animated Base UI overlays", () => {
         </DropdownMenuContent>
       </DropdownMenu>,
     );
-    expectAnimationOnlyDuration(slotClasses("dropdown-menu-content"), ["animation-duration-100"]);
-    expectAnimationOnlyDuration(slotClasses("dropdown-menu-sub-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("dropdown-menu-content"));
+    expectInterruptiblePopupTransition(slotClasses("dropdown-menu-sub-content"));
   });
 
-  it("uses animation-duration-100 on ContextMenu content", () => {
+  it("uses starting/ending-style CSS transitions on ContextMenu content", () => {
     render(
       <ContextMenu open>
         <ContextMenuContent>
@@ -114,10 +300,10 @@ describe("keyframe-animated Base UI overlays", () => {
         </ContextMenuContent>
       </ContextMenu>,
     );
-    expectAnimationOnlyDuration(slotClasses("context-menu-content"), ["animation-duration-100"]);
+    expectInterruptiblePopupTransition(slotClasses("context-menu-content"));
   });
 
-  it("uses animation-duration-100 on Select content", () => {
+  it("uses starting/ending-style CSS transitions on Select content and keeps aligned trigger instant", () => {
     render(
       <Select open items={{ a: "Alpha" }} value="a">
         <SelectContent>
@@ -125,16 +311,29 @@ describe("keyframe-animated Base UI overlays", () => {
         </SelectContent>
       </Select>,
     );
-    expectAnimationOnlyDuration(slotClasses("select-content"), ["animation-duration-100"]);
+    const classes = slotClasses("select-content");
+    expectInterruptiblePopupTransition(classes);
+    expect(classes).toContain("data-[align-trigger=true]:transition-none");
   });
 
-  it("uses animation-duration-100 on HoverCard content and preserves instant-close overrides", () => {
+  it("uses starting/ending-style CSS transitions on HoverCard content and lets callers override exit duration", () => {
     render(
       <HoverCard open>
-        <HoverCardContent className="data-closed:animation-duration-0">Preview</HoverCardContent>
+        <HoverCardContent>Preview</HoverCardContent>
+      </HoverCard>,
+    );
+    expectInterruptiblePopupTransition(slotClasses("hover-card-content"));
+    cleanup();
+
+    render(
+      <HoverCard open>
+        <HoverCardContent className="data-ending-style:duration-0">Preview</HoverCardContent>
       </HoverCard>,
     );
     const classes = slotClasses("hover-card-content");
-    expectAnimationOnlyDuration(classes, ["animation-duration-100", "data-closed:animation-duration-0"]);
+    expect(classes).toContain("transition-[opacity,scale,translate]");
+    expect(classes).toContain("duration-150");
+    expect(classes).toContain("data-ending-style:duration-0");
+    expect(classes).not.toContain("data-ending-style:duration-100");
   });
 });

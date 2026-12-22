@@ -4,12 +4,17 @@ import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { agentBuilderSessionListOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { BuilderWorkspace } from "./builder-workspace";
 import { AgentCreateChip, AgentCreateShell } from "./create-shell";
-import { withSquadParam } from "./squad-param";
+import {
+  CREATE_PROJECT_RETURN_ORIGIN,
+  createPathWithParams,
+  sanitizeReturnPath,
+} from "./squad-param";
 
 /**
  * One creation conversation, addressed by its own session id.
@@ -25,6 +30,8 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const squadId = navigation.searchParams.get("squad");
+  const fromParam = navigation.searchParams.get("from");
+  const returnToParam = sanitizeReturnPath(navigation.searchParams.get("return_to"));
   // The runtime this conversation was just started on. It cannot be read back
   // for the first turn — a conversation joins the list only once it has a
   // message or a saved configuration — so the starting screen hands it over in
@@ -43,9 +50,25 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
   // link that outlived it. Replace rather than push: the address no longer
   // resolves, so it must not stay on the stack for a back to land on.
   const leave = useCallback(
-    () => navigation.replace(withSquadParam(paths.newAgent(), squadId)),
-    [navigation, paths, squadId],
+    () =>
+      navigation.replace(
+        createPathWithParams(paths.newAgent(), {
+          squad: squadId,
+          from: fromParam,
+          returnTo: returnToParam,
+        }),
+      ),
+    [navigation, paths, squadId, fromParam, returnToParam],
   );
+
+  const handleClose = () => {
+    if (fromParam === CREATE_PROJECT_RETURN_ORIGIN) {
+      navigation.replace(returnToParam ?? paths.projects());
+      useModalStore.getState().open("create-project");
+      return;
+    }
+    navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents());
+  };
 
   return (
     <AgentCreateShell
@@ -58,9 +81,7 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
       step={t(($) => $.creation_studio.step_ai)}
       // Leaving keeps the conversation — step 1 lists it to resume — so close
       // exits the flow instead of stepping back to the runtime list.
-      onClose={() =>
-        navigation.push(squadId ? paths.squadDetail(squadId) : paths.agents())
-      }
+      onClose={handleClose}
       chips={
         <>
           <AgentCreateChip>

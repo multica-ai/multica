@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -18,7 +17,7 @@ import {
   Server,
   SquareTerminal,
 } from "@multica/ui/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -34,11 +33,7 @@ import {
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import {
-  runtimeListOptions,
-  runtimeKeys,
-} from "@multica/core/runtimes/queries";
-import { useWSEvent } from "@multica/core/realtime";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -191,7 +186,6 @@ export function RuntimesPage({
   const isAuthLoading = useAuthStore((state) => state.isLoading);
   const currentUserId = useAuthStore((state) => state.user?.id);
   const wsId = useWorkspaceId();
-  const qc = useQueryClient();
   const paths = useWorkspacePaths();
   const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
   const navigation = useNavigation();
@@ -218,11 +212,6 @@ export function RuntimesPage({
     chatSessionsOptions(wsId),
   );
 
-  const handleDaemonEvent = useCallback(() => {
-    qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-  }, [qc, wsId]);
-  useWSEvent("daemon:register", handleDaemonEvent);
-
   const workloadIndex = useMemo(
     () => buildWorkloadIndex(agents, snapshot),
     [agents, snapshot],
@@ -230,7 +219,7 @@ export function RuntimesPage({
   const agentCountByRuntime = useMemo(() => {
     const counts = new Map<string, number>();
     for (const agent of agents) {
-      if (!agent.runtime_id) continue;
+      if (!agent.runtime_id || agent.archived_at) continue;
       counts.set(agent.runtime_id, (counts.get(agent.runtime_id) ?? 0) + 1);
     }
     return counts;
@@ -285,11 +274,13 @@ export function RuntimesPage({
         machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud")
       ),
   );
-  const qoderAgentCount = agents.filter((agent) =>
-    runtimes.some(
-      (runtime) =>
-        runtime.id === agent.runtime_id && runtime.provider === "qoder_cloud",
-    ),
+  const qoderAgentCount = agents.filter(
+    (agent) =>
+      !agent.archived_at &&
+      runtimes.some(
+        (runtime) =>
+          runtime.id === agent.runtime_id && runtime.provider === "qoder_cloud",
+      ),
   ).length;
   const localMachine = machineList.find((machine) => machine.isCurrent);
 
@@ -526,6 +517,7 @@ export function RuntimesPage({
           <CollectionList
             embedded
             pageShortcuts
+            collapsibleGroups
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}
@@ -922,7 +914,7 @@ function RuntimeStatusCell({
       if (machine.isCurrent && bootstrapping && machine.runtimes.length === 0) {
         return (
           <>
-            <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
+            <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
             <span className="truncate">{t(($) => $.page.bootstrapping.title)}</span>
           </>
         );
@@ -941,7 +933,7 @@ function RuntimeStatusCell({
     case "qoder": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="secondary" className="bg-warning/10 text-warning">
+          <Badge variant="warning">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );
@@ -1083,7 +1075,7 @@ function MikaSetupCard({
               disabled={!runtimeId || bootstrapMika.isPending}
             >
               {bootstrapMika.isPending && (
-                <Loader2 aria-hidden className="size-4 animate-spin" />
+                <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
               )}
               {t(($) => $.mika_setup.action)}
             </Button>

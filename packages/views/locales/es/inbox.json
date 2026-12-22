@@ -42,7 +42,8 @@
     "unarchive": "Desarchivar",
     "open_in_new_tab": "Abrir en una pestaña nueva",
     "delete": "Eliminar",
-    "unsubscribe_archive": "Darse de baja y archivar"
+    "unsubscribe_archive": "Darse de baja y archivar",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "list": {
     "loading_selection": "Cargando notificación…",
@@ -61,7 +62,11 @@
     "actions_aria": "Acciones de la notificación",
     "load_more": "Cargar más",
     "loading_more": "Cargando…",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "needs_me_title": "Requiere atención",
+    "working_title": "En curso",
+    "needs_me_caught_up": "Nada pendiente por tu parte",
+    "needs_me_caught_up_hint": "Los asuntos volverán aquí cuando terminen los agentes"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",
@@ -70,6 +75,10 @@
     "original_input": "Entrada original",
     "retry_with_context": "Reintentar con contexto",
     "edit_advanced": "Abrir formulario completo",
+    "quick_create_failed_title": "No se pudo crear la tarea",
+    "quick_create_failed_body": "El agente no creó la tarea esta vez. Tu texto se conserva abajo, así que puedes enviarlo de nuevo.",
+    "technical_details": "Detalles técnicos",
+    "resubmit": "Enviar de nuevo",
     "autopilot_quota_exceeded_body": "Este espacio de trabajo alcanzó su límite de {{limit}} ejecuciones de autopilot del periodo actual. Las siguientes ejecuciones no se iniciarán hasta que la asignación se restablezca {{resetAt}}, o hasta que el espacio de trabajo mejore su plan o compre más ejecuciones.",
     "app_tool_calls_quota_exceeded_body": "Este espacio de trabajo usó sus {{limit}} llamadas a aplicaciones de este mes. Los agentes no pueden usar herramientas de aplicaciones hasta que el límite se restablezca {{resetAt}}, o hasta que el espacio de trabajo mejore su plan o añada puestos.",
     "app_tool_calls_quota_action": "Gestionar facturación",
@@ -114,12 +123,14 @@
     "autopilot_quota_exceeded": "Límite de ejecuciones de automatizaciones alcanzado",
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "app_action_requested": "Necesita tu confirmación",
+    "agent_question": "Espera tu respuesta",
     "app_action_reminder": "La confirmación caduca pronto",
     "app_connect_requested": "Conectar una aplicación",
     "app_action_result": "Resultado de la acción de la aplicación",
     "doc_comment": "Nuevo comentario en un documento",
     "doc_mentioned": "Te mencionaron en un documento",
-    "blockers_done": "Las tareas en espera terminaron"
+    "blockers_done": "Las tareas en espera terminaron",
+    "issue_snoozed": "Recordatorio pospuesto"
   },
   "labels": {
     "set_status_to": "Establecer estado en",
@@ -133,7 +144,6 @@
     "reacted_to_comment": "Reaccionó {{emoji}} a tu comentario",
     "commented": "Comentó",
     "created_with_agent": "Creada con agente: {{identifier}}",
-    "failed_with_detail": "Falló: {{detail}}",
     "autopilot_quota_blocked": "Ejecución bloqueada porque se alcanzó el límite",
     "app_tool_calls_quota_blocked": "Los agentes ya no pueden usar herramientas de aplicaciones este mes",
     "children_done_stage": "Sub-tareas de la etapa {{stage}} finalizadas"
@@ -146,9 +156,9 @@
     "unarchived": "Notificación restaurada",
     "deleted": "Notificación eliminada",
     "unsubscribed_archived": "Baja y archivo hechos",
-    "unsubscribed_archived_subtree": "Te diste de baja de esta tarea y sus subtareas",
-    "unsubscribed_hint": "Sus actualizaciones no llegarán a tu bandeja. Las @menciones sí.",
-    "undo": "Deshacer"
+    "unsubscribed_archived_subtree": "Baja con subtareas",
+    "undo": "Deshacer",
+    "done_archived": "Completado y archivado"
   },
   "kept": {
     "archived": "Archivado",
@@ -182,7 +192,12 @@
     "filters_load_failed": "No se han podido cargar los filtros",
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
-    "undo_unsubscribe_failed": "No se pudo deshacer"
+    "undo_unsubscribe_failed": "No se pudo deshacer",
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo.",
+    "done_archive_failed": "No se pudo marcar como completado",
+    "undo_done_archive_failed": "No se pudo deshacer",
+    "undo_done_conflict": "Este asunto cambió en otro lugar; se actualizó al estado más reciente",
+    "done_archived_partial": "Completado, pero falló el archivo"
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",
@@ -211,14 +226,20 @@
     "menu_title": "Posponer hasta…",
     "unsnooze": "Recuperar ahora",
     "change_time": "Cambiar hora",
-    "hours_1": "1 hora",
-    "hours_3": "3 horas",
-    "days_1": "1 día",
-    "days_3": "3 días",
-    "weeks_1": "1 semana",
-    "pick_time": "Elegir fecha y hora…",
-    "picker_title": "Elegir fecha y hora",
-    "picker_back": "Volver",
+    "hours_1": "En 1 hora",
+    "hours_3": "En 3 horas",
+    "today": "Esta mañana",
+    "evening": "Esta tarde",
+    "tomorrow": "Mañana",
+    "next_week": "Próxima semana",
+    "next_month": "En un mes",
+    "input_placeholder": "Prueba lunes, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Hora no reconocida. Prueba lunes, fri 3pm, 2d o dec 25.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Posponer notificación hasta",
+    "previous_month_button": "Mes anterior",
+    "next_month_button": "Mes siguiente",
+    "apply": "Aplicar",
     "picker_time": "Hora",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -235,7 +256,13 @@
     "failed": "No se pudo posponer",
     "unsnooze_failed": "No se pudo recuperar",
     "view_empty": "Nada pospuesto",
-    "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver."
+    "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
+    "cancel": "Cancelar aplazamiento",
+    "toast_cancelled": "Aplazamiento cancelado",
+    "input_past": "La hora ya pasó. Introduce una hora futura.",
+    "input_too_far": "Supera el límite de un año. Introduce una fecha dentro de un año.",
+    "disambiguate_tomorrow_monday": "Mañana (inicio de la próxima semana)",
+    "disambiguate_following_monday": "El lunes siguiente"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",
@@ -261,6 +288,7 @@
     "filtered_remaining_one": "Hay {{count}} otra notificación en tu bandeja",
     "filtered_remaining_other": "Hay {{count}} otras notificaciones en tu bandeja",
     "clear_and_continue": "Limpiar filtros y continuar",
-    "undo_item": "Deshacer {{label}}"
+    "undo_item": "Deshacer {{label}}",
+    "just_done_archived": "Completado y archivado: {{label}}"
   }
 }

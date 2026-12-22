@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import type { AgentTask, InboxItem } from "@multica/core/types";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
+import { AppShellProvider } from "../../layout/app-shell-context";
 import { CollapsedNavTrigger } from "../../layout/page-header";
 import { useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
@@ -18,10 +19,19 @@ vi.mock("sonner", () => ({
 // The page runs two queries — the active list and the archived one. They are
 // told apart by the queryKey their options carry, so each test can stock the
 // two lists independently.
-const listData: { active: InboxItem[]; archived: InboxItem[]; lookup?: InboxItem[]; tasks: AgentTask[] } = {
+const listData: {
+  active: InboxItem[];
+  archived: InboxItem[];
+  lookup?: InboxItem[];
+  tasks: AgentTask[];
+  subscribed: string[];
+  tasksLoading?: boolean;
+  subscribedLoading?: boolean;
+} = {
   active: [],
   archived: [],
   tasks: [],
+  subscribed: [],
 };
 
 const NO_SNOOZED: never[] = [];
@@ -34,15 +44,21 @@ const queryClient = vi.hoisted(() => ({ setQueryData: vi.fn(), getQueryData: vi.
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
+  useMutation: () => ({ mutate: vi.fn() }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
     return ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
+      : options.queryKey.includes("issue-view-prefs")
+        ? { scope_type: "v1_sidebar", scope_id: null, prefs: {}, updated_at: "" }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
+      : options.queryKey.includes("issue-subscribed") ? listData.subscribed
       : options.queryKey.includes("working-agents") ? []
       : options.queryKey.includes("snoozed") ? NO_SNOOZED : listData.active,
-    isLoading: false,
+    isLoading:
+      (options.queryKey.includes("agent-task-snapshot") && !!listData.tasksLoading) ||
+      (options.queryKey.includes("issue-subscribed") && !!listData.subscribedLoading),
     isError: false,
     refetch: vi.fn(),
     ...(options.queryKey.includes("lookup") ? lookupState : {}),
@@ -68,10 +84,13 @@ vi.mock("@multica/core/hooks", () => ({
 
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => false,
+  useCurrentMember: () => ({ role: "member" }),
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "work",
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
+  useCurrentWorkspace: () => ({ id: "workspace-1", slug: "acme" }),
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     issues: () => "/acme/issues",
@@ -112,6 +131,14 @@ const unarchiveMutate = vi.fn();
 const retrySourceContextMutateAsync = vi.fn();
 const showAutopilotQuotaRecoveryPrompt = vi.hoisted(() => vi.fn());
 
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: () => <span data-testid="actor-avatar" />,
+}));
+
+vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
+  IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
+}));
+
 vi.mock("../../modals/use-limit-recovery-prompt", () => ({
   useLimitRecoveryPrompt: () => showAutopilotQuotaRecoveryPrompt,
 }));
@@ -133,6 +160,9 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useArchiveAllInbox: mutation,
     useArchiveAllReadInbox: mutation,
     useArchiveCompletedInbox: mutation,
+    MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+    useMarkDoneArchiveInbox: mutation,
+    undoMarkDoneArchiveInbox: vi.fn(),
     useUnsubscribeArchiveInbox: mutation,
     undoUnsubscribeArchiveInbox: vi.fn(),
     useRetrySourceContextQuickCreate: () => ({
@@ -293,6 +323,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
 function reset() {
   useInboxSelectionStore.setState({
     lastResolvedKeyByWorkspace: {},
+    transitionByWorkspace: {},
     heldRows: {},
     leftRowKeyByWorkspace: {},
     lastClearedByWorkspace: {},
@@ -304,6 +335,9 @@ function reset() {
   listData.archived = [];
   listData.lookup = undefined;
   listData.tasks = [];
+  listData.subscribed = [];
+  listData.tasksLoading = false;
+  listData.subscribedLoading = false;
   lookupState.isLoading = false;
   lookupState.isError = false;
   lookupState.refetch.mockClear();
@@ -421,7 +455,9 @@ describe("InboxPage", () => {
     useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mentions");
     render(<InboxPage />);
     expect(replace).not.toHaveBeenCalledWith("/acme/inbox");
-    expect(screen.getByText("Review quick-create failure")).toBeInTheDocument();
+    // A failed quick-create's heading is fixed copy, so its
+    // own recovery action is what shows this notification's detail is open.
+    expect(screen.getByTestId("quick-create-resubmit")).toBeInTheDocument();
   });
 
   it("replays the comment landing, and holds the detail's memento off, until the issue lands", () => {
@@ -987,6 +1023,58 @@ describe("InboxPage", () => {
     expect(toast.success).toHaveBeenCalledTimes(1);
   });
 
+  // A plain failure is resubmitted through the dialog; one with
+  // a source context keeps the in-place retry instead of losing that context.
+  it("offers resubmit for a plain failed quick-create, filling the prompt back in", () => {
+    reset();
+    modalState.open.mockReset();
+    const prompt = "Login page is blank on Safari 18 ".repeat(10).trim();
+    listData.active = [
+      item({
+        id: "plain-failure",
+        issue_id: null,
+        type: "quick_create_failed",
+        body: "codex app-server no progress timeout after 1m0s; codex stderr: ERROR codex_app_server: boom",
+        details: { task_id: "task-1", agent_id: "agent-1", original_prompt: prompt, source_context_id: "" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+    // The heading is fixed copy, not the prompt.
+    expect(screen.getByRole("heading", { level: 2 }).textContent).not.toContain("Safari");
+    // The raw error is folded away, not printed as the body.
+    expect(screen.queryByText(/no progress timeout/)).toBeNull();
+
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
+      isolated_draft: true,
+      initial_description: prompt,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+    });
+  });
+
+  it("keeps only the in-place retry for a failure with a source context", () => {
+    reset();
+    listData.active = [
+      item({
+        id: "source-context-failure",
+        issue_id: null,
+        type: "quick_create_failed",
+        details: { task_id: "task-1", source_context_id: "context-1", original_prompt: "make a child" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.getByTestId("retry-source-context")).toBeTruthy();
+    expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
+  });
+
   it("opens quota-specific recovery from an autopilot quota notice", () => {
     reset();
     listData.active = [
@@ -1400,14 +1488,15 @@ describe("InboxPage", () => {
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
 
-    // J advances to the next row; K moves back to the previous row.
+    // J advances to the next row; K moves back to the previous row — instant,
+    // without queuing directional slide transitions (motion.md).
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-b");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("next");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     fireEvent.keyDown(document, { key: "k", code: "KeyK" });
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
-    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("prev");
+    expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]).toBeUndefined();
 
     // Clamps at the start of the list.
     replace.mockClear();
@@ -1476,5 +1565,144 @@ describe("InboxPage", () => {
     // Only the 1 unread row is listed under the filter, but archive-all affects all 3 active rows.
     expect(screen.getAllByTestId("row")).toHaveLength(1);
     expect(archiveAllDialogProps.count).toBe(3);
+  });
+
+  it("renders the wide-screen notification list beside detail under Multica 1.0 so all notifications stay selectable", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-a");
+    listData.active = [
+      item({ id: "inbox-a", issue_id: "issue-a", title: "First notification", read: false }),
+      item({ id: "inbox-b", issue_id: "issue-b", title: "Second notification", read: false }),
+    ];
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="v1-inbox-split"]')).not.toBeNull();
+    const rows = screen.getAllByTestId("row");
+    expect(rows).toHaveLength(2);
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-a");
+
+    fireEvent.click(rows[1]!);
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("issue=issue-b"));
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-b");
+  });
+
+  it("stays in Inbox when an open subscribed queued issue finishes before a new notification arrives", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.subscribed = ["issue-queued"];
+    listData.tasksLoading = false;
+    listData.subscribedLoading = false;
+    listData.tasks = [
+      {
+        id: "task-q1",
+        issue_id: "issue-queued",
+        agent_id: "agent-1",
+        status: "queued",
+        issue_title: "Queued subscribed issue",
+        issue_identifier: "DEV-5",
+      },
+    ] as AgentTask[];
+    searchParams = new URLSearchParams("issue=issue-queued");
+
+    const { rerender } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-queued");
+
+    // Task completes and drops from the snapshot before any new inbox notification lands.
+    listData.tasks = [];
+  listData.subscribed = [];
+  listData.tasksLoading = false;
+  listData.subscribedLoading = false;
+    rerender(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    // Must stay on /acme/inbox (clearing selection), never redirecting to /acme/issues/issue-queued.
+    expect(replace).toHaveBeenCalledWith("/acme/inbox");
+    expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-queued");
+    listData.subscribed = [];
+  });
+
+  it("waits for agent task snapshot and subscriptions before redirecting an unmatched Multica 1.0 deep link", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.subscribed = [];
+    listData.tasks = [];
+  listData.subscribed = [];
+  listData.tasksLoading = false;
+  listData.subscribedLoading = false;
+    listData.tasksLoading = true;
+    listData.subscribedLoading = false;
+    searchParams = new URLSearchParams("issue=issue-queued");
+
+    const { rerender } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    // While the agent task snapshot is still loading, do not redirect away.
+    expect(replace).not.toHaveBeenCalled();
+
+    // Once loaded with the queued subscribed task, stay in Inbox.
+    listData.tasksLoading = false;
+    listData.subscribed = ["issue-queued"];
+    listData.tasks = [
+      {
+        id: "task-q1",
+        issue_id: "issue-queued",
+        agent_id: "agent-1",
+        status: "queued",
+        issue_title: "Queued subscribed issue",
+        issue_identifier: "DEV-5",
+      },
+    ] as AgentTask[];
+    rerender(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-queued");
+
+    // A genuinely unknown deep link still redirects to the issue page once data settles.
+    searchParams = new URLSearchParams("issue=issue-unknown");
+    rerender(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    expect(replace).toHaveBeenCalledWith("/acme/issues/issue-unknown");
+    listData.subscribed = [];
+    listData.tasks = [];
+  listData.subscribed = [];
+  listData.tasksLoading = false;
+  listData.subscribedLoading = false;
+    listData.tasksLoading = false;
   });
 });

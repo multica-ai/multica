@@ -11,7 +11,7 @@ import {
 } from "@multica/ui/icons";
 import type { Agent, RuntimeDevice } from "@multica/core/types";
 import { COMMAND_PROVIDER, commandExecutable } from "@multica/core/agents";
-import { createSafeId } from "@multica/core/utils";
+import { createSafeId, isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -130,13 +130,13 @@ export function CustomArgsTab({
 
   const renderEditor = (index?: number) => (
     <form
-      className="rounded-lg border border-input bg-background p-2.5 shadow-xs"
+      className="rounded-lg border border-input bg-background p-2.5 shadow-surface"
       onSubmit={(event) => {
         event.preventDefault();
         commitEditor();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") closeEditor();
+        if (event.key === "Escape" && !isImeComposing(event)) closeEditor();
       }}
     >
       <Input

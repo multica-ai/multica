@@ -32,7 +32,10 @@ vi.mock("@multica/core/auth", () => ({
   }),
 }));
 
-import { DesktopNavigationProvider, routeContentLinkPath } from "./navigation";
+import {
+  DesktopNavigationProvider,
+  routeContentLinkPath,
+} from "./navigation";
 import { currentPath, useNavigation } from "@multica/views/navigation";
 import { useTabStore, getActiveTab } from "@/stores/tab-store";
 
@@ -111,6 +114,29 @@ describe("openInNewTab", () => {
     const group = acmeGroup();
     const agents = group.tabs.find((t) => t.url === "/acme/agents")!;
     expect(group.activeTabId).toBe(agents.id);
+  });
+
+  it("creates and activates a duplicate tab when opts.allowDuplicate is true, while keeping default dedupe", () => {
+    const getAdapter = renderProvider();
+    getAdapter().push("/acme/docs/doc-1");
+    const firstTabId = acmeGroup().activeTabId;
+
+    // Default openInNewTab keeps deduplication for regular navigation.
+    getAdapter().openInNewTab!("/acme/docs/doc-1", "Runbook", { activate: true });
+    expect(acmeGroup().tabs).toHaveLength(1);
+    expect(acmeGroup().activeTabId).toBe(firstTabId);
+
+    // Explicit doc menu "Open in new tab" creates and activates a fresh tab.
+    getAdapter().openInNewTab!("/acme/docs/doc-1", "Runbook", {
+      activate: true,
+      allowDuplicate: true,
+    });
+    const group = acmeGroup();
+    expect(group.tabs).toHaveLength(2);
+    expect(group.activeTabId).not.toBe(firstTabId);
+    expect(group.tabs.find((t) => t.id === group.activeTabId)?.url).toBe(
+      "/acme/docs/doc-1",
+    );
   });
 
   it("delegates to switchWorkspace for a cross-workspace path", () => {

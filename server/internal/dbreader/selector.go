@@ -29,26 +29,29 @@ type Business struct {
 }
 
 var (
-	BusinessDashboard                = Business{label: "dashboard"}
-	BusinessDaemonWorkspaces         = Business{label: "daemon_workspaces"}
-	BusinessGitHubPRRefresh          = Business{label: "github_pr_refresh"}
-	BusinessInboxList                = Business{label: "inbox_list"}
-	BusinessDelegatedFailureRecovery = Business{label: "delegated_failure_recovery"}
-	BusinessIssueTaskRuns            = Business{label: "issue_task_runs"}
-	BusinessAgentTasks               = Business{label: "agent_tasks"}
-	BusinessAgentTaskUsage           = Business{label: "agent_task_usage"}
-	BusinessChatSessionList          = Business{label: "chat_session_list"}
-	BusinessIssueList                = Business{label: "issue_list"}
-	BusinessIssueTableFacets         = Business{label: "issue_table_facets"}
-	BusinessIssueSearch              = Business{label: "issue_search"}
-	BusinessArchivedInboxPage        = Business{label: "archived_inbox_page"}
-	BusinessTaskSupplementMetadata   = Business{label: "task_supplement_metadata"}
-	BusinessIssueCommentRoots        = Business{label: "issue_comment_roots"}
-	BusinessIssueCommentList         = Business{label: "issue_comment_list"}
-	BusinessTaskMessages             = Business{label: "task_messages"}
-	BusinessIssueBlockers            = Business{label: "issue_blockers"}
-	BusinessInboxUnreadSummary       = Business{label: "inbox_unread_summary"}
-	businessUnknown                  = Business{label: "unknown"}
+	BusinessDashboard              = Business{label: "dashboard"}
+	BusinessDaemonWorkspaces       = Business{label: "daemon_workspaces"}
+	BusinessGitHubPRRefresh        = Business{label: "github_pr_refresh"}
+	BusinessInboxList              = Business{label: "inbox_list"}
+	BusinessIssueTaskRuns          = Business{label: "issue_task_runs"}
+	BusinessAgentTasks             = Business{label: "agent_tasks"}
+	BusinessAgentTaskUsage         = Business{label: "agent_task_usage"}
+	BusinessChatSessionList        = Business{label: "chat_session_list"}
+	BusinessIssueList              = Business{label: "issue_list"}
+	BusinessIssueTableFacets       = Business{label: "issue_table_facets"}
+	BusinessIssueSearch            = Business{label: "issue_search"}
+	BusinessArchivedInboxPage      = Business{label: "archived_inbox_page"}
+	BusinessTaskSupplementMetadata = Business{label: "task_supplement_metadata"}
+	BusinessIssueCommentRoots      = Business{label: "issue_comment_roots"}
+	BusinessIssueCommentList       = Business{label: "issue_comment_list"}
+	BusinessTaskMessages           = Business{label: "task_messages"}
+	BusinessIssueBlockers          = Business{label: "issue_blockers"}
+	BusinessInboxUnreadSummary     = Business{label: "inbox_unread_summary"}
+	BusinessWorkingAgents          = Business{label: "working_agents"}
+	BusinessWakeupDueScan          = Business{label: "wakeup_due_scan"}
+	BusinessGitHubPRChecksSweep    = Business{label: "github_pr_checks_sweep"}
+	BusinessIssueNotifySweep       = Business{label: "issue_notify_sweep"}
+	businessUnknown                = Business{label: "unknown"}
 )
 
 type Consistency string

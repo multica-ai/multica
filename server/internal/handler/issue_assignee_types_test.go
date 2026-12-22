@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Backs the workspace Members/Agents tabs: assignee_types on ListIssues must
@@ -39,7 +41,7 @@ func TestListIssues_AssigneeTypesFilter(t *testing.T) {
 	`, testWorkspaceID, fmt.Sprintf("Assignee Types Agent %d", suffix), testRuntimeID, testUserID).Scan(&agentID); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID) })
 
 	insertIssue := func(title string, assigneeType, assigneeID *string) string {
 		var number int

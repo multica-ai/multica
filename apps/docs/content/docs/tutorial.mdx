@@ -159,7 +159,7 @@ The site starts from shadcn's Next.js template so Engineer builds design and con
 <Steps>
 <Step>
 
-Click **New issue** at the top of the app rail (shortcut `C`). In the default **Create with agent** mode, you do not need to write a title: pick **Engineer** under **Created by** and write your requirements directly into the prompt (you can click **Switch to Manual** at the bottom anytime):
+Click **New issue** at the top of the app rail (shortcut `C`). Pick **Engineer** under **Assign to** at the top, leave the title blank so Multica generates one automatically, and write your requirements directly into the description:
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,7 +192,7 @@ Open a pull request when it is ready.
 
 Notice the three ingredients of a strong prompt: hard constraints (start from the template), concrete content requirements, and deliberate open space (layout and typography left to Engineer). State intent and boundaries; leave implementation choices to the agent.
 
-![New issue dialog in Create with agent mode with Engineer selected](/images/docs/tutorial-new-issue-agent-mode.webp)
+![New issue dialog with Engineer assigned](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
@@ -324,6 +324,29 @@ Build **Website Team** around the division of labor you already have, plus a lea
 - **Reviewer** (existing): audits every PR before delivery (read-only).
 - **Maya Lin (You)**: final product sign-off.
 
+A new workspace has neither skill yet, so add both before you message Multica helper. Open **Team → Skills** under **Resources**, click **+** in the top right, and choose **Create manually**. Enter the name and description below and click **Create skill**; on the skill page that opens, click **Edit** in the top right of the `SKILL.md` section, paste the content, and click **Save changes**. Go back to **Skills** and repeat for the second skill. (The next section covers the other ways to add a skill.)
+
+**`tdd`** — Description: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — Description: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 Describe this setup to **Multica helper** in Chat — including two reusable skills (`tdd` for Engineer and `delivery-brief` for Lead, covered next) and the squad's delivery workflow. Multica helper configures the leader, squad, roles, instructions, and skill bindings in a single pass:
 
 ![Multica helper configuring the Website Team squad, Lead, and skills in one pass](/images/docs/tutorial-helper-create-squad.webp)
@@ -359,7 +382,7 @@ Review third-party skill files before importing them: Multica delivers skill con
 
 Now give **Website Team** a complete feature: convert the portfolio into a reusable template with placeholder identity (`Alex Rivera`) and email (`hello@example.com`), keeping layout and typography untouched.
 
-Press `C` to open **New issue**, stay in **Create with agent** mode, pick **Website Team** under **Created by**, and describe the request. A squad works anywhere an individual assignee does.
+Press `C` to open **New issue**, pick **Website Team** under **Assign to**, and describe the request. A squad works anywhere an individual assignee does.
 
 Multica creates `SITE-2` assigned to **Website Team**. From that moment, **Lead** drives the entire loop automatically:
 
@@ -405,7 +428,7 @@ Autopilots also support GitHub/GitLab/generic **webhooks** and can target a **Sq
 
 ## Working with other people
 
-So far you have been the only human in the workspace. Click the **Invite member** icon in the **Team** panel header — or open **Settings → Members** — to invite teammates by email. Choose **Member**, **Admin**, or a project-scoped **Guest** (free, no seat, scoped only to shared projects):
+So far you have been the only human in the workspace. Click the **Invite member** icon in the **Team** panel header — or open **Settings → Members** — to invite teammates by email. Choose **Member**, **Admin**, or a project-scoped **Guest** (scoped only to shared projects; on Multica Cloud, guests need the Business or Scale plan and don't take a seat, see [Plans and billing](/billing)):
 
 ![Settings -> Members with the Invite member dialog open showing Member, Admin, and Guest roles](/images/docs/tutorial-invite-member.webp)
 

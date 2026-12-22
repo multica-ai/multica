@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -25,7 +26,7 @@ func seedSecurityTestOwner(t *testing.T, label string) string {
 		label, fmt.Sprintf("%s-%d@multica.test", label, time.Now().UnixNano())).Scan(&ownerID); err != nil {
 		t.Fatalf("seed owner user: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, ownerID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, ownerID) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		testWorkspaceID, ownerID); err != nil {
 		t.Fatalf("seed owner member: %v", err)
@@ -76,7 +77,7 @@ func TestSendChatMessage_InvokeRevokedAfterSessionCreate(t *testing.T) {
 		RETURNING id`, testWorkspaceID, runtimeID, ownerID).Scan(&agentID); err != nil {
 		t.Fatalf("seed agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID) })
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
 		VALUES ($1, 'member', $2)`, agentID, testUserID); err != nil {
@@ -99,7 +100,7 @@ func TestSendChatMessage_InvokeRevokedAfterSessionCreate(t *testing.T) {
 	if err := json.Unmarshal(createW.Body.Bytes(), &session); err != nil {
 		t.Fatalf("decode session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, session.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, session.ID) })
 
 	// Revoke invoke permission: flip the agent to private. testUserID keeps VIEW
 	// access (workspace owner) but loses INVOKE access (not the agent owner).

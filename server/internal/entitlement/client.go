@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/multica-ai/multica/server/internal/cloudclient"
 )
 
 const (
@@ -37,31 +39,35 @@ var (
 // Config has no environment-loading side effects. A zero Config is disabled;
 // setting BaseURL connects the client to the internal Cloud policy endpoint.
 type Config struct {
-	BaseURL    string
-	HTTPClient *http.Client
-	Observer   Observer
-	Logger     *slog.Logger
+	BaseURL string
+	// ServiceToken authenticates every policy request to Cloud.
+	ServiceToken string
+	HTTPClient   *http.Client
+	Observer     Observer
+	Logger       *slog.Logger
 }
 
 // Client implements Provider with a bounded workspace cache and one in-flight
 // refresh per workspace. It has no goroutines or background lifecycle.
 type Client struct {
-	enabled    bool
-	baseURL    *url.URL
-	timeout    time.Duration
-	staleGrace time.Duration
-	httpClient *http.Client
-	observer   Observer
-	logger     *slog.Logger
-	now        func() time.Time
-	cache      *policyCache
-	refreshes  singleflight.Group
+	enabled      bool
+	baseURL      *url.URL
+	serviceToken string
+	timeout      time.Duration
+	staleGrace   time.Duration
+	httpClient   *http.Client
+	observer     Observer
+	logger       *slog.Logger
+	now          func() time.Time
+	cache        *policyCache
+	refreshes    singleflight.Group
 }
 
 var (
 	_ Provider        = (*Client)(nil)
 	_ Refresher       = (*Client)(nil)
 	_ FreshRefresher  = (*Client)(nil)
+	_ PolicyRefresher = (*Client)(nil)
 	_ FeatureProvider = (*Client)(nil)
 )
 
@@ -89,15 +95,16 @@ func New(cfg Config) (*Client, error) {
 	}
 
 	return &Client{
-		enabled:    true,
-		baseURL:    baseURL,
-		timeout:    defaultRequestTimeout,
-		staleGrace: defaultStaleGrace,
-		httpClient: httpClient,
-		observer:   cfg.Observer,
-		logger:     logger,
-		now:        time.Now,
-		cache:      newPolicyCache(defaultMaxEntries),
+		enabled:      true,
+		baseURL:      baseURL,
+		serviceToken: strings.TrimSpace(cfg.ServiceToken),
+		timeout:      defaultRequestTimeout,
+		staleGrace:   defaultStaleGrace,
+		httpClient:   httpClient,
+		observer:     cfg.Observer,
+		logger:       logger,
+		now:          time.Now,
+		cache:        newPolicyCache(defaultMaxEntries),
 	}, nil
 }
 
@@ -159,6 +166,17 @@ func (c *Client) RefreshGateNow(ctx context.Context, workspaceID uuid.UUID, name
 		reason = ReasonRefreshed
 	}
 	return c.recordDecision(name, decisionFromEntry(entry, name, reason, false))
+}
+
+// RefreshPolicy fetches the workspace's policy from Cloud now and caches it,
+// sharing the fetch with concurrent RefreshGateNow callers. It records no gate
+// decision: nothing is being admitted or refused.
+func (c *Client) RefreshPolicy(ctx context.Context, workspaceID uuid.UUID) {
+	if !c.Enabled() || workspaceID == uuid.Nil {
+		return
+	}
+	_, _, _ = c.refreshShared(ctx, workspaceID, "now:"+workspaceID.String(),
+		func(cacheEntry, time.Time) bool { return false })
 }
 
 // Feature resolves one paid feature from the same cached policy as Gate, so
@@ -269,8 +287,15 @@ func (c *Client) refreshShared(
 		if err != nil {
 			c.cache.markFailure(workspaceID, c.now().Add(defaultFailureRetry))
 			c.recordRefresh(refreshOutcome(err), time.Since(started))
-			c.logger.DebugContext(refreshCtx, "entitlement policy refresh failed",
-				"workspace_id", workspaceID.String(), "outcome", refreshOutcome(err))
+			outcome := refreshOutcome(err)
+			level := slog.LevelDebug
+			if outcome == "unauthorized" {
+				// Cloud rejected this server's service token: every workspace's
+				// policy fails the same way until the configuration is fixed.
+				level = slog.LevelWarn
+			}
+			c.logger.Log(refreshCtx, level, "entitlement policy refresh failed",
+				"workspace_id", workspaceID.String(), "outcome", outcome)
 			return nil, err
 		}
 		receivedAt := c.now()
@@ -378,6 +403,7 @@ func (c *Client) fetch(ctx context.Context, workspaceID uuid.UUID) (fetchedPolic
 		return fetchedPolicy{}, &fetchError{outcome: "request"}
 	}
 	req.Header.Set("Accept", "application/json")
+	cloudclient.SetServiceAuth(req.Header, c.serviceToken)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -410,7 +436,7 @@ func normalizePolicy(wire wirePolicy) (fetchedPolicy, error) {
 		return fetchedPolicy{}, ErrInvalidPolicy
 	}
 	// Unknown gates are ignored for additive compatibility.
-	gates := make(map[GateName]Gate, 6)
+	gates := make(map[GateName]Gate, 7)
 	wireAutopilot, ok := wire.Gates[string(GateAutopilotRuns)]
 	if !ok {
 		return fetchedPolicy{}, ErrInvalidPolicy
@@ -425,7 +451,7 @@ func normalizePolicy(wire wirePolicy) (fetchedPolicy, error) {
 	// Cloud and Multica can deploy in either order and a bad value cannot turn
 	// the autopilot quota off.
 	gateReasons := make(map[GateName]Reason)
-	for _, name := range []GateName{GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount} {
+	for _, name := range []GateName{GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount, GateAPIRequests} {
 		if wire.undecodableGates[string(name)] {
 			gates[name] = Gate{Action: ActionOff}
 			gateReasons[name] = ReasonGateInvalid
@@ -488,6 +514,10 @@ func normalizeGate(name GateName, wire wireGate) (Gate, error) {
 	// A day count: positive, within the product's range, never a period.
 	if name == GateDashboardHistoryDays &&
 		(periodFields != 0 || *wire.Limit < 1 || *wire.Limit > MaxDashboardHistoryDays) {
+		return Gate{}, ErrInvalidPolicy
+	}
+	// Requests per hour: positive, never a period.
+	if name == GateAPIRequests && (periodFields != 0 || *wire.Limit < 1) {
 		return Gate{}, ErrInvalidPolicy
 	}
 	if periodFields == 3 && (!wire.PeriodStart.Before(*wire.PeriodEnd) || !wire.PeriodStart.Before(*wire.ResetAt)) {

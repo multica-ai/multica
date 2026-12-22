@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, Archive } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -14,19 +14,29 @@ import {
   useInboxSelectionStore,
   type LastInboxCleared,
 } from "@multica/core/inbox/selection-store";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, Issue } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import { issueDetailOptions } from "@multica/core/issues/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxOpenBar } from "../../inbox/components/inbox-bar";
+import { useIsGuest } from "@multica/core/permissions";
+import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxMarkDoneButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { inboxRowHref } from "../../inbox/components/inbox-display";
 import { InboxKeptActions, InboxNextButton, useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
-import { InboxMoreMenu, InboxSettledMoreMenu } from "../../inbox/components/inbox-more-menu";
+import {
+  InboxMoreMenu,
+  InboxNotificationMenuItems,
+  InboxSettledMenuItems,
+  InboxSettledMoreMenu,
+  useInboxUnsubscribeShortcut,
+} from "../../inbox/components/inbox-more-menu";
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
-import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
+import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
+import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import { useAutoArchiveCause } from "../../inbox/components/use-auto-archive-cause";
 import {
@@ -37,36 +47,8 @@ import {
 } from "../../inbox/components/use-leave-inbox-row";
 import { useLocale, useT } from "../../i18n";
 
-/**
- * The Inbox page's floating group over an open issue notification:
- * `issueActions` (its status, assignee and quick actions), then the
- * notification's own. Snoozing, archiving or unsubscribing opens the next
- * notification the Work panel's Inbox section lists, so the Inbox can be
- * worked through without leaving the page.
- *
- * Once the notification leaves the Inbox on its own (the issue reached Done,
- * another window archived it, an action from this group archived it), the
- * section keeps the row in place and the group changes to match, with the
- * issue's actions still there, an undo and the way on to the next one.
- *
- * A snoozed issue's group shows when it comes back instead, with the way to
- * bring it back now or change the time. In every state `…` comes last.
- *
- * `movingOn`: the page is still handing off to another notification, so a
- * group this issue showed stays up rather than blinking out and back in.
- */
-export function IssueInboxBar({
-  issueId,
-  issueActions,
-  movingOn = false,
-  isSnoozedView = false,
-}: {
-  issueId: string;
-  issueActions?: ReactNode;
-  movingOn?: boolean;
-  /** Opened from the Snoozed tab: show only its snooze bar without touching the live Inbox list. */
-  isSnoozedView?: boolean;
-}) {
+/** Shared Inbox notification state & actions for an open issue detail header. */
+function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
@@ -77,47 +59,77 @@ export function IssueInboxBar({
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
   const next = row ? nextInboxRow(rows, issueId) : null;
-  // Remember that this issue showed a group, so while the page is still
-  // handing off to the next notification (`movingOn`) it stays up instead of
-  // blinking out until the next issue's group mounts.
-  const hadBarForIssueRef = useRef<string | null>(null);
-  if (item || settled) hadBarForIssueRef.current = issueId;
-  else if (!movingOn && hadBarForIssueRef.current === issueId) hadBarForIssueRef.current = null;
+
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxWithUndo();
   const restore = useRestoreInbox();
+  const markDoneArchive = useMarkDoneArchive();
   const unsubscribeArchive = useUnsubscribeArchive();
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
   const { snooze, unsnooze } = useInboxSnooze();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
   const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
   const snoozed = item ? undefined : findSnoozedInboxIssue(snoozedList, issueId);
-  const keptText = useKeptInboxRowText(wsId);
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const guest = useIsGuest(wsId);
+  const statusCatalog = useIssueStatuses(wsId);
+  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, issueId), enabled: !!item && !guest });
+  const currentStatus = issue?.status ?? item?.issue_status ?? null;
+  const canMarkDone = canMarkInboxIssueDone({
+    guest,
+    item,
+    issue,
+    catalog: statusCatalog,
+  });
 
   const archiveItem = () => {
     if (!item) return;
-    archiveWithUndo(item.id, issueId);
+    const href = inboxRowHref(p, item);
+    archiveWithUndo(item.id, issueId, { returnHref: href });
     leave(issueId, next, {
       kind: "archived",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
+      clearedAt: Date.now(),
+    });
+  };
+
+  const markDoneItem = () => {
+    if (!item || !canMarkDone || !currentStatus) return;
+    const label = clearedLabelForItem(item);
+    const href = inboxRowHref(p, item);
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId,
+      prevStatus: currentStatus,
+      returnHref: href,
+    });
+    leave(issueId, next, {
+      kind: "done_archived",
+      actionId,
+      itemId: item.id,
+      issueId,
+      prevStatus: currentStatus,
+      key: issueId,
+      label,
+      href,
       clearedAt: Date.now(),
     });
   };
 
   const unsubscribeItem = (scope: InboxUnsubscribeScope) => {
     if (!item?.issue_id) return;
-    unsubscribeArchive({ id: item.id, issueId: item.issue_id }, scope);
+    const href = inboxRowHref(p, item);
+    unsubscribeArchive({ id: item.id, issueId: item.issue_id, returnHref: href }, scope);
     leave(issueId, next, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
@@ -125,13 +137,14 @@ export function IssueInboxBar({
 
   const snoozeItem = (until: Date) => {
     if (!item) return;
-    snooze(item, until);
+    const href = inboxRowHref(p, item);
+    snooze(item, until, { returnHref: href });
     leave(issueId, next, {
       kind: "snoozed",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       until: until.toISOString(),
       wasRead: item.read === true,
       clearedAt: Date.now(),
@@ -162,25 +175,146 @@ export function IssueInboxBar({
       : undefined;
     leave(issueId, next, cleared);
   };
+
+  // On the request's promise: picking Mark read/unread closes and unmounts
+  // the dropdown menu before the request settles, and React Query skips
+  // per-call onError callbacks once the observer unmounts.
+  const toggleReadItem = () => {
+    if (!item) return;
+    const itemId = item.id;
+    const store = useInboxSelectionStore.getState();
+    if (item.read === true) {
+      store.markManualUnread(wsId, itemId);
+      void markUnread.mutateAsync(itemId).catch((err: unknown) => {
+        useInboxSelectionStore.getState().clearManualUnread(wsId, itemId);
+        toast.error(
+          err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.errors.mark_unread_failed),
+        );
+      });
+    } else {
+      store.clearManualUnread(wsId, itemId);
+      void markRead.mutateAsync(itemId).catch((err: unknown) => {
+        toast.error(
+          err instanceof Error && err.message
+            ? err.message
+            : t(($) => $.errors.mark_read_failed),
+        );
+      });
+    }
+  };
+
+  return {
+    wsId,
+    item,
+    settled,
+    snoozed,
+    next,
+    canMarkDone,
+    restore,
+    unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
+    archiveItem,
+    markDoneItem,
+    unsubscribeItem,
+    snoozeItem,
+    moveOn,
+    toggleReadItem,
+  };
+}
+
+/**
+ * The Inbox page's inline header actions for an open issue notification:
+ * Snooze and Archive when open; Undo and Next when settled; Back-at and Next
+ * when snoozed. Less frequent actions (Mark unread, Unsubscribe) live at the
+ * top of the header's unified `⋯` menu (`IssueInboxMoreMenuItems`).
+ *
+ * `movingOn`: the page is still handing off to another notification, so the
+ * header slot stays up rather than blinking out and back in.
+ */
+export function IssueInboxBar({
+  issueId,
+  movingOn = false,
+  isSnoozedView = false,
+  onOpenMoreMenu,
+  registerUnsubscribeShortcut = true,
+}: {
+  issueId: string;
+  movingOn?: boolean;
+  /** Opened from the Snoozed tab: show only its snooze controls without touching the live Inbox list. */
+  isSnoozedView?: boolean;
+  /** Opens the header's unified `⋯` menu when `⇧E` needs an unsubscribe scope choice. */
+  onOpenMoreMenu?: () => void;
+  /** Disabled for guests, whose standalone `InboxMoreMenu` owns `⇧E`. */
+  registerUnsubscribeShortcut?: boolean;
+}) {
+  const { t } = useT("inbox");
+  const {
+    wsId,
+    item,
+    settled,
+    snoozed,
+    next,
+    canMarkDone,
+    restore,
+    unsnooze,
+    snoozeIssue,
+    unsnoozeIssue,
+    archiveItem,
+    markDoneItem,
+    unsubscribeItem,
+    snoozeItem,
+    moveOn,
+  } = useIssueInboxNotification(issueId, isSnoozedView);
+
+  // Remember that this issue showed controls, so while the page is still
+  // handing off to the next notification (`movingOn`) it stays up instead of
+  // blinking out until the next issue mounts.
+  const hadBarForIssueRef = useRef<string | null>(null);
+  if (item || settled) hadBarForIssueRef.current = issueId;
+  else if (!movingOn && hadBarForIssueRef.current === issueId) hadBarForIssueRef.current = null;
+
+  const keptText = useKeptInboxRowText(wsId);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
   const { cause, reason: archiveReason } = useAutoArchiveCause(settled);
 
   // Archived already, E moves on (to the next notification or Inbox Zero).
   useInboxShortcut("archiveInboxItem", item ? archiveItem : settled ? moveOn : null);
+  useInboxShortcut("markDoneArchiveInboxItem", canMarkDone ? markDoneItem : null);
   useInboxShortcut(
     "snoozeInboxItem",
     item ? () => setSnoozeOpen(true) : snoozed ? () => unsnooze(snoozed.item_id, issueId) : null,
   );
+  useInboxUnsubscribeShortcut({
+    issueId,
+    userId: item?.recipient_id,
+    enabled: registerUnsubscribeShortcut && !!item,
+    onUnsubscribe: unsubscribeItem,
+    onAskScope: () => onOpenMoreMenu?.(),
+  });
 
   if (!item) {
     if (snoozed) {
       return (
         <SnoozedBar
-          issueId={issueId}
           until={new Date(snoozed.snoozed_until)}
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
-          onSnooze={(until) => snooze({ id: snoozed.item_id }, until)}
+          onSnooze={(until) =>
+            snoozeIssue(
+              {
+                id: issueId,
+                identifier: snoozed.issue_identifier,
+                title: snoozed.issue_title,
+                status: snoozed.issue_status,
+              },
+              until,
+            )
+          }
           onUnsnooze={() => unsnooze(snoozed.item_id, issueId)}
+          onCancel={snoozed.standalone ? () => unsnoozeIssue(issueId, { discard: true }) : undefined}
           next={settled ? next : null}
           onNext={moveOn}
         />
@@ -203,53 +337,99 @@ export function IssueInboxBar({
         label={status.label}
         hint={status.hint}
         undoLabel={status.undo}
-        issueActions={settled.reason === "archived" ? issueActions : undefined}
         onUndo={() => restore(settled.item.id, { quiet: true })}
         next={next}
         onNext={moveOn}
-        more={<InboxSettledMoreMenu issueId={issueId} />}
       />
     );
   }
 
-  const toggleReadItem = () => {
-    if (!item) return;
-    const store = useInboxSelectionStore.getState();
-    if (item.read === true) {
-      store.markManualUnread(wsId, item.id);
-      markUnread.mutate(item.id, {
-        onError: (err) => {
-          store.clearManualUnread(wsId, item.id);
-          toast.error(
-            err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.errors.mark_unread_failed),
-          );
-        },
-      });
-    } else {
-      store.clearManualUnread(wsId, item.id);
-      markRead.mutate(item.id, {
-        onError: (err) =>
-          toast.error(
-            err instanceof Error && err.message
-              ? err.message
-              : t(($) => $.errors.mark_read_failed),
-          ),
-      });
-    }
-  };
-
   return (
-    <InboxOpenBar issueActions={issueActions}>
+    <InboxOpenBar>
       <InboxSnoozeMenu
         open={snoozeOpen}
         onOpenChange={setSnoozeOpen}
         onSnooze={snoozeItem}
-        side="top"
-        trigger={<InboxBarButton icon={<AlarmClock />} label={t(($) => $.snooze.action)} shortcut="snoozeInboxItem" />}
+        side="bottom"
+        trigger={
+          <InboxBarButton
+            icon={<AlarmClock />}
+            label={t(($) => $.snooze.action)}
+            shortcut="snoozeInboxItem"
+            iconOnly
+          />
+        }
       />
+      {canMarkDone && <InboxMarkDoneButton onClick={markDoneItem} />}
       <InboxArchiveButton onClick={archiveItem} />
+    </InboxOpenBar>
+  );
+}
+
+/**
+ * Notification menu items prepended to the issue header's unified `⋯` menu.
+ * Renders Mark read/unread + Unsubscribe & archive when open, or Unsubscribe
+ * when settled/snoozed/archived (returning `null` when nothing applies).
+ */
+export function IssueInboxMoreMenuItems({
+  issueId,
+  isSnoozedView = false,
+  isArchivedView = false,
+}: {
+  issueId: string;
+  isSnoozedView?: boolean;
+  isArchivedView?: boolean;
+}) {
+  const { item, settled, snoozed, canMarkDone, toggleReadItem, markDoneItem, unsubscribeItem } = useIssueInboxNotification(
+    issueId,
+    isSnoozedView || isArchivedView,
+  );
+
+  if (isArchivedView) {
+    return <InboxSettledMenuItems issueId={issueId} sectionHeaders />;
+  }
+  if (item) {
+    return (
+      <InboxNotificationMenuItems
+        issueId={issueId}
+        userId={item.recipient_id}
+        read={item.read === true}
+        onToggleRead={toggleReadItem}
+        onMarkDone={canMarkDone ? markDoneItem : undefined}
+        onUnsubscribe={unsubscribeItem}
+        sectionHeaders
+      />
+    );
+  }
+  if (settled || snoozed) {
+    return <InboxSettledMenuItems issueId={issueId} sectionHeaders />;
+  }
+  return null;
+}
+
+/**
+ * Standalone notification `⋯` menu for guests on the Inbox page (guests do not
+ * mount the issue-mutation `IssueDetailActionsDropdown`).
+ */
+export function IssueInboxGuestMoreMenu({
+  issueId,
+  isSnoozedView = false,
+  isArchivedView = false,
+}: {
+  issueId: string;
+  isSnoozedView?: boolean;
+  isArchivedView?: boolean;
+}) {
+  const { item, settled, snoozed, toggleReadItem, unsubscribeItem } = useIssueInboxNotification(
+    issueId,
+    isSnoozedView || isArchivedView,
+  );
+
+  if (isArchivedView) {
+    return <InboxSettledMoreMenu issueId={issueId} />;
+  }
+  if (item) {
+    return (
       <InboxMoreMenu
         issueId={issueId}
         userId={item.recipient_id}
@@ -257,30 +437,62 @@ export function IssueInboxBar({
         onToggleRead={toggleReadItem}
         onUnsubscribe={unsubscribeItem}
       />
-    </InboxOpenBar>
+    );
+  }
+  if (settled || snoozed) {
+    return <InboxSettledMoreMenu issueId={issueId} />;
+  }
+  return null;
+}
+
+/**
+ * Non-inbox issue header status pill: renders nothing unless this issue is
+ * currently snoozed for the viewer, in which case it shows the return time and
+ * opens the snooze menu to cancel, bring back now, or reschedule (MUL-11141).
+ */
+export function IssueSnoozeBar({ issue }: { issue: Issue }) {
+  const wsId = useWorkspaceId();
+  const { snoozeIssue, unsnoozeIssue } = useIssueSnooze();
+  const { data: snoozedList } = useQuery(snoozedInboxOptions(wsId));
+  const snoozed = findSnoozedInboxIssue(snoozedList, issue.id);
+  const [open, setOpen] = useState(false);
+
+  if (!snoozed) return null;
+
+  return (
+    <SnoozedBar
+      until={new Date(snoozed.snoozed_until)}
+      open={open}
+      onOpenChange={setOpen}
+      onSnooze={(until) => snoozeIssue(issue, until)}
+      onUnsnooze={() => unsnoozeIssue(issue.id)}
+      onCancel={snoozed.standalone ? () => unsnoozeIssue(issue.id, { discard: true }) : undefined}
+      next={null}
+      onNext={() => {}}
+    />
   );
 }
 
 /**
- * A snoozed issue's group: when it comes back, which opens the way to bring it
- * back now or change the time, then the way on and `…`.
+ * A snoozed issue's header controls: when it comes back, which opens the way
+ * to bring it back now or change the time, then the way on.
  */
 function SnoozedBar({
-  issueId,
   until,
   open,
   onOpenChange,
   onSnooze,
   onUnsnooze,
+  onCancel,
   next,
   onNext,
 }: {
-  issueId: string;
   until: Date;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSnooze: (until: Date) => void;
   onUnsnooze: () => void;
+  onCancel?: () => void;
   /** Set while the section keeps the row it snoozed in place. */
   next: InboxItem | null;
   onNext: () => void;
@@ -293,14 +505,13 @@ function SnoozedBar({
       <InboxSnoozeMenu
         open={open}
         onOpenChange={onOpenChange}
-        snoozed
         onSnooze={onSnooze}
         onUnsnooze={onUnsnooze}
-        side="top"
+        onCancel={onCancel}
+        side="bottom"
         trigger={<InboxBarButton icon={<AlarmClock />} label={label} />}
       />
       {next && <InboxNextButton next={next} onNext={onNext} />}
-      <InboxSettledMoreMenu issueId={issueId} />
     </InboxBar>
   );
 }

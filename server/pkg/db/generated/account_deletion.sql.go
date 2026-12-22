@@ -251,34 +251,6 @@ func (q *Queries) DeleteChatAppBindingsByUser(ctx context.Context, userID pgtype
 	return err
 }
 
-const deleteChatAttachmentsBySession = `-- name: DeleteChatAttachmentsBySession :many
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url
-`
-
-// Files attached in a chat, returned so their stored objects can be removed
-// once the deletion commits.
-func (q *Queries) DeleteChatAttachmentsBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteChatAttachmentsBySession, chatSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deleteDaemonTokensByOwner = `-- name: DeleteDaemonTokensByOwner :many
 DELETE FROM daemon_token
 WHERE owner_id = $1
@@ -317,6 +289,35 @@ func (q *Queries) DeleteDrainedCloudAgentConnectionsByOwner(ctx context.Context,
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteMCPCallLogsByUser = `-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteMCPCallLogsByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPCallLogsByUser, userID)
+	return err
+}
+
+const deleteMCPOAuthDataByUser = `-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1
+`
+
+func (q *Queries) DeleteMCPOAuthDataByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMCPOAuthDataByUser, userID)
+	return err
 }
 
 const deletePersonalAccessTokensByUser = `-- name: DeletePersonalAccessTokensByUser :many
@@ -370,11 +371,35 @@ pinned_agents AS (
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+private_doc_ids AS (
+    SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
+),
+private_doc_versions AS (
+    DELETE FROM doc_version WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_comments AS (
+    DELETE FROM doc_comment WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_collab AS (
+    DELETE FROM doc_collab_state WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_revisions AS (
+    DELETE FROM doc_revision WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_folders AS (
+    DELETE FROM doc_folder WHERE owner_id = $1 AND visibility = 'private'
+),
+private_docs AS (
+    DELETE FROM doc WHERE owner_id = $1 AND visibility = 'private'
 )
 UPDATE agent_task_queue SET cancelled_by_name = NULL
 WHERE cancelled_by_id = $1
@@ -440,7 +465,7 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -473,6 +498,7 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.IsProjectMain,
 		); err != nil {
 			return nil, err
 		}

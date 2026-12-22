@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // claimContinuityGapProbe decodes just the continuity-gap fields off a claim
@@ -23,6 +25,7 @@ func claimOneTaskForRuntime(t *testing.T, runtimeID, daemonID string) claimConti
 	w := httptest.NewRecorder()
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/claim", nil)
 	req = withURLParam(req, "runtimeId", runtimeID)
+	refreshClaimFixtureHeartbeat(t, runtimeID)
 	testHandler.ClaimTaskByRuntime(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("ClaimTaskByRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
@@ -60,7 +63,7 @@ func TestClaimTaskByRuntime_ChatRolloutMissingDisclosesGap(t *testing.T) {
 	`, testWorkspaceID, agentID, testUserID, runtimeID).Scan(&sessionID); err != nil {
 		t.Fatalf("create chat session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID) })
 
 	// Most recent terminal turn on this session withheld its Codex session.
 	if _, err := testPool.Exec(ctx, `

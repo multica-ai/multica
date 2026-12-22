@@ -13,12 +13,14 @@ import type {
   Project,
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -108,6 +110,7 @@ export const BoardColumn = memo(function BoardColumn({
   childProgressMap,
   projectMap,
   totalCount,
+  isLoading = false,
   footer,
   projectId,
   onCreateIssue,
@@ -119,6 +122,7 @@ export const BoardColumn = memo(function BoardColumn({
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
   totalCount?: number;
+  isLoading?: boolean;
   footer?: ReactNode;
   /** When set, the per-column "+" pre-fills the project on the create form. */
   projectId?: string;
@@ -238,7 +242,7 @@ export const BoardColumn = memo(function BoardColumn({
             }}
             className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-background/60 bg-[repeating-linear-gradient(135deg,transparent_0_8px,var(--color-border)_8px_9px)]"
           >
-            <span className="flex items-center gap-1.5 rounded-md border border-surface-border bg-card px-2.5 py-1 text-caption text-muted-foreground shadow-sm">
+            <span className="flex items-center gap-1.5 rounded-md border border-surface-border bg-card px-2.5 py-1 text-caption text-muted-foreground shadow-surface">
               <Ban className="size-3" />
               {blockedReason}
             </span>
@@ -349,7 +353,7 @@ export const BoardColumn = memo(function BoardColumn({
                   ease: UI_EASE_IN,
                 },
               }}
-              className="pointer-events-none absolute inset-x-1 bottom-1 z-10 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-brand/50 bg-card px-3 py-3 text-caption text-muted-foreground shadow-sm"
+              className="pointer-events-none absolute inset-x-1 bottom-1 z-10 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-brand/50 bg-card px-3 py-3 text-caption text-muted-foreground shadow-surface"
             >
               {hint.actor && <ActorAvatar actorType={hint.actor.type} actorId={hint.actor.id} size="xs" profileLink={false} />}
               <span className="truncate">
@@ -381,7 +385,7 @@ export const BoardColumn = memo(function BoardColumn({
               }}
               className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/40"
             >
-              <span className="rounded-md bg-popover px-2.5 py-1 text-caption font-medium text-popover-foreground shadow-sm border border-border">
+              <span className="rounded-md bg-popover px-2.5 py-1 text-caption font-medium text-popover-foreground shadow-surface border border-border">
                 {sortLabel}
               </span>
             </motion.div>
@@ -448,11 +452,26 @@ export const BoardColumn = memo(function BoardColumn({
             </SortableContext>
           ) : (
             <>
-              {issueIds.length === 0 && (
+              {issueIds.length === 0 && isLoading && (totalCount ?? 0) > 0 ? (
+                <div data-slot="board-column-loading" aria-busy="true" className="pointer-events-none">
+                  {Array.from({ length: Math.min(totalCount ?? 1, 3) }).map((_, index) => (
+                    <div key={index} className={index === 0 ? undefined : "pt-[var(--board-card-gap,var(--space-xs,0.5rem))]"}>
+                      <div className="rounded-lg border-[0.5px] border-surface-border bg-surface px-2.5 py-3">
+                        <div className="flex h-4 items-center">
+                          <Skeleton className="h-3 w-14" />
+                        </div>
+                        <div className="mt-1 flex h-5 items-center">
+                          <Skeleton className="h-3.5 w-4/5" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : issueIds.length === 0 ? (
                 <p className="py-8 text-center text-caption text-muted-foreground">
                   {t(($) => $.board.empty_column)}
                 </p>
-              )}
+              ) : null}
               {footer}
             </>
           )}
@@ -493,7 +512,7 @@ function BoardGroupHeading({
           </span>
         </TruncatedTooltip>
         <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       </div>
     );
@@ -515,7 +534,7 @@ function BoardGroupHeading({
           </span>
         </TruncatedTooltip>
         <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       </div>
     );
@@ -544,7 +563,7 @@ function BoardGroupHeading({
         </span>
       </TruncatedTooltip>
       <span className="shrink-0 rounded-full bg-background px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
-        {count}
+        <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
       </span>
     </div>
   );

@@ -39,6 +39,27 @@ func modelVisibleSkills(skills []SkillContextForEnv) []SkillContextForEnv {
 	return visible
 }
 
+// briefSkills returns the model-visible skills the runtime brief may name:
+// the agent's resident skills only. A skill mounted for one run by a member's
+// $skill selection is installed like the rest, but the brief is the
+// prompt-cache prefix and must stay byte-identical across the turns of a
+// session (MUL-5377), so the per-turn prompt names that skill instead.
+// Slugs are still resolved over the full batch by modelVisibleSkills, so a
+// resident skill's listed name always matches its directory.
+func briefSkills(skills []SkillContextForEnv) []SkillContextForEnv {
+	visible := modelVisibleSkills(skills)
+	resident := visible[:0:0]
+	for _, skill := range visible {
+		if !skill.Ephemeral {
+			resident = append(resident, skill)
+		}
+	}
+	if len(resident) == 0 {
+		return nil
+	}
+	return resident
+}
+
 // resolveSkillSlugs assigns each skill in a batch its on-disk directory slug,
 // deduplicating within the batch so two skills never claim the same directory.
 //

@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -121,9 +122,17 @@ type IssueResponse struct {
 	// SourceContext is detail-only. List, board, search, and children responses
 	// deliberately omit the potentially large immutable snapshot.
 	SourceContext *sourceContextDetailResponse `json:"source_context,omitempty"`
+	// AutopilotOrigin is detail-only. List, board, search, and children
+	// responses omit it; GetIssue populates it when origin_type = 'autopilot'.
+	AutopilotOrigin *autopilotOriginResponse `json:"autopilot_origin,omitempty"`
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// PinnedComments is detail-only and opt-in: GetIssue fills it when asked
+	// with ?include=pinned_comments, so `multica issue get` needs no second
+	// request (MUL-11318). Omitted when not asked for or when loading failed;
+	// an issue without pins gets [].
+	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -334,6 +343,13 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // after commit.
 func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
+		// UpdateIssue writes nothing when the new parent was deleted after the
+		// caller checked it (MUL-11573): tell that apart from a stale revision.
+		if _, parentErr := q.GetIssue(ctx, params.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+			return db.Issue{}, nil, errIssueParentGone
+		}
+	}
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
 	}
@@ -604,6 +620,12 @@ func (h *Handler) labelsByIssue(ctx context.Context, wsUUID pgtype.UUID, issueID
 		IssueIds:    issueIDs,
 		WorkspaceID: wsUUID,
 	})
+	return labelResponsesByIssue(rows, err)
+}
+
+// labelResponsesByIssue is labelsByIssue for rows already read.
+func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[string][]LabelResponse {
+	out := map[string][]LabelResponse{}
 	if err != nil {
 		slog.Warn("ListLabelsForIssues failed", "error", err)
 		return out
@@ -958,7 +980,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	issueFlagColumns := []string{
 		"i.id AS issue_id",
 		"i.status",
-		"i.updated_at",
+		"COALESCE(i.last_activity_at, i.updated_at) AS activity_at",
 		fmt.Sprintf("%s = %s AS title_exact", loweredIssueTitle, phraseParam),
 		fmt.Sprintf("%s LIKE %s AS title_starts_with", loweredIssueTitle, phraseStartsWithParam),
 		fmt.Sprintf("%s AS title_phrase", titlePhrasePredicate),
@@ -1019,23 +1041,41 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
 	// where terms may be spread across comments, while comment_all_terms keeps
 	// ranking/snippet tied to one comment.
+	//
+	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
+	// issue_id, id, created_at, and booleans reach the aggregation, and rows
+	// matching no pattern are dropped before it. The ordered snippet aggregate
+	// sorts its input by (issue_id, created_at, id); when the aggregates read the
+	// lowered body of every scanned comment, that sort carried a full copy of
+	// each one and spilled to temp files (MUL-11239). A row with every flag
+	// FALSE cannot change any BOOL_OR or pass the snippet FILTER, and an issue
+	// with no matching row was never a candidate, so filtering first is
+	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
-	commentFlagColumns := []string{
+	commentRowColumns := []string{
 		"c.issue_id",
-		fmt.Sprintf("BOOL_OR(%s LIKE %s) AS comment_phrase", loweredCommentContent, phraseContainsParam),
+		"c.id",
+		"c.created_at",
+		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
 	}
-	commentCandidateFlags := []string{"aggregated_comments.comment_phrase"}
+	commentFlagColumns := []string{
+		"comment_rows.issue_id",
+		"BOOL_OR(comment_rows.phrase) AS comment_phrase",
+	}
 	commentTerms := make([]string, 0, len(termContainsParams))
 	for index, termParam := range termContainsParams {
-		alias := fmt.Sprintf("comment_term_%d", index)
-		commentFlagColumns = append(commentFlagColumns,
-			fmt.Sprintf("BOOL_OR(%s LIKE %s) AS %s", loweredCommentContent, termParam, alias),
+		column := fmt.Sprintf("term_%d", index)
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
 		)
-		commentCandidateFlags = append(commentCandidateFlags, "aggregated_comments."+alias)
-		commentTerms = append(commentTerms, fmt.Sprintf("%s LIKE %s", loweredCommentContent, termParam))
+		commentFlagColumns = append(commentFlagColumns,
+			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
+		)
+		commentTerms = append(commentTerms, "comment_rows."+column)
 	}
+	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
-	commentSnippetPredicate := fmt.Sprintf("%s LIKE %s", loweredCommentContent, phraseContainsParam)
+	commentSnippetPredicate := "comment_rows.phrase"
 	if len(commentTerms) > 1 {
 		commentAllTerms := "(" + strings.Join(commentTerms, " AND ") + ")"
 		commentFlagColumns = append(commentFlagColumns,
@@ -1049,7 +1089,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// The aggregate stores matching UUIDs per issue (not content), and the ID
 	// tie-break makes equal created_at values deterministic.
 	commentFlagColumns = append(commentFlagColumns, fmt.Sprintf(
-		"(ARRAY_AGG(c.id ORDER BY c.created_at DESC, c.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
+		"(ARRAY_AGG(comment_rows.id ORDER BY comment_rows.created_at DESC, comment_rows.id DESC) FILTER (WHERE %s))[1] AS snippet_comment_id",
 		commentSnippetPredicate,
 	))
 
@@ -1068,9 +1108,13 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
 	// text predicates must stay outside this projection-only fence so an index on
-	// LOWER(c.content) can still match them.
+	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
+	// comment_rows from being flattened into the aggregation, which would turn
+	// its flags back into expressions over the lowered body and put that body
+	// into the sort again; it also keeps the row filter on the computed flags
+	// instead of pushing it down as repeated LIKE predicates.
 	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
-		SELECT *
+		SELECT %s
 		FROM (
 			SELECT %s
 			FROM comment c
@@ -1079,13 +1123,15 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 				OFFSET 0
 			) lowered_comment
 			WHERE %s
-			GROUP BY c.issue_id
-		) aggregated_comments
+			OFFSET 0
+		) comment_rows
 		WHERE %s
+		GROUP BY comment_rows.issue_id
 	)`,
-		strings.Join(commentFlagColumns, ",\n\t\t\t\t"),
+		strings.Join(commentFlagColumns, ",\n\t\t\t"),
+		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
 		commentWhere,
-		strings.Join(commentCandidateFlags, " OR "),
+		commentRowMatch,
 	)
 	// A digits-only query never scans comments. The empty stand-in carries the
 	// columns stage two reads (a digits-only query is always a single term), so
@@ -1119,35 +1165,49 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	}
 	eligibleExpr := "(" + strings.Join(eligibleParts, " OR ") + ")"
 
-	rankCases := []string{}
+	// Hard gates ahead of the blended score:
+	//   1. cancelled_rank: closed/cancelled work sinks below every live match
+	//      unless the user targeted it directly (exact identifier or exact title).
+	//   2. direct_rank: exact identifier (0) and exact title (1) always lead
+	//      non-direct matches (2).
+	// Everything else ranks by blended search_score = match + recency + status_bonus,
+	// mirroring packages/core/search-index/engine.ts (MUL-11002).
+	directCases := []string{}
 	if hasNum {
-		rankCases = append(rankCases, "WHEN im.number_exact THEN 0")
+		directCases = append(directCases, "WHEN im.number_exact THEN 0")
 	}
-	rankCases = append(rankCases,
-		"WHEN im.title_exact THEN 1",
-		"WHEN im.title_starts_with THEN 2",
-		"WHEN im.title_phrase THEN 3",
-	)
+	directCases = append(directCases, "WHEN im.title_exact THEN 1")
+	directRankExpr := "CASE " + strings.Join(directCases, " ") + " ELSE 2 END"
+
+	matchCases := []string{
+		"WHEN im.title_starts_with THEN 60.0",
+		"WHEN im.title_phrase THEN 55.0",
+	}
 	if len(termContainsParams) > 1 {
 		var titleTerms []string
 		for index := range termContainsParams {
 			titleTerms = append(titleTerms, fmt.Sprintf("im.title_term_%d", index))
 		}
-		rankCases = append(rankCases, "WHEN ("+strings.Join(titleTerms, " AND ")+") THEN 4")
+		matchCases = append(matchCases, "WHEN ("+strings.Join(titleTerms, " AND ")+") THEN 48.0")
 	}
-	rankCases = append(rankCases, "WHEN im.description_phrase THEN 5")
+	matchCases = append(matchCases, "WHEN im.description_phrase THEN 32.0")
 	if len(termContainsParams) > 1 {
 		var descriptionTerms []string
 		for index := range termContainsParams {
 			descriptionTerms = append(descriptionTerms, fmt.Sprintf("im.description_term_%d", index))
 		}
-		rankCases = append(rankCases, "WHEN ("+strings.Join(descriptionTerms, " AND ")+") THEN 6")
+		matchCases = append(matchCases, "WHEN ("+strings.Join(descriptionTerms, " AND ")+") THEN 28.0")
 	}
-	rankCases = append(rankCases, "WHEN COALESCE(cm.comment_phrase, FALSE) THEN 7")
+	matchCases = append(matchCases, "WHEN COALESCE(cm.comment_phrase, FALSE) THEN 22.0")
 	if len(termContainsParams) > 1 {
-		rankCases = append(rankCases, "WHEN COALESCE(cm.comment_all_terms, FALSE) THEN 8")
+		matchCases = append(matchCases, "WHEN COALESCE(cm.comment_all_terms, FALSE) THEN 18.0")
 	}
-	rankExpr := "CASE " + strings.Join(rankCases, " ") + " ELSE 9 END"
+	matchScoreExpr := "CASE " + strings.Join(matchCases, " ") + " ELSE 14.0 END"
+
+	// 14-day half-life recency bonus (0..30) keyed on semantic activity
+	// (last_activity_at, falling back to updated_at). Board position reorders
+	// do not touch last_activity_at, so recently worked issues surface naturally.
+	recencyScoreExpr := "(30.0 / (1.0 + GREATEST(EXTRACT(EPOCH FROM (NOW() - im.activity_at)), 0.0) / 1209600.0))"
 
 	// title_exact deliberately preserves the legacy escapeLike quirk: a title
 	// containing _, %, or \\ is still searchable, but the escaped phrase does
@@ -1156,22 +1216,38 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	if hasNum {
 		directHitParts = append(directHitParts, "im.number_exact")
 	}
-	// Cancelled issues sort behind every live match unless an exact title or
-	// identifier shows that the user is targeting that specific issue.
+	// Cancelled issues, and custom statuses in the closed category, sort behind
+	// every live match unless an exact title or identifier shows that the user
+	// is targeting that specific issue. The built-in key is matched on its own
+	// so the demotion holds even where the catalog has no row for it.
 	cancelledRank := fmt.Sprintf(
-		"CASE WHEN im.status = 'cancelled' AND NOT (%s) THEN 1 ELSE 0 END",
-		strings.Join(directHitParts, " OR "),
+		"CASE WHEN (im.status = 'cancelled' OR st.category = '%s') AND NOT (%s) THEN 1 ELSE 0 END",
+		issuestatus.CategoryClosed, strings.Join(directHitParts, " OR "),
 	)
-	statusRank := `CASE im.status
-		WHEN 'in_progress' THEN 0
-		WHEN 'in_review' THEN 1
-		WHEN 'todo' THEN 2
-		WHEN 'blocked' THEN 3
-		WHEN 'backlog' THEN 4
-		WHEN 'done' THEN 5
-		WHEN 'cancelled' THEN 6
-		ELSE 7
-	END`
+	// Light status bonus by lifecycle category (not hardcoded status keys),
+	// so custom started statuses (e.g. awaiting_decision, merged) are never
+	// demoted behind stale backlog items. Kept small (0..4) so recency decides
+	// across days while started still nudges ahead on same-day ties.
+	statusBonusExpr := fmt.Sprintf(`CASE COALESCE(st.category, CASE im.status
+		WHEN 'in_progress' THEN '%[1]s'
+		WHEN 'in_review' THEN '%[1]s'
+		WHEN 'blocked' THEN '%[1]s'
+		WHEN 'todo' THEN '%[2]s'
+		WHEN 'backlog' THEN '%[2]s'
+		WHEN 'done' THEN '%[3]s'
+		WHEN 'cancelled' THEN '%[4]s'
+		ELSE ''
+	END)
+		WHEN '%[1]s' THEN 4.0
+		WHEN '%[2]s' THEN 2.0
+		ELSE 0.0
+	END`,
+		issuestatus.CategoryStarted,
+		issuestatus.CategoryUnstarted,
+		issuestatus.CategoryDone,
+		issuestatus.CategoryClosed,
+	)
+	searchScoreExpr := fmt.Sprintf("((%s) + %s + (%s))", matchScoreExpr, recencyScoreExpr, statusBonusExpr)
 
 	matchSourceParts := []string{"WHEN im.title_phrase THEN 'title'"}
 	if len(termContainsParams) > 1 {
@@ -1192,20 +1268,21 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
 
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
-		SELECT im.issue_id, im.updated_at, cm.snippet_comment_id,
+		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,
-			%s AS relevance_rank,
-			%s AS status_rank,
+			%s AS direct_rank,
+			%s AS search_score,
 			%s AS match_source
 		FROM issue_matches im
 		LEFT JOIN comment_matches cm ON cm.issue_id = im.issue_id
+		LEFT JOIN issue_status st ON st.workspace_id = %s AND st.key = im.status
 		WHERE %s
-	)`, cancelledRank, rankExpr, statusRank, matchSourceExpr, eligibleExpr)
+	)`, cancelledRank, directRankExpr, searchScoreExpr, matchSourceExpr, wsParam, eligibleExpr)
 
 	pageCandidatesCTE := fmt.Sprintf(`page_candidates AS MATERIALIZED (
-		SELECT issue_id, updated_at, snippet_comment_id, cancelled_rank, relevance_rank, status_rank, match_source
+		SELECT issue_id, activity_at, snippet_comment_id, cancelled_rank, direct_rank, search_score, match_source
 		FROM ranked_candidates
-		ORDER BY cancelled_rank, relevance_rank, status_rank, updated_at DESC, issue_id ASC
+		ORDER BY cancelled_rank, direct_rank, search_score DESC, activity_at DESC, issue_id ASC
 		LIMIT %s OFFSET %s
 	)`, limitParam, offsetParam)
 
@@ -1223,7 +1300,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	FROM page_candidates pc
 	JOIN issue i ON i.id = pc.issue_id AND i.workspace_id = %s
 	LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s
-	ORDER BY pc.cancelled_rank, pc.relevance_rank, pc.status_rank, pc.updated_at DESC, pc.issue_id ASC`,
+	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
 		issueMatchesCTE,
 		commentMatchesCTE,
 		rankedCandidatesCTE,
@@ -1483,6 +1560,14 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
+	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
+	// the description column when the response will not carry it.
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
+		return
+	}
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -1940,14 +2025,19 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+	descriptionColumn := "i.description"
+	if !selectDescription {
+		// The caller projected description out: skip reading the large column.
+		descriptionColumn = "NULL::text AS description"
+	}
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -1987,9 +2077,13 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
 
+	var issuesPayload any = resp
+	if len(fields) > 0 {
+		issuesPayload = projectIssueListPayloads(resp, fields)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-		"issues":             resp,
+		"issues":             issuesPayload,
 		"total":              total,
 	})
 }
@@ -2670,85 +2764,150 @@ ORDER BY
 }
 
 func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
-	r = h.withBlockerViewer(r)
+	// The steps below share one read of the caller's hidden projects, the
+	// workspace row and the issue's blockers (MUL-11329).
+	r = h.withBlockerViewer(withRequestReads(r))
 	id := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUser(w, r, id)
+	fields := parseFieldsParam(r.URL.Query().Get("fields"))
+	compact := parseBoolQuery(r, "compact")
+	// Determine whether this response can carry description before loading the
+	// row, so an explicit fields whitelist without it never reads the column.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
 	}
+	if !validateIssueFields(w, fields, issueDetailUnsupportedFields) {
+		return
+	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave.
-	issue = h.flushIssueDescriptionCollab(r, issue)
+	// have typed, not the last autosave. Skipped when description is not in
+	// the response (the flush exists for the description value).
+	if selectDescription {
+		issue = h.flushIssueDescriptionCollab(r, issue)
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(issue.WorkspaceID))
 	if !ok {
 		return
 	}
-	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
-	resp := issueToResponse(issue, prefix)
-	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
-	detailLabels := h.labelsByIssue(r.Context(), issue.WorkspaceID, []pgtype.UUID{issue.ID})[uuidToString(issue.ID)]
-	if detailLabels == nil {
-		detailLabels = []LabelResponse{}
+	needs := allIssueDetailReadNeeds()
+	if len(fields) > 0 {
+		needs = issueDetailReadNeeds{
+			SourceContext: slices.Contains(fields, "source_context"),
+			Reactions:     slices.Contains(fields, "reactions"),
+			Dependents:    slices.Contains(fields, "blocking"),
+			Labels:        slices.Contains(fields, "labels"),
+			Attachments:   slices.Contains(fields, "attachments"),
+		}
 	}
-	resp.Labels = &detailLabels
-
-	blocking, err := h.issueDependents(r.Context(), issue, prefix, hidden)
-	if writeQueryCancellation(w, r, err) {
-		return
-	}
+	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
 	if err != nil {
-		// Leave the key out rather than claim nothing waits on this issue.
-		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-	} else {
-		resp.Blocking = &blocking
-	}
-
-	// Fetch issue reactions.
-	reactions, err := h.Queries.ListIssueReactions(r.Context(), issue.ID)
-	if writeQueryCancellation(w, r, err) {
-		return
-	}
-	if err == nil && len(reactions) > 0 {
-		resp.Reactions = make([]IssueReactionResponse, len(reactions))
-		for i, rx := range reactions {
-			resp.Reactions[i] = issueReactionToResponse(rx)
-		}
-	}
-
-	// Fetch issue-level attachments.
-	attachments, err := h.Queries.ListAttachmentsByIssue(r.Context(), db.ListAttachmentsByIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if writeQueryCancellation(w, r, err) {
-		return
-	}
-	if err == nil && len(attachments) > 0 {
-		mode := attachmentURLModeFromRequest(r)
-		resp.Attachments = make([]AttachmentResponse, len(attachments))
-		for i, a := range attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, mode)
-		}
-	}
-
-	if sourceContext, err := h.issueSourceContextDetail(r.Context(), issue, hidden); err == nil {
-		resp.SourceContext = sourceContext
-	} else if !errors.Is(err, pgx.ErrNoRows) {
 		if writeQueryCancellation(w, r, err) {
 			return
 		}
-		slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
-		// The frozen context is part of the issue's execution contract, not an
-		// optional decoration. Returning a successful detail response without it
-		// would let agents run with silently incomplete instructions.
 		writeError(w, http.StatusInternalServerError, "failed to load issue source context")
 		return
+	}
+
+	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
+		pinned, err := h.pinnedCommentResponses(r, issue)
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		if err != nil {
+			// Leave the key out; the CLI then asks the pinned-comments endpoint.
+			slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+		} else {
+			resp.PinnedComments = &pinned
+		}
 	}
 
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
+	if len(fields) > 0 || compact {
+		writeJSON(w, http.StatusOK, projectIssueDetailPayload(resp, fields, compact))
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// errIssueSourceContext is issueDetailResponse failing to load the issue's
+// source context, without which the detail is not answered.
+var errIssueSourceContext = errors.New("load issue source context")
+
+// issueDetailResponse renders GetIssue's response body, before the opt-in
+// pinned comments and any field projection, for an issue already authorized
+// for a reader whose hidden projects are hidden. r supplies the context, the
+// log attributes and the blocker viewer (withBlockerViewer). It fails only on
+// a read the client abandoned, which writeQueryCancellation recognizes, or on
+// errIssueSourceContext; any other optional read that fails leaves its field
+// out. The daemon claim renders a run's first-turn issue through it too
+// (MUL-11514), so an agent reads the same record either way.
+func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
+	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
+	resp := issueToResponse(issue, prefix)
+	detail := h.readIssueDetail(r.Context(), issue, needs)
+	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
+	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
+	if detailLabels == nil {
+		detailLabels = []LabelResponse{}
+	}
+	resp.Labels = &detailLabels
+
+	if isQueryCancellation(r, detail.dependentsErr) {
+		return IssueResponse{}, detail.dependentsErr
+	}
+	if detail.dependentsErr != nil {
+		// Leave the key out rather than claim nothing waits on this issue.
+		slog.Warn("list issue dependents failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.dependentsErr)...)
+	} else {
+		blocking := issueDependentRefs(detail.dependents, prefix, hidden)
+		resp.Blocking = &blocking
+	}
+
+	if isQueryCancellation(r, detail.reactionsErr) {
+		return IssueResponse{}, detail.reactionsErr
+	}
+	if detail.reactionsErr == nil && len(detail.reactions) > 0 {
+		resp.Reactions = make([]IssueReactionResponse, len(detail.reactions))
+		for i, rx := range detail.reactions {
+			resp.Reactions[i] = issueReactionToResponse(rx)
+		}
+	}
+
+	if isQueryCancellation(r, detail.attachmentsErr) {
+		return IssueResponse{}, detail.attachmentsErr
+	}
+	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
+		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
+		for i, a := range detail.attachments {
+			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+		}
+	}
+
+	if needs.SourceContext {
+		var sourceContext *sourceContextDetailResponse
+		err := detail.sourceContextErr
+		if err == nil {
+			sourceContext, err = h.sourceContextDetailForRow(r.Context(), issue, hidden, detail.sourceContext)
+		}
+		if err == nil {
+			resp.SourceContext = sourceContext
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			if isQueryCancellation(r, err) {
+				return IssueResponse{}, err
+			}
+			slog.Warn("load issue source context failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+			// The frozen context is part of the issue's execution contract, not an
+			// optional decoration. Returning a successful detail response without it
+			// would let agents run with silently incomplete instructions.
+			return IssueResponse{}, errIssueSourceContext
+		}
+	}
+
+	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
+	return resp, nil
 }
 
 func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
@@ -2973,6 +3132,9 @@ type QuickCreateIssueResponse struct {
 }
 
 func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
+	if !h.allowCheckinWrite(w, r) {
+		return
+	}
 	r = h.withBlockerViewer(r)
 	var req QuickCreateIssueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -3215,18 +3377,6 @@ func writeAgentUnavailable(w http.ResponseWriter, reason string, reasonCode disp
 	})
 }
 
-// isRuntimeOnline returns true when the given runtime is currently
-// reachable (status == "online"). Quick-create rejects submissions whose
-// agent's runtime is offline so the user gets immediate feedback in the
-// modal instead of an inbox failure twenty seconds later.
-func (h *Handler) isRuntimeOnline(ctx context.Context, runtimeID pgtype.UUID) bool {
-	rt, err := h.getAgentRuntime(ctx, obsmetrics.RuntimeLookupSourceIssue, runtimeID)
-	if err != nil {
-		return false
-	}
-	return rt.Status == "online"
-}
-
 // checkQuickCreateDaemonVersion enforces MinQuickCreateCLIVersion against the
 // CLI version the daemon reported at registration time (stored on the runtime
 // row's metadata.cli_version). Returns (0, nil) when the version is
@@ -3347,6 +3497,11 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	SuppressRun            bool `json:"suppress_run,omitempty"`
+	// AutoTitle opts in to deriving the issue title from Description when Title
+	// is left blank (MUL-11737). Omitting it preserves the historical 400
+	// "title is required" contract for existing API/CLI/MCP callers.
+	AutoTitle bool `json:"auto_title,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3480,6 +3635,9 @@ func duplicateIssueMessage(issue IssueResponse) string {
 }
 
 func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
+	if !h.allowCheckinWrite(w, r) {
+		return
+	}
 	r = h.withBlockerViewer(r)
 	r = h.withWakeupActor(r)
 	var req CreateIssueRequest
@@ -3488,10 +3646,30 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Title = sanitizeNullBytes(req.Title)
+	if req.Description != nil {
+		cleanedDesc := sanitizeNullBytes(*req.Description)
+		req.Description = &cleanedDesc
+	}
 
-	if req.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
-		return
+	if strings.TrimSpace(req.Title) == "" {
+		if !req.AutoTitle {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
+		if req.Description == nil || strings.TrimSpace(*req.Description) == "" {
+			writeError(w, http.StatusBadRequest, "title or description is required")
+			return
+		}
+		if err := fieldlimit.CheckIssueDescription(*req.Description, ""); err != nil {
+			var tooLong *fieldlimit.TooLongError
+			if errors.As(err, &tooLong) {
+				writeFieldTooLong(w, tooLong)
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Title = ""
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -3778,6 +3956,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	if req.Title == "" && req.AutoTitle {
+		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
+	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -3805,6 +3986,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
+		SuppressRun:      req.SuppressRun,
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
 			// The event other tabs receive must carry the category too — filling
@@ -3888,7 +4070,47 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
+	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+}
+
+func (h *Handler) createIssueRunOutcome(
+	r *http.Request,
+	issue db.Issue,
+	assignedTaskID pgtype.UUID,
+	suppressRun bool,
+	creatorType, creatorID, workspaceID string,
+) *IssueRunOutcome {
+	if !issue.AssigneeType.Valid || (issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") || !issue.AssigneeID.Valid {
+		return nil
+	}
+	if assignedTaskID.Valid {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchQueued,
+			ReasonCode: ReasonQueued,
+		}
+	}
+	probe := h.issueTriggerPreviewProbe(r, creatorType, creatorID, workspaceID, issue)
+	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe)
+	if suppressRun && wouldRun {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     DispatchDeferred,
+			ReasonCode: ReasonRunSuppressed,
+		}
+	}
+	if !wouldRun && trigger.DeclineReason != "" {
+		return &IssueRunOutcome{
+			TargetType: issue.AssigneeType.String,
+			TargetID:   uuidToString(issue.AssigneeID),
+			Status:     declinedRunStatus(trigger.DeclineReason),
+			ReasonCode: trigger.DeclineReason,
+		}
+	}
+	return nil
 }
 
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
@@ -4035,12 +4257,16 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
+// errIssueParentGone reports an update whose new parent was deleted between
+// the handler's check and the write.
+var errIssueParentGone = errors.New("parent issue not found in this workspace")
+
 // errIssueDescriptionRevisionConflict: a description written from a
 // description_base_revision that is no longer current, without the live
 // session that could merge it.
 var errIssueDescriptionRevisionConflict = errors.New("issue description revision conflict")
 
-func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool) (db.Issue, db.Issue, bool, error) {
+func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers *issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4136,21 +4362,48 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 		}
 	}
 
-	for _, blocker := range blockers.remove {
-		if err = qtx.RemoveIssueBlocker(ctx, db.RemoveIssueBlockerParams{WorkspaceID: workspaceID, IssueID: issue.ID, BlockerIssueID: blocker}); err != nil {
+	if blockers != nil && blockers.changes() {
+		existing := make(map[pgtype.UUID]bool)
+		rows, qErr := tx.Query(ctx, "SELECT blocker_issue_id FROM issue_blocker WHERE workspace_id=$1 AND issue_id=$2", workspaceID, issue.ID)
+		if qErr != nil {
+			return db.Issue{}, current, false, qErr
+		}
+		for rows.Next() {
+			var bid pgtype.UUID
+			if err = rows.Scan(&bid); err != nil {
+				rows.Close()
+				return db.Issue{}, current, false, err
+			}
+			existing[bid] = true
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
 			return db.Issue{}, current, false, err
 		}
-	}
-	blockerActor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
-	if blockerActor.id == "" {
-		blockerActor = wakeupActor{kind: issue.CreatorType, id: uuidToString(issue.CreatorID)}
-	}
-	for _, blocker := range blockers.add {
-		if err = service.AddIssueBlocker(ctx, qtx, workspaceID, issue.ID, blocker, blockerActor.kind, parseUUID(blockerActor.id)); err != nil {
-			return db.Issue{}, current, false, err
+		blockers.appliedAdded = nil
+		blockers.appliedRemoved = nil
+		for _, blocker := range blockers.remove {
+			if err = qtx.RemoveIssueBlocker(ctx, db.RemoveIssueBlockerParams{WorkspaceID: workspaceID, IssueID: issue.ID, BlockerIssueID: blocker}); err != nil {
+				return db.Issue{}, current, false, err
+			}
+			if existing[blocker] {
+				delete(existing, blocker)
+				blockers.appliedRemoved = append(blockers.appliedRemoved, uuidToString(blocker))
+			}
 		}
-	}
-	if blockers.changes() {
+		blockerActor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
+		if blockerActor.id == "" {
+			blockerActor = wakeupActor{kind: issue.CreatorType, id: uuidToString(issue.CreatorID)}
+		}
+		for _, blocker := range blockers.add {
+			if err = service.AddIssueBlocker(ctx, qtx, workspaceID, issue.ID, blocker, blockerActor.kind, parseUUID(blockerActor.id)); err != nil {
+				return db.Issue{}, current, false, err
+			}
+			if !existing[blocker] {
+				existing[blocker] = true
+				blockers.appliedAdded = append(blockers.appliedAdded, uuidToString(blocker))
+			}
+		}
 		if _, err = tx.Exec(ctx, "UPDATE issue SET revision=revision+1,updated_at=clock_timestamp(),last_activity_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2", issue.ID, workspaceID); err != nil {
 			return db.Issue{}, current, false, err
 		}
@@ -4519,7 +4772,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
 		var lockedPrev db.Issue
 		issue, lockedPrev, attachmentsChanged, err = h.updateIssueAtomically(
-			writeCtx, prevIssue.WorkspaceID, params, rawFields, blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil,
+			writeCtx, prevIssue.WorkspaceID, params, rawFields, &blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil,
 		)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
@@ -4552,9 +4805,23 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeRevisionConflict(w, "issue_description", prevIssue.ID, *req.DescriptionBaseRevision, prevIssue.DescriptionRevision)
 			return
 		}
+		if errors.Is(err, errIssueParentGone) {
+			writeError(w, http.StatusBadRequest, errIssueParentGone.Error())
+			return
+		}
+		// UpdateIssue writes nothing when the project it moves the issue to
+		// was deleted after the check above (MUL-11572).
+		if errors.Is(err, pgx.ErrNoRows) && params.ProjectID.Valid && params.ProjectID != prevIssue.ProjectID {
+			if _, getErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+				ID: params.ProjectID, WorkspaceID: prevIssue.WorkspaceID,
+			}); isNotFound(getErr) {
+				writeError(w, http.StatusBadRequest, "project not found in this workspace")
+				return
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) && req.ExpectedRevision != nil {
 			current, reloadErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: prevIssue.ID, WorkspaceID: prevIssue.WorkspaceID})
-			if reloadErr == nil {
+			if reloadErr == nil && current.Revision != *req.ExpectedRevision {
 				writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
 				return
 			}
@@ -4576,7 +4843,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	slog.Info("issue updated", append(logger.RequestAttrs(r), "issue_id", id, "workspace_id", workspaceID)...)
 
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, projectaccess.Hidden{}, &resp)
-	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
+	assigneeChanged := (touchedType || touchedID || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
@@ -4584,7 +4851,8 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// status/assignee flags gate theirs. Without it the client must diff
 	// project_id against its own cache, which breaks once an optimistic local
 	// move has overwritten the cached value (MUL-3669 / #4548).
-	projectChanged := req.ProjectID != nil && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
+	_, projectFieldTouched := rawFields["project_id"]
+	projectChanged := projectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
 	descriptionChanged := req.Description != nil && textToPtr(prevIssue.Description) != resp.Description
 	titleChanged := req.Title != nil && prevIssue.Title != issue.Title
 	prevStartDate := dateToPtr(prevIssue.StartDate)
@@ -4600,6 +4868,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// run gets that brief from its claim; its handoff note stays the
 	// caller's own.
 	handoffNote := req.HandoffNote
+	// The owner's runs that no daemon has claimed yet follow the write before
+	// its own run is decided. A handoff into the owner's step moves them in
+	// its own admission instead, so one can cover it.
+	if assigneeChanged || statusChanged {
+		h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+	}
+	if afterUnclaimedRunsReconciledHook != nil {
+		afterUnclaimedRunsReconciledHook(r.Context())
+	}
 	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
@@ -4626,7 +4903,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		"title_changed":        titleChanged,
 		"parent_changed":       prevIssue.ParentIssueID != issue.ParentIssueID,
 		"stage_changed":        prevIssue.Stage != issue.Stage,
+		"prev_project_id":      uuidToPtr(prevIssue.ProjectID),
 		"prev_parent_issue_id": uuidToPtr(prevIssue.ParentIssueID),
+		"prev_stage":           int4ToPtr(prevIssue.Stage),
 		"prev_title":           prevIssue.Title,
 		"prev_assignee_type":   textToPtr(prevIssue.AssigneeType),
 		"prev_assignee_id":     uuidToPtr(prevIssue.AssigneeID),
@@ -4645,6 +4924,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// The other end of each edge lists this issue under blocking, so clients
 	// refresh more than this issue when its blockers change.
 	updatedPayload["blockers_changed"] = blockers.changes()
+	if len(blockers.appliedAdded) > 0 {
+		updatedPayload["blockers_added"] = blockers.appliedAdded
+	}
+	if len(blockers.appliedRemoved) > 0 {
+		updatedPayload["blockers_removed"] = blockers.appliedRemoved
+	}
 	if handoff != nil {
 		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
 	}
@@ -4684,6 +4969,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	if handoff != nil {
+		h.followHandoffStep(r.Context(), prevIssue, issue)
+	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
 		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
@@ -4890,12 +5178,16 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-	// Fail any linked autopilot runs before delete (ON DELETE SET NULL clears issue_id).
+	// Fail any linked autopilot runs before delete (DeleteIssueDependents clears issue_id).
 	_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
 
 	deleteResult, err := h.deleteIssueAndCollectAttachmentURLs(r.Context(), issue, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete issue")
+		return
+	}
+	if len(deleteResult.Gone) > 0 {
+		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
 
@@ -4927,6 +5219,9 @@ type issueDeleteResult struct {
 	// ClearedDuplicates lost their duplicate mark because their original was
 	// deleted. They stay cancelled.
 	ClearedDuplicates []clearedDuplicate
+	// Gone are the issues a concurrent delete removed first. Nothing was done
+	// for them; the rest of the batch was deleted.
+	Gone []pgtype.UUID
 }
 
 // clearedDuplicate pairs a duplicate whose mark a delete cleared with the
@@ -4940,6 +5235,13 @@ func (h *Handler) deleteIssueAndCollectAttachmentURLs(ctx context.Context, issue
 	return h.deleteIssuesAndCollectAttachmentURLs(ctx, []db.Issue{issue}, excludedIssueIDs)
 }
 
+// deleteIssuesAndCollectAttachmentURLs deletes the issues in one transaction,
+// all or none, together with every row that names them; no foreign key does
+// any of it (MUL-11573).
+//
+// Keep every task page in this transaction, even though that holds the
+// workspace's blocker graph lock longer for large histories. A failed delete
+// must roll back the tasks and transcripts along with the issues.
 func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issues []db.Issue, excludedIssueIDs []pgtype.UUID) (issueDeleteResult, error) {
 	sort.Slice(issues, func(i, j int) bool {
 		return uuidToString(issues[i].ID) < uuidToString(issues[j].ID)
@@ -4950,6 +5252,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
+	var cancelledAppRequests []db.AppActionRequest
+	var teamNoticeHolders connectedapps.TeamNoticeHolders
 	if len(issues) > 0 {
 		if err = qtx.LockIssueBlockerGraph(ctx, issues[0].WorkspaceID); err != nil {
 			return issueDeleteResult{}, err
@@ -4960,7 +5264,11 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 	for _, issue := range issues {
 		if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
 			ID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		}); err != nil {
+		}); errors.Is(err, pgx.ErrNoRows) {
+			// Another delete took this issue while we waited for the graph lock.
+			result.Gone = append(result.Gone, issue.ID)
+			continue
+		} else if err != nil {
 			return issueDeleteResult{}, fmt.Errorf("lock issue for delete: %w", err)
 		}
 		detached, err := qtx.DetachDirectChildIssues(ctx, db.DetachDirectChildIssuesParams{
@@ -4978,6 +5286,21 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		for _, duplicate := range cleared {
 			result.ClearedDuplicates = append(result.ClearedDuplicates, clearedDuplicate{Issue: duplicate, Original: issue})
+		}
+		// An app request outlives the run that made it, but not its issue:
+		// approving it later would run the call for work that is gone.
+		withdrawn, err := qtx.CancelPendingAppActionRequestsForIssue(ctx, db.CancelPendingAppActionRequestsForIssueParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue app requests: %w", err)
+		}
+		cancelledAppRequests = append(cancelledAppRequests, withdrawn...)
+		if h.ConnectedApps != nil {
+			// Issue deletion also removes the inbox rows used to identify recipients.
+			if err := teamNoticeHolders.Capture(ctx, qtx, withdrawn); err != nil {
+				return issueDeleteResult{}, fmt.Errorf("capture team request notification holders: %w", err)
+			}
 		}
 		attachmentURLs, err := qtx.ListAttachmentURLsByIssueOrComments(ctx, issue.ID)
 		if err != nil {
@@ -5021,14 +5344,44 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
-		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
-			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
+		if err := deleteIssueRows(ctx, qtx, issue); err != nil {
+			return issueDeleteResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
 	}
+	if h.ConnectedApps != nil {
+		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
+	}
 	return result, nil
+}
+
+// deleteIssueRows deletes a locked issue (LockIssueForDelete) and every row
+// that names it. The issue's FOR UPDATE lock is the write fence: each writer
+// of these rows takes FOR KEY SHARE on the issue first, so none can add a row
+// between these statements and the commit.
+func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+	// The task rows are deleted below (issue_id used to cascade with the
+	// issue), so collect the Qoder sessions the issue used before the mapping
+	// disappears.
+	qoderSessions, err := qtx.ListQoderSessionIDsByIssue(ctx, issue.ID)
+	if err != nil {
+		return fmt.Errorf("list Qoder sessions: %w", err)
+	}
+	if err := service.EnqueueQoderSessionCleanup(ctx, qtx, issue.WorkspaceID, "issue_delete", qoderSessions); err != nil {
+		return fmt.Errorf("queue Qoder session cleanup: %w", err)
+	}
+	if err := service.DeleteOwnerTasks(ctx, qtx, service.IssueTasks, issue.ID); err != nil {
+		return fmt.Errorf("delete issue tasks: %w", err)
+	}
+	if err := qtx.DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue dependents: %w", err)
+	}
+	if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return fmt.Errorf("delete issue: %w", err)
+	}
+	return nil
 }
 
 // publishIssueSnapshots broadcasts issue:updated for issues a delete rewrote:
@@ -5447,6 +5800,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
+		var batchAddedLabels, batchRemovedLabels []db.IssueLabel
+		var batchPropertyChanges []batchPropertyChange
+		itemBlockers := blockers
 		switch {
 		case req.Updates.Description != nil || (issueBlockerGraphTouched(rawUpdates) && !hasLabelOps && !hasPropertyOps):
 			// One batch-level base cannot describe multiple issue documents.
@@ -5454,7 +5810,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// legacy single-update clients that omit description_base.
 			var lockedPrev db.Issue
 			issue, lockedPrev, _, err = h.updateIssueAtomically(
-				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, blockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil,
+				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, &itemBlockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil,
 			)
 			if err == nil {
 				prevIssue = lockedPrev
@@ -5478,6 +5834,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				prevIssue = written.prev
 			}
 			issue, labelsChanged, propertiesChanged = written.issue, written.labelsChanged, written.propertiesChanged
+			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
 			if message, ok := issueBlockerConflict(err); ok {
@@ -5499,6 +5856,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				skip(issueID, identifier, skipErr.code, skipErr.message)
 				continue
 			}
+			if errors.Is(err, errIssueParentGone) {
+				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)
 			skip(issueID, identifier, "write_failed", "failed to write this issue")
 			continue
@@ -5515,9 +5876,21 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
-			projectChanged := req.Updates.ProjectID != nil && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
+			_, batchProjectFieldTouched := rawUpdates["project_id"]
+			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
+			descriptionChanged := req.Updates.Description != nil && textToPtr(prevIssue.Description) != resp.Description
+			prevStartDate := dateToPtr(prevIssue.StartDate)
+			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
+				(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)
+			prevDueDate := dateToPtr(prevIssue.DueDate)
+			dueDateChanged := (prevDueDate == nil) != (resp.DueDate == nil) ||
+				(prevDueDate != nil && resp.DueDate != nil && *prevDueDate != *resp.DueDate)
 
 			batchHandoffNote := req.Updates.HandoffNote
+			// Mirrors UpdateIssue: unclaimed runs follow the write first.
+			if assigneeChanged || statusChanged {
+				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
+			}
 			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
@@ -5537,14 +5910,32 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				"status_changed":             statusChanged,
 				"priority_changed":           priorityChanged,
 				"project_changed":            projectChanged,
+				"start_date_changed":         startDateChanged,
+				"due_date_changed":           dueDateChanged,
+				"description_changed":        descriptionChanged,
 				"title_changed":              req.Updates.Title != nil && prevIssue.Title != issue.Title,
 				"prev_title":                 prevIssue.Title,
 				"parent_changed":             prevIssue.ParentIssueID != issue.ParentIssueID,
-				"blockers_changed":           blockers.changes(),
+				"stage_changed":              prevIssue.Stage != issue.Stage,
+				"blockers_changed":           itemBlockers.changes(),
+				"prev_project_id":            uuidToPtr(prevIssue.ProjectID),
 				"prev_parent_issue_id":       uuidToPtr(prevIssue.ParentIssueID),
+				"prev_stage":                 int4ToPtr(prevIssue.Stage),
+				"prev_assignee_type":         textToPtr(prevIssue.AssigneeType),
+				"prev_assignee_id":           uuidToPtr(prevIssue.AssigneeID),
 				"prev_status":                prevIssue.Status,
+				"prev_priority":              prevIssue.Priority,
+				"prev_start_date":            prevStartDate,
+				"prev_due_date":              prevDueDate,
+				"prev_description":           textToPtr(prevIssue.Description),
 				"duplicate_of_issue_id":      liveDuplicateMark(issue.Status, issue.DuplicateOfIssueID),
 				"prev_duplicate_of_issue_id": liveDuplicateMark(prevIssue.Status, prevIssue.DuplicateOfIssueID),
+			}
+			if len(itemBlockers.appliedAdded) > 0 {
+				batchPayload["blockers_added"] = itemBlockers.appliedAdded
+			}
+			if len(itemBlockers.appliedRemoved) > 0 {
+				batchPayload["blockers_removed"] = itemBlockers.appliedRemoved
 			}
 			if handoff != nil {
 				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
@@ -5561,6 +5952,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
 			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			if handoff != nil {
+				h.followHandoffStep(r.Context(), prevIssue, issue)
+			}
 			if issueRunTriggeredAgent(runOutcome) {
 				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
 			}
@@ -5580,6 +5974,20 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					"issue_revision": issue.Revision,
 				})
 			}
+			for _, label := range batchRemovedLabels {
+				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
+					"label_id":    uuidToString(label.ID),
+					"label_name":  label.Name,
+					"label_color": label.Color,
+				})
+			}
+			for _, label := range batchAddedLabels {
+				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
+					"label_id":    uuidToString(label.ID),
+					"label_name":  label.Name,
+					"label_color": label.Color,
+				})
+			}
 		}
 		if propertiesChanged {
 			h.publish(protocol.EventIssuePropertiesChanged, workspaceID, actorType, actorID, map[string]any{
@@ -5587,6 +5995,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				"properties":     parseIssueProperties(issue.Properties),
 				"issue_revision": issue.Revision,
 			})
+			for _, ch := range batchPropertyChanges {
+				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "property_changed",
+					propertyActivityDetails(ch.def, ch.op, ch.rawValue))
+			}
 		}
 
 		outcome := batchOutcomeUpdated
@@ -5697,13 +6109,27 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.deleteS3Objects(r.Context(), deleteResult.AttachmentURLs)
+	// An issue a concurrent delete took first is reported like one that was
+	// not found up front; that delete announced it.
+	gone := make(map[string]bool, len(deleteResult.Gone))
+	for _, id := range deleteResult.Gone {
+		gone[uuidToString(id)] = true
+	}
+	for i, result := range results {
+		if result.Outcome == batchOutcomeDeleted && gone[result.IssueID] {
+			results[i] = batchIssueResult{IssueID: result.IssueID, Outcome: batchOutcomeSkipped, Code: "not_found", Message: "issue not found"}
+		}
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	for _, issue := range issues {
+		if gone[uuidToString(issue.ID)] {
+			continue
+		}
 		h.publish(protocol.EventIssueDeleted, workspaceID, actorType, actorID, map[string]any{"issue_id": uuidToString(issue.ID), "project_id": uuidToPtr(issue.ProjectID)})
 	}
 	h.publishIssueSnapshots(r.Context(), deleteResult.DetachedChildren, actorType, actorID)
 	h.publishClearedDuplicates(r.Context(), deleteResult.ClearedDuplicates, actorType, actorID)
-	deleted := len(issues)
+	deleted := len(issues) - len(deleteResult.Gone)
 
 	slog.Info("batch delete issues", append(logger.RequestAttrs(r), "count", deleted)...)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted, "results": results})

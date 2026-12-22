@@ -55,7 +55,9 @@ Chaque agent a un propriétaire et un paramètre **Accès**. L'Accès détermine
 | **Tout l'espace de travail** | Les membres ayant le rôle `owner`, `admin` ou `member`. |
 | **Personnes précises** | Le propriétaire de l'agent et les membres sélectionnés. |
 
-Les nouveaux agents sont par défaut en **Moi uniquement**. La démo ci-dessous part de Moi uniquement, passe tour à tour aux deux autres options et montre ce que chaque membre obtient alors dans le sélecteur d'assigné et le menu des @mentions.
+Les nouveaux agents sont par défaut en **Moi uniquement**. Sur Multica Cloud, **Personnes précises** nécessite le forfait Business ou Scale ; sans lui, les listes existantes continuent de fonctionner et peuvent être raccourcies, mais vous ne pouvez ni choisir **Personnes précises** ni ajouter de personnes à une liste. Voir [Forfaits et facturation](/billing#business-features).
+
+La démo ci-dessous part de Moi uniquement, passe tour à tour aux deux autres options et montre ce que chaque membre obtient alors dans le sélecteur d'assigné et le menu des @mentions.
 
 <AgentAccessDemo />
 
@@ -94,6 +96,8 @@ L'archivage annule toutes les exécutions non terminées de l'agent, y compris c
 </Callout>
 
 Le propriétaire de l'agent ainsi que les `owner` et les `admin` de l'espace de travail peuvent archiver ou restaurer un agent.
+
+L'archivage libère le nom de l'agent : un nouvel agent peut le réutiliser. Si un agent non archivé porte ce nom au moment de la restauration, renommez d'abord l'un des deux.
 
 ## Étapes suivantes
 

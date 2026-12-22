@@ -30,9 +30,13 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/agents", () => ({
-  useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
-}));
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
+  };
+});
 
 vi.mock("@multica/core/api", () => ({
   api: { cancelTaskById: vi.fn() },
@@ -206,6 +210,57 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
     expect(
       screen.queryByText("The agent finished this turn without a text reply."),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders neutral stopped preview and severity-tiered failure reason previews (MUL-11898)", () => {
+    const stoppedSession = makeSession({
+      id: "stopped-row",
+      title: "Stopped chat",
+      last_message: {
+        content: "",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+        failure_reason: "manual",
+      },
+    });
+    const configFailedSession = makeSession({
+      id: "config-failed-row",
+      title: "Model error chat",
+      last_message: {
+        content: "invalid model",
+        role: "assistant",
+        created_at: "2026-07-08T02:59:00Z",
+        failure_reason: "agent_error.model_not_found_or_unavailable",
+      },
+    });
+    const networkFailedSession = makeSession({
+      id: "network-failed-row",
+      title: "Network error chat",
+      last_message: {
+        content: "stream disconnected",
+        role: "assistant",
+        created_at: "2026-07-08T02:58:00Z",
+        failure_reason: "agent_error.provider_network",
+      },
+    });
+
+    renderList(null, {
+      renderedSessions: [stoppedSession, configFailedSession, networkFailedSession],
+    });
+
+    const stoppedEl = screen.getByText(enChat.list.stopped);
+    expect(stoppedEl.className).toContain("text-muted-foreground");
+    expect(stoppedEl.className).not.toContain("text-destructive");
+
+    const modelEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.model_not_found_or_unavailable}`,
+    );
+    expect(modelEl.className).toContain("text-warning");
+
+    const networkEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.provider_network}`,
+    );
+    expect(networkEl.className).toContain("text-destructive");
   });
 });
 
@@ -393,6 +448,45 @@ describe("ChatThreadList right-click menu", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(onArchive).not.toHaveBeenCalled();
     expect(onSelectSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatThreadList double-click rename", () => {
+  beforeEach(() => {
+    setActiveSession.mockClear();
+  });
+
+  it("selects the row, then opens a focused, fully selected rename input", async () => {
+    const user = userEvent.setup();
+    // A real double-click dispatches two clicks before dblclick, so the row is
+    // selected first. Feed the selection back like the page does, so the list
+    // re-renders with the new active session while the rename input mounts.
+    let rerender: (list: ChatSession[], activeId: string | null) => void = () => {};
+    const onSelectSession = vi.fn((session: ChatSession) => rerender(sessions, session.id));
+    ({ rerenderList: rerender } = renderList("s1", { onSelectSession }));
+
+    await user.dblClick(screen.getByText("Chat s2"));
+
+    expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s2" }));
+    const input = screen.getByLabelText(
+      enChat.session_history.row_rename_aria,
+    ) as HTMLInputElement;
+    expect(input).toHaveValue("Chat s2");
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Chat s2".length);
+  });
+
+  it("does not open rename from a double-click in the archived view", () => {
+    const archived = [makeSession({ id: "a1", status: "archived" })];
+    renderList(null, { renderedSessions: [...sessions, ...archived] });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+
+    fireEvent.doubleClick(screen.getByText("Chat a1"));
+
+    expect(
+      screen.queryByLabelText(enChat.session_history.row_rename_aria),
+    ).not.toBeInTheDocument();
   });
 });
 

@@ -33,6 +33,8 @@ func (c controlledCardClient) PatchInteractiveCard(ctx context.Context, p PatchC
 }
 
 func TestChatReplyMixedMedia(t *testing.T) {
+	chart := "![chart](/api/attachments/aaaa2222-aaaa-aaaa-aaaa-aaaaaaaaaaaa/download)"
+	chartTable := "| a | b |\n|---|---|\n| 1 | " + chart + " |\n"
 	t.Run("authority changes during metadata lookup", func(t *testing.T) {
 		p, q, api := newMediaTestPatcher(t)
 		p.spawn = func(f func()) { f() }
@@ -46,7 +48,9 @@ func TestChatReplyMixedMedia(t *testing.T) {
 	})
 	for _, tc := range []struct{ name, content string }{
 		{"plain text", "Here is the chart."},
-		{"image between paragraphs", "Before\n\n![chart](/api/attachments/aaaa2222-aaaa-aaaa-aaaa-aaaaaaaaaaaa/download)\n\nAfter"},
+		{"image between paragraphs", "Before\n\n" + chart + "\n\nAfter"},
+		{"image in native table", strings.Repeat(testTable+"\n", 3) + chartTable},
+		{"image in downgraded table", strings.Repeat(testTable+"\n", 4) + chartTable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, q, api := newMediaTestPatcher(t)
@@ -90,6 +94,16 @@ func TestChatReplyMixedMedia(t *testing.T) {
 			}
 			if tc.name == "image between paragraphs" && body != "Before\n\n![chart](img_fake)\n\nAfter" {
 				t.Fatalf("image moved within answer: %q", body)
+			}
+			if tc.name == "image in native table" && body != strings.Replace(tc.content, chart, "![chart](img_fake)", 1) {
+				t.Fatalf("image moved out of native table: %q", body)
+			}
+			if tc.name == "image in downgraded table" {
+				// An image key inside a code block is only text, even if the patch succeeds.
+				visible := flattenCardContent(api.patched[0].CardJSON, testCardImage)
+				if countMarkdownTables(body) != 0 || strings.Count(body, "img_fake") != 1 || !strings.HasSuffix(visible, "{img_fake|chart.png}") {
+					t.Fatalf("want one visible image after the fenced tables: %q", body)
+				}
 			}
 			if err := p.sendChatReply(context.Background(), testCreds(), q.binding, "", q.installation.WorkspaceID, payload); err != nil {
 				t.Fatal(err)
@@ -262,6 +276,23 @@ func TestReplyNeedsMediaCard(t *testing.T) {
 				t.Fatalf("got %v; want %v", got, want)
 			}
 		})
+	}
+}
+
+// A refused card leaves no message to patch images into, so after the text
+// resend they go out as standalone image messages.
+func TestChatReplyRefusedCardSendsImagesStandalone(t *testing.T) {
+	p, q, api := newMediaTestPatcher(t)
+	p.spawn = func(f func()) { f() }
+	p.SetAttachments(fakeObjectStore{objects: map[string][]byte{"chart.png": pngBytes}})
+	q.attachments = []db.Attachment{imageRow(t, "aaaa2222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "chart.png")}
+	api.mdCardErr = &APIError{Code: 230099, Msg: "card table number over limit"}
+	payload := protocol.ChatDonePayload{MessageID: "dddd4444-dddd-dddd-dddd-dddddddddddd", TaskID: "ee777777-ee77-ee77-ee77-eeeeeeeeeeee", Content: "**Here is the chart.**"}
+	if err := p.sendChatReply(context.Background(), testCreds(), q.binding, "", q.installation.WorkspaceID, payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.mdCardSent) != 1 || len(api.textSent) != 1 || api.textSent[0].Text != payload.Content || len(api.patched) != 0 || len(api.imagesOut) != 1 {
+		t.Fatalf("want text answer plus standalone image: cards=%d texts=%+v patches=%d images=%d", len(api.mdCardSent), api.textSent, len(api.patched), len(api.imagesOut))
 	}
 }
 

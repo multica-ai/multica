@@ -145,7 +145,7 @@ Devin はクラウドの Devin VM ではなく、`devin acp` 経由でローカ�
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-対応する Node.js バージョン（`>=22.19 <23` または `>=24 <27`）をインストールし、`npm install --global @minimax-ai/code@latest` を実行してください。npm のグローバルインストールによって `mcode` は npm のグローバル実行ファイルディレクトリに配置されます。`command -v mcode` または `Get-Command mcode` で見つからない場合は、そのディレクトリを `PATH` に追加してください。その後 `mcode login` を実行します。モデルは MiniMax Code が管理し、Multica から ACP 経由で上書きすることはできません。
+対応する Node.js バージョン（`>=22.19 <23` または `>=24 <27`）をインストールし、`npm install --global @minimax-ai/code@latest` を実行してください。npm のグローバルインストールによって `mcode` は npm のグローバル実行ファイルディレクトリに配置されます。`command -v mcode` または `Get-Command mcode` で見つからない場合は、そのディレクトリを `PATH` に追加してください。その後 `mcode login` を実行します。モデルピッカーは、ローカルの MCode CLI が報告するモデルと思考エフォートレベルを一覧表示し、Multica はその選択をセッションに適用します。このピッカーは 0.7.4 で検証済みです。これらのオプションを報告しない CLI では一覧が空になり、ランタイム登録に必要なバージョンは 0.1.2 のままです。
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
@@ -212,13 +212,13 @@ Get-Command <command>
 <Tabs items={["CLI", "Desktop"]}>
 <Tab value="CLI">
 
-デーモンを起動します。
+新しいコンピュータでは、[CLI の初期設定](/cli)でログインしてデーモンを起動します。ログイン済みでデーモンが停止している場合は、次のコマンドを実行します。
 
 ```bash
 multica daemon start
 ```
 
-デーモンがすでに実行中の場合は、新しいツールをインストールした後に再起動します。
+起動中のデーモンは 2 分ごとに新しいツールを確認します。すぐに検出するには、デーモンを再起動します。
 
 ```bash
 multica daemon restart
@@ -227,7 +227,7 @@ multica daemon restart
 </Tab>
 <Tab value="Desktop">
 
-Multica Desktop を終了して開き直してください。
+起動中のデーモンは 2 分ごとに新しいツールを確認します。すぐに検出するには、Multica Desktop を終了して開き直します。
 
 </Tab>
 </Tabs>

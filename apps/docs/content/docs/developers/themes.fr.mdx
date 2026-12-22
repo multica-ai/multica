@@ -19,7 +19,7 @@ Un thème Multica est un dossier avec un `manifest.json` et un `theme.css`, plus
 
 ### Partir d'une copie
 
-Dans **Paramètres → Apparence**, choisissez le thème le plus proche de ce que vous voulez, puis **Créer le vôtre → Importer un thème → Dupliquer « … » en nouveau thème**. La copie reçoit son propre id (`pop-copy`, `pop-copy-2`, …), les options de l'original et un `theme.css` avec une déclaration par ligne. Sans modification, elle est identique à l'original.
+Dans **Paramètres → Apparence**, choisissez le thème le plus proche de ce que vous voulez, puis **Créer le vôtre → Importer un thème → Dupliquer « … » en nouveau thème**. La copie reçoit son propre id (`default-copy`, `default-copy-2`, …), les options de l'original et un `theme.css` avec une déclaration par ligne. Sans modification, elle est identique à l'original.
 
 </Step>
 <Step>
@@ -72,7 +72,7 @@ Le dossier peut être à la racine d'un `.zip` ou en être le seul dossier. Les 
 | Champ | Règles |
 |---|---|
 | `apiVersion` | Doit valoir `1`. |
-| `id` | 1 à 40 caractères parmi `a-z`, `0-9` et `-`. Les id intégrés (`default`, `pop`, `github`, `blueprint`, `notion`) sont réservés. Importer un thème dont l'id est déjà installé le remplace. |
+| `id` | 1 à 40 caractères parmi `a-z`, `0-9` et `-`. L'id intégré (`default`) est réservé. Importer un thème dont l'id est déjà installé le remplace. |
 | `name` | Obligatoire, 40 caractères au plus. |
 | `author`, `version`, `description` | Facultatifs ; affichés à l'installation. La boutique exige `version`. |
 | `options` | 24 au plus ; voir [Options](#options). |
@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # un zip, en JSON pour la CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png et preview/dark.png
 ```
 
-`theme:check` signale les erreurs de manifeste, le CSS bloqué, les variables non publiques, les familles de polices génériques et le contraste dans les deux modes, chacun avec sa ligne dans `theme.css`, et se termine avec le code 1 en cas d'erreur. Les avertissements, comme une couleur qu'il ne sait pas résoudre, ne le font pas échouer.
+`theme:check` signale les erreurs de manifeste, le CSS bloqué, les variables non publiques, les familles de polices génériques et le contraste dans les deux modes, chacun avec sa ligne dans `theme.css`, et se termine avec le code 1 en cas d'erreur. Les avertissements, comme une couleur qu'il ne sait pas résoudre ou un `--accent` trop proche de `--popover` pour distinguer la ligne sélectionnée dans les sélecteurs, ne le font pas échouer.
 
 `theme:preview` produit les captures que montre la boutique : une liste de tâches à côté d'une tâche ouverte, construite avec les styles de l'app, avec le thème à ses options par défaut.
 

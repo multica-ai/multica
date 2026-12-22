@@ -41,6 +41,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	"GET /api/issues/*/subscribers",
 	"GET /api/issues/*/attachments",
 	"GET /api/issues/*/children",
+	"GET /api/issues/*/tree",
 	"GET /api/issues/*/labels",
 	"GET /api/issues/*/metadata",
 	"GET /api/issues/*/pull-requests",
@@ -94,6 +95,8 @@ var guestRoutes = compileGuestRoutes([]string{
 	"POST /api/inbox/*",
 	"POST /api/inbox/*/*",
 	"POST /api/inbox/issues/*/read",
+	"POST /api/inbox/issues/*/snooze",
+	"POST /api/inbox/issues/*/unsnooze",
 	"DELETE /api/inbox/*",
 	"GET /api/notification-preferences",
 	"PATCH /api/notification-preferences",
@@ -135,6 +138,7 @@ var guestEmptyReads = []struct {
 	{compileGuestRoutes([]string{"GET /api/squads/involved"})[0], `{"squad_ids":[]}`},
 	{compileGuestRoutes([]string{"GET /api/working-agents"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/issue-wakeup-summaries"})[0], `[]`},
+	{compileGuestRoutes([]string{"GET /api/issue-waiting-summaries"})[0], `[]`},
 	{compileGuestRoutes([]string{"GET /api/issue-wakeup-paused"})[0], `[]`},
 	// Saved views and project folders organize the whole workspace; a guest
 	// has neither.

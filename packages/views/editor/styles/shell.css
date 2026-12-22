@@ -23,16 +23,32 @@
   height: 0;
 }
 
+/* Reserve the wrapped placeholder's real height so multi-line placeholders in
+   narrow panes expand the empty block instead of overflowing onto sibling
+   content below the editor. Pulling ::after up by 1lh overlaps the single empty
+   <br> line box so single-line placeholders add zero extra height while the
+   caret stays at the start of line 1. */
+.rich-text-editor .is-editor-empty:first-child[data-placeholder]:not([data-placeholder=""])::after {
+  content: attr(data-placeholder);
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  min-height: 1lh;
+  margin-top: -1lh;
+}
+
 /* Readonly mode overrides */
 .rich-text-editor.readonly.ProseMirror {
   caret-color: transparent;
   cursor: default;
 }
 
-/* Mention NodeView inline layout fix */
+/* Inline NodeView layout. Wrappers stay on the text baseline so plain-text
+   NodeViews (@member, /command) line up with the prose around them; chips
+   that need centering (issue / project / doc mentions, inline math) set
+   their own vertical-align. */
 .rich-text-editor [data-node-view-wrapper] {
   display: inline;
-  vertical-align: middle;
 }
 
 /* Block-level NodeViews (fileCard) need to override the inline default above */

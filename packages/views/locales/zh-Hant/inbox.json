@@ -40,7 +40,8 @@
     "unarchive": "取消歸檔",
     "open_in_new_tab": "在新標籤頁開啟",
     "delete": "刪除",
-    "unsubscribe_archive": "取消訂閱並歸檔"
+    "unsubscribe_archive": "取消訂閱並歸檔",
+    "mark_done_archive": "標為完成並封存"
   },
   "list": {
     "loading_selection": "正在載入通知…",
@@ -59,7 +60,11 @@
     "actions_aria": "通知操作",
     "load_more": "載入更多",
     "loading_more": "載入中...",
-    "retry": "重試"
+    "retry": "重試",
+    "needs_me_title": "待我處理",
+    "working_title": "執行中",
+    "needs_me_caught_up": "目前沒有待你處理的事項",
+    "needs_me_caught_up_hint": "智能體完成後會自動回到這裡"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",
@@ -68,6 +73,10 @@
     "original_input": "原始輸入",
     "retry_with_context": "保留上下文重試",
     "edit_advanced": "開啟完整表單",
+    "quick_create_failed_title": "建立任務失敗",
+    "quick_create_failed_body": "AI 代理這次沒把任務建出來，內容沒丟，可以重新提交。",
+    "technical_details": "技術詳情",
+    "resubmit": "重新提交",
     "autopilot_quota_exceeded_body": "目前週期的 {{limit}} 次自動化執行額度已用完。在 {{resetAt}} 重置、升級方案或加購之前，後續自動化執行將不會啟動。",
     "app_tool_calls_quota_exceeded_body": "本工作區本月的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
     "app_tool_calls_quota_action": "管理帳單",
@@ -112,12 +121,14 @@
     "autopilot_quota_exceeded": "自動化執行次數已用完",
     "app_tool_calls_quota_exceeded": "應用呼叫次數已用完",
     "app_action_requested": "等待你確認",
+    "agent_question": "等你回答",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
     "app_action_result": "應用操作結果",
     "doc_comment": "文件有新評論",
     "doc_mentioned": "在文件中提到了你",
-    "blockers_done": "等待的任務已結束"
+    "blockers_done": "等待的任務已結束",
+    "issue_snoozed": "延後提醒"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -131,7 +142,6 @@
     "reacted_to_comment": "用 {{emoji}} 回應了你的評論",
     "commented": "評論了",
     "created_with_agent": "透過 AI 代理建立：{{identifier}}",
-    "failed_with_detail": "失敗：{{detail}}",
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
     "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"
@@ -143,9 +153,9 @@
     "unarchived": "已恢復通知",
     "deleted": "通知已刪除",
     "unsubscribed_archived": "已取消訂閱並歸檔",
-    "unsubscribed_archived_subtree": "已取消訂閱此任務及其子任務",
-    "unsubscribed_hint": "之後的一般動態不會再進收件匣，@你時仍會通知",
-    "undo": "復原"
+    "unsubscribed_archived_subtree": "已取消訂閱此任務及子任務",
+    "undo": "復原",
+    "done_archived": "已完成並歸檔"
   },
   "kept": {
     "archived": "已歸檔",
@@ -179,7 +189,12 @@
     "filters_load_failed": "無法載入篩選項",
     "delete_failed": "無法刪除通知，請重試。",
     "unsubscribe_archive_failed": "取消訂閱失敗",
-    "undo_unsubscribe_failed": "復原失敗"
+    "undo_unsubscribe_failed": "復原失敗",
+    "quick_create_recovery_failed": "無法恢復原始附件，請重試。",
+    "done_archive_failed": "標為完成失敗",
+    "undo_done_archive_failed": "復原失敗",
+    "undo_done_conflict": "任務已在別處更新，已重新整理為最新狀態",
+    "done_archived_partial": "已完成，但歸檔失敗"
   },
   "delete_dialog": {
     "title": "刪除通知？",
@@ -206,14 +221,20 @@
     "menu_title": "延後到…",
     "unsnooze": "現在回來",
     "change_time": "修改時間",
-    "hours_1": "1 小時",
-    "hours_3": "3 小時",
-    "days_1": "1 天",
-    "days_3": "3 天",
-    "weeks_1": "1 週",
-    "pick_time": "選擇日期和時間…",
-    "picker_title": "選擇日期和時間",
-    "picker_back": "返回",
+    "hours_1": "1 小時後",
+    "hours_3": "3 小時後",
+    "today": "今天上午",
+    "evening": "今天傍晚",
+    "tomorrow": "明天",
+    "next_week": "下週",
+    "next_month": "一個月後",
+    "input_placeholder": "試試 monday、週五下午3點、2天後...",
+    "input_invalid": "無法識別該時間，試試 monday、週五下午3點或 2天後。",
+    "pick_time": "自訂...",
+    "picker_title": "將通知延後到",
+    "previous_month_button": "上個月",
+    "next_month_button": "下個月",
+    "apply": "套用",
     "picker_time": "時間",
     "picker_hour": "時",
     "picker_minute": "分",
@@ -229,7 +250,13 @@
     "failed": "延後失敗",
     "unsnooze_failed": "恢復失敗",
     "view_empty": "沒有延後的項目",
-    "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。"
+    "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。",
+    "cancel": "取消延後",
+    "toast_cancelled": "已取消延後",
+    "input_past": "時間已過，請輸入未來的時間。",
+    "input_too_far": "超過一年上限，請選擇一年內的時間。",
+    "disambiguate_tomorrow_monday": "明天（下週一）",
+    "disambiguate_following_monday": "下下週一"
   },
   "auto_archive_prompt": {
     "title": "處理完的通知，可以自動歸檔",
@@ -252,6 +279,7 @@
     "filtered_title": "目前篩選下的通知已處理完",
     "filtered_remaining_other": "收件箱裡還有 {{count}} 則其他通知待處理",
     "clear_and_continue": "清除篩選，繼續處理",
-    "undo_item": "復原 {{label}}"
+    "undo_item": "復原 {{label}}",
+    "just_done_archived": "已完成並歸檔 {{label}}"
   }
 }

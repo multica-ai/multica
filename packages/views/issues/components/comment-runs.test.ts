@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
-import { commentRunOutput, buildCommentRunView, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
+import { commentRunOutput, buildCommentRunView, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, supplementsBeforeReply, type CommentRun } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
 const groupCommentRuns = (...args: Parameters<typeof buildCommentRunView>) => buildCommentRunView(...args).runs;
@@ -15,6 +15,35 @@ function comment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEn
 }
 
 describe("groupCommentRuns", () => {
+  it("links earlier agent comments to their transcript under the projected thread", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "failed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const view = buildCommentRunView([run], [
+      comment("input"),
+      comment("early", output),
+      comment("nested", { ...output, parent_id: "early" }),
+      comment("deleted", { ...output, deleted_at: "2026-09-07T00:02:00Z" }),
+      comment("notice", { ...output, comment_type: "system" }),
+      comment("member", { source_task_id: run.id }),
+      comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" }),
+    ]);
+    expect([...view.earlierLogs.get("input")!.entries()]).toEqual([["early", { task: run }], ["nested", { task: run }]]);
+    expect(view.runs.get("input")?.map((row) => row.commentId)).toEqual(["last"]);
+    expect(view.standaloneRuns).toHaveLength(0);
+  });
+
+  it("keeps an unchanged thread's earlier-log map when another thread changes", () => {
+    const run = task("run", { trigger_comment_id: "input", status: "completed" });
+    const output = { actor_type: "agent", source_task_id: run.id } as const;
+    const timeline = [comment("input"), comment("early", output), comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" })];
+    const before = buildCommentRunView([run], timeline);
+    const after = buildCommentRunView([run], [...timeline, comment("other")], before.runs, undefined, before.earlierLogs);
+    expect(after.earlierLogs.get("input")).toBe(before.earlierLogs.get("input"));
+    const changed = { ...run, status: "failed" as const };
+    expect(buildCommentRunView([changed], timeline, before.runs, undefined, before.earlierLogs).earlierLogs.get("input"))
+      .not.toBe(before.earlierLogs.get("input"));
+  });
+
   it("moves one run after each accepted supplement and keeps the final answer in that block", () => {
     const root = comment("root");
     const supplement = comment("supplement", {
@@ -248,6 +277,22 @@ describe("groupCommentRuns", () => {
     expect(buildCommentRunView([run], [reply]).standaloneRuns).toHaveLength(1);
     expect(buildCommentRunView([run], []).standaloneRuns).toEqual([]);
   });
+
+  it("hides an unstarted queued run that was switched to another agent", () => {
+    const cancelled = task("old", {
+      status: "cancelled",
+      trigger_comment_id: "root",
+      reassigned_to_task_id: "new",
+      reassigned_to_agent_id: "codex",
+    });
+    const replacement = task("new", {
+      agent_id: "codex",
+      status: "queued",
+      trigger_comment_id: "root",
+    });
+    const view = buildCommentRunView([cancelled, replacement], [comment("root")]);
+    expect(view.runs.get("root")?.map((run) => run.task.id)).toEqual(["new"]);
+  });
   it("keeps merged runs after their latest delivered input, including nested replies", () => {
     const timeline = [comment("root"), comment("reply", { parent_id: "root" }), comment("nested", { parent_id: "reply" })];
     const run = task("run", { trigger_comment_id: "nested", coalesced_comment_ids: ["root", "reply"], delivered_comment_ids: ["root", "reply", "nested"] });
@@ -324,6 +369,56 @@ describe("groupCommentRuns", () => {
     const before = groupCommentRuns([run], timeline);
     const after = groupCommentRuns([run, task("other", { trigger_comment_id: "other" })], [...timeline, comment("other")], before);
     expect(after.get("delivery")).toBe(before.get("delivery"));
+  });
+});
+
+describe("run steers", () => {
+  const root = comment("root");
+  const run = task("run", { trigger_comment_id: root.id, delivered_comment_ids: [root.id] });
+  const steer = (id: string, overrides: Partial<TimelineEntry> = {}) => comment(id, {
+    parent_id: root.id,
+    content: `steer ${id}`,
+    supplements: [{ task_id: run.id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }],
+    ...overrides,
+  });
+
+  it("collects only delivered messages for each run, in timeline order", () => {
+    const first = steer("first");
+    const pending = steer("pending", { supplements: [{ task_id: run.id, agent_id: "agent", status: "pending" }] });
+    const other = steer("other", { supplements: [{ task_id: "other-run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:01:00Z" }] });
+    const second = steer("second", { actor_type: "agent", actor_id: "lead" });
+    const [placed] = groupCommentRuns([run], [root, first, pending, other, second]).get(root.id)!;
+    expect(placed!.steers).toEqual([
+      { id: "first", actorType: "member", actorId: "user", content: "steer first", deliveredAt: "2026-09-07T00:01:00Z" },
+      { id: "second", actorType: "agent", actorId: "lead", content: "steer second", deliveredAt: "2026-09-07T00:01:00Z" },
+    ]);
+  });
+
+  it("gives an earlier comment's log the same delivered messages as the run's latest comment", () => {
+    const output = { actor_type: "agent", source_task_id: run.id, parent_id: root.id } as const;
+    const view = buildCommentRunView([run], [root, steer("first"), comment("early", output),
+      comment("last", { ...output, created_at: "2026-09-07T01:00:00Z" })]);
+    expect(view.earlierLogs.get(root.id)?.get("early")?.steers).toEqual(view.runs.get(root.id)?.[0]?.steers);
+    expect(view.earlierLogs.get(root.id)?.get("early")?.steers).toHaveLength(1);
+  });
+
+  it("keeps a thread's runs when its steers are unchanged and replaces them when one is edited", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const unrelated = comment("unrelated", { created_at: "2026-09-07T00:05:00Z" });
+    expect(groupCommentRuns([run], [root, first, unrelated], previous).get(root.id)).toBe(previous.get(root.id));
+    const edited = groupCommentRuns([run], [root, { ...first, content: "edited" }], previous).get(root.id);
+    expect(edited).not.toBe(previous.get(root.id));
+    expect(edited?.[0]?.steers?.[0]?.content).toBe("edited");
+  });
+
+  it("removes a delivered message when its comment is deleted", () => {
+    const first = steer("first");
+    const previous = groupCommentRuns([run], [root, first]);
+    const deleted = { ...first, deleted_at: "2026-09-07T00:02:00Z" };
+    const next = groupCommentRuns([run], [root, deleted], previous).get(root.id);
+    expect(next).not.toBe(previous.get(root.id));
+    expect(next?.[0]?.steers).toBeUndefined();
   });
 });
 
@@ -568,5 +663,100 @@ describe("orderThreadWithRuns", () => {
     const run = asked("run", ask);
     const timeline = [root, ask, comment("kept", { parent_id: ask.id, created_at: at("10:02:00") }), answer("answer", run, at("10:05:00"))];
     expect(thread([run], timeline)).toEqual(["ask", "kept", "answer"]);
+  });
+
+  it("redirects recovery runs anchored on hidden delegated-failure signals", () => {
+    const root = comment("root", { created_at: at("10:00:00") });
+    const sameIssueRecovery = task("rec-same", {
+      status: "running",
+      created_at: at("10:02:00"),
+      trigger_comment_id: "signal-same",
+      delivered_comment_ids: ["signal-same"],
+    });
+    const crossIssueRecovery = task("rec-cross", {
+      status: "running",
+      created_at: at("10:03:00"),
+      trigger_comment_id: "signal-cross",
+      delivered_comment_ids: ["signal-cross"],
+    });
+    const redirects = new Map<string, string | null>([
+      ["signal-same", root.id],
+      ["signal-cross", null],
+    ]);
+    const view = buildCommentRunView(
+      [sameIssueRecovery, crossIssueRecovery],
+      [root],
+      new Map(),
+      redirects,
+    );
+    expect(view.runs.get(root.id)?.map((r) => r.task.id)).toEqual(["rec-same"]);
+    expect(view.standaloneRuns.map((r) => r.task.id)).toEqual(["rec-cross"]);
+  });
+});
+
+describe("supplementsBeforeReply and late guidance anchoring", () => {
+  const root = comment("root", { created_at: "2026-09-07T10:24:15Z" });
+  const reply = comment("reply", {
+    actor_type: "agent",
+    actor_id: "agent",
+    source_task_id: "run",
+    parent_id: "root",
+    created_at: "2026-09-07T10:42:16Z",
+  });
+  const late = comment("late", {
+    parent_id: "root",
+    created_at: "2026-09-07T10:43:17Z",
+    supplements: [{ task_id: "run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T10:43:17.513Z" }],
+  });
+  const run = task("run", {
+    status: "completed",
+    created_at: "2026-09-07T10:24:15Z",
+    trigger_comment_id: "root",
+    delivered_comment_ids: ["root"],
+    supplement_comment_ids: ["late"],
+  });
+  const comments = new Map([root, reply, late].map((entry) => [entry.id, entry]));
+  const receipt = (status: "delivered" | "pending" | "failed", delivered_at?: string) =>
+    ({ supplements: [{ task_id: "run", agent_id: "agent", status, delivered_at }] });
+
+  it("drops guidance that arrived after the run's reply", () => {
+    expect(supplementsBeforeReply(["late"], comments, reply, "run")).toEqual([]);
+  });
+
+  it("judges by when the guidance reached this run, not when it was written", () => {
+    const writtenEarly = comment("writtenEarly", {
+      created_at: "2026-09-07T10:42:00Z",
+      ...receipt("delivered", "2026-09-07T10:42:30.250Z"),
+    });
+    const sameSecond = comment("sameSecond", {
+      created_at: "2026-09-07T10:41:00Z",
+      ...receipt("delivered", "2026-09-07T10:42:16.800Z"),
+    });
+    const inFlight = comment("inFlight", { created_at: "2026-09-07T10:40:00Z", ...receipt("pending") });
+    const failedOld = comment("failedOld", { created_at: "2026-09-07T10:40:00Z", ...receipt("failed") });
+    const deliveredUntimed = comment("deliveredUntimed", { created_at: "2026-09-07T10:40:00Z", ...receipt("delivered") });
+    const all = new Map([...comments, ...[writtenEarly, sameSecond, inFlight, failedOld, deliveredUntimed].map((e) => [e.id, e] as const)]);
+    expect(supplementsBeforeReply(["writtenEarly", "sameSecond", "inFlight", "failedOld", "deliveredUntimed"], all, reply, "run"))
+      .toEqual(["sameSecond", "deliveredUntimed"]);
+  });
+
+  it("keeps guidance before the reply, guidance not loaded yet, and everything while there is no reply", () => {
+    const early = comment("early", { created_at: "2026-09-07T10:30:00Z" });
+    const withEarly = new Map(comments).set(early.id, early);
+    expect(supplementsBeforeReply(["early", "missing", "late"], withEarly, reply, "run")).toEqual(["early", "missing"]);
+    expect(supplementsBeforeReply(["late"], comments, undefined, "run")).toEqual(["late"]);
+  });
+
+  it("anchors the run to the input it answered, not the late guidance", () => {
+    const view = buildCommentRunView([run], [root, reply, late]);
+    expect(view.runs.get(root.id)?.[0]).toMatchObject({ anchorCommentId: root.id, commentId: reply.id, hasReply: true });
+    expect(view.timeline.find((entry) => entry.id === reply.id)?.parent_id).toBe(root.id);
+
+    const replies = view.timeline.filter((entry) => entry.parent_id === root.id);
+    const rows = orderThreadWithRuns(root, replies, view.runs.get(root.id) ?? []);
+    const slot = rows.find((row) => "run" in row);
+    expect(slot && "run" in slot ? slot.replyTo : undefined).toBeUndefined();
+    const order = rows.map((row) => ("run" in row ? `run:${row.reply?.id}` : row.id));
+    expect(order).toEqual(["run:reply", "late"]);
   });
 });

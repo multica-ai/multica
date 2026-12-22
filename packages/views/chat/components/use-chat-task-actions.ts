@@ -9,6 +9,8 @@ import { chatKeys } from "@multica/core/chat/queries";
 import {
   prioritizePendingChatTask,
   removePendingChatTask,
+  reorderPendingChatTasks,
+  updatePendingChatTaskContent,
 } from "@multica/core/chat/pending";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { createLogger } from "@multica/core/logger";
@@ -53,6 +55,7 @@ export function useChatTaskActions(
         sessionId,
         source: options.source,
       });
+      const workspace = { workspaceId: wsId };
       const pendingKey = chatKeys.pendingTask(sessionId);
       await qc.cancelQueries({ queryKey: pendingKey });
       const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
@@ -71,9 +74,11 @@ export function useChatTaskActions(
       try {
         let result: CancelTaskResponse;
         try {
+          // Scoped to this controller's workspace so a cancel that resolves
+          // after a workspace switch still reaches the task's workspace.
           result = await api.cancelTaskById(
             taskId,
-            queuedAction ? { queuedAction, sessionId } : undefined,
+            queuedAction ? { queuedAction, sessionId, workspace } : { workspace },
           );
         } catch (err) {
           if (!(derivedQueuedAction && err instanceof ApiError && err.status === 409)) {
@@ -82,7 +87,7 @@ export function useChatTaskActions(
           // The daemon claimed the task after our cached queued snapshot.
           // Preserve Stop semantics by cancelling its new active state.
           queuedAction = undefined;
-          result = await api.cancelTaskById(taskId);
+          result = await api.cancelTaskById(taskId, { workspace });
         }
         const restored = result.cancelled_chat_message;
         if (restored) {
@@ -208,7 +213,15 @@ export function useChatTaskActions(
             restoreDraftToInput: true,
             source: "queued-message-send-now",
           });
-          if (!cancelled) throw new Error("current task could not be stopped");
+          // If the active task already completed in the millisecond between
+          // prioritize and cancel, the prioritized task is already next to run.
+          if (!cancelled) {
+            apiLogger.info("sendQueuedTaskNow: active task already settled", {
+              taskId,
+              activeTaskId: result.active_task_id,
+              sessionId: activeSessionId,
+            });
+          }
         }
       } catch (err) {
         if (!prioritizeSucceeded) qc.setQueryData(pendingKey, pendingSnapshot);
@@ -229,9 +242,87 @@ export function useChatTaskActions(
     [activeSessionId, cancelChatTask, qc, t],
   );
 
+  const handleReorderQueuedTasks = useCallback(
+    async (taskIds: string[]): Promise<boolean> => {
+      if (!activeSessionId || taskIds.length < 2) return false;
+      const pendingKey = chatKeys.pendingTask(activeSessionId);
+      await qc.cancelQueries({ queryKey: pendingKey });
+      const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
+      qc.setQueryData<ChatPendingTask>(
+        pendingKey,
+        (old) => reorderPendingChatTasks(old, taskIds),
+      );
+      try {
+        const result = await api.reorderQueuedChatTasks(activeSessionId, taskIds);
+        if (result.queued_tasks.length > 0) {
+          qc.setQueryData<ChatPendingTask>(pendingKey, (old) =>
+            old ? { ...old, queued_tasks: result.queued_tasks } : old,
+          );
+        }
+        return true;
+      } catch (err) {
+        qc.setQueryData(pendingKey, pendingSnapshot);
+        apiLogger.warn("reorderQueuedTasks.error", {
+          taskIds,
+          sessionId: activeSessionId,
+          err,
+        });
+        toast.error(t(($) => $.queue.action_failed_toast));
+        return false;
+      } finally {
+        qc.invalidateQueries({ queryKey: pendingKey });
+      }
+    },
+    [activeSessionId, qc, t],
+  );
+
+  const handleUpdateQueuedTask = useCallback(
+    async (taskId: string, content: string): Promise<boolean> => {
+      if (!activeSessionId || !content.trim()) return false;
+      const pendingKey = chatKeys.pendingTask(activeSessionId);
+      await qc.cancelQueries({ queryKey: pendingKey });
+      const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
+      qc.setQueryData<ChatPendingTask>(
+        pendingKey,
+        (old) => updatePendingChatTaskContent(old, taskId, content),
+      );
+      try {
+        const updated = await api.updateQueuedChatTask(activeSessionId, taskId, content);
+        if (updated.task_id !== taskId) {
+          throw new Error("invalid update queued task response");
+        }
+        qc.setQueryData<ChatPendingTask>(pendingKey, (old) =>
+          old
+            ? {
+                ...old,
+                queued_tasks: (old.queued_tasks ?? []).map((task) =>
+                  task.task_id === taskId ? { ...task, ...updated } : task,
+                ),
+              }
+            : old,
+        );
+        return true;
+      } catch (err) {
+        qc.setQueryData(pendingKey, pendingSnapshot);
+        apiLogger.warn("updateQueuedTask.error", {
+          taskId,
+          sessionId: activeSessionId,
+          err,
+        });
+        toast.error(t(($) => $.queue.action_failed_toast));
+        return false;
+      } finally {
+        qc.invalidateQueries({ queryKey: pendingKey });
+      }
+    },
+    [activeSessionId, qc, t],
+  );
+
   return {
     cancelChatTask,
     handleEditQueuedTask,
+    handleUpdateQueuedTask,
+    handleReorderQueuedTasks,
     handleRemoveQueuedTask,
     handleClearQueuedTasks,
     handleSendQueuedTaskNow,

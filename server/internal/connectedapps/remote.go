@@ -176,6 +176,18 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	return r
 }
 
+// IsBuiltinRemoteApp reports whether slug names a built-in remote MCP app,
+// regardless of whether MULTICA_APPS_SECRET_KEY is configured on this server.
+func IsBuiltinRemoteApp(slug string) bool {
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinRemoteApps {
+		if NormalizeSlug(app.Slug) == slug {
+			return true
+		}
+	}
+	return false
+}
+
 // RemoteApp returns the remote app for slug when remote apps are enabled.
 func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
 	if s.remote == nil {
@@ -215,6 +227,8 @@ type remoteState struct {
 	Client   string `json:"c"`
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r,omitempty"`
+	// Desktop is true when the connect flow started from the Desktop app.
+	Desktop bool `json:"d,omitempty"`
 	// Workspace is the workspace the account belongs to.
 	Workspace string `json:"w,omitempty"`
 	Exp       int64  `json:"e"`
@@ -228,13 +242,14 @@ type RemoteConnectResult struct {
 	Actor     pgtype.UUID
 	Workspace pgtype.UUID
 	ReturnTo  string
+	Desktop   bool
 }
 
 // BeginRemoteConnect returns the authorization URL that connects an account
 // for a remote app in workspaceID. owner is the workspace for a team account
 // and the actor for a personal one; the caller has already checked the actor
 // may do this.
-func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, workspaceID, owner, actor pgtype.UUID, returnTo string) (string, error) {
+func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, workspaceID, owner, actor pgtype.UUID, returnTo string, desktop bool) (string, error) {
 	app, ok := s.RemoteApp(slug)
 	if !ok {
 		return "", composiointeg.ErrToolkitNotSupported
@@ -255,7 +270,7 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	}
 	state, err := s.sealState(remoteState{
 		App: app.Slug, Scope: scope, Owner: util.UUIDToString(owner), Actor: util.UUIDToString(actor),
-		Client: util.UUIDToString(client.ID), Verifier: verifier, ReturnTo: returnTo,
+		Client: util.UUIDToString(client.ID), Verifier: verifier, ReturnTo: returnTo, Desktop: desktop,
 		Workspace: util.UUIDToString(workspaceID), Exp: s.now().Add(remoteStateTTL).Unix(),
 	})
 	if err != nil {
@@ -294,7 +309,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 			return RemoteConnectResult{}, ErrRemoteState
 		}
 	}
-	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo}
+	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo, Desktop: st.Desktop}
 	if oauthError != "" || code == "" {
 		return result, fmt.Errorf("connectedapps: authorization not granted")
 	}
@@ -619,25 +634,30 @@ func (s *Service) ListRemoteTools(ctx context.Context, workspaceID, viewer pgtyp
 }
 
 func (s *Service) resolveRemoteAccount(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, error) {
+	acct, _, err := s.resolveRemoteConnection(ctx, workspaceID, triggeredBy, slug, scope)
+	return acct, err
+}
+
+func (s *Service) resolveRemoteConnection(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, db.RemoteAppConnection, error) {
 	owner := workspaceID
 	if scope != ScopeTeam {
 		if !triggeredBy.Valid {
-			return account{}, ErrAccountMissing
+			return account{}, db.RemoteAppConnection{}, ErrAccountMissing
 		}
 		owner = triggeredBy
 	}
 	row, err := s.q.GetActiveRemoteAppConnection(ctx, db.GetActiveRemoteAppConnectionParams{AppSlug: slug, Scope: scope, OwnerID: owner, WorkspaceID: workspaceID})
 	if isNoRows(err) {
-		return account{}, ErrAccountMissing
+		return account{}, db.RemoteAppConnection{}, ErrAccountMissing
 	}
 	if err != nil {
-		return account{}, err
+		return account{}, db.RemoteAppConnection{}, err
 	}
 	acct := account{scope: scope, connectionID: row.ID, remote: true}
 	if scope != ScopeTeam {
 		acct.owner = triggeredBy
 	}
-	return acct, nil
+	return acct, row, nil
 }
 
 // classifyRemote is classify for a remote tool: the workspace's correction,

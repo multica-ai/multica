@@ -1,8 +1,5 @@
 "use client";
 
-import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
-
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "@multica/ui/icons";
 import type { Issue, IssueDuplicateOf } from "@multica/core/types";
@@ -12,7 +9,6 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
-import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink, resolveClickIntent, rowLinkInteractiveProps, useIntentNavigate } from "../../navigation";
 import { StatusIcon } from "./status-icon";
 import { useT } from "../../i18n";
@@ -86,55 +82,14 @@ export function IssueDuplicateBanner({
 }
 
 /**
- * Sidebar list of the issues marked as duplicates of this one. Every entry is
- * cancelled, so a status icon would say the same thing on each row; the
- * reporter is the signal — several faces means several people hit this.
- */
-export function IssueDuplicatesSection({ issueId }: { issueId: string }) {
-  const { t } = useT("issues");
-  const wsId = useWorkspaceId();
-  const paths = useWorkspacePaths();
-  const [open, setOpen] = useState(true);
-  const { data } = useQuery(issueDuplicatesOptions(wsId, issueId));
-  const duplicates = data?.duplicates ?? [];
-  if (duplicates.length === 0) return null;
-
-  return (
-    <div>
-      <IssueSidebarSectionHeader title={t(($) => $.duplicates.section_title)} open={open} onOpenChange={setOpen} count={duplicates.length} />
-      <IssueSidebarCollapsible open={open}>
-        <div className="px-2">
-          {duplicates.map((duplicate) => (
-            <AppLink
-              key={duplicate.id}
-              href={paths.issueDetail(issueRouteRef(duplicate))}
-              className="group flex items-center gap-1.5 rounded-md px-2 py-2 text-caption hover:bg-accent/50 transition-colors"
-            >
-              <ActorAvatar
-                actorType={duplicate.creator_type}
-                actorId={duplicate.creator_id}
-                size="xs"
-                profileLink={false}
-              />
-              <span className="text-muted-foreground shrink-0">{duplicate.identifier}</span>
-              <span className="truncate group-hover:text-foreground">{duplicate.title}</span>
-            </AppLink>
-          ))}
-        </div>
-      </IssueSidebarCollapsible>
-    </div>
-  );
-}
-
-/**
  * "→ MUL-123" beside a duplicate in list rows, board cards and table cells,
  * so the original is one click away instead of two. The server resolves the
  * original into `issue.duplicate_of`, so this needs no request of its own,
  * and rows that are not duplicates render nothing.
  *
  * It is a real link wherever the row is not one itself (the table's rows are
- * plain elements). List rows and board cards are anchors, and an anchor may
- * not contain another, so there it is a keyboard-operable control that
+ * plain elements). Inside the list title link an anchor may not contain
+ * another, so there it is a keyboard-operable control that
  * navigates like a link and stops the row from also opening the duplicate.
  */
 export function IssueDuplicateOfMarker({

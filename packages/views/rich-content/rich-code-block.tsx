@@ -24,12 +24,16 @@
  * does not pull the editor's Tiptap graph into Chat.
  */
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useT } from "../i18n";
 import { DeferredTooltip } from "../common/deferred-tooltip";
+import {
+  DYNAMIC_BLOCK_CHROME_PX,
+  DYNAMIC_BLOCK_GENERATING_BODY_PX,
+} from "../editor/dynamic-block";
 import {
   MermaidBlock,
   MERMAID_BLOCK_DEFAULT_RESERVED_PX,
@@ -49,6 +53,19 @@ import { LazyRichBlock } from "./lazy-rich-block";
  */
 export type RichFenceLanguage = "mermaid" | "html";
 
+/**
+ * Extract the full language identifier from a hast `language-*` class token
+ * (including hyphens/punctuation, e.g. `language-html-template` → `html-template`).
+ * Shared by both `RichPre` and `RichCode` so the two renderers can never
+ * disagree on hyphenated or suffixed language names.
+ */
+export function extractFenceLanguage(
+  className: string | undefined,
+): string | undefined {
+  if (!className) return undefined;
+  return /(?:^|\s)language-([^\s]+)/.exec(className)?.[1];
+}
+
 export function isRichFenceLanguage(
   language: string | undefined,
 ): language is RichFenceLanguage {
@@ -66,6 +83,26 @@ export function shouldUpgradeFence(
   return isRichFenceLanguage(language) && isFenceClosed;
 }
 
+export type RichFenceMode = "preview" | "generating" | "code";
+
+/**
+ * Presentation mode for a fenced code block:
+ * - `"preview"`    — closed rich fence (`html` / `mermaid`): render live preview.
+ * - `"generating"` — open rich fence while streaming: hold calm DynamicBlock frame
+ *                    instead of flooding the viewport with raw code (MUL-11654).
+ * - `"code"`       — ordinary language, unmatched node, or settled-but-unclosed
+ *                    fence (interrupted/malformed): render as static source.
+ */
+export function resolveRichFenceMode(
+  language: string | undefined,
+  fence: { closed: boolean } | undefined,
+  phase: "streaming" | "settled",
+): RichFenceMode {
+  if (!isRichFenceLanguage(language) || !fence) return "code";
+  if (fence.closed) return "preview";
+  return phase === "streaming" ? "generating" : "code";
+}
+
 // Memoized on source so appending text elsewhere in a streaming message does
 // not re-run Mermaid's async render or reload an already-mounted iframe. React
 // reconciliation keeps the instance mounted (same element type, same position);
@@ -81,19 +118,22 @@ export function StaticCodeBody({
   language,
   body,
   className,
+  cacheHighlight = true,
 }: {
   language: string | undefined;
   body: string;
   className?: string;
+  /** Skip writing into the shared highlight LRU while a code fence is still streaming. */
+  cacheHighlight?: boolean;
 }) {
   const html = useMemo(() => {
     const code = body.replace(/\n$/, "");
     try {
-      return highlightCodeHtml(code, language);
+      return highlightCodeHtml(code, language, { cache: cacheHighlight });
     } catch {
       return null;
     }
-  }, [body, language]);
+  }, [body, language, cacheHighlight]);
 
   if (html == null) {
     // Highlighter failure must not blank the code — render it unhighlighted.
@@ -125,19 +165,32 @@ export function CodeBlockShell({
 }) {
   const { t } = useT("editor");
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyLabel = t(($) => $.code_block.copy_code) || "Copy code";
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const handleCopy = async () => {
     if (!code) return;
     if (await copyText(code)) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 
   return (
     <div className="code-block-wrapper group/code relative my-3">
-      <div className="absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2 py-1.5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-within:opacity-100">
+      <div
+        className={cn(
+          "absolute top-0 right-0 z-10 flex items-center gap-1.5 px-2 py-1.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/code:opacity-100 focus-within:opacity-100",
+          copied && "opacity-100",
+        )}
+      >
         {language && (
           <span className="text-caption text-muted-foreground select-none">
             {language}
@@ -160,14 +213,29 @@ export function CodeBlockShell({
       {/* No extra right padding: `.rich-text-editor pre` outranks utility
           padding classes anyway, and the editable NodeView uses the same
           1rem — keeping them identical keeps line wrapping identical. */}
-      <pre className="!m-0">{children}</pre>
+      <pre
+        className={cn(
+          "!m-0 transition-shadow duration-200 ease-ui-out motion-reduce:transition-none",
+          copied && "ring-1 ring-success/40",
+        )}
+      >
+        {children}
+      </pre>
     </div>
   );
 }
 
+const GENERATING_RESERVED_PX =
+  DYNAMIC_BLOCK_CHROME_PX + DYNAMIC_BLOCK_GENERATING_BODY_PX;
+
 /**
- * The rich leaf for an upgraded fence. Only reached when shouldUpgradeFence()
- * returned true, so the fence is known-closed here.
+ * The rich leaf for a dynamic fence (`html` / `mermaid`).
+ *
+ * When `generating` is true (fence still open in a live stream), the same
+ * `DynamicBlock` frame mounts in place with a quiet generating skeleton and no
+ * iframe / Mermaid work. When the closing fence arrives, `generating` flips to
+ * false on the exact same component instance so the preview replaces the
+ * generating body in place without unmounting the frame (MUL-11654).
  *
  * Both leaves are expensive to instantiate (async Mermaid render / sandboxed
  * iframe), so each is wrapped in the near-viewport lazy shell. The reserved
@@ -178,19 +246,27 @@ export function RichFenceBlock({
   language,
   body,
   title,
+  generating = false,
 }: {
   language: RichFenceLanguage;
   body: string;
   /** From the fence info string: ```html title="…". */
   title?: string | null;
+  /** True while this fence is still open in a streaming response. */
+  generating?: boolean;
 }) {
-  const reservedHeightPx = useReservedHeightPx(language, body);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
+  const reservedHeightPx = useReservedHeightPx(language, body, generating, fromGenerating);
   return (
-    <LazyRichBlock reservedHeightPx={reservedHeightPx} sourceKey={body}>
+    <LazyRichBlock
+      reservedHeightPx={reservedHeightPx}
+      sourceKey={generating ? undefined : body}
+    >
       {language === "mermaid" ? (
-        <MemoMermaidBlock chart={body} title={title} />
+        <MemoMermaidBlock chart={body} title={title} generating={generating} />
       ) : (
-        <MemoHtmlBlockPreview html={body} title={title} />
+        <MemoHtmlBlockPreview html={body} title={title} generating={generating} />
       )}
     </LazyRichBlock>
   );
@@ -208,7 +284,10 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
 
 /**
  * Reserved height for a block: the default on the first frame, then the
- * session-cached real height once mounted.
+ * session-cached real height once mounted. While `generating` is true — and
+ * while loading immediately after a `generating` → closed handoff — holds the
+ * generating frame height (`194px`) so Mermaid never jumps to `318px` and HTML
+ * never dips to `158px` before the real preview measures.
  *
  * The cache lives in sessionStorage, which the server does not have. Reading it
  * during render therefore produces the default on the server and the cached
@@ -217,11 +296,25 @@ const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
  * and does NOT repair. Deferring the read to an effect keeps the first frame
  * identical everywhere and still gets the zero-shift benefit immediately after.
  */
-function useReservedHeightPx(language: RichFenceLanguage, body: string): number {
-  const [height, setHeight] = useState(DEFAULT_RESERVED_PX[language]);
+function useReservedHeightPx(
+  language: RichFenceLanguage,
+  body: string,
+  generating: boolean,
+  fromGenerating: boolean,
+): number {
+  const holdGeneratingHeight = generating || fromGenerating;
+  const [height, setHeight] = useState(
+    holdGeneratingHeight ? GENERATING_RESERVED_PX : DEFAULT_RESERVED_PX[language],
+  );
   useEffect(() => {
+    if (holdGeneratingHeight) {
+      setHeight((current) =>
+        current === GENERATING_RESERVED_PX ? current : GENERATING_RESERVED_PX,
+      );
+      return;
+    }
     const cached = cachedReservedPx[language](body);
     setHeight((current) => (current === cached ? current : cached));
-  }, [language, body]);
+  }, [language, body, holdGeneratingHeight]);
   return height;
 }

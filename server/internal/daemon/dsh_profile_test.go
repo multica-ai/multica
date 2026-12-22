@@ -540,6 +540,22 @@ func TestKickAgentDiscovery_NonBlockingAndCollapsing(t *testing.T) {
 	(&Daemon{}).kickAgentDiscovery()
 }
 
+func TestDshProfileWithExplicitHomeOnly(t *testing.T) {
+	root := pinnedDshHome(t)
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+
+	installMulticaProfile(t, root)
+	if !dshMulticaProfilePresent() {
+		t.Error("installed profile under DSH_HOME was reported missing")
+	}
+
+	writeDshProfileManifest(t, root, `{"dsh":{"profile":{"bundles":["dsh-profile-multica"]}}}`)
+	if !dshMulticaProfileNeedsMigration() {
+		t.Error("legacy profile under DSH_HOME was not protected from automatic installation")
+	}
+}
+
 // The discovery loop polls this every tick to decide whether to force a round.
 // A file existing is not an installed profile: a refused plugin install leaves
 // a manifest that does not name the runtime, and treating that as installed is

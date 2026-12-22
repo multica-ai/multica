@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,11 @@ import (
 type fakeReplySender struct {
 	sent  *channel.OutboundMessage
 	calls int
+
+	ephemeral      *channel.OutboundMessage
+	ephemeralUser  string
+	ephemeralCalls int
+	ephemeralErr   error
 }
 
 func (f *fakeReplySender) SendWithMetadata(_ context.Context, out channel.OutboundMessage, _ slack.SlackMetadata) (channel.SendResult, error) {
@@ -24,6 +30,14 @@ func (f *fakeReplySender) SendWithMetadata(_ context.Context, out channel.Outbou
 	cp := out
 	f.sent = &cp
 	return channel.SendResult{MessageID: "1.1"}, nil
+}
+
+func (f *fakeReplySender) SendEphemeral(_ context.Context, out channel.OutboundMessage, userID string) error {
+	f.ephemeralCalls++
+	cp := out
+	f.ephemeral = &cp
+	f.ephemeralUser = userID
+	return f.ephemeralErr
 }
 
 type fakeBindingMinter struct {
@@ -77,35 +91,98 @@ func testInboundForReply() channel.InboundMessage {
 	}
 }
 
-func TestReply_NeedsBinding_MintsAndPostsPrompt(t *testing.T) {
+// In a channel the binding link must reach only the sender (#12454): the token
+// binds the sender's Slack id to whichever Multica user opens it first, so a
+// link posted in the thread lets a teammate claim the sender's identity.
+func TestReply_NeedsBinding_InChannel_SendsPromptOnlyToSender(t *testing.T) {
+	for _, chatType := range []channel.ChatType{channel.ChatTypeGroup, ""} {
+		t.Run("chat_type="+string(chatType), func(t *testing.T) {
+			sender := &fakeReplySender{}
+			minter := &fakeBindingMinter{raw: "tok_RAW-123"}
+			r := newTestReplier(minter, sender)
+			inst := testResolvedInstallation(t)
+			msg := testInboundForReply()
+			msg.Source.ChatType = chatType
+
+			r.Reply(context.Background(), inst, msg, engine.Result{
+				Outcome: engine.OutcomeNeedsBinding,
+				Sender:  "UALICE",
+			})
+
+			if minter.calls != 1 || minter.gotUser != "UALICE" {
+				t.Fatalf("Mint called %d times for user %q", minter.calls, minter.gotUser)
+			}
+			if minter.gotWS != inst.WorkspaceID || minter.gotInst != inst.ID {
+				t.Error("Mint must receive the resolved workspace + installation ids")
+			}
+			if sender.calls != 0 {
+				t.Fatalf("binding prompt must not be posted visibly in a channel; got public post %q", textOrEmpty(sender.sent))
+			}
+			if sender.ephemeralCalls != 1 || sender.ephemeral == nil {
+				t.Fatalf("expected one ephemeral prompt, got %d", sender.ephemeralCalls)
+			}
+			if sender.ephemeralUser != "UALICE" {
+				t.Errorf("ephemeral prompt user = %q, want the sender", sender.ephemeralUser)
+			}
+			if sender.ephemeral.ChatID != "C1" || sender.ephemeral.ThreadID != "1700000000.000200" {
+				t.Errorf("ephemeral target = %+v", sender.ephemeral)
+			}
+			wantLink := "<https://multica.example/slack/bind?token=tok_RAW-123|link your account>"
+			if !strings.Contains(sender.ephemeral.Text, wantLink) {
+				t.Errorf("prompt text = %q, want it to contain %q", sender.ephemeral.Text, wantLink)
+			}
+		})
+	}
+}
+
+func TestReply_NeedsBinding_InDM_PostsPrompt(t *testing.T) {
 	sender := &fakeReplySender{}
 	minter := &fakeBindingMinter{raw: "tok_RAW-123"}
 	r := newTestReplier(minter, sender)
-	inst := testResolvedInstallation(t)
 	msg := testInboundForReply()
+	msg.Source.ChatType = channel.ChatTypeP2P
+	msg.Source.ChatID = "D1"
+	msg.Source.ThreadID = ""
 
-	r.Reply(context.Background(), inst, msg, engine.Result{
+	r.Reply(context.Background(), testResolvedInstallation(t), msg, engine.Result{
 		Outcome: engine.OutcomeNeedsBinding,
 		Sender:  "UALICE",
 	})
 
-	if minter.calls != 1 || minter.gotUser != "UALICE" {
-		t.Fatalf("Mint called %d times for user %q", minter.calls, minter.gotUser)
+	if sender.ephemeralCalls != 0 {
+		t.Errorf("a 1:1 DM is already private; expected no ephemeral post, got %d", sender.ephemeralCalls)
 	}
-	if minter.gotWS != inst.WorkspaceID || minter.gotInst != inst.ID {
-		t.Error("Mint must receive the resolved workspace + installation ids")
-	}
-	if sender.calls != 1 || sender.sent == nil {
-		t.Fatalf("expected one reply, got %d", sender.calls)
-	}
-	if sender.sent.ChatID != "C1" || sender.sent.ThreadID != "1700000000.000200" {
-		t.Errorf("reply target = %+v", sender.sent)
+	if sender.calls != 1 || sender.sent == nil || sender.sent.ChatID != "D1" {
+		t.Fatalf("expected one DM reply, got %d (%+v)", sender.calls, sender.sent)
 	}
 	// The prompt must carry the redeem URL with the minted token, wrapped as a
 	// Slack link so formatMrkdwn does not mangle the base64url token.
 	wantLink := "<https://multica.example/slack/bind?token=tok_RAW-123|link your account>"
 	if !strings.Contains(sender.sent.Text, wantLink) {
 		t.Errorf("prompt text = %q, want it to contain %q", sender.sent.Text, wantLink)
+	}
+}
+
+func TestReply_NeedsBinding_EphemeralFailure_NeverPostsLinkPublicly(t *testing.T) {
+	sender := &fakeReplySender{ephemeralErr: errors.New("user_not_in_channel")}
+	r := newTestReplier(&fakeBindingMinter{raw: "tok_RAW-123"}, sender)
+
+	r.Reply(context.Background(), testResolvedInstallation(t), testInboundForReply(), engine.Result{
+		Outcome: engine.OutcomeNeedsBinding,
+		Sender:  "UALICE",
+	})
+
+	if sender.ephemeralCalls != 1 {
+		t.Fatalf("expected one ephemeral attempt, got %d", sender.ephemeralCalls)
+	}
+	if sender.calls != 1 || sender.sent == nil {
+		t.Fatalf("expected one fallback notice, got %d", sender.calls)
+	}
+	if sender.sent.Text != bindingPromptUnavailableText {
+		t.Errorf("fallback text = %q, want %q", sender.sent.Text, bindingPromptUnavailableText)
+	}
+	if strings.Contains(sender.sent.Text, "tok_RAW-123") || strings.Contains(sender.sent.Text, "/slack/bind") {
+		t.Errorf("fallback notice leaked the binding link: %q", sender.sent.Text)
 	}
 }
 
