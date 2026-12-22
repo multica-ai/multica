@@ -327,6 +327,9 @@
     "issues_all": "All issues",
     "issues_mine": "My issues",
     "issues_views": "Views",
-    "collapse_sidebar": "Collapse sidebar"
+    "collapse_sidebar": "Collapse sidebar",
+    "directory_all": "All",
+    "open_squad": "Open squad",
+    "quota_attention": "Runtime quota low"
   }
 }

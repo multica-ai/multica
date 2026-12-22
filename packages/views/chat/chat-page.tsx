@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, Plus } from "@multica/ui/icons";
+import { ArrowLeft, Bot, MessageSquare, PanelLeft, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -12,11 +12,13 @@ import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
+import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../layout/page-header";
 import { PanelHeader } from "../layout/panel-nav";
-import { useListColumnCollapsed } from "../layout/app-shell-context";
+import { useAppShell, useListColumnCollapsed } from "../layout/app-shell-context";
 import { ListColumn } from "../layout/list-column";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
@@ -103,6 +105,17 @@ export function ChatPage() {
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
 
   const listCollapsed = useListColumnCollapsed();
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Under Multica 1.0 the outer V1Sidebar replaces the always-on global thread
+  // list so clicking an agent lands cleanly on a focused 1-on-1 conversation
+  // stage; users can still toggle past threads on demand.
+  const [v1HistoryOpen, setV1HistoryOpen] = useState(false);
+  const effectiveListCollapsed = v1Enabled ? !v1HistoryOpen : listCollapsed;
+  const outerTitleBar = useWindowTitleBar();
+  const detailTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
 
   const consumedAgentIntent = useRef<string | null>(null);
   const supersedeAgentIntent = () => {
@@ -278,6 +291,20 @@ export function ChatPage() {
           : "animate-chat-enter-fade"
       : undefined;
 
+  const v1HistoryToggle = v1Enabled ? (
+    <IconButton
+      label={t(($) => $.page.title)}
+      tooltipSide="bottom"
+      aria-expanded={v1HistoryOpen}
+      data-slot="v1-chat-history-toggle"
+      variant={v1HistoryOpen ? "secondary" : "ghost"}
+      className="text-muted-foreground"
+      onClick={() => setV1HistoryOpen((open) => !open)}
+    >
+      <PanelLeft className="h-4 w-4" />
+    </IconButton>
+  ) : null;
+
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -292,7 +319,12 @@ export function ChatPage() {
               >
                 <ArrowLeft />
               </IconButton>
-            ) : listCollapsed ? (
+            ) : v1Enabled ? (
+              <div className="flex items-center gap-1">
+                {effectiveListCollapsed ? <CollapsedNavTrigger /> : null}
+                {v1HistoryToggle}
+              </div>
+            ) : effectiveListCollapsed ? (
               <CollapsedNavTrigger />
             ) : undefined
           }
@@ -300,7 +332,7 @@ export function ChatPage() {
           agent={c.activeAgent}
           onArchive={handleArchive}
         />
-      ) : !isCompact && !listCollapsed && c.activeSessionId ? (
+      ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
         // Keep the 48px header band reserved while the active session row
         // resolves from the sessions query so the message area never drops
         // down when metadata lands.
@@ -391,30 +423,73 @@ export function ChatPage() {
 
   // -- Desktop: list column + conversation -----------------------------------
   const hasTarget = !!c.activeSessionId || composingNew;
+  const conversationStage = (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      {effectiveListCollapsed && !c.currentSession ? (
+        <PageHeader
+          leading={
+            v1Enabled ? (
+              <div className="flex items-center gap-1">
+                <CollapsedNavTrigger />
+                {v1HistoryToggle}
+              </div>
+            ) : undefined
+          }
+        >
+          {v1Enabled && c.activeAgent ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <ActorAvatar
+                actorType="agent"
+                actorId={c.activeAgent.id}
+                size="sm"
+                profileLink={false}
+                showStatusDot
+              />
+              <span className="truncate text-body font-medium text-foreground">
+                {c.activeAgent.name}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+          {newChatButton}
+        </PageHeader>
+      ) : null}
+      {hasTarget ? (
+        conversationWithPeek
+      ) : noAgentPage ? (
+        noAgentState
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
+            activeTransition && !reduceMotion && "animate-chat-enter-fade",
+          )}
+        >
+          <MessageSquare className="h-10 w-10 text-faint-foreground" />
+          <p className="text-body">{t(($) => $.page.select_prompt)}</p>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1">
-      <ListColumn collapsed={listCollapsed} width="list">
+      <ListColumn
+        collapsed={effectiveListCollapsed}
+        width="list"
+        onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
+      >
         {listHeader}
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
       </ListColumn>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
-        {hasTarget ? (
-          conversationWithPeek
-        ) : noAgentPage ? (
-          noAgentState
-        ) : (
-          <div
-            className={cn(
-              "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
-              activeTransition && !reduceMotion && "animate-chat-enter-fade",
-            )}
-          >
-            <MessageSquare className="h-10 w-10 text-faint-foreground" />
-            <p className="text-body">{t(($) => $.page.select_prompt)}</p>
-          </div>
-        )}
-      </div>
+      {v1Enabled && !effectiveListCollapsed ? (
+        <WindowTitleBarProvider value={detailTitleBar}>
+          {conversationStage}
+        </WindowTitleBarProvider>
+      ) : (
+        conversationStage
+      )}
     </div>
   );
 }

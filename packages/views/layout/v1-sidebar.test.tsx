@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
+import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "../locales";
-import { V1Sidebar } from "./v1-sidebar";
+import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 import { useV1SidebarStore } from "@multica/core/navigation";
 
 const navState = vi.hoisted(() => ({
@@ -16,6 +16,7 @@ const navState = vi.hoisted(() => ({
   role: "admin" as "owner" | "admin" | "member" | "guest",
   stuckCount: 0,
   inboxUnread: 0,
+  quotaTone: "none" as "none" | "healthy" | "warning",
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -47,6 +48,8 @@ vi.mock("@multica/core/paths", () => ({
     autopilots: () => "/acme/autopilots",
     settings: () => "/acme/settings",
     runtimes: () => "/acme/runtimes",
+    runtimeSettings: (machineId: string, runtimeId: string) =>
+      `/acme/runtimes/${machineId}/${runtimeId}`,
     skills: () => "/acme/skills",
     apps: () => "/acme/apps",
     usage: () => "/acme/usage",
@@ -55,7 +58,7 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/permissions", () => ({
   useIsGuest: () => navState.isGuest,
-  useCurrentMember: () => ({ role: navState.role, isLoading: false }),
+  useCurrentMember: () => ({ userId: "u-1", role: navState.role, isLoading: false }),
 }));
 
 vi.mock("@multica/core/inbox/queries", () => ({
@@ -75,14 +78,26 @@ vi.mock("@multica/core/modals", () => ({
     selector({ open: vi.fn() }),
 }));
 
-vi.mock("@multica/core/shortcuts", () => ({
-  useShortcut: () => null,
-}));
+vi.mock("@multica/core/shortcuts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/shortcuts")>();
+  return {
+    ...actual,
+    useShortcut: () => null,
+  };
+});
 
 vi.mock("@multica/core/chat/queries", () => ({
   chatSessionsOptions: () => ({
     queryKey: ["chat-sessions"],
-    queryFn: async () => [],
+    queryFn: async () => [
+      {
+        id: "sess-ag-1",
+        agent_id: "ag-1",
+        status: "active",
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T01:00:00Z",
+      },
+    ],
   }),
 }));
 
@@ -104,6 +119,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["squads"],
     queryFn: async () => [
       { id: "sq-1", name: "JSquad", leader_id: "ag-1", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+      { id: "sq-2", name: "OpsSquad", leader_id: "ag-1", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
     ],
   }),
   memberListOptions: () => ({
@@ -116,9 +132,55 @@ vi.mock("@multica/core/workspace/queries", () => ({
   }),
 }));
 
+vi.mock("@multica/core/runtimes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/runtimes")>();
+  return {
+    ...actual,
+    runtimeListOptions: () => ({
+      queryKey: ["runtimes", navState.quotaTone],
+      queryFn: async () =>
+        navState.quotaTone === "none"
+          ? []
+          : [
+              {
+                id: "rt-1",
+                name: "MacBook",
+                provider: "claude",
+                status: "online",
+                owner_id: "u-1",
+                daemon_id: "d-1",
+                last_seen_at: new Date().toISOString(),
+              },
+            ],
+    }),
+    workspaceRuntimeRateLimitsOptions: () => ({
+      queryKey: ["runtime-rate-limits", navState.quotaTone],
+      queryFn: async () =>
+        navState.quotaTone === "none"
+          ? { rate_limits: {} }
+          : {
+              rate_limits: {
+                "rt-1": {
+                  observed_at: new Date().toISOString(),
+                  windows: [
+                    {
+                      kind: "session",
+                      window_minutes: 300,
+                      used_percent: navState.quotaTone === "warning" ? 100 : 20,
+                      status: navState.quotaTone === "warning" ? "rejected" : "allowed",
+                      resets_at: new Date(Date.now() + 3600_000).toISOString(),
+                    },
+                  ],
+                },
+              },
+            },
+    }),
+  };
+});
+
 vi.mock("@multica/core/runtimes/queries", () => ({
   runtimeListOptions: () => ({
-    queryKey: ["runtimes"],
+    queryKey: ["runtimes", navState.quotaTone],
     queryFn: async () => [],
   }),
 }));
@@ -247,25 +309,67 @@ describe("V1Sidebar", () => {
     navState.role = "admin";
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
+    navState.quotaTone = "none";
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
   });
 
-  it("renders Agents (with Squads merged) above Projects above Workbench base (2B)", async () => {
+  it("renders Agents (with Squads merged) above Projects in scroll nav and pins Workbench outside scroll nav (2B)", async () => {
     const { container } = renderV1Sidebar();
 
     expect(await screen.findByText("JSquad")).toBeInTheDocument();
-    expect(screen.getByText("Squad")).toBeInTheDocument();
+    expect(screen.getAllByText("Squad")).toHaveLength(2);
     expect(screen.getByText("Lambda")).toBeInTheDocument();
     expect(screen.getByText("Multica 1.0")).toBeInTheDocument();
 
-    // Verify 2B section ordering in DOM: Agents -> Projects -> Workbench
-    const sections = Array.from(container.querySelectorAll("nav section")).map((el) =>
+    // Agents and Projects live inside the scrollable <nav>
+    const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
       el.getAttribute("aria-label"),
     );
-    expect(sections).toEqual(["Agents", "Projects", "Workbench"]);
+    expect(scrollSections).toEqual(["Agents", "Projects"]);
+
+    // Workbench is pinned outside the scrollable <nav> so many pins never scroll it off-screen
+    const allSections = Array.from(
+      container.querySelectorAll('[data-slot="v1-workspace-sidebar"] section'),
+    ).map((el) => el.getAttribute("aria-label"));
+    expect(allSections).toEqual(["Agents", "Projects", "Workbench"]);
+    expect(container.querySelector('nav section[aria-label="Workbench"]')).toBeNull();
 
     // Healthy state renders zero runtime anomaly banner
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
+  });
+
+  it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=sess-ag-1");
+
+    renderV1Sidebar();
+
+    const jsquadLink = (await screen.findByText("JSquad")).closest("a");
+    const opsSquadLink = screen.getByText("OpsSquad").closest("a");
+    const leaderLink = screen.getByText("Lambda").closest("a");
+
+    // Each squad links to its own squad detail route, never the leader's 1-on-1 chat.
+    expect(jsquadLink).toHaveAttribute("href", "/acme/squads/sq-1");
+    expect(opsSquadLink).toHaveAttribute("href", "/acme/squads/sq-2");
+    expect(leaderLink).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+
+    // Chatting with the leader highlights ONLY the leader agent, never either squad.
+    expect(leaderLink).toHaveAttribute("aria-current", "page");
+    expect(jsquadLink).not.toHaveAttribute("aria-current", "page");
+    expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
+  });
+
+  it("highlights only the active squad when viewing a squad route", async () => {
+    navState.pathname = "/acme/squads/sq-2";
+    renderV1Sidebar();
+
+    const jsquadLink = (await screen.findByText("JSquad")).closest("a");
+    const opsSquadLink = screen.getByText("OpsSquad").closest("a");
+    const leaderLink = screen.getByText("Lambda").closest("a");
+
+    expect(opsSquadLink).toHaveAttribute("aria-current", "page");
+    expect(jsquadLink).not.toHaveAttribute("aria-current", "page");
+    expect(leaderLink).not.toHaveAttribute("aria-current", "page");
   });
 
   it("surfaces on-demand runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
@@ -275,6 +379,20 @@ describe("V1Sidebar", () => {
     const pill = await screen.findByText(/2 runs waiting on an offline runtime/i);
     expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
+  });
+
+  it("exposes pull-on-demand quota trigger when healthy and surfaces anomaly pill when quota is limited", async () => {
+    navState.quotaTone = "healthy";
+    const healthy = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(healthy.container.querySelector('[data-slot="runtime-quota-trigger"]')).not.toBeNull();
+    expect(healthy.container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
+    healthy.unmount();
+
+    navState.quotaTone = "warning";
+    const limited = renderV1Sidebar();
+    expect(await screen.findByText("Runtime quota low")).toBeInTheDocument();
+    expect(limited.container.querySelector('[data-slot="v1-quota-anomaly"]')).not.toBeNull();
   });
 
   it("restricts guests to Inbox, Shared Projects, Issues, and Personal Settings", async () => {
@@ -309,5 +427,44 @@ describe("V1Sidebar", () => {
     expect(screen.getByText("Apps").closest("a")).toHaveAttribute("href", "/acme/apps");
     expect(screen.getByText("Analytics").closest("a")).toHaveAttribute("href", "/acme/usage");
     expect(screen.getByText("Members").closest("a")).toHaveAttribute("href", "/acme/settings?tab=members");
+  });
+
+  it("closes V1CompactNavSheet when searchParams change on the same pathname", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 860 });
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=s-1");
+
+    const drawer = { open: () => {}, isOpen: false };
+    function Probe() {
+      const sb = useSidebar();
+      drawer.open = () => sb.setOpenMobile(true);
+      drawer.isOpen = sb.openMobile;
+      return null;
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <SidebarProvider compactBreakpoint={901}>
+            <Probe />
+            <V1CompactNavSheet />
+          </SidebarProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree());
+    // Open the compact drawer while on /acme/chat?session=s-1
+    drawer.open();
+    rerender(tree());
+    expect(drawer.isOpen).toBe(true);
+
+    // Switching to another session on the same /acme/chat pathname closes the drawer
+    navState.searchParams = new URLSearchParams("session=s-2");
+    rerender(tree());
+    expect(drawer.isOpen).toBe(false);
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
   });
 });

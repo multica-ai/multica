@@ -327,6 +327,9 @@
     "issues_all": "Todas las tareas",
     "issues_mine": "Mis tareas",
     "issues_views": "Vistas",
-    "collapse_sidebar": "Contraer barra lateral"
+    "collapse_sidebar": "Contraer barra lateral",
+    "directory_all": "Todos",
+    "open_squad": "Abrir equipo",
+    "quota_attention": "Cuota de entorno baja"
   }
 }

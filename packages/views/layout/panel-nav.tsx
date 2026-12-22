@@ -8,6 +8,7 @@ import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { AppLink } from "../navigation";
+import { usePageHeaderTitleBar } from "./page-header";
 import { PANEL_SURFACE_CLASS } from "./rail-styles";
 
 /**
@@ -42,12 +43,19 @@ export function PanelHeader({
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
 }) {
+  const titleBar = usePageHeaderTitleBar();
   // `pe-panel-header` centres a 28px action on the same line as a section's
   // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
   // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
   // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header">
+    <div
+      className={cn(
+        "flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header",
+        titleBar.className,
+      )}
+      style={titleBar.style}
+    >
       {leading}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* A control passed as the title truncates its own label; clipping

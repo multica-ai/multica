@@ -34,7 +34,7 @@ export function PanelResizeHandle({
   width = "nav",
 }: {
   panelRef: React.RefObject<HTMLElement | null>;
-  onToggle: () => void;
+  onToggle?: () => void;
   width?: PanelWidth;
 }) {
   const { t } = useT("ui");
@@ -109,7 +109,7 @@ export function PanelResizeHandle({
       tabIndex={-1}
       onPointerDown={onPointerDown}
       onClick={() => {
-        if (!draggedRef.current) onToggle();
+        if (!draggedRef.current) onToggle?.();
       }}
       className="absolute inset-y-0 left-0 z-20 w-2 cursor-ew-resize touch-none after:absolute after:inset-y-0 after:left-0 after:w-px after:-translate-x-px after:transition-colors hover:after:bg-ring/60"
     />

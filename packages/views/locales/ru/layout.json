@@ -349,6 +349,9 @@
     "issues_all": "Все задачи",
     "issues_mine": "Мои задачи",
     "issues_views": "Представления",
-    "collapse_sidebar": "Свернуть боковую панель"
+    "collapse_sidebar": "Свернуть боковую панель",
+    "directory_all": "Все",
+    "open_squad": "Открыть отряд",
+    "quota_attention": "Квота среды на исходе"
   }
 }

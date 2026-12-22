@@ -5,9 +5,30 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
+import { useTabStore } from "@/stores/tab-store";
+import type { AppMenuCommand } from "../../../shared/app-menu";
 
 const state = vi.hoisted(() => ({
   v1Enabled: true,
+  os: "macos" as "macos" | "windows" | "linux",
+  fullScreen: false,
+  navPush: vi.fn(),
+  singleTabModeCalls: [] as boolean[],
+  menuHandler: null as ((cmd: AppMenuCommand) => void) | null,
+  chat: {
+    floatingChatEnabled: true,
+    isOpen: false,
+    activeSessionId: "s-existing" as string | null,
+    toggle: vi.fn(),
+    startNewChat: vi.fn(),
+    setActiveSession: vi.fn(),
+  },
+}));
+
+vi.mock("@multica/core/chat", () => ({
+  useChatStore: {
+    getState: () => state.chat,
+  },
 }));
 
 vi.mock("@/hooks/use-tab-history", () => ({
@@ -27,13 +48,19 @@ vi.mock("@/hooks/use-tab-history", () => ({
 vi.mock("@/platform/navigation", () => ({
   DesktopNavigationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   routeContentLinkPath: vi.fn(),
+  setDesktopV1SingleTabMode: (enabled: boolean) => {
+    state.singleTabModeCalls.push(enabled);
+  },
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox", chat: () => "/acme/chat" }) },
-  useCurrentWorkspace: () => null,
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+    useCurrentWorkspace: () => null,
+  };
+});
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentSlug: () => "acme",
@@ -50,7 +77,7 @@ vi.mock("@multica/core/workspace", () => ({
 }));
 
 vi.mock("@multica/views/navigation", () => ({
-  useNavigation: () => ({ push: vi.fn(), pathname: "/acme/issues" }),
+  useNavigation: () => ({ push: state.navPush, pathname: "/acme/issues" }),
 }));
 
 vi.mock("@multica/views/platform", () => ({
@@ -79,14 +106,17 @@ vi.mock("@multica/views/layout", () => ({
   AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
+  KeptRowsRelease: () => null,
   NavigationProgress: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
+  V1DocsTreeColumn: () => null,
+  useV1DocsTreeVisible: () => false,
   V1Sidebar: ({ topBarSlot }: { topBarSlot?: ReactNode }) => (
     <aside data-testid="v1-sidebar">{topBarSlot}</aside>
   ),
   V1CompactNavSheet: () => null,
-  useAppShell: () => ({ toggleNav: useSidebar().toggleSidebar }),
+  useAppShell: () => ({ toggleNav: useSidebar().toggleSidebar, v1Enabled: state.v1Enabled }),
   useTabPresentation: () => ({ visual: { kind: "icon", icon: "Inbox" }, title: "" }),
   ResourceLeadingVisual: () => null,
 }));
@@ -130,15 +160,30 @@ function renderDesktopShell() {
 describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
   beforeEach(() => {
     state.v1Enabled = true;
+    state.os = "macos";
+    state.fullScreen = false;
+    state.navPush.mockReset();
+    state.singleTabModeCalls = [];
+    state.menuHandler = null;
+    useTabStore.getState().reset();
+    useTabStore.getState().switchWorkspace("acme");
+    state.chat.isOpen = false;
+    state.chat.activeSessionId = "s-existing";
+    state.chat.toggle.mockReset();
+    state.chat.startNewChat.mockReset();
+    state.chat.setActiveSession.mockReset();
     Object.defineProperty(window, "desktopAPI", {
       configurable: true,
       value: {
-        appInfo: { version: "0.18.0", os: "macos" },
-        isFullScreen: () => false,
+        appInfo: { version: "0.18.0", get os() { return state.os; } },
+        isFullScreen: () => state.fullScreen,
         onFullScreenChanged: () => () => {},
         onNavigationGesture: () => () => {},
         onInboxOpen: () => () => {},
-        onAppMenuCommand: () => () => {},
+        onAppMenuCommand: (cb: (cmd: AppMenuCommand) => void) => {
+          state.menuHandler = cb;
+          return () => {};
+        },
       },
     });
   });
@@ -152,6 +197,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(container.querySelector('[data-slot="main-top-bar"]')).toBeNull();
     expect(queryByTestId("app-bottom-bar")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
+    expect(state.singleTabModeCalls.at(-1)).toBe(true);
 
     // Expanded sidebar hosts WindowToolbar inline; canvas PageHeader stays drag-only with no leading inset.
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
@@ -164,5 +210,59 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
       fireEvent.click(trigger);
     });
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "200");
+  });
+
+  it("reserves top-right caption clearance on Windows titleBarOverlay and clears floating toolbar on Linux and macOS fullscreen", () => {
+    state.os = "windows";
+    const win = renderDesktopShell();
+    expect(
+      win.container.querySelector('[data-slot="main-canvas"]'),
+    ).toHaveAttribute("data-v1-titlebar-overlay", "true");
+    win.unmount();
+
+    // Linux: when sidebar collapses, floating WindowToolbar still receives leadingInset clearance (124px)
+    state.os = "linux";
+    const linux = renderDesktopShell();
+    expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
+    act(() => {
+      fireEvent.click(linux.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
+    });
+    expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "124");
+    linux.unmount();
+
+    // macOS Fullscreen: collapsing sidebar still clears floating WindowToolbar (124px)
+    state.os = "macos";
+    state.fullScreen = true;
+    const fs = renderDesktopShell();
+    act(() => {
+      fireEvent.click(fs.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
+    });
+    expect(fs.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "124");
+  });
+
+  it("suppresses invisible tab menu commands and routes desktop chat commands to the visible Chat page", () => {
+    renderDesktopShell();
+    expect(state.menuHandler).not.toBeNull();
+
+    const tabsBefore = useTabStore.getState().byWorkspace.acme.tabs.length;
+    act(() => {
+      state.menuHandler!("new-tab");
+      state.menuHandler!("reopen-closed-tab");
+    });
+    expect(useTabStore.getState().byWorkspace.acme.tabs.length).toBe(tabsBefore);
+
+    act(() => {
+      state.menuHandler!("toggle-chat");
+    });
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
+    expect(state.chat.toggle).not.toHaveBeenCalled();
+
+    state.navPush.mockClear();
+    act(() => {
+      state.menuHandler!("new-chat");
+    });
+    expect(state.chat.setActiveSession).toHaveBeenCalledWith(null);
+    expect(state.chat.startNewChat).not.toHaveBeenCalled();
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
   });
 });

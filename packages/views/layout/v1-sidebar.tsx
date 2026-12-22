@@ -71,6 +71,7 @@ import { useTeamAgentStatus } from "./panels/team-status";
 import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
+import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { V1SettingsSidebar } from "./v1-settings-sidebar";
 import {
   DEFAULT_V1_SIDEBAR_PREFS,
@@ -399,12 +400,12 @@ function ProjectCustomizePopover({
 function AgentSidebarRow({
   wsId,
   entry,
-  chatHref,
+  primaryHref,
   profileHref,
 }: {
   wsId: string;
   entry: V1SidebarAgentEntry;
-  chatHref: string;
+  primaryHref: string;
   profileHref: string;
 }) {
   const { t } = useT("layout");
@@ -429,7 +430,7 @@ function AgentSidebarRow({
   return (
     <li className="group/row relative">
       <AppLink
-        href={chatHref}
+        href={primaryHref}
         data-mc="nav-item"
         aria-current={entry.active ? "page" : undefined}
         onContextMenu={rowMenu.openAtPointer}
@@ -491,14 +492,23 @@ function AgentSidebarRow({
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
           <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-48">
-            <DropdownMenuItem onClick={() => push(chatHref)}>
-              <MessageSquare />
-              {t(($) => $.v1.open_chat)}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => push(profileHref)}>
-              {entry.kind === "squad" ? <Users /> : <User />}
-              {t(($) => $.v1.open_profile)}
-            </DropdownMenuItem>
+            {entry.kind === "squad" ? (
+              <DropdownMenuItem onClick={() => push(profileHref)}>
+                <Users />
+                {t(($) => $.v1.open_squad)}
+              </DropdownMenuItem>
+            ) : (
+              <>
+                <DropdownMenuItem onClick={() => push(primaryHref)}>
+                  <MessageSquare />
+                  {t(($) => $.v1.open_chat)}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => push(profileHref)}>
+                  <User />
+                  {t(($) => $.v1.open_profile)}
+                </DropdownMenuItem>
+              </>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => togglePinAgent(wsId, entry.key)}>
               {entry.pinned ? <PinOff /> : <Pin />}
@@ -660,7 +670,9 @@ function V1WorkspaceSidebarContent({
     enabled: !!wsId,
   });
 
-  // Determine active agent/squad key when on /agents/:id, /squads/:id, or /chat?session=...|agent=...
+  // Determine active agent/squad key strictly by target entity so a squad
+  // never steals its leader agent's chat highlight (and two squads with the
+  // same leader remain completely distinct).
   const activeAgentKey = useMemo<V1AgentEntryKey | null>(() => {
     const squadId = routeSegmentAfter(pathname, p.squads());
     if (squadId) return squadEntryKey(squadId);
@@ -671,14 +683,10 @@ function V1WorkspaceSidebarContent({
       const queryAgentId = searchParams.get("agent");
       const resolvedAgentId =
         (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
-      if (resolvedAgentId) {
-        const leaderSquad = squads.find((s) => !s.archived_at && s.leader_id === resolvedAgentId);
-        if (leaderSquad) return squadEntryKey(leaderSquad.id);
-        return agentEntryKey(resolvedAgentId);
-      }
+      if (resolvedAgentId) return agentEntryKey(resolvedAgentId);
     }
     return null;
-  }, [pathname, searchParams, p, sessions, squads]);
+  }, [pathname, searchParams, p, sessions]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
 
@@ -832,11 +840,12 @@ function V1WorkspaceSidebarContent({
                   </li>
                 ) : (
                   visibleAgents.map((entry) => {
-                    const chatHref =
+                    // ChatSession currently keys strictly on agent_id (no squad_id),
+                    // so Squads route to their own squad page instead of colliding
+                    // with their leader agent's 1-on-1 chat history.
+                    const primaryHref =
                       entry.kind === "squad"
-                        ? entry.squad.leader_id
-                          ? chatHrefForAgent(p.chat(), sessions, entry.squad.leader_id)
-                          : p.squadDetail(entry.squad.id)
+                        ? p.squadDetail(entry.squad.id)
                         : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
                     const profileHref =
                       entry.kind === "squad"
@@ -847,7 +856,7 @@ function V1WorkspaceSidebarContent({
                         key={entry.key}
                         wsId={wsId}
                         entry={entry}
-                        chatHref={chatHref}
+                        primaryHref={primaryHref}
                         profileHref={profileHref}
                       />
                     );
@@ -965,10 +974,13 @@ function V1WorkspaceSidebarContent({
             ) : null}
           </section>
         ) : null}
+      </nav>
 
-        {/* Secondary Workbench Base (2B: below Agents & Projects) */}
+      {/* Pinned lower anchor: Workbench base (2B, never scrolled off by pinned items)
+          + on-demand anomaly pills + Settings (with quiet quota trigger) + Account */}
+      <div className="mt-auto shrink-0 border-t border-sidebar-border/60 px-2.5 pt-2 pb-2.5">
         {wsId ? (
-          <section className="mt-4 shrink-0" aria-label={t(($) => $.v1.workbench)}>
+          <section className="mb-2 shrink-0" aria-label={t(($) => $.v1.workbench)}>
             <div className="mb-1 flex items-center justify-between px-2">
               <button
                 type="button"
@@ -1042,31 +1054,34 @@ function V1WorkspaceSidebarContent({
             ) : null}
           </section>
         ) : null}
-      </nav>
 
-      {/* Bottom anchor: On-demand anomaly pills + Settings + Account (zero permanent bottom bar) */}
-      <div className="mt-auto shrink-0 space-y-1 px-2.5 pt-2 pb-2.5">
-        {!guest && wsId ? (
-          <div className="space-y-1 empty:hidden">
-            <V1RuntimeAnomalyPill wsId={wsId} />
-            <RealtimeConnectionStatus />
-            <TrialStatus wsId={wsId} />
+        <div className="space-y-1">
+          {!guest && wsId ? (
+            <div className="space-y-1 empty:hidden">
+              <V1RuntimeAnomalyPill wsId={wsId} />
+              <RuntimeQuotaStatus wsId={wsId} variant="v1-anomaly" />
+              <RealtimeConnectionStatus />
+              <TrialStatus wsId={wsId} />
+            </div>
+          ) : null}
+
+          {footerSlot}
+
+          <div className="flex items-center gap-0.5">
+            <AppLink
+              href={p.settings()}
+              data-mc="nav-item"
+              data-slot="v1-settings-entry"
+              className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              <Settings aria-hidden="true" className="size-[15px] shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.settings)}</span>
+            </AppLink>
+            {!guest && wsId ? <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" /> : null}
           </div>
-        ) : null}
 
-        {footerSlot}
-
-        <AppLink
-          href={p.settings()}
-          data-mc="nav-item"
-          data-slot="v1-settings-entry"
-          className="flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-        >
-          <Settings aria-hidden="true" className="size-[15px] shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.settings)}</span>
-        </AppLink>
-
-        {userId ? <AccountMenu variant="row" /> : null}
+          {userId ? <AccountMenu variant="row" /> : null}
+        </div>
       </div>
     </div>
   );
@@ -1149,7 +1164,7 @@ export function V1Sidebar({
         data-state={open ? "expanded" : "collapsed"}
         inert={!open}
         className={cn(
-          "relative hidden h-full shrink-0 justify-end overflow-hidden bg-app-shell md:flex",
+          "relative hidden h-full shrink-0 justify-end overflow-hidden bg-app-shell min-[901px]:flex",
           NAV_COLUMN_MOTION_CLASS,
           open ? "w-(--sidebar-width)" : "w-0",
           className,
@@ -1164,7 +1179,7 @@ export function V1Sidebar({
         </div>
       </aside>
       {open ? (
-        <div className="relative hidden w-0 shrink-0 md:block">
+        <div className="relative hidden w-0 shrink-0 min-[901px]:block">
           <PanelResizeHandle panelRef={sidebarRef} onToggle={toggleSidebar} />
         </div>
       ) : null}
@@ -1172,15 +1187,16 @@ export function V1Sidebar({
   );
 }
 
-/** Single-column drawer version of V1Sidebar for narrow/mobile viewports (< md). */
+/** Single-column drawer version of V1Sidebar for narrow/mobile viewports (<= 900px). */
 export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {}) {
   const { t } = useT("layout");
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
-  const { pathname } = useNavigation();
+  const { pathname, searchParams } = useNavigation();
+  const searchKey = searchParams?.toString() ?? "";
 
   useEffect(() => {
     setOpenMobile(false);
-  }, [pathname, setOpenMobile]);
+  }, [pathname, searchKey, setOpenMobile]);
 
   if (!isCompact) return null;
 

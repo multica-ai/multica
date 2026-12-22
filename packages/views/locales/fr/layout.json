@@ -327,6 +327,9 @@
     "issues_all": "Toutes les tâches",
     "issues_mine": "Mes tâches",
     "issues_views": "Vues",
-    "collapse_sidebar": "Réduire la barre latérale"
+    "collapse_sidebar": "Réduire la barre latérale",
+    "directory_all": "Tous",
+    "open_squad": "Ouvrir l’équipe",
+    "quota_attention": "Quota d’exécution faible"
   }
 }

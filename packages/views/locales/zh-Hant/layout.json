@@ -316,6 +316,9 @@
     "issues_all": "全部任務",
     "issues_mine": "我的任務",
     "issues_views": "檢視",
-    "collapse_sidebar": "收起側欄"
+    "collapse_sidebar": "收起側欄",
+    "directory_all": "全部",
+    "open_squad": "開啟小隊",
+    "quota_attention": "執行額度偏緊"
   }
 }

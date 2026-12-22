@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -9,14 +9,17 @@ import { WorkspaceTrialNotices } from "../billing/trial-notices";
 import { AppearanceSync } from "../common/appearance-sync";
 import { ModalRegistry } from "../modals/registry";
 import { SourceBackfillModal } from "../onboarding";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { AppRail } from "./app-rail";
 import { AppBottomBar } from "./bottom-bar";
 import { AppShellProvider } from "./app-shell-context";
 import { CompactNavSheet } from "./compact-nav-sheet";
 import { DashboardGuard } from "./dashboard-guard";
 import { NavigationProgress } from "./navigation-progress";
+import { KeptRowsRelease } from "./panels/work-panel";
 import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
+import { V1DocsTreeColumn, useV1DocsTreeVisible } from "./v1-docs-tree-column";
 import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
@@ -47,16 +50,42 @@ export function AppShellCard({
   v1?: boolean;
 }) {
   const { open, isCompact } = useSidebar();
+  const docsTreeVisible = useV1DocsTreeVisible();
+  const outerTitleBar = useWindowTitleBar();
+  const contentTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
+  const content = (
+    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+  );
+
   return (
     <main
       data-mc="page"
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border",
-        v1 ? cn("md:mb-2", !open && !isCompact && "md:ml-2") : "md:pointer-coarse:mb-2",
+        "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas",
+        v1
+          ? cn(
+              "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border transition-[margin-left] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none",
+              !open && !isCompact && "min-[901px]:ml-2",
+            )
+          : "md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border md:pointer-coarse:mb-2",
       )}
     >
-      {!v1 && <SpacePanel />}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+      {v1 ? (
+        <>
+          <KeptRowsRelease />
+          <V1DocsTreeColumn />
+        </>
+      ) : (
+        <SpacePanel />
+      )}
+      {v1 && docsTreeVisible ? (
+        <WindowTitleBarProvider value={contentTitleBar}>{content}</WindowTitleBarProvider>
+      ) : (
+        content
+      )}
     </main>
   );
 }
@@ -64,11 +93,12 @@ export function AppShellCard({
 function DashboardShellBody({
   children,
   extra,
+  v1Enabled,
 }: {
   children: ReactNode;
   extra?: ReactNode;
+  v1Enabled: boolean;
 }) {
-  const v1Enabled = useCurrentWorkspace()?.feature_flags?.[MULTICA_V1_FLAG] === true;
   return (
     <AppShellProvider v1Enabled={v1Enabled}>
       <ShellRouteDataPrefetch>
@@ -101,6 +131,32 @@ function DashboardShellBody({
   );
 }
 
+function DashboardShellFrame({
+  children,
+  extra,
+}: {
+  children: ReactNode;
+  extra?: ReactNode;
+}) {
+  const v1Enabled = useCurrentWorkspace()?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  return (
+    <SidebarProvider
+      data-app-shell=""
+      compactBreakpoint={v1Enabled ? 901 : undefined}
+      className={cn(
+        "h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)]",
+        v1Enabled
+          ? "min-[901px]:bg-app-shell min-[901px]:[--sidebar-wrapper-fill:var(--app-shell)]"
+          : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
+      )}
+    >
+      <DashboardShellBody extra={extra} v1Enabled={v1Enabled}>
+        {children}
+      </DashboardShellBody>
+    </SidebarProvider>
+  );
+}
+
 export function DashboardLayout({
   children,
   extra,
@@ -120,16 +176,7 @@ export function DashboardLayout({
           )
         }
       >
-        {/* Fills the screen with its content inside the safe area, so the
-            strips match what borders them: the card below `md`, where it is
-            the whole window, the app shell from `md` up. `data-app-shell`
-            lifts the body's side insets (apps/web/app/globals.css). */}
-        <SidebarProvider
-          data-app-shell=""
-          className="h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)] md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]"
-        >
-          <DashboardShellBody extra={extra}>{children}</DashboardShellBody>
-        </SidebarProvider>
+        <DashboardShellFrame extra={extra}>{children}</DashboardShellFrame>
       </DashboardGuard>
     </>
   );

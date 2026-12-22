@@ -29,13 +29,16 @@ import {
   AppShellProvider,
   CompactNavSheet,
   GlobalShortcuts,
+  KeptRowsRelease,
   NavigationProgress,
   ShellRouteDataPrefetch,
   SpacePanel,
   V1CompactNavSheet,
+  V1DocsTreeColumn,
   V1Sidebar,
   openCreateIssueForPath,
   useAppShell,
+  useV1DocsTreeVisible,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
@@ -55,6 +58,7 @@ import { useT } from "@multica/views/i18n";
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
+  setDesktopV1SingleTabMode,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
@@ -183,32 +187,55 @@ function MainCanvas({
   railMounted,
   showWorkspaceLoading,
   v1 = false,
+  v1TitleBarOverlay = false,
+  rightPaneTitleBar,
 }: {
   children: React.ReactNode;
   railMounted: boolean;
   showWorkspaceLoading: boolean;
   v1?: boolean;
+  v1TitleBarOverlay?: boolean;
+  rightPaneTitleBar?: { leadingInset?: number | null } | null;
 }) {
   const { open, isCompact } = useSidebar();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
   const hugSidebar = v1 ? railMounted && open && !isCompact : railMounted && !isCompact;
 
+  const content = (
+    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      {children}
+    </div>
+  );
+
   return (
     <div
       data-slot="main-canvas"
       data-mc="page"
+      data-v1-titlebar-overlay={v1 && v1TitleBarOverlay ? "true" : undefined}
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
+        v1 && "transition-[margin-left] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none",
         hugSidebar ? "ml-0" : "ml-2",
         v1 ? "my-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {children}
-      </div>
+      {railMounted && v1 && (
+        <>
+          <KeptRowsRelease />
+          <V1DocsTreeColumn />
+        </>
+      )}
+      {railMounted && v1 && docsTreeVisible ? (
+        <WindowTitleBarProvider value={rightPaneTitleBar ?? null}>
+          {content}
+        </WindowTitleBarProvider>
+      ) : (
+        content
+      )}
       {reduceMotion ? (
         showWorkspaceLoading && (
           <WorkspaceLoadingCurtain label={loadingLabel} reduceMotion />
@@ -233,21 +260,27 @@ function MainCanvas({
  * no tab bar, no bottom bar, no floating quick chat. When the single V1
  * sidebar is expanded, native window controls + Back/Forward + sidebar toggle
  * live in its top row and the canvas PageHeader becomes a clean drag region;
- * when collapsed or compact, WindowToolbar floats at top-left and PageHeader
- * shifts past it via WindowTitleBarProvider.
+ * when collapsed or compact, WindowToolbar floats at top-left on EVERY OS
+ * (including Linux and macOS fullscreen) and PageHeader/PanelHeader always
+ * shift past it via WindowTitleBarProvider. On Windows titleBarOverlay,
+ * `data-v1-titlebar-overlay` reserves trailing clearance for caption buttons.
  */
 function DesktopV1ShellBody({ slug }: { slug: string }) {
   const { open, isCompact } = useSidebar();
-  const { toolbarWidth, rendererOwnsTitleBar } = useWindowChrome();
+  const { toolbarWidth, rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
   const sidebarExpanded = open && !isCompact;
   const titleBar = useMemo(
     () =>
-      !rendererOwnsTitleBar
-        ? null
-        : sidebarExpanded
+      !sidebarExpanded
+        ? { leadingInset: toolbarWidth }
+        : rendererOwnsTitleBar
           ? { leadingInset: null }
-          : { leadingInset: toolbarWidth },
+          : null,
     [rendererOwnsTitleBar, sidebarExpanded, toolbarWidth],
+  );
+  const rightPaneTitleBar = useMemo(
+    () => (rendererOwnsTitleBar ? { leadingInset: null } : null),
+    [rendererOwnsTitleBar],
   );
 
   return (
@@ -260,7 +293,13 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
       <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
       <div className="flex flex-1 min-w-0 flex-col">
         <WindowTitleBarProvider value={titleBar}>
-          <MainCanvas railMounted showWorkspaceLoading={!slug} v1>
+          <MainCanvas
+            railMounted
+            showWorkspaceLoading={!slug}
+            v1
+            v1TitleBarOverlay={hasTitleBarOverlay}
+            rightPaneTitleBar={rightPaneTitleBar}
+          >
             <NavigationProgress />
             <WorkspaceTrialNotices />
             <TabContent />
@@ -353,14 +392,15 @@ function DesktopAppMenuBridge({
   const { toggleSidebar } = useSidebar();
   const shell = useAppShell();
   const toggleNav = shell?.toggleNav ?? toggleSidebar;
+  const v1Enabled = shell?.v1Enabled ?? false;
   const navigation = useNavigation();
   const workspace = useCurrentWorkspace();
   const guestRef = useRef(false);
   if (!workspace?.id) guestRef.current = false;
   const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
 
-  const depsRef = useRef({ navigation, toggleNav, workspacePaths, onOpenDaemonLogs });
-  depsRef.current = { navigation, toggleNav, workspacePaths, onOpenDaemonLogs };
+  const depsRef = useRef({ navigation, toggleNav, v1Enabled, workspacePaths, onOpenDaemonLogs });
+  depsRef.current = { navigation, toggleNav, v1Enabled, workspacePaths, onOpenDaemonLogs };
 
   useEffect(() => {
     return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
@@ -368,11 +408,13 @@ function DesktopAppMenuBridge({
       const {
         navigation: nav,
         toggleNav: toggle,
+        v1Enabled: isV1,
         workspacePaths: p,
         onOpenDaemonLogs: openLogs,
       } = depsRef.current;
       const canUseFloatingChat = () =>
         !isGuest &&
+        !isV1 &&
         canUseFloatingChatSurface(
           useChatStore.getState().floatingChatEnabled,
           nav.pathname,
@@ -380,6 +422,7 @@ function DesktopAppMenuBridge({
         );
       switch (command) {
         case "new-tab": {
+          if (isV1) return;
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;
           if (!activeSlug) return;
           const tabId = useTabStore
@@ -389,6 +432,7 @@ function DesktopAppMenuBridge({
           return;
         }
         case "reopen-closed-tab":
+          if (isV1) return;
           useTabStore.getState().reopenClosedTab();
           return;
         case "new-issue":
@@ -397,6 +441,13 @@ function DesktopAppMenuBridge({
           }
           return;
         case "new-chat":
+          if (isV1) {
+            if (!isGuest) {
+              useChatStore.getState().setActiveSession(null);
+              nav.push(p.chat());
+            }
+            return;
+          }
           if (canUseFloatingChat()) {
             useChatStore.getState().startNewChat();
           }
@@ -414,6 +465,10 @@ function DesktopAppMenuBridge({
           dispatchSyntheticShortcut(document, getShortcut("toggleRightSidebar"));
           return;
         case "toggle-chat":
+          if (isV1) {
+            if (!isGuest) nav.push(p.chat());
+            return;
+          }
           if (canUseFloatingChat()) {
             useChatStore.getState().toggle();
           }
@@ -599,6 +654,11 @@ export function DesktopShell() {
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
   const v1Enabled = activeWorkspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  setDesktopV1SingleTabMode(v1Enabled);
+  useEffect(() => {
+    setDesktopV1SingleTabMode(v1Enabled);
+    return () => setDesktopV1SingleTabMode(false);
+  }, [v1Enabled]);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
 
   return (
@@ -630,6 +690,7 @@ export function DesktopShell() {
               50px under this one (MUL-6218). */}
           <SidebarProvider
             hasExternalTrigger
+            compactBreakpoint={v1Enabled ? 901 : undefined}
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
             <UpdatePromptProvider>

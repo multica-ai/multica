@@ -28,12 +28,19 @@ const WIDTH_CLASS: Record<PanelWidth, string> = {
 export function ListColumn({
   collapsed = false,
   width = "nav",
+  onToggle: onToggleProp,
   className,
   innerClassName,
   children,
 }: {
   collapsed?: boolean;
   width?: PanelWidth;
+  /**
+   * Click action on the resize divider. Omit for the shell's default
+   * `toggleNav`; pass `null` to keep drag-resizing without collapsing a
+   * parent sidebar on click.
+   */
+  onToggle?: (() => void) | null;
   className?: string;
   innerClassName?: string;
   children: React.ReactNode;
@@ -42,7 +49,10 @@ export function ListColumn({
   const sidebar = useSidebarSafe();
   const shell = useAppShell();
   const reduceMotion = useReducedMotion();
-  const onToggle = shell?.toggleNav ?? sidebar?.toggleSidebar;
+  const onToggle =
+    onToggleProp === undefined
+      ? (shell?.toggleNav ?? sidebar?.toggleSidebar)
+      : (onToggleProp ?? undefined);
   // Hovering this space's rail item while collapsed floats the column itself
   // over the page. Only the inner box moves, so the column keeps its width
   // (no collapse motion) and the list keeps its state.
@@ -111,7 +121,7 @@ export function ListColumn({
           {children}
         </motion.div>
       </aside>
-      {!collapsed && sidebar && !sidebar.isCompact && onToggle && (
+      {!collapsed && sidebar && !sidebar.isCompact && (onToggle || onToggleProp === null) && (
         <div className="relative w-0 shrink-0">
           <PanelResizeHandle panelRef={ref} onToggle={onToggle} width={width} />
         </div>

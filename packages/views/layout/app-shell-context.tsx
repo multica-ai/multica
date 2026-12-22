@@ -70,9 +70,9 @@ export function AppShellProvider({
 }) {
   const { pathname, searchParams } = useNavigation();
   const sidebar = useSidebarSafe();
-  const navSpace = spaceForPath(pathname);
+  const navSpace = spaceForPath(pathname ?? "");
   const space = renderedPathname ? spaceForPath(renderedPathname) : navSpace;
-  const workspaceSlug = pathname.split("/").filter(Boolean)[0] ?? "";
+  const workspaceSlug = (pathname ?? "").split("/").filter(Boolean)[0] ?? "";
   const search = searchParams?.toString() ?? "";
   // Keyed by `${workspaceSlug}/${space}`. The fragment is left out so a
   // comment deep link is not replayed on every return to the space.

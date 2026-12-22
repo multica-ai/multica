@@ -327,6 +327,9 @@
     "issues_all": "Todas as tarefas",
     "issues_mine": "Minhas tarefas",
     "issues_views": "Visualizações",
-    "collapse_sidebar": "Recolher barra lateral"
+    "collapse_sidebar": "Recolher barra lateral",
+    "directory_all": "Todos",
+    "open_squad": "Abrir esquadrão",
+    "quota_attention": "Cota de ambiente baixa"
   }
 }

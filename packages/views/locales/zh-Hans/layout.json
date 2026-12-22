@@ -316,6 +316,9 @@
     "issues_all": "全部任务",
     "issues_mine": "我的任务",
     "issues_views": "视图",
-    "collapse_sidebar": "收起侧栏"
+    "collapse_sidebar": "收起侧栏",
+    "directory_all": "全部",
+    "open_squad": "打开小队",
+    "quota_attention": "运行额度偏紧"
   }
 }

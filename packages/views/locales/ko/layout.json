@@ -316,6 +316,9 @@
     "issues_all": "모든 이슈",
     "issues_mine": "내 이슈",
     "issues_views": "보기",
-    "collapse_sidebar": "사이드바 접기"
+    "collapse_sidebar": "사이드바 접기",
+    "directory_all": "전체",
+    "open_squad": "스쿼드 열기",
+    "quota_attention": "런타임 할당량 부족"
   }
 }

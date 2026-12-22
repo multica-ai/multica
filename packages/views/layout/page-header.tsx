@@ -74,7 +74,15 @@ export function CollapsedNavTrigger() {
         ? sidebar.state === "collapsed"
         : shell.listCollapsed
       : false;
-  const className = v1Enabled || shell ? (collapsed ? undefined : "md:hidden") : "lg:hidden";
+  const className = v1Enabled
+    ? collapsed
+      ? undefined
+      : "min-[901px]:hidden"
+    : shell
+      ? collapsed
+        ? undefined
+        : "md:hidden"
+      : "lg:hidden";
   return (
     <SidebarTrigger
       className={className}

@@ -316,6 +316,9 @@
     "issues_all": "すべてのイシュー",
     "issues_mine": "自分のイシュー",
     "issues_views": "ビュー",
-    "collapse_sidebar": "サイドバーを折りたたむ"
+    "collapse_sidebar": "サイドバーを折りたたむ",
+    "directory_all": "すべて",
+    "open_squad": "スクワッドを開く",
+    "quota_attention": "ランタイム使用枠が残りわずか"
   }
 }

@@ -164,6 +164,7 @@ function SidebarProvider({
   open: openProp,
   onOpenChange: setOpenProp,
   hasExternalTrigger = false,
+  compactBreakpoint,
   className,
   style,
   children,
@@ -181,8 +182,13 @@ function SidebarProvider({
    * forgets leaves a collapsed nav with no way back.
    */
   hasExternalTrigger?: boolean
+  /**
+   * Optional viewport width (exclusive) below which the sidebar renders as a
+   * compact overlay drawer. Defaults to the standard `md` (768px) breakpoint.
+   */
+  compactBreakpoint?: number
 }) {
-  const isCompact = useIsCompact()
+  const isCompact = useIsCompact(compactBreakpoint)
   const [openMobile, setOpenMobile] = React.useState(false)
 
   const [width, commitWidth, widthStored] = useStoredWidth(
@@ -235,8 +241,12 @@ function SidebarProvider({
     latest.current = { open, setOpen }
   })
   const parkedOpenRef = React.useRef<boolean | null>(null)
+  const autoCollapseQuery =
+    compactBreakpoint && compactBreakpoint > 768 && compactBreakpoint < 1024
+      ? `(min-width: ${compactBreakpoint}px) and (max-width: 1023px)`
+      : SIDEBAR_AUTO_COLLAPSE_QUERY
   React.useEffect(() => {
-    const mql = window.matchMedia(SIDEBAR_AUTO_COLLAPSE_QUERY)
+    const mql = window.matchMedia(autoCollapseQuery)
     const apply = (matches: boolean) => {
       if (matches) {
         if (parkedOpenRef.current !== null) return
@@ -251,7 +261,7 @@ function SidebarProvider({
     const onChange = (e: MediaQueryListEvent) => apply(e.matches)
     mql.addEventListener("change", onChange)
     return () => mql.removeEventListener("change", onChange)
-  }, [])
+  }, [autoCollapseQuery])
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
