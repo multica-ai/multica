@@ -419,6 +419,12 @@
     "running_agents_pill_other": "{{count}} tâches en cours",
     "running_agents_title": "En cours dans ce projet",
     "running_agents_agents_one": "{{count}} agent",
-    "running_agents_agents_other": "{{count}} agents"
+    "running_agents_agents_other": "{{count}} agents",
+    "compact_context_action": "Organiser le contexte",
+    "compact_context_running": "Organisation du contexte...",
+    "compact_context_done": "Contexte antérieur organisé. Les prochaines réponses continueront dans une nouvelle session.",
+    "compact_context_already": "Le contexte est déjà à jour.",
+    "compact_context_busy": "Attendez la fin de la réponse en cours avant d’organiser le contexte.",
+    "compact_context_failed": "Impossible d’organiser le contexte. Réessayez."
   }
 }

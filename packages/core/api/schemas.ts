@@ -2128,6 +2128,13 @@ export const ProjectCheckinStatusSchema = z.object({
   overdue: z.boolean().catch(false),
 });
 
+export const CompactProjectChatResponseSchema = z.object({
+  compacted: z.boolean().catch(false),
+  already_compact: z.boolean().catch(false),
+  summary_updated: z.boolean().catch(false),
+  notice_message: ChatMessageSchema.nullable().optional().catch(undefined),
+}).loose();
+
 export const ProjectActivityPageSchema = z.object({
   entries: z.array(z.object({
     id: z.string(),
