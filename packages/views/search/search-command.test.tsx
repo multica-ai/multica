@@ -2461,9 +2461,9 @@ describe("SearchCommand", () => {
       renderSearch();
 
       await user.type(input(), "API token");
-      expect(renderedValues()).toContain("setting:tokens");
+      expect(renderedValues()).toContain("setting:access#tokens");
       fireEvent.keyDown(input(), { key: "Enter" });
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=tokens");
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=access&section=tokens");
 
       act(() => useSearchStore.getState().setOpen(true));
       mockPush.mockClear();
@@ -2832,7 +2832,7 @@ describe("SearchCommand", () => {
       await user.type(zhInput, "Git");
       const group = await screen.findByRole("group", { name: "设置" });
       expect(within(group).getByText("设置 › 个人资料")).toBeInTheDocument();
-      expect(within(group).getAllByText("设置 › 代码").length).toBeGreaterThanOrEqual(2);
+      expect(within(group).getAllByText("设置 › 代码托管").length).toBeGreaterThanOrEqual(2);
 
       // Searching "通知" keeps Inbox page as Enter target ahead of Notifications settings.
       await user.clear(zhInput);

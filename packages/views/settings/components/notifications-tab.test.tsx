@@ -127,8 +127,8 @@ describe("Inbox notification settings", () => {
   it("explains how notifications leave the Inbox, with a way to the archived ones", () => {
     renderTab();
     const leaving = screen.getByRole("region", { name: "Leaving the Inbox" });
-    expect(leaving).toHaveTextContent("Reading a notification doesn't take it out of the Inbox.");
     expect(leaving).toHaveTextContent("Only your own actions count.");
+    expect(within(leaving).queryByText("Manually")).toBeNull();
     expect(within(leaving).getByRole("link", { name: "View archived" })).toHaveAttribute(
       "href",
       "/acme/inbox?view=archived",
