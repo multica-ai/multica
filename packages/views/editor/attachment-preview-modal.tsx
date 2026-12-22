@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -593,9 +594,8 @@ export function AttachmentPreviewModal({
     if (open && !inline && !hidden) panelRef.current?.focus({ preventScroll: true });
   }, [open, inline, hidden]);
 
-  useEffect(() => {
-    if (!open || hidden) return;
-    const handler = (e: KeyboardEvent) => {
+  const handleKey = useCallback(
+    (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       // The conversation and its editor stay interactive beside a preview.
       if (inline && e.target instanceof Element) {
@@ -644,10 +644,26 @@ export function AttachmentPreviewModal({
         e.preventDefault();
         onNext();
       }
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [open, onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline, hidden]);
+    },
+    [onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline],
+  );
+
+  useEffect(() => {
+    if (!open || hidden) return;
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [open, hidden, handleKey]);
+
+  // The viewer is the top layer, so an Escape it handles must end here. It is
+  // often opened from inside a dialog (an attachment in the create-issue
+  // editor): that dialog dismisses on Escape both from its React `onKeyDown`
+  // and from a `document` listener registered before ours, so without this
+  // one press would close the dialog, and the viewer with it.
+  const handlePanelKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.defaultPrevented) return;
+    handleKey(e.nativeEvent);
+    if (e.nativeEvent.defaultPrevented) e.stopPropagation();
+  };
 
   const kind = state.kind;
 
@@ -727,6 +743,7 @@ export function AttachmentPreviewModal({
           aria-modal={inline ? undefined : true}
           aria-keyshortcuts={dockShortcuts || undefined}
           aria-label={state.filename}
+          onKeyDown={handlePanelKeyDown}
           inert={hidden}
           aria-hidden={hidden || undefined}
           style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
