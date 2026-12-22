@@ -67,6 +67,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { useV1DocsTreeVisible } from "../../layout/v1-docs-tree-column";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import { useT, useTimeAgo } from "../../i18n";
@@ -248,6 +249,7 @@ function DocPageSkeleton({
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const summary = tree?.docs.find((d) => d.id === docId);
   const ancestors = folderAncestry(tree?.folders ?? [], summary?.folderId ?? null);
@@ -255,6 +257,7 @@ function DocPageSkeleton({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <BreadcrumbHeader
+        leading={docsTreeVisible ? false : undefined}
         segments={[
           {
             href: p.docs(),
@@ -324,6 +327,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
   const { getActorName } = useActorName();
   const timeAgo = useTimeAgo();
@@ -558,6 +562,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   return (
     <div className="flex h-full min-h-0 flex-col" data-doc-mode={settledMode}>
       <BreadcrumbHeader
+        leading={docsTreeVisible ? false : undefined}
         segments={[
           {
             href: p.docs(),

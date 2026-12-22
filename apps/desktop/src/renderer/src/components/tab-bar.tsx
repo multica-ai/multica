@@ -96,9 +96,11 @@ function getTabScrollTarget(
   scroller: HTMLDivElement,
   tab: HTMLElement,
 ): number {
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+  if (maxScrollLeft <= 1) return 0;
+
   const scrollerRect = scroller.getBoundingClientRect();
   const tabRect = tab.getBoundingClientRect();
-  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
   const hasHiddenLeft = scroller.scrollLeft > 1;
   const hasHiddenRight = scroller.scrollLeft < maxScrollLeft - 1;
   const visibleLeft =
@@ -127,7 +129,7 @@ function keepTabVisible(
 ) {
   if (!scroller) return;
   const tab = getTabElement(scroller, tabId);
-  if (!tab) return;
+  if (!tab || tab.hasAttribute("inert")) return;
 
   const target = getTabScrollTarget(scroller, tab);
   if (Math.abs(target - scroller.scrollLeft) <= 1) return;
@@ -147,6 +149,7 @@ function SortableTabItem({
   canCloseRight,
   isNew,
   shouldReduceMotion,
+  v1 = false,
 }: {
   tab: Tab;
   isActive: boolean;
@@ -160,6 +163,7 @@ function SortableTabItem({
   canCloseRight: boolean;
   isNew: boolean;
   shouldReduceMotion: boolean;
+  v1?: boolean;
 }) {
   const { t } = useT("settings");
   const setActiveTab = useTabStore((s) => s.setActiveTab);
@@ -399,13 +403,21 @@ function SortableTabItem({
       exit={
         shouldReduceMotion
           ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              width: 0,
-              minWidth: 0,
-              opacity: 0,
-              marginRight: -TAB_GAP_PX,
-              transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
-            }
+          : v1
+            ? {
+                width: 0,
+                minWidth: 0,
+                paddingRight: 0,
+                opacity: 0,
+                transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
+              }
+            : {
+                width: 0,
+                minWidth: 0,
+                opacity: 0,
+                marginRight: -TAB_GAP_PX,
+                transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
+              }
       }
       data-tab-frame
       data-tab-id={tab.id}
@@ -413,8 +425,10 @@ function SortableTabItem({
       data-active={isActive ? "true" : "false"}
       data-pinned={tab.pinned ? "true" : "false"}
       className={cn(
-        "h-full w-56 min-w-32",
+        "h-full",
+        v1 ? "w-[230px] min-w-[134px] pr-1.5" : "w-56 min-w-32",
         isActive && "z-10",
+        isEntering && "overflow-hidden",
         !isPresent && "pointer-events-none overflow-hidden",
       )}
     >
@@ -425,15 +439,21 @@ function SortableTabItem({
         transition={{ duration: isEntering ? 0.18 : 0, ease: TAB_ENTRY_EASE }}
         onAnimationComplete={() => setIsEntering(false)}
       >
-        {/* Every tab sits quietly in the shell title bar as a borderless tonal
-            pill so it never stacks a second framed box above the canvas hairline. */}
+        {/* V1 lifts the active tab into a crisp canvas-matched surface pill flush
+            with MainCanvas and gives inactive tabs a soft tinted surface so each
+            tab reads clearly against the top bar; legacy shell keeps the borderless
+            tonal pill. */}
         <span
           aria-hidden
           className={cn(
             "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
             isActive
-              ? "bg-sidebar-accent"
-              : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
+              ? v1
+                ? "bg-page-canvas shadow-surface ring-hairline ring-page-border"
+                : "bg-sidebar-accent"
+              : v1
+                ? "bg-page-canvas/55 group-hover/tab:bg-page-canvas/85"
+                : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
             isDragging && "opacity-60",
           )}
         />
@@ -636,7 +656,7 @@ function NewTabButton() {
   );
 }
 
-export function TabBar() {
+export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
   const group = useActiveGroup();
   const moveTab = useTabStore((s) => s.moveTab);
   const activeWorkspaceSlug = useTabStore((s) => s.activeWorkspaceSlug);
@@ -746,7 +766,12 @@ export function TabBar() {
   };
 
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1.5 px-2">
+    <div
+      className={cn(
+        "flex h-full min-w-0 max-w-full items-center justify-start",
+        v1 ? "w-fit gap-0 pl-0 pr-2" : "w-full gap-1.5 px-2",
+      )}
+    >
       <div className="relative flex h-full min-w-0 flex-1 items-center">
         <DndContext
           sensors={sensors}
@@ -758,7 +783,10 @@ export function TabBar() {
           <div
             ref={tabScrollRef}
             data-tab-scroll-container
-            className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-px"
+            className={cn(
+              "no-scrollbar flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain px-px",
+              v1 ? "gap-0" : "gap-1.5",
+            )}
             style={tabFadeStyle}
           >
             <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
@@ -778,6 +806,7 @@ export function TabBar() {
                       )}
                       isNew={addedTabIdSet.has(tab.id)}
                       shouldReduceMotion={shouldReduceMotion}
+                      v1={v1}
                     />,
                   ];
                   if (tab.pinned && index === pinnedCount - 1 && unpinnedCount > 0) {
@@ -785,7 +814,10 @@ export function TabBar() {
                       <div
                         key="__pinned-divider__"
                         aria-hidden
-                        className="h-4 w-px shrink-0 bg-surface-border"
+                        className={cn(
+                          "h-4 w-px shrink-0 bg-surface-border",
+                          v1 && "mr-1.5",
+                        )}
                       />,
                     );
                   }

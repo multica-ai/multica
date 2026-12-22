@@ -3,7 +3,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
-import { AppWindow, Check, Link2, Mail, Pin, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -131,7 +131,13 @@ function OtherWindowMarker() {
  * items or an invitation waits; the current workspace's unread shows on the
  * Inbox space instead.
  */
-export function RailWorkspaces() {
+export function RailWorkspaces({
+  variant = "tile",
+  className,
+}: {
+  variant?: "tile" | "row";
+  className?: string;
+} = {}) {
   const { t } = useT("layout");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
@@ -168,25 +174,62 @@ export function RailWorkspaces() {
           }
         }}
       >
-        <TooltipHint label={current.name} side="right">
+        {variant === "row" ? (
           <DropdownMenuTrigger
             aria-label={label}
+            title={current.name}
             onContextMenu={tileMenu.openAtPointer}
-            className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-md))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <WorkspaceAvatar
-              name={current.name}
-              avatarUrl={current.avatar_url}
-              size="md"
-              radius="md"
-              className="border-surface-border bg-surface-raised text-foreground"
-            />
-            {(otherUnread || invitations.length > 0) && (
-              <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+            className={cn(
+              "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-nav-item px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              className,
             )}
+          >
+            <span className="relative inline-flex shrink-0">
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="sm"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+            </span>
+            <span className="min-w-0 truncate text-body font-medium text-foreground">
+              {current.name}
+            </span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
           </DropdownMenuTrigger>
-        </TooltipHint>
-        <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64">
+        ) : (
+          <TooltipHint label={current.name} side="right">
+            <DropdownMenuTrigger
+              aria-label={label}
+              onContextMenu={tileMenu.openAtPointer}
+              className={cn(
+                "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-md))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+                className,
+              )}
+            >
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="md"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+            </DropdownMenuTrigger>
+          </TooltipHint>
+        )}
+        <DropdownMenuContent
+          side={variant === "row" ? "bottom" : "right"}
+          align="start"
+          sideOffset={variant === "row" ? 6 : 10}
+          className="w-64"
+        >
           <DropdownMenuGroup className="max-h-80 overflow-y-auto">
             <DropdownMenuLabel className="text-caption text-muted-foreground">
               {t(($) => $.sidebar.workspaces_label)}

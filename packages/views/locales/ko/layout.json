@@ -292,5 +292,33 @@
     "copy_table": "표 복사",
     "copied": "복사했습니다",
     "copy_failed": "복사하지 못했습니다"
+  },
+  "v1": {
+    "search_placeholder": "검색 또는 이동...",
+    "workbench": "워크벤치",
+    "automation": "자동화",
+    "all_agents": "모든 에이전트",
+    "all_projects": "모든 프로젝트",
+    "squad_badge": "스쿼드",
+    "back_to_workspace": "워크스페이스로 돌아가기",
+    "settings_capabilities": "기능 및 인프라",
+    "pin_to_sidebar": "사이드바에 고정",
+    "unpin_from_sidebar": "고정 해제",
+    "hide_from_sidebar": "사이드바에서 숨기기",
+    "show_in_sidebar": "사이드바에 표시",
+    "customize_agents": "에이전트 표시 관리",
+    "customize_projects": "프로젝트 표시 관리",
+    "visible_count": "기본 표시 개수",
+    "open_profile": "프로필 열기",
+    "open_chat": "채팅 열기",
+    "no_agents": "에이전트가 없습니다",
+    "no_projects": "프로젝트가 없습니다",
+    "issues_all": "모든 이슈",
+    "issues_mine": "내 이슈",
+    "issues_views": "보기",
+    "collapse_sidebar": "사이드바 접기",
+    "directory_all": "전체",
+    "open_squad": "스쿼드 열기",
+    "quota_attention": "런타임 할당량 부족"
   }
 }

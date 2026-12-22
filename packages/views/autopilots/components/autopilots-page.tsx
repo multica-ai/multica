@@ -35,6 +35,7 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { V1AutomationTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -472,6 +473,7 @@ function AutopilotList() {
         }
         tools={
           <>
+            <V1AutomationTabs />
             <AutopilotFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}

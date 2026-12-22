@@ -303,5 +303,33 @@
     "copy_table": "Copiar tabla",
     "copied": "Copiado",
     "copy_failed": "No se pudo copiar"
+  },
+  "v1": {
+    "search_placeholder": "Buscar o ir a...",
+    "workbench": "Espacio base",
+    "automation": "Automatización",
+    "all_agents": "Todos los agentes",
+    "all_projects": "Todos los proyectos",
+    "squad_badge": "Equipo",
+    "back_to_workspace": "Volver al espacio",
+    "settings_capabilities": "Capacidades e infra",
+    "pin_to_sidebar": "Fijar en la barra lateral",
+    "unpin_from_sidebar": "Desfijar de la barra lateral",
+    "hide_from_sidebar": "Ocultar de la barra lateral",
+    "show_in_sidebar": "Mostrar en la barra lateral",
+    "customize_agents": "Personalizar agentes",
+    "customize_projects": "Personalizar proyectos",
+    "visible_count": "Mostrados por defecto",
+    "open_profile": "Abrir perfil",
+    "open_chat": "Abrir chat",
+    "no_agents": "Aún no hay agentes",
+    "no_projects": "Aún no hay proyectos",
+    "issues_all": "Todas las tareas",
+    "issues_mine": "Mis tareas",
+    "issues_views": "Vistas",
+    "collapse_sidebar": "Contraer barra lateral",
+    "directory_all": "Todos",
+    "open_squad": "Abrir equipo",
+    "quota_attention": "Cuota de entorno baja"
   }
 }

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import type { AgentTask, InboxItem } from "@multica/core/types";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
+import { AppShellProvider } from "../../layout/app-shell-context";
 import { CollapsedNavTrigger } from "../../layout/page-header";
 import { useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
@@ -71,6 +72,7 @@ vi.mock("@multica/core/permissions", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "work",
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
@@ -1535,5 +1537,32 @@ describe("InboxPage", () => {
     // Only the 1 unread row is listed under the filter, but archive-all affects all 3 active rows.
     expect(screen.getAllByTestId("row")).toHaveLength(1);
     expect(archiveAllDialogProps.count).toBe(3);
+  });
+
+  it("renders the wide-screen notification list beside detail under Multica 1.0 so all notifications stay selectable", () => {
+    reset();
+    layout.width = DESKTOP;
+    searchParams = new URLSearchParams("issue=issue-a");
+    listData.active = [
+      item({ id: "inbox-a", issue_id: "issue-a", title: "First notification", read: false }),
+      item({ id: "inbox-b", issue_id: "issue-b", title: "Second notification", read: false }),
+    ];
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="v1-inbox-split"]')).not.toBeNull();
+    const rows = screen.getAllByTestId("row");
+    expect(rows).toHaveLength(2);
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-a");
+
+    fireEvent.click(rows[1]!);
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("issue=issue-b"));
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-b");
   });
 });

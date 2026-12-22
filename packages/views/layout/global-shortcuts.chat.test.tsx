@@ -4,6 +4,7 @@ import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useRef } from "react";
 import { useChatInputFocus } from "../chat/components/use-chat-input-focus";
+import { AppShellProvider } from "./app-shell-context";
 import { GlobalShortcuts } from "./global-shortcuts";
 
 // The floating chat overlay is reachable from the keyboard (MUL-5522). What
@@ -16,6 +17,7 @@ const h = vi.hoisted(() => ({
     activeSessionId: null as string | null,
     toggle: vi.fn(),
     setOpen: vi.fn(),
+    setActiveSession: vi.fn(),
     startNewChat: vi.fn(),
   },
   navigation: { pathname: "/acme/issues", push: vi.fn() },
@@ -40,6 +42,7 @@ vi.mock("@multica/core/modals", () => ({
 }));
 vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => h.guest }));
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "work",
   useCurrentWorkspace: () => ({ id: "ws-1" }),
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
@@ -58,6 +61,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
   useSidebar: () => ({ toggleSidebar: h.toggleSidebar }),
+  useSidebarSafe: () => ({ toggleSidebar: h.toggleSidebar, open: true, isCompact: false, setOpen: vi.fn() }),
 }));
 vi.mock("../navigation", () => ({ useNavigation: () => h.navigation }));
 vi.mock("@multica/core/command-bar", () => ({
@@ -335,6 +339,38 @@ describe("new chat shortcut", () => {
     h.chat.floatingChatEnabled = false;
     render(<GlobalShortcuts />);
     expect(pressNewChat()).toBe(false);
+    expect(h.chat.startNewChat).not.toHaveBeenCalled();
+  });
+
+  it("routes toggleChat and newChat directly to the visible Chat page under Multica 1.0", () => {
+    h.chat.toggle.mockClear();
+    h.chat.startNewChat.mockClear();
+    h.chat.setActiveSession.mockClear();
+    h.navigation.push.mockClear();
+    h.navigation.pathname = "/acme/issues";
+
+    render(
+      <AppShellProvider v1Enabled>
+        <GlobalShortcuts />
+      </AppShellProvider>,
+    );
+
+    // With no active session, Mod+J opens Chat straight into a ready composer (?new=1).
+    expect(pressToggleChat()).toBe(true);
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?new=1");
+    expect(h.chat.toggle).not.toHaveBeenCalled();
+
+    // With an active session, Mod+J resumes that session.
+    h.chat.activeSessionId = "sess-42";
+    h.navigation.push.mockClear();
+    expect(pressToggleChat()).toBe(true);
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?session=sess-42");
+
+    // Shift+Mod+J always clears active session and lands straight in a new composer.
+    h.navigation.push.mockClear();
+    expect(pressNewChat()).toBe(true);
+    expect(h.chat.setActiveSession).toHaveBeenCalledWith(null);
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?new=1");
     expect(h.chat.startNewChat).not.toHaveBeenCalled();
   });
 });

@@ -71,13 +71,18 @@ const shell = vi.hoisted(() => ({
   appsAvailable: false,
   role: "owner" as "owner" | "admin" | "member" | "guest" | null,
   roleLoading: false,
+  v1Enabled: false,
 }));
 vi.mock("../../common/use-composio-available", () => ({
   useComposioAvailable: () => shell.appsAvailable,
 }));
 
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({
+    id: "ws-1",
+    name: "Acme",
+    feature_flags: shell.v1Enabled ? { multica_v1: true } : {},
+  }),
   useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps" }),
 }));
 vi.mock("@multica/core/workspace/avatar-url", () => ({
@@ -139,6 +144,7 @@ beforeEach(() => {
   shell.appsAvailable = false;
   shell.role = "owner";
   shell.roleLoading = false;
+  shell.v1Enabled = false;
   tabs.channelDetail = false;
   configStore.getState().setFeatureFlags({});
   replace.mockClear();
@@ -665,5 +671,46 @@ describe("SettingsPage search for the browser notifications row", () => {
     expect(
       within(results).getByRole("option", { name: /Show system notifications/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage under multica_v1", () => {
+  it("unmounts the inner ListColumn and its resize handle on wide screens so only the outer sidebar handle exists", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("keeps the narrow-screen navigation select without mounting a resize handle on compact screens", () => {
+    shell.v1Enabled = true;
+    layout.compact = true;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Go to settings page" })).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("control: keeps the inner ListColumn and its resize handle on wide screens when multica_v1 is off", () => {
+    shell.v1Enabled = false;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
   });
 });

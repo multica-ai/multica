@@ -292,5 +292,33 @@
     "copy_table": "复制表格",
     "copied": "已复制",
     "copy_failed": "复制失败"
+  },
+  "v1": {
+    "search_placeholder": "搜索或跳转...",
+    "workbench": "工作台",
+    "automation": "自动化",
+    "all_agents": "全部智能体",
+    "all_projects": "全部项目",
+    "squad_badge": "小队",
+    "back_to_workspace": "返回工作区",
+    "settings_capabilities": "能力与基建",
+    "pin_to_sidebar": "置顶到侧栏",
+    "unpin_from_sidebar": "取消置顶",
+    "hide_from_sidebar": "从侧栏隐藏",
+    "show_in_sidebar": "在侧栏显示",
+    "customize_agents": "管理智能体展示",
+    "customize_projects": "管理项目展示",
+    "visible_count": "默认展示数量",
+    "open_profile": "查看详情",
+    "open_chat": "开始对话",
+    "no_agents": "暂无智能体",
+    "no_projects": "暂无项目",
+    "issues_all": "全部任务",
+    "issues_mine": "我的任务",
+    "issues_views": "视图",
+    "collapse_sidebar": "收起侧栏",
+    "directory_all": "全部",
+    "open_squad": "打开小队",
+    "quota_attention": "运行额度偏紧"
   }
 }

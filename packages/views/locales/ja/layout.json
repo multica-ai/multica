@@ -292,5 +292,33 @@
     "copy_table": "表をコピー",
     "copied": "コピーしました",
     "copy_failed": "コピーできませんでした"
+  },
+  "v1": {
+    "search_placeholder": "検索または移動...",
+    "workbench": "ワークベンチ",
+    "automation": "オートメーション",
+    "all_agents": "すべてのエージェント",
+    "all_projects": "すべてのプロジェクト",
+    "squad_badge": "スクワッド",
+    "back_to_workspace": "ワークスペースへ戻る",
+    "settings_capabilities": "機能とインフラ",
+    "pin_to_sidebar": "サイドバーに固定",
+    "unpin_from_sidebar": "固定を解除",
+    "hide_from_sidebar": "サイドバーから隠す",
+    "show_in_sidebar": "サイドバーに表示",
+    "customize_agents": "エージェント表示設定",
+    "customize_projects": "プロジェクト表示設定",
+    "visible_count": "デフォルト表示数",
+    "open_profile": "詳細を開く",
+    "open_chat": "チャットを開く",
+    "no_agents": "エージェントがありません",
+    "no_projects": "プロジェクトがありません",
+    "issues_all": "すべてのイシュー",
+    "issues_mine": "自分のイシュー",
+    "issues_views": "ビュー",
+    "collapse_sidebar": "サイドバーを折りたたむ",
+    "directory_all": "すべて",
+    "open_squad": "スクワッドを開く",
+    "quota_attention": "ランタイム使用枠が残りわずか"
   }
 }

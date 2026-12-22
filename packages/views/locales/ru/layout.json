@@ -325,5 +325,33 @@
     "copy_table": "Копировать таблицу",
     "copied": "Скопировано",
     "copy_failed": "Не удалось скопировать"
+  },
+  "v1": {
+    "search_placeholder": "Поиск или переход...",
+    "workbench": "Инструменты",
+    "automation": "Автоматизация",
+    "all_agents": "Все агенты",
+    "all_projects": "Все проекты",
+    "squad_badge": "Команда",
+    "back_to_workspace": "Вернуться в рабочее пространство",
+    "settings_capabilities": "Возможности и инфра",
+    "pin_to_sidebar": "Закрепить на боковой панели",
+    "unpin_from_sidebar": "Открепить с боковой панели",
+    "hide_from_sidebar": "Скрыть с боковой панели",
+    "show_in_sidebar": "Показать на боковой панели",
+    "customize_agents": "Настроить список агентов",
+    "customize_projects": "Настроить список проектов",
+    "visible_count": "Показывать по умолчанию",
+    "open_profile": "Открыть профиль",
+    "open_chat": "Открыть чат",
+    "no_agents": "Агентов пока нет",
+    "no_projects": "Проектов пока нет",
+    "issues_all": "Все задачи",
+    "issues_mine": "Мои задачи",
+    "issues_views": "Представления",
+    "collapse_sidebar": "Свернуть боковую панель",
+    "directory_all": "Все",
+    "open_squad": "Открыть отряд",
+    "quota_attention": "Квота среды на исходе"
   }
 }

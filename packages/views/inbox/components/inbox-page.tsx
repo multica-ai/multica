@@ -89,8 +89,11 @@ import {
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
+import { useAppShell } from "../../layout/app-shell-context";
+import { ListColumn } from "../../layout/list-column";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../../platform/window-title-bar";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
 import { useTimeAgo } from "./inbox-list-item";
@@ -182,6 +185,13 @@ export function InboxPage() {
 
   const wsId = useWorkspaceId();
   const isCompact = useIsCompact();
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const usesPageList = isCompact || v1Enabled;
+  const outerTitleBar = useWindowTitleBar();
+  const detailTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
   const isArchivedView = tab === "archived";
   // The Snoozed tab lists issues, not notifications: what it opens is the
   // issue, with the bar that says when it comes back.
@@ -212,7 +222,7 @@ export function InboxPage() {
   const loadNextArchivedPage = useCallback(() => { void fetchNextArchivedPage(); }, [fetchNextArchivedPage]);
   const archivedLoading = archiveQuery.isLoading;
   const archivedError = archiveQuery.isError && !archiveQuery.data;
-  const snoozed = useSnoozedInboxRows(wsId, isSnoozedView || isCompact);
+  const snoozed = useSnoozedInboxRows(wsId, isSnoozedView || usesPageList);
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
   // empty pages.
@@ -280,11 +290,12 @@ export function InboxPage() {
   // the filters itself. The page only opens the notification the URL names,
   // so changing a filter in the sidebar (even on another tab) never closes the
   // open detail.
-  const opensAnyLiveRow = !isCompact && tab === "inbox";
-  const opensAnyArchivedRow = !isCompact && isArchivedView;
+  const opensAnyLiveRow = !usesPageList && tab === "inbox";
+  const opensAnyArchivedRow = !usesPageList && isArchivedView;
   // The open notification stays in place when something other than an Inbox
-  // action takes it out of the live list (`keepOpenInboxRow`). On desktop
-  // that list is the Work panel section's; a phone keeps it in the page's own.
+  // action takes it out of the live list (`keepOpenInboxRow`). On V0 desktop
+  // that list is the Work panel section's; compact widths and Multica 1.0
+  // keep it in the page's own list column.
   const sectionList = useFilteredInboxRows(wsId, selectedKey || null, opensAnyLiveRow);
   const pageList = useKeptOpenInboxRow(
     wsId,
@@ -293,7 +304,7 @@ export function InboxPage() {
     activeRows,
     selectedKey || null,
     effectiveFilters,
-    isCompact && tab === "inbox",
+    usesPageList && tab === "inbox",
   );
   // Leaving the page leaves its open row and releases any manual-unread guard,
   // so reopening the same notification later marks it read again.
@@ -671,7 +682,7 @@ export function InboxPage() {
   // lists so unarchive/archive auto-advance renders from cache without flashing.
   useInboxIssuePrefetch(
     wsId,
-    isArchivedView || isCompact ? listedItems : [],
+    isArchivedView || usesPageList ? listedItems : [],
     (item) => inboxRowHref(wsPaths, item),
     selectedKey || null,
   );
@@ -829,9 +840,9 @@ export function InboxPage() {
     if (isSnoozedView) {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
-    const source = isArchivedView ? (isCompact ? visibleItems : archivedItems) : listedItems;
+    const source = isArchivedView ? (usesPageList ? visibleItems : archivedItems) : listedItems;
     return source.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id }));
-  }, [isSnoozedView, snoozed.rows, isArchivedView, isCompact, visibleItems, archivedItems, listedItems]);
+  }, [isSnoozedView, snoozed.rows, isArchivedView, usesPageList, visibleItems, archivedItems, listedItems]);
 
   const stepSelection = (direction: "next" | "prev") => {
     if (navigationTargets.length === 0) return;
@@ -945,7 +956,7 @@ export function InboxPage() {
           onPrefetch={prefetchTab}
           unread={unreadCount}
           snoozed={snoozed.rows.length}
-          size="page"
+          size={isCompact ? "page" : "section"}
           className="text-body font-medium"
         />
       }
@@ -1234,7 +1245,7 @@ export function InboxPage() {
           readsInbox={false}
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
-          leadingAction={isCompact ? <CollapsedNavTrigger /> : undefined}
+          leadingAction={isCompact ? <CollapsedNavTrigger /> : v1Enabled ? false : undefined}
           inbox={inboxHost(detailIssueId)}
           onDelete={() => {
             // Issue deletion CASCADE-deletes the inbox item server-side, and the
@@ -1249,7 +1260,7 @@ export function InboxPage() {
   ) : detailItem ? (
     <>
     {!isCompact && (
-      <PageHeader className="@container/issue-header">
+      <PageHeader leading={v1Enabled ? false : undefined} className="@container/issue-header">
         <h1 className="min-w-0 flex-1 truncate text-body font-semibold">
           {typeLabels[detailItem.type]}
         </h1>
@@ -1519,7 +1530,7 @@ export function InboxPage() {
 
   const emptyDetail = (
     <>
-      <PageHeader>
+      <PageHeader leading={v1Enabled ? false : undefined}>
         <h1 className="text-body font-semibold">{tabLabel}</h1>
       </PageHeader>
       {liveFailed ? (
@@ -1539,21 +1550,63 @@ export function InboxPage() {
     </>
   );
 
-  if (viewLoading) {
+  const listLoadingSkeleton = (
+    <div className="flex flex-1 flex-col min-h-0">
+      <div className="flex h-12 shrink-0 items-center pl-5 pr-2.5">
+        <Skeleton className="h-5 w-16" />
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+            <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const detailLoadingSkeleton = (
+    <div
+      data-slot="inbox-detail-skeleton"
+      className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <PageHeader leading={v1Enabled ? false : undefined}>
+        <Skeleton className="h-4 w-24" />
+      </PageHeader>
+      <div className="min-w-0 flex-1 p-6">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="mt-4 h-4 w-32" />
+      </div>
+    </div>
+  );
+
+  if (v1Enabled) {
     return (
-      <div
-        data-slot="inbox-detail-skeleton"
-        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
-      >
-        <PageHeader>
-          <Skeleton className="h-4 w-24" />
-        </PageHeader>
-        <div className="min-w-0 flex-1 p-6">
-          <Skeleton className="h-6 w-48" />
-          <Skeleton className="mt-4 h-4 w-32" />
-        </div>
+      <div className="flex h-full min-h-0 min-w-0 flex-1" data-slot="v1-inbox-split">
+        <ListColumn width="list" onToggle={null}>
+          {viewLoading ? listLoadingSkeleton : listPanel}
+        </ListColumn>
+        <WindowTitleBarProvider value={detailTitleBar}>
+          <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {viewLoading ? detailLoadingSkeleton : (detailContent ?? emptyDetail)}
+          </div>
+        </WindowTitleBarProvider>
+        <InboxArchiveAllDialog
+          open={archiveAllConfirmOpen}
+          count={items.length}
+          onClose={() => setArchiveAllConfirmOpen(false)}
+          onConfirm={handleArchiveAll}
+        />
       </div>
     );
+  }
+
+  if (viewLoading) {
+    return detailLoadingSkeleton;
   }
 
   return (

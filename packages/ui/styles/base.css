@@ -57,7 +57,7 @@
 /* Crisp 1-physical-pixel structural dividers on 2x+ Retina displays for the
  * main shell boundaries (sidebar/list column edge, page header rule). */
 @media (min-resolution: 2dppx) {
-  [data-mc="sidebar"] > div,
+  [data-slot="space-panel"] > div,
   [data-slot="list-column"] > div {
     border-right-width: 0.5px;
   }
@@ -617,6 +617,9 @@ html[data-dnd-dragging="true"] * {
 [data-sidebar-resizing="true"] [data-slot="sidebar-container"],
 [data-sidebar-resizing="true"] [data-sidebar-resize-consumer],
 [data-sidebar-resizing="true"] [data-slot="space-panel"],
+[data-sidebar-resizing="true"] [data-slot="v1-sidebar"],
+[data-sidebar-resizing="true"] [data-slot="v1-sidebar-content"],
+[data-sidebar-resizing="true"] [data-slot="v1-sidebar-rail"],
 [data-sidebar-resizing="true"] [data-slot="list-column"] {
   transition: none !important;
 }
@@ -625,7 +628,7 @@ html[data-dnd-dragging="true"] * {
   background-color: var(--sidebar-border);
 }
 
-[data-sidebar-resizing="true"] [data-slot="space-panel-resize"]::after {
+[data-slot="space-panel-resize"][data-resizing="true"]::after {
   background-color: color-mix(in oklab, var(--ring) 60%, transparent);
 }
 

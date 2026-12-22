@@ -77,6 +77,7 @@ import {
 import type { Project } from "@multica/core/types";
 import { PageHeader } from "../layout/page-header";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
+import { V1IssuesTabs } from "../layout/v1-section-tabs";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { IssueDisplayControls, IssueFilterMenu } from "../issues/components/issues-header";
@@ -366,6 +367,7 @@ export function IssueViewHeader({
     <>
       <PageHeader className="@container/issue-header">
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
+          {base.kind !== "project" ? <V1IssuesTabs withDivider /> : null}
           {renaming && activeView ? (
             <span className="flex min-w-0 shrink-0 items-center gap-2">
               <Layers className="size-4 shrink-0 text-muted-foreground" />

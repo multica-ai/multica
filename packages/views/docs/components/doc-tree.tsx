@@ -584,7 +584,7 @@ function DocTreeSettingsPopover({
   );
 }
 
-export function DocTree() {
+export function DocTree({ leading }: { leading?: ReactNode } = {}) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -1285,6 +1285,7 @@ export function DocTree() {
   return (
     <>
       <PanelHeader
+        leading={leading}
         title={
           <AppLink
             href={p.docs()}
