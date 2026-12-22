@@ -45,7 +45,7 @@ function Book({ kind, subject, suggestion }: Props) {
     enabled: open && !!ws,
     queryFn: () => api.notebook(ws, kind, subject),
     gcTime: 0,
-    refetchInterval: open && tab === "autonomy" ? 10000 : false,
+    refetchInterval: open && tab !== "notes" ? 10000 : false,
   });
   const data = query.data;
   const change = useMutation({
@@ -56,6 +56,12 @@ function Book({ kind, subject, suggestion }: Props) {
       if (c.action === "save" || c.action === "delete") setDraft(undefined);
     },
   });
+  const devices = [...(data?.devices ?? [])].sort(
+    (a, b) => (a.priority || Infinity) - (b.priority || Infinity),
+  );
+  const order = devices.filter((d) => d.priority).map((d) => d.id);
+  const route = (devices: string[]) =>
+    change.mutate({ action: "devices", devices });
   const personal = kind === "personal";
   const role = kind === "agent" || kind === "squad";
   const title = t(($) => $.notes[kind]);
@@ -105,16 +111,27 @@ function Book({ kind, subject, suggestion }: Props) {
                   {t(($) => $.autonomy.title)}
                   {data?.requests?.length ? ` (${data.requests.length})` : ""}
                 </Button>
+                {kind === "agent" && (
+                  <Button
+                    size="sm"
+                    variant={tab === "devices" ? "secondary" : "ghost"}
+                    onClick={() => setTab("devices")}
+                  >
+                    {t(($) => $.devices.title)}
+                  </Button>
+                )}
               </div>
             )}
             <DialogDescription>
-              {tab === "autonomy"
-                ? t(($) => $.autonomy.hint)
-                : personal
-                  ? t(($) => $.notes.personal_hint)
-                  : role
-                    ? t(($) => $.notes.role_hint)
-                    : t(($) => $.notes.project_hint)}
+              {tab === "devices"
+                ? t(($) => $.devices.hint)
+                : tab === "autonomy"
+                  ? t(($) => $.autonomy.hint)
+                  : personal
+                    ? t(($) => $.notes.personal_hint)
+                    : role
+                      ? t(($) => $.notes.role_hint)
+                      : t(($) => $.notes.project_hint)}
             </DialogDescription>
           </DialogHeader>
           {query.isLoading && <p>{t(($) => $.notes.loading)}</p>}
@@ -122,6 +139,81 @@ function Book({ kind, subject, suggestion }: Props) {
             <p role="alert" className="text-destructive">
               {t(($) => $.notes.fail)}
             </p>
+          )}
+          {data && tab === "devices" && (
+            <>
+              {!devices.length && (
+                <p className="text-body text-muted-foreground">
+                  {t(($) => $.devices.empty)}
+                </p>
+              )}
+              <div className="divide-y divide-border">
+                {devices.map((d, i) => (
+                  <div
+                    className="flex items-center gap-3 py-3 text-body"
+                    key={d.id}
+                  >
+                    <span className="w-4 text-muted-foreground">
+                      {d.priority ? i + 1 : ""}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{d.name}</p>
+                      <span className="text-caption text-muted-foreground">
+                        {d.online
+                          ? t(($) => $.devices.online)
+                          : t(($) => $.devices.offline)}
+                        {d.current ? " · " + t(($) => $.devices.current) : ""}
+                      </span>
+                    </div>
+                    {d.priority > 0 ? (
+                      <>
+                        {i > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={change.isPending}
+                            onClick={() => {
+                              const next = order.slice();
+                              next.splice(i,1); next.splice(i-1,0,d.id);
+                              route(next);
+                            }}
+                          >
+                            {t(($) => $.devices.up)}
+                          </Button>
+                        )}
+                        {!d.current && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={change.isPending}
+                            onClick={() =>
+                              route(order.filter((id) => id !== d.id))
+                            }
+                          >
+                            {t(($) => $.devices.remove)}
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={change.isPending}
+                        onClick={() => route([...order, d.id])}
+                      >
+                        {t(($) => $.devices.add)}
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {!!order.length &&
+                !devices.some((d) => d.priority && d.online) && (
+                  <p className="text-body text-muted-foreground">
+                    {t(($) => $.devices.waiting)}
+                  </p>
+                )}
+            </>
           )}
           {data?.policy && tab === "autonomy" && (
             <>
@@ -162,7 +254,7 @@ function Book({ kind, subject, suggestion }: Props) {
                   {(["send", "share", "delete", "merge"] as const).map((g) => (
                     <label
                       key={g}
-                      className="flex items-center justify-between gap-2 text-sm"
+                      className="flex items-center justify-between gap-2 text-body"
                     >
                       {t(($) => $.autonomy[g])}
                       <Switch
@@ -186,7 +278,7 @@ function Book({ kind, subject, suggestion }: Props) {
               {data.requests?.map((req) => (
                 <div
                   key={req.id}
-                  className="space-y-2 border-t border-border pt-3 text-sm"
+                  className="space-y-2 border-t border-border pt-3 text-body"
                 >
                   <p className="break-all">{req.operation}</p>
                   <p className="text-caption text-muted-foreground">
@@ -224,7 +316,7 @@ function Book({ kind, subject, suggestion }: Props) {
           {data && tab === "notes" && (
             <>
               {personal && (
-                <label className="flex items-center justify-between gap-3 text-sm">
+                <label className="flex items-center justify-between gap-3 text-body">
                   {t(($) => $.notes.automatic)}
                   <Switch
                     checked={data.automatic}
@@ -330,7 +422,7 @@ function Book({ kind, subject, suggestion }: Props) {
                   </div>
                 </form>
               )}
-              <div className="divide-y divide-border text-sm">
+              <div className="divide-y divide-border text-body">
                 {!draft && !data.notes.length && (
                   <p className="py-3 text-muted-foreground">
                     {t(($) => $.notes.empty)}

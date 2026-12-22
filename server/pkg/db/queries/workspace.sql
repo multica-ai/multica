@@ -159,7 +159,10 @@ SELECT id FROM workspace WHERE id = $1 FOR KEY SHARE;
 -- tables the DELETE below sweeps — they are not cleaned up implicitly. Remove
 -- their workspace-owned rows here so they commit or roll back atomically with
 -- the workspace row.
-WITH ws_installations AS (
+WITH cleared_notes AS (DELETE FROM notebook_entry WHERE workspace_id=$1),
+cleared_preferences AS (DELETE FROM notebook_preference WHERE workspace_id=$1),
+cleared_consent AS (DELETE FROM action_consent WHERE workspace_id=$1),
+ws_installations AS (
     SELECT id FROM channel_installation WHERE workspace_id = $1
 ),
 ws_sessions AS (

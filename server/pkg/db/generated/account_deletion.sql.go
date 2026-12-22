@@ -347,7 +347,10 @@ func (q *Queries) DeletePersonalAccessTokensByUser(ctx context.Context, userID p
 }
 
 const deletePersonalDataByUser = `-- name: DeletePersonalDataByUser :exec
-WITH pins AS (
+WITH personal_notes AS (DELETE FROM notebook_entry WHERE kind='personal' AND subject_id=$1),
+personal_preferences AS (DELETE FROM notebook_preference WHERE kind='personal' AND subject_id=$1),
+personal_consents AS (DELETE FROM action_consent WHERE requester=$1),
+pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
 unread AS (

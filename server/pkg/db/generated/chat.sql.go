@@ -976,7 +976,10 @@ func (q *Queries) DeleteChatMessagesBySession(ctx context.Context, chatSessionID
 }
 
 const deleteChatSession = `-- name: DeleteChatSession :exec
-DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2
+WITH detached_sources AS (
+  UPDATE notebook_entry SET source_session=NULL WHERE source_session=$1 AND workspace_id=$2
+)
+DELETE FROM chat_session WHERE chat_session.id = $1 AND chat_session.workspace_id = $2
 `
 
 type DeleteChatSessionParams struct {

@@ -183,7 +183,10 @@ ORDER BY created_at ASC, id ASC;
 -- the current memberships do not find them all, so every table is matched by
 -- user alone, each through an index that leads with the user (MUL-10631).
 -- cancelled_by_name is matched through idx_agent_task_queue_cancelled_by.
-WITH pins AS (
+WITH personal_notes AS (DELETE FROM notebook_entry WHERE kind='personal' AND subject_id=$1),
+personal_preferences AS (DELETE FROM notebook_preference WHERE kind='personal' AND subject_id=$1),
+personal_consents AS (DELETE FROM action_consent WHERE requester=$1),
+pins AS (
     DELETE FROM pinned_item AS p WHERE p.user_id = $1
 ),
 unread AS (

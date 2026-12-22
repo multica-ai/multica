@@ -1869,12 +1869,13 @@ type NotebookEntry struct {
 }
 
 type NotebookPreference struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	Kind        string      `json:"kind"`
-	SubjectID   pgtype.UUID `json:"subject_id"`
-	Automatic   bool        `json:"automatic"`
-	Autonomy    string      `json:"autonomy"`
-	Grants      []string    `json:"grants"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Kind        string        `json:"kind"`
+	SubjectID   pgtype.UUID   `json:"subject_id"`
+	Automatic   bool          `json:"automatic"`
+	Autonomy    string        `json:"autonomy"`
+	Grants      []string      `json:"grants"`
+	RuntimeIds  []pgtype.UUID `json:"runtime_ids"`
 }
 
 type NotificationPreference struct {

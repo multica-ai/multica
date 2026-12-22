@@ -25,6 +25,7 @@ type book struct {
 	id   pgtype.UUID
 }
 type bookChange struct {
+	Devices   []string
 	Mode      string
 	Grants    []string
 	Action    string
@@ -39,11 +40,12 @@ type note struct {
 	Learned bool    `json:"learned"`
 }
 type notebook struct {
-	Policy    *autonomy `json:"policy,omitempty"`
-	Requests  []consent `json:"requests,omitempty"`
-	Editable  bool      `json:"editable"`
-	Automatic bool      `json:"automatic"`
-	Notes     []note    `json:"notes"`
+	Devices   []deviceChoice `json:"devices,omitempty"`
+	Policy    *autonomy      `json:"policy,omitempty"`
+	Requests  []consent      `json:"requests,omitempty"`
+	Editable  bool           `json:"editable"`
+	Automatic bool           `json:"automatic"`
+	Notes     []note         `json:"notes"`
 }
 
 func (h *Handler) v1For(ctx context.Context, ws pgtype.UUID) bool {
@@ -122,7 +124,11 @@ func (h *Handler) Notebook(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 403, "read only")
 			return
 		} else {
-			err = h.changeBook(ctx, b, c)
+			if c.Action == "devices" && c.Devices != nil {
+				err = h.routeDevices(ctx, b, m.UserID, c.Devices)
+			} else {
+				err = h.changeBook(ctx, b, c)
+			}
 		}
 		if err != nil {
 			writeError(w, 400, "cannot apply change")
@@ -137,6 +143,9 @@ func (h *Handler) Notebook(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			out.Requests, err = h.consents(ctx, b, m.UserID)
 		}
+	}
+	if err == nil && b.kind == "agent" && out.Editable {
+		out.Devices, err = h.deviceChoices(ctx, b, m.UserID)
 	}
 	if err == nil && b.kind == "personal" {
 		err = h.DB.QueryRow(ctx, `SELECT COALESCE((SELECT automatic FROM notebook_preference WHERE workspace_id=$1 AND kind=$2 AND subject_id=$3),true)`, b.ws, b.kind, b.id).Scan(&out.Automatic)

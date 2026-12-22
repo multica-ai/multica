@@ -2951,6 +2951,7 @@ const ChatChannelSourceSchema = z.object({
 }).loose();
 
 export const NotebookSchema = z.object({
+  devices: z.array(z.object({id:z.string(),name:z.string(),online:z.boolean(),current:z.boolean(),priority:z.number()})).optional(),
   policy: z.object({ mode: z.enum(["cautious","balanced","full"]), grants: z.array(z.string()) }).optional(),
   requests: z.array(z.object({ id:z.string(), category:z.string(), operation:z.string(), approved:z.boolean() })).optional(),
   editable: z.boolean(),

@@ -684,7 +684,10 @@ ORDER BY id;
 -- DetachTasksFromChatSession and DeleteLegacyLarkChatSessionRows replace the
 -- legacy foreign keys' delete actions (MUL-11572). workspace_id in the WHERE
 -- clause is a SQL-layer tenant guard; see DeleteIssue.
-DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
+WITH detached_sources AS (
+  UPDATE notebook_entry SET source_session=NULL WHERE source_session=$1 AND workspace_id=$2
+)
+DELETE FROM chat_session WHERE chat_session.id = $1 AND chat_session.workspace_id = $2;
 
 -- name: LockChatMessagesBySession :many
 -- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for

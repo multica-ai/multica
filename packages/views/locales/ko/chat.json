@@ -1,4 +1,16 @@
 {
+  "devices": {
+    "title": "Devices",
+    "hint": "New work uses the first online device with the same provider. Wait for active work to finish. Check interrupted work before retrying.",
+    "empty": "Only the owner can prioritize compatible local devices.",
+    "online": "Online",
+    "offline": "Offline",
+    "current": "Current",
+    "add": "Add backup",
+    "up": "Move up",
+    "remove": "Remove",
+    "waiting": "All selected devices are offline. New work waits for a connection."
+  },
   "autonomy": {
     "agent": "Agent settings",
     "squad": "Squad settings",

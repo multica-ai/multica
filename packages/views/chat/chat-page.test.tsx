@@ -911,7 +911,7 @@ describe("ChatPage list column width isolation across multica_v1", () => {
     localStorage.setItem("list_column_width", "424");
 
     const { container } = renderInShell(true);
-    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
 
     const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
     const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
