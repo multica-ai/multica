@@ -394,6 +394,9 @@ func TestRepoCheckoutRetryDelay(t *testing.T) {
 	if got := repoCheckoutRetryDelay("7", now); got != 7*time.Second {
 		t.Fatalf("seconds delay = %s, want 7s", got)
 	}
+	if got := repoCheckoutRetryDelay("9223372037", now); got != 30*time.Second {
+		t.Fatalf("capped seconds delay = %s, want 30s", got)
+	}
 	if got := repoCheckoutRetryDelay(now.Add(time.Minute).Format(http.TimeFormat), now); got != 30*time.Second {
 		t.Fatalf("capped date delay = %s, want 30s", got)
 	}

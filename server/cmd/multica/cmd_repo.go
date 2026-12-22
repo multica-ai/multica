@@ -636,8 +636,8 @@ func repoCheckoutRetryDelay(value string, now time.Time) time.Duration {
 		maxDelay     = 30 * time.Second
 	)
 	value = strings.TrimSpace(value)
-	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
-		return min(time.Duration(seconds)*time.Second, maxDelay)
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 {
+		return min(time.Duration(seconds), maxDelay/time.Second) * time.Second
 	}
 	if retryAt, err := http.ParseTime(value); err == nil {
 		return min(max(retryAt.Sub(now), time.Duration(0)), maxDelay)
