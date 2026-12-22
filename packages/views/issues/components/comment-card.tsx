@@ -1766,6 +1766,17 @@ function CommentCardImpl({
   const lastVisibleFoldedRow = replyFolded
     ? [...threadRows].reverse().find((row) => "run" in row || !isDeletedComment(row))
     : undefined;
+  // Single-comment cards (no visible replies/run slots, or collapsed) light up
+  // the entire card's rounded 1px outer border when their root comment is the
+  // jump target, rather than slicing a blue horizontal line above an empty
+  // reply bar. Multi-reply threads (and cards with a top collapse bar) highlight
+  // only the targeted root block so unrelated replies stay neutral.
+  const hasVisibleThreadRows =
+    open &&
+    !isOptimisticEntry &&
+    (threadRows.some((row) => "run" in row || !isDeletedComment(row)) ||
+      (replyFolded && foldedReplies.length > 0));
+  const highlightWholeCard = isHighlighted && !onCollapseResolved && !hasVisibleThreadRows;
   const eagerExpandedReplies = userExpandedRepliesRef.current && !replyFolded;
   const renderRows = () =>
     handoffDisplayUnits.map((unit, unitIndex) => {
@@ -1816,11 +1827,13 @@ function CommentCardImpl({
       data-mc="comment"
       data-author-type={entry.actor_type}
       data-optimistic-status={entry.optimistic_status}
+      data-comment-highlighted={highlightWholeCard ? "true" : undefined}
       ref={cardRef}
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip",
         commentHighlightCardClass,
+        commentHighlightStandaloneClass,
         // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
         // when collapsing a preview scrolls its toolbar back into view.
         "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
@@ -1850,7 +1863,7 @@ function CommentCardImpl({
         <div
           ref={rootScopeRef}
           data-comment-block
-          data-comment-highlighted={isHighlighted ? "true" : undefined}
+          data-comment-highlighted={isHighlighted && !highlightWholeCard ? "true" : undefined}
           className={commentHighlightBlockClass({
             topEdge: !onCollapseResolved,
             bottomEdge: !open || (isOptimisticEntry && !isPendingEntry),

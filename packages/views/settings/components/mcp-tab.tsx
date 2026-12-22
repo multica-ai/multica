@@ -16,6 +16,7 @@ import {
 } from "@multica/ui/components/ui/alert-dialog";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { useFeatureEnabled } from "@multica/core/config";
@@ -207,36 +208,56 @@ export function McpTab() {
       title={t(($) => $.page.tabs.mcp)}
       description={t(($) => $.mcp.description)}
       scope="workspace"
+      actions={
+        canManage ? (
+          <Button
+            size="sm"
+            disabled={renamePending}
+            onClick={() => {
+              cancelRename();
+              setEditingServer(null);
+              setEditorOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            {t(($) => $.mcp.add_server)}
+          </Button>
+        ) : undefined
+      }
     >
       {!canManage && !currentMember.isLoading ? (
         <SettingsReadOnlyNotice wsId={wsId} />
       ) : null}
       <ToolSourcesOverview />
-      <SettingsSection
-        title={t(($) => $.mcp.servers_title)}
-        description={t(($) => $.mcp.write_only_note)}
-        action={
-          canManage ? (
-            <Button
-              size="sm"
-              disabled={renamePending}
-              onClick={() => {
-                cancelRename();
-                setEditingServer(null);
-                setEditorOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              {t(($) => $.mcp.add_server)}
-            </Button>
-          ) : null
-        }
-      >
+      <SettingsSection title={t(($) => $.mcp.servers_title)}>
         <SettingsCard>
           {serversQuery.isLoading ? (
-            <div className="flex items-center justify-center py-8 text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-            </div>
+            <ul
+              role="status"
+              aria-busy="true"
+              aria-label={t(($) => $.mcp.servers_title)}
+              className="pointer-events-none select-none divide-y divide-surface-border"
+            >
+              {[0, 1].map((idx) => (
+                <li
+                  key={idx}
+                  className="flex min-h-16 items-center gap-3 px-4 py-3"
+                >
+                  <Skeleton className="size-9 shrink-0 rounded-lg" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className={cn("h-3.5 rounded-full", idx === 0 ? "w-32" : "w-28")} />
+                    <Skeleton className={cn("h-2.5 rounded-full", idx === 0 ? "w-44" : "w-36")} />
+                  </div>
+                  {canManage ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Skeleton className="size-7 rounded-md" />
+                      <Skeleton className="size-7 rounded-md" />
+                      <Skeleton className="size-7 rounded-md" />
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
           ) : servers.length === 0 ? (
             <div className="px-4 py-8 text-center">
               <Server className="mx-auto h-5 w-5 text-muted-foreground" />

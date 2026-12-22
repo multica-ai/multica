@@ -335,14 +335,15 @@ describe("PreferencesTab — Comments & chat", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    const select = screen.getByRole("combobox", { name: "When replying to a running agent" });
-    expect(select).toHaveTextContent("Add to current run");
+    const group = screen.getByRole("group", { name: "When replying to a running agent" });
+    const steer = within(group).getByRole("button", { name: "Add to current run" });
+    const afterRun = within(group).getByRole("button", { name: "Start after this run" });
+    expect(steer).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: "Start after this run" }));
+    await user.click(afterRun);
 
     expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
-    expect(select).toHaveTextContent("Start after this run");
+    expect(afterRun).toHaveAttribute("aria-pressed", "true");
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
@@ -387,9 +388,12 @@ describe("PreferencesTab — Create-issue fields", () => {
     expect(screen.queryByRole("switch", { name: "Assignee" })).not.toBeInTheDocument();
   });
 
-  it("persists toolbar field visibility toggles", async () => {
+  it("persists toolbar field visibility toggles and resets to defaults", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const resetBtn = screen.getByRole("button", { name: "Reset defaults" });
+    expect(resetBtn).toBeDisabled();
 
     await user.click(screen.getByRole("switch", { name: "Labels" }));
     await user.click(screen.getByRole("switch", { name: "Due date" }));
@@ -400,19 +404,29 @@ describe("PreferencesTab — Create-issue fields", () => {
       "project",
       "due_date",
     ]);
+    expect(resetBtn).toBeEnabled();
+
+    await user.click(resetBtn);
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual(
+      DEFAULT_ISSUE_CREATE_FIELDS,
+    );
+    expect(resetBtn).toBeDisabled();
   });
 });
 
-describe("PreferencesTab — Scope", () => {
+describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("labels where each group of settings is stored", () => {
+  it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
-    expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat.
-    expect(screen.getAllByText("This device only")).toHaveLength(2);
+    expect(screen.getByRole("region", { name: "Language & time" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chat & agents" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Comments & discussion" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Issues" })).toBeInTheDocument();
+    expect(screen.queryByText("Account · synced")).toBeNull();
+    expect(screen.queryByText("This device only")).toBeNull();
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {
