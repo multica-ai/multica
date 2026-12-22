@@ -254,7 +254,7 @@ function Deck({
       onKeyDown={onKeyDown}
       className={cn(
         "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))]",
-        "animate-in fade-in-0 slide-in-from-bottom-3 duration-300 motion-reduce:animate-none motion-reduce:!transition-none",
+        "animate-in fade-in-0 slide-in-from-bottom-3 duration-200 ease-ui-out motion-reduce:animate-none motion-reduce:!transition-none",
         className,
       )}
       style={{
@@ -293,7 +293,7 @@ function Deck({
                 aria-hidden="true"
                 onClick={offset === 1 ? () => go(i) : undefined}
                 className={cn(
-                  "absolute inset-0 bg-surface-raised transition-opacity duration-300 motion-reduce:transition-none",
+                  "absolute inset-0 bg-surface-raised transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
                   offset === 1 && "cursor-pointer",
                 )}
                 style={{ opacity: Math.min(offset, 2) * 0.28 }}

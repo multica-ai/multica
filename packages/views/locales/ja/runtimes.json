@@ -689,7 +689,6 @@
     "reset_since": "前回の報告後にリセット済み",
     "verdict_ahead": "ペースより {{pct}}% 速い · 約 {{duration}}で上限",
     "verdict_on_pace": "このペースならリセットまで持ちます",
-    "verdict_limited": "リセット後に再開",
     "credits": "クレジット",
     "credits_balance": "残り {{balance}}",
     "credits_unlimited": "無制限",
@@ -702,15 +701,17 @@
     "remaining": "残り {{pct}}%",
     "remaining_short": "残 {{pct}}%",
     "reset_short": "リセット済み",
-    "bar_trigger": "残量",
-    "bar_aria": "ランタイム残量",
-    "bar_provider_remaining": "{{provider}} 残 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 上限到達",
     "tab_my_online": "自分のオンライン",
     "tab_others": "その他",
     "group_my_offline": "自分のオフライン",
     "group_shared": "ワークスペース共有",
     "empty_my_online": "オンラインの個人ランタイムはありません",
-    "manage_runtimes": "ランタイムを管理"
+    "manage_runtimes": "ランタイムを管理",
+    "rail_trigger": "ランタイム残量",
+    "online_count": "{{count}} 件オンライン",
+    "short_session_hours": "{{hours}}時間",
+    "partial_limit": "一部上限",
+    "synced_ago": "{{ago}}に同期",
+    "verdict_ahead_short": "ペース超過 · 約{{duration}}で到達"
   }
 }

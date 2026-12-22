@@ -431,6 +431,9 @@
     "expand_project": "放大",
     "expand_project_tooltip": "放大到完整任务视图",
     "restore_split": "还原双栏",
-    "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图"
+    "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图",
+    "running_agents_pill_other": "{{count}} 个智能体运行中",
+    "running_agents_title": "当前项目运行中",
+    "running_agents_issues_other": "{{count}} 个任务"
   }
 }

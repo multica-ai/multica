@@ -292,6 +292,16 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = @type AND
   AND details->>'comment_id' = @comment_id::text
 RETURNING id, recipient_type, recipient_id;
 
+-- name: RestoreQuestionCardsClosedByAnswer :many
+-- Brings back the cards of one agent question that were written already
+-- archived because this answer had closed it (inbox.ClosedByAnswerDetail). A
+-- card its recipient archived does not carry the answer and stays archived.
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = 'agent_question' AND archived = true
+  AND details->>'comment_id' = @comment_id::text
+  AND details->>'closed_by_answer' = @answer_comment_id::text
+RETURNING *;
+
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
 -- inbox in the exact read/unread state it was archived in, so restoring an

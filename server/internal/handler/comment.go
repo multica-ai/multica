@@ -4343,6 +4343,9 @@ type commentDeletion struct {
 	// RestoredReminders are the reopened questions' "Waiting for your answer"
 	// inbox items, brought back in the same transaction.
 	RestoredReminders []restoredQuestionReminder
+	// UndeliveredReminders are those of an unannounced answer, brought back in
+	// the same transaction. Their recipients have not heard of them yet.
+	UndeliveredReminders []db.InboxItem
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4445,11 +4448,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 // member deleting a comment.
 type commentDeleteOptions struct {
 	guards []commentDeleteGuard
-	// leaveQuestionReminders reopens an answered question without touching
-	// its inbox reminders. Taking back an answer nobody was told about
-	// (withdrawQuestionAnswer) never retired them, so any archived reminder
-	// was archived by its recipient and stays that way.
-	leaveQuestionReminders bool
+	// unannouncedAnswer marks the comment as an answer nobody was told about
+	// (withdrawQuestionAnswer). It never retired the question's reminders, so
+	// one its recipient archived stays archived. The only reminders to bring
+	// back are those written while this answer held the question closed.
+	unannouncedAnswer bool
 }
 
 func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID pgtype.UUID, opts commentDeleteOptions) (commentDeletion, error) {
@@ -4596,20 +4599,31 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		// The reminder comes back in the same commit, under the question
 		// row's lock, so a dismissal that follows this delete retires it
 		// again instead of being undone by a late restore (MUL-11760).
-		if !opts.leaveQuestionReminders {
-			for _, question := range reopened {
-				rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
-					WorkspaceID: question.WorkspaceID,
-					IssueID:     question.IssueID,
-					Type:        agentQuestionInboxType,
-					CommentID:   uuidToString(question.ID),
+		for _, question := range reopened {
+			if opts.unannouncedAnswer {
+				items, err := qtx.RestoreQuestionCardsClosedByAnswer(ctx, db.RestoreQuestionCardsClosedByAnswerParams{
+					WorkspaceID:     question.WorkspaceID,
+					IssueID:         question.IssueID,
+					CommentID:       uuidToString(question.ID),
+					AnswerCommentID: uuidToString(target.ID),
 				})
 				if err != nil {
 					return out, err
 				}
-				for _, row := range rows {
-					out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
-				}
+				out.UndeliveredReminders = append(out.UndeliveredReminders, items...)
+				continue
+			}
+			rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
+				WorkspaceID: question.WorkspaceID,
+				IssueID:     question.IssueID,
+				Type:        agentQuestionInboxType,
+				CommentID:   uuidToString(question.ID),
+			})
+			if err != nil {
+				return out, err
+			}
+			for _, row := range rows {
+				out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
 			}
 		}
 	}

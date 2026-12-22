@@ -2372,6 +2372,7 @@
     "picker_hint": "Selecciona una tarea que deba terminar antes que esta.",
     "restricted": "{{count}} requisitos restringidos",
     "ended": "Las tareas en espera terminaron",
+    "marker_label": "Espera otras tareas",
     "marker_title": "Bloqueada por {{count}} tareas",
     "marker_title_one": "Bloqueada por {{count}} tarea",
     "marker_title_other": "Bloqueada por {{count}} tareas",

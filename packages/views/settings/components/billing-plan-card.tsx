@@ -692,7 +692,7 @@ export function BillingPlanCard({
                   <ChevronRight
                     aria-hidden="true"
                     className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out motion-reduce:transition-none",
+                      "size-3.5 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
                       trialFeaturesOpen && "rotate-90",
                     )}
                   />

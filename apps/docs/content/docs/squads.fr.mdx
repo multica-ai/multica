@@ -76,6 +76,8 @@ Avec **Les membres se passent la main**, la tâche revient au chef lorsque :
 
 Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison.
 
+Dans les deux modes, le premier échec d'un membre réveille le chef, qui peut relancer l'exécution ou choisir quelqu'un d'autre. La reprise automatique s'arrête si le chef confie de nouveau le travail au même membre et que celui-ci échoue encore après un refus de son fournisseur lié au quota ou à l'accès, ou échoue 3 fois pour toute autre raison. Un avis dans la tâche en indique la cause. Corrigez le problème puis relancez manuellement, ou choisissez un autre membre.
+
 ## Règles de redéclenchement du chef
 
 Après la première répartition, le chef est automatiquement réveillé par **la plupart des commentaires suivants** sur la tâche. Les règles exactes :
