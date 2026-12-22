@@ -74,6 +74,8 @@ export function SkillMarkdownLinkProvider({
     if (!pendingAnchor || pendingAnchor.path !== currentPath) return;
     setPendingAnchor(null);
     const target = rootRef.current?.querySelector<HTMLElement>(`[data-heading-slug="${CSS.escape(pendingAnchor.anchor)}"]`);
+    // A heading inside a collapsed block has no position until it is opened.
+    for (let block = target?.closest("details"); block; block = block.parentElement?.closest("details")) block.open = true;
     let container = target?.parentElement;
     while (container && !["auto", "scroll"].includes(getComputedStyle(container).overflowY)) container = container.parentElement;
     if (!target || !container) return;

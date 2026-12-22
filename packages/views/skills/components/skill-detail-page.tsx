@@ -244,6 +244,9 @@ function Notice({
   );
 }
 
+/** Height of the clamped overview, in rem. Matches its `max-h-80`. */
+const COLLAPSED_CONTENT_REM = 20;
+
 /**
  * SKILL.md as it reads, frontmatter stripped since name and description are
  * properties of their own. Clamped, with a toggle only when something is
@@ -269,8 +272,13 @@ function SkillContentPreview({
   const measure = useCallback(() => {
     const frame = frameRef.current;
     const inner = innerRef.current;
-    if (!frame || !inner || expanded) return;
-    setClamped(inner.scrollHeight > frame.clientHeight + 1);
+    if (!frame || !inner) return;
+    // Expanded, the frame is as tall as its content, so compare against the
+    // height it would collapse to.
+    const limit = expanded
+      ? COLLAPSED_CONTENT_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
+      : frame.clientHeight;
+    setClamped(inner.scrollHeight > limit + 1);
   }, [expanded]);
 
   useLayoutEffect(() => {
@@ -302,7 +310,7 @@ function SkillContentPreview({
           />
         )}
       </div>
-      {(clamped || expanded) && (
+      {clamped && (
         <button
           type="button"
           onClick={onToggle}

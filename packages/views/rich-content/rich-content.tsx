@@ -70,7 +70,7 @@ import {
 } from "../editor/utils/link-handler";
 import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
-import { RichLinkContext } from "./link-context";
+import { RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
 import { rehypeHeadingSlugs } from "./heading-slugs";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
@@ -275,6 +275,7 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
       <a
         role="link"
         tabIndex={0}
+        {...{ [RICH_LINK_TARGET_ATTRIBUTE]: href }}
         className="cursor-pointer"
         onClick={(event) => {
           event.preventDefault();

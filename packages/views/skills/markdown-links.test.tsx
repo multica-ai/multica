@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { RichContent } from "../rich-content";
 import { renderWithI18n } from "../test/i18n";
 import { resolveSkillMarkdownLink, SkillMarkdownLinkProvider } from "./markdown-links";
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+const copyText = vi.hoisted(() => vi.fn(async (_text: string) => true));
+vi.mock("@multica/ui/lib/clipboard", () => ({ copyText }));
 
 const files = new Map([
   ["SKILL.md", "# Main"],
@@ -100,6 +102,50 @@ describe("Skill Markdown links", () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ top: 100, behavior: "auto" });
     expect(onSameFileAnchor).toHaveBeenCalledTimes(2);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the collapsed blocks around a heading before measuring it", () => {
+    renderMarkdown(
+      "[Options](#options)\n\n<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\n## Options\n\n</details>\n\n</details>\n\n<details><summary>Other</summary>\n\ntext\n\n</details>",
+    );
+    const scroller = document.querySelector<HTMLElement>(".overflow-y-auto")!;
+    const target = document.querySelector<HTMLElement>('[data-heading-slug="options"]')!;
+    const blocks = [...document.querySelectorAll("details")];
+    expect(blocks.map((block) => block.open)).toEqual([false, false, false]);
+    scroller.getBoundingClientRect = () => ({ top: 20 }) as DOMRect;
+    target.getBoundingClientRect = () => ({ top: blocks[0]!.open && blocks[1]!.open ? 220 : 0 }) as DOMRect;
+    const scrollTo = vi.fn();
+    Object.assign(scroller, { scrollTo });
+    fireEvent.click(screen.getByRole("link", { name: "Options" }));
+    expect(blocks.map((block) => block.open)).toEqual([true, true, false]);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 200, behavior: "auto" });
+  });
+
+  it("shows, copies and opens the authored target from the hover card", async () => {
+    const onOpen = vi.fn();
+    const windowOpen = vi.spyOn(window, "open").mockReturnValue(null);
+    renderMarkdown("[Guide](references/guide.md#options)", onOpen);
+    fireEvent.mouseOver(screen.getByRole("link", { name: "Guide" }));
+    const target = await screen.findByTitle("references/guide.md#options");
+    const card = within(target.closest<HTMLElement>(".link-hover-card")!);
+    fireEvent.click(card.getByLabelText("Copy link"));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("references/guide.md#options"));
+    fireEvent.click(card.getByLabelText("Open link"));
+    expect(onOpen).toHaveBeenCalledWith("references/guide.md", "options");
+    expect(windowOpen).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTitle("references/guide.md#options")).toBeNull());
+    windowOpen.mockRestore();
+  });
+
+  it("keeps the target of a missing file copyable", async () => {
+    const onOpen = vi.fn();
+    renderMarkdown("[Missing](references/missing.md)", onOpen);
+    fireEvent.mouseOver(screen.getByRole("link", { name: "Missing" }));
+    const target = await screen.findByTitle("references/missing.md");
+    const card = within(target.closest<HTMLElement>(".link-hover-card")!);
+    fireEvent.click(card.getByLabelText("Open link"));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("reports missing and out-of-bounds files without navigation", () => {
