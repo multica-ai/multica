@@ -197,5 +197,12 @@
     "make_private_confirm": "Make private",
     "published_toast": "Published to workspace",
     "made_private_toast": "Moved to Only me"
+  },
+  "disabled": {
+    "title": "Docs is turned off",
+    "description_admin": "Docs is off for this workspace. Turn it on in Workspace Settings to start creating and sharing pages.",
+    "description_member": "Docs is off for this workspace. Ask a workspace owner or admin to turn it on in Workspace Settings.",
+    "open_settings": "Open Workspace Settings",
+    "back_to_inbox": "Back to Inbox"
   }
 }

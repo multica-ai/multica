@@ -196,5 +196,12 @@
     "make_private_confirm": "自分のみに移動",
     "published_toast": "ワークスペースに公開しました",
     "made_private_toast": "自分のみに移動しました"
+  },
+  "disabled": {
+    "title": "ドキュメントはオフになっています",
+    "description_admin": "このワークスペースではドキュメントが無効です。ワークスペース設定でオンにすると作成や共有を始められます。",
+    "description_member": "このワークスペースではドキュメントが無効です。ワークスペースのオーナーまたは管理者に設定でオンにするよう依頼してください。",
+    "open_settings": "ワークスペース設定を開く",
+    "back_to_inbox": "受信トレイに戻る"
   }
 }

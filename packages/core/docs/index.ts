@@ -5,3 +5,5 @@ export * from "./draft-store";
 export * from "./deletion-permissions";
 export * from "./realtime";
 export * from "./sidebar-store";
+export * from "./settings";
+export * from "./use-docs-enabled";

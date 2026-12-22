@@ -197,5 +197,12 @@
     "make_private_confirm": "Mover a Solo yo",
     "published_toast": "Publicado en el espacio de trabajo",
     "made_private_toast": "Movido a Solo yo"
+  },
+  "disabled": {
+    "title": "Documentos está desactivado",
+    "description_admin": "Documentos está desactivado en este espacio de trabajo. Actívalo en la configuración del espacio de trabajo para empezar a crear y compartir páginas.",
+    "description_member": "Documentos está desactivado en este espacio de trabajo. Pide a un propietario o administrador que lo active en la configuración.",
+    "open_settings": "Abrir configuración del espacio de trabajo",
+    "back_to_inbox": "Volver a la bandeja de entrada"
   }
 }

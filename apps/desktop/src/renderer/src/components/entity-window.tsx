@@ -7,6 +7,7 @@ import {
 } from "react-router-dom";
 import { AlertTriangle, RotateCw, X } from "@multica/ui/icons";
 import { useAuthStore } from "@multica/core/auth";
+import { deriveDocsEnabled } from "@multica/core/docs";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
@@ -79,14 +80,20 @@ function EntityWindowLoading({ kind }: { kind: EntityWindowKind }) {
 
 function DocWindowBody({
   workspaceId,
+  docsEnabled,
   docId,
   subroute,
 }: {
   workspaceId: string;
+  docsEnabled: boolean;
   docId: string;
   subroute?: "history";
 }) {
   const { role, isLoading } = useCurrentMember(workspaceId);
+
+  if (!docsEnabled) {
+    return <EntityWindowUnavailable kind="doc" />;
+  }
 
   // Guests cannot open workspace docs (MUL-9420); fail closed while membership
   // is loading so a guest opening a doc window never fires 403 /api/docs calls.
@@ -169,6 +176,7 @@ function EntityWindowRoute({
         {kind === "doc" ? (
           <DocWindowBody
             workspaceId={workspace.id}
+            docsEnabled={deriveDocsEnabled(workspace)}
             docId={id ?? ""}
             subroute={subroute}
           />

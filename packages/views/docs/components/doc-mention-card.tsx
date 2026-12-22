@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { docTreeOptions } from "@multica/core/docs";
+import { docTreeOptions, useDocsEnabled } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
@@ -26,7 +26,8 @@ export function DocMentionCard({
 }) {
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
-  const canOpenDoc = role !== null && role !== "guest";
+  const docsEnabled = useDocsEnabled();
+  const canOpenDoc = role !== null && role !== "guest" && docsEnabled;
   const p = useWorkspacePaths();
   const { t } = useT("docs");
   // Guests cannot open workspace docs or query /api/docs (MUL-9420). Stay

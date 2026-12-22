@@ -22,6 +22,7 @@ import { useChatStore } from "@multica/core/chat";
 import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { countUnreadChatMessages } from "@multica/core/chat/unread";
+import { deriveDocsEnabled } from "@multica/core/docs";
 import {
   deduplicateInboxItems,
   inboxListOptions,
@@ -429,9 +430,11 @@ export function AppRail({
   const { t } = useT("layout");
   const p = useWorkspacePaths();
   const shell = useAppShell();
-  const wsId = useCurrentWorkspace()?.id;
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id;
   // A guest (MUL-9420) has only the Work space and cannot create issues.
   const guest = useIsGuest(wsId);
+  const docsEnabled = deriveDocsEnabled(workspace);
   const badges = useRailBadges(guest);
   const space = shell?.space ?? null;
   const workHref = useInboxReturnHref(shell?.spaceHref("work", p.issues()) ?? p.issues(), wsId);
@@ -439,6 +442,10 @@ export function AppRail({
   const savedOrder = useRailOrderStore((s) => s.order);
   const setOrder = useRailOrderStore((s) => s.setOrder);
   const order = useMemo(() => resolveRailOrder(savedOrder), [savedOrder]);
+  const visibleOrder = useMemo(
+    () => (docsEnabled ? order : order.filter((id) => id !== "docs")),
+    [docsEnabled, order],
+  );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
 
@@ -532,9 +539,9 @@ export function AppRail({
           onDragEnd={onDragEnd}
           onDragCancel={releaseClickGuard}
         >
-          <SortableContext items={order} strategy={verticalListSortingStrategy}>
+          <SortableContext items={visibleOrder} strategy={verticalListSortingStrategy}>
             <ul className={cn("flex flex-col items-center", showLabels ? "gap-0.5" : "gap-1.5")}>
-              {order.map((id) => (
+              {visibleOrder.map((id) => (
                 <SortableRailItem key={id} id={id}>
                   <RailSpaceLink
                     space={id}

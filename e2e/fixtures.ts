@@ -221,6 +221,22 @@ export class TestApiClient {
     }
   }
 
+  async enableDocs() {
+    if (!this.workspaceId) {
+      throw new Error("Cannot enable Docs before ensuring a workspace");
+    }
+    const wsRes = await this.authedFetch(`/api/workspaces/${this.workspaceId}`);
+    if (!wsRes.ok) throw new Error(`load workspace: ${wsRes.status}`);
+    const ws = (await wsRes.json()) as { settings?: Record<string, unknown> };
+    const res = await this.authedFetch(`/api/workspaces/${this.workspaceId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        settings: { ...(ws.settings ?? {}), docs_enabled: true },
+      }),
+    });
+    if (!res.ok) throw new Error(`enable docs: ${res.status} ${await res.text()}`);
+  }
+
   async createDoc(title: string, content: string, folderId?: string) {
     const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId})});
     if (!res.ok) throw new Error(`create doc: ${res.status} ${await res.text()}`);

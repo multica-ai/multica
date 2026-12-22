@@ -196,5 +196,12 @@
     "make_private_confirm": "移至僅自己",
     "published_toast": "已發布到工作區",
     "made_private_toast": "已轉為僅自己可見"
+  },
+  "disabled": {
+    "title": "文件功能未開啟",
+    "description_admin": "目前工作區未開啟文件功能。你可以在工作區設定中手動開啟。",
+    "description_member": "目前工作區未開啟文件功能。請聯絡工作區擁有者或管理員在設定中開啟。",
+    "open_settings": "前往工作區設定",
+    "back_to_inbox": "返回收件匣"
   }
 }

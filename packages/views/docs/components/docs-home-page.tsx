@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { docTreeOptions, sortDocNodes } from "@multica/core/docs";
+import { docTreeOptions, sortDocNodes, useDocsEnabled } from "@multica/core/docs";
 import {
   AlertCircle,
   FileQuestion,
@@ -21,9 +21,20 @@ import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
 import { DocNameDialog, useNewDoc, type DocNameForm } from "./doc-tree";
+import { DocsDisabledState } from "./docs-disabled-state";
 import { DocsIntro } from "./docs-intro";
 
 export function DocsHomePage({
+  folderId = null,
+}: {
+  folderId?: string | null;
+}) {
+  const docsEnabled = useDocsEnabled();
+  if (!docsEnabled) return <DocsDisabledState />;
+  return <DocsHomePageContent folderId={folderId} />;
+}
+
+function DocsHomePageContent({
   folderId = null,
 }: {
   folderId?: string | null;

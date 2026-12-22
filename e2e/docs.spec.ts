@@ -31,6 +31,7 @@ test.beforeEach(async ({ page }) => {
   await api.login(`docs-${suffix}@multica.ai`, "Alex Morgan");
   const ws = await api.ensureWorkspace("Product team", `docs-${suffix}`);
   slug = ws.slug;
+  await api.enableDocs();
   await api.markUserOnboarded();
   await page.addInitScript((token) => {
     localStorage.setItem("multica_token", token!);

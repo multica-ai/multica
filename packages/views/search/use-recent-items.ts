@@ -5,7 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { selectRecentVisits, useRecentVisitsStore } from "@multica/core/command-bar";
-import { docTreeOptions } from "@multica/core/docs";
+import { docTreeOptions, useDocsEnabled } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -48,11 +48,12 @@ export function useRecentItems(open: boolean): RecentItem[] {
   // Visits from before the user became a guest (MUL-9420) can name autopilots,
   // docs or chats, which a guest cannot list.
   const guest = useIsGuest(wsId);
+  const docsEnabled = useDocsEnabled();
   const wants = (type: string) => open && recentVisits.some((v) => v.type === type);
   const { data: projects } = useQuery({ ...projectListOptions(wsId), enabled: wants("project") });
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: wants("agent") });
   const { data: autopilots } = useQuery({ ...autopilotListOptions(wsId), enabled: wants("autopilot") && !guest });
-  const { data: docTree } = useQuery({ ...docTreeOptions(wsId), enabled: wants("doc") && !!wsId && !guest });
+  const { data: docTree } = useQuery({ ...docTreeOptions(wsId), enabled: wants("doc") && !!wsId && !guest && docsEnabled });
   const { data: chats } = useQuery({ ...chatSessionsOptions(wsId), enabled: wants("chat") && !guest });
   const { data: savedViews } = useQuery({ ...issueViewEverywhereOptions(wsId), enabled: wants("view") && !!wsId });
 
@@ -77,7 +78,7 @@ export function useRecentItems(open: boolean): RecentItem[] {
         if (autopilot && autopilot.status !== "archived") {
           items.push({ type: "autopilot", id: autopilot.id, visitedAt: visit.visitedAt, autopilot });
         }
-      } else if (visit.type === "doc") {
+      } else if (visit.type === "doc" && docsEnabled) {
         const doc = docTree?.docs.find((d) => d.id === visit.id);
         if (doc) items.push({ type: "doc", id: doc.id, visitedAt: visit.visitedAt, doc });
       } else if (visit.type === "chat") {
@@ -91,5 +92,5 @@ export function useRecentItems(open: boolean): RecentItem[] {
       }
     }
     return items.sort((a, b) => b.visitedAt - a.visitedAt).slice(0, MAX_RECENT);
-  }, [agents, autopilots, chats, docTree, issueQueries, open, projects, recentIssues, recentVisits, savedViews]);
+  }, [agents, autopilots, chats, docTree, docsEnabled, issueQueries, open, projects, recentIssues, recentVisits, savedViews]);
 }

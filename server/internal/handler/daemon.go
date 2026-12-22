@@ -3531,8 +3531,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// not — because its absence is what tells an upgraded daemon it is talking
 	// to a server too old to have answered the question (MUL-5811).
 	resp.LeaderRoleResolved = true
-	// Docs are always on now; installed daemons still leave the doc lines out
-	// of the brief unless the claim says so.
+	// Default Docs enabled until the workspace row below resolves its
+	// per-workspace `docs_enabled` setting (MUL-11949). Installed daemons leave
+	// the `multica doc` and mention://doc lines out of the brief when false.
 	resp.DocsEnabled = true
 	// Agent questions are always on too; the field stays because installed
 	// daemons teach `multica issue question ask` only when the claim says so.
@@ -5013,6 +5014,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// skips rendering the heading in that case.
 	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
 		resp.WorkspaceSlug = ws.Slug
+		resp.DocsEnabled = workspaceDocsEnabled(ws.Settings)
 		if issueNumber > 0 {
 			resp.IssueIdentifier = service.IssueIdentifier(ws.IssuePrefix, issueNumber)
 		}

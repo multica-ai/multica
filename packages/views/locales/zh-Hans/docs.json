@@ -196,5 +196,12 @@
     "make_private_confirm": "移至仅自己",
     "published_toast": "已发布到工作区",
     "made_private_toast": "已转为仅自己可见"
+  },
+  "disabled": {
+    "title": "文档功能未开启",
+    "description_admin": "当前工作区未开启文档功能。你可以在工作区设置中手动开启。",
+    "description_member": "当前工作区未开启文档功能。请联系工作区所有者或管理员在设置中开启。",
+    "open_settings": "前往工作区设置",
+    "back_to_inbox": "返回收件箱"
   }
 }

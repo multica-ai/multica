@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { deriveDocsEnabled } from "@multica/core/docs";
 import {
   spaceForPath,
   useCurrentWorkspace,
@@ -78,7 +79,7 @@ function V1DocsTreeGuestProbe({
 }) {
   const workspace = useCurrentWorkspace();
   const guest = useIsGuest(workspace?.id);
-  const visible = Boolean(workspace) && !guest;
+  const visible = Boolean(workspace) && !guest && deriveDocsEnabled(workspace);
   useIsomorphicLayoutEffect(() => {
     onVisibleChange(visible);
   }, [onVisibleChange, visible]);

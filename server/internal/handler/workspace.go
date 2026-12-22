@@ -411,11 +411,12 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create workspace")
 		return
 	}
-	// New workspaces default to Managed Bot Git identity; existing workspaces
-	// without this key retain host compatibility mode until opted in (MUL-10855).
+	// New workspaces default to Managed Bot Git identity (MUL-10855) and start
+	// with Docs disabled until enabled in Workspace Settings (MUL-11949);
+	// existing workspaces without these keys retain their legacy defaults.
 	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
 		ID:       ws.ID,
-		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
+		Settings: []byte(`{"agent_git_identity_mode":"bot","docs_enabled":false}`),
 	})
 	if err != nil {
 		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -560,6 +561,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if req.Settings != nil {
 		if incoming, ok := req.Settings.(map[string]any); ok {
 			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err := validateDocsEnabledSetting(incoming); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}

@@ -2676,6 +2676,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Docs (PreferTrigger lets a run of someone's own agent access that
 			// person's private docs when requested; other runs see workspace docs only).
 			r.Route("/api/docs", func(r chi.Router) {
+				r.Use(h.RequireDocsEnabled)
 				r.Use(h.PreferTrigger)
 				r.Get("/", h.ListDocTree)
 				r.Post("/", h.CreateDoc)
@@ -2705,6 +2706,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 			})
 			r.Route("/api/doc-folders", func(r chi.Router) {
+				r.Use(h.RequireDocsEnabled)
 				r.Use(h.PreferTrigger)
 				r.Post("/", h.CreateDocFolder)
 				r.Route("/{id}", func(r chi.Router) {
@@ -3338,6 +3340,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 		})
 
 		r.Route("/api/docs", func(r chi.Router) {
+			r.Use(h.RequireDocsEnabled)
 			r.Use(h.PreferTrigger)
 			r.Get("/", h.ListDocTree)
 			r.Get("/search", h.SearchDocs)
