@@ -111,6 +111,12 @@ func discoveredExecutablePath(path string) string {
 	return abs
 }
 
+// discoveredExecutableLink is empty because the discovered path is already the
+// stable entry point here; executablePathForLaunch follows it on every launch.
+func discoveredExecutableLink(string) string {
+	return ""
+}
+
 func canonicalConfiguredExecutablePath(path string) string {
 	return discoveredExecutablePath(path)
 }

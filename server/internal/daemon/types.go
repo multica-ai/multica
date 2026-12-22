@@ -19,7 +19,13 @@ type AgentEntry struct {
 	// (custom runtime profiles) that carry an absolute path directly. See
 	// Daemon.resolveAgentEntry and MUL-4486.
 	Command string
-	Model   string // model override (optional)
+	// Link is the installed command name Path was resolved from, set only when
+	// Path was pinned to that link's target. An installer that keeps old
+	// versions on disk repoints the link without Path ever vanishing, so the
+	// daemon follows it to pick up upgrades (MUL-11809). See
+	// Daemon.followAgentLink.
+	Link  string
+	Model string // model override (optional)
 }
 
 // Runtime represents a registered daemon runtime.
