@@ -718,6 +718,9 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			clipped, truncated := summarizeContent(resp[i].Content)
 			resp[i].Content = clipped
 			resp[i].ContentTruncated = &truncated
+			// Summary mode bounds the response to 200 runes; omit the full
+			// unclipped prose copy so long bodies never bypass the budget.
+			resp[i].ReplyActionsText = nil
 		}
 	}
 
@@ -898,6 +901,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ActorSourceLabel: r.ActorSourceLabel,
 					Revision:         r.Revision,
 					DeletedAt:        r.DeletedAt,
+					ReplyActions:     r.ReplyActions,
 				}
 				if !r.ParentID.Valid {
 					root := c
@@ -998,6 +1002,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ActorSourceLabel: r.ActorSourceLabel,
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
+				ReplyActions:     r.ReplyActions,
 			}
 			if !r.ParentID.Valid {
 				root := c
@@ -1092,6 +1097,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ActorSourceLabel: r.ActorSourceLabel,
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
+				ReplyActions:     r.ReplyActions,
 			})
 		}
 
@@ -1152,7 +1158,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-					DeletedAt: r.DeletedAt,
+					DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
 					ReplyCount:        int(r.ReplyCount),
@@ -1201,7 +1207,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-				DeletedAt: r.DeletedAt,
+				DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
 				ReplyCount:        int(r.ReplyCount),

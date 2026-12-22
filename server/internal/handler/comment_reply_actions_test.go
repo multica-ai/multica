@@ -235,3 +235,120 @@ func TestCommentReplyActionsPrivateDuplicateFilteringAndRevocation(t *testing.T)
 	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, pp.projectID, pp.insider)
 	assertReaderView("insider-after-revoke", pp.insider, false)
 }
+
+func TestCommentReplyActionsThreadRecentRootsAndSummary(t *testing.T) {
+	pp := newPrivateProjectFixture(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, pp.publicIssue)
+
+	// Root comment with a long body (12,000 chars) + reply action, and a reply
+	// under it with mixed private-duplicate + set_priority actions.
+	longBody := strings.Repeat("a", 12000)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET issue_id = $1, trigger_comment_id = NULL WHERE id = $2`, pp.publicIssue, f.taskID)
+	root := postAgentComment(t, pp.publicIssue, f.agentID, f.taskID, map[string]any{
+		"content": longBody,
+		"reply_actions": []map[string]any{
+			{"type": replyaction.TypeSetPriority, "priority": "high"},
+		},
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET trigger_comment_id = $1 WHERE id = $2`, root.ID, f.taskID)
+	reply := postAgentComment(t, pp.publicIssue, f.agentID, f.taskID, map[string]any{
+		"content":   "Ready.",
+		"parent_id": root.ID,
+		"reply_actions": []map[string]any{
+			{"type": replyaction.TypeMarkDuplicate, "duplicate_of_issue_id": pp.secretIssue},
+			{"type": replyaction.TypeSetPriority, "priority": "high"},
+		},
+	})
+
+	var replyActions []replyaction.Action
+	if err := json.Unmarshal(reply.ReplyActions, &replyActions); err != nil || len(replyActions) != 2 {
+		t.Fatalf("expected 2 actions on reply, got %s (%v)", reply.ReplyActions, err)
+	}
+	secretIdentifier := replyActions[0].DuplicateOfIdentifier
+
+	fetch := func(userID, query string) []CommentResponse {
+		t.Helper()
+		req := withURLParam(asUser(newRequest(http.MethodGet, "/api/issues/"+pp.publicIssue+"/comments"+query, nil), userID), "id", pp.publicIssue)
+		var out []CommentResponse
+		testutil.Call(t, testHandler.ListComments, req).Want(http.StatusOK).JSON(&out)
+		return out
+	}
+
+	// 1. --thread, --thread --tail 30, and --recent 1 must preserve reply_actions,
+	//    append the fallback summary, and still filter private duplicates per reader.
+	for _, query := range []string{
+		"?thread=" + reply.ID,
+		"?thread=" + reply.ID + "&tail=30",
+		"?recent=1",
+	} {
+		// Insider sees both actions and the fallback summary including secretIdentifier.
+		insiderList := fetch(pp.insider, query)
+		var gotReply *CommentResponse
+		for i := range insiderList {
+			if insiderList[i].ID == reply.ID {
+				gotReply = &insiderList[i]
+				break
+			}
+		}
+		if gotReply == nil {
+			t.Fatalf("insider %s: reply not returned", query)
+		}
+		if len(gotReply.ReplyActions) == 0 || gotReply.ReplyActionsText == nil || *gotReply.ReplyActionsText != "Ready." {
+			t.Fatalf("insider %s: missing reply_actions or text: %+v", query, *gotReply)
+		}
+		if !strings.Contains(gotReply.Content, "Set priority to High") || !strings.Contains(gotReply.Content, secretIdentifier) {
+			t.Fatalf("insider %s: content missing fallback lines: %q", query, gotReply.Content)
+		}
+
+		// Outsider sees set_priority + its fallback, but NO secret issue ID or identifier.
+		outsiderList := fetch(pp.outsider, query)
+		var outsiderReply *CommentResponse
+		for i := range outsiderList {
+			if outsiderList[i].ID == reply.ID {
+				outsiderReply = &outsiderList[i]
+				break
+			}
+		}
+		if outsiderReply == nil {
+			t.Fatalf("outsider %s: reply not returned", query)
+		}
+		raw, _ := json.Marshal(outsiderReply)
+		if strings.Contains(string(raw), pp.secretIssue) || strings.Contains(string(raw), secretIdentifier) {
+			t.Fatalf("outsider %s: leaked private duplicate target: %s", query, raw)
+		}
+		if !strings.Contains(outsiderReply.Content, "Set priority to High") || len(outsiderReply.ReplyActions) == 0 {
+			t.Fatalf("outsider %s: should preserve non-private action and fallback: %s", query, raw)
+		}
+	}
+
+	// 2. --roots-only preserves reply_actions on root comments.
+	roots := fetch(pp.insider, "?roots_only=true")
+	if len(roots) != 1 || roots[0].ID != root.ID || len(roots[0].ReplyActions) == 0 || !strings.Contains(roots[0].Content, "Set priority to High") {
+		t.Fatalf("roots_only lost reply_actions on root: %+v", roots)
+	}
+
+	// 3. --summary bounds Content to 200 runes and omits ReplyActionsText so the
+	//    12,000-char body never leaks past the summary budget.
+	summarized := fetch(pp.insider, "?summary=true")
+	var sumRoot *CommentResponse
+	for i := range summarized {
+		if summarized[i].ID == root.ID {
+			sumRoot = &summarized[i]
+			break
+		}
+	}
+	if sumRoot == nil {
+		t.Fatalf("summary: root not found")
+	}
+	if sumRoot.ReplyActionsText != nil {
+		t.Fatalf("summary: expected reply_actions_text omitted, got %d bytes", len(*sumRoot.ReplyActionsText))
+	}
+	if sumRoot.ContentTruncated == nil || !*sumRoot.ContentTruncated {
+		t.Fatalf("summary: expected content_truncated=true")
+	}
+	rawSum, _ := json.Marshal(sumRoot)
+	if len(rawSum) > 2000 {
+		t.Fatalf("summary response exceeded budget: %d bytes", len(rawSum))
+	}
+}
