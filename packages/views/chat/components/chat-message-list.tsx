@@ -35,7 +35,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CornerDownRight,
-  PencilLine,
   RotateCw,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -164,10 +163,12 @@ interface ChatMessageListProps {
   quickActionsPendingMessageId?: string | null;
   /** Lets the reader annotate settled assistant replies into the next message. */
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
-  /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
+  /** The conversation's wakeups: dividers for wakeup turns, receipts inside the replies that made them. */
   wakeups?: ChatWakeup[];
   /** Project workbenches manage promises in the header. Keep their return dividers. */
   hideWakeupCards?: boolean;
+  /** Suppress active inline wakeup receipts when the conversation renders ChatWakeupStrip above the composer. */
+  hideActiveWakeupCards?: boolean;
   /** Optional permanent conversation-start header shown at the top once all older pages are loaded. */
   listHeader?: ReactNode;
   /** Optional stage label overrides for the native bottom TaskStatusPill (e.g. Project Lead kickoff). */
@@ -283,6 +284,7 @@ export function ChatMessageList({
   annotations,
   wakeups,
   hideWakeupCards,
+  hideActiveWakeupCards = false,
   listHeader,
   statusPillLabelOverrides,
   queue,
@@ -701,6 +703,13 @@ export function ChatMessageList({
           const prevIsUser = isUserRow && isPlainUser(prevItem);
           const nextIsUser = isUserRow && isPlainUser(nextItem);
           const retryPrompt = retryPromptByIndex.get(localIndex);
+          const rawCreatedWakeups = item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined;
+          // Deduplicate active wakeups only on the trailing turn right above
+          // ChatWakeupStrip; earlier turns keep a quiet inline creation record.
+          const createdWakeups =
+            rawCreatedWakeups && hideActiveWakeupCards && item.key === liveEndKey
+              ? rawCreatedWakeups.filter((w) => w.status !== "active")
+              : rawCreatedWakeups;
           return (
             <div
               className={cn(
@@ -755,7 +764,8 @@ export function ChatMessageList({
                   wakeup={item.kind === "message" && item.message.wakeup_id
                     ? wakeupById.get(item.message.wakeup_id)
                     : undefined}
-                  createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
+                  createdWakeups={createdWakeups}
+                  hideActiveWakeupTiming={hideActiveWakeupCards}
                   onResendMessage={onResendMessage}
                   retryPrompt={retryPrompt}
                 />
@@ -862,6 +872,7 @@ const MessageBubble = memo(function MessageBubble({
   annotatable,
   wakeup,
   createdWakeups,
+  hideActiveWakeupTiming,
   onResendMessage,
   retryPrompt,
 }: {
@@ -890,30 +901,32 @@ const MessageBubble = memo(function MessageBubble({
   wakeup?: ChatWakeup;
   /** Wakeups this row's turn created. */
   createdWakeups?: ChatWakeup[];
+  /** Suppress live countdown on historical active receipts when the bottom strip owns live status. */
+  hideActiveWakeupTiming?: boolean;
   onResendMessage?: (content: string) => void | Promise<unknown>;
   retryPrompt?: string;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
-  // so React reconciles rather than remounts at task completion. The wakeup
-  // cards follow it as a sibling in both forms for the same reason.
+  // so React reconciles rather than remounts at task completion. Inline wakeup
+  // receipts live inside AssistantMessage right above the reply footer so they
+  // belong to the reply itself and never appear beneath follow-up suggestions.
   if (item.kind === "live") {
     return (
-      <>
-        <AssistantMessage
-          sessionId={sessionId}
-          taskId={item.taskId}
-          isPending={isPending}
-          pendingTask={pendingTask}
-          availability={availability}
-          stageLabelOverrides={stageLabelOverrides}
-          pendingStartedAt={pendingStartedAt}
-          transformContent={transformContent}
-          onQuickAction={onQuickAction}
-          quickActionsDisabled={quickActionsDisabled}
-        />
-        {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
-      </>
+      <AssistantMessage
+        sessionId={sessionId}
+        taskId={item.taskId}
+        isPending={isPending}
+        pendingTask={pendingTask}
+        availability={availability}
+        stageLabelOverrides={stageLabelOverrides}
+        pendingStartedAt={pendingStartedAt}
+        transformContent={transformContent}
+        onQuickAction={onQuickAction}
+        quickActionsDisabled={quickActionsDisabled}
+        createdWakeups={createdWakeups}
+        hideActiveWakeupTiming={hideActiveWakeupTiming}
+      />
     );
   }
 
@@ -961,31 +974,30 @@ const MessageBubble = memo(function MessageBubble({
   }
 
   return (
-    <>
-      <AssistantMessage
-        sessionId={sessionId}
-        taskId={message.task_id ?? null}
-        message={message}
-        isPending={isPending}
-        pendingStartedAt={pendingStartedAt}
-        transformContent={transformContent}
-        onQuickAction={onQuickAction}
-        onEditQuickAction={onEditQuickAction}
-        quickActionsDisabled={quickActionsDisabled}
-        onRegenerateQuickActions={onRegenerateQuickActions}
-        canRegenerateQuickActions={message.id === latestAssistantMessageId}
-        canShowQuickActions={message.id === latestFollowUpMessageId}
-        quickActionsPending={quickActionsPendingMessageId === message.id}
-        showStarterCards={message.id === starterCardsMessageId}
-        sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
-        onRetry={
-          retryPrompt && onResendMessage && !quickActionsDisabled
-            ? () => onResendMessage(retryPrompt)
-            : undefined
-        }
-      />
-      {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
-    </>
+    <AssistantMessage
+      sessionId={sessionId}
+      taskId={message.task_id ?? null}
+      message={message}
+      isPending={isPending}
+      pendingStartedAt={pendingStartedAt}
+      transformContent={transformContent}
+      onQuickAction={onQuickAction}
+      onEditQuickAction={onEditQuickAction}
+      quickActionsDisabled={quickActionsDisabled}
+      onRegenerateQuickActions={onRegenerateQuickActions}
+      canRegenerateQuickActions={message.id === latestAssistantMessageId}
+      canShowQuickActions={message.id === latestFollowUpMessageId}
+      quickActionsPending={quickActionsPendingMessageId === message.id}
+      showStarterCards={message.id === starterCardsMessageId}
+      sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
+      createdWakeups={createdWakeups}
+      hideActiveWakeupTiming={hideActiveWakeupTiming}
+      onRetry={
+        retryPrompt && onResendMessage && !quickActionsDisabled
+          ? () => onResendMessage(retryPrompt)
+          : undefined
+      }
+    />
   );
 });
 
@@ -1317,6 +1329,8 @@ function AssistantMessage({
   quickActionsPending = false,
   showStarterCards = false,
   sourceId,
+  createdWakeups,
+  hideActiveWakeupTiming = false,
   onRetry,
 }: {
   sessionId?: string | null;
@@ -1339,6 +1353,10 @@ function AssistantMessage({
   showStarterCards?: boolean;
   /** Annotation source id for the settled answer text. */
   sourceId?: string;
+  /** Wakeup receipts belonging to this turn (rendered above the reply footer). */
+  createdWakeups?: ChatWakeup[];
+  /** Hide live countdown on active inline receipts when the bottom strip displays it. */
+  hideActiveWakeupTiming?: boolean;
   /** One-click retry callback for failed assistant turns (U4). */
   onRetry?: () => void | Promise<unknown>;
 }) {
@@ -1385,6 +1403,8 @@ function AssistantMessage({
         timeline={timeline}
         elapsedMs={message.elapsed_ms}
         createdAt={message.created_at}
+        createdWakeups={createdWakeups}
+        hideActiveWakeupTiming={hideActiveWakeupTiming}
         onRetry={onRetry}
       />
     );
@@ -1463,12 +1483,18 @@ function AssistantMessage({
           />
         </div>
       ) : null}
-      {message && (
+      {message ? (
         <>
           <AttachmentList
             attachments={message.attachments}
             content={settledContent ?? message.content}
           />
+          {createdWakeups && (
+            <ChatWakeupCards
+              wakeups={createdWakeups}
+              hideActiveTiming={hideActiveWakeupTiming}
+            />
+          )}
           <MessageFooter
             message={message}
             timeline={timeline}
@@ -1497,6 +1523,13 @@ function AssistantMessage({
             </CollapsibleSlot>
           )}
         </>
+      ) : (
+        createdWakeups && (
+          <ChatWakeupCards
+            wakeups={createdWakeups}
+            hideActiveTiming={hideActiveWakeupTiming}
+          />
+        )
       )}
     </div>
   );
@@ -1585,60 +1618,53 @@ function QuickActions({
   return (
     <div
       data-slot="chat-quick-actions"
-      className="mt-3.5 border-t border-border/50 pt-2.5"
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      aria-label={t(($) => $.message_list.quick_actions_aria)}
     >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <QuickActionsHeading />
-        {onRegenerate ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className="size-6 shrink-0 text-faint-foreground hover:text-foreground"
-                  disabled={blocked}
-                  aria-label={regenerateLabel}
-                  onClick={() => void handleRegenerate()}
-                />
-              }
-            >
-              <RotateCw
-                aria-hidden="true"
-                className={cn(
-                  "size-3.5",
-                  (pending || regenerating) && "animate-spin motion-reduce:animate-none",
-                )}
+      {actions.slice(0, 3).map((action, index) => (
+        <QuickActionChip
+          key={`${action.label}-${index}`}
+          action={action}
+          disabled={blocked}
+          onSend={() => void handleSelect(action)}
+          onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
+        />
+      ))}
+      {onRegenerate ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-7 shrink-0 rounded-button text-faint-foreground hover:text-foreground"
+                disabled={blocked}
+                aria-label={regenerateLabel}
+                onClick={() => void handleRegenerate()}
               />
-            </TooltipTrigger>
-            <TooltipContent side="top">{regenerateLabel}</TooltipContent>
-          </Tooltip>
-        ) : null}
-      </div>
-      <div
-        className="flex flex-col gap-0.5"
-        aria-label={t(($) => $.message_list.quick_actions_aria)}
-      >
-        {actions.slice(0, 3).map((action, index) => (
-          <QuickActionRow
-            key={`${action.label}-${index}`}
-            action={action}
-            disabled={blocked}
-            onSend={() => void handleSelect(action)}
-            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
-          />
-        ))}
-      </div>
+            }
+          >
+            <RotateCw
+              aria-hidden="true"
+              className={cn(
+                "size-3.5",
+                (pending || regenerating) && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="top">{regenerateLabel}</TooltipContent>
+        </Tooltip>
+      ) : null}
     </div>
   );
 }
 
-// Editorial borderless follow-up row: clicking the row sends the visible label
-// directly; hovering or focusing reveals a lightweight "Insert" button on the
-// right (and Shift-click remains supported) so users can refine the prompt in
-// the composer before sending. All three rows carry equal visual weight.
-function QuickActionRow({
+// Compact follow-up button chip sharing Multica's standard control radius
+// (`rounded-button`) with the bottom wakeup strip and sitting one notch inside
+// the `rounded-xl` composer. All chips share equal neutral styling; clicking
+// sends the visible label directly and Shift-click puts it in the composer.
+function QuickActionChip({
   action,
   disabled,
   onSend,
@@ -1650,87 +1676,32 @@ function QuickActionRow({
   /** Absent where there is no composer to edit in. */
   onEdit?: () => void;
 }) {
-  const { t } = useT("chat");
-  const insertLabel = t(($) => $.message_list.quick_actions_insert);
-  const insertTooltip = t(($) => $.message_list.quick_actions_insert_tooltip);
-
   return (
-    <div
-      data-slot="chat-quick-action-row"
-      className={cn(
-        "group/followup relative -mx-2 flex min-h-8.5 items-center rounded-lg transition-colors duration-100 motion-reduce:transition-none",
-        !disabled && "hover:bg-muted/70 focus-within:bg-muted/70",
-        disabled && "opacity-45",
-      )}
+    <button
+      type="button"
+      data-slot="chat-quick-action-chip"
+      disabled={disabled}
+      onClick={(event) => {
+        if (event.shiftKey && onEdit) {
+          onEdit();
+          return;
+        }
+        onSend();
+      }}
+      className="group/followup inline-flex max-w-full items-center gap-1.5 rounded-button border border-border/75 bg-surface px-2.5 py-1 text-left text-label leading-snug text-foreground transition-colors duration-100 hover:border-border hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none"
     >
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={(event) => {
-          if (event.shiftKey && onEdit) {
-            onEdit();
-            return;
-          }
-          onSend();
-        }}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none after:absolute after:inset-0 after:rounded-lg disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <CornerDownRight
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-faint-foreground transition-colors duration-100 group-hover/followup:text-foreground group-focus-within/followup:text-foreground motion-reduce:transition-none"
-        />
-        <span className="min-w-0 flex-1 text-label leading-snug text-foreground wrap-anywhere">
-          {action.label}
-        </span>
-      </button>
-      <div
-        className={cn(
-          "pointer-events-none flex shrink-0 items-center gap-1 pr-2 opacity-0 transition-opacity duration-100 motion-reduce:transition-none",
-          "group-hover/followup:opacity-100 group-focus-within/followup:opacity-100 [@media(hover:none)]:opacity-100",
-        )}
-      >
-        {onEdit ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  disabled={disabled}
-                  aria-label={insertTooltip}
-                  onClick={onEdit}
-                  className="pointer-events-auto relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring"
-                />
-              }
-            >
-              <PencilLine aria-hidden="true" className="size-3 shrink-0" />
-              <span className="hidden @md:inline">{insertLabel}</span>
-            </TooltipTrigger>
-            <TooltipContent side="top">{insertTooltip}</TooltipContent>
-          </Tooltip>
-        ) : null}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none inline-flex size-6 items-center justify-center rounded-md text-foreground"
-        >
-          <ArrowUpRight className="size-3.5" />
-        </span>
-      </div>
-    </div>
+      <span className="min-w-0 wrap-anywhere">{action.label}</span>
+      <ArrowUpRight
+        aria-hidden="true"
+        className="size-3.5 shrink-0 text-faint-foreground transition-colors duration-100 group-hover/followup:text-foreground group-focus-visible/followup:text-foreground motion-reduce:transition-none"
+      />
+    </button>
   );
 }
 
-function QuickActionsHeading() {
-  const { t } = useT("chat");
-  return (
-    <span className="shrink-0 text-caption font-medium text-muted-foreground">
-      {t(($) => $.message_list.quick_actions_heading)}
-    </span>
-  );
-}
-
-// Row-shaped placeholders matching QuickActionRow geometry so settling from
-// skeleton to real suggestions produces zero height jump. aria-hidden: nothing
-// actionable to announce yet.
+// Compact chip placeholders matching QuickActionChip geometry so settling from
+// skeleton to real suggestions stays calm. aria-hidden: nothing actionable to
+// announce yet.
 function QuickActionsSkeleton() {
   // No local timeout: the shared pending marker drives visibility, and
   // useQuickActionsPendingTimeout clears it from the query cache if no
@@ -1739,26 +1710,12 @@ function QuickActionsSkeleton() {
   return (
     <div
       data-slot="chat-quick-actions-skeleton"
-      className="mt-3.5 border-t border-border/50 pt-2.5"
+      className="mt-2.5 flex flex-wrap items-center gap-1.5"
+      aria-hidden="true"
     >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <QuickActionsHeading />
-        <span className="size-6 shrink-0" aria-hidden="true" />
-      </div>
-      <div className="flex flex-col gap-0.5" aria-hidden="true">
-        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
-          <Skeleton className="h-4 w-44 max-w-[65%]" />
-        </div>
-        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
-          <Skeleton className="h-4 w-56 max-w-[78%]" />
-        </div>
-        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
-          <Skeleton className="h-4 w-36 max-w-[52%]" />
-        </div>
-      </div>
+      <Skeleton className="h-7 w-28 rounded-button" />
+      <Skeleton className="h-7 w-36 rounded-button" />
+      <Skeleton className="h-7 w-24 rounded-button" />
     </div>
   );
 }
@@ -1907,6 +1864,8 @@ function FailureBubble({
   timeline,
   elapsedMs,
   createdAt,
+  createdWakeups,
+  hideActiveWakeupTiming = false,
   onRetry,
 }: {
   sessionId?: string | null;
@@ -1916,6 +1875,8 @@ function FailureBubble({
   timeline: ChatTimelineItem[];
   elapsedMs?: number | null;
   createdAt?: string;
+  createdWakeups?: ChatWakeup[];
+  hideActiveWakeupTiming?: boolean;
   onRetry?: () => void | Promise<unknown>;
 }) {
   const { t } = useT("chat");
@@ -2027,6 +1988,12 @@ function FailureBubble({
           items={timeline}
           defaultExpanded={isManualStop}
           interrupted
+        />
+      )}
+      {createdWakeups && (
+        <ChatWakeupCards
+          wakeups={createdWakeups}
+          hideActiveTiming={hideActiveWakeupTiming}
         />
       )}
       {elapsedMs != null || timeLabel ? (

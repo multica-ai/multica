@@ -326,6 +326,7 @@ export function ChatPage() {
             />
           </div>
         }
+        hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
             <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />

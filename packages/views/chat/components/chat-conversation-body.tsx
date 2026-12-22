@@ -88,6 +88,8 @@ export interface ChatConversationBodyProps {
   listHeader?: ReactNode;
   /** Hide inline wakeup cards in the message stream (Space shows wakeups in its header). */
   hideWakeupCards?: boolean;
+  /** Hide active inline wakeup receipts when ChatWakeupStrip is rendered above the composer. */
+  hideActiveWakeupCards?: boolean;
   /** Stage label overrides for Space kickoff turns. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   /** Optional slot between AppRequests and Composer (normal Chat's ChatWakeupStrip). */
@@ -132,6 +134,7 @@ export function ChatConversationBody({
   enterTransition = null,
   listHeader,
   hideWakeupCards,
+  hideActiveWakeupCards,
   kickoffStatusLabels,
   beforeQueueSlot,
   statusBannerSlotKey = "chat-status-banner",
@@ -365,6 +368,7 @@ export function ChatConversationBody({
                 onPromptHistoryChange={setWindowPromptHistory}
                 annotations={annotations}
                 hideWakeupCards={hideWakeupCards}
+                hideActiveWakeupCards={hideActiveWakeupCards}
                 listHeader={listHeader}
                 kickoffStatusLabels={kickoffStatusLabels}
                 queue={inlineQueue}
@@ -399,6 +403,7 @@ export function ChatConversationBody({
             annotations={annotations}
             wakeups={wakeups}
             hideWakeupCards={hideWakeupCards}
+            hideActiveWakeupCards={hideActiveWakeupCards}
             listHeader={listHeader}
             statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
             queue={inlineQueue}

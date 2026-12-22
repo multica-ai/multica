@@ -355,6 +355,7 @@ export function ChatWindow() {
             onPickPrompt={c.sendConversationStarter}
           />
         }
+        hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
             <ChatWakeupStrip sessionId={activeSessionId} wakeups={c.wakeups} />

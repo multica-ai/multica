@@ -12,6 +12,16 @@ import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
 
+const retryWakeupMutate = vi.hoisted(() => vi.fn());
+
+vi.mock("@multica/core/chat/mutations", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/chat/mutations")>();
+  return {
+    ...actual,
+    useRetryChatWakeup: () => ({ mutate: retryWakeupMutate, isPending: false }),
+  };
+});
+
 // The live timeline is a real list row rather than Virtuoso chrome (MUL-4922),
 // so it shares one identity with the persisted assistant row and keeps its
 // Mermaid/HTML blocks mounted across task completion. Real react-virtuoso
@@ -1043,7 +1053,7 @@ describe("ChatMessageList quick actions", () => {
   });
 });
 
-describe("ChatMessageList quick action direct send, inline insert & shift-click edit", () => {
+describe("ChatMessageList quick action direct send & shift-click edit", () => {
   const legacyAction = {
     label: "Implement it",
     prompt: "Help me implement this approach with extra invented scope",
@@ -1081,28 +1091,17 @@ describe("ChatMessageList quick action direct send, inline insert & shift-click 
     );
   }
 
-  it("does not open a hover preview card on hover", async () => {
+  it("does not open a hover preview card or render a redundant heading", async () => {
     const user = userEvent.setup();
     renderWithAction({ onQuickAction: vi.fn(), onEditQuickAction: vi.fn() });
 
-    await user.hover(await screen.findByRole("button", { name: "Implement it" }));
+    const chip = await screen.findByRole("button", { name: "Implement it" });
+    expect(screen.queryByText("Follow-up questions")).toBeNull();
+    await user.hover(chip);
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(screen.queryByText(legacyAction.prompt)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
-  });
-
-  it("inserts the visible label into the composer via the inline Insert button without sending", async () => {
-    const onQuickAction = vi.fn();
-    const onEditQuickAction = vi.fn();
-    renderWithAction({ onQuickAction, onEditQuickAction });
-
-    const insertBtn = await screen.findByRole("button", { name: "Insert into input (Shift+Click)" });
-    expect(insertBtn.className).toContain("pointer-events-auto");
-    expect(insertBtn.parentElement?.className).toContain("pointer-events-none");
-    fireEvent.click(insertBtn);
-    expect(onEditQuickAction).toHaveBeenCalledWith(expectedAction);
-    expect(onQuickAction).not.toHaveBeenCalled();
   });
 
   it("wraps unbroken long labels cleanly without overflowing narrow panes", async () => {
@@ -1138,21 +1137,20 @@ describe("ChatMessageList quick action direct send, inline insert & shift-click 
     const onEditQuickAction = vi.fn();
     renderWithAction({ onQuickAction, onEditQuickAction });
 
-    const rowBtn = await screen.findByRole("button", { name: "Implement it" });
-    fireEvent.click(rowBtn, { shiftKey: true });
+    const chip = await screen.findByRole("button", { name: "Implement it" });
+    fireEvent.click(chip, { shiftKey: true });
     expect(onEditQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onQuickAction).not.toHaveBeenCalled();
 
-    fireEvent.click(rowBtn);
+    fireEvent.click(chip);
     expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onEditQuickAction).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to sending the visible label on shift-click and hides Insert where there is no composer", async () => {
+  it("falls back to sending the visible label on shift-click where there is no composer", async () => {
     const onQuickAction = vi.fn();
     renderWithAction({ onQuickAction });
 
-    expect(screen.queryByRole("button", { name: "Insert into input (Shift+Click)" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Implement it" }), { shiftKey: true });
     expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
   });
@@ -1431,6 +1429,203 @@ describe("ChatMessageList wakeup turns", () => {
     expect(screen.getByText("Will report back: PR #42 merged")).toBeInTheDocument();
     expect(screen.getByText("Reported back")).toBeInTheDocument();
     expect(document.querySelectorAll('[data-mc="chat-bubble"]')).toHaveLength(0);
+  });
+
+  it("deduplicates active wakeups only on the latest turn and preserves quiet historical receipts", async () => {
+    const now = Date.now();
+    const activeWakeup = {
+      id: "w-active",
+      chat_session_id: "s1",
+      agent_id: "agent-1",
+      title: "DEMO-42 finished",
+      instruction: "Report back",
+      kind: "condition" as const,
+      interval_seconds: null,
+      fire_at: null,
+      next_eval_at: new Date(now + 60_000).toISOString(),
+      expires_at: new Date(now + 7 * 86_400_000).toISOString(),
+      status: "active" as const,
+      end_reason: null,
+      ended_at: null,
+      check_count: 0,
+      last_check_note: null,
+      last_checked_at: null,
+      last_task_id: null,
+      last_fired_at: null,
+      last_error: null,
+      source_message_id: null,
+      source_task_id: "task-2",
+      created_at: new Date(now).toISOString(),
+      updated_at: new Date(now).toISOString(),
+    };
+    const endedWakeup = {
+      ...activeWakeup,
+      id: "w-ended",
+      title: "Earlier check",
+      status: "fired" as const,
+      source_task_id: "task-2",
+    };
+    const reply = {
+      id: "reply-2",
+      chat_session_id: "s1",
+      role: "assistant" as const,
+      content: "Reminder set.",
+      task_id: "task-2",
+      created_at: new Date(now).toISOString(),
+      quick_actions: [{ label: "Check status now", prompt: "Check status now" }],
+    };
+    const nextUserMessage = {
+      id: "user-3",
+      chat_session_id: "s1",
+      role: "user" as const,
+      content: "Also check the nightly logs",
+      task_id: "task-3",
+      created_at: new Date(now + 10_000).toISOString(),
+    };
+
+    const { container, rerender } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[reply]}
+            wakeups={[activeWakeup, endedWakeup]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const receipt = await screen.findByText("Will report back: DEMO-42 finished");
+    const followUp = screen.getByRole("button", { name: "Check status now" });
+    // Inline receipt precedes follow-up suggestions in document order.
+    expect(receipt.compareDocumentPosition(followUp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // When ChatWakeupStrip is rendered above the composer, active wakeups are
+    // not duplicated inline on the trailing turn while ended receipts stay.
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[reply]}
+            wakeups={[activeWakeup, endedWakeup]}
+            hideActiveWakeupCards
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.queryByText("Will report back: DEMO-42 finished")).toBeNull();
+    expect(screen.getByText("Will report back: Earlier check")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="chat-wakeup-cards"]')).not.toBeNull();
+
+    // Once the conversation moves on to a new user turn, the earlier reply
+    // retains its lightweight creation receipt without repeating live timing.
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[reply, nextUserMessage]}
+            wakeups={[activeWakeup, endedWakeup]}
+            hideActiveWakeupCards
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("Will report back: DEMO-42 finished")).toBeInTheDocument();
+    expect(screen.queryByText(/ends in/i)).toBeNull();
+    expect(screen.getByText("Will report back: Earlier check")).toBeInTheDocument();
+  });
+
+  it("keeps ended wakeup receipts and report Retry button on timed-out and stopped turns", async () => {
+    const now = Date.now();
+    const failedReportWakeup = {
+      id: "w-failed-report",
+      chat_session_id: "s1",
+      agent_id: "agent-1",
+      title: "Nightly build finished",
+      instruction: "Report build status",
+      kind: "condition" as const,
+      interval_seconds: null,
+      fire_at: null,
+      next_eval_at: new Date(now - 60_000).toISOString(),
+      expires_at: new Date(now + 86_400_000).toISOString(),
+      status: "fired" as const,
+      end_reason: null,
+      ended_at: new Date(now - 30_000).toISOString(),
+      check_count: 1,
+      last_check_note: null,
+      last_checked_at: null,
+      last_task_id: "report-task-1",
+      last_task_status: "failed",
+      last_fired_at: new Date(now - 30_000).toISOString(),
+      last_error: null,
+      source_message_id: null,
+      source_task_id: "task-timeout",
+      created_at: new Date(now - 120_000).toISOString(),
+      updated_at: new Date(now - 30_000).toISOString(),
+    };
+    const stoppedTurnWakeup = {
+      ...failedReportWakeup,
+      id: "w-stopped-turn",
+      title: "Staging smoke test",
+      source_task_id: "task-manual",
+      last_task_id: "report-task-2",
+      last_task_status: "cancelled",
+    };
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[
+              {
+                id: "reply-timeout",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: "Upstream timed out",
+                failure_reason: "timeout",
+                task_id: "task-timeout",
+                created_at: new Date(now - 120_000).toISOString(),
+              },
+              {
+                id: "reply-manual",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: "Stopped by user",
+                failure_reason: "manual",
+                task_id: "task-manual",
+                created_at: new Date(now - 60_000).toISOString(),
+              },
+            ]}
+            wakeups={[failedReportWakeup, stoppedTurnWakeup]}
+            hideActiveWakeupCards
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Will report back: Nightly build finished")).toBeInTheDocument();
+    expect(screen.getByText("Will report back: Staging smoke test")).toBeInTheDocument();
+    const retryButtons = screen.getAllByRole("button", { name: enChat.wakeup.retry });
+    expect(retryButtons).toHaveLength(2);
+
+    retryWakeupMutate.mockClear();
+    fireEvent.click(retryButtons[0]!);
+    expect(retryWakeupMutate).toHaveBeenCalledWith(
+      { sessionId: "s1", wakeupId: "w-failed-report" },
+      expect.anything(),
+    );
   });
 });
 
