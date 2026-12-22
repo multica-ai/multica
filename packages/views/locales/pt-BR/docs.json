@@ -5,7 +5,10 @@
   "actions": {
     "new": "Novo",
     "new_doc": "Novo documento",
+    "import_markdown": "Importar Markdown…",
     "new_folder": "Nova pasta",
+    "export_markdown": "Exportar Markdown",
+    "export_folder": "Exportar pasta como ZIP",
     "rename": "Renomear",
     "move": "Mover para...",
     "delete": "Excluir",
@@ -16,6 +19,9 @@
     "open_folder": "Abrir pasta"
   },
   "errors": {
+    "archive_size": "Esta pasta é grande demais. Exporte as subpastas separadamente.",
+    "export": "Não foi possível exportar o item. Abra-o novamente e tente de novo.",
+    "markdown_file": "Escolha um arquivo Markdown em UTF-8 (.md ou .markdown).",
     "move": "Não foi possível mover o item",
     "delete": "Não foi possível excluir o item",
     "save": "Não foi possível salvar as alterações"

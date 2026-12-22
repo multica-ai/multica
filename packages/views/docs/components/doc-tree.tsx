@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import {
   ArrowUpDown,
   Check,
+  Download,
   ChevronRight,
   ExternalLink,
   FileText,
@@ -45,6 +46,7 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  Upload,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -101,6 +103,7 @@ import {
 } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import type { DocFolder, DocSummary, DocVisibility } from "@multica/core/types";
 import { AppLink, useNavigation } from "../../navigation";
@@ -124,6 +127,7 @@ import {
   ISSUE_DRAG_OVERLAY_CLASS,
 } from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
+import { exportMarkdownDoc, exportMarkdownFolder, maxDocCharacters, readMarkdownFile } from "./markdown-files";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
   ConfirmVisibilityChangeDialog,
@@ -288,14 +292,19 @@ export function useNewDoc() {
   const p = useWorkspacePaths();
   const { push } = useNavigation();
   const createDoc = useCreateDoc();
-  const newDoc = async (folderId: string | null, visibility?: DocVisibility) => {
+  const newDoc = async (
+    folderId: string | null,
+    visibility?: DocVisibility,
+    markdown?: { title: string; content: string },
+  ) => {
     try {
       const doc = await createDoc.mutateAsync({
         title: "",
+        ...markdown,
         folderId,
         ...(visibility ? { visibility } : {}),
       });
-      push(p.docDetail(doc.id));
+      if (!markdown || getCurrentWsId() === doc.workspaceId) push(p.docDetail(doc.id));
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t(($) => $.errors.save),
@@ -594,6 +603,38 @@ export function DocTree() {
   const prefetchDoc = usePrefetchDoc();
   useWarmDocPage(tree.data?.docs[0]?.id);
   const { newDoc, pending: creatingDoc } = useNewDoc();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const destination = useRef<{ folderId: string | null; visibility: DocVisibility; wsId: string } | null>(null);
+  const chooseMarkdown = (folderId: string | null, visibility: DocVisibility) => {
+    destination.current = { folderId, visibility, wsId };
+    fileInput.current?.click();
+  };
+  const importMarkdown = async (file?: File) => {
+    const target = destination.current;
+    if (!file || !target) return;
+    try {
+      const markdown = await readMarkdownFile(
+        file,
+        t(($) => $.errors.markdown_file),
+        t(($) => $.editor.too_long_uncounted, { max: maxDocCharacters }),
+      );
+      if (getCurrentWsId() === target.wsId) await newDoc(target.folderId, target.visibility, markdown);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t(($) => $.errors.save));
+    }
+  };
+  const exportItem = async (target: Item) => {
+    try {
+      const fallback = t(($) => $.untitled);
+      if (target.kind === "doc") await exportMarkdownDoc(target.item.id, fallback);
+      else await exportMarkdownFolder(
+        target.item.id, fallback, t(($) => $.errors.export), t(($) => $.errors.archive_size),
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t(($) => $.errors.export));
+    }
+  };
+
   const createFolder = useCreateDocFolder();
   const renameFolder = useRenameDocFolder();
   const updateDoc = useUpdateDoc();
@@ -1033,6 +1074,10 @@ export function DocTree() {
                 <FolderPlus />
                 {t(($) => $.actions.new_folder)}
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => chooseMarkdown(target.item.id, targetVis)}>
+                <Upload />
+                {t(($) => $.actions.import_markdown)}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => push(p.docFolder(target.item.id))}>
                 <ExternalLink />
                 {t(($) => $.actions.open_folder)}
@@ -1040,6 +1085,10 @@ export function DocTree() {
               <DropdownMenuSeparator />
             </>
           )}
+          <DropdownMenuItem onClick={() => void exportItem(target)}>
+            <Download />
+            {target.kind === "folder" ? t(($) => $.actions.export_folder) : t(($) => $.actions.export_markdown)}
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setInlineEdit({ mode: "rename", target })}>
             <Pencil />
             {t(($) => $.actions.rename)}
@@ -1278,6 +1327,10 @@ export function DocTree() {
           <FolderPlus />
           {t(($) => $.actions.new_folder)}
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => chooseMarkdown(null, scope)}>
+          <Upload />
+          {t(($) => $.actions.import_markdown)}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1399,6 +1452,18 @@ export function DocTree() {
           </DragOverlay>
         </DndContext>
       </PanelBody>
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        accept=".md,.markdown"
+        aria-label={t(($) => $.actions.import_markdown)}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          void importMarkdown(file);
+        }}
+      />
       <MoveDialog
         target={moving}
         onOpenChange={(open) => {

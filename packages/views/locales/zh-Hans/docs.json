@@ -5,7 +5,10 @@
   "actions": {
     "new": "新建",
     "new_doc": "新建文档",
+    "import_markdown": "导入 Markdown…",
     "new_folder": "新建文件夹",
+    "export_markdown": "导出 Markdown",
+    "export_folder": "将文件夹导出为 ZIP",
     "rename": "重命名",
     "move": "移动到...",
     "delete": "删除",
@@ -16,6 +19,9 @@
     "open_folder": "打开文件夹页"
   },
   "errors": {
+    "archive_size": "文件夹太大，无法导出。请分别导出较小的文件夹。",
+    "export": "无法导出所选内容。请重新打开后再试。",
+    "markdown_file": "请选择 UTF-8 编码的 Markdown 文件（.md 或 .markdown）。",
     "move": "移动失败",
     "delete": "删除失败",
     "save": "保存失败"
