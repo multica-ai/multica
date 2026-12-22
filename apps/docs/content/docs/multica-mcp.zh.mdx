@@ -9,7 +9,7 @@ Multica 提供对外 **Streamable HTTP MCP 服务器**，让外部 AI 编程工�
 
 ## 通用端点 URL
 
-打开工作区内的 **设置 → Multica MCP**，复制当前工作区绑定的端点 URL：
+打开工作区内的 **设置 → 开发者接入 → 外部客户端 (MCP)**，复制当前工作区绑定的端点 URL：
 
 ```text
 https://api.multica.ai/w/<workspace-slug>/mcp
@@ -58,7 +58,7 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 
 ### Cursor 与 Claude.ai
 
-- **Cursor**：在 **设置 → Multica MCP** 点击 **添加到 Cursor**，或将上方通用 JSON 写入 `mcp.json`。
+- **Cursor**：在 **设置 → 开发者接入 → 外部客户端 (MCP)** 点击 **添加到 Cursor**，或将上方通用 JSON 写入 `mcp.json`。
 - **Claude.ai**：在 **Settings → Connectors → Add custom connector** 中直接粘贴端点 URL。
 
 ### 本地 CLI（stdio）
@@ -73,7 +73,7 @@ multica mcp --workspace <workspace-slug>
 
 ## 静态密钥兜底（无浏览器或脚本环境）
 
-在 CI、脚本或暂不支持浏览器 OAuth 的客户端中，可在 **设置 → Multica MCP** 展开 **无浏览器环境？改用静态密钥**，按需生成绑定当前工作区的只读（`mcp:read`）或读写（`mcp:read` + `mcp:write`）`mul_` 密钥。该密钥无法调用常规 REST API，也无法跨工作区访问。
+在 CI、脚本或暂不支持浏览器 OAuth 的客户端中，可在 **设置 → 开发者接入 → 外部客户端 (MCP)** 展开 **无浏览器环境？改用静态密钥**，按需生成绑定当前工作区的只读（`mcp:read`）或读写（`mcp:read` + `mcp:write`）`mul_` 密钥。该密钥无法调用常规 REST API，也无法跨工作区访问。
 
 ```json
 {
@@ -89,7 +89,7 @@ multica mcp --workspace <workspace-slug>
 ```
 
 <Callout type="warning">
-静态 MCP 密钥仅在生成时展示一次。请勿提交到代码仓库或打印到日志中；如怀疑泄露，请立即在 **设置 → Multica MCP** 中断开连接。
+静态 MCP 密钥仅在生成时展示一次。请勿提交到代码仓库或打印到日志中；如怀疑泄露，请立即在 **设置 → 开发者接入 → 外部客户端 (MCP)** 中断开连接。
 </Callout>
 
 ## 工具集与只读 MCP Resources
@@ -130,8 +130,8 @@ multica mcp --workspace <workspace-slug>
 
 ## 已连接的客户端与调用记录审计
 
-- **已连接的客户端**：在 **设置 → Multica MCP → 连接** 下统一展示所有 OAuth 2.1 授权与 MCP 静态密钥连接；点击 **断开** 会立即吊销对应授权及其所有访问与刷新令牌。
-- **调用日志**：在 **设置 → Multica MCP → 调用日志** 查看最近 30 天的外部 MCP 工具调用与资源读取记录。每位成员都可查看自己的调用记录，并按 **全部**、**仅写入**、**仅失败**（包含权限拒绝与失败）及客户端筛选；工作区 **Owner** 与 **Admin** 还可切换 **我的** 与 **全工作区** 视角。点击任意行可展开诊断信息与简短摘要（如标题或评论摘录），系统不会保存完整请求与响应正文及任何凭据。通过 `add_comment` 写入的评论会在任务时间线显示 `via MCP`（或 `via MCP · <client>`）标记，评论作者（非访客）点击即可直达对应日志条目。
+- **已连接的客户端**：在 **设置 → 开发者接入 → 外部客户端 (MCP)** 下统一展示所有 OAuth 2.1 授权与 MCP 静态密钥连接；点击 **断开** 会立即吊销对应授权及其所有访问与刷新令牌。
+- **调用日志**：在 **设置 → 开发者接入 → 调用日志** 查看最近 30 天的外部 MCP 工具调用与资源读取记录。每位成员都可查看自己的调用记录，并按 **全部**、**仅写入**、**仅失败**（包含权限拒绝与失败）及客户端筛选；工作区 **Owner** 与 **Admin** 还可切换 **我的** 与 **全工作区** 视角。点击任意行可展开诊断信息与简短摘要（如标题或评论摘录），系统不会保存完整请求与响应正文及任何凭据。通过 `add_comment` 写入的评论会在任务时间线显示 `via MCP`（或 `via MCP · <client>`）标记，评论作者（非访客）点击即可直达对应日志条目。
 
 ## 下一步
 

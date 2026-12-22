@@ -231,9 +231,11 @@ function FindingsSection({
           </SettingsRow>
         </SettingsCard>
       ) : groups.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-surface-border px-4 py-8 text-center text-caption text-muted-foreground">
-          {empty}
-        </p>
+        <SettingsCard>
+          <p className="px-4 py-8 text-center text-caption text-muted-foreground">
+            {empty}
+          </p>
+        </SettingsCard>
       ) : (
         <>
           <SettingsCard>
@@ -287,7 +289,7 @@ function SettingsContent() {
   // missing counts as zero.
   const showFindings = featureAccess.state !== "unavailable" || listQuery.isError || listQuery.isPending;
   return (
-    <SettingsTab title={t("settings_label")} description={t("page_description")} scope="workspace">
+    <SettingsTab title={t("settings_label")} scope="workspace">
       {isAdmin ? (
         <>
           <SettingsSection title={t("section_scanning")}>
