@@ -16,8 +16,10 @@ import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
 import { cn } from "@multica/ui/lib/utils";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
+import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Collapsible,
   CollapsibleContent,
@@ -33,10 +35,10 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CornerDownRight,
+  PencilLine,
   RotateCw,
 } from "@multica/ui/icons";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { useReducedMotion } from "@multica/core/appearance";
 import { isTaskMessageTaskId, taskMessagesOptions } from "@multica/core/chat/queries";
@@ -93,6 +95,7 @@ import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
+import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
 import {
@@ -560,6 +563,16 @@ export function ChatMessageList({
 
   const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
   const tailItem = renderItems[renderItems.length - 1];
+  // Follow-up suggestions are next-turn continuations for the current trailing
+  // assistant reply only; once a newer message or live run follows, earlier
+  // suggestions retire instead of cluttering history.
+  const latestFollowUpMessageId =
+    tailItem?.kind === "message" &&
+    tailItem.message.role === "assistant" &&
+    !tailItem.message.failure_reason &&
+    tailItem.message.message_kind !== "no_response"
+      ? tailItem.message.id
+      : null;
   const liveEndKey = tailItem?.key ?? null;
   // Changes when the last row is new or a live reply streamed more output.
   const tailKey = tailItem
@@ -735,6 +748,7 @@ export function ChatMessageList({
                   quickActionsDisabled={quickActionsDisabled}
                   onRegenerateQuickActions={onRegenerateQuickActions}
                   latestAssistantMessageId={latestAssistantMessageId}
+                  latestFollowUpMessageId={latestFollowUpMessageId}
                   quickActionsPendingMessageId={quickActionsPendingMessageId}
                   starterCardsMessageId={starterCardsMessageId}
                   annotatable={!!annotations}
@@ -842,6 +856,7 @@ const MessageBubble = memo(function MessageBubble({
   quickActionsDisabled,
   onRegenerateQuickActions,
   latestAssistantMessageId,
+  latestFollowUpMessageId,
   quickActionsPendingMessageId,
   starterCardsMessageId,
   annotatable,
@@ -867,6 +882,7 @@ const MessageBubble = memo(function MessageBubble({
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   latestAssistantMessageId: string | null;
+  latestFollowUpMessageId: string | null;
   quickActionsPendingMessageId: string | null;
   starterCardsMessageId: string | null;
   annotatable: boolean;
@@ -958,6 +974,7 @@ const MessageBubble = memo(function MessageBubble({
         quickActionsDisabled={quickActionsDisabled}
         onRegenerateQuickActions={onRegenerateQuickActions}
         canRegenerateQuickActions={message.id === latestAssistantMessageId}
+        canShowQuickActions={message.id === latestFollowUpMessageId}
         quickActionsPending={quickActionsPendingMessageId === message.id}
         showStarterCards={message.id === starterCardsMessageId}
         sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
@@ -1296,6 +1313,7 @@ function AssistantMessage({
   quickActionsDisabled,
   onRegenerateQuickActions,
   canRegenerateQuickActions = false,
+  canShowQuickActions = false,
   quickActionsPending = false,
   showStarterCards = false,
   sourceId,
@@ -1315,6 +1333,7 @@ function AssistantMessage({
   quickActionsDisabled: boolean;
   onRegenerateQuickActions?: (message: ChatMessage) => void | Promise<unknown>;
   canRegenerateQuickActions?: boolean;
+  canShowQuickActions?: boolean;
   quickActionsPending?: boolean;
   /** This turn is Mika's onboarding opening — render starter cards, not chips. */
   showStarterCards?: boolean;
@@ -1387,6 +1406,28 @@ function AssistantMessage({
   const thinkingHeaderOwnsElapsed =
     hasProcessTimeline && message?.elapsed_ms != null && message.elapsed_ms > 0;
   const showTimeline = timeline.length > 0 || (!message && !!pendingTask);
+  const showFollowUps =
+    Boolean(onQuickAction) &&
+    !showStarterCards &&
+    canShowQuickActions &&
+    !quickActionsDisabled &&
+    !isPending;
+  const followUpsContent =
+    showFollowUps && (message?.quick_actions?.length ?? 0) > 0 && message ? (
+      <QuickActions
+        actions={message.quick_actions ?? []}
+        onSelect={onQuickAction!}
+        onEdit={onEditQuickAction}
+        onRegenerate={
+          onRegenerateQuickActions && canRegenerateQuickActions
+            ? () => onRegenerateQuickActions(message)
+            : undefined
+        }
+        pending={quickActionsPending}
+      />
+    ) : showFollowUps && quickActionsPending ? (
+      <QuickActionsSkeleton />
+    ) : null;
 
   return (
     <div className="w-full space-y-1.5">
@@ -1442,22 +1483,19 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : onQuickAction && (message.quick_actions?.length ?? 0) > 0 ? (
-            <QuickActions
-              actions={message.quick_actions ?? []}
-              disabled={quickActionsDisabled || isPending}
-              onSelect={onQuickAction}
-              onEdit={onEditQuickAction}
-              onRegenerate={
-                onRegenerateQuickActions && canRegenerateQuickActions
-                  ? () => onRegenerateQuickActions(message)
-                  : undefined
-              }
-              pending={quickActionsPending}
-            />
-          ) : onQuickAction && quickActionsPending ? (
-            <QuickActionsSkeleton />
-          ) : null}
+          ) : (
+            <CollapsibleSlot
+              slotKey="chat-quick-actions-slot"
+              visible={followUpsContent !== null}
+            >
+              <AnimatedHeight
+                duration={UI_MOTION_DURATION.fast}
+                className="-mx-2 px-2"
+              >
+                {followUpsContent}
+              </AnimatedHeight>
+            </CollapsibleSlot>
+          )}
         </>
       )}
     </div>
@@ -1482,24 +1520,23 @@ function transformTimeline(
 
 function QuickActions({
   actions,
-  disabled,
   onSelect,
   onEdit,
   onRegenerate,
   pending = false,
 }: {
   actions: ChatQuickAction[];
-  disabled: boolean;
   onSelect: (action: ChatQuickAction) => void | Promise<unknown>;
   /** Absent where there is no composer to edit in. */
   onEdit?: (action: ChatQuickAction) => void;
   /** Present only on the session's latest turn — re-runs the suggestion pass. */
   onRegenerate?: () => void | Promise<unknown>;
   /**
-   * The turn is awaiting a supplement (a refresh is in flight): its old pills
-   * stay visible but inert, and the refresh icon spins until chat:quick_actions
-   * lands. Distinct from the local `regenerating` guard, which only covers the
-   * click → HTTP-ack window before the pending marker is observed.
+   * The turn is awaiting a supplement (a refresh is in flight): its old rows
+   * stay visible at reduced opacity and inert, and the fixed top-right refresh
+   * icon spins until chat:quick_actions lands. Distinct from the local
+   * `regenerating` guard, which only covers the click -> HTTP-ack window
+   * before the pending marker is observed.
    */
   pending?: boolean;
 }) {
@@ -1511,7 +1548,7 @@ function QuickActions({
   // cache if no supplement ever arrives. So `pending` going false is what stops
   // the spinner — no component-local "expired" flag that only masks the UI while
   // the cache stays stuck (MUL-5149 review).
-  const blocked = disabled || submitting || regenerating || pending;
+  const blocked = submitting || regenerating || pending;
 
   const normalizeAction = (action: ChatQuickAction): ChatQuickAction =>
     action.prompt === action.label ? action : { ...action, prompt: action.label };
@@ -1523,7 +1560,7 @@ function QuickActions({
       await onSelect(normalizeAction(action));
     } catch {
       // The send path owns user-facing error feedback and optimistic rollback.
-      // Re-enable the chip so a transient failure can be retried.
+      // Re-enable the row so a transient failure can be retried.
     } finally {
       setSubmitting(false);
     }
@@ -1546,21 +1583,12 @@ function QuickActions({
   const regenerateLabel = t(($) => $.message_list.quick_actions_regenerate);
 
   return (
-    <div className="mt-2 border-t border-border/40 pt-2 animate-in fade-in slide-in-from-bottom-1 duration-300">
-      <div
-        className="flex flex-wrap items-center gap-2"
-        aria-label={t(($) => $.message_list.quick_actions_aria)}
-      >
+    <div
+      data-slot="chat-quick-actions"
+      className="mt-3.5 border-t border-border/50 pt-2.5"
+    >
+      <div className="mb-1 flex items-center justify-between gap-2">
         <QuickActionsHeading />
-        {actions.slice(0, 3).map((action, index) => (
-          <QuickActionChip
-            key={`${action.label}-${index}`}
-            action={action}
-            disabled={blocked}
-            onSend={() => void handleSelect(action)}
-            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
-          />
-        ))}
         {onRegenerate ? (
           <Tooltip>
             <TooltipTrigger
@@ -1569,7 +1597,7 @@ function QuickActions({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="shrink-0 text-faint-foreground hover:text-foreground"
+                  className="size-6 shrink-0 text-faint-foreground hover:text-foreground"
                   disabled={blocked}
                   aria-label={regenerateLabel}
                   onClick={() => void handleRegenerate()}
@@ -1578,24 +1606,39 @@ function QuickActions({
             >
               <RotateCw
                 aria-hidden="true"
-                className={
-                  pending || regenerating ? "animate-spin motion-reduce:animate-none" : undefined
-                }
+                className={cn(
+                  "size-3.5",
+                  (pending || regenerating) && "animate-spin motion-reduce:animate-none",
+                )}
               />
             </TooltipTrigger>
             <TooltipContent side="top">{regenerateLabel}</TooltipContent>
           </Tooltip>
         ) : null}
       </div>
+      <div
+        className="flex flex-col gap-0.5"
+        aria-label={t(($) => $.message_list.quick_actions_aria)}
+      >
+        {actions.slice(0, 3).map((action, index) => (
+          <QuickActionRow
+            key={`${action.label}-${index}`}
+            action={action}
+            disabled={blocked}
+            onSend={() => void handleSelect(action)}
+            onEdit={onEdit ? () => onEdit(normalizeAction(action)) : undefined}
+          />
+        ))}
+      </div>
     </div>
   );
 }
 
-// What you see on the pill is the exact message sent: clicking sends the
-// visible label directly, and Shift-click puts it in the composer without
-// sending so the user can add a qualifier first. TruncatedTooltip stays silent
-// unless a narrow surface actually clips the label.
-function QuickActionChip({
+// Editorial borderless follow-up row: clicking the row sends the visible label
+// directly; hovering or focusing reveals a lightweight "Insert" button on the
+// right (and Shift-click remains supported) so users can refine the prompt in
+// the composer before sending. All three rows carry equal visual weight.
+function QuickActionRow({
   action,
   disabled,
   onSend,
@@ -1607,13 +1650,21 @@ function QuickActionChip({
   /** Absent where there is no composer to edit in. */
   onEdit?: () => void;
 }) {
+  const { t } = useT("chat");
+  const insertLabel = t(($) => $.message_list.quick_actions_insert);
+  const insertTooltip = t(($) => $.message_list.quick_actions_insert_tooltip);
+
   return (
-    <TruncatedTooltip content={action.label}>
-      <Button
+    <div
+      data-slot="chat-quick-action-row"
+      className={cn(
+        "group/followup relative -mx-2 flex min-h-8.5 items-center rounded-lg transition-colors duration-100 motion-reduce:transition-none",
+        !disabled && "hover:bg-muted/70 focus-within:bg-muted/70",
+        disabled && "opacity-45",
+      )}
+    >
+      <button
         type="button"
-        variant={action.primary ? "brandSubtle" : "outline"}
-        size="sm"
-        className="max-w-full px-3"
         disabled={disabled}
         onClick={(event) => {
           if (event.shiftKey && onEdit) {
@@ -1622,44 +1673,91 @@ function QuickActionChip({
           }
           onSend();
         }}
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none after:absolute after:inset-0 after:rounded-lg disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="truncate">{action.label}</span>
-        {action.primary ? <ArrowUpRight aria-hidden="true" /> : null}
-      </Button>
-    </TruncatedTooltip>
+        <CornerDownRight
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-faint-foreground transition-colors duration-100 group-hover/followup:text-foreground group-focus-within/followup:text-foreground motion-reduce:transition-none"
+        />
+        <span className="min-w-0 flex-1 text-label leading-snug text-foreground wrap-anywhere">
+          {action.label}
+        </span>
+      </button>
+      <div
+        className={cn(
+          "pointer-events-none flex shrink-0 items-center gap-1 pr-2 opacity-0 transition-opacity duration-100 motion-reduce:transition-none",
+          "group-hover/followup:opacity-100 group-focus-within/followup:opacity-100 [@media(hover:none)]:opacity-100",
+        )}
+      >
+        {onEdit ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-label={insertTooltip}
+                  onClick={onEdit}
+                  className="pointer-events-auto relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring"
+                />
+              }
+            >
+              <PencilLine aria-hidden="true" className="size-3 shrink-0" />
+              <span className="hidden @md:inline">{insertLabel}</span>
+            </TooltipTrigger>
+            <TooltipContent side="top">{insertTooltip}</TooltipContent>
+          </Tooltip>
+        ) : null}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none inline-flex size-6 items-center justify-center rounded-md text-foreground"
+        >
+          <ArrowUpRight className="size-3.5" />
+        </span>
+      </div>
+    </div>
   );
 }
 
-// Light inline prefix label for the follow-up pill row — the row sits below
-// the reply footer ("Replied in Xs · time · Copy") behind a faint top border, so
-// the pills read as a labelled next-steps strip, not part of the reply body.
-// shrink-0 keeps the label whole at the row start when narrow widths wrap
-// the pills.
 function QuickActionsHeading() {
   const { t } = useT("chat");
   return (
-    <span className="shrink-0 text-caption text-muted-foreground">
+    <span className="shrink-0 text-caption font-medium text-muted-foreground">
       {t(($) => $.message_list.quick_actions_heading)}
     </span>
   );
 }
 
-// Chip-shaped placeholders shown between chat:done (which declared a pending
-// supplement) and chat:quick_actions. Widths are staggered so the row reads
-// as "buttons coming", not a loading bar. aria-hidden: nothing actionable to
-// announce yet.
+// Row-shaped placeholders matching QuickActionRow geometry so settling from
+// skeleton to real suggestions produces zero height jump. aria-hidden: nothing
+// actionable to announce yet.
 function QuickActionsSkeleton() {
   // No local timeout: the shared pending marker drives visibility, and
   // useQuickActionsPendingTimeout clears it from the query cache if no
   // chat:quick_actions ever resolves it — so this unmounts on its own instead
   // of only hiding itself while the cache stays stuck (MUL-5149 review).
   return (
-    <div className="mt-2 border-t border-border/40 pt-2 animate-in fade-in duration-300">
-      <div className="flex flex-wrap items-center gap-2" aria-hidden="true">
+    <div
+      data-slot="chat-quick-actions-skeleton"
+      className="mt-3.5 border-t border-border/50 pt-2.5"
+    >
+      <div className="mb-1 flex items-center justify-between gap-2">
         <QuickActionsHeading />
-        <Skeleton className="h-7 w-24" />
-        <Skeleton className="h-7 w-32" />
-        <Skeleton className="h-7 w-28" />
+        <span className="size-6 shrink-0" aria-hidden="true" />
+      </div>
+      <div className="flex flex-col gap-0.5" aria-hidden="true">
+        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
+          <Skeleton className="h-4 w-44 max-w-[65%]" />
+        </div>
+        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
+          <Skeleton className="h-4 w-56 max-w-[78%]" />
+        </div>
+        <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
+          <Skeleton className="h-4 w-36 max-w-[52%]" />
+        </div>
       </div>
     </div>
   );
