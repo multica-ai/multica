@@ -1,6 +1,8 @@
 package execenv
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -201,6 +203,61 @@ func TestAvailableCommandsReferencesResolveInEveryKind(t *testing.T) {
 					t.Errorf("%s/%s: Available Commands points at %q, but this brief has no numbered workflow", kind, provider, m)
 				}
 			}
+		}
+	}
+}
+
+// When the multica-platform builtin skill is installed, the brief keeps only a
+// short pointer to its command catalogue instead of repeating the whole
+// reference in every cached task brief.
+func TestAvailableCommandsDefersToPlatformSkillReference(t *testing.T) {
+	t.Parallel()
+
+	ctx := TaskContextForEnv{
+		IssueID:     "issue-1",
+		AgentID:     "a-1",
+		AgentName:   "Eve",
+		AgentSkills: []SkillContextForEnv{platformSkillFixture()},
+	}
+	for _, provider := range []string{"claude", "codex"} {
+		brief := buildMetaSkillContent(provider, ctx)
+		ac := availableCommandsSection(t, brief)
+		if !strings.Contains(ac, "`references/commands.md` in the `multica-platform` skill") {
+			t.Errorf("%s Available Commands does not point at the skill reference:\n%s", provider, ac)
+		}
+		for _, banned := range []string{
+			"multica issue wakeup",
+			"multica issue comment list",
+			"multica repo checkout",
+			"--recent N",
+		} {
+			if strings.Contains(ac, banned) {
+				t.Errorf("%s Available Commands still carries %q instead of deferring to the skill:\n%s", provider, banned, ac)
+			}
+		}
+	}
+
+	// The deferred reference must actually ship the contracts the inline
+	// catalogue used to carry.
+	data, err := os.ReadFile(filepath.Join("..", "..", "service", "builtin_skills", platformSkillName, "references", "commands.md"))
+	if err != nil {
+		t.Fatalf("read commands reference: %v", err)
+	}
+	reference := string(data)
+	for _, want := range []string{
+		"multica issue wakeup",
+		"use one `--until-*` condition",
+		"check the rule's `last_error` for missing PR links or snapshots",
+		"scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`",
+		"--recent N",
+		"heredoc stdin can swallow trailing flags, #4182",
+		"`multica issue status <id> cancelled --duplicate-of <original>`",
+		"Agent-authored bodies MUST use `--content-file`",
+		"`--fresh` discards uncommitted and untracked files",
+		"`multica app list` / `multica app feishu",
+	} {
+		if !strings.Contains(reference, want) {
+			t.Errorf("commands.md missing %q", want)
 		}
 	}
 }

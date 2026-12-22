@@ -1,6 +1,6 @@
 ---
 name: multica-platform
-description: "Use for Multica actions the brief does not fully cover: issue/PR contracts, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes. Not for product code you edit."
+description: "Use for Multica actions the brief does not fully cover: CLI commands, issue/PR, sub-issues, batch, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes. Not for product code you edit."
 user-invocable: false
 allowed-tools: Bash(multica *), Bash(git *), Bash(gh *)
 ---
@@ -19,6 +19,7 @@ Read the invariants below, then open the reference(s) your task actually needs
 
 | Open | When the task is about |
 |---|---|
+| `references/commands.md` | Looking up a `multica` command's flags or behaviour for the core agent loop and common issue create/update tasks |
 | `references/issues.md` | Issues: PR linking, reading a linked PR's state, saved views (reading, creating, changing), custom properties, status side effects, who else is running, wakeups (events, conditions, timers, check-ins), charts vs attached files in a comment |
 | `references/batch-changes.md` | Changing many issues at once (`issue batch update`, `issue delete <id>... --dry-run`): label and property operations, per-issue results, dry runs |
 | `references/dependencies.md` | Making one issue wait for another (`--blocked-by`, `--remove-blocked-by`), finding waiting work (`issue list --blocked`), blockers vs the `blocked` status |

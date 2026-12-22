@@ -352,6 +352,7 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 	// These are task nouns, not section headings: a task arrives as "set up an
 	// autopilot", never as "Core model".
 	triggerWords := map[string]string{
+		"references/commands.md":   "command",
 		"references/issues.md":     "issue",
 		"references/sub-issues.md": "sub-issue",
 		// A dependency task arrives as an issue task ("make MUL-2 wait for
@@ -437,6 +438,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"crosses domains needs each domain it touches",
 				"Do not read them all",
 				// The router's whole job: name every domain and its file.
+				"references/commands.md",
 				"references/issues.md",
 				"references/sub-issues.md",
 				"references/mentions.md",
