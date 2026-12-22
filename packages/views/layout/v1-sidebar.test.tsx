@@ -599,4 +599,44 @@ describe("V1Sidebar", () => {
 
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
   });
+
+  it("uses shared VisibilityToggleIcon in both Agents and Projects customize popovers", async () => {
+    renderV1Sidebar();
+    await screen.findByText("JSquad");
+
+    // 1. Agents customize popover
+    fireEvent.click(screen.getByRole("button", { name: "Customize agents" }));
+    const agentHideButtons = await screen.findAllByRole("button", { name: "Hide from sidebar" });
+    const firstAgentBtn = agentHideButtons[0]!;
+    const agentIcon = firstAgentBtn.querySelector('[data-slot="visibility-toggle-icon"]');
+    expect(agentIcon).toHaveAttribute("data-visible", "true");
+    expect(firstAgentBtn.querySelector(".icon-eye-off")).toBeNull();
+
+    fireEvent.click(firstAgentBtn);
+    const agentShowBtn = await screen.findByRole("button", { name: "Show in sidebar" });
+    expect(agentShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    fireEvent.click(agentShowBtn);
+    expect(agentShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    // 2. Projects customize popover
+    fireEvent.click(screen.getByRole("button", { name: "Customize projects" }));
+    const projectHideButtons = await screen.findAllByRole("button", { name: "Hide from sidebar" });
+    const firstProjectBtn = projectHideButtons[projectHideButtons.length - 1]!;
+    const projectIcon = firstProjectBtn.querySelector('[data-slot="visibility-toggle-icon"]');
+    expect(projectIcon).toHaveAttribute("data-visible", "true");
+    expect(firstProjectBtn.querySelector(".icon-eye-off")).toBeNull();
+
+    fireEvent.click(firstProjectBtn);
+    const projectShowBtn = await screen.findByRole("button", { name: "Show in sidebar" });
+    expect(projectShowBtn.querySelector('[data-slot="visibility-toggle-icon"]')).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+  });
 });

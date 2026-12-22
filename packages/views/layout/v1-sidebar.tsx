@@ -21,7 +21,6 @@ import { motion } from "motion/react";
 import {
   BarChart3,
   ChevronRight,
-  Eye,
   EyeOff,
   FileText,
   Inbox,
@@ -56,6 +55,7 @@ import { squadListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import type { Agent, ChatSession, Project, Squad } from "@multica/core/types";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   DropdownMenu,
@@ -281,7 +281,7 @@ function AgentCustomizePopover({
                     hidden ? "text-foreground" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
-                  {hidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                  <VisibilityToggleIcon visible={!hidden} className="size-3" />
                 </button>
               </div>
             );
@@ -375,7 +375,7 @@ function ProjectCustomizePopover({
                     hidden ? "text-foreground" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
-                  {hidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                  <VisibilityToggleIcon visible={!hidden} className="size-3" />
                 </button>
               </div>
             );
