@@ -72,3 +72,5 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 ## Public Repository Writing
 
 This repository is public and history on `main` is permanent. Write PR titles/descriptions, commit messages, code comments (English only), tests, fixtures, docs, and screenshots strictly from what a reader can verify from the code and published product. Reference internal tracking issues by key (`MUL-xxx`) only; never include unpublished business details (pricing, plan limits, costs, vendor terms, customers, roadmap), production data, private repo internals, internal hosts/paths, or exploit steps for unpatched vulnerabilities (use [SECURITY.md](SECURITY.md)). Follow `.github/PULL_REQUEST_TEMPLATE.md` and attach screenshots/recordings for UI changes.
+
+**Before the first upload**, inspect every screenshot and watch each GIF and recording in full to verify that only synthetic data appears, including in sidebars, notifications, and filenames.

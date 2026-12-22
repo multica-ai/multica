@@ -33,7 +33,7 @@ export function createKoDict(): LandingDict {
         {
           question: "Multica Cloud 요금제는 어떻게 책정되나요?",
           answer:
-            "Multica Cloud는 사람 팀원(시트) 기준으로 과금하며, 모든 플랜에서 에이전트·런타임·Squad·Skill은 무제한입니다. 최대 2명까지 무료로 시작하거나 카드 없이 14일 Business 체험을 사용할 수 있으며, Pro($15/멤버·월)와 Business($30/멤버·월)에서는 무제한 멤버, 더 큰 자동화 한도, 팀 권한 관리를 제공하며, 연간 결제 시 20% 할인됩니다. 조직 내부 셀프 호스팅은 계속 무료입니다. 자세한 내용은 [요금제 페이지](/pricing)를 확인하세요.",
+            "Multica Cloud는 Pro(연간 $12/멤버·월)와 Business(연간 $24/멤버·월)를 멤버 단위로, Scale(연간 $299/월)을 멤버 무제한 고정 요금으로 제공하며 모든 플랜에서 에이전트·런타임·Squad·Skill은 무제한입니다. 최대 2명까지 무료로 시작하거나 카드 없이 14일 Business 체험을 사용할 수 있습니다. 조직 내부 셀프 호스팅은 계속 무료입니다. 자세한 내용은 [요금제 페이지](/pricing)를 확인하세요.",
         },
         {
           question: "Multica를 상업적으로 사용할 수 있나요?",

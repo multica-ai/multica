@@ -42,13 +42,15 @@ vi.mock("react-virtuoso", () => ({
     computeItemKey: (i: number, item: unknown) => string;
     components?: { Footer?: (p: { context?: unknown }) => ReactElement | null };
     context?: unknown;
-    followOutput?: (atBottom: boolean) => "smooth" | "auto" | false;
+    followOutput?: boolean | "smooth" | "auto" | ((atBottom: boolean) => "smooth" | "auto" | false);
   }) => {
     const Footer = components?.Footer;
+    const evalFollow = (atBottom: boolean) =>
+      typeof followOutput === "function" ? followOutput(atBottom) : followOutput;
     return (
       <div
-        data-follow-at-bottom={String(followOutput?.(true))}
-        data-follow-away-from-bottom={String(followOutput?.(false))}
+        data-follow-at-bottom={String(evalFollow(true))}
+        data-follow-away-from-bottom={String(evalFollow(false))}
       >
         {data.map((item, i) => (
           <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>

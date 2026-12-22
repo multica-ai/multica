@@ -834,11 +834,11 @@ and dark differ, both defaults are given.
 | Variable | Default (light / dark) | Use |
 | --- | --- | --- |
 | `--issue-row-height` | `36px` | Height of a row in the issue list. |
-| `--issue-row-padding-x` | `1rem` | Side padding of an issue row. |
+| `--issue-row-padding-x` | `0.625rem` | Side padding of an issue row. |
 | `--issue-row-hover-background` | `var(--surface-hover)` | Issue row hover. |
 | `--issue-row-selected-background` | `var(--surface-selected)` | Selected issue row. |
 | `--issue-row-identifier-color` | `var(--muted-foreground)` | Issue identifier (MUL-123) in a row. |
-| `--issue-group-header-height` | `2.5rem` | Status group header in the list. |
+| `--issue-group-header-height` | `2.125rem` | Status group header in the list. |
 | `--issue-group-header-radius` | `var(--radius)` | Corners of a group header. |
 | `--issue-group-header-background` | `var(--muted)` | Group header fill. |
 | `--issue-group-header-hover-background` | `var(--accent)` | Group header hover. |

@@ -76,8 +76,8 @@ import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import {
-  isAtLiveEnd,
   LIVE_END_ROW_ATTR,
+  REENGAGE_EDGE_PX,
   useStickToBottom,
 } from "./stick-to-bottom";
 import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
@@ -308,12 +308,35 @@ export function ChatMessageList({
   const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
   // The bottom-stick corrects through Virtuoso, never by writing `scrollTop`
-  // on the container: `scrollHeight` is an estimate over the unrendered rows,
-  // so the pixel bottom moves as Virtuoso measures (see stick-to-bottom.ts).
+  // on the container (MUL-6879). Once the list has landed and the newest row
+  // is already mounted in the DOM, prefer Virtuoso's `scrollTo` over
+  // `scrollToIndex`: `scrollToIndex` arms an uncancellable 150ms `listRefresh`
+  // retry loop inside react-virtuoso that keeps yanking back to the bottom on
+  // every streaming chunk if the user scrolls up.
+  const hasReachedLiveEndRef = useRef(shouldRestoreSavedScroll);
   const pinToLiveEnd = useCallback(() => {
+    const el = scrollRef.current;
+    if (
+      el &&
+      hasReachedLiveEndRef.current &&
+      el.querySelector(`[${LIVE_END_ROW_ATTR}]`) &&
+      typeof virtuosoRef.current?.scrollTo === "function"
+    ) {
+      virtuosoRef.current.scrollTo({ top: el.scrollHeight, behavior: "auto" });
+      return;
+    }
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
-  const { isFollowing, onContentHeightChanged, disengage, engage, hasReachedLiveEnd } = useStickToBottom(
+  const {
+    isFollowing,
+    isLatched,
+    following,
+    onContentHeightChanged,
+    disengage,
+    engage,
+    runExplicitScroll,
+    hasReachedLiveEnd,
+  } = useStickToBottom(
     scrollContainerEl,
     pinToLiveEnd,
     active,
@@ -322,6 +345,7 @@ export function ChatMessageList({
       initialRestored: shouldRestoreSavedScroll,
     },
   );
+  hasReachedLiveEndRef.current = hasReachedLiveEnd;
   useEffect(() => {
     if (active && hasReachedLiveEnd) onRevealed?.();
   }, [active, hasReachedLiveEnd, onRevealed]);
@@ -330,10 +354,15 @@ export function ChatMessageList({
   useEffect(() => {
     if (!shouldRestoreSavedScroll || restoredScrollAppliedRef.current || !scrollContainerEl || !savedScroll) return;
     restoredScrollAppliedRef.current = true;
-    virtuosoRef.current?.scrollTo({ top: savedScroll.scrollTop, behavior: "auto" });
-  }, [savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
+    runExplicitScroll(() => {
+      virtuosoRef.current?.scrollTo({ top: savedScroll.scrollTop, behavior: "auto" });
+    });
+  }, [runExplicitScroll, savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
 
-  // Continuously remember reading position per session (A2).
+  // Continuously remember reading position per session (A2). Persist the actual
+  // follow latch (`isLatched`) rather than the 120px `isAtLiveEnd` band so a
+  // reader who scrolled up 25–120px and switched sessions returns to their
+  // exact parked offset instead of snapping back to the bottom.
   useEffect(() => {
     if (!revealKey || !scrollContainerEl) return;
     let raf = 0;
@@ -341,7 +370,7 @@ export function ChatMessageList({
       raf = 0;
       if (!scrollContainerEl.isConnected) return;
       saveChatScroll(revealKey, {
-        atEnd: isAtLiveEnd(scrollContainerEl),
+        atEnd: isLatched(),
         scrollTop: scrollContainerEl.scrollTop,
       });
     };
@@ -353,13 +382,13 @@ export function ChatMessageList({
       if (raf) cancelAnimationFrame(raf);
       if (scrollContainerEl.isConnected) {
         saveChatScroll(revealKey, {
-          atEnd: isAtLiveEnd(scrollContainerEl),
+          atEnd: isLatched(),
           scrollTop: scrollContainerEl.scrollTop,
         });
       }
       scrollContainerEl.removeEventListener("scroll", onScroll);
     };
-  }, [revealKey, scrollContainerEl]);
+  }, [isLatched, revealKey, scrollContainerEl]);
 
   // Expose composer PageUp / PageDown direct feed scroll (A2).
   useEffect(() => {
@@ -371,6 +400,8 @@ export function ChatMessageList({
         const delta = Math.max(120, Math.round(el.clientHeight * 0.8)) * (direction === "up" ? -1 : 1);
         if (direction === "up") {
           disengage();
+        } else if (el.scrollTop + delta >= el.scrollHeight - el.clientHeight - REENGAGE_EDGE_PX) {
+          engage();
         }
         el.scrollBy?.({ top: delta, behavior: "smooth" });
         return true;
@@ -379,7 +410,7 @@ export function ChatMessageList({
     return () => {
       scrollHandleRef.current = null;
     };
-  }, [disengage, scrollContainerEl, scrollHandleRef]);
+  }, [disengage, engage, scrollContainerEl, scrollHandleRef]);
 
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
@@ -536,32 +567,38 @@ export function ChatMessageList({
       const index = renderItems.findIndex((item) => item.kind === "message" && item.message.id === messageId);
       if (index < 0) return false;
       disengage();
-      virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+      runExplicitScroll(() => {
+        virtuosoRef.current?.scrollToIndex({ index, align: "center" });
+      });
       return true;
     };
     return () => { revealSourceRef.current = null; };
-  }, [revealSourceRef, renderItems, disengage]);
+  }, [revealSourceRef, renderItems, disengage, runExplicitScroll]);
 
   const handleJumpToTurn = useCallback(
     (renderIndex: number) => {
       disengage();
-      virtuosoRef.current?.scrollToIndex({
-        index: renderIndex,
-        align: "start",
-        behavior: reduceMotion ? "auto" : "smooth",
+      runExplicitScroll(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: renderIndex,
+          align: "start",
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
       });
     },
-    [disengage, reduceMotion],
+    [disengage, reduceMotion, runExplicitScroll],
   );
 
   const handleJumpToTop = useCallback(() => {
     disengage();
-    virtuosoRef.current?.scrollToIndex({
-      index: 0,
-      align: "start",
-      behavior: reduceMotion ? "auto" : "smooth",
+    runExplicitScroll(() => {
+      virtuosoRef.current?.scrollToIndex({
+        index: 0,
+        align: "start",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
     });
-  }, [disengage, reduceMotion]);
+  }, [disengage, reduceMotion, runExplicitScroll]);
 
   const firstIndex = renderItems.length > 0 ? firstItemIndex : 0;
   const tailItem = renderItems[renderItems.length - 1];
@@ -585,6 +622,22 @@ export function ChatMessageList({
     tailKey,
     tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
   });
+  const handleJumpToLiveEnd = useCallback(() => {
+    engage();
+    jumpToLiveEnd.jump();
+  }, [engage, jumpToLiveEnd]);
+
+  // Pass literal `false` whenever not actively following: react-virtuoso checks
+  // `followOutput !== false` (ignoring a function's return value) before
+  // auto-scrolling on SIZE_INCREASED and VIEWPORT_HEIGHT_DECREASING, and a
+  // fresh inline arrow function re-arms that listener on every streamed render.
+  const followOutputCallback = useCallback(
+    (atBottom: boolean) =>
+      !isFetchingOlderMessages && atBottom && isFollowing() ? "auto" : false,
+    [isFetchingOlderMessages, isFollowing],
+  );
+  const followOutput =
+    active && !isFetchingOlderMessages && following ? followOutputCallback : false;
 
   const listContext: ChatListContext = {
     isFetchingOlderMessages,
@@ -668,15 +721,10 @@ export function ChatMessageList({
           : {})}
         increaseViewportBy={{ top: 400, bottom: 600 }}
         atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
-        // Follow rapid streamed output only while Virtuoso says the reader is
-        // at the live end. An in-flight smooth animation temporarily reports
-        // "not at bottom" on the next append and permanently drops the follow
-        // (#6697), so live growth must use an immediate scroll. `isFollowing`
-        // narrows this further: the reader may have scrolled away by input the
-        // 120px `atBottom` band forgives (see stick-to-bottom.ts).
-        followOutput={(atBottom) =>
-          !isFetchingOlderMessages && atBottom && isFollowing() ? "auto" : false
-        }
+        // Follow rapid streamed output only while actively following at the
+        // live end. Passing literal `false` when released disables Virtuoso's
+        // internal SIZE_INCREASED / VIEWPORT_HEIGHT_DECREASING auto-scrolls.
+        followOutput={followOutput}
         // `followOutput` never fires for a single row growing mid-stream, so
         // content resizes route to the bottom-stick through Virtuoso's own
         // height signal instead.
@@ -784,7 +832,7 @@ export function ChatMessageList({
         scrollContainerEl={scrollContainerEl}
         onJumpToTurn={handleJumpToTurn}
         onJumpToTop={handleJumpToTop}
-        onJumpToBottom={jumpToLiveEnd.jump}
+        onJumpToBottom={handleJumpToLiveEnd}
       />
     )}
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
@@ -794,7 +842,7 @@ export function ChatMessageList({
             key="jump-to-live-end"
             hasNewReply={jumpToLiveEnd.hasNewReply}
             isStreaming={Boolean(pendingTaskId && !pendingAlreadyPersisted)}
-            onClick={jumpToLiveEnd.jump}
+            onClick={handleJumpToLiveEnd}
           />
         )}
       </AnimatePresence>

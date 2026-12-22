@@ -43,7 +43,7 @@ export const zhSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     pricing: {
       title: "定价",
-      description: "小团队免费，Pro 和 Business 按成员计费，Enterprise 满足安全和私有化部署需求。所有套餐的智能体都不限数量。",
+      description: "小团队免费，Pro 和 Business 按成员计费，Scale 不数人头固定月费，Enterprise 满足安全和私有化部署需求。所有套餐的智能体都不限数量。",
       ogTitle: "定价 — Multica",
       ogDescription: "按团队成员付费，智能体随便用。",
     },
