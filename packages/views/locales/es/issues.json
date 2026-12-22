@@ -1751,6 +1751,7 @@
     "open": "Vista previa",
     "click_key": "Clic",
     "conversation_scope": "En este chat",
+    "issue_scope": "En esta incidencia",
     "resize": "Cambiar el ancho de la vista previa"
   },
   "runs_timeline": {

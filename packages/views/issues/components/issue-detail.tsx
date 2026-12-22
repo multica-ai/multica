@@ -56,7 +56,7 @@ import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { composerFocusFor } from "./composer-focus";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
-import { usePreviewDock } from "../../editor/preview-dock";
+import { PreviewBack, usePreviewDock } from "../../editor/preview-dock";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
@@ -184,7 +184,8 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -196,7 +197,7 @@ import {
 import { useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import { issueListOptions, issueDetailOptions, issueIdentifierOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { issueLabelsOptions } from "@multica/core/labels";
@@ -234,6 +235,14 @@ import {
   useCreateIssueSurfaceSelection,
   useIssueSurfaceSelection,
 } from "../surface/selection-context";
+import {
+  IssuePeekAnchorScope,
+  useIssuePeekActions,
+  useIssuePeekHostRef,
+  useIssuePeekId,
+  useIssuePeekReturnPreview,
+} from "../surface/peek-context";
+import { extractMentionedIssueRefs, resolveMentionedIssueIds } from "../surface/mentioned-issues";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
 import { useIssueReactions } from "../hooks/use-issue-reactions";
 import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
@@ -1464,9 +1473,76 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [isMobile]);
   const imageReply = useImageReply();
-  const dock = usePreviewDock(desktopSidebarOpen, { compact: isMobile });
-  const previewing = !isPeek && !isMobile && dock.active;
-  const sidebarOpen = isMobile ? mobileSidebarOpen : previewing ? !dock.collapsed : desktopSidebarOpen;
+  const outerPeek = useIssuePeekActions();
+  const outerPeekId = useIssuePeekId();
+  const outerPeekHostRef = useIssuePeekHostRef();
+  const reportReturnPreview = useIssuePeekReturnPreview();
+  const outerPeekOpen = !isPeek && !!outerPeekId;
+  const [returnPeekId, setReturnPeekId] = useState<string | null>(null);
+  const returnPeekRef = useIssueRouteRef(wsId, returnPeekId ?? "");
+  const dock = usePreviewDock(desktopSidebarOpen || !!returnPeekId, {
+    compact: isMobile,
+    covered: outerPeekOpen,
+    measureHostRef: !isPeek && outerPeekHostRef ? outerPeekHostRef : undefined,
+    onBeforeStart:
+      !isPeek && outerPeek
+        ? () => {
+            if (outerPeekId) {
+              setReturnPeekId(outerPeekId);
+              outerPeek.close();
+            }
+          }
+        : undefined,
+    renderBack: returnPeekId
+      ? (close) => (
+          <PreviewBack
+            label={returnPeekRef === returnPeekId ? t(($) => $.peek.panel_label) : returnPeekRef}
+            onBack={() => {
+              const target = returnPeekId;
+              setReturnPeekId(null);
+              close();
+              outerPeek?.open(target);
+            }}
+          />
+        )
+      : undefined,
+  });
+  useEffect(() => {
+    if (!dock.active) setReturnPeekId(null);
+  }, [dock.active]);
+  useEffect(() => {
+    if (isPeek || !reportReturnPreview) return;
+    reportReturnPreview(outerPeekOpen && dock.active ? dock.filename : null);
+    return () => reportReturnPreview(null);
+  }, [isPeek, reportReturnPreview, outerPeekOpen, dock.active, dock.filename]);
+  const reduceMotion = useReducedMotion();
+  const previewing = !isPeek && !isMobile && dock.active && !outerPeekOpen;
+  const sidebarYielded = !isPeek && !isMobile && outerPeekOpen && desktopSidebarOpen;
+  // While the outer peek's marginRight eases back to 0 (200ms), keep the
+  // panel group's minSize/persistence unlocked so the transiently narrow
+  // container never clamps the user's saved sidebar width.
+  const [prevSidebarYielded, setPrevSidebarYielded] = useState(sidebarYielded);
+  const [restoringFromPeek, setRestoringFromPeek] = useState(false);
+  if (sidebarYielded !== prevSidebarYielded) {
+    setPrevSidebarYielded(sidebarYielded);
+    if (prevSidebarYielded && !sidebarYielded && !reduceMotion) {
+      setRestoringFromPeek(true);
+    } else if (sidebarYielded) {
+      setRestoringFromPeek(false);
+    }
+  }
+  useEffect(() => {
+    if (!restoringFromPeek) return;
+    const timer = window.setTimeout(() => setRestoringFromPeek(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [restoringFromPeek]);
+  const sidebarOpen = isMobile
+    ? mobileSidebarOpen
+    : sidebarYielded
+      ? false
+      : previewing
+        ? !dock.collapsed
+        : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   const [treeOpen, setTreeOpen] = useState(false);
@@ -1619,7 +1695,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // first frame. Only defer hidden controls and the thread minimap.
   const [landingChromeHeld, setLandingChromeHeld] = useState(() => stageFirstPaint);
   const releaseLandingChrome = useCallback(() => setLandingChromeHeld(false), []);
-  const reduceMotion = useReducedMotion();
   const pendingInboxTransition = useInboxSelectionStore((s) =>
     wsId ? s.transitionByWorkspace[wsId] : undefined,
   );
@@ -3617,6 +3692,51 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => mergeDeliverableSources(deliverableInventory, timeline),
     [deliverableInventory, timeline],
   );
+  // Publish every other issue mentioned in the description or comments (in
+  // reading order) so an enclosing IssuePeekHost can step through them with
+  // J / K and show "In this issue N / M". Bare workspace identifiers resolve
+  // reactively from the cache that RichContent already populates (zero extra
+  // network requests).
+  const mentionRefs = useMemo(
+    () =>
+      isPeek || !outerPeek
+        ? { tokens: [], bareIdentifiers: [] }
+        : extractMentionedIssueRefs([
+            issue?.description,
+            ...deliverableSources.map((entry) => entry.content),
+          ]),
+    [isPeek, outerPeek, issue?.description, deliverableSources],
+  );
+  const resolvedBareQueries = useQueries({
+    queries: mentionRefs.bareIdentifiers.map((identifier) => ({
+      ...issueIdentifierOptions(wsId, identifier),
+      enabled: false,
+    })),
+  });
+  const resolvedBareMap = useMemo(() => {
+    const map = new Map<string, string>();
+    mentionRefs.bareIdentifiers.forEach((identifier, index) => {
+      const resolvedId = resolvedBareQueries[index]?.data?.id;
+      if (resolvedId) map.set(identifier, resolvedId);
+    });
+    return map;
+  }, [mentionRefs.bareIdentifiers, resolvedBareQueries]);
+  const mentionedIssueIds = useMemo(
+    () =>
+      resolveMentionedIssueIds(mentionRefs.tokens, {
+        excludeId: id,
+        resolveIdentifier: (identifier) => resolvedBareMap.get(identifier),
+      }),
+    [mentionRefs.tokens, id, resolvedBareMap],
+  );
+  const mentionedIssueIdsKey = mentionedIssueIds.join(",");
+  useEffect(() => {
+    if (isPeek || !outerPeek) return;
+    outerPeek.publishColumns(mentionedIssueIds.length > 0 ? [mentionedIssueIds] : null);
+    return () => outerPeek.publishColumns(null);
+    // Keyed by resolved content so unrelated timeline churn never republishes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPeek, outerPeek, mentionedIssueIdsKey]);
   const previewSequence = useMemo(() => {
     const blocks: ImageSequenceBlock[] = [
       {
@@ -3878,6 +3998,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   const toggleDock = dock.toggle;
   const handleToggleSidebar = useCallback(() => {
+    if (outerPeekOpen) {
+      outerPeek?.close();
+      if (!isMobile && !desktopSidebarOpen) {
+        const panel = sidebarRef.current;
+        if (panel) {
+          beginDesktopSidebarToggle(true);
+          window.requestAnimationFrame(() => {
+            panel.expand();
+          });
+        }
+      }
+      return;
+    }
     if (previewing) {
       toggleDock();
       return;
@@ -3895,7 +4028,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (nextOpen) panel.expand();
       else panel.collapse();
     });
-  }, [beginDesktopSidebarToggle, isMobile, sidebarRef, previewing, toggleDock]);
+  }, [beginDesktopSidebarToggle, desktopSidebarOpen, isMobile, outerPeek, outerPeekOpen, sidebarRef, previewing, toggleDock]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -4467,7 +4600,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const cardReplies = timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES;
       return (
         <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
-          <CommentCard
+          <IssuePeekAnchorScope scope={item.id}>
+            <CommentCard
             issueId={id}
             replyScrollParent={scrollContainerEl}
             runs={commentRuns.get(item.id) ?? EMPTY_COMMENT_RUNS}
@@ -4503,6 +4637,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             preservedExemptIds={threadPreservedExemptIds(item.id, cardReplies)}
             deepLinkTargetId={threadContainsComment(item.id, cardReplies, highlightTargetId) ? highlightTargetId : undefined}
           />
+          </IssuePeekAnchorScope>
         </ResolvedToggleReveal>
       );
     }
@@ -5101,6 +5236,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 }}
               >
                 {descriptionAnnotations.popup}
+                <IssuePeekAnchorScope scope="description">
                 <div ref={descContentRef} data-comment-content={descriptionSourceId}>
                   {guest ? (
                     <ReadonlyContent
@@ -5180,6 +5316,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   </>
                   )}
                 </div>
+                </IssuePeekAnchorScope>
                 {descStorageRefusal && (
                   <StorageLimitNotice
                     refusal={descStorageRefusal}
@@ -5861,31 +5998,39 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     );
   }
 
+  const sidebarOverridden = previewing || sidebarYielded;
+  const sidebarGuard = sidebarOverridden || restoringFromPeek;
   return withPreview(
     <div ref={dock.hostRef} className="group/preview relative flex min-h-0 min-w-0 flex-1">
-      {/* A preview borrows the existing column. Keep the properties scroller
-          mounted and its saved layout untouched, even when originally collapsed. */}
+      {/* A preview or outer issue peek borrows the right slot. Keep the
+          properties scroller mounted and its saved layout untouched, even
+          when originally collapsed. */}
       <ResizablePanelGroup
         orientation="horizontal"
         className={cn(
           "flex-1 min-h-0",
-          previewing && [
+          sidebarOverridden && [
             "[&>[data-right-sidebar-panel]]:flex-[0_0_var(--preview-width)]!",
             "[&>[data-right-sidebar-panel]]:transition-[flex-basis,flex-grow] [&>[data-right-sidebar-panel]]:duration-200 [&>[data-right-sidebar-panel]]:ease-ui-out",
             "motion-reduce:[&>[data-right-sidebar-panel]]:transition-none group-data-[preview-resizing]/preview:[&>[data-right-sidebar-panel]]:transition-none",
           ],
         )}
-        style={previewing ? { "--preview-width": dock.collapsed ? "0px" : dock.width } as React.CSSProperties : undefined}
-        disabled={previewing}
+        style={
+          sidebarOverridden
+            ? ({ "--preview-width": sidebarYielded || dock.collapsed ? "0px" : dock.width } as React.CSSProperties)
+            : undefined
+        }
+        disabled={sidebarGuard}
         defaultLayout={defaultLayout}
-        onLayoutChanged={previewing ? undefined : onLayoutChanged}
+        onLayoutChanged={sidebarGuard ? undefined : onLayoutChanged}
       >
-        {/* While docked the CSS split enforces its own content minimum. A
-            transiently narrow host must not clamp the saved sidebar width. */}
-        <ResizablePanel id="content" minSize={previewing ? 0 : "50%"}>
+        {/* While docked, yielded, or easing back from a peek, keep minSize
+            unlocked so a transiently narrow host never clamps the saved
+            sidebar width. */}
+        <ResizablePanel id="content" minSize={sidebarGuard ? 0 : "50%"}>
           {detailContent}
         </ResizablePanel>
-        <ResizableHandle className={previewing ? "invisible" : undefined} />
+        <ResizableHandle className={sidebarOverridden ? "invisible" : undefined} />
         <ResizablePanel
           id="sidebar"
           {...rightSidebarPanelMotionProps}
@@ -5896,7 +6041,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           collapsible
           groupResizeBehavior="preserve-pixel-size"
           panelRef={sidebarRef}
-          onResize={previewing ? undefined : handleDesktopSidebarResize}
+          onResize={sidebarGuard ? undefined : handleDesktopSidebarResize}
         >
           {/* Sections inset their own bodies and rows, so the panel itself only
               needs a narrow gutter. pt-2.5 centres the first 28px section
@@ -5904,7 +6049,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           <AnimatedRightSidebar
             open={desktopSidebarVisualOpen}
             motionEnabled={desktopSidebarMotionEnabled}
-            className={previewing ? "invisible" : undefined}
+            className={sidebarOverridden ? "invisible" : undefined}
             contentClassName="px-2 pt-2.5 pb-4"
           >
             {sidebarContent}

@@ -498,6 +498,7 @@
     "open": "預覽",
     "click_key": "點選",
     "conversation_scope": "本對話的任務",
+    "issue_scope": "本單提及",
     "resize": "調整預覽寬度"
   },
   "detail": {

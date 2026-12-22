@@ -36,6 +36,12 @@ const historyLimitRef = vi.hoisted(() => ({ current: null as number | null }));
 const planLimitsRef = vi.hoisted(() => ({
   current: null as null | Record<string, { dashboardHistoryDays: number | null }>,
 }));
+const pricesRef = vi.hoisted(() => ({
+  current: null as null | Record<string, unknown>,
+}));
+const humanMembersRef = vi.hoisted(() => ({
+  current: undefined as number | undefined,
+}));
 
 // Kept out of the fixture ternary so the sentinel's shape reads at a glance.
 // Unlike the deleted-agents bucket this one carries real seconds / tasks: the
@@ -93,10 +99,24 @@ vi.mock("@tanstack/react-query", async () => {
       if (opts.queryKey[0] === "dashboard-history-observed") {
         return { data: undefined, isPending: true };
       }
+      if (opts.queryKey[0] === "workspace-subscriptions" && opts.queryKey[2] === "summary") {
+        return {
+          data:
+            humanMembersRef.current !== undefined
+              ? { humanMembers: humanMembersRef.current }
+              : undefined,
+          isPending: false,
+        };
+      }
       if (opts.queryKey[0] === "workspace-subscriptions") {
         return {
           data: planLimitsRef.current
-            ? { pro: {}, business: {}, planLimits: planLimitsRef.current }
+            ? {
+                pro: {},
+                business: {},
+                ...(pricesRef.current ?? {}),
+                planLimits: planLimitsRef.current,
+              }
             : undefined,
           isPending: false,
         };
@@ -935,6 +955,8 @@ describe("DashboardPage — plan history limit (MUL-9490)", () => {
     restrictedBucketRef.current = false;
     historyLimitRef.current = null;
     planLimitsRef.current = null;
+    pricesRef.current = null;
+    humanMembersRef.current = undefined;
     billingEnabledRef.current = true;
     yearRangeEnabledRef.current = true;
     tzRef.current = "UTC";
@@ -943,6 +965,8 @@ describe("DashboardPage — plan history limit (MUL-9490)", () => {
   afterEach(() => {
     historyLimitRef.current = null;
     planLimitsRef.current = null;
+    pricesRef.current = null;
+    humanMembersRef.current = undefined;
   });
 
   const daysInKeys = (part: string) =>
@@ -1017,6 +1041,36 @@ describe("DashboardPage — plan history limit (MUL-9490)", () => {
     const menu = await openRangeMenu(user);
     expect(within(menu).getByRole("menuitemradio", { name: /180d/ })).toHaveTextContent("Pro");
     expect(within(menu).getByRole("menuitemradio", { name: /365d/ })).toHaveTextContent("Business");
+  });
+
+  it("recommends Scale on locked 365d range when workspace headcount makes Scale cheaper than Business", async () => {
+    historyLimitRef.current = 30;
+    planLimitsRef.current = {
+      free: { dashboardHistoryDays: 30 },
+      pro: { dashboardHistoryDays: 90 },
+      business: { dashboardHistoryDays: 365 },
+      scale: { dashboardHistoryDays: 365 },
+    };
+    pricesRef.current = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    };
+    humanMembersRef.current = 10;
+    const user = userEvent.setup();
+    renderDashboard();
+    const menu = await openRangeMenu(user);
+    expect(within(menu).getByRole("menuitemradio", { name: /90d/ })).toHaveTextContent("Pro");
+    expect(within(menu).getByRole("menuitemradio", { name: /365d/ })).toHaveTextContent("Scale");
   });
 
   it("shows only the lock when plan limits are unavailable, and no button without billing", async () => {

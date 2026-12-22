@@ -1,8 +1,14 @@
+import {
+  PAID_PLAN_RANK,
+  availablePaidPlans,
+  isPaidPlan,
+} from "@multica/core/billing";
 import type {
   AutopilotQuotaUsage,
   WorkspaceSubscriptionEntitlements,
   WorkspaceSubscriptionPaidPlan,
   WorkspaceSubscriptionPrice,
+  WorkspaceSubscriptionPrices,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
 
@@ -82,9 +88,28 @@ export function hasActiveWorkspaceSeatCapacity(
 }
 
 /**
- * The plan an active subscription can switch to, or null when Cloud does not
- * offer a switch. Cloud's `changePlan` action is the gate; the current plan
- * only decides the direction, so an unknown plan never offers a switch.
+ * All paid plans an active subscription can switch to, or empty when Cloud
+ * does not offer a switch. Scale is included once Cloud prices it (or when
+ * the workspace is already on Scale).
+ */
+export function resolvePlanChangeTargets(
+  summary: WorkspaceSubscriptionSummary | null | undefined,
+  prices?: WorkspaceSubscriptionPrices | null,
+): WorkspaceSubscriptionPaidPlan[] {
+  if (summary?.availableActions.changePlan !== true) return [];
+  const current = summary.entitlement.plan;
+  if (!isPaidPlan(current)) return [];
+  const pool: readonly WorkspaceSubscriptionPaidPlan[] =
+    current === "scale"
+      ? ["pro", "business", "scale"]
+      : availablePaidPlans(prices);
+  return pool.filter((plan) => plan !== current);
+}
+
+/**
+ * Primary direct-switch target for the summary header button, or null when
+ * Cloud does not offer a switch. On Scale (two lower tiers), users pick the
+ * target via Compare plans.
  */
 export function resolvePlanChangeTarget(
   summary: WorkspaceSubscriptionSummary | null | undefined,
@@ -98,6 +123,14 @@ export function resolvePlanChangeTarget(
     default:
       return null;
   }
+}
+
+export function isPlanUpgrade(
+  currentPlan: string,
+  targetPlan: WorkspaceSubscriptionPaidPlan,
+): boolean {
+  if (!isPaidPlan(currentPlan)) return true;
+  return PAID_PLAN_RANK[targetPlan] > PAID_PLAN_RANK[currentPlan];
 }
 
 /**

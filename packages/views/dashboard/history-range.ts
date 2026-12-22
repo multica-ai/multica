@@ -1,4 +1,8 @@
-import type { WorkspacePlanLimits } from "@multica/core/types";
+import { isScaleCheaperThan } from "@multica/core/billing";
+import type {
+  WorkspacePlanLimits,
+  WorkspaceSubscriptionPrices,
+} from "@multica/core/types";
 import { TIME_RANGES, type TimeRange, type TimeRangeOption } from "./components/dashboard-shared";
 
 /**
@@ -32,7 +36,7 @@ export function effectiveRange(
   return best;
 }
 
-export type UpgradePlan = "pro" | "business";
+export type UpgradePlan = "pro" | "business" | "scale";
 
 /**
  * The cheapest paid plan whose history covers a range, from the limits Cloud
@@ -42,12 +46,31 @@ export type UpgradePlan = "pro" | "business";
 export function planForRange(
   days: TimeRange,
   planLimits: WorkspacePlanLimits | null | undefined,
+  options?: {
+    prices?: WorkspaceSubscriptionPrices | null;
+    humanMembers?: number | null;
+  },
 ): UpgradePlan | null {
   if (!planLimits) return null;
-  for (const plan of ["pro", "business"] as const) {
-    const limit = planLimits[plan].dashboardHistoryDays;
-    if (limit !== null && limit >= days) return plan;
+  const proLimit = planLimits.pro.dashboardHistoryDays;
+  if (proLimit !== null && proLimit >= days) return "pro";
+  const businessLimit = planLimits.business.dashboardHistoryDays;
+  const scaleLimit = planLimits.scale?.dashboardHistoryDays ?? null;
+  const businessCovers = businessLimit !== null && businessLimit >= days;
+  const scaleCovers = scaleLimit !== null && scaleLimit >= days;
+  if (businessCovers) {
+    if (
+      scaleCovers &&
+      options?.prices &&
+      typeof options.humanMembers === "number" &&
+      options.humanMembers > 0 &&
+      isScaleCheaperThan("business", options.prices, "year", options.humanMembers)
+    ) {
+      return "scale";
+    }
+    return "business";
   }
+  if (scaleCovers) return "scale";
   return null;
 }
 

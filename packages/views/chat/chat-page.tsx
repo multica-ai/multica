@@ -342,11 +342,12 @@ export function ChatPage() {
 
   // Shift+Click on an issue mention, or Preview on its hover card, opens the
   // issue beside the conversation; the conversation narrows so both stay
-  // whole. On a phone there is no room for two columns, so it floats instead.
+  // whole. On a phone there is no room for two columns, so it becomes a flush
+  // overlay drawer instead.
   const conversationWithPeek = (
     <IssuePeekHost
-      layout={isCompact ? "float" : "dock"}
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+      scopeIcon={<MessageSquare className="size-3 shrink-0" aria-hidden="true" />}
     >
       <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
       {conversation}

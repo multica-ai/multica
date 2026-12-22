@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useId, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useMemo, type ReactNode, type RefObject } from "react";
 import { useIssueOpeningStore, type IssueOpenMode } from "@multica/core/issues/stores/issue-opening-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
@@ -189,6 +189,10 @@ export const IssuePeekAnchorContext = createContext<string | null>(null);
 const IssuePeekAnchorScopeContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
 export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
+/** Enclosing `IssuePeekHost` container ref, so nested docks can measure true un-narrowed width. */
+export const IssuePeekHostRefContext = createContext<RefObject<HTMLDivElement | null> | null>(null);
+/** Lets an enclosed detail view report a covered file preview so the peek header can offer a back link. */
+export const IssuePeekReturnPreviewContext = createContext<((filename: string | null) => void) | null>(null);
 /**
  * When true inside a split-pane host (e.g. ProjectWorkbench), plain-clicking
  * an issue mention or row opens it in-place in the right pane while Cmd/Ctrl
@@ -259,6 +263,16 @@ export function useIssuePeekPosition() {
 /** The current view's published order (see `publishColumns`). */
 export function useIssuePeekColumns() {
   return useContext(IssuePeekColumnsContext);
+}
+
+/** The enclosing `IssuePeekHost` container ref, or `null` outside a host. */
+export function useIssuePeekHostRef() {
+  return useContext(IssuePeekHostRefContext);
+}
+
+/** Reports a covered attachment preview filename to an enclosing `IssuePeekHost`. */
+export function useIssuePeekReturnPreview() {
+  return useContext(IssuePeekReturnPreviewContext);
 }
 
 type PeekIssue = Pick<Issue, "id" | "identifier">;
