@@ -45,6 +45,12 @@ var (
 	httpCapacityCodeRe = regexp.MustCompile(`(^|[^0-9a-z])(429|529)([^0-9a-z]|$)`)
 )
 
+// subscriptionLimitRe matches Claude Code's subscription windows: "You've hit
+// your 5-hour limit \u00b7 resets 2pm (UTC)", and the same sentence with "session"
+// or "weekly". They carry no HTTP status. Matched without the apostrophe so both
+// quote forms land here.
+var subscriptionLimitRe = regexp.MustCompile(`\bhit your ([1-9][0-9]*-hour|session|weekly) limit\b`)
+
 // concurrentRequestLimitWitness is emitted by Anthropic-compatible providers
 // that use HTTP 403 for a transient concurrency rejection. Claude Code may
 // prefix it with an authentication or access-token failure, but credentials
@@ -336,7 +342,7 @@ func classifyAgentErrorText(lower string) Reason {
 
 	// 4. Quota / billing. 402 / insufficient balance / monthly usage
 	//    limit / credits exhausted.
-	case httpQuotaCodeRe.MatchString(lower),
+	case httpQuotaCodeRe.MatchString(lower), subscriptionLimitRe.MatchString(lower),
 		containsAny(lower,
 			"insufficient_balance",
 			"insufficient balance",
@@ -349,12 +355,6 @@ func classifyAgentErrorText(lower string) Reason {
 			// would not match the curly form either, so this is a small
 			// in-flight improvement on top of the SQL classifier.
 			"you\u2019ve hit your limit",
-			// Claude Code's subscription windows: "You've hit your session
-			// limit \u00b7 resets 2pm (UTC)" and "You've hit your weekly limit
-			// \u00b7 resets <date>". Matched without the apostrophe so both
-			// quote forms land here.
-			"hit your session limit",
-			"hit your weekly limit",
 			"credits",
 			"quota",
 		):
@@ -911,6 +911,15 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	"agent_error":                           true,
 }
 
+// legacySubscriptionLimitReasons are the buckets a daemon predating the hourly
+// form of subscriptionLimitRe lands that limit in: process_failure when the CLI
+// exit status wraps it, or the catchalls.
+var legacySubscriptionLimitReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
 // legacyContentFilterReasons are the buckets an older daemon lands a filtered
 // response in: provider_network from the stream-disconnection wrapper (which is
 // retryable, so the stale label replays the same blocked request),
@@ -1006,6 +1015,13 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), claudeLoginExpiryPhrase) &&
 		Classify(rawError) == ReasonAgentProviderAuthOrAccess {
 		return ReasonAgentProviderAuthOrAccess
+	}
+	// Classify must still agree, so a co-occurring overflow or access signal
+	// keeps the more specific reason.
+	if legacySubscriptionLimitReasons[reason] &&
+		subscriptionLimitRe.MatchString(strings.ToLower(rawError)) &&
+		Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
 	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {
