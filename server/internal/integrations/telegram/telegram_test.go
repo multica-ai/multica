@@ -738,7 +738,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 		seedRecent     bool
 		text           string
 		entities       []MessageEntity
-		wantHandled    bool
 		wantCommand    string
 		wantText       string
 		wantForceFresh bool
@@ -748,7 +747,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			name:        "private bare /new",
 			chat:        Chat{ID: 555, Type: "private"},
 			text:        "/new",
-			wantHandled: true,
 			wantCommand: "/new",
 			wantText:    "",
 		},
@@ -756,7 +754,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			name:        "private /new with bot suffix",
 			chat:        Chat{ID: 555, Type: "private"},
 			text:        "/new@my_bot",
-			wantHandled: true,
 			wantCommand: "/new",
 			wantText:    "",
 		},
@@ -764,7 +761,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			name:           "private bare /clear",
 			chat:           Chat{ID: 555, Type: "private"},
 			text:           "/clear",
-			wantHandled:    true,
 			wantCommand:    "/clear",
 			wantText:       "",
 			wantForceFresh: true,
@@ -773,7 +769,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			name:           "private /clear with bot suffix",
 			chat:           Chat{ID: 555, Type: "private"},
 			text:           "/clear@my_bot",
-			wantHandled:    true,
 			wantCommand:    "/clear",
 			wantText:       "",
 			wantForceFresh: true,
@@ -784,7 +779,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			seedRecent:  true,
 			text:        "/new@my_bot",
 			entities:    []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/new@my_bot")}},
-			wantHandled: true,
 			wantCommand: "/new",
 			wantText:    "",
 		},
@@ -794,7 +788,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			seedRecent:  true,
 			text:        "@my_bot /new",
 			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
-			wantHandled: true,
 			wantCommand: "/new",
 			wantText:    "",
 		},
@@ -803,7 +796,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			chat:           Chat{ID: -100200, Type: "supergroup"},
 			text:           "/clear@my_bot",
 			entities:       []MessageEntity{{Type: "bot_command", Offset: 0, Length: len("/clear@my_bot")}},
-			wantHandled:    true,
 			wantCommand:    "/clear",
 			wantText:       "",
 			wantForceFresh: true,
@@ -814,7 +806,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			seedRecent:     true,
 			text:           "@my_bot /clear",
 			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
-			wantHandled:    true,
 			wantCommand:    "/clear",
 			wantText:       "",
 			wantForceFresh: true,
@@ -825,17 +816,15 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			seedRecent:     true,
 			text:           "@my_bot /clear check staging",
 			entities:       []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
-			wantHandled:    true,
 			wantCommand:    "/clear check staging",
 			wantForceFresh: true,
 			wantRecent:     true,
 		},
 		{
-			name:        "group bare @mention without command or text is still dropped",
-			chat:        Chat{ID: -100200, Type: "supergroup"},
-			text:        "@my_bot",
-			entities:    []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
-			wantHandled: false,
+			name:     "group bare @mention reaches Router without earlier messages",
+			chat:     Chat{ID: -100200, Type: "supergroup"},
+			text:     "@my_bot",
+			entities: []MessageEntity{{Type: "mention", Offset: 0, Length: len("@my_bot")}},
 		},
 	}
 
@@ -866,12 +855,6 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			}}
 			if err := c.dispatch(ctx, u); err != nil {
 				t.Fatal(err)
-			}
-			if !tc.wantHandled {
-				if len(seen) != 0 {
-					t.Fatalf("expected drop, got %+v", seen)
-				}
-				return
 			}
 			if len(seen) != 1 {
 				t.Fatalf("handler calls = %d, want 1", len(seen))

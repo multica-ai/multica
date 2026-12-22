@@ -282,8 +282,9 @@ func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp 
 		}
 	}
 	// Bare control commands (/new, /clear) strip their directive into
-	// CommandText and leave Text empty for Router to handle.
-	if msg.Text == "" && msg.CommandText == "" {
+	// CommandText and leave Text empty for Router to handle. So does a group
+	// message that only mentions the bot.
+	if msg.Text == "" && msg.CommandText == "" && msg.Source.ChatType == channel.ChatTypeP2P {
 		return msg, false, nil
 	}
 	if err := c.handler(ctx, msg); err != nil {

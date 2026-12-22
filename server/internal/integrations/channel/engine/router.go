@@ -203,6 +203,11 @@ func (r *Router) Drain(ctx context.Context) bool {
 // dropping.
 var ErrNoResolverSet = errors.New("channel router: no resolver set for channel type")
 
+// bareMentionText is the body of a group message that only @-mentions the bot.
+// Adapters strip the mention, and a turn left without text is cancelled when the
+// agent claims it; the agent can read what it was called about from the chat.
+const bareMentionText = "[Mentioned the agent without any text]"
+
 // Handle is the shared channel.InboundHandler. It runs the pipeline and then
 // drives the detached outbound side; it returns a non-nil error only for
 // infrastructure failures (the adapter reconnects). Product outcomes (dropped,
@@ -451,6 +456,10 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 	hasSelectedContext := msg.HasSelectedContext && strings.TrimSpace(msg.Text) != ""
 	persistStartedMessage := msg.CommandText != "" || hasSelectedContext || hasMedia
 	bareFresh = bareFresh && !hasSelectedContext && !hasMedia
+	if !startChat && !msg.ForceFresh && !hasMedia && msg.Type == channel.MsgTypeText &&
+		msg.Source.ChatType == channel.ChatTypeGroup && strings.TrimSpace(msg.Text) == "" {
+		msg.Text = bareMentionText
+	}
 	resolveMedia := !issueNeedsUsage && hasMedia
 	localMediaDeadline := time.Now().Add(r.mediaTimeout)
 	if resolveMedia {

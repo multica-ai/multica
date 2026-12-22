@@ -27,6 +27,9 @@ func chatTitleSource(body, commandText string, consumedFresh bool) string {
 		}
 		return commandText
 	}
+	if body == bareMentionText {
+		return ""
+	}
 	return selectedContextTitleSource(body)
 }
 
