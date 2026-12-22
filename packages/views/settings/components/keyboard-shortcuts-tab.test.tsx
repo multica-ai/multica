@@ -351,6 +351,44 @@ describe("KeyboardShortcutsTab", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Already used by Go to Inbox.");
     });
 
+    it("checks restored defaults when replacing a saved G with a sequence", () => {
+      useShortcutStore.getState().setShortcut("goSettings", createShortcutChord("G"));
+      renderWithI18n(<KeyboardShortcutsTab />);
+      const recorder = recorderFor("Go to Settings");
+      fireEvent.click(recorder);
+      fireEvent.keyDown(recorder, { key: "g" });
+      fireEvent.keyDown(recorder, { key: "i" });
+      expect(getShortcut("goSettings")).toEqual(createShortcutChord("G"));
+      expect(screen.getByRole("alert")).toHaveTextContent("Already used by Go to Inbox.");
+      expect(getShortcut("goInbox")).toBeNull();
+
+      fireEvent.keyDown(recorder, { key: "s" });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(getShortcut("goSettings")).toEqual(sequence("G", "S"));
+      expect(getShortcut("goInbox")).toEqual(sequence("G", "I"));
+    });
+
+    it("restores only unclaimed sequences when resetting shortcuts", () => {
+      const { setShortcut } = useShortcutStore.getState();
+      setShortcut("goSettings", createShortcutChord("G"));
+      setShortcut("goInbox", createShortcutChord("Y"));
+      renderWithI18n(<KeyboardShortcutsTab />);
+      const recorder = recorderFor("Go to Settings");
+      fireEvent.click(recorder);
+      fireEvent.keyDown(recorder, { key: "g" });
+      fireEvent.keyDown(recorder, { key: "i" });
+      expect(getShortcut("goSettings")).toEqual(sequence("G", "I"));
+
+      fireEvent.click(screen.getByRole("button", { name: "Reset Go to Inbox" }));
+      expect(getShortcut("goInbox")).toBeNull();
+      expect(getShortcut("goSettings")).toEqual(sequence("G", "I"));
+      expect(getShortcut("goMyIssues")).toEqual(sequence("G", "M"));
+
+      fireEvent.click(screen.getByRole("button", { name: "Reset Go to Settings" }));
+      expect(getShortcut("goInbox")).toEqual(sequence("G", "I"));
+      expect(getShortcut("goSettings")).toBeNull();
+    });
+
     it("records other actions' single keys at once", () => {
       renderWithI18n(<KeyboardShortcutsTab />);
       const recorder = recorderFor("Create issue");
