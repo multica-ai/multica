@@ -508,6 +508,8 @@ html[data-dnd-dragging="true"] * {
 [data-sidebar-resizing="true"] [data-slot="sidebar-container"],
 [data-sidebar-resizing="true"] [data-sidebar-resize-consumer],
 [data-sidebar-resizing="true"] [data-slot="space-panel"],
+[data-sidebar-resizing="true"] [data-slot="v1-sidebar"],
+[data-sidebar-resizing="true"] [data-slot="v1-sidebar-content"],
 [data-sidebar-resizing="true"] [data-slot="list-column"] {
   transition: none !important;
 }

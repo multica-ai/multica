@@ -7,6 +7,7 @@ import { DocTree } from "../docs/components/doc-tree";
 import { useNavigation } from "../navigation";
 import { useAppShell } from "./app-shell-context";
 import { ListColumn } from "./list-column";
+import { CollapsedNavTrigger } from "./page-header";
 import { isPathWithin } from "./panel-nav";
 
 /**
@@ -39,7 +40,7 @@ export function V1DocsTreeColumn() {
       onToggle={null}
       className="hidden min-[901px]:flex"
     >
-      <DocTree />
+      <DocTree leading={<CollapsedNavTrigger />} />
     </ListColumn>
   );
 }

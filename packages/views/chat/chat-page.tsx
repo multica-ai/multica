@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, PanelLeft, Plus } from "@multica/ui/icons";
+import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -312,7 +312,7 @@ export function ChatPage() {
       className="text-muted-foreground"
       onClick={() => setV1HistoryOpen((open) => !open)}
     >
-      <PanelLeft className="h-4 w-4" />
+      <History className="h-4 w-4" />
     </IconButton>
   ) : null;
 

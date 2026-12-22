@@ -8,10 +8,13 @@ import {
   ChevronLeft,
   Lock,
   Monitor,
+  PanelLeftClose,
   Plug,
   Search,
   X,
 } from "@multica/ui/icons";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { useAuthStore } from "@multica/core/auth";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -20,6 +23,7 @@ import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { memberListOptions, skillListOptions } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { buildAppDirectory } from "../apps/lib/directory";
+import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useComposioAvailable } from "../common/use-composio-available";
 import { useViewerAppsOverview } from "../common/use-viewer-apps-overview";
 import { useT } from "../i18n";
@@ -53,9 +57,14 @@ interface SettingsNavGroup {
  * the user opens Settings or any consolidated infrastructure/admin page
  * (Runtimes, Skills, Apps, Usage/Analytics). Eliminates nested double sidebars.
  */
-export function V1SettingsSidebar() {
+export function V1SettingsSidebar({
+  showWebCollapseButton = false,
+}: {
+  showWebCollapseButton?: boolean;
+} = {}) {
   const { t } = useT("layout");
   const { t: tSettings } = useT("settings");
+  const { toggleSidebar } = useSidebar();
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const workspace = useCurrentWorkspace();
@@ -268,15 +277,33 @@ export function V1SettingsSidebar() {
 
   return (
     <div data-slot="v1-settings-sidebar" className="flex min-h-0 flex-1 flex-col">
-      <div className="px-2.5 pt-0.5 pb-2">
-        <AppLink
-          href={backHref}
-          data-slot="v1-settings-back"
-          className="mb-2 flex h-8 items-center gap-1.5 rounded-nav-item px-1.5 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-        >
-          <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
-        </AppLink>
+      <div className="px-2.5 pt-1 pb-2">
+        <div className="mb-2 flex h-8 items-center gap-1">
+          <AppLink
+            href={backHref}
+            data-slot="v1-settings-back"
+            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-nav-item px-2 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+          >
+            <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
+          </AppLink>
+          {showWebCollapseButton ? (
+            <TooltipHint
+              label={t(($) => $.v1.collapse_sidebar)}
+              shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+              side="bottom"
+            >
+              <button
+                type="button"
+                aria-label={t(($) => $.v1.collapse_sidebar)}
+                onClick={toggleSidebar}
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+              >
+                <PanelLeftClose className="size-3.5" aria-hidden="true" />
+              </button>
+            </TooltipHint>
+          ) : null}
+        </div>
 
         <div className="relative">
           <Search
@@ -326,7 +353,7 @@ export function V1SettingsSidebar() {
                       data-mc="nav-item"
                       aria-current={item.active ? "page" : undefined}
                       className={cn(
-                        "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         item.active
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",

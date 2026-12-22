@@ -191,7 +191,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     });
   });
 
-  it("removes tab bar, bottom bar, and floating chat, and merges window controls into V1Sidebar", () => {
+  it("removes tab bar, bottom bar, and floating chat, keeps one persistent WindowToolbar, and transitions canvas top margin cleanly on collapse", () => {
     const { container, queryByTestId, getByTestId } = renderDesktopShell();
 
     expect(getByTestId("v1-sidebar")).toBeInTheDocument();
@@ -202,45 +202,60 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(queryByTestId("floating-chat")).toBeNull();
     expect(state.singleTabModeCalls.at(-1)).toBe(true);
 
-    // Expanded sidebar hosts WindowToolbar inline; canvas PageHeader stays drag-only with no leading inset.
+    // One persistent fixed WindowToolbar stays anchored at top-left; expanded canvas merges to top (my-2)
+    // and PageHeader stays drag-only with no leading inset.
+    const toolbar = container.querySelector('[data-slot="window-toolbar"]');
+    expect(toolbar).not.toBeNull();
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
-    expect(getByTestId("v1-sidebar").querySelector('[data-slot="window-toolbar"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
 
-    // Collapsing the sidebar floats WindowToolbar and passes its clearance to WindowTitleBarProvider.
+    // Collapsing the sidebar keeps the exact same WindowToolbar DOM node in place (no teleport)
+    // and smoothly drops MainCanvas to mt-10 so panel headers keep full width without overlap.
     const trigger = container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
     act(() => {
       fireEvent.click(trigger);
     });
-    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "200");
+    expect(container.querySelector('[data-slot="window-toolbar"]')).toBe(toolbar);
+    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
+    expect(container.querySelector('[data-slot="v1-collapsed-drag-bar"]')).not.toBeNull();
+    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
   });
 
-  it("reserves top-right caption clearance on Windows titleBarOverlay and clears floating toolbar on Linux and macOS fullscreen", () => {
+  it("reserves top-right caption clearance on Windows titleBarOverlay when expanded and uses the 40px top band when collapsed across Linux and macOS fullscreen", () => {
     state.os = "windows";
     const win = renderDesktopShell();
     expect(
       win.container.querySelector('[data-slot="main-canvas"]'),
     ).toHaveAttribute("data-v1-titlebar-overlay", "true");
+    // When collapsed on Windows, canvas drops below the 40px caption band so overlay padding turns off.
+    act(() => {
+      fireEvent.click(win.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
+    });
+    expect(
+      win.container.querySelector('[data-slot="main-canvas"]'),
+    ).not.toHaveAttribute("data-v1-titlebar-overlay");
+    expect(win.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
     win.unmount();
 
-    // Linux: when sidebar collapses, floating WindowToolbar still receives leadingInset clearance (124px)
+    // Linux: collapsing sidebar drops canvas to mt-10 beneath WindowToolbar (zero PageHeader overlap)
     state.os = "linux";
     const linux = renderDesktopShell();
     expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
     act(() => {
       fireEvent.click(linux.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
     });
-    expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "124");
+    expect(linux.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
     linux.unmount();
 
-    // macOS Fullscreen: collapsing sidebar still clears floating WindowToolbar (124px)
+    // macOS Fullscreen: collapsing sidebar drops canvas to mt-10 beneath WindowToolbar
     state.os = "macos";
     state.fullScreen = true;
     const fs = renderDesktopShell();
     act(() => {
       fireEvent.click(fs.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
     });
-    expect(fs.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "124");
+    expect(fs.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
   });
 
   it("suppresses invisible tab menu commands and routes desktop chat commands to the visible Chat page", () => {

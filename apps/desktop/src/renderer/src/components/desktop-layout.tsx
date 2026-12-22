@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-tab-history";
 import {
   SidebarProvider,
+  SidebarTrigger,
   useSidebar,
 } from "@multica/ui/components/ui/sidebar";
 import { ModalRegistry } from "@multica/views/modals/registry";
@@ -215,12 +216,13 @@ function MainCanvas({
     <div
       data-slot="main-canvas"
       data-mc="page"
-      data-v1-titlebar-overlay={v1 && v1TitleBarOverlay ? "true" : undefined}
+      data-v1-titlebar-overlay={v1 && hugSidebar && v1TitleBarOverlay ? "true" : undefined}
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
-        v1 && "transition-[margin-left] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none",
+        v1 &&
+          "transition-[margin] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none",
         hugSidebar ? "ml-0" : "ml-2",
-        v1 ? "my-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
+        v1 ? (hugSidebar ? "my-2" : "mt-10 mb-2") : railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
@@ -253,37 +255,62 @@ function MainCanvas({
 
 /**
  * Multica 1.0 Desktop shell (Option 1A merged-top frameless inset):
- * no tab bar, no bottom bar, no floating quick chat. Only mounted once a
- * workspace slug is resolved and `multica_v1` is enabled, so zero-workspace
- * startup and V0 workspaces never invoke V1 workspace-scoped hooks.
+ * no tab bar, no bottom bar, no floating quick chat. One persistent
+ * `WindowToolbar` stays anchored at top-left (aligned with native traffic
+ * lights at y=0..40) across expand/collapse so buttons never jump or teleport.
+ * When expanded, `MainCanvas` merges to the top (`mt-2`); when collapsed or
+ * compact, `MainCanvas` smoothly glides down to `mt-10` so the 40px shell bar
+ * holds window controls without ever overlapping or squishing `Inbox` / `Docs`
+ * panel headers or misaligning with `PageHeader`.
  */
 function DesktopV1ShellBody({ slug }: { slug: string }) {
   const { open, isCompact } = useSidebar();
   const docsTreeVisible = useV1DocsTreeVisible();
-  const { toolbarWidth, rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
+  const { rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
   const sidebarExpanded = open && !isCompact;
   const titleBar = useMemo(
-    () =>
-      !sidebarExpanded
-        ? { leadingInset: toolbarWidth }
-        : rendererOwnsTitleBar
-          ? { leadingInset: null }
-          : null,
-    [rendererOwnsTitleBar, sidebarExpanded, toolbarWidth],
+    () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
+    [rendererOwnsTitleBar, sidebarExpanded],
   );
   const rightPaneTitleBar = useMemo(
-    () => (rendererOwnsTitleBar ? { leadingInset: null } : null),
-    [rendererOwnsTitleBar],
+    () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
+    [rendererOwnsTitleBar, sidebarExpanded],
+  );
+  const topSpacer = (
+    <div
+      aria-hidden="true"
+      className={cn("shrink-0", TOP_BAR_HEIGHT_CLASS)}
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+    />
+  );
+  const compactTopBar = (
+    <div
+      className={cn("flex shrink-0 items-center justify-end pr-2.5", TOP_BAR_HEIGHT_CLASS)}
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+    >
+      <SidebarTrigger
+        className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+      />
+    </div>
   );
 
   return (
     <>
-      {!sidebarExpanded && <WindowToolbar />}
+      <WindowToolbar />
+      {!sidebarExpanded ? (
+        <div
+          aria-hidden="true"
+          data-slot="v1-collapsed-drag-bar"
+          className={cn("fixed inset-x-0 top-0 z-10", TOP_BAR_HEIGHT_CLASS)}
+          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+        />
+      ) : null}
       <V1Sidebar
-        topBarSlot={<WindowToolbar inline />}
+        topBarSlot={topSpacer}
         footerSlot={<UpdateRailEntry />}
       />
-      <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
+      <V1CompactNavSheet topBarSlot={compactTopBar} footerSlot={<UpdateRailEntry />} />
       <div className="flex flex-1 min-w-0 flex-col">
         <WindowTitleBarProvider value={titleBar}>
           <MainCanvas

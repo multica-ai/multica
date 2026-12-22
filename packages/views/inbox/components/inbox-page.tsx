@@ -956,7 +956,7 @@ export function InboxPage() {
           onPrefetch={prefetchTab}
           unread={unreadCount}
           snoozed={snoozed.rows.length}
-          size="page"
+          size={isCompact ? "page" : "section"}
           className="text-body font-medium"
         />
       }

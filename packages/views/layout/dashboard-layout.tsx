@@ -67,7 +67,7 @@ export function AppShellCard({
         "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas",
         v1
           ? cn(
-              "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border transition-[margin-left] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none",
+              "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border transition-[margin-left] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none",
               !open && !isCompact && "min-[901px]:ml-2",
             )
           : "md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border md:pointer-coarse:mb-2",

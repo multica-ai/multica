@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import {
-  ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
@@ -25,7 +25,9 @@ import {
   Users,
   Zap,
 } from "@multica/ui/icons";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useInboxUnreadCount } from "@multica/core/inbox/queries";
@@ -66,10 +68,9 @@ import { AppLink, useNavigation } from "../navigation";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { AccountMenu } from "./account-menu";
 import { NewIssueButton } from "./global-actions";
-import { isPathWithin } from "./panel-nav";
+import { PanelDisclosure, isPathWithin } from "./panel-nav";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { useTeamAgentStatus } from "./panels/team-status";
-import { NAV_COLUMN_MOTION_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
 import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
@@ -436,7 +437,7 @@ function AgentSidebarRow({
         aria-current={entry.active ? "page" : undefined}
         onContextMenu={rowMenu.openAtPointer}
         className={cn(
-          "flex h-[31px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+          "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
             : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -464,14 +465,14 @@ function AgentSidebarRow({
         </span>
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {entry.kind === "squad" ? (
-          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground group-hover/row:hidden">
+          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-0 group-focus-within/row:opacity-0">
             {t(($) => $.v1.squad_badge)}
           </span>
         ) : null}
         {entry.pinned ? (
           <Pin
             aria-hidden="true"
-            className="size-3 shrink-0 fill-current text-faint-foreground group-hover/row:hidden"
+            className="size-3 shrink-0 fill-current text-faint-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-0 group-focus-within/row:opacity-0"
           />
         ) : null}
       </AppLink>
@@ -484,7 +485,7 @@ function AgentSidebarRow({
           togglePinAgent(wsId, entry.key);
         }}
         className={cn(
-          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
+          "pointer-events-none absolute top-1/2 right-1 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-foreground group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
           entry.pinned && "text-brand",
         )}
       >
@@ -548,7 +549,7 @@ function ProjectSidebarRow({
         aria-current={entry.active ? "page" : undefined}
         onContextMenu={rowMenu.openAtPointer}
         className={cn(
-          "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+          "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
             : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -565,7 +566,7 @@ function ProjectSidebarRow({
         {entry.pinned ? (
           <Pin
             aria-hidden="true"
-            className="size-3 shrink-0 fill-current text-faint-foreground group-hover/row:hidden"
+            className="size-3 shrink-0 fill-current text-faint-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-0 group-focus-within/row:opacity-0"
           />
         ) : null}
       </AppLink>
@@ -578,7 +579,7 @@ function ProjectSidebarRow({
           togglePinProject(wsId, entry.project.id);
         }}
         className={cn(
-          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
+          "pointer-events-none absolute top-1/2 right-1 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-100 motion-reduce:transition-none hover:bg-sidebar-accent hover:text-foreground group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
           entry.pinned && "text-brand",
         )}
       >
@@ -766,10 +767,12 @@ function V1WorkspaceSidebarContent({
         </button>
       </div>
 
-      {/* Main scrollable navigation: Inbox -> Agents (with Squads) -> Projects -> Workbench base (2B) */}
+      {/* Main scrollable navigation: Inbox -> Agents (with Squads) -> Projects.
+          Uses flex-initial so Workbench flows cleanly underneath when items fit,
+          while scrolling internally if many pinned items overflow the viewport. */}
       <nav
         aria-label={t(($) => $.rail.label)}
-        className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-2.5 pt-0.5 pb-2"
+        className="no-scrollbar flex min-h-0 flex-initial flex-col overflow-x-hidden overflow-y-auto px-2.5 pt-0.5 pb-1"
       >
         {/* Quiet top Inbox */}
         <AppLink
@@ -777,7 +780,7 @@ function V1WorkspaceSidebarContent({
           data-mc="nav-item"
           aria-current={onInbox ? "page" : undefined}
           className={cn(
-            "flex h-[30px] shrink-0 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+            "flex h-8 shrink-0 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
             onInbox
               ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
               : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -806,11 +809,13 @@ function V1WorkspaceSidebarContent({
                 className="inline-flex items-center gap-1 text-micro font-medium text-faint-foreground transition-colors hover:text-muted-foreground"
               >
                 <span>{t(($) => $.nav.agents)}</span>
-                {prefs.agentsCollapsed ? (
-                  <ChevronRight className="size-3" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="size-3" aria-hidden="true" />
-                )}
+                <ChevronRight
+                  className={cn(
+                    "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                    !prefs.agentsCollapsed && "rotate-90",
+                  )}
+                  aria-hidden="true"
+                />
               </button>
               <div className="flex items-center gap-0.5">
                 <AgentCustomizePopover
@@ -833,7 +838,7 @@ function V1WorkspaceSidebarContent({
                 </TooltipHint>
               </div>
             </div>
-            {!prefs.agentsCollapsed ? (
+            <PanelDisclosure open={!prefs.agentsCollapsed}>
               <ul className="space-y-0.5">
                 {visibleAgents.length === 0 ? (
                   <li className="px-2 py-1 text-caption text-faint-foreground">
@@ -885,7 +890,7 @@ function V1WorkspaceSidebarContent({
                   </AppLink>
                 </li>
               </ul>
-            ) : null}
+            </PanelDisclosure>
           </section>
         ) : null}
 
@@ -902,11 +907,13 @@ function V1WorkspaceSidebarContent({
                 <span>
                   {guest ? t(($) => $.panels.work.shared_projects) : t(($) => $.nav.projects)}
                 </span>
-                {prefs.projectsCollapsed ? (
-                  <ChevronRight className="size-3" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="size-3" aria-hidden="true" />
-                )}
+                <ChevronRight
+                  className={cn(
+                    "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                    !prefs.projectsCollapsed && "rotate-90",
+                  )}
+                  aria-hidden="true"
+                />
               </button>
               <div className="flex items-center gap-0.5">
                 {totalProjectCount > 0 ? (
@@ -932,7 +939,7 @@ function V1WorkspaceSidebarContent({
                 ) : null}
               </div>
             </div>
-            {!prefs.projectsCollapsed ? (
+            <PanelDisclosure open={!prefs.projectsCollapsed}>
               <ul className="space-y-0.5">
                 {visibleProjects.length === 0 ? (
                   <li className="px-2 py-1 text-caption text-faint-foreground">
@@ -972,90 +979,94 @@ function V1WorkspaceSidebarContent({
                   </li>
                 ) : null}
               </ul>
-            ) : null}
+            </PanelDisclosure>
           </section>
         ) : null}
       </nav>
 
-      {/* Pinned lower anchor: Workbench base (2B, never scrolled off by pinned items)
-          + on-demand anomaly pills + Settings (with quiet quota trigger) + Account */}
-      <div className="mt-auto shrink-0 border-t border-sidebar-border/60 px-2.5 pt-2 pb-2.5">
-        {wsId ? (
-          <section className="mb-2 shrink-0" aria-label={t(($) => $.v1.workbench)}>
-            <div className="mb-1 flex items-center justify-between px-2">
-              <button
-                type="button"
-                aria-expanded={!prefs.workbenchCollapsed}
-                onClick={() => setSectionCollapsed(wsId, "workbench", !prefs.workbenchCollapsed)}
-                className="inline-flex items-center gap-1 text-micro font-medium text-faint-foreground transition-colors hover:text-muted-foreground"
-              >
-                <span>{t(($) => $.v1.workbench)}</span>
-                {prefs.workbenchCollapsed ? (
-                  <ChevronRight className="size-3" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="size-3" aria-hidden="true" />
+      {/* Workbench base (2B): sits naturally below Projects without a divider
+          line and stays shrink-0 outside the scroll nav so heavy pinning never
+          pushes Issues / Docs / Automation off-screen. */}
+      {wsId ? (
+        <section className="mt-3 shrink-0 px-2.5" aria-label={t(($) => $.v1.workbench)}>
+          <div className="mb-1 flex items-center justify-between px-2">
+            <button
+              type="button"
+              aria-expanded={!prefs.workbenchCollapsed}
+              onClick={() => setSectionCollapsed(wsId, "workbench", !prefs.workbenchCollapsed)}
+              className="inline-flex items-center gap-1 text-micro font-medium text-faint-foreground transition-colors hover:text-muted-foreground"
+            >
+              <span>{t(($) => $.v1.workbench)}</span>
+              <ChevronRight
+                className={cn(
+                  "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  !prefs.workbenchCollapsed && "rotate-90",
                 )}
-              </button>
-            </div>
-            {!prefs.workbenchCollapsed ? (
-              <ul className="space-y-0.5">
-                <li>
-                  <AppLink
-                    href={p.issues()}
-                    data-mc="nav-item"
-                    aria-current={onIssues ? "page" : undefined}
-                    className={cn(
-                      "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                      onIssues
-                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                        : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                    )}
-                  >
-                    <Layers aria-hidden="true" className="size-[15px] shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.issues)}</span>
-                  </AppLink>
-                </li>
-                {!guest ? (
-                  <>
-                    <li>
-                      <AppLink
-                        href={p.docs()}
-                        data-mc="nav-item"
-                        aria-current={onDocs ? "page" : undefined}
-                        className={cn(
-                          "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                          onDocs
-                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                        )}
-                      >
-                        <FileText aria-hidden="true" className="size-[15px] shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.docs)}</span>
-                      </AppLink>
-                    </li>
-                    <li>
-                      <AppLink
-                        href={p.autopilots()}
-                        data-mc="nav-item"
-                        aria-current={onAutomation ? "page" : undefined}
-                        className={cn(
-                          "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                          onAutomation
-                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                        )}
-                      >
-                        <Zap aria-hidden="true" className="size-[15px] shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.automation)}</span>
-                      </AppLink>
-                    </li>
-                  </>
-                ) : null}
-              </ul>
-            ) : null}
-          </section>
-        ) : null}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+          <PanelDisclosure open={!prefs.workbenchCollapsed}>
+            <ul className="space-y-0.5">
+              <li>
+                <AppLink
+                  href={p.issues()}
+                  data-mc="nav-item"
+                  aria-current={onIssues ? "page" : undefined}
+                  className={cn(
+                    "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                    onIssues
+                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                      : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                  )}
+                >
+                  <Layers aria-hidden="true" className="size-[15px] shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.issues)}</span>
+                </AppLink>
+              </li>
+              {!guest ? (
+                <>
+                  <li>
+                    <AppLink
+                      href={p.docs()}
+                      data-mc="nav-item"
+                      aria-current={onDocs ? "page" : undefined}
+                      className={cn(
+                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        onDocs
+                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <FileText aria-hidden="true" className="size-[15px] shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.docs)}</span>
+                    </AppLink>
+                  </li>
+                  <li>
+                    <AppLink
+                      href={p.autopilots()}
+                      data-mc="nav-item"
+                      aria-current={onAutomation ? "page" : undefined}
+                      className={cn(
+                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        onAutomation
+                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <Zap aria-hidden="true" className="size-[15px] shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.automation)}</span>
+                    </AppLink>
+                  </li>
+                </>
+              ) : null}
+            </ul>
+          </PanelDisclosure>
+        </section>
+      ) : null}
 
+      {/* Bottom utility anchor: on-demand anomaly pills + Settings + Account (borderless) */}
+      <div className="mt-auto shrink-0 px-2.5 pt-3 pb-2.5">
         <div className="space-y-1">
           {!guest && wsId ? (
             <div className="space-y-1 empty:hidden">
@@ -1073,7 +1084,7 @@ function V1WorkspaceSidebarContent({
               href={p.settings()}
               data-mc="nav-item"
               data-slot="v1-settings-entry"
-              className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
             >
               <Settings aria-hidden="true" className="size-[15px] shrink-0" />
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.settings)}</span>
@@ -1102,6 +1113,7 @@ function V1SidebarBody({
   const wsId = useCurrentWorkspace()?.id ?? "";
   const rememberWorkspacePath = useV1SidebarStore((s) => s.rememberWorkspacePath);
   const inSettingsMode = isV1SettingsPath(pathname, p);
+  const reduceMotion = useReducedMotion();
 
   // Remember the latest non-settings route so "Back to workspace" lands right back where the user was.
   useEffect(() => {
@@ -1109,6 +1121,15 @@ function V1SidebarBody({
     const search = searchParams?.toString() ?? "";
     rememberWorkspacePath(wsId, search ? `${pathname}?${search}` : pathname);
   }, [wsId, inSettingsMode, pathname, searchParams, rememberWorkspacePath]);
+
+  const panel = inSettingsMode ? (
+    <V1SettingsSidebar showWebCollapseButton={showWebCollapseButton} />
+  ) : (
+    <V1WorkspaceSidebarContent
+      showWebCollapseButton={showWebCollapseButton}
+      footerSlot={footerSlot}
+    />
+  );
 
   return (
     <div
@@ -1118,13 +1139,18 @@ function V1SidebarBody({
       )}
     >
       {topBarSlot}
-      {inSettingsMode ? (
-        <V1SettingsSidebar />
+      {reduceMotion ? (
+        panel
       ) : (
-        <V1WorkspaceSidebarContent
-          showWebCollapseButton={showWebCollapseButton}
-          footerSlot={footerSlot}
-        />
+        <motion.div
+          key={inSettingsMode ? "settings" : "workspace"}
+          initial={{ opacity: 0, x: inSettingsMode ? 6 : -6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {panel}
+        </motion.div>
       )}
     </div>
   );
@@ -1165,13 +1191,18 @@ export function V1Sidebar({
         data-state={open ? "expanded" : "collapsed"}
         inert={!open}
         className={cn(
-          "relative hidden h-full shrink-0 justify-end overflow-hidden bg-app-shell min-[901px]:flex",
-          NAV_COLUMN_MOTION_CLASS,
+          "relative hidden h-full shrink-0 justify-start overflow-hidden bg-app-shell transition-[width] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none min-[901px]:flex",
           open ? "w-(--sidebar-width)" : "w-0",
           className,
         )}
       >
-        <div className="flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden">
+        <div
+          data-slot="v1-sidebar-content"
+          className={cn(
+            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden transition-[opacity,translate] duration-260 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
+            open ? "translate-x-0 opacity-100" : "-translate-x-3 opacity-0",
+          )}
+        >
           <V1SidebarBody
             topBarSlot={topBarSlot}
             footerSlot={footerSlot}
@@ -1189,7 +1220,13 @@ export function V1Sidebar({
 }
 
 /** Single-column drawer version of V1Sidebar for narrow/mobile viewports (<= 900px). */
-export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {}) {
+export function V1CompactNavSheet({
+  topBarSlot,
+  footerSlot,
+}: {
+  topBarSlot?: ReactNode;
+  footerSlot?: ReactNode;
+} = {}) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
   const wsId = useCurrentWorkspace()?.id ?? "";
@@ -1227,7 +1264,8 @@ export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {
         </SheetHeader>
         {onDocs ? (
           <div className="flex h-full min-h-0 flex-1 flex-col">
-            <div className="shrink-0 border-b border-sidebar-border/60 px-2.5 pt-2.5 pb-2">
+            {topBarSlot}
+            <div className="shrink-0 px-2.5 pt-2 pb-1.5">
               <div
                 role="tablist"
                 aria-label={t(($) => $.rail.label)}
@@ -1269,11 +1307,15 @@ export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {
                 <DocTree />
               </div>
             ) : (
-              <V1SidebarBody showWebCollapseButton={false} footerSlot={footerSlot} />
+              <V1SidebarBody showWebCollapseButton={!topBarSlot} footerSlot={footerSlot} />
             )}
           </div>
         ) : (
-          <V1SidebarBody showWebCollapseButton={false} footerSlot={footerSlot} />
+          <V1SidebarBody
+            topBarSlot={topBarSlot}
+            showWebCollapseButton={!topBarSlot}
+            footerSlot={footerSlot}
+          />
         )}
       </SheetContent>
     </Sheet>

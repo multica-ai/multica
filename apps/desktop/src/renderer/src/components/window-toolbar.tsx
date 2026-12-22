@@ -175,7 +175,7 @@ function HistoryMenuItem({
   );
 }
 
-export function WindowToolbar({ inline = false }: { inline?: boolean } = {}) {
+export function WindowToolbar() {
   const { t } = useT("layout");
   const shell = useAppShell();
   const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
@@ -256,15 +256,11 @@ export function WindowToolbar({ inline = false }: { inline?: boolean } = {}) {
     <div
       data-slot="window-toolbar"
       data-mc="window-toolbar"
-      className={
-        inline
-          ? "flex h-10 w-full shrink-0 items-center justify-end pr-2.5 transition-[padding-left] duration-150 ease-ui-out motion-reduce:transition-none"
-          : "fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-ui-out motion-reduce:transition-none"
-      }
+      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-ui-out motion-reduce:transition-none"
       style={
         {
           WebkitAppRegion: "drag",
-          ...(inline ? {} : { width: toolbarWidth }),
+          width: toolbarWidth,
           paddingLeft: toolbarLeadingInset,
         } as React.CSSProperties
       }
