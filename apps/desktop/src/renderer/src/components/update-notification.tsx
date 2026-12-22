@@ -334,22 +334,23 @@ function CornerUpdateCardSurface({
   const stackSlot = useCornerNoticeStackSlot("update", 0, cardRef, isPresent);
 
   useEffect(() => {
-    if (!isPresent) return;
+    if (!isPresent || !stackSlot.isFront) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
         return;
       }
+      event.preventDefault();
       onClose();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isPresent, onClose]);
+  }, [isPresent, stackSlot.isFront, onClose]);
 
   // On wide windows (>= md), clicking outside the card folds it into AppRail
   // just like the previous Popover did, while ignoring temporary-yield
   // triggers (opening Floating Chat, interacting with a Sonner toast).
   useEffect(() => {
-    if (!isPresent || !dismissOnOutsideClick) return;
+    if (!isPresent || !stackSlot.isFront || !dismissOnOutsideClick) return;
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const target = event.target;
@@ -365,7 +366,7 @@ function CornerUpdateCardSurface({
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [isPresent, dismissOnOutsideClick, onClose]);
+  }, [isPresent, stackSlot.isFront, dismissOnOutsideClick, onClose]);
 
   return (
     <motion.section

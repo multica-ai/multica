@@ -549,16 +549,29 @@ export function StarPrompt() {
     }
   }, [beginClose, t]);
 
-  // Escape closes the card when no inner menu/dialog/IME consumed it.
+  const corner = useSessionPromptStore((s) => s.corner);
+  const cardRef = useRef<HTMLElement>(null);
+  const visible = Boolean(showing && !chatOpen);
+  const stackSlot = useCornerNoticeStackSlot(
+    "star",
+    2,
+    cardRef,
+    visible && !showing?.leaving,
+  );
+  const isFront = stackSlot.isFront && corner === "star";
+
+  // Escape closes the card only when it is the front-most notice and no inner
+  // menu/dialog/IME consumed it.
   useEffect(() => {
-    if (!showing || showing.leaving || chatOpen) return;
+    if (!showing || showing.leaving || chatOpen || !isFront) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
       close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showing, chatOpen, close]);
+  }, [showing, chatOpen, isFront, close]);
 
   const handleDirectStar = useCallback(async () => {
     const current = showingRef.current;
@@ -591,15 +604,6 @@ export function StarPrompt() {
     }, STARRED_AUTO_HIDE_MS);
   }, [beginClose, clearAutoHideTimer]);
 
-  const cardRef = useRef<HTMLElement>(null);
-  const visible = Boolean(showing && !chatOpen);
-  const stackSlot = useCornerNoticeStackSlot(
-    "star",
-    2,
-    cardRef,
-    visible && !showing?.leaving,
-  );
-
   // The chat window covers this corner while it is open.
   if (!showing || chatOpen) return null;
 
@@ -614,17 +618,17 @@ export function StarPrompt() {
     <section
       ref={cardRef}
       aria-labelledby={titleId}
-      aria-live={stackSlot.isFront ? "polite" : undefined}
-      aria-hidden={!stackSlot.isFront || undefined}
+      aria-live={isFront ? "polite" : undefined}
+      aria-hidden={!isFront || undefined}
       data-slot="star-prompt"
       data-depth={stackSlot.depth}
       data-state={showing.leaving ? "leaving" : showing.confirmed ? "confirmed" : "open"}
-      inert={showing.leaving || !stackSlot.isFront ? true : undefined}
+      inert={showing.leaving || !isFront ? true : undefined}
       style={stackSlot.style}
       className={cn(
         "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
         CORNER_NOTICE_WIDTH_CLASS,
-        stackSlot.isFront
+        isFront
           ? "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none"
           : "animate-in fade-in-0 duration-200 ease-ui-out motion-reduce:animate-none",
         "transition-[opacity,translate] duration-150 ease-ui-in motion-reduce:transition-none",
