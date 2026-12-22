@@ -88,8 +88,7 @@
     "autopilot_quota_portal_action": "결제 관리",
     "autopilot_quota_contact_upgrade": "워크스페이스 소유자나 관리자에게 플랜 업그레이드를 요청하세요.",
     "autopilot_quota_contact_addon": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매를 요청하세요.",
-    "autopilot_quota_contact_addon_or_upgrade": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매나 플랜 업그레이드를 요청하세요.",
-    "mark_done": "완료"
+    "autopilot_quota_contact_addon_or_upgrade": "워크스페이스 소유자나 관리자에게 실행 횟수 추가 구매나 플랜 업그레이드를 요청하세요."
   },
   "types": {
     "issue_assigned": "할당됨",

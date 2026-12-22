@@ -35,7 +35,18 @@ export function useConsumeChatDraftRestore() {
     // Not past a rate limit: retrying would only spend more of it.
     retry: (failureCount, error) => failureCount < 3 && (error as { status?: unknown }).status !== 429,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
-    onMutate: ({ sessionId, restoreId }) => {
+    onMutate: async ({ sessionId, restoreId }) => {
+      const key = chatKeys.draftRestores(sessionId);
+      qc.setQueryData<ChatDraftRestoresResponse>(key, (old) =>
+        old
+          ? { ...old, restores: old.restores.filter((r) => r.id !== restoreId) }
+          : old,
+      );
+      await qc.cancelQueries({ queryKey: key });
+    },
+    onSuccess: (_data, { sessionId, restoreId }) => {
+      // Re-prune before caller onSuccess forgets appliedRestoreIds so a racing
+      // GET /draft-restores that landed mid-consume can never re-offer the row.
       qc.setQueryData<ChatDraftRestoresResponse>(
         chatKeys.draftRestores(sessionId),
         (old) =>
@@ -124,6 +135,27 @@ export function useRetryChatWakeup() {
     onSettled: (_data, _err, { sessionId }) => {
       qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+    },
+  });
+}
+
+/**
+ * Trigger an active wakeup immediately ("Wake now") at the user's request.
+ */
+export function useFireChatWakeup() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
+      api.fireChatWakeup(sessionId, wakeupId),
+    onError: (err, { sessionId }) => {
+      logger.warn("fireChatWakeup.error", { sessionId, err });
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+      qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
     },
   });
 }

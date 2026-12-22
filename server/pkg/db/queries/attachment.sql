@@ -216,6 +216,15 @@ WHERE chat_message_id IN (
 )
 RETURNING *;
 
+-- name: DetachAttachmentsFromChatMessage :many
+-- Detaches attachments bound to one specific user chat message before moving
+-- that message into chat_draft_restore without disturbing other messages on
+-- the same running turn (e.g., an undelivered mid-turn supplement).
+UPDATE attachment
+SET chat_message_id = NULL
+WHERE chat_message_id = $1
+RETURNING *;
+
 -- name: CountUnboundChatAttachmentsForTask :one
 -- How many attachments the agent produced for this chat task that are still
 -- unbound to any owner. Lets CompleteTask create an assistant message (and
@@ -250,10 +259,9 @@ RETURNING id;
 -- name: DeleteChatMessageAttachments :many
 -- Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
 -- deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
--- Run it before the message delete: while the key still cascades, that delete
--- would take the files first and their URLs would be lost. Lock the message
--- before this (LockUserChatInputByTask), so a writer binding a file to it has
--- committed. Returns the storage URLs for cleanup after commit.
+-- Lock the message before this (LockUserChatInputByTask), so a writer binding
+-- a file to it has committed. Returns the storage URLs for cleanup after
+-- commit.
 DELETE FROM attachment
 WHERE chat_message_id = ANY(@chat_message_ids::uuid[])
 RETURNING url;

@@ -9318,6 +9318,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentSkills:                   convertSkillsForEnv(skills),
 		DisabledRuntimeSkills:         convertDisabledRuntimeSkillsForEnv(task.Agent, task.RuntimeID, provider),
 		ChatSessionID:                 task.ChatSessionID,
+		IsProjectMainChat:             task.IsProjectMainChat,
 		DocID:                         task.DocID,
 		ChatChannelType:               task.ChatChannelType,
 		ChatChannelDeliversFiles:      task.ChatChannelDeliversFiles,
@@ -9725,10 +9726,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// the resolved source home so switching an agent's profile switches its
 		// memory line, matching Hermes' own "a profile is an isolated instance"
 		// model. Guarded from the GC for the whole task, as the Codex store below.
-		if store := execenv.HermesMemoryStorePath(d.cfg.Profile, task.AgentID, res.SourceHome); store != "" {
-			hermesMemoryStore = store
-			d.markActiveStore(store)
-			defer d.unmarkActiveStore(store)
+		// Project Workbench V0 cross-project isolation guardrail (MUL-11612):
+		// Hermes local memory is agent-wide across projects; keep Project main
+		// chats task-local so context lives strictly in the Project Overview and
+		// chat history rather than leaking across Projects.
+		if !task.IsProjectMainChat {
+			if store := execenv.HermesMemoryStorePath(d.cfg.Profile, task.AgentID, res.SourceHome); store != "" {
+				hermesMemoryStore = store
+				d.markActiveStore(store)
+				defer d.unmarkActiveStore(store)
+			}
 		}
 		// The conversation store is the isolated home, so its ordinary state.db
 		// survives the task and a follow-up turn can actually resume it

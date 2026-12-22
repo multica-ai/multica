@@ -585,14 +585,33 @@ SELECT atq.status,
        atq.chat_session_id,
        atq.runtime_id,
        COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       COALESCE(cs.is_project_main, false)::bool AS chat_session_is_project_main,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id,
        (atq.status = 'running' AND CASE
-           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
-               SELECT 1 FROM chat_task_supplement s
-               WHERE s.task_id = atq.id AND s.status = 'pending'
-           )
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN
+               cs.status = 'active'
+               AND cs.agent_id = atq.agent_id
+               AND (
+                   NOT cs.is_project_main
+                   OR EXISTS (
+                       SELECT 1 FROM project p
+                       WHERE p.chat_session_id = cs.id
+                         AND p.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND p.lead_agent_id = atq.agent_id
+                   )
+               )
+               AND EXISTS (
+                   SELECT 1 FROM chat_task_supplement s
+                   WHERE s.task_id = atq.id AND s.status = 'pending'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM chat_message m
+                         WHERE atq.autopilot_run_id IS NULL AND m.task_id = COALESCE(atq.chat_input_task_id, s.task_id)
+                           AND m.role = 'user' AND m.message_kind = 'project_checkin'
+                     )
+               )
            ELSE EXISTS (
                SELECT 1 FROM task_supplement s
                JOIN task_supplement_capability cap ON cap.task_id = s.task_id
@@ -617,15 +636,16 @@ type GetTaskSupplementClaimStateParams struct {
 }
 
 type GetTaskSupplementClaimStateRow struct {
-	Status             string      `json:"status"`
-	IssueID            pgtype.UUID `json:"issue_id"`
-	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
-	RuntimeID          pgtype.UUID `json:"runtime_id"`
-	ScopeWorkspaceID   pgtype.UUID `json:"scope_workspace_id"`
-	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
-	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
-	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
-	HasClaimable       bool        `json:"has_claimable"`
+	Status                   string      `json:"status"`
+	IssueID                  pgtype.UUID `json:"issue_id"`
+	ChatSessionID            pgtype.UUID `json:"chat_session_id"`
+	RuntimeID                pgtype.UUID `json:"runtime_id"`
+	ScopeWorkspaceID         pgtype.UUID `json:"scope_workspace_id"`
+	ChatSessionIsProjectMain bool        `json:"chat_session_is_project_main"`
+	RuntimeWorkspaceID       pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID          pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID           pgtype.UUID `json:"runtime_owner_id"`
+	HasClaimable             bool        `json:"has_claimable"`
 }
 
 // Every running task polls the claim route, and almost every poll finds
@@ -646,6 +666,7 @@ func (q *Queries) GetTaskSupplementClaimState(ctx context.Context, arg GetTaskSu
 		&i.ChatSessionID,
 		&i.RuntimeID,
 		&i.ScopeWorkspaceID,
+		&i.ChatSessionIsProjectMain,
 		&i.RuntimeWorkspaceID,
 		&i.RuntimeDaemonID,
 		&i.RuntimeOwnerID,
@@ -969,7 +990,9 @@ func (q *Queries) SettleTerminalTaskSupplements(ctx context.Context, taskIds []p
 
 const startAgentTaskWithSupplement = `-- name: StartAgentTaskWithSupplement :one
 WITH candidate AS MATERIALIZED (
-    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider
+    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider,
+           CASE WHEN t.chat_session_id IS NOT NULL AND t.autopilot_run_id IS NULL
+                THEN COALESCE(t.chat_input_task_id, t.id) END AS chat_input_id
     FROM agent_task_queue t
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = $2
@@ -982,6 +1005,11 @@ WITH candidate AS MATERIALIZED (
     WHERE $3::boolean
       AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode', 'opencode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
+      -- Check-ins are advisory turns, including retries of the original input.
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE m.task_id = candidate.chat_input_id AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ON CONFLICT DO NOTHING
     RETURNING task_id
 )

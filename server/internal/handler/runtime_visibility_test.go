@@ -160,7 +160,7 @@ func TestCreateAgent_RejectsPrivateRuntimeForNonOwner(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'runtime-visibility-test-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'runtime-visibility-test-%'"),
 			testWorkspaceID)
 	})
 
@@ -216,7 +216,7 @@ func TestCreateAgent_AllowsPublicRuntimeForPlainMember(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name = 'runtime-visibility-test-public-runtime'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name = 'runtime-visibility-test-public-runtime'"),
 			testWorkspaceID)
 	})
 
@@ -407,7 +407,7 @@ func TestUpdateAgent_RejectsRebindToPrivateRuntime(t *testing.T) {
 		t.Fatalf("create agent on public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	body := map[string]any{
@@ -453,7 +453,7 @@ func TestUpdateAgent_WorkspaceAdminCannotRebindToMemberPrivateRuntime(t *testing
 		t.Fatalf("create agent on the workspace owner's runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	rebind := func() *httptest.ResponseRecorder {

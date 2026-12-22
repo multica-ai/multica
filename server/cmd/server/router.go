@@ -105,6 +105,7 @@ var corsAllowedHeaders = []string{
 // Referencing the handler constant rather than re-typing the string keeps a
 // rename from quietly switching the signal off (MUL-5492).
 var corsExposedHeaders = append([]string{
+	"Content-Disposition",
 	"ETag",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
@@ -2186,6 +2187,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
+					// Freeing attachment storage deletes files for the whole
+					// workspace, so only a human admin does it (MUL-11338).
+					r.With(handler.RequireHumanActor).Post("/storage-cleanup/preview", h.PreviewStorageCleanup)
+					r.With(handler.RequireHumanActor).Post("/storage-cleanup", h.RunStorageCleanup)
 					// Custom runtime profile mutations (admin-only).
 					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
 					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
@@ -2572,6 +2577,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/reactions", h.RemoveIssueReaction)
 					r.Get("/attachments", h.ListAttachments)
 					r.Get("/children", h.ListChildIssues)
+					r.Get("/tree", h.GetIssueTree)
 					r.Get("/duplicates", h.ListIssueDuplicates)
 					r.Get("/labels", h.ListLabelsForIssue)
 					r.Post("/labels", h.AttachLabel)
@@ -2720,6 +2726,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/progress", h.GetProjectProgress)
 					r.Get("/activity", h.ListProjectActivity)
 					r.Put("/", h.UpdateProject)
+					r.Post("/description/edits", h.EditProjectDescription)
+					r.With(handler.RequireHumanActor).Get("/checkin", h.ProjectCheckin)
+					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
+					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
@@ -2749,6 +2759,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetSquad)
 					r.Put("/", h.UpdateSquad)
 					r.Delete("/", h.DeleteSquad)
+					r.Get("/export-preview", h.GetSquadExportPreview)
+					r.Post("/export", h.ExportSquad)
 					r.Get("/members", h.ListSquadMembers)
 					r.Get("/members/status", h.ListSquadMemberStatus)
 					r.Get("/briefs", h.ListSquadBriefs)
@@ -2843,6 +2855,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/pin", h.PinComment)
 				// Agent questions (MUL-7067): a member answers the card.
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
+				// ...or closes it without answering (MUL-11760).
+				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -3041,6 +3055,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/messages/page", h.ListChatMessagesPage)
 					r.Get("/pending-task", h.GetPendingChatTask)
 					r.Delete("/queued-tasks", h.ClearQueuedChatTasks)
+					r.Post("/queued-tasks/reorder", h.ReorderQueuedChatTasks)
+					r.Patch("/queued-tasks/{taskId}", h.UpdateQueuedChatTask)
 					r.Post("/queued-tasks/{taskId}/prioritize", h.PrioritizeQueuedChatTask)
 					r.Post("/read", h.MarkChatSessionRead)
 					// Deferred-cancellation draft restores (#5219):
@@ -3051,6 +3067,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/wakeups/{wakeupId}", h.RescheduleChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/cancel", h.CancelChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/retry", h.RetryChatSessionWakeup)
+					r.Post("/wakeups/{wakeupId}/fire", h.FireChatSessionWakeup)
 				})
 			})
 			r.Get("/api/chat/pending-tasks", h.ListPendingChatTasks)

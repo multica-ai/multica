@@ -2,7 +2,6 @@ export { useIssueSelectionStore } from "./selection-store";
 export {
   useCreateModeStore,
   openCreateIssueWithPreference,
-  type CreateMode,
 } from "./create-mode-store";
 export { useIssueDraftStore } from "./draft-store";
 export {
@@ -42,6 +41,11 @@ export {
   EMPTY_PENDING_COMMENTS,
   selectPendingComments,
   createPendingCommentId,
+  isPendingCommentId,
+  recordCommittedCommentId,
+  stableCommentKey,
+  resolvedServerCommentId,
+  isLocallyCommittedComment,
   pendingCommentToTimelineEntry,
   mergeTimelineWithPendingComments,
   type PendingComment,
@@ -61,6 +65,7 @@ export {
 export {
   useIssueViewStore,
   createIssueViewStore,
+  createScopedIssueViewStore,
   viewStoreSlice,
   viewStorePersistOptions,
   useClearFiltersOnWorkspaceChange,

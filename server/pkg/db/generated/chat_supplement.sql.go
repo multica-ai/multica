@@ -41,7 +41,27 @@ const claimNextChatTaskSupplement = `-- name: ClaimNextChatTaskSupplement :one
 WITH next AS MATERIALIZED (
     SELECT s.message_id FROM chat_task_supplement s
     JOIN agent_task_queue t ON t.id = s.task_id
-    WHERE s.task_id = $1 AND s.status = 'pending' AND t.status = 'running'
+    JOIN chat_session cs ON cs.id = t.chat_session_id
+    WHERE s.task_id = $1
+      AND s.status = 'pending'
+      AND t.status = 'running'
+      AND cs.status = 'active'
+      AND cs.agent_id = t.agent_id
+      AND (
+          NOT cs.is_project_main
+          OR EXISTS (
+              SELECT 1 FROM project p
+              WHERE p.chat_session_id = cs.id
+                AND p.workspace_id = cs.workspace_id
+                AND p.archived_at IS NULL
+                AND p.lead_agent_id = t.agent_id
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, s.task_id)
+            AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ORDER BY s.created_at, s.message_id
     LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), claimed AS (
@@ -129,6 +149,41 @@ func (q *Queries) HasChatTaskAssistantOutcome(ctx context.Context, taskID pgtype
 	return exists, err
 }
 
+const listChatGuidanceDeliveredByOtherAgent = `-- name: ListChatGuidanceDeliveredByOtherAgent :many
+SELECT DISTINCT s.message_id FROM chat_task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+WHERE s.workspace_id = $1
+  AND s.message_id = ANY($2::uuid[])
+  AND s.status = 'delivered'
+  AND t.agent_id <> $3
+`
+
+type ListChatGuidanceDeliveredByOtherAgentParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	MessageIds  []pgtype.UUID `json:"message_ids"`
+	AgentID     pgtype.UUID   `json:"agent_id"`
+}
+
+func (q *Queries) ListChatGuidanceDeliveredByOtherAgent(ctx context.Context, arg ListChatGuidanceDeliveredByOtherAgentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listChatGuidanceDeliveredByOtherAgent, arg.WorkspaceID, arg.MessageIds, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var message_id pgtype.UUID
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatGuidanceInProviderSession = `-- name: ListChatGuidanceInProviderSession :many
 SELECT s.message_id FROM chat_task_supplement s
 JOIN agent_task_queue t ON t.id = s.task_id
@@ -169,12 +224,106 @@ func (q *Queries) ListChatGuidanceInProviderSession(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const lockPendingChatTaskSupplementsByTasks = `-- name: LockPendingChatTaskSupplementsByTasks :many
+SELECT s.task_id, s.message_id, s.chat_session_id, s.workspace_id, s.author_id, s.status, s.created_at, m.content AS message_content
+FROM chat_task_supplement s
+JOIN chat_message m ON m.id = s.message_id
+WHERE s.task_id = ANY($1::uuid[])
+  AND s.status = 'pending'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE OF s
+`
+
+type LockPendingChatTaskSupplementsByTasksRow struct {
+	TaskID         pgtype.UUID        `json:"task_id"`
+	MessageID      pgtype.UUID        `json:"message_id"`
+	ChatSessionID  pgtype.UUID        `json:"chat_session_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	AuthorID       pgtype.UUID        `json:"author_id"`
+	Status         string             `json:"status"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	MessageContent string             `json:"message_content"`
+}
+
+func (q *Queries) LockPendingChatTaskSupplementsByTasks(ctx context.Context, taskIds []pgtype.UUID) ([]LockPendingChatTaskSupplementsByTasksRow, error) {
+	rows, err := q.db.Query(ctx, lockPendingChatTaskSupplementsByTasks, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockPendingChatTaskSupplementsByTasksRow{}
+	for rows.Next() {
+		var i LockPendingChatTaskSupplementsByTasksRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.MessageID,
+			&i.ChatSessionID,
+			&i.WorkspaceID,
+			&i.AuthorID,
+			&i.Status,
+			&i.CreatedAt,
+			&i.MessageContent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRetainedChatTaskSupplementsForTask = `-- name: LockRetainedChatTaskSupplementsForTask :many
+SELECT s.task_id, s.message_id, s.chat_session_id, s.workspace_id, s.author_id, s.status, s.created_at FROM chat_task_supplement s
+WHERE s.task_id = $1 AND s.status = 'withdrawn'
+ORDER BY s.created_at, s.message_id
+FOR UPDATE
+`
+
+func (q *Queries) LockRetainedChatTaskSupplementsForTask(ctx context.Context, taskID pgtype.UUID) ([]ChatTaskSupplement, error) {
+	rows, err := q.db.Query(ctx, lockRetainedChatTaskSupplementsForTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatTaskSupplement{}
+	for rows.Next() {
+		var i ChatTaskSupplement
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.MessageID,
+			&i.ChatSessionID,
+			&i.WorkspaceID,
+			&i.AuthorID,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockRunningChatTaskForSupplement = `-- name: LockRunningChatTaskForSupplement :one
 SELECT t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at FROM agent_task_queue t
+JOIN chat_session cs ON cs.id = t.chat_session_id
 JOIN task_supplement_capability cap ON cap.task_id = t.id
-WHERE t.chat_session_id = $1 AND t.status = 'running'
+WHERE t.chat_session_id = $1
+  AND t.agent_id = cs.agent_id
+  AND t.status = 'running'
   AND t.regenerate_quick_actions_for IS NULL
   AND cap.capability = 'task-supplement-v1'
+  -- A pre-upgrade daemon may have negotiated a capability for this check-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_message m
+      WHERE t.autopilot_run_id IS NULL AND m.task_id = COALESCE(t.chat_input_task_id, t.id)
+        AND m.role = 'user' AND m.message_kind = 'project_checkin'
+  )
   AND NOT EXISTS (SELECT 1 FROM channel_chat_session_binding b WHERE b.chat_session_id = t.chat_session_id)
 ORDER BY t.created_at, t.id
 LIMIT 1
@@ -256,6 +405,108 @@ func (q *Queries) LockRunningChatTaskForSupplement(ctx context.Context, chatSess
 	return i, err
 }
 
+const lockRunningChatTasksForSessionByAgent = `-- name: LockRunningChatTasksForSessionByAgent :many
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at FROM agent_task_queue
+WHERE chat_session_id = $1
+  AND agent_id = $2
+  AND status IN ('dispatched', 'running', 'waiting_local_directory')
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type LockRunningChatTasksForSessionByAgentParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+}
+
+func (q *Queries) LockRunningChatTasksForSessionByAgent(ctx context.Context, arg LockRunningChatTasksForSessionByAgentParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, lockRunningChatTasksForSessionByAgent, arg.ChatSessionID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockUndeliveredChatTaskSupplements = `-- name: LockUndeliveredChatTaskSupplements :many
 SELECT s.task_id, s.message_id, s.chat_session_id, s.workspace_id, s.author_id, s.status, s.created_at FROM chat_task_supplement s
 WHERE s.task_id = $1 AND s.status IN ('pending', 'delivering')
@@ -310,6 +561,26 @@ func (q *Queries) RequeueChatTaskSupplement(ctx context.Context, arg RequeueChat
 	return err
 }
 
+const requeueRetainedChatTaskSupplement = `-- name: RequeueRetainedChatTaskSupplement :exec
+WITH moved AS (
+    UPDATE chat_task_supplement SET status = 'requeued'
+    WHERE message_id = $2 AND status = 'withdrawn'
+    RETURNING message_id
+)
+UPDATE chat_message SET task_id = $1
+WHERE id IN (SELECT message_id FROM moved)
+`
+
+type RequeueRetainedChatTaskSupplementParams struct {
+	NextTaskID pgtype.UUID `json:"next_task_id"`
+	MessageID  pgtype.UUID `json:"message_id"`
+}
+
+func (q *Queries) RequeueRetainedChatTaskSupplement(ctx context.Context, arg RequeueRetainedChatTaskSupplementParams) error {
+	_, err := q.db.Exec(ctx, requeueRetainedChatTaskSupplement, arg.NextTaskID, arg.MessageID)
+	return err
+}
+
 const retainChatTaskSupplementsForRetry = `-- name: RetainChatTaskSupplementsForRetry :exec
 UPDATE chat_task_supplement SET status = 'withdrawn'
 WHERE task_id = $1 AND status IN ('pending', 'delivering')
@@ -319,6 +590,16 @@ WHERE task_id = $1 AND status IN ('pending', 'delivering')
 // input batch and reaches the retry as ordinary input, not another steer.
 func (q *Queries) RetainChatTaskSupplementsForRetry(ctx context.Context, taskID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, retainChatTaskSupplementsForRetry, taskID)
+	return err
+}
+
+const withdrawChatTaskSupplement = `-- name: WithdrawChatTaskSupplement :exec
+UPDATE chat_task_supplement SET status = 'withdrawn'
+WHERE message_id = $1 AND status IN ('pending', 'delivering')
+`
+
+func (q *Queries) WithdrawChatTaskSupplement(ctx context.Context, messageID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, withdrawChatTaskSupplement, messageID)
 	return err
 }
 

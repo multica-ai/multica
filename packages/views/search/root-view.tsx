@@ -593,7 +593,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
         disabled={disabled}
         onSelect={() => {
           palette.close();
-          useModalStore.getState().open("quick-create-issue", { ...seed });
+          useModalStore.getState().open("create-issue", { ...seed, isolated_draft: true });
         }}
         className={ROW_CLASS}
       >

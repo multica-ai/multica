@@ -935,3 +935,51 @@ SET assignee_type = 'agent',
 WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 RETURNING *;
+
+-- name: ListIssueAncestors :many
+-- Walks upward from an issue along parent_issue_id to find the highest visible
+-- ancestor within the same workspace. Every step, the starting issue included,
+-- skips hidden projects, so a start the reader cannot see returns no rows.
+-- Stops at cycles or max_depth so callers can detect upward depth truncation.
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = sqlc.arg(issue_id)::uuid
+      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND a.depth < sqlc.arg(max_depth)::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC;
+
+-- name: ListIssueTreeLevel :many
+-- One level of the issue tree walk: the visible children of the given parents
+-- within the workspace, in ListChildIssues sibling order (number ASC). The
+-- caller passes its remaining node budget + 1 as row_limit, so a wide level
+-- reads at most one row past the cap and the walk never descends further.
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = sqlc.arg(workspace_id)::uuid
+  AND parent_issue_id = ANY(sqlc.arg(parent_ids)::uuid[])
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY number ASC
+LIMIT sqlc.arg(row_limit)::int;

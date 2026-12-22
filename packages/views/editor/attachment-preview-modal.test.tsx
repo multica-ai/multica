@@ -194,7 +194,7 @@ vi.mock("../i18n", () => ({
           table_columns: "columns",
           spreadsheet_sheets: "Sheets",
           spreadsheet_truncated: "Showing first rows",
-          docx_empty: "This document is empty.",
+          docx_frame_title: "Word document preview",
           archive_empty: "This archive is empty.",
           archive_filter: "Filter files...",
           archive_no_matches: "No matching files",

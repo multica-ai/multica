@@ -146,6 +146,9 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	if err := qtx.DeleteChatWakeupsBySession(ctx, session.ID); err != nil {
 		return out, ChatDeleteStepError{"failed to delete chat session wakeups", err}
 	}
+	if err := qtx.DeleteChatSessionAgentStatesBySession(ctx, session.ID); err != nil {
+		return out, ChatDeleteStepError{"failed to delete chat session agent states", err}
+	}
 
 	// Same no-FK chore, for the agent configuration a builder conversation was
 	// editing. A no-op for ordinary chats, which never have one.
@@ -162,11 +165,10 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	}
 	out.CancelledAppRequests = cancelledAppRequests
 
-	// No foreign key cleans up after the session (MUL-11572). Lock the
-	// messages, delete the files, then the messages: the lock waits for a
-	// writer binding a file to a message, and while the keys remain, deleting
-	// the messages first would cascade their files away before the URLs are
-	// read.
+	// No foreign key cleans up after the session (MUL-11572, dropped in
+	// migrations 966-971). Lock the messages, delete the files, then the
+	// messages: the lock waits for a writer binding a file to a message, so the
+	// file delete sees what that writer committed.
 	messageIDs, err := qtx.LockChatMessagesBySession(ctx, session.ID)
 	if err != nil {
 		return out, ChatDeleteStepError{"failed to lock chat messages", err}

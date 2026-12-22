@@ -277,10 +277,12 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name        string  `json:"name"`
-		Description string  `json:"description"`
-		LeaderID    string  `json:"leader_id"`
-		AvatarURL   *string `json:"avatar_url"`
+		Name         string  `json:"name"`
+		Description  string  `json:"description"`
+		Instructions *string `json:"instructions"`
+		HandoffMode  *string `json:"handoff_mode"`
+		LeaderID     string  `json:"leader_id"`
+		AvatarURL    *string `json:"avatar_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -292,6 +294,10 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.LeaderID == "" {
 		writeError(w, http.StatusBadRequest, "leader_id is required")
+		return
+	}
+	if req.HandoffMode != nil && !service.IsValidSquadHandoffMode(*req.HandoffMode) {
+		writeError(w, http.StatusBadRequest, "handoff_mode must be 'leader' or 'direct'")
 		return
 	}
 
@@ -329,7 +335,15 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		avatarURL = pgtype.Text{String: accepted, Valid: true}
 	}
 
-	squad, err := h.Queries.CreateSquad(r.Context(), db.CreateSquadParams{
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	squad, err := qtx.CreateSquad(r.Context(), db.CreateSquadParams{
 		WorkspaceID: wsUUID,
 		Name:        req.Name,
 		Description: req.Description,
@@ -342,13 +356,36 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Instructions != nil || req.HandoffMode != nil {
+		updateParams := db.UpdateSquadParams{ID: squad.ID}
+		if req.Instructions != nil {
+			updateParams.Instructions = pgtype.Text{String: *req.Instructions, Valid: true}
+		}
+		if req.HandoffMode != nil {
+			updateParams.HandoffMode = pgtype.Text{String: *req.HandoffMode, Valid: true}
+		}
+		squad, err = qtx.UpdateSquad(r.Context(), updateParams)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create squad")
+			return
+		}
+	}
+
 	// Auto-add leader as a member with role "leader".
-	h.Queries.AddSquadMember(r.Context(), db.AddSquadMemberParams{
+	if _, err := qtx.AddSquadMember(r.Context(), db.AddSquadMemberParams{
 		SquadID:    squad.ID,
 		MemberType: "agent",
 		MemberID:   leaderUUID,
 		Role:       "leader",
-	})
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
 
 	resp, err := h.squadToResponseWithPreview(r.Context(), squad)
 	if err != nil {

@@ -80,16 +80,17 @@ func storageOverageOf(t *testing.T, workspaceID string) memberLimitOverage {
 }
 
 type storageLimitBody struct {
-	Code       string `json:"code"`
-	UsedBytes  int64  `json:"used_bytes"`
-	LimitBytes int64  `json:"limit_bytes"`
+	RequestedBytes int64  `json:"requested_bytes"`
+	Code           string `json:"code"`
+	UsedBytes      int64  `json:"used_bytes"`
+	LimitBytes     int64  `json:"limit_bytes"`
 }
 
 func wantStorageLimitReached(t *testing.T, resp *testutil.Response, used, limit int64) {
 	t.Helper()
 	var body storageLimitBody
 	resp.Want(http.StatusForbidden).JSON(&body)
-	if body.Code != storageLimitReachedCode || body.UsedBytes != used || body.LimitBytes != limit {
+	if body.Code != storageLimitReachedCode || body.RequestedBytes <= 0 || body.UsedBytes != used || body.LimitBytes != limit {
 		t.Fatalf("body = %+v, want %s with used %d of %d", body, storageLimitReachedCode, used, limit)
 	}
 }
@@ -340,6 +341,9 @@ func TestUploadFileRefusesAGuestWithoutTheFigures(t *testing.T) {
 	got := testutil.Call(t, testHandler.UploadFile, req).Want(http.StatusForbidden).Map()
 	if got["code"] != storageLimitReachedCode {
 		t.Fatalf("body = %v, want %s", got, storageLimitReachedCode)
+	}
+	if _, ok := got["requested_bytes"]; ok {
+		t.Fatalf("guest refusal carries requested_bytes: %v", got)
 	}
 	if _, ok := got["used_bytes"]; ok {
 		t.Fatalf("guest refusal carries used_bytes: %v", got)

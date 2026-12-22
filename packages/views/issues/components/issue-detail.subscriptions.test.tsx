@@ -568,6 +568,190 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     });
   });
 
+  describe("task tree buttons", () => {
+    const childIssueFixture = {
+      ...mockIssue,
+      id: "child-1",
+      identifier: "TES-99",
+      title: "Child Issue",
+      parent_issue_id: "issue-1",
+    };
+
+    const treeFixture = {
+      root_id: "parent-1",
+      current_id: "issue-1",
+      truncated: false,
+      nodes: [
+        {
+          id: "parent-1",
+          workspace_id: "ws-1",
+          number: 1,
+          identifier: "TES-1",
+          title: "Parent Issue",
+          status: "in_progress",
+          status_category: "started",
+          priority: "none",
+          assignee_type: null,
+          assignee_id: null,
+          parent_issue_id: null,
+          project_id: null,
+          stage: null,
+        },
+        {
+          id: "issue-1",
+          workspace_id: "ws-1",
+          number: 42,
+          identifier: "TES-42",
+          title: "Implement authentication",
+          status: "todo",
+          status_category: "unstarted",
+          priority: "none",
+          assignee_type: null,
+          assignee_id: null,
+          parent_issue_id: "parent-1",
+          project_id: null,
+          stage: null,
+        },
+        {
+          id: "child-1",
+          workspace_id: "ws-1",
+          number: 99,
+          identifier: "TES-99",
+          title: "Child Issue",
+          status: "todo",
+          status_category: "unstarted",
+          priority: "none",
+          assignee_type: null,
+          assignee_id: null,
+          parent_issue_id: "issue-1",
+          project_id: null,
+          stage: null,
+        },
+      ],
+    };
+
+    const mockIssueWithParent = () => {
+      mockApiObj.getIssue.mockImplementation(async (reqId: string) => {
+        if (reqId === "parent-1") {
+          return { ...mockIssue, id: "parent-1", identifier: "TES-1", title: "Parent Issue", parent_issue_id: null };
+        }
+        return { ...mockIssue, parent_issue_id: "parent-1" };
+      });
+    };
+
+    beforeEach(() => {
+      useSubIssuesCollapseStore.setState({ collapsedIssueIds: new Set() });
+    });
+
+    it("omits task tree button when issue has neither parent nor sub-issues", async () => {
+      renderIssueDetail();
+      await waitFor(() => expect(screen.getByText("Implement authentication")).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "View issue tree" })).not.toBeInTheDocument();
+    });
+
+    it("renders task tree buttons on parent sidebar and inline sub-issues headers and opens the tree dialog from both", async () => {
+      mockIssueWithParent();
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [childIssueFixture],
+      });
+      mockApiObj.getIssueTree.mockResolvedValue(treeFixture);
+
+      const { container } = renderIssueDetail();
+      const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
+      expect(buttons).toHaveLength(2);
+
+      const parentSidebar = container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
+      expect(parentSidebar).not.toBeNull();
+      const parentTreeBtn = within(parentSidebar).getByRole("button", { name: "View issue tree" });
+
+      const inlineSection = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+      const inlineTreeBtn = within(inlineSection).getByRole("button", { name: "View issue tree" });
+      const inlineDisplayBtn = within(inlineSection).getByRole("button", { name: "Display settings" });
+      const inlineAddBtn = within(inlineSection).getByRole("button", { name: "Add sub-issue" });
+
+      expect(
+        inlineTreeBtn.compareDocumentPosition(inlineDisplayBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        inlineDisplayBtn.compareDocumentPosition(inlineAddBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      fireEvent.click(inlineTreeBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
+      });
+      expect(mockApiObj.getIssueTree).toHaveBeenCalledWith("issue-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+      expect(within(inlineSection).getByText("Child Issue")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Issue tree" })).not.toBeInTheDocument();
+      });
+
+      fireEvent.click(parentTreeBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
+      });
+    });
+
+    it("keeps the inline task tree button usable when the sub-issues list is collapsed", async () => {
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [childIssueFixture],
+      });
+      mockApiObj.getIssueTree.mockResolvedValue(treeFixture);
+
+      const { container } = renderIssueDetail();
+      const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
+      expect(buttons).toHaveLength(1);
+
+      const inlineSection = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+      fireEvent.click(within(inlineSection).getByRole("button", { name: "Sub-issues" }));
+      expect(within(inlineSection).queryByText("Child Issue")).not.toBeInTheDocument();
+
+      const inlineTreeBtn = within(inlineSection).getByRole("button", { name: "View issue tree" });
+      fireEvent.click(inlineTreeBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
+      });
+      expect(mockApiObj.getIssueTree).toHaveBeenCalledWith("issue-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    });
+
+    it("shows only the parent sidebar task tree button when issue has a parent and no sub-issues", async () => {
+      mockIssueWithParent();
+
+      const { container } = renderIssueDetail();
+      await screen.findAllByText("Parent Issue");
+      const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
+      expect(buttons).toHaveLength(1);
+      expect(container.querySelector('[data-issue-sidebar-section="parent"]')).not.toBeNull();
+      expect(container.querySelector('[class~="group/sub-issues"]')).toBeNull();
+    });
+
+    it("keeps the inline task tree button visible and interactive for guests", async () => {
+      mockApiObj.listMembers.mockResolvedValue([
+        { user_id: "user-1", name: "Test User", email: "test@test.com", role: "guest" },
+      ]);
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [childIssueFixture],
+      });
+      mockApiObj.getIssueTree.mockResolvedValue(treeFixture);
+
+      const { container } = renderIssueDetail();
+      await waitFor(() => {
+        expect(container.querySelector('[class~="group/sub-issues"]')).not.toBeNull();
+      });
+      const inlineSection = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
+      const inlineTreeBtn = within(inlineSection).getByRole("button", { name: "View issue tree" });
+      expect(within(inlineSection).getByRole("button", { name: "Display settings" })).toBeInTheDocument();
+      expect(within(inlineSection).queryByRole("button", { name: "Add sub-issue" })).not.toBeInTheDocument();
+
+      fireEvent.click(inlineTreeBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
+      });
+    });
+  });
+
   // Deliberately drives the real Base UI DropdownMenu rather than a stub: the
   // bug these tests pin (MUL-5710) was a handler wired to `onSelect`, which
   // typechecks because Menu.Item's props extend the whole div attribute set,

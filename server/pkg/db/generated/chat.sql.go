@@ -41,6 +41,39 @@ func (q *Queries) AdoptOrphanOnboardingKickoff(ctx context.Context, arg AdoptOrp
 	return err
 }
 
+const advanceCancelledChatSessionAgentState = `-- name: AdvanceCancelledChatSessionAgentState :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+SELECT t.chat_session_id, t.agent_id, t.runtime_id, t.session_id, t.work_dir, now()
+FROM agent_task_queue t
+WHERE t.id = $1
+  AND t.chat_session_id IS NOT NULL
+  AND t.status = 'cancelled'
+  AND t.session_id IS NOT NULL
+  AND t.runtime_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue newer
+      WHERE newer.chat_session_id = t.chat_session_id
+        AND newer.agent_id = t.agent_id
+        AND newer.id <> t.id
+        AND newer.session_id IS NOT NULL
+        AND newer.created_at > t.created_at
+  )
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = EXCLUDED.runtime_id,
+    session_id = EXCLUDED.session_id,
+    work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
+    updated_at = now()
+`
+
+// Records a cancelled task's resume pointer strictly under its own
+// (chat_session_id, agent_id) slot so a swapped-out Project Lead Agent keeps
+// its own resume state without touching chat_session for the active Lead.
+func (q *Queries) AdvanceCancelledChatSessionAgentState(ctx context.Context, taskID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, advanceCancelledChatSessionAgentState, taskID)
+	return err
+}
+
 const advanceCancelledChatSessionPointer = `-- name: AdvanceCancelledChatSessionPointer :exec
 UPDATE chat_session cs
 SET session_id = t.session_id,
@@ -50,12 +83,14 @@ SET session_id = t.session_id,
 FROM agent_task_queue t
 WHERE t.id = $1
   AND t.chat_session_id = cs.id
+  AND cs.agent_id = t.agent_id
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
+        AND newer.agent_id = t.agent_id
         AND newer.id <> t.id
         AND newer.session_id IS NOT NULL
         AND newer.created_at > t.created_at
@@ -63,7 +98,9 @@ WHERE t.id = $1
 `
 
 // Moves a chat's resume pointer onto the session a CANCELLED task recorded
-// (GH #6340).
+// (GH #6340), scoped to the session's current agent so a late cancellation or
+// pin-session from a swapped-out Project Lead Agent never overwrites the new
+// Lead's pointer (MUL-11612).
 //
 // Cancellation is the one terminal state that never reports back: the daemon
 // discards its result and only sends a cancel-ack, so neither CompleteTask nor
@@ -82,9 +119,9 @@ WHERE t.id = $1
 //
 // Everything it decides on is read from the task row inside the statement, so
 // neither caller can act on a stale in-memory copy. The NOT EXISTS guard is what
-// makes the late pin safe: a NEWER task on this chat that already recorded a
-// session owns the pointer, and a straggler must not drag the conversation
-// backwards onto the turn the user interrupted.
+// makes the late pin safe: a NEWER task of the same agent on this chat that
+// already recorded a session owns the pointer, and a straggler must not drag
+// the conversation backwards onto the turn the user interrupted.
 //
 // The newer-task lookup depends on
 // idx_agent_task_queue_chat_session (migration 472). Neither chat_pending_v3
@@ -148,6 +185,34 @@ func (q *Queries) ClearChatMessageChannelMediaPending(ctx context.Context, arg C
 	return err
 }
 
+const clearChatSessionAgentStateIfMatches = `-- name: ClearChatSessionAgentStateIfMatches :exec
+UPDATE chat_session_agent_state
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE chat_session_id = $1
+  AND agent_id = $2
+  AND session_id = $3
+  AND runtime_id = $4
+`
+
+type ClearChatSessionAgentStateIfMatchesParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	SessionID     pgtype.Text `json:"session_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ClearChatSessionAgentStateIfMatches(ctx context.Context, arg ClearChatSessionAgentStateIfMatchesParams) error {
+	_, err := q.db.Exec(ctx, clearChatSessionAgentStateIfMatches,
+		arg.ChatSessionID,
+		arg.AgentID,
+		arg.SessionID,
+		arg.RuntimeID,
+	)
+	return err
+}
+
 const clearChatSessionProjectByProject = `-- name: ClearChatSessionProjectByProject :exec
 UPDATE chat_session
 SET project_id = NULL
@@ -173,18 +238,21 @@ SET session_id = NULL,
     runtime_id = NULL,
     updated_at = now()
 WHERE id = $1
-  AND session_id = $2
-  AND runtime_id = $3
+  AND agent_id = $2
+  AND session_id = $3
+  AND runtime_id = $4
 `
 
 type ClearChatSessionSessionIfMatchesParams struct {
 	ID        pgtype.UUID `json:"id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
 	SessionID pgtype.Text `json:"session_id"`
 	RuntimeID pgtype.UUID `json:"runtime_id"`
 }
 
-// Drops the chat session's resume pointer, but only while it still points at
-// the exact session the caller proved unresumable.
+// Drops the chat session's resume pointer, but only while it still belongs to
+// the task's agent and points at the exact session the caller proved
+// unresumable.
 //
 // The claim handler reads chat_session.session_id FIRST and only falls back to
 // GetLastChatTaskSession when it is empty, so a poisoned pointer here bypasses
@@ -192,34 +260,43 @@ type ClearChatSessionSessionIfMatchesParams struct {
 // resume-unsafe failure — which is all the fail path used to do — leaves the
 // dead session in place and the next turn resumes it (GH #6066).
 //
-// The session_id + runtime_id predicate is what makes this safe to run in the
-// fail transaction: a concurrent turn that has already written a NEW pointer
-// does not match, so its healthy session survives instead of being cleared by
-// a slower sibling's failure. work_dir is deliberately left alone — the
-// directory is still reusable, only the conversation is not.
+// The agent_id + session_id + runtime_id predicate is what makes this safe to
+// run in the fail transaction: a concurrent turn or Lead Agent swap that has
+// already written a NEW pointer does not match, so its healthy session survives
+// instead of being cleared by a slower sibling's failure. work_dir is
+// deliberately left alone — the directory is still reusable, only the
+// conversation is not.
 func (q *Queries) ClearChatSessionSessionIfMatches(ctx context.Context, arg ClearChatSessionSessionIfMatchesParams) error {
-	_, err := q.db.Exec(ctx, clearChatSessionSessionIfMatches, arg.ID, arg.SessionID, arg.RuntimeID)
+	_, err := q.db.Exec(ctx, clearChatSessionSessionIfMatches,
+		arg.ID,
+		arg.AgentID,
+		arg.SessionID,
+		arg.RuntimeID,
+	)
 	return err
 }
 
 const createChatDraftRestore = `-- name: CreateChatDraftRestore :one
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
+VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now()))
 RETURNING id, chat_session_id, task_id, content, attachment_ids, created_at
 `
 
 type CreateChatDraftRestoreParams struct {
-	ID            pgtype.UUID   `json:"id"`
-	ChatSessionID pgtype.UUID   `json:"chat_session_id"`
-	TaskID        pgtype.UUID   `json:"task_id"`
-	Content       string        `json:"content"`
-	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	ID            pgtype.UUID        `json:"id"`
+	ChatSessionID pgtype.UUID        `json:"chat_session_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	Content       string             `json:"content"`
+	AttachmentIds []pgtype.UUID      `json:"attachment_ids"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 // Persists the deferred-cancellation draft restore (#5219) in the same tx
 // that deletes the triggering user message: the chat:cancel_finalized
 // broadcast is best-effort, so an offline client recovers the draft from
-// this row instead. id is the deleted message's id.
+// this row instead. id is the deleted message's id. Passing created_at
+// preserves original message send order when multiple queued follow-ups are
+// restored in a single transaction.
 func (q *Queries) CreateChatDraftRestore(ctx context.Context, arg CreateChatDraftRestoreParams) (ChatDraftRestore, error) {
 	row := q.db.QueryRow(ctx, createChatDraftRestore,
 		arg.ID,
@@ -227,6 +304,7 @@ func (q *Queries) CreateChatDraftRestore(ctx context.Context, arg CreateChatDraf
 		arg.TaskID,
 		arg.Content,
 		arg.AttachmentIds,
+		arg.CreatedAt,
 	)
 	var i ChatDraftRestore
 	err := row.Scan(
@@ -336,7 +414,7 @@ INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id,
 SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type CreateChatSessionParams struct {
@@ -387,23 +465,24 @@ func (q *Queries) CreateChatSession(ctx context.Context, arg CreateChatSessionPa
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
 
 const createChatTask = `-- name: CreateChatTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $17::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $18::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $17::uuid))
+      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $18::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, chat_session_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    fire_at, channel_context_revision, id, context
+    fire_at, channel_context_revision, id, context, autopilot_run_id
 )
 SELECT
     $1, enqueue_agent.runtime_id, NULL,
@@ -420,7 +499,8 @@ SELECT
     $2::timestamptz,
     $14::bigint,
     COALESCE($15::uuid, gen_random_uuid()),
-    $16::jsonb
+    $16::jsonb,
+    $17::uuid
 FROM enqueue_agent
 WHERE $4::uuid IS NULL OR EXISTS (
     SELECT 1 FROM chat_session WHERE chat_session.id = $4 FOR KEY SHARE
@@ -445,6 +525,7 @@ type CreateChatTaskParams struct {
 	ChannelContextRevision pgtype.Int8        `json:"channel_context_revision"`
 	ID                     pgtype.UUID        `json:"id"`
 	Context                []byte             `json:"context"`
+	AutopilotRunID         pgtype.UUID        `json:"autopilot_run_id"`
 	RuntimeID              pgtype.UUID        `json:"runtime_id"`
 }
 
@@ -479,6 +560,7 @@ func (q *Queries) CreateChatTask(ctx context.Context, arg CreateChatTaskParams) 
 		arg.ChannelContextRevision,
 		arg.ID,
 		arg.Context,
+		arg.AutopilotRunID,
 		arg.RuntimeID,
 	)
 	var i AgentTaskQueue
@@ -618,6 +700,56 @@ func (q *Queries) CreateMikaOnboardingOpening(ctx context.Context, arg CreateMik
 		&i.ChannelOutboundMessageIds,
 		&i.ChannelTypingSettled,
 		&i.WakeupID,
+	)
+	return i, err
+}
+
+const createProjectMainChatSession = `-- name: CreateProjectMainChatSession :one
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, is_project_main, explicitly_created_at, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), FALSE, $5, TRUE, now(), COALESCE($6::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+`
+
+type CreateProjectMainChatSessionParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	CreatorID   pgtype.UUID `json:"creator_id"`
+	Title       string      `json:"title"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) CreateProjectMainChatSession(ctx context.Context, arg CreateProjectMainChatSessionParams) (ChatSession, error) {
+	row := q.db.QueryRow(ctx, createProjectMainChatSession,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.CreatorID,
+		arg.Title,
+		arg.ProjectID,
+		arg.ID,
+	)
+	var i ChatSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.CreatorID,
+		&i.Title,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreadSince,
+		&i.RuntimeID,
+		&i.LastReadAt,
+		&i.IsAgentIntro,
+		&i.PinnedAt,
+		&i.ProjectID,
+		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -812,6 +944,18 @@ func (q *Queries) DeleteChatSession(ctx context.Context, arg DeleteChatSessionPa
 	return err
 }
 
+const deleteChatSessionAgentStatesBySession = `-- name: DeleteChatSessionAgentStatesBySession :exec
+DELETE FROM chat_session_agent_state
+WHERE chat_session_id = $1
+`
+
+// chat_session_agent_state carries no chat_session FK, so DeleteChatSessionRows
+// prunes it inside its transaction alongside chat_draft_restore and chat_wakeup.
+func (q *Queries) DeleteChatSessionAgentStatesBySession(ctx context.Context, chatSessionID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteChatSessionAgentStatesBySession, chatSessionID)
+	return err
+}
+
 const deleteChatSessionAttachments = `-- name: DeleteChatSessionAttachments :many
 DELETE FROM attachment
 WHERE chat_session_id = $1
@@ -984,8 +1128,47 @@ func (q *Queries) GetChatMessageByTaskAssistant(ctx context.Context, taskID pgty
 	return i, err
 }
 
+const getChatSendPosition = `-- name: GetChatSendPosition :one
+WITH head AS (
+    SELECT id
+    FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND regenerate_quick_actions_for IS NULL
+    ORDER BY
+        CASE
+            WHEN status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+            WHEN status = 'deferred' THEN 1
+            ELSE 2
+        END,
+        priority DESC, created_at ASC, id ASC
+    LIMIT 1
+)
+SELECT head.id, EXISTS (
+    SELECT 1 FROM agent_task_queue AS followup
+    WHERE followup.chat_session_id = $1
+      AND followup.status = 'queued'
+      AND followup.context->>'queue_after_task_id' = head.id::text
+) AS keep_order
+FROM head
+`
+
+type GetChatSendPositionRow struct {
+	ID        pgtype.UUID `json:"id"`
+	KeepOrder bool        `json:"keep_order"`
+}
+
+// Match ListPendingChatTasksForSession's visible head, including deferred
+// retries. Only automatic follow-ups behind this exact turn block overtaking.
+func (q *Queries) GetChatSendPosition(ctx context.Context, chatSessionID pgtype.UUID) (GetChatSendPositionRow, error) {
+	row := q.db.QueryRow(ctx, getChatSendPosition, chatSessionID)
+	var i GetChatSendPositionRow
+	err := row.Scan(&i.ID, &i.KeepOrder)
+	return i, err
+}
+
 const getChatSession = `-- name: GetChatSession :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE id = $1
 `
 
@@ -1010,12 +1193,37 @@ func (q *Queries) GetChatSession(ctx context.Context, id pgtype.UUID) (ChatSessi
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+	)
+	return i, err
+}
+
+const getChatSessionAgentState = `-- name: GetChatSessionAgentState :one
+SELECT chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at FROM chat_session_agent_state
+WHERE chat_session_id = $1 AND agent_id = $2
+`
+
+type GetChatSessionAgentStateParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+}
+
+func (q *Queries) GetChatSessionAgentState(ctx context.Context, arg GetChatSessionAgentStateParams) (ChatSessionAgentState, error) {
+	row := q.db.QueryRow(ctx, getChatSessionAgentState, arg.ChatSessionID, arg.AgentID)
+	var i ChatSessionAgentState
+	err := row.Scan(
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getChatSessionInWorkspace = `-- name: GetChatSessionInWorkspace :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -1045,6 +1253,7 @@ func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSess
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -1084,6 +1293,10 @@ WITH retired_sessions AS (
         t.completed_at
     FROM agent_task_queue t
     WHERE t.chat_session_id = $1
+      AND (
+        $3::uuid IS NULL
+        OR t.agent_id = $3::uuid
+      )
       AND (
         $2::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = $2::bigint
@@ -1148,6 +1361,7 @@ LIMIT 1
 type GetLastChatTaskSessionParams struct {
 	ChatSessionID          pgtype.UUID `json:"chat_session_id"`
 	ChannelContextRevision pgtype.Int8 `json:"channel_context_revision"`
+	AgentID                pgtype.UUID `json:"agent_id"`
 }
 
 type GetLastChatTaskSessionRow struct {
@@ -1197,7 +1411,7 @@ type GetLastChatTaskSessionRow struct {
 // poisoned row invalidates the whole session, while a genuinely different
 // healthy session stays eligible.
 func (q *Queries) GetLastChatTaskSession(ctx context.Context, arg GetLastChatTaskSessionParams) (GetLastChatTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastChatTaskSession, arg.ChatSessionID, arg.ChannelContextRevision)
+	row := q.db.QueryRow(ctx, getLastChatTaskSession, arg.ChatSessionID, arg.ChannelContextRevision, arg.AgentID)
 	var i GetLastChatTaskSessionRow
 	err := row.Scan(&i.SessionID, &i.WorkDir, &i.RuntimeID)
 	return i, err
@@ -1242,11 +1456,12 @@ func (q *Queries) GetLatestAssistantChatMessageForSession(ctx context.Context, c
 }
 
 const getOldestActiveChatSessionForCreatorAgent = `-- name: GetOldestActiveChatSessionForCreatorAgent :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
   AND status = 'active'
+  AND is_project_main = FALSE
 ORDER BY created_at ASC
 LIMIT 1
 `
@@ -1283,6 +1498,7 @@ func (q *Queries) GetOldestActiveChatSessionForCreatorAgent(ctx context.Context,
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -1317,7 +1533,7 @@ func (q *Queries) GetPendingChatTask(ctx context.Context, chatSessionID pgtype.U
 }
 
 const getPublicChatSessionInWorkspace = `-- name: GetPublicChatSessionInWorkspace :one
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at FROM chat_session AS cs
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main FROM chat_session AS cs
 WHERE cs.id = $1
   AND cs.workspace_id = $2
   AND (
@@ -1362,6 +1578,7 @@ func (q *Queries) GetPublicChatSessionInWorkspace(ctx context.Context, arg GetPu
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -1476,6 +1693,21 @@ func (q *Queries) HasActiveChatTaskForSession(ctx context.Context, chatSessionID
 	return has_active, err
 }
 
+const hasActiveChatTaskInSession = `-- name: HasActiveChatTaskInSession :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('dispatched', 'running', 'waiting_local_directory')
+)::boolean
+`
+
+func (q *Queries) HasActiveChatTaskInSession(ctx context.Context, chatSessionID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveChatTaskInSession, chatSessionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hasPendingChatTasksByCreator = `-- name: HasPendingChatTasksByCreator :one
 SELECT EXISTS (
   SELECT 1
@@ -1486,6 +1718,7 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    AND cs.is_project_main = FALSE
     AND cs.workspace_id = $1
     AND cs.creator_id = $2
     AND cs.agent_id = ANY($3::uuid[])
@@ -1514,27 +1747,6 @@ func (q *Queries) HasPendingChatTasksByCreator(ctx context.Context, arg HasPendi
 	return has_pending, err
 }
 
-const hasPendingChatTurnForSession = `-- name: HasPendingChatTurnForSession :one
-SELECT EXISTS (
-  SELECT 1 FROM agent_task_queue
-  WHERE chat_session_id = $1
-    AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-    AND regenerate_quick_actions_for IS NULL
-) AS has_pending
-`
-
-// Position-only check for a direct send. Unlike GetPendingChatTask this is an
-// EXISTS query and includes deferred retries: a new user turn must remain a
-// follow-up while an older retry waits for its backoff, otherwise promotion of
-// that retry would make the new message disappear from the visible transcript.
-// Background quick-action regeneration owns no visible turn and is excluded.
-func (q *Queries) HasPendingChatTurnForSession(ctx context.Context, chatSessionID pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, hasPendingChatTurnForSession, chatSessionID)
-	var has_pending bool
-	err := row.Scan(&has_pending)
-	return has_pending, err
-}
-
 const initializeChatSessionMediaTitle = `-- name: InitializeChatSessionMediaTitle :one
 UPDATE chat_session AS session
 SET title = $1
@@ -1554,7 +1766,7 @@ WHERE session.id = $2
       AND other_message.message_kind != 'channel_command'
       AND other_message.id != $3
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type InitializeChatSessionMediaTitleParams struct {
@@ -1584,6 +1796,7 @@ func (q *Queries) InitializeChatSessionMediaTitle(ctx context.Context, arg Initi
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -1599,7 +1812,7 @@ WHERE session.id = $2
       AND message.role = 'user'
       AND message.message_kind != 'channel_command'
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type InitializeChatSessionTitleParams struct {
@@ -1628,6 +1841,7 @@ func (q *Queries) InitializeChatSessionTitle(ctx context.Context, arg Initialize
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -1805,7 +2019,7 @@ func (q *Queries) ListAgentBuilderSessionsByCreator(ctx context.Context, arg Lis
 }
 
 const listAllChatSessionsByCreator = `-- name: ListAllChatSessionsByCreator :many
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at,
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main,
        CASE WHEN cs.status = 'archived' THEN 0
             ELSE (SELECT count(*) FROM chat_message m
                     WHERE m.chat_session_id = cs.id
@@ -1827,6 +2041,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -1858,6 +2073,7 @@ type ListAllChatSessionsByCreatorRow struct {
 	PinnedAt                 pgtype.Timestamptz `json:"pinned_at"`
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt      pgtype.Timestamptz `json:"explicitly_created_at"`
+	IsProjectMain            bool               `json:"is_project_main"`
 	UnreadCount              int32              `json:"unread_count"`
 	LastMessageContent       string             `json:"last_message_content"`
 	LastMessageRole          string             `json:"last_message_role"`
@@ -1900,6 +2116,7 @@ func (q *Queries) ListAllChatSessionsByCreator(ctx context.Context, arg ListAllC
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.IsProjectMain,
 			&i.UnreadCount,
 			&i.LastMessageContent,
 			&i.LastMessageRole,
@@ -1977,7 +2194,7 @@ func (q *Queries) ListChannelOutboundMessageIDsForContext(ctx context.Context, a
 const listChatDraftRestoresBySession = `-- name: ListChatDraftRestoresBySession :many
 SELECT id, chat_session_id, task_id, content, attachment_ids, created_at FROM chat_draft_restore
 WHERE chat_session_id = $1
-ORDER BY created_at ASC
+ORDER BY created_at ASC, id ASC
 `
 
 func (q *Queries) ListChatDraftRestoresBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]ChatDraftRestore, error) {
@@ -2478,7 +2695,7 @@ func (q *Queries) ListChatSessionGCStatuses(ctx context.Context, arg ListChatSes
 }
 
 const listChatSessionsByAgents = `-- name: ListChatSessionsByAgents :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE agent_id = ANY($1::uuid[])
 ORDER BY id
 `
@@ -2513,6 +2730,7 @@ func (q *Queries) ListChatSessionsByAgents(ctx context.Context, agentIds []pgtyp
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.IsProjectMain,
 		); err != nil {
 			return nil, err
 		}
@@ -2525,7 +2743,7 @@ func (q *Queries) ListChatSessionsByAgents(ctx context.Context, agentIds []pgtyp
 }
 
 const listChatSessionsByCreator = `-- name: ListChatSessionsByCreator :many
-SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at,
+SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main,
        (SELECT count(*) FROM chat_message m
           WHERE m.chat_session_id = cs.id
             AND m.role = 'assistant'
@@ -2545,6 +2763,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -2576,6 +2795,7 @@ type ListChatSessionsByCreatorRow struct {
 	PinnedAt                 pgtype.Timestamptz `json:"pinned_at"`
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	ExplicitlyCreatedAt      pgtype.Timestamptz `json:"explicitly_created_at"`
+	IsProjectMain            bool               `json:"is_project_main"`
 	UnreadCount              int32              `json:"unread_count"`
 	LastMessageContent       string             `json:"last_message_content"`
 	LastMessageRole          string             `json:"last_message_role"`
@@ -2614,6 +2834,7 @@ func (q *Queries) ListChatSessionsByCreator(ctx context.Context, arg ListChatSes
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.IsProjectMain,
 			&i.UnreadCount,
 			&i.LastMessageContent,
 			&i.LastMessageRole,
@@ -2640,6 +2861,7 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  AND cs.is_project_main = FALSE
   AND cs.workspace_id = $1
   AND cs.creator_id = $2
 ORDER BY atq.created_at DESC
@@ -2696,13 +2918,17 @@ func (q *Queries) ListPendingChatTasksByCreator(ctx context.Context, arg ListPen
 const listPendingChatTasksForSession = `-- name: ListPendingChatTasksForSession :many
 SELECT
     task.id,
+    task.agent_id,
     task.status,
+    task.priority,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
     -- StatusPill can say why it is not moving. Stale on any other status; the
     -- renderer reads it only for the waiting one.
     task.wait_reason,
+    task.autopilot_run_id,
+    COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -2731,14 +2957,18 @@ ORDER BY
 `
 
 type ListPendingChatTasksForSessionRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Status      string             `json:"status"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	WaitReason  pgtype.Text        `json:"wait_reason"`
-	MessageID   pgtype.UUID        `json:"message_id"`
-	Content     string             `json:"content"`
-	MessageKind string             `json:"message_kind"`
-	WakeupID    pgtype.UUID        `json:"wakeup_id"`
+	ID               pgtype.UUID        `json:"id"`
+	AgentID          pgtype.UUID        `json:"agent_id"`
+	Status           string             `json:"status"`
+	Priority         int32              `json:"priority"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	WaitReason       pgtype.Text        `json:"wait_reason"`
+	AutopilotRunID   pgtype.UUID        `json:"autopilot_run_id"`
+	QueueAfterTaskID string             `json:"queue_after_task_id"`
+	MessageID        pgtype.UUID        `json:"message_id"`
+	Content          string             `json:"content"`
+	MessageKind      string             `json:"message_kind"`
+	WakeupID         pgtype.UUID        `json:"wakeup_id"`
 }
 
 // Returns a claimed task first, then a deferred retry, followed by prioritized
@@ -2760,13 +2990,96 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 		var i ListPendingChatTasksForSessionRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.AgentID,
 			&i.Status,
+			&i.Priority,
 			&i.CreatedAt,
 			&i.WaitReason,
+			&i.AutopilotRunID,
+			&i.QueueAfterTaskID,
 			&i.MessageID,
 			&i.Content,
 			&i.MessageKind,
 			&i.WakeupID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentChatMessagesForHandoff = `-- name: ListRecentChatMessagesForHandoff :many
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = $1
+  AND m.message_kind IN ('message', 'project_notice')
+  AND (
+    m.role <> 'user'
+    OR EXISTS (
+      SELECT 1
+      FROM chat_task_supplement s
+      WHERE s.message_id = m.id
+        AND s.status = 'delivered'
+    )
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue pending_t
+        WHERE pending_t.chat_session_id = m.chat_session_id
+          AND (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
+          AND pending_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+    )
+  )
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT $2
+`
+
+type ListRecentChatMessagesForHandoffParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	Limit         int32       `json:"limit"`
+}
+
+type ListRecentChatMessagesForHandoffRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Role        string             `json:"role"`
+	Content     string             `json:"content"`
+	MessageKind string             `json:"message_kind"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+// Only already-settled conversation messages belong in handoff history. A user
+// message whose owning task is still queued/in-flight/deferred (or cancelled
+// without completing) has not been processed yet and must NOT be injected into
+// an earlier turn such as kickoff or a hot-swapped Lead's first reply — unless
+// it is a mid-turn supplement already acknowledged ('delivered') by a prior Lead.
+func (q *Queries) ListRecentChatMessagesForHandoff(ctx context.Context, arg ListRecentChatMessagesForHandoffParams) ([]ListRecentChatMessagesForHandoffRow, error) {
+	rows, err := q.db.Query(ctx, listRecentChatMessagesForHandoff, arg.ChatSessionID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentChatMessagesForHandoffRow{}
+	for rows.Next() {
+		var i ListRecentChatMessagesForHandoffRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Role,
+			&i.Content,
+			&i.MessageKind,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2831,9 +3144,7 @@ FOR UPDATE
 
 // The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
 // a writer that locked a message to bind a file, so the attachment delete
-// that follows sees what that writer committed. The files go before the
-// messages: while attachment.chat_message_id still cascades, deleting the
-// messages first would take the files with them before their URLs are read.
+// that follows sees what that writer committed.
 func (q *Queries) LockChatMessagesBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, lockChatMessagesBySession, chatSessionID)
 	if err != nil {
@@ -2892,7 +3203,7 @@ func (q *Queries) LockChatSessionForDelete(ctx context.Context, id pgtype.UUID) 
 }
 
 const lockChatSessionForDraftWrite = `-- name: LockChatSessionForDraftWrite :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE id = $1
 FOR UPDATE
 `
@@ -2938,12 +3249,13 @@ func (q *Queries) LockChatSessionForDraftWrite(ctx context.Context, id pgtype.UU
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
 
 const lockChatSessionForEnqueue = `-- name: LockChatSessionForEnqueue :one
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE id = $1
 FOR NO KEY UPDATE
 `
@@ -3005,6 +3317,7 @@ func (q *Queries) LockChatSessionForEnqueue(ctx context.Context, id pgtype.UUID)
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -3071,8 +3384,8 @@ FOR UPDATE OF cs
 // The single-session delete path needs no new query: it already holds
 // LockChatSessionForDelete (same FOR UPDATE row lock) across its prune.
 // The finalizer's half of the protocol. No rows means the session is already
-// gone (its cascade NULLs agent_task_queue.chat_session_id), so there is nothing
-// to lock and nothing to restore into.
+// gone (its delete detaches the task, DetachTasksFromChatSession), so there is
+// nothing to lock and nothing to restore into.
 func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForTask, id)
 	var id_2 pgtype.UUID
@@ -3142,23 +3455,26 @@ SELECT message.id, message.chat_session_id, message.role, message.content, messa
 WHERE message.task_id = $1
   AND message.role = 'user'
   AND message.message_kind <> 'onboarding_kickoff'
+  AND message.message_kind <> 'project_kickoff'
+  AND message.message_kind <> 'project_checkin'
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
-  -- original draft restored by Stop. A requeued message is editable normally.
+  -- original draft restored by Stop. Requeued guidance and undelivered
+  -- guidance retained onto a retry batch ('withdrawn') remain restorable
+  -- alongside the turn's root input.
   AND NOT EXISTS (
       SELECT 1 FROM chat_task_supplement s
-      WHERE s.message_id = message.id AND s.status <> 'requeued'
+      WHERE s.message_id = message.id AND s.status NOT IN ('requeued', 'withdrawn')
   )
+ORDER BY message.created_at ASC, message.id ASC
 FOR UPDATE OF message
 `
 
 // Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
 // delete with DeleteChatMessagesByID. Locking first lets the caller delete the
-// input's files before the rows (MUL-11572): while attachment.chat_message_id
-// still cascades, deleting a row first would take its files with it before
-// their URLs are read, and once it no longer does, the lock waits for a
-// writer binding a file to it.
+// input's files before the rows (MUL-11572): the lock waits for a writer
+// binding a file to it, so the file delete sees what that writer committed.
 //
 // The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 // first real turn owns two user rows — the member's message and the adopted
@@ -3213,7 +3529,7 @@ const markChatSessionExplicitlyCreated = `-- name: MarkChatSessionExplicitlyCrea
 UPDATE chat_session
 SET explicitly_created_at = COALESCE(explicitly_created_at, now())
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 func (q *Queries) MarkChatSessionExplicitlyCreated(ctx context.Context, id pgtype.UUID) (ChatSession, error) {
@@ -3237,6 +3553,7 @@ func (q *Queries) MarkChatSessionExplicitlyCreated(ctx context.Context, id pgtyp
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -3481,6 +3798,7 @@ WITH latest_visible AS (
       -- rows would then share one timestamp, their order falls to random UUIDs
       -- (MUL-5827).
       AND claimed_input.message_kind <> 'onboarding_kickoff'
+      AND claimed_input.message_kind <> 'project_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -3536,6 +3854,7 @@ WHERE queued_input.chat_session_id = $1
   -- kickoff has no visible position to fix, and moving it would put the
   -- product's context after the member's message inside one input batch.
   AND queued_input.message_kind <> 'onboarding_kickoff'
+  AND queued_input.message_kind <> 'project_kickoff'
   AND queued_input.created_at <= $2::timestamptz
   AND EXISTS (
     SELECT 1
@@ -3643,7 +3962,7 @@ WHERE session.id = $2
       AND message.role = 'user'
       AND message.message_kind != 'channel_command'
   )
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type ReplaceImplicitChatSessionTitleParams struct {
@@ -3676,6 +3995,7 @@ func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg Repla
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -3766,7 +4086,7 @@ UPDATE chat_session
 SET status = CASE WHEN $2::bool THEN 'archived' ELSE 'active' END,
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type SetChatSessionArchivedParams struct {
@@ -3799,6 +4119,7 @@ func (q *Queries) SetChatSessionArchived(ctx context.Context, arg SetChatSession
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -3807,7 +4128,7 @@ const setChatSessionPinned = `-- name: SetChatSessionPinned :one
 UPDATE chat_session
 SET pinned_at = CASE WHEN $2::bool THEN COALESCE(pinned_at, now()) ELSE NULL END
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type SetChatSessionPinnedParams struct {
@@ -3841,6 +4162,7 @@ func (q *Queries) SetChatSessionPinned(ctx context.Context, arg SetChatSessionPi
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -4038,11 +4360,62 @@ func (q *Queries) UpdateChatMessageContentForChannelMedia(ctx context.Context, a
 	return result.RowsAffected(), nil
 }
 
+const updateChatSessionAgent = `-- name: UpdateChatSessionAgent :one
+UPDATE chat_session
+SET agent_id = $2,
+    runtime_id = $3,
+    session_id = $4,
+    work_dir = $5,
+    updated_at = now()
+WHERE id = $1
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
+`
+
+type UpdateChatSessionAgentParams struct {
+	ID        pgtype.UUID `json:"id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+	SessionID pgtype.Text `json:"session_id"`
+	WorkDir   pgtype.Text `json:"work_dir"`
+}
+
+func (q *Queries) UpdateChatSessionAgent(ctx context.Context, arg UpdateChatSessionAgentParams) (ChatSession, error) {
+	row := q.db.QueryRow(ctx, updateChatSessionAgent,
+		arg.ID,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.SessionID,
+		arg.WorkDir,
+	)
+	var i ChatSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.CreatorID,
+		&i.Title,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreadSince,
+		&i.RuntimeID,
+		&i.LastReadAt,
+		&i.IsAgentIntro,
+		&i.PinnedAt,
+		&i.ProjectID,
+		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+	)
+	return i, err
+}
+
 const updateChatSessionProject = `-- name: UpdateChatSessionProject :one
 UPDATE chat_session
 SET project_id = $1
 WHERE id = $2 AND workspace_id = $3
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type UpdateChatSessionProjectParams struct {
@@ -4074,6 +4447,7 @@ func (q *Queries) UpdateChatSessionProject(ctx context.Context, arg UpdateChatSe
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -4085,6 +4459,7 @@ SET session_id = COALESCE($1, session_id),
     runtime_id = COALESCE($3, runtime_id),
     updated_at = now()
 WHERE id = $4
+  AND agent_id = $5
 `
 
 type UpdateChatSessionSessionParams struct {
@@ -4092,19 +4467,22 @@ type UpdateChatSessionSessionParams struct {
 	WorkDir   pgtype.Text `json:"work_dir"`
 	RuntimeID pgtype.UUID `json:"runtime_id"`
 	ID        pgtype.UUID `json:"id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
 }
 
-// Updates the resume pointer for a chat session. Empty/NULL inputs are
-// ignored via COALESCE so a task that completes without a session_id (e.g.
-// the agent crashed before establishing one) cannot wipe out a previously
-// recorded resume pointer. This makes the chat memory robust against
-// intermittent agent failures.
+// Updates the resume pointer for a chat session ONLY when the task's agent still
+// owns the session. Scoping by agent_id prevents a late-finishing task of a
+// swapped-out Project Lead Agent from overwriting the new Lead's resume pointer
+// or working directory (MUL-11612). Empty/NULL inputs are ignored via COALESCE
+// so a task that completes without a session_id cannot wipe out a previously
+// recorded resume pointer.
 func (q *Queries) UpdateChatSessionSession(ctx context.Context, arg UpdateChatSessionSessionParams) error {
 	_, err := q.db.Exec(ctx, updateChatSessionSession,
 		arg.SessionID,
 		arg.WorkDir,
 		arg.RuntimeID,
 		arg.ID,
+		arg.AgentID,
 	)
 	return err
 }
@@ -4112,7 +4490,7 @@ func (q *Queries) UpdateChatSessionSession(ctx context.Context, arg UpdateChatSe
 const updateChatSessionTitle = `-- name: UpdateChatSessionTitle :one
 UPDATE chat_session SET title = $2, updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type UpdateChatSessionTitleParams struct {
@@ -4141,6 +4519,7 @@ func (q *Queries) UpdateChatSessionTitle(ctx context.Context, arg UpdateChatSess
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
 }
@@ -4148,7 +4527,7 @@ func (q *Queries) UpdateChatSessionTitle(ctx context.Context, arg UpdateChatSess
 const updateChatSessionTitleIfCurrent = `-- name: UpdateChatSessionTitleIfCurrent :one
 UPDATE chat_session SET title = $1, updated_at = now()
 WHERE id = $2 AND title = $3
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main
 `
 
 type UpdateChatSessionTitleIfCurrentParams struct {
@@ -4186,6 +4565,127 @@ func (q *Queries) UpdateChatSessionTitleIfCurrent(ctx context.Context, arg Updat
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
 	)
 	return i, err
+}
+
+const updateQueuedChatMessageContent = `-- name: UpdateQueuedChatMessageContent :one
+UPDATE chat_message
+SET content = $1
+WHERE id = $2
+  AND chat_session_id = $3
+  AND role = 'user'
+  AND message_kind = 'message'
+RETURNING id, content, created_at
+`
+
+type UpdateQueuedChatMessageContentParams struct {
+	Content       string      `json:"content"`
+	ID            pgtype.UUID `json:"id"`
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+}
+
+type UpdateQueuedChatMessageContentRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	Content   string             `json:"content"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Edits the user prompt of a still-queued follow-up in place without
+// cancelling the task or touching the caller's active composer draft.
+func (q *Queries) UpdateQueuedChatMessageContent(ctx context.Context, arg UpdateQueuedChatMessageContentParams) (UpdateQueuedChatMessageContentRow, error) {
+	row := q.db.QueryRow(ctx, updateQueuedChatMessageContent, arg.Content, arg.ID, arg.ChatSessionID)
+	var i UpdateQueuedChatMessageContentRow
+	err := row.Scan(&i.ID, &i.Content, &i.CreatedAt)
+	return i, err
+}
+
+const updateQueuedChatTaskOrder = `-- name: UpdateQueuedChatTaskOrder :exec
+UPDATE agent_task_queue
+SET priority = $1,
+    created_at = $2
+WHERE id = $3
+  AND chat_session_id = $4
+  AND status = 'queued'
+`
+
+type UpdateQueuedChatTaskOrderParams struct {
+	Priority      int32              `json:"priority"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	ChatSessionID pgtype.UUID        `json:"chat_session_id"`
+}
+
+// Reorders queued follow-ups without creating priority tiers above existing
+// tasks or disturbing the session's positional head. Callers hold
+// GetAgentForClaimUpdate so ClaimNextTask cannot interleave mid-permutation.
+func (q *Queries) UpdateQueuedChatTaskOrder(ctx context.Context, arg UpdateQueuedChatTaskOrderParams) error {
+	_, err := q.db.Exec(ctx, updateQueuedChatTaskOrder,
+		arg.Priority,
+		arg.CreatedAt,
+		arg.ID,
+		arg.ChatSessionID,
+	)
+	return err
+}
+
+const upsertChatSessionAgentState = `-- name: UpsertChatSessionAgentState :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = EXCLUDED.runtime_id,
+    session_id = EXCLUDED.session_id,
+    work_dir = EXCLUDED.work_dir,
+    updated_at = now()
+`
+
+type UpsertChatSessionAgentStateParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+	SessionID     pgtype.Text `json:"session_id"`
+	WorkDir       pgtype.Text `json:"work_dir"`
+}
+
+func (q *Queries) UpsertChatSessionAgentState(ctx context.Context, arg UpsertChatSessionAgentStateParams) error {
+	_, err := q.db.Exec(ctx, upsertChatSessionAgentState,
+		arg.ChatSessionID,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.SessionID,
+		arg.WorkDir,
+	)
+	return err
+}
+
+const upsertChatSessionAgentStateCoalesce = `-- name: UpsertChatSessionAgentStateCoalesce :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = COALESCE(EXCLUDED.runtime_id, chat_session_agent_state.runtime_id),
+    session_id = COALESCE(EXCLUDED.session_id, chat_session_agent_state.session_id),
+    work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
+    updated_at = now()
+`
+
+type UpsertChatSessionAgentStateCoalesceParams struct {
+	ChatSessionID pgtype.UUID `json:"chat_session_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+	SessionID     pgtype.Text `json:"session_id"`
+	WorkDir       pgtype.Text `json:"work_dir"`
+}
+
+func (q *Queries) UpsertChatSessionAgentStateCoalesce(ctx context.Context, arg UpsertChatSessionAgentStateCoalesceParams) error {
+	_, err := q.db.Exec(ctx, upsertChatSessionAgentStateCoalesce,
+		arg.ChatSessionID,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.SessionID,
+		arg.WorkDir,
+	)
+	return err
 }

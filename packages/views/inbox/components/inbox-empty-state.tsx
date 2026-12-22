@@ -14,6 +14,14 @@ import {
   Undo2,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@multica/ui/components/ui/empty";
 import { MulticaBleedMark } from "@multica/ui/components/common/multica-graphics";
 import {
   undoArchiveInboxBatch,
@@ -191,64 +199,76 @@ export function InboxEmptyState({
   // Desktop prompt when active notifications exist in the Work panel.
   if (visibleCount > 0) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden text-muted-foreground">
-        <Inbox className="mb-3 h-10 w-10 text-faint-foreground" />
-        <p className="relative text-body">{t(($) => $.detail.select_prompt)}</p>
-      </div>
+      <Empty className="min-h-0 overflow-hidden text-muted-foreground">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Inbox />
+          </EmptyMedia>
+          <EmptyDescription>{t(($) => $.detail.select_prompt)}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
 
   if (tab === "snoozed") {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center text-muted-foreground">
-        <AlarmClock className="mb-3 h-10 w-10 text-faint-foreground" />
-        <p className="relative text-body">{t(($) => $.snooze.view_empty)}</p>
-        <p className="relative mt-1 max-w-sm text-label text-faint-foreground">
-          {t(($) => $.snooze.view_empty_description)}
-        </p>
-      </div>
+      <Empty className="min-h-0 overflow-hidden">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <AlarmClock />
+          </EmptyMedia>
+          <EmptyTitle>{t(($) => $.snooze.view_empty)}</EmptyTitle>
+          <EmptyDescription>{t(($) => $.snooze.view_empty_description)}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
 
   // Archived view empty state stays quiet and distinct from Inbox Zero.
   if (tab === "archived") {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden text-muted-foreground">
-        <Archive className="mb-3 h-10 w-10 text-faint-foreground" />
-        <p className="relative text-body">{t(($) => $.list.archived_empty)}</p>
-      </div>
+      <Empty className="min-h-0 overflow-hidden">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Archive />
+          </EmptyMedia>
+          <EmptyDescription>{t(($) => $.list.archived_empty)}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     );
   }
 
   // Filtered-empty state: active filters hid other notifications in the Inbox.
   if (isFilteredEmpty) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center">
-        <div className="-mt-8 flex max-w-md flex-col items-center">
-          <div className="mb-4 flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-            <Filter className="size-5" />
-          </div>
-          <h2 className="text-title font-semibold text-foreground">{t(($) => $.zero.filtered_title)}</h2>
-          <p className="mt-1.5 text-label text-muted-foreground">
+      <Empty className="min-h-0 overflow-hidden">
+        <EmptyHeader className="-mt-8 max-w-md">
+          <EmptyMedia variant="icon" className="mb-2 size-11 rounded-xl [&_svg:not([class*='size-'])]:size-5">
+            <Filter />
+          </EmptyMedia>
+          <EmptyTitle className="text-title font-semibold text-foreground">
+            {t(($) => $.zero.filtered_title)}
+          </EmptyTitle>
+          <EmptyDescription className="text-label">
             {t(($) => $.zero.filtered_remaining, { count: totalActiveCount })}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-            <Button size="sm" onClick={onClearFiltersAndContinue}>
-              <span>{t(($) => $.zero.clear_and_continue)}</span>
-              <span className="tabular-nums opacity-75">{totalActiveCount}</span>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent className="max-w-md flex-row flex-wrap justify-center gap-2">
+          <Button size="sm" onClick={onClearFiltersAndContinue}>
+            <span>{t(($) => $.zero.clear_and_continue)}</span>
+            <span className="tabular-nums opacity-75">{totalActiveCount}</span>
+          </Button>
+          {lastCleared && canUndoCleared(lastCleared) && (
+            <Button size="sm" variant="outline" disabled={undoing} onClick={() => void handleUndoCleared(lastCleared)}>
+              <Undo2 />
+              {lastCleared.kind === "batch_archived"
+                ? t(($) => $.toasts.undo)
+                : t(($) => $.zero.undo_item, { label: lastCleared.label })}
+              {undoKeycaps}
             </Button>
-            {lastCleared && canUndoCleared(lastCleared) && (
-              <Button size="sm" variant="outline" disabled={undoing} onClick={() => void handleUndoCleared(lastCleared)}>
-                <Undo2 />
-                {lastCleared.kind === "batch_archived"
-                  ? t(($) => $.toasts.undo)
-                  : t(($) => $.zero.undo_item, { label: lastCleared.label })}
-                {undoKeycaps}
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
+          )}
+        </EmptyContent>
+      </Empty>
     );
   }
 
@@ -258,28 +278,31 @@ export function InboxEmptyState({
   const earliestSnooze = activeSnoozed[0] ? new Date(activeSnoozed[0].snoozed_until) : null;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center">
+    <Empty className="relative min-h-0 overflow-hidden">
       <MulticaBleedMark
         key={bleedKey}
         enterDelay={rises ? 0.2 : undefined}
         className="pointer-events-none absolute -right-[14%] -bottom-[26%] w-[min(560px,58%)] text-muted"
       />
-      <div
+      <EmptyHeader
         key={`card-${bleedKey}`}
         className={cn(
-          "relative z-10 -mt-8 flex max-w-md flex-col items-center",
+          "relative z-10 -mt-8 max-w-md",
           !reduceMotion && (rises ? "animate-inbox-enter-next" : "animate-inbox-enter-fade"),
         )}
       >
-        <div
+        <EmptyMedia
           aria-hidden
-          className="mb-4 flex size-11 items-center justify-center rounded-xl border border-surface-border bg-surface text-success shadow-surface"
+          variant="icon"
+          className="mb-2 size-11 rounded-xl text-success [&_svg:not([class*='size-'])]:size-5"
         >
-          <Check className="size-5" />
-        </div>
-        <h2 className="text-title font-semibold text-foreground">{t(($) => $.zero.cleared_title)}</h2>
+          <Check />
+        </EmptyMedia>
+        <EmptyTitle className="text-title font-semibold text-foreground">
+          {t(($) => $.zero.cleared_title)}
+        </EmptyTitle>
         {lastCleared && (
-          <p className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5 text-label text-muted-foreground">
+          <EmptyDescription className="flex flex-wrap items-center justify-center gap-1.5 text-label">
             <span>{clearedSummary(lastCleared)}</span>
             {canUndoCleared(lastCleared) && (
               <>
@@ -288,7 +311,7 @@ export function InboxEmptyState({
                   type="button"
                   disabled={undoing}
                   onClick={() => void handleUndoCleared(lastCleared)}
-                  className="-mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+                  className="-mx-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Undo2 className="size-3" />
                   {t(($) => $.toasts.undo)}
@@ -296,14 +319,14 @@ export function InboxEmptyState({
                 </button>
               </>
             )}
-          </p>
+          </EmptyDescription>
         )}
 
         {activeSnoozed.length > 0 && earliestSnooze && (
           <button
             type="button"
             onClick={() => push?.(inboxTabHref(paths, "snoozed"))}
-            className="mt-2 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption text-faint-foreground transition-colors hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="mt-1 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption text-faint-foreground outline-none transition-colors hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <AlarmClock className="size-3.5 shrink-0" />
             <span>
@@ -314,7 +337,7 @@ export function InboxEmptyState({
             </span>
           </button>
         )}
-      </div>
-    </div>
+      </EmptyHeader>
+    </Empty>
   );
 }

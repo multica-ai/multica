@@ -14,6 +14,109 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
 
+-- name: CreateProjectMainChatSession :one
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, is_project_main, explicitly_created_at, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), FALSE, $5, TRUE, now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
+RETURNING *;
+
+-- name: UpdateChatSessionAgent :one
+UPDATE chat_session
+SET agent_id = $2,
+    runtime_id = sqlc.narg('runtime_id'),
+    session_id = sqlc.narg('session_id'),
+    work_dir = sqlc.narg('work_dir'),
+    updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: UpsertChatSessionAgentState :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+VALUES ($1, $2, sqlc.narg('runtime_id'), sqlc.narg('session_id'), sqlc.narg('work_dir'), now())
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = EXCLUDED.runtime_id,
+    session_id = EXCLUDED.session_id,
+    work_dir = EXCLUDED.work_dir,
+    updated_at = now();
+
+-- name: UpsertChatSessionAgentStateCoalesce :exec
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+VALUES ($1, $2, sqlc.narg('runtime_id'), sqlc.narg('session_id'), sqlc.narg('work_dir'), now())
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = COALESCE(EXCLUDED.runtime_id, chat_session_agent_state.runtime_id),
+    session_id = COALESCE(EXCLUDED.session_id, chat_session_agent_state.session_id),
+    work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
+    updated_at = now();
+
+-- name: ClearChatSessionAgentStateIfMatches :exec
+UPDATE chat_session_agent_state
+SET session_id = NULL,
+    runtime_id = NULL,
+    updated_at = now()
+WHERE chat_session_id = sqlc.arg('chat_session_id')
+  AND agent_id = sqlc.arg('agent_id')
+  AND session_id = sqlc.arg('session_id')
+  AND runtime_id = sqlc.arg('runtime_id');
+
+-- name: GetChatSessionAgentState :one
+SELECT * FROM chat_session_agent_state
+WHERE chat_session_id = $1 AND agent_id = $2;
+
+-- name: DeleteChatSessionAgentStatesBySession :exec
+-- chat_session_agent_state carries no chat_session FK, so DeleteChatSessionRows
+-- prunes it inside its transaction alongside chat_draft_restore and chat_wakeup.
+DELETE FROM chat_session_agent_state
+WHERE chat_session_id = $1;
+
+-- name: HasActiveChatTaskInSession :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('dispatched', 'running', 'waiting_local_directory')
+)::boolean;
+
+-- name: ListRecentChatMessagesForHandoff :many
+-- Only already-settled conversation messages belong in handoff history. A user
+-- message whose owning task is still queued/in-flight/deferred (or cancelled
+-- without completing) has not been processed yet and must NOT be injected into
+-- an earlier turn such as kickoff or a hot-swapped Lead's first reply — unless
+-- it is a mid-turn supplement already acknowledged ('delivered') by a prior Lead.
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+FROM chat_message m
+WHERE m.chat_session_id = $1
+  AND m.message_kind IN ('message', 'project_notice')
+  AND (
+    m.role <> 'user'
+    OR EXISTS (
+      SELECT 1
+      FROM chat_task_supplement s
+      WHERE s.message_id = m.id
+        AND s.status = 'delivered'
+    )
+    OR (
+      m.task_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM agent_task_queue done_t
+        WHERE done_t.chat_session_id = m.chat_session_id
+          AND (done_t.id = m.task_id OR done_t.chat_input_task_id = m.task_id)
+          AND done_t.status IN ('completed', 'failed')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue pending_t
+        WHERE pending_t.chat_session_id = m.chat_session_id
+          AND (pending_t.id = m.task_id OR pending_t.chat_input_task_id = m.task_id)
+          AND pending_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      )
+    )
+  )
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT $2;
+
 -- name: ClearChatSessionProjectByProject :exec
 -- Project references are intentionally soft (no database FK). Keep chat
 -- history while removing the context selection when a project is deleted.
@@ -87,6 +190,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -124,6 +228,7 @@ LEFT JOIN LATERAL (
    LIMIT 1
 ) lm ON true
 WHERE cs.workspace_id = $1 AND cs.creator_id = $2
+  AND cs.is_project_main = FALSE
   AND (
     cs.explicitly_created_at IS NOT NULL
     OR
@@ -297,21 +402,24 @@ WHERE id = $1
 RETURNING *;
 
 -- name: UpdateChatSessionSession :exec
--- Updates the resume pointer for a chat session. Empty/NULL inputs are
--- ignored via COALESCE so a task that completes without a session_id (e.g.
--- the agent crashed before establishing one) cannot wipe out a previously
--- recorded resume pointer. This makes the chat memory robust against
--- intermittent agent failures.
+-- Updates the resume pointer for a chat session ONLY when the task's agent still
+-- owns the session. Scoping by agent_id prevents a late-finishing task of a
+-- swapped-out Project Lead Agent from overwriting the new Lead's resume pointer
+-- or working directory (MUL-11612). Empty/NULL inputs are ignored via COALESCE
+-- so a task that completes without a session_id cannot wipe out a previously
+-- recorded resume pointer.
 UPDATE chat_session
 SET session_id = COALESCE(sqlc.narg('session_id'), session_id),
     work_dir = COALESCE(sqlc.narg('work_dir'), work_dir),
     runtime_id = COALESCE(sqlc.narg('runtime_id'), runtime_id),
     updated_at = now()
-WHERE id = sqlc.arg('id');
+WHERE id = sqlc.arg('id')
+  AND agent_id = sqlc.arg('agent_id');
 
 -- name: ClearChatSessionSessionIfMatches :exec
--- Drops the chat session's resume pointer, but only while it still points at
--- the exact session the caller proved unresumable.
+-- Drops the chat session's resume pointer, but only while it still belongs to
+-- the task's agent and points at the exact session the caller proved
+-- unresumable.
 --
 -- The claim handler reads chat_session.session_id FIRST and only falls back to
 -- GetLastChatTaskSession when it is empty, so a poisoned pointer here bypasses
@@ -319,22 +427,26 @@ WHERE id = sqlc.arg('id');
 -- resume-unsafe failure — which is all the fail path used to do — leaves the
 -- dead session in place and the next turn resumes it (GH #6066).
 --
--- The session_id + runtime_id predicate is what makes this safe to run in the
--- fail transaction: a concurrent turn that has already written a NEW pointer
--- does not match, so its healthy session survives instead of being cleared by
--- a slower sibling's failure. work_dir is deliberately left alone — the
--- directory is still reusable, only the conversation is not.
+-- The agent_id + session_id + runtime_id predicate is what makes this safe to
+-- run in the fail transaction: a concurrent turn or Lead Agent swap that has
+-- already written a NEW pointer does not match, so its healthy session survives
+-- instead of being cleared by a slower sibling's failure. work_dir is
+-- deliberately left alone — the directory is still reusable, only the
+-- conversation is not.
 UPDATE chat_session
 SET session_id = NULL,
     runtime_id = NULL,
     updated_at = now()
 WHERE id = sqlc.arg('id')
+  AND agent_id = sqlc.arg('agent_id')
   AND session_id = sqlc.arg('session_id')
   AND runtime_id = sqlc.arg('runtime_id');
 
 -- name: AdvanceCancelledChatSessionPointer :exec
 -- Moves a chat's resume pointer onto the session a CANCELLED task recorded
--- (GH #6340).
+-- (GH #6340), scoped to the session's current agent so a late cancellation or
+-- pin-session from a swapped-out Project Lead Agent never overwrites the new
+-- Lead's pointer (MUL-11612).
 --
 -- Cancellation is the one terminal state that never reports back: the daemon
 -- discards its result and only sends a cancel-ack, so neither CompleteTask nor
@@ -353,9 +465,9 @@ WHERE id = sqlc.arg('id')
 --
 -- Everything it decides on is read from the task row inside the statement, so
 -- neither caller can act on a stale in-memory copy. The NOT EXISTS guard is what
--- makes the late pin safe: a NEWER task on this chat that already recorded a
--- session owns the pointer, and a straggler must not drag the conversation
--- backwards onto the turn the user interrupted.
+-- makes the late pin safe: a NEWER task of the same agent on this chat that
+-- already recorded a session owns the pointer, and a straggler must not drag
+-- the conversation backwards onto the turn the user interrupted.
 --
 -- The newer-task lookup depends on
 -- idx_agent_task_queue_chat_session (migration 472). Neither chat_pending_v3
@@ -370,16 +482,45 @@ SET session_id = t.session_id,
 FROM agent_task_queue t
 WHERE t.id = sqlc.arg('task_id')
   AND t.chat_session_id = cs.id
+  AND cs.agent_id = t.agent_id
   AND t.status = 'cancelled'
   AND t.session_id IS NOT NULL
   AND t.runtime_id IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM agent_task_queue newer
       WHERE newer.chat_session_id = t.chat_session_id
+        AND newer.agent_id = t.agent_id
         AND newer.id <> t.id
         AND newer.session_id IS NOT NULL
         AND newer.created_at > t.created_at
   );
+
+-- name: AdvanceCancelledChatSessionAgentState :exec
+-- Records a cancelled task's resume pointer strictly under its own
+-- (chat_session_id, agent_id) slot so a swapped-out Project Lead Agent keeps
+-- its own resume state without touching chat_session for the active Lead.
+INSERT INTO chat_session_agent_state (chat_session_id, agent_id, runtime_id, session_id, work_dir, updated_at)
+SELECT t.chat_session_id, t.agent_id, t.runtime_id, t.session_id, t.work_dir, now()
+FROM agent_task_queue t
+WHERE t.id = sqlc.arg('task_id')
+  AND t.chat_session_id IS NOT NULL
+  AND t.status = 'cancelled'
+  AND t.session_id IS NOT NULL
+  AND t.runtime_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue newer
+      WHERE newer.chat_session_id = t.chat_session_id
+        AND newer.agent_id = t.agent_id
+        AND newer.id <> t.id
+        AND newer.session_id IS NOT NULL
+        AND newer.created_at > t.created_at
+  )
+ON CONFLICT (chat_session_id, agent_id)
+DO UPDATE SET
+    runtime_id = EXCLUDED.runtime_id,
+    session_id = EXCLUDED.session_id,
+    work_dir   = COALESCE(EXCLUDED.work_dir, chat_session_agent_state.work_dir),
+    updated_at = now();
 
 -- name: LockChatSessionForDelete :one
 -- Acquires an exclusive (FOR UPDATE) row lock on chat_session(id). Used by
@@ -511,9 +652,7 @@ DELETE FROM chat_session WHERE id = $1 AND workspace_id = $2;
 -- name: LockChatMessagesBySession :many
 -- The ids DeleteChatSessionAttachments needs, locked first. The lock waits for
 -- a writer that locked a message to bind a file, so the attachment delete
--- that follows sees what that writer committed. The files go before the
--- messages: while attachment.chat_message_id still cascades, deleting the
--- messages first would take the files with them before their URLs are read.
+-- that follows sees what that writer committed.
 SELECT id FROM chat_message WHERE chat_session_id = $1
 FOR UPDATE;
 
@@ -843,10 +982,8 @@ RETURNING task.*;
 -- name: LockUserChatInputByTask :many
 -- Locks the MEMBER-TYPED input of a cancelled/edited turn for the caller to
 -- delete with DeleteChatMessagesByID. Locking first lets the caller delete the
--- input's files before the rows (MUL-11572): while attachment.chat_message_id
--- still cascades, deleting a row first would take its files with it before
--- their URLs are read, and once it no longer does, the lock waits for a
--- writer binding a file to it.
+-- input's files before the rows (MUL-11572): the lock waits for a writer
+-- binding a file to it, so the file delete sees what that writer committed.
 --
 -- The kickoff exclusion is load-bearing since MUL-5827: an onboarding session's
 -- first real turn owns two user rows — the member's message and the adopted
@@ -861,14 +998,19 @@ SELECT message.* FROM chat_message AS message
 WHERE message.task_id = $1
   AND message.role = 'user'
   AND message.message_kind <> 'onboarding_kickoff'
+  AND message.message_kind <> 'project_kickoff'
+  AND message.message_kind <> 'project_checkin'
   -- A wakeup turn's input is the platform's, never a draft to restore.
   AND message.message_kind <> 'wakeup'
   -- Guidance already accepted into a run is conversation history, not the
-  -- original draft restored by Stop. A requeued message is editable normally.
+  -- original draft restored by Stop. Requeued guidance and undelivered
+  -- guidance retained onto a retry batch ('withdrawn') remain restorable
+  -- alongside the turn's root input.
   AND NOT EXISTS (
       SELECT 1 FROM chat_task_supplement s
-      WHERE s.message_id = message.id AND s.status <> 'requeued'
+      WHERE s.message_id = message.id AND s.status NOT IN ('requeued', 'withdrawn')
   )
+ORDER BY message.created_at ASC, message.id ASC
 FOR UPDATE OF message;
 
 -- name: DeleteChatMessagesByID :exec
@@ -1120,6 +1262,7 @@ WITH latest_visible AS (
       -- rows would then share one timestamp, their order falls to random UUIDs
       -- (MUL-5827).
       AND claimed_input.message_kind <> 'onboarding_kickoff'
+      AND claimed_input.message_kind <> 'project_kickoff'
 )
 UPDATE chat_message AS claimed_input
 SET created_at = GREATEST(
@@ -1149,6 +1292,7 @@ WHERE queued_input.chat_session_id = $1
   -- kickoff has no visible position to fix, and moving it would put the
   -- product's context after the member's message inside one input batch.
   AND queued_input.message_kind <> 'onboarding_kickoff'
+  AND queued_input.message_kind <> 'project_kickoff'
   AND queued_input.created_at <= sqlc.arg('assistant_created_at')::timestamptz
   AND EXISTS (
     SELECT 1
@@ -1246,7 +1390,7 @@ INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, chat_session_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    fire_at, channel_context_revision, id, context
+    fire_at, channel_context_revision, id, context, autopilot_run_id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL,
@@ -1263,7 +1407,8 @@ SELECT
     sqlc.narg('fire_at')::timestamptz,
     sqlc.narg('channel_context_revision')::bigint,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
-    sqlc.narg('context')::jsonb
+    sqlc.narg('context')::jsonb,
+    sqlc.narg('autopilot_run_id')::uuid
 FROM enqueue_agent
 WHERE sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
@@ -1382,6 +1527,10 @@ WITH retired_sessions AS (
     FROM agent_task_queue t
     WHERE t.chat_session_id = sqlc.arg('chat_session_id')
       AND (
+        sqlc.narg('agent_id')::uuid IS NULL
+        OR t.agent_id = sqlc.narg('agent_id')::uuid
+      )
+      AND (
         sqlc.narg('channel_context_revision')::bigint IS NULL
         OR COALESCE(t.channel_context_revision, 1) = sqlc.narg('channel_context_revision')::bigint
       )
@@ -1463,18 +1612,31 @@ SELECT EXISTS (
     AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 ) AS has_active;
 
--- name: HasPendingChatTurnForSession :one
--- Position-only check for a direct send. Unlike GetPendingChatTask this is an
--- EXISTS query and includes deferred retries: a new user turn must remain a
--- follow-up while an older retry waits for its backoff, otherwise promotion of
--- that retry would make the new message disappear from the visible transcript.
--- Background quick-action regeneration owns no visible turn and is excluded.
-SELECT EXISTS (
-  SELECT 1 FROM agent_task_queue
-  WHERE chat_session_id = $1
-    AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-    AND regenerate_quick_actions_for IS NULL
-) AS has_pending;
+-- name: GetChatSendPosition :one
+-- Match ListPendingChatTasksForSession's visible head, including deferred
+-- retries. Only automatic follow-ups behind this exact turn block overtaking.
+WITH head AS (
+    SELECT id
+    FROM agent_task_queue
+    WHERE chat_session_id = $1
+      AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND regenerate_quick_actions_for IS NULL
+    ORDER BY
+        CASE
+            WHEN status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+            WHEN status = 'deferred' THEN 1
+            ELSE 2
+        END,
+        priority DESC, created_at ASC, id ASC
+    LIMIT 1
+)
+SELECT head.id, EXISTS (
+    SELECT 1 FROM agent_task_queue AS followup
+    WHERE followup.chat_session_id = $1
+      AND followup.status = 'queued'
+      AND followup.context->>'queue_after_task_id' = head.id::text
+) AS keep_order
+FROM head;
 
 -- name: GetPendingChatTask :one
 -- Returns the most recent in-flight task for a chat session, if any.
@@ -1502,13 +1664,17 @@ LIMIT 1;
 -- only need an existence check.
 SELECT
     task.id,
+    task.agent_id,
     task.status,
+    task.priority,
     task.created_at,
     -- Only meaningful while status is waiting_local_directory: the daemon
     -- stamps which directory this task is parked on and who holds it, so the
     -- StatusPill can say why it is not moving. Stale on any other status; the
     -- renderer reads it only for the waiting one.
     task.wait_reason,
+    task.autopilot_run_id,
+    COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
     message.id AS message_id,
     COALESCE(message.content, '')::text AS content,
     COALESCE(message.message_kind, 'message')::text AS message_kind,
@@ -1581,6 +1747,28 @@ SELECT
   )::uuid AS active_task_id
 FROM prioritized;
 
+-- name: UpdateQueuedChatTaskOrder :exec
+-- Reorders queued follow-ups without creating priority tiers above existing
+-- tasks or disturbing the session's positional head. Callers hold
+-- GetAgentForClaimUpdate so ClaimNextTask cannot interleave mid-permutation.
+UPDATE agent_task_queue
+SET priority = sqlc.arg('priority'),
+    created_at = sqlc.arg('created_at')
+WHERE id = sqlc.arg('id')
+  AND chat_session_id = sqlc.arg('chat_session_id')
+  AND status = 'queued';
+
+-- name: UpdateQueuedChatMessageContent :one
+-- Edits the user prompt of a still-queued follow-up in place without
+-- cancelling the task or touching the caller's active composer draft.
+UPDATE chat_message
+SET content = sqlc.arg('content')
+WHERE id = sqlc.arg('id')
+  AND chat_session_id = sqlc.arg('chat_session_id')
+  AND role = 'user'
+  AND message_kind = 'message'
+RETURNING id, content, created_at;
+
 -- name: ListPendingChatTasksByCreator :many
 -- Aggregate view of all in-flight chat tasks owned by a given creator in a
 -- workspace. Drives the FAB's "running" indicator when the chat window is
@@ -1601,6 +1789,7 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  AND cs.is_project_main = FALSE
   AND cs.workspace_id = $1
   AND cs.creator_id = $2
 ORDER BY atq.created_at DESC;
@@ -1624,6 +1813,7 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    AND cs.is_project_main = FALSE
     AND cs.workspace_id = sqlc.arg(workspace_id)
     AND cs.creator_id = sqlc.arg(creator_id)
     AND cs.agent_id = ANY(sqlc.arg(agent_ids)::uuid[])
@@ -1658,15 +1848,17 @@ SELECT EXISTS (
 -- Persists the deferred-cancellation draft restore (#5219) in the same tx
 -- that deletes the triggering user message: the chat:cancel_finalized
 -- broadcast is best-effort, so an offline client recovers the draft from
--- this row instead. id is the deleted message's id.
-INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids)
-VALUES ($1, $2, $3, $4, $5)
+-- this row instead. id is the deleted message's id. Passing created_at
+-- preserves original message send order when multiple queued follow-ups are
+-- restored in a single transaction.
+INSERT INTO chat_draft_restore (id, chat_session_id, task_id, content, attachment_ids, created_at)
+VALUES ($1, $2, $3, $4, $5, COALESCE(sqlc.narg('created_at')::timestamptz, now()))
 RETURNING *;
 
 -- name: ListChatDraftRestoresBySession :many
 SELECT * FROM chat_draft_restore
 WHERE chat_session_id = $1
-ORDER BY created_at ASC;
+ORDER BY created_at ASC, id ASC;
 
 -- name: DeleteChatDraftRestore :execrows
 -- Idempotent consume: deleting an already-consumed restore matches no row.
@@ -1703,8 +1895,8 @@ WHERE chat_session_id = $1;
 
 -- name: LockChatSessionForTask :one
 -- The finalizer's half of the protocol. No rows means the session is already
--- gone (its cascade NULLs agent_task_queue.chat_session_id), so there is nothing
--- to lock and nothing to restore into.
+-- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
+-- nothing to lock and nothing to restore into.
 SELECT cs.id
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
@@ -1862,5 +2054,6 @@ WHERE workspace_id = $1
   AND creator_id = $2
   AND agent_id = $3
   AND status = 'active'
+  AND is_project_main = FALSE
 ORDER BY created_at ASC
 LIMIT 1;

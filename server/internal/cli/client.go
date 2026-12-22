@@ -494,6 +494,41 @@ func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body a
 	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
 }
 
+// PostJSONRaw performs a POST request with a JSON body and returns the raw
+// response bytes and headers (used for binary exports such as .squad archives).
+func (c *APIClient) PostJSONRaw(ctx context.Context, path string, body any) ([]byte, http.Header, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	err = wrapTransport(req, err)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, nil, newHTTPError(http.MethodPost, path, resp)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, wrapBodyRead(req, err)
+	}
+	return raw, resp.Header, nil
+}
+
 // PutJSON performs a PUT request with a JSON body.
 func (c *APIClient) PutJSON(ctx context.Context, path string, body any, out any) error {
 	data, err := json.Marshal(body)

@@ -154,7 +154,8 @@ var docCommentListCmd = &cobra.Command{
 	Use:   "list <doc-id>",
 	Short: "List the comment threads on a doc",
 	Long: "List the comment threads on a doc, each root comment followed by its replies. " +
-		"A root comment's QUOTE (anchor_quote in --output json) is the doc text it was left on.\n\n" +
+		"A root comment's QUOTE (anchor_quote in --output json) is the doc text it was left on, " +
+		"or empty (`-` in the table) for a document-level discussion.\n\n" +
 		"Pass --thread <comment-id> to list one discussion only. " +
 		"Resolved threads are hidden unless you pass --include-resolved or --thread. " +
 		"The table shortens long comments; --output json has the full text.\n\n" +
@@ -850,7 +851,11 @@ func runDocCommentList(cmd *cobra.Command, args []string) error {
 	for _, c := range threads {
 		replyTo, status, quote := strVal(c, "parent_id"), "", ""
 		if replyTo == "" {
-			replyTo, status, quote = "-", "open", oneLine(strVal(c, "anchor_quote"), 40)
+			replyTo, status = "-", "open"
+			quote = oneLine(strVal(c, "anchor_quote"), 40)
+			if quote == "" {
+				quote = "-"
+			}
 			if strVal(c, "resolved_at") != "" {
 				status = "resolved"
 			}

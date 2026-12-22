@@ -3132,6 +3132,9 @@ type QuickCreateIssueResponse struct {
 }
 
 func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
+	if !h.allowCheckinWrite(w, r) {
+		return
+	}
 	r = h.withBlockerViewer(r)
 	var req QuickCreateIssueRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -3495,6 +3498,10 @@ type CreateIssueRequest struct {
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
 	SuppressRun            bool `json:"suppress_run,omitempty"`
+	// AutoTitle opts in to deriving the issue title from Description when Title
+	// is left blank (MUL-11737). Omitting it preserves the historical 400
+	// "title is required" contract for existing API/CLI/MCP callers.
+	AutoTitle bool `json:"auto_title,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3628,6 +3635,9 @@ func duplicateIssueMessage(issue IssueResponse) string {
 }
 
 func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
+	if !h.allowCheckinWrite(w, r) {
+		return
+	}
 	r = h.withBlockerViewer(r)
 	r = h.withWakeupActor(r)
 	var req CreateIssueRequest
@@ -3636,10 +3646,30 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Title = sanitizeNullBytes(req.Title)
+	if req.Description != nil {
+		cleanedDesc := sanitizeNullBytes(*req.Description)
+		req.Description = &cleanedDesc
+	}
 
-	if req.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
-		return
+	if strings.TrimSpace(req.Title) == "" {
+		if !req.AutoTitle {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
+		if req.Description == nil || strings.TrimSpace(*req.Description) == "" {
+			writeError(w, http.StatusBadRequest, "title or description is required")
+			return
+		}
+		if err := fieldlimit.CheckIssueDescription(*req.Description, ""); err != nil {
+			var tooLong *fieldlimit.TooLongError
+			if errors.As(err, &tooLong) {
+				writeFieldTooLong(w, tooLong)
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Title = ""
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -3925,6 +3955,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
+	}
+	if req.Title == "" && req.AutoTitle {
+		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
@@ -5206,20 +5239,13 @@ func (h *Handler) deleteIssueAndCollectAttachmentURLs(ctx context.Context, issue
 // all or none, together with every row that names them; no foreign key does
 // any of it (MUL-11573).
 //
-// The transaction holds the workspace's issue-blocker graph lock from start to
-// commit, and every issue delete and blocker edit in the workspace waits for
-// it. So the issues' tasks, which with their transcripts are most of what an
-// issue delete removes, go first, outside it: purgeIssueTasks deletes them a
-// committed page at a time. What the transaction itself deletes per issue is
-// a fixed set of index lookups on the issue's own rows, plus any task written
-// since the purge, which service.DeleteOwnerTasks sweeps under the issue's lock.
+// Keep every task page in this transaction, even though that holds the
+// workspace's blocker graph lock longer for large histories. A failed delete
+// must roll back the tasks and transcripts along with the issues.
 func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issues []db.Issue, excludedIssueIDs []pgtype.UUID) (issueDeleteResult, error) {
 	sort.Slice(issues, func(i, j int) bool {
 		return uuidToString(issues[i].ID) < uuidToString(issues[j].ID)
 	})
-	if err := h.purgeIssueTasks(ctx, issues); err != nil {
-		return issueDeleteResult{}, err
-	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		return issueDeleteResult{}, fmt.Errorf("begin issue delete: %w", err)
@@ -5239,9 +5265,7 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
 			ID: issue.ID, WorkspaceID: issue.WorkspaceID,
 		}); errors.Is(err, pgx.ErrNoRows) {
-			// Another delete held the graph lock this one waited for and took
-			// the issue. Failing would roll back the rest of the batch after
-			// purgeIssueTasks already removed their tasks.
+			// Another delete took this issue while we waited for the graph lock.
 			result.Gone = append(result.Gone, issue.ID)
 			continue
 		} else if err != nil {
@@ -5348,44 +5372,6 @@ func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error
 		return fmt.Errorf("delete issue: %w", err)
 	}
 	return nil
-}
-
-// purgeIssueTasks deletes the tasks of issues that are about to be deleted, a
-// keyset page per committed transaction, before the delete transaction takes
-// the issue-blocker graph lock. The tasks were already cancelled
-// (CancelTasksForIssue). Pages stay deleted if the delete then fails: the
-// issues are still there without their task history, and deleting them again
-// finishes the job, as with a workspace (purgeWorkspaceBulkData).
-func (h *Handler) purgeIssueTasks(ctx context.Context, issues []db.Issue) error {
-	ids := make([]pgtype.UUID, len(issues))
-	for i, issue := range issues {
-		ids[i] = issue.ID
-	}
-	owners, err := h.Queries.ListIssueOwnersWithTasks(ctx, ids)
-	if err != nil {
-		return fmt.Errorf("list issues with tasks: %w", err)
-	}
-	for _, issueID := range owners {
-		if err := service.PurgeOwnerTasks(ctx, service.IssueTasks, issueID, h.inTaskPurgeBatch); err != nil {
-			return fmt.Errorf("purge issue tasks: %w", err)
-		}
-	}
-	return nil
-}
-
-// inTaskPurgeBatch runs one page of purgeIssueTasks in its own transaction.
-// Unlike inWorkspaceDeleteBatch it leaves the delete triggers on: the usage
-// rollups of the deleted tasks stay, and must be marked for recomputation.
-func (h *Handler) inTaskPurgeBatch(ctx context.Context, run func(*db.Queries) error) error {
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin task purge batch: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	if err := run(h.Queries.WithTx(tx)); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }
 
 // publishIssueSnapshots broadcasts issue:updated for issues a delete rewrote:

@@ -49,6 +49,7 @@ export const enPricingCopy: PricingDict = {
         { label: "Up to 50 free guests" },
         { label: "Agent and runtime access for specific members" },
         { label: "Team app accounts" },
+        { label: "Comment secret scanning" },
         { label: "3,000 autopilot runs / member / month" },
         { label: "1,500 app calls / member / month" },
         { label: "100 GB storage per member" },
@@ -130,6 +131,11 @@ export const enPricingCopy: PricingDict = {
         title: "Security and admin",
         rows: [
           { label: "Admin roles", cells: [true, true, true, true] },
+          {
+            label: "Comment secret scanning",
+            hint: "Flags or redacts keys and tokens pasted into comments",
+            cells: [false, false, true, true],
+          },
           { label: "SAML SSO and SCIM", cells: [false, false, false, true] },
           { label: "Audit log", cells: [false, false, false, true] },
           { label: "Data retention, deletion, and IP allowlist", cells: [false, false, false, true] },
@@ -167,7 +173,7 @@ export const enPricingCopy: PricingDict = {
       {
         question: "What happens when the trial ends?",
         answer:
-          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading.",
+          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading. Comment secret scanning pauses until you upgrade.",
       },
       {
         question: "How are seats billed?",

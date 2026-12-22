@@ -345,14 +345,24 @@ func TestClaimTaskByRuntime_CoalescedDeliveryMatrix(t *testing.T) {
 	})
 }
 
+// deleteTriggerCommentSQL removes a comment and clears the trigger_comment_id
+// of the tasks it triggered, as every comment delete path does
+// (DetachTasksFromComments). No foreign key does the clearing any more
+// (migration 972).
+const deleteTriggerCommentSQL = `
+WITH detached AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL WHERE trigger_comment_id = $1
+)
+DELETE FROM comment WHERE id = $1`
+
 // deletedTriggerStates are the two shapes a deleted trigger leaves behind: a
-// removed row (trigger_comment_id cleared by ON DELETE SET NULL), or a
-// tombstone for a trigger that still had replies (#8296), which keeps the id.
+// removed row (trigger_comment_id cleared), or a tombstone for a trigger that
+// still had replies (#8296), which keeps the id.
 var deletedTriggerStates = []struct {
 	name string
 	sql  string
 }{
-	{name: "removed", sql: `DELETE FROM comment WHERE id = $1`},
+	{name: "removed", sql: deleteTriggerCommentSQL},
 	{name: "tombstoned", sql: `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`},
 }
 
@@ -1088,7 +1098,7 @@ func TestFinalizeTaskClaim_TriggerDeletedAfterClaimRejectsStaleProvenance(t *tes
 	if !task.TriggerCommentID.Valid {
 		t.Fatalf("claim snapshot unexpectedly lacks trigger")
 	}
-	if _, err := testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, fixture.commentID[2]); err != nil {
+	if _, err := testPool.Exec(ctx, deleteTriggerCommentSQL, fixture.commentID[2]); err != nil {
 		t.Fatalf("delete trigger after claim snapshot: %v", err)
 	}
 

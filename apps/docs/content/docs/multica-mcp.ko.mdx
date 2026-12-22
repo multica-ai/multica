@@ -23,6 +23,10 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica는 표준 MCP **OAuth 2.1**(RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration, PKCE `S256`, 리프레시 토큰 순환 및 재사용 탐지)을 구현합니다. DCR은 HTTPS, 루프백 `http://127.0.0.1` / `localhost`, 그리고 RFC 8252 사용자 지정 네이티브 스킴을 지원합니다. 첫 연결 시 브라우저에서 승인하기만 하면 정적 키 없이 바로 연결됩니다.
 
+사용자 지정 클라이언트는 등록, 승인, 토큰 교환 시 국제화 도메인 이름의 표기까지 동일한 `redirect_uri`를 사용해야 합니다. Multica는 승인 시 선택한 콜백 주소를 다시 확인합니다.
+
+콜백 주소가 거부되면 MCP 클라이언트를 업데이트하고 다시 연결하세요. 사용자 지정 클라이언트에서는 해당 클라이언트에 등록된 다른 유효한 콜백 주소를 사용하거나 새 클라이언트를 등록하세요. URL 끝의 `#` 하나를 포함해 프래그먼트를 모두 제거하세요.
+
 ### 일반 MCP JSON (OpenCode, Windsurf, Cline, Cursor, 사용자 지정 클라이언트)
 
 ```json

@@ -161,6 +161,8 @@ interface ContentEditorBaseProps {
   placeholder?: string;
   className?: string;
   debounceMs?: number;
+  /** Keep IME candidate text local while editing a shared document. */
+  deferUpdateDuringComposition?: boolean;
   onSubmit?: () => void;
   /** Optional Alt/Option + Send chord (e.g. one-shot reverse steer/queue send in chat). */
   onAlternateSubmit?: () => void;
@@ -237,15 +239,14 @@ interface ContentEditorBaseProps {
   mentionHideGuests?: boolean;
   /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
   mentionHideSquads?: boolean;
-  /** Enable the `/` command picker. Defaults false. */
+  /** Enable the `/` menu. Defaults false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to show when enableSlashCommands is true: "skill" (default)
-   * lists the active agent's skills (chat); "command" merges Issue quick
-   * actions, skills matching a nonempty query, and built-ins such as /note;
-   * "blocks" inserts document blocks (Docs).
+   * Which `/` menu to show when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note` (comments & replies).
+   * - `"blocks"` — document block insertion (Docs, Issue & Project descriptions).
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "command" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback dialog). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
@@ -346,6 +347,8 @@ interface ContentEditorRef {
    * long documents.
    */
   focusAtAnchor: (anchor: TextAnchor) => void;
+  /** Collapse a non-empty editor selection to its end (hiding any selection toolbar). */
+  collapseSelection: () => void;
   /** Drop focus from the editor. Used by `useComposerSubmit`'s
    *  `afterAccepted: "blur"` on surfaces where a send ends the turn, so the
    *  composer stops reading as "still writing". */
@@ -446,6 +449,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       placeholder: placeholderText = "",
       className,
       debounceMs = 300,
+      deferUpdateDuringComposition = false,
       onSubmit,
       onAlternateSubmit,
       onEnter,
@@ -464,7 +468,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionHideGuests = false,
       mentionHideSquads = false,
       enableSlashCommands = false,
-      slashCommandMode = "skill",
+      slashCommandMode,
       disableSkills = false,
       skillPickerMode = "reference",
       slashSkills,
@@ -846,7 +850,13 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           pendingFlushRef.current = { editor: ed, doc: ed.state.doc };
         }
         if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
+        debounceRef.current = setTimeout(function emit() {
+          // Selecting a candidate can take longer than the autosave delay.
+          // Keep the dirty guard and original base until the IME commits.
+          if (deferUpdateDuringComposition && !ed.isDestroyed && ed.view.composing) {
+            debounceRef.current = setTimeout(emit, Math.max(debounceMs, 100));
+            return;
+          }
           debounceRef.current = undefined;
           pendingFlushRef.current = null;
           const base = pendingBaseRef.current ?? documentBaseRef.current;
@@ -1125,6 +1135,10 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       },
       blur: () => {
         editor?.commands.blur();
+      },
+      collapseSelection: () => {
+        if (!editor || editor.isDestroyed || editor.state.selection.empty) return;
+        editor.commands.setTextSelection(editor.state.selection.to);
       },
       uploadFile: (file: File) => {
         if (!editor || !onUploadFileRef.current) return;

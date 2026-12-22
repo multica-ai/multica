@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // These tests cover what a runtime teardown does to squads whose leader lives
@@ -43,7 +45,7 @@ func seedIsolatedRuntime(t *testing.T, name string) string {
 	t.Cleanup(func() {
 		// Best-effort cascading cleanup; ignore errors because the handler
 		// may have already removed the row in the happy path.
-		testPool.Exec(ctx, `DELETE FROM agent WHERE runtime_id = $1`, runtimeID)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("runtime_id = $1"), runtimeID)
 		testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 	})
 	return runtimeID
@@ -78,7 +80,7 @@ func seedAgentOnRuntime(t *testing.T, runtimeID, name string, archived bool) str
 		// them first. Tests that complete through the handler will already
 		// have done this.
 		testPool.Exec(ctx, `DELETE FROM squad WHERE leader_id = $1`, agentID)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }

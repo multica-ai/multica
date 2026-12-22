@@ -78,6 +78,7 @@ import {
   trimTrailingPendingFenceOpener,
   type FenceInfo,
 } from "./streaming-fence";
+import { splitMarkdownBlocks } from "./streaming-blocks";
 import { remarkRepairCjkStrongTrailingWhitespace } from "./cjk-emphasis";
 import {
   CodeBlockShell,
@@ -145,10 +146,18 @@ function useFenceGate(offset: number | undefined): {
  * IssueMentionCard; the wrapper only shields surrounding click handlers
  * (e.g. collapsed-comment expanders) from mention clicks.
  */
-function IssueMentionLink({ issueId, label }: { issueId: string; label?: string }) {
+function IssueMentionLink({
+  issueId,
+  label,
+  anchorKey,
+}: {
+  issueId: string;
+  label?: string;
+  anchorKey?: string;
+}) {
   return (
     <span className="inline align-middle" onClick={(e) => e.stopPropagation()}>
-      <IssueMentionCard issueId={issueId} fallbackLabel={label} />
+      <IssueMentionCard issueId={issueId} fallbackLabel={label} anchorKey={anchorKey} />
     </span>
   );
 }
@@ -172,13 +181,15 @@ function IssueMentionLink({ issueId, label }: { issueId: string; label?: string 
 function IdentifierIssueMentionLink({
   identifier,
   fallback,
+  anchorKey,
 }: {
   identifier: string;
   fallback: ReactNode;
+  anchorKey?: string;
 }) {
   const issue = useResolveIssueIdentifier(identifier);
   if (!issue) return <>{fallback}</>;
-  return <IssueMentionLink issueId={issue.id} label={identifier} />;
+  return <IssueMentionLink issueId={issue.id} label={identifier} anchorKey={anchorKey} />;
 }
 
 /**
@@ -244,10 +255,12 @@ function unfurlableEntityLink(
   return entity;
 }
 
-function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
+function RichLink({ href, children, node }: { href?: string; children?: ReactNode } & ExtraProps) {
   const slug = useWorkspaceSlug();
   const appOrigin = useAppOrigin();
   const attachmentLink = useOpenAttachmentLink();
+  const offset = nodeStartOffset(node);
+  const anchorKey = offset != null ? String(offset) : undefined;
   // Platform probe only: `openInNewTab` present means desktop, where native
   // anchor behavior is a dead end and every click must be intercepted. Absent
   // (web), modified clicks are left to the browser — the only way to get a
@@ -279,10 +292,11 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
           <IdentifierIssueMentionLink
             identifier={match[2]}
             fallback={match[2]}
+            anchorKey={anchorKey}
           />
         );
       }
-      return <IssueMentionLink issueId={match[2]} label={childrenToLabel(children)} />;
+      return <IssueMentionLink issueId={match[2]} label={childrenToLabel(children)} anchorKey={anchorKey} />;
     }
     if (match?.[1] === "project" && match[2]) {
       return <ProjectMentionLink projectId={match[2]} label={childrenToLabel(children)} />;
@@ -353,9 +367,9 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
     // `MUL-123` is the shape "Copy link" produces, so it is the shape most
     // pasted issue URLs carry; it needs a lookup, and keeps the link on a miss.
     return isIssueIdentifier(entity.id) ? (
-      <IdentifierIssueMentionLink identifier={entity.id} fallback={plainLink} />
+      <IdentifierIssueMentionLink identifier={entity.id} fallback={plainLink} anchorKey={anchorKey} />
     ) : (
-      <IssueMentionLink issueId={entity.id} />
+      <IssueMentionLink issueId={entity.id} anchorKey={anchorKey} />
     );
   }
   if (entity?.kind === "project") {
@@ -439,7 +453,13 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
     return <code {...props}>{children}</code>;
   }
 
-  return <StaticCodeBody language={language} body={codeChildrenToText(children)} />;
+  return (
+    <StaticCodeBody
+      language={language}
+      body={codeChildrenToText(children)}
+      cacheHighlight={!(phase === "streaming" && !fence?.closed)}
+    />
+  );
 }
 
 /**
@@ -832,16 +852,15 @@ function PlainTextContent(props: RichContentProps) {
   );
 }
 
-function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
-  // Subscribed, not read once. The CDN config is fetched asynchronously after
-  // auth, so content that renders first would otherwise keep its legacy CDN
-  // links as plain anchors permanently — the preprocess step that turns them
-  // into file cards had already run against an empty domain and nothing would
-  // re-run it. Subscribing puts the value in the memo dependencies below, so a
-  // late config arrival reprocesses exactly once.
-  const cdnDomain = useConfigStore((s) => s.cdnDomain);
-
+const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
+  content,
+  cdnDomain,
+  phase,
+}: {
+  content: string;
+  cdnDomain: string;
+  phase: RichContentPhase;
+}) {
   const settled = phase === "settled";
   const { processed, fences, element } = useMemo(
     () =>
@@ -853,6 +872,61 @@ function MarkdownContent(props: RichContentProps) {
   const tableSource = useMemo(() => ({ source: content, rendered: processed }), [content, processed]);
   const fenceGate = useMemo<FenceGateContextValue>(() => ({ fences, phase }), [fences, phase]);
 
+  return useMemo(
+    () => (
+      <FenceGateContext.Provider value={fenceGate}>
+        <RichTableSourceContext.Provider value={tableSource}>
+          {element}
+        </RichTableSourceContext.Provider>
+      </FenceGateContext.Provider>
+    ),
+    [element, fenceGate, tableSource],
+  );
+});
+
+function MarkdownContent(props: RichContentProps) {
+  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
+  // Subscribed, not read once. The CDN config is fetched asynchronously after
+  // auth, so content that renders first would otherwise keep its legacy CDN
+  // links as plain anchors permanently — the preprocess step that turns them
+  // into file cards had already run against an empty domain and nothing would
+  // re-run it. Subscribing puts the value in the memo dependencies below, so a
+  // late config arrival reprocesses exactly once.
+  const cdnDomain = useConfigStore((s) => s.cdnDomain);
+
+  // Latch whether this mounted instance ever streamed. While streaming we
+  // split into independent top-level blocks so completed prefix blocks stay
+  // frozen (O(1) per token instead of O(N^2)). When the same mounted instance
+  // transitions from streaming → settled, keep the block tree intact so
+  // prefix DOM nodes and active text selections never tear down on completion.
+  const hasStreamedRef = useRef(phase === "streaming");
+  if (phase === "streaming") hasStreamedRef.current = true;
+  const useBlockMode = hasStreamedRef.current;
+
+  const blocks = useMemo(
+    () => (useBlockMode ? splitMarkdownBlocks(content) : null),
+    [content, useBlockMode],
+  );
+
+  const settled = phase === "settled";
+  const singlePass = useMemo(
+    () =>
+      useBlockMode
+        ? null
+        : settled
+          ? cachedRenderMarkdown(content, cdnDomain)
+          : renderMarkdown(content, cdnDomain, true),
+    [content, cdnDomain, settled, useBlockMode],
+  );
+  const tableSource = useMemo(
+    () => (singlePass ? { source: content, rendered: singlePass.processed } : null),
+    [content, singlePass],
+  );
+  const fenceGate = useMemo<FenceGateContextValue | null>(
+    () => (singlePass ? { fences: singlePass.fences, phase } : null),
+    [singlePass, phase],
+  );
+
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);
 
@@ -863,16 +937,29 @@ function MarkdownContent(props: RichContentProps) {
   // highlighted innerHTML even though the string is byte-identical, tearing
   // down every hljs <span> and collapsing any active text selection inside a
   // code block (MUL-3621). A stable element reference lets React bail out.
-  const markdown = useMemo(
-    () => (
+  const markdown = useMemo(() => {
+    if (blocks) {
+      return blocks.map((block, index) => {
+        const isTail = index === blocks.length - 1;
+        return (
+          <MemoizedMarkdownBlock
+            key={index}
+            content={block}
+            cdnDomain={cdnDomain}
+            phase={isTail ? phase : "settled"}
+          />
+        );
+      });
+    }
+    if (!singlePass || !fenceGate || !tableSource) return null;
+    return (
       <FenceGateContext.Provider value={fenceGate}>
         <RichTableSourceContext.Provider value={tableSource}>
-          {element}
+          {singlePass.element}
         </RichTableSourceContext.Provider>
       </FenceGateContext.Provider>
-    ),
-    [element, fenceGate, tableSource],
-  );
+    );
+  }, [blocks, cdnDomain, fenceGate, phase, singlePass, tableSource]);
 
   return (
     <AttachmentDownloadProvider attachments={attachments} loading={attachmentsLoading}>
