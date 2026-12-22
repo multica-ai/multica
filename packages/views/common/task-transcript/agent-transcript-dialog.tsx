@@ -703,6 +703,19 @@ export function AgentTranscriptDialog({
   const firstItemIndex =
     sortDirection === "newest_first" ? 1_000_000 - displayRows.length : 0;
   const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}`;
+  const [chronoAtBottom, setChronoAtBottom] = useState(true);
+  const chronoFollowCallback = useCallback(
+    (atBottom: boolean) => (atBottom ? "auto" : false),
+    [],
+  );
+  // Pass literal `false` whenever not actively following chronological live
+  // output: react-virtuoso checks `followOutput !== false` (ignoring a
+  // function's return value) before auto-scrolling on SIZE_INCREASED and
+  // VIEWPORT_HEIGHT_DECREASING.
+  const transcriptFollowOutput =
+    isLive && sortDirection !== "newest_first" && chronoAtBottom
+      ? chronoFollowCallback
+      : false;
 
   const handleSortDirectionChange = useCallback(
     (dir: TranscriptSortDirection) => {
@@ -719,6 +732,7 @@ export function AgentTranscriptDialog({
 
   useLayoutEffect(() => {
     followCtl.reset();
+    setChronoAtBottom(true);
   }, [followCtl, listEpoch]);
 
   const displayCount = displayRows.length;
@@ -1711,10 +1725,9 @@ export function AgentTranscriptDialog({
                     ? { index: "LAST", align: "end" }
                     : 0
                 }
-                followOutput={(atBottom) =>
-                  isLive && sortDirection !== "newest_first" && atBottom ? "auto" : false
-                }
+                followOutput={transcriptFollowOutput}
                 atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
+                atBottomStateChange={setChronoAtBottom}
                 atTopThreshold={FOLLOW_EDGE_THRESHOLD}
                 atTopStateChange={(atTop) => followCtl.onAtEdgeChange(atTop)}
                 scrollerRef={handleScrollerRef}
