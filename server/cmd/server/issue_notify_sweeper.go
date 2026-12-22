@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
-	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbreader"
@@ -19,27 +20,54 @@ const (
 )
 
 // sweepPendingIssueNotifications settles pending agent comments whose
-// autonomous work has ended without a completion event (for example an expired
-// or disabled wakeup) or whose turn has stayed quiet past turnSilenceMaxAge
-// (60m max-silence guarantee, MUL-10815). It runs as the issue_notify_sweep
-// scheduler job (MUL-10967).
-func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, reads *dbreader.Selector, bus *events.Bus, now time.Time) (int, error) {
-	cutoff := now.Add(-turnSilenceMaxAge)
+// autonomous work has ended without a completion event on this issue (for
+// example an expired or disabled wakeup, a runtime going offline while queued,
+// a child/blocker finishing, or a transient check failure on completion;
+// MUL-10815, MUL-11687). It never force-settles while autonomous work is still
+// active — stalled runs are owned by runtime liveness and run timeouts. It
+// persists its keyset scan position in issue_notify_sweep_state so large
+// backlogs of waiting issues never starve newer idle issues across ticks or
+// replicas. It runs as the issue_notify_sweep scheduler job (MUL-10967).
+func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, reads *dbreader.Selector, bus *events.Bus) (int, error) {
 	settledCount := 0
 	scanned := 0
 	var afterPendingSince pgtype.Timestamptz
 	var afterIssueID pgtype.UUID
+	hadSavedCursor := false
+	wrapped := false
 
+	if state, err := queries.GetIssueNotifySweepState(ctx); err == nil {
+		afterPendingSince = state.AfterPendingSince
+		afterIssueID = state.AfterIssueID
+		hadSavedCursor = afterPendingSince.Valid && afterIssueID.Valid
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("issue notify sweep: load sweep cursor failed; starting from beginning", "error", err)
+	}
+
+	reachedEnd := false
 	for scanned < issueNotifySweepMaxRows && ctx.Err() == nil {
+		limit := issueNotifySweepBatch
+		if remaining := issueNotifySweepMaxRows - scanned; remaining < limit {
+			limit = remaining
+		}
 		rows, err := queries.ListPendingIssueNotifyCursors(ctx, db.ListPendingIssueNotifyCursorsParams{
 			AfterPendingSince: afterPendingSince,
 			AfterIssueID:      afterIssueID,
-			RowLimit:          issueNotifySweepBatch,
+			RowLimit:          int32(limit),
 		})
 		if err != nil {
 			return settledCount, err
 		}
 		if len(rows) == 0 {
+			// If the saved bookmark sat past the current tail, wrap once in
+			// this pass so we do not waste a tick scanning zero rows.
+			if scanned == 0 && hadSavedCursor && !wrapped {
+				afterPendingSince = pgtype.Timestamptz{}
+				afterIssueID = pgtype.UUID{}
+				wrapped = true
+				continue
+			}
+			reachedEnd = true
 			break
 		}
 		for _, row := range rows {
@@ -50,13 +78,12 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 			afterPendingSince = row.PendingSince
 			afterIssueID = row.IssueID
 
-			overdue := row.PendingSince.Valid && !row.PendingSince.Time.After(cutoff)
-			if !overdue && issueMayHaveActiveWork(ctx, queries, reads, row.IssueID) {
+			if issueMayHaveActiveWork(ctx, pool, reads, row.IssueID) {
 				continue
 			}
 
 			wsID := util.UUIDToString(row.WorkspaceID)
-			comment, err := trySettleIssueTurn(ctx, pool, queries, bus, wsID, row.IssueID, nil)
+			comment, _, err := trySettleIssueTurn(ctx, pool, queries, bus, wsID, row.IssueID, nil, row.PendingCommentID)
 			if err != nil {
 				slog.Warn("issue notify sweep: settle issue failed",
 					"issue_id", util.UUIDToString(row.IssueID), "error", err)
@@ -67,10 +94,29 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 				markIssueUnreadForComment(ctx, bus, queries, row.IssueID, *comment)
 			}
 		}
-		if len(rows) < issueNotifySweepBatch {
+		if len(rows) < limit {
+			reachedEnd = true
 			break
 		}
 	}
+
+	if ctx.Err() == nil {
+		var nextPendingSince pgtype.Timestamptz
+		var nextIssueID pgtype.UUID
+		if !reachedEnd && scanned >= issueNotifySweepMaxRows {
+			nextPendingSince = afterPendingSince
+			nextIssueID = afterIssueID
+		}
+		if hadSavedCursor || nextPendingSince.Valid {
+			if err := queries.SaveIssueNotifySweepState(ctx, db.SaveIssueNotifySweepStateParams{
+				AfterPendingSince: nextPendingSince,
+				AfterIssueID:      nextIssueID,
+			}); err != nil {
+				slog.Warn("issue notify sweep: save sweep cursor failed", "error", err)
+			}
+		}
+	}
+
 	return settledCount, nil
 }
 
@@ -78,16 +124,15 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 // replica screens out the issues that are still busy; an issue it reports idle
 // is confirmed on primary before settling, because a lagging replica can miss
 // work queued moments ago and a settled report cannot be taken back. A failed
-// check also keeps the turn waiting: the next sweep retries it, and the
-// max-silence fallback still delivers it.
-func issueMayHaveActiveWork(ctx context.Context, primary *db.Queries, reads *dbreader.Selector, issueID pgtype.UUID) bool {
+// check also keeps the turn waiting until the next sweep succeeds.
+func issueMayHaveActiveWork(ctx context.Context, primary *pgxpool.Pool, reads *dbreader.Selector, issueID pgtype.UUID) bool {
 	params := db.IssueHasActiveWorkParams{IssueID: issueID}
-	active, err := dbreader.Read(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) (bool, error) {
-			return q.IssueHasActiveWork(ctx, params)
+	active, err := dbreader.ReadTx(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency, primary,
+		func(ctx context.Context, starter dbreader.TxStarter) (bool, error) {
+			return issueHasActiveWork(ctx, starter, params)
 		})
 	if err == nil && !active {
-		active, err = primary.IssueHasActiveWork(ctx, params)
+		active, err = issueHasActiveWork(ctx, primary, params)
 	}
 	if err != nil {
 		slog.Warn("issue notify sweep: active-work check failed; retrying next sweep",

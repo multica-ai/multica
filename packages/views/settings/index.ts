@@ -1,5 +1,12 @@
-export { SettingsPage } from "./components";
-export type { ExtraSettingsTab } from "./components";
+export {
+  SettingsPage,
+  useDesktopDeviceSettingsTabs,
+} from "./components";
+export type {
+  DesktopDeviceSettingsTabMeta,
+  DesktopSettingsTabValue,
+  ExtraSettingsTab,
+} from "./components";
 export {
   SettingsCard,
   SettingsRow,

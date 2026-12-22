@@ -68,6 +68,7 @@
     "save_failed": "Non enregistré · Réessayer",
     "retry": "Réessayer",
     "conflict": "{{name}} a modifié le document. Votre brouillon est conservé. Rechargez pour continuer.",
+    "solo_long": "La co-édition en direct est désactivée au-delà de {{max}} caractères. Vous pouvez toujours modifier et enregistrer ce document.",
     "too_long": "Un document peut contenir jusqu’à {{max}} caractères ; celui-ci en a {{actual}}. Les modifications ne sont pas enregistrées tant que vous ne l’avez pas raccourci.",
     "too_long_uncounted": "Un document peut contenir jusqu’à {{max}} caractères. Les modifications ne sont pas enregistrées tant que vous n’avez pas raccourci celui-ci.",
     "reload": "Recharger la dernière version",
@@ -84,7 +85,8 @@
     "current": "Actuelle",
     "restore": "Restaurer cette version",
     "loading": "Chargement...",
-    "from_discussion": "Depuis le commentaire : {{quote}}"
+    "from_discussion": "Depuis le commentaire : {{quote}}",
+    "from_doc_discussion": "Depuis un commentaire du document"
   },
   "not_found": {
     "title": "Document introuvable",
@@ -104,6 +106,9 @@
     "quote_changed": "Texte modifié",
     "reply_placeholder": "Répondre, ou mentionner avec @…",
     "new_placeholder": "Ajouter un commentaire, ou @ pour mentionner quelqu'un...",
+    "doc_placeholder": "Commenter ce document, ou @ pour mentionner...",
+    "clear_quote": "Retirer la citation",
+    "doc_comment_label": "Commentaire du document",
     "submit": "Commenter",
     "reply": "Répondre",
     "cancel": "Annuler",
@@ -113,12 +118,13 @@
     "resolved_by": "Résolu par {{name}}",
     "replies_one": "{{count}} réponse",
     "replies_other": "{{count}} réponses",
-    "empty_open": "Aucun commentaire ouvert. Sélectionnez du texte et choisissez Commenter pour en lancer un.",
+    "empty_open": "Aucun commentaire ouvert pour l'instant. Commentez ce document ci-dessous ou sélectionnez du texte pour commenter un passage.",
     "empty_resolved": "Aucun commentaire résolu.",
     "errors": {
       "save": "Impossible de publier le commentaire",
       "delete": "Impossible de supprimer le commentaire",
-      "resolve": "Impossible de mettre à jour le commentaire"
+      "resolve": "Impossible de mettre à jour le commentaire",
+      "quote_limit": "Sélectionnez au maximum {{count}} caractères à la fois."
     },
     "run_waiting_retry": "En attente d'une nouvelle tentative"
   },
@@ -146,7 +152,7 @@
       },
       "agents": {
         "title": "@ un agent pour continuer",
-        "description": "Commentez un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
+        "description": "Commentez le document ou un passage et mentionnez un agent. Il répond dans la discussion et peut modifier le document."
       },
       "history": {
         "title": "Chaque changement se restaure",

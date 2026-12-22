@@ -52,7 +52,14 @@
     "change_project_context": "Изменить контекст проекта",
     "remove_project_context": "Удалить контекст проекта",
     "no_projects": "Пока нет проектов",
-    "project_context_unsupported": "Описание проекта не применится — демону этого агента нужно обновление"
+    "project_context_unsupported": "Описание проекта не применится — демону этого агента нужно обновление",
+    "steer": "Направить",
+    "queue": "В очередь",
+    "queue_send_tooltip": "В очередь",
+    "run_mode_queue_reason_skill": "Сообщения с явным навыком выполняются в отдельном запуске.",
+    "run_mode_queue_reason_unsupported": "Сейчас добавить сообщение к ответу нельзя. Оно будет обработано после этого запуска.",
+    "send_failed_copy_hint": "Не удалось отправить — ваш новый черновик сохранён.",
+    "steer_waiting": "Вклиниться · Ожидает прочтения"
   },
   "queue": {
     "title_one": "{{count}} сообщение в очереди",
@@ -68,7 +75,19 @@
     "fallback": "Сообщение в очереди",
     "action_failed_toast": "Не удалось обновить сообщение в очереди",
     "title_few": "{{count}} сообщения в очереди",
-    "title_many": "{{count}} сообщений в очереди"
+    "title_many": "{{count}} сообщений в очереди",
+    "finish_draft": "Перед редактированием сообщения в очереди отправьте или очистите черновик.",
+    "edit_waiting": "Сообщение из очереди вернётся в поле ввода, когда вы отправите или очистите черновик.",
+    "queued_badge": "В очереди",
+    "editing_badge": "Редактируется в поле ввода...",
+    "send_now_short": "Отправить сейчас",
+    "show_more": "Показать ещё {{count}}",
+    "show_less": "Свернуть",
+    "editing_inline_badge": "Редактирование",
+    "move_up": "Переместить выше",
+    "move_down": "Переместить ниже",
+    "save_edit": "Сохранить",
+    "cancel_edit": "Отмена"
   },
   "message_list": {
     "jump_to_latest": "К последним сообщениям",
@@ -115,12 +134,39 @@
     "quick_actions_aria": "Предложенные вопросы",
     "quick_actions_regenerate": "Обновить предложения",
     "quick_actions_regenerate_failed": "Не удалось обновить предложения. Попробуйте ещё раз.",
-    "quick_actions_edit": "Изменить",
-    "quick_actions_send": "Отправить",
     "tools_few": "{{count}} инструмента",
     "tools_many": "{{count}} инструментов",
     "process_steps_few": "{{count}} шага",
-    "process_steps_many": "{{count}} шагов"
+    "process_steps_many": "{{count}} шагов",
+    "replying": "Отвечает",
+    "worked_for_steps": "Выполнено за {{elapsed}} · {{steps}}",
+    "worklog_group_calls_one": "{{count}} вызов",
+    "worklog_group_calls_few": "{{count}} вызова",
+    "worklog_group_calls_many": "{{count}} вызовов",
+    "worklog_group_calls_other": "{{count}} вызова",
+    "retry_action": "Повторить",
+    "resend_action": "Отправить снова",
+    "expand_message": "Показать полностью",
+    "collapse_message": "Свернуть",
+    "thinking": {
+      "worked_for": "Работа заняла {{elapsed}}",
+      "finished_thinking": "Размышление завершено",
+      "sources_more": "+{{count}} ещё",
+      "earlier_steps_one": "Показать {{count}} ранний шаг",
+      "earlier_steps_few": "Показать {{count}} ранних шага",
+      "earlier_steps_many": "Показать {{count}} ранних шагов",
+      "earlier_steps_other": "Показать {{count}} раннего шага",
+      "step_search_web": "Поиск \"{{query}}\"",
+      "step_search_web_active": "Ищет \"{{query}}\"",
+      "step_read_files_one": "Прочитан {{count}} файл",
+      "step_read_files_few": "Прочитано {{count}} файла",
+      "step_read_files_many": "Прочитано {{count}} файлов",
+      "step_read_files_other": "Прочитано {{count}} файла",
+      "step_read_file": "Чтение {{target}}",
+      "step_search_code": "Поиск в коде \"{{query}}\"",
+      "step_run_command": "Выполнить {{command}}",
+      "step_edit_target": "Изменить {{target}}"
+    }
   },
   "session_history": {
     "untitled": "Без названия",
@@ -272,9 +318,15 @@
     "rename": "Переименовать чат",
     "archive": "Архивировать чат",
     "unarchive": "Разархивировать чат",
-    "delete": "Удалить чат"
+    "delete": "Удалить чат",
+    "title_menu_hint": "Нажмите для меню, двойной клик для переименования"
   },
   "wakeup": {
+    "ready": "Готово {{ready}}/{{total}}",
+    "waiting": "Ожидается {{name}}",
+    "due": "Срок {{time}}",
+    "wake": "Разбудить",
+    "wake_failed": "Не удалось разбудить агента",
     "panel_title": "Напоминания",
     "panel_empty": "В этом чате нет напоминаний",
     "panel_ended": "Недавно завершённые",
@@ -319,6 +371,7 @@
       "check": "Регулярная проверка"
     },
     "divider": {
+      "manual": "Вернулся с отчётом · ручной запуск",
       "condition": "Вернулся с отчётом · условие выполнено",
       "at": "Вернулся с отчётом · напоминание",
       "check": "Вернулся с отчётом · проверка",
@@ -327,5 +380,12 @@
     },
     "queue_label": "Напоминание: {{title}}",
     "queue_fallback": "Напоминание"
+  },
+  "minimap": {
+    "aria_label": "Структура диалога",
+    "heading": "Диалог · {{count}} раундов",
+    "empty_turn": "Сообщение",
+    "jump_top": "В начало",
+    "jump_bottom": "В конец"
   }
 }

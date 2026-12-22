@@ -46,7 +46,14 @@
     "change_project_context": "更改项目上下文",
     "remove_project_context": "移除项目上下文",
     "no_projects": "还没有项目",
-    "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级"
+    "project_context_unsupported": "项目描述不会生效——该智能体的守护进程版本过旧，需要升级",
+    "steer": "插话",
+    "queue": "排队",
+    "queue_send_tooltip": "加入队列",
+    "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
+    "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。",
+    "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。",
+    "steer_waiting": "插话 · 等待读取"
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",
@@ -59,7 +66,19 @@
     "remove": "移除排队消息",
     "more": "更多队列操作",
     "fallback": "排队消息",
-    "action_failed_toast": "无法更新排队消息"
+    "action_failed_toast": "无法更新排队消息",
+    "finish_draft": "请先发送或清空当前草稿，再编辑排队消息。",
+    "edit_waiting": "发送或清空当前草稿后，排队消息会自动回填。",
+    "queued_badge": "排队中",
+    "editing_badge": "正在输入框中编辑...",
+    "send_now_short": "立即发送",
+    "show_more": "展开其余 {{count}} 条",
+    "show_less": "收起",
+    "editing_inline_badge": "编辑中",
+    "move_up": "上移",
+    "move_down": "下移",
+    "save_edit": "保存",
+    "cancel_edit": "取消"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
@@ -104,8 +123,26 @@
     "quick_actions_aria": "后续提问建议",
     "quick_actions_regenerate": "重新生成建议",
     "quick_actions_regenerate_failed": "无法重新生成建议，请重试。",
-    "quick_actions_edit": "编辑",
-    "quick_actions_send": "发送"
+    "replying": "正在回复",
+    "worked_for_steps": "已处理 {{elapsed}} · {{steps}}",
+    "worklog_group_calls_other": "{{count}} 次",
+    "retry_action": "重试",
+    "resend_action": "重发",
+    "expand_message": "展开全部",
+    "collapse_message": "收起",
+    "thinking": {
+      "worked_for": "已工作 {{elapsed}}",
+      "finished_thinking": "思考完成",
+      "sources_more": "+{{count}} 更多",
+      "earlier_steps_other": "展开更早的 {{count}} 步",
+      "step_search_web": "搜索 \"{{query}}\"",
+      "step_search_web_active": "正在搜索 \"{{query}}\"",
+      "step_read_files_other": "查阅 {{count}} 个文件",
+      "step_read_file": "查阅 {{target}}",
+      "step_search_code": "搜索代码 \"{{query}}\"",
+      "step_run_command": "运行 {{command}}",
+      "step_edit_target": "编辑 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "无标题",
@@ -257,9 +294,15 @@
     "rename": "重命名对话",
     "delete": "删除对话",
     "archive": "归档对话",
-    "unarchive": "取消归档"
+    "unarchive": "取消归档",
+    "title_menu_hint": "单击展开菜单，双击重命名"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 已就绪",
+    "waiting": "还差 {{name}}",
+    "due": "{{time}} 截止",
+    "wake": "立即唤醒",
+    "wake_failed": "无法立即唤醒智能体",
     "panel_title": "唤醒",
     "panel_empty": "这个对话没有唤醒",
     "panel_ended": "最近结束",
@@ -304,6 +347,7 @@
       "check": "定期检查"
     },
     "divider": {
+      "manual": "唤醒汇报 · 手动唤醒",
       "condition": "唤醒汇报 · 条件满足",
       "at": "唤醒汇报 · 到点",
       "check": "唤醒汇报 · 检查",
@@ -312,5 +356,12 @@
     },
     "queue_label": "唤醒：{{title}}",
     "queue_fallback": "唤醒"
+  },
+  "minimap": {
+    "aria_label": "对话大纲",
+    "heading": "对话大纲 · {{count}} 轮",
+    "empty_turn": "消息",
+    "jump_top": "回到顶部",
+    "jump_bottom": "跳到底部"
   }
 }

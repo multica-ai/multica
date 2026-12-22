@@ -208,9 +208,25 @@ func TestCollectPreviousChatQuickActionsSkipsUnparseableAndBlank(t *testing.T) {
 // The pass is asked for {"actions":[...]} because response_format=json_object
 // rejects a top-level array.
 func TestParseChatQuickActionsOutputAcceptsObjectShape(t *testing.T) {
-	actions := parseChatQuickActionsOutput(`{"actions":[{"label":"Ship it","prompt":"open the PR","primary":true}]}`)
-	if len(actions) != 1 || actions[0].Label != "Ship it" || !actions[0].Primary {
+	actions := parseChatQuickActionsOutput(`{"actions":[{"label":"Ship it","primary":true}]}`)
+	if len(actions) != 1 || actions[0].Label != "Ship it" || actions[0].Prompt != "Ship it" || !actions[0].Primary {
 		t.Fatalf("actions = %+v", actions)
+	}
+}
+
+func TestChatQuickActionsSystemPromptRequestsTitleOnly(t *testing.T) {
+	if strings.Contains(chatQuickActionsSystemPrompt, `"prompt"`) {
+		t.Fatalf("system prompt must not request a separate expanded prompt field:\n%s", chatQuickActionsSystemPrompt)
+	}
+	if strings.Contains(chatQuickActionsLanguageRule, `"prompt"`) {
+		t.Fatalf("language rule must not mention a separate prompt field:\n%s", chatQuickActionsLanguageRule)
+	}
+	if !strings.Contains(chatQuickActionsSystemPrompt, `{"actions":[{"label":"...","primary":true}]}`) {
+		t.Fatalf("system prompt must show the label-only JSON shape:\n%s", chatQuickActionsSystemPrompt)
+	}
+	normalized := strings.Join(strings.Fields(chatQuickActionsSystemPrompt), " ")
+	if !strings.Contains(normalized, "No trailing punctuation, no quotes, no emoji.") {
+		t.Fatalf("system prompt must forbid trailing punctuation:\n%s", chatQuickActionsSystemPrompt)
 	}
 }
 

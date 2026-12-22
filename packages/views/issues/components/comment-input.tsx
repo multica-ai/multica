@@ -411,6 +411,7 @@ function CommentInput({
           attachments={pendingAttachments}
           enableSlashCommands={!guest}
           slashCommandMode="command"
+          skillPickerMode="execute"
           quickActionMenu={quickActionMenu}
         />
       </div>
@@ -445,7 +446,12 @@ function CommentInput({
       <VoiceSetupDialog voice={voice} />
       <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
       {storageRefusal && (
-        <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mx-2 mb-1" />
+        <StorageLimitNotice
+          refusal={storageRefusal}
+          onDismiss={dismissStorageRefusal}
+          onRetry={(file) => lazy.uploadOrQueue([file])}
+          className="mx-2 mb-1"
+        />
       )}
       <ComposerToolbar
         className="px-1.5 pb-1"

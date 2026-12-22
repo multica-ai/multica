@@ -9,7 +9,9 @@ describe("Kbd", () => {
     expect(kbd).not.toBeNull();
     expect(kbd.style.fontFeatureSettings).toBe('"case" 1');
     expect(kbd.className).toContain("h-[1.85em]");
-    expect(kbd.className).toContain("in-data-[slot=tooltip-content]:bg-white/10!");
+    expect(kbd.className).toContain("in-data-[slot=tooltip-content]:bg-white/10");
+    expect(kbd.className).toContain("dark:in-data-[slot=tooltip-content]:bg-white/10");
+    expect(kbd.className).not.toContain("!");
   });
 
   it("supports md size and compact padding", () => {
@@ -23,13 +25,15 @@ describe("Kbd", () => {
     expect(kbd.className).toContain("px-[0.42em]");
   });
 
-  it("takes its ink from currentColor inside a primary button", () => {
+  it("takes its ink from currentColor inside a primary button without !important", () => {
     const { container } = render(<Kbd>K</Kbd>);
     const kbd = container.querySelector("[data-slot='kbd']") as HTMLElement;
     const inPrimary = "in-[[data-slot=button][data-variant=default]]";
-    expect(kbd.className).toContain(`${inPrimary}:text-current!`);
-    expect(kbd.className).toContain(`${inPrimary}:bg-current/14!`);
-    expect(kbd.className).toContain(`${inPrimary}:border-current/25!`);
+    expect(kbd.className).toContain(`${inPrimary}:text-current`);
+    expect(kbd.className).toContain(`${inPrimary}:bg-current/14`);
+    expect(kbd.className).toContain(`${inPrimary}:border-current/25`);
+    expect(kbd.className).toContain(`dark:${inPrimary}:shadow-none`);
+    expect(kbd.className).not.toContain("!");
   });
 
   it("renders every optical glyph with proportional em width and shared 16-unit height", () => {

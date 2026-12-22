@@ -163,6 +163,82 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 	return items, nil
 }
 
+const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeepingQuestions :execrows
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+`
+
+type ArchiveInboxByIssueKeepingQuestionsParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// The actor auto-archive (acting on an issue clears your own notifications
+// for it) without the agent_question rows: acting on the issue, even
+// answering one question, does not answer another agent's question. Those
+// rows are archived when their own question is answered (MUL-7067).
+func (q *Queries) ArchiveInboxByIssueKeepingQuestions(ctx context.Context, arg ArchiveInboxByIssueKeepingQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveInboxByIssueKeepingQuestions,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const archiveInboxByIssueTypeAndComment = `-- name: ArchiveInboxByIssueTypeAndComment :many
+UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_type, recipient_id
+`
+
+type ArchiveInboxByIssueTypeAndCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Type        string      `json:"type"`
+	CommentID   string      `json:"comment_id"`
+}
+
+type ArchiveInboxByIssueTypeAndCommentRow struct {
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+}
+
+// Archives one comment's rows of a type, e.g. the agent_question rows of a
+// question once it is answered, leaving other questions on the issue open.
+func (q *Queries) ArchiveInboxByIssueTypeAndComment(ctx context.Context, arg ArchiveInboxByIssueTypeAndCommentParams) ([]ArchiveInboxByIssueTypeAndCommentRow, error) {
+	rows, err := q.db.Query(ctx, archiveInboxByIssueTypeAndComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Type,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveInboxByIssueTypeAndCommentRow{}
+	for rows.Next() {
+		var i ArchiveInboxByIssueTypeAndCommentRow
+		if err := rows.Scan(&i.RecipientType, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE id = $1
@@ -357,7 +433,7 @@ const countUnreadInboxByWorkspace = `-- name: CountUnreadInboxByWorkspace :many
 SELECT newest.workspace_id, count(*) AS count
 FROM (
     SELECT DISTINCT ON (i.workspace_id, COALESCE(i.issue_id, i.id))
-        i.workspace_id, i.read
+        i.workspace_id, i.issue_id, i.recipient_id, i.read, m.role
     FROM inbox_item i
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
@@ -366,28 +442,28 @@ FROM (
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-      -- MUL-8472: issues in private projects the recipient is not a member
-      -- of do not count.
-      AND NOT EXISTS (
-          SELECT 1 FROM issue private_issue
-          JOIN project private_project ON private_project.id = private_issue.project_id
-          WHERE private_issue.id = i.issue_id
-            AND private_project.visibility = 'private'
-            AND NOT EXISTS (
-                SELECT 1 FROM project_member pm
-                WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
-            )
-      )
-      -- MUL-9420: a guest counts only issues in its own projects, so nothing
-      -- outside a project and nothing in a project it is not a member of.
-      AND (m.role <> 'guest' OR EXISTS (
-          SELECT 1 FROM issue guest_issue
-          JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
-          WHERE guest_issue.id = i.issue_id
-      ))
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
+  -- MUL-8472: issues in private projects the recipient is not a member of do
+  -- not count.
+  AND NOT EXISTS (
+      SELECT 1 FROM issue private_issue
+      JOIN project private_project ON private_project.id = private_issue.project_id
+      WHERE private_issue.id = newest.issue_id
+        AND private_project.visibility = 'private'
+        AND NOT EXISTS (
+            SELECT 1 FROM project_member pm
+            WHERE pm.project_id = private_project.id AND pm.user_id = newest.recipient_id
+        )
+  )
+  -- MUL-9420: a guest counts only issues in its own projects, so nothing
+  -- outside a project and nothing in a project it is not a member of.
+  AND (newest.role <> 'guest' OR EXISTS (
+      SELECT 1 FROM issue guest_issue
+      JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = newest.recipient_id
+      WHERE guest_issue.id = newest.issue_id
+  ))
 GROUP BY newest.workspace_id
 `
 
@@ -407,6 +483,14 @@ type CountUnreadInboxByWorkspaceRow struct {
 // member join keeps counts scoped to workspaces the user still belongs to,
 // so a stale item left behind in a workspace the user has since left, or holds
 // a role this build does not know in, cannot light the dot.
+//
+// The visibility checks run after the grouping, on each unread group's newest
+// row, so the issue and project lookups are paid per unread group instead of
+// per active row. That gives the same result only because visibility depends
+// on nothing but the issue, the recipient and the recipient's role in the
+// workspace, which are the same for every row of a group (member is unique per
+// workspace and user). A future check on a per-row column, such as the item's
+// type, has to filter inside the subquery, before DISTINCT ON picks a row.
 func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, recipientID pgtype.UUID) ([]CountUnreadInboxByWorkspaceRow, error) {
 	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, recipientID)
 	if err != nil {
@@ -445,7 +529,8 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
-WHERE (($2::text = 'member' AND EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
 )) OR ($2::text = 'agent' AND EXISTS (
@@ -461,6 +546,7 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 
@@ -488,10 +574,16 @@ type CreateInboxItemParams struct {
 // wakes it. A joining row is the issue's newest, so it carries the issue's
 // return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 // row that held it (HandInboxReturnToRow).
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 // A role this build does not know is no membership (see
 // GetMemberByUserAndWorkspace), so it is sent nothing.
 // MUL-8472: a member outside a private project gets no notification about its
 // issues, whatever their workspace role. Only project members do.
+// MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
+// foreign key used to take. A row for an issue that is being deleted waits for
+// the delete and then is not written, the same quiet skip as a missing
+// recipient.
 func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createInboxItem,
 		arg.WorkspaceID,
@@ -543,7 +635,8 @@ SELECT $1, 'member', $2,
        'issue_snoozed', 'info', $3, $4,
        'system', false, false,
        now(), $5::timestamptz, now(), $5::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = $1
       AND active.recipient_type = 'member'
@@ -551,6 +644,9 @@ WHERE NOT EXISTS (
       AND active.issue_id = $3
       AND active.archived = false
 )
+  -- The FOR KEY SHARE lock the inbox_item.issue_id foreign key used to take
+  -- (MUL-11573); see CreateInboxItem.
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $3 FOR KEY SHARE)
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 
@@ -567,6 +663,8 @@ type CreateSnoozedInboxItemParams struct {
 // concurrent snooze requests cannot insert duplicates; a caller receiving
 // pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 // keeps the initial updates-while-snoozed count at 0.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createSnoozedInboxItem,
 		arg.WorkspaceID,
@@ -600,18 +698,32 @@ func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedI
 	return i, err
 }
 
-const deleteInboxGroup = `-- name: DeleteInboxGroup :execrows
+const deleteInboxGroup = `-- name: DeleteInboxGroup :one
 WITH target AS (
-    SELECT selected.id, selected.workspace_id, selected.recipient_type, selected.recipient_id, selected.type, selected.severity, selected.issue_id, selected.title, selected.body, selected.read, selected.archived, selected.created_at, selected.actor_type, selected.actor_id, selected.details, selected.section, selected.snoozed_until, selected.snoozed_at, selected.returned_at FROM inbox_item selected
-    WHERE selected.id = $1 AND selected.workspace_id = $2
-      AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+    DELETE FROM inbox_item selected
+    WHERE selected.id = $1
+      AND selected.workspace_id IS NOT DISTINCT FROM $2
+      AND selected.recipient_type IS NOT DISTINCT FROM 'member'
+      AND selected.recipient_id IS NOT DISTINCT FROM $3
+    RETURNING selected.issue_id, selected.archived
+), active_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND NOT target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = false AND sibling.id <> $1
+    RETURNING sibling.id
+), archived_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = true AND sibling.id <> $1
+    RETURNING sibling.id
 )
-DELETE FROM inbox_item item USING target
-WHERE item.workspace_id = target.workspace_id
-  AND item.recipient_type = target.recipient_type
-  AND item.recipient_id = target.recipient_id
-  AND item.archived = target.archived
-  AND (item.id = target.id OR item.issue_id = target.issue_id)
+SELECT ((SELECT count(*) FROM target)
+     + (SELECT count(*) FROM active_siblings)
+     + (SELECT count(*) FROM archived_siblings))::bigint AS deleted
 `
 
 type DeleteInboxGroupParams struct {
@@ -623,12 +735,25 @@ type DeleteInboxGroupParams struct {
 // A visible inbox row groups notifications on an issue. Remove that group
 // only in the selected view, so older siblings cannot bring the row back and
 // deleting an active row does not erase its archived history.
+//
+// The selected row goes by primary key and its siblings by recipient and
+// issue, one statement per view so each can use that view's partial index:
+// idx_inbox_active_by_issue or idx_inbox_archived_by_issue (MUL-11578).
+// Matching siblings on the selected row's archived flag, or on its id OR its
+// issue, can use neither index, and the planner then read every row the
+// recipient has in the view, which for the archive is unbounded. The EXISTS
+// gate skips the other view's statement, and both when the row has no issue.
+//
+// The owner check on the selected row uses IS NOT DISTINCT FROM (the columns
+// are NOT NULL, so it means =) to keep it out of index conditions. The planner
+// estimates a recipient's rows at about one, the same as the primary key, and
+// on that tie it can pick idx_inbox_recipient_archived_created and read the
+// recipient's whole history to find one row.
 func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
+	var deleted int64
+	err := row.Scan(&deleted)
+	return deleted, err
 }
 
 const deleteSnoozedReminderByIssue = `-- name: DeleteSnoozedReminderByIssue :execrows
@@ -854,7 +979,16 @@ func (q *Queries) InboxReturnsSettled(ctx context.Context, arg InboxReturnsSettl
 }
 
 const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
-WITH eligible_archived AS MATERIALIZED (
+WITH active_issue AS MATERIALIZED (
+    -- See ListArchivedInboxPage: read once, probed as a hash.
+    SELECT DISTINCT active.issue_id
+    FROM inbox_item active
+    WHERE active.workspace_id = $1
+      AND active.recipient_type = $2
+      AND active.recipient_id = $3
+      AND active.archived = false
+      AND active.issue_id IS NOT NULL
+), eligible_archived AS MATERIALIZED (
     SELECT i.id,
            COALESCE(i.issue_id, i.id) AS group_id,
            i.created_at,
@@ -870,15 +1004,7 @@ WITH eligible_archived AS MATERIALIZED (
       AND ($4::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
-          SELECT 1
-          FROM inbox_item active
-          WHERE active.workspace_id = i.workspace_id
-            AND active.recipient_type = i.recipient_type
-            AND active.recipient_id = i.recipient_id
-            AND active.issue_id = i.issue_id
-            AND active.archived = false
-      ))
+      AND (i.issue_id IS NULL OR i.issue_id NOT IN (SELECT issue_id FROM active_issue))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
            group_id,
@@ -1724,6 +1850,53 @@ func (q *Queries) UnarchiveInboxByIssue(ctx context.Context, arg UnarchiveInboxB
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const unarchiveInboxByIssueTypeAndComment = `-- name: UnarchiveInboxByIssueTypeAndComment :many
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = true
+  AND details->>'comment_id' = $4::text
+RETURNING id, recipient_type, recipient_id
+`
+
+type UnarchiveInboxByIssueTypeAndCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Type        string      `json:"type"`
+	CommentID   string      `json:"comment_id"`
+}
+
+type UnarchiveInboxByIssueTypeAndCommentRow struct {
+	ID            pgtype.UUID `json:"id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+}
+
+// Brings back one comment's rows of a type, e.g. an agent question's rows
+// when its answer is deleted and the question is open again.
+func (q *Queries) UnarchiveInboxByIssueTypeAndComment(ctx context.Context, arg UnarchiveInboxByIssueTypeAndCommentParams) ([]UnarchiveInboxByIssueTypeAndCommentRow, error) {
+	rows, err := q.db.Query(ctx, unarchiveInboxByIssueTypeAndComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.Type,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UnarchiveInboxByIssueTypeAndCommentRow{}
+	for rows.Next() {
+		var i UnarchiveInboxByIssueTypeAndCommentRow
+		if err := rows.Scan(&i.ID, &i.RecipientType, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one

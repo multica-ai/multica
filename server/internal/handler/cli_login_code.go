@@ -40,6 +40,9 @@ import (
 //     seen on a screen share, in a screenshot or in a clipboard history cannot
 //     be redeemed by anyone else.
 //   - A code is redeemed at most once and expires after cliLoginCodeTTL.
+//   - Once a login through a link succeeds, the link mints no more codes for
+//     cliLoginLinkUsedRetention: the page says it was used instead of showing
+//     a code that no CLI holds the verifier for.
 //   - Only a person's own session can mint a code — never an agent or machine
 //     credential, nor a workspace-scoped token — the same rule as
 //     IssueCliToken.
@@ -56,7 +59,14 @@ const cliLoginCodeBytes = 20
 // a code retyped in lower case still matches.
 var cliLoginCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
+// cliLoginLinkUsedRetention is how long a successful login keeps its link
+// from minting new codes. Afterwards the link mints codes again; they still
+// cannot be redeemed, since the verifier left with the CLI that finished.
+const cliLoginLinkUsedRetention = 24 * time.Hour
+
 const invalidCLILoginCodeMessage = "invalid or expired code"
+
+const cliLoginLinkUsedMessage = "this sign-in link has already been used; run multica login --remote again"
 
 // cliLoginRequestBodyLimit caps both request bodies: they carry a 43-character
 // challenge, or a 32-character code and a verifier of at most 128 characters.
@@ -102,19 +112,25 @@ func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	code := cliLoginCodeEncoding.EncodeToString(raw)
 
-	// Keep the table down to live codes. Best effort: a failed sweep only
-	// leaves rows that can no longer be redeemed.
-	if err := h.Queries.DeleteExpiredCLILoginCodes(r.Context()); err != nil {
+	// Keep the table down to live codes and recent used-link markers. Best
+	// effort: a failed sweep only leaves rows that can no longer be redeemed.
+	if err := h.Queries.DeleteExpiredCLILoginCodes(r.Context(), cliLoginLinkUsedRetention.Seconds()); err != nil {
 		slog.Warn("cli-login-code: failed to sweep expired codes", append(logger.RequestAttrs(r), "error", err)...)
 	}
-	if err := h.Queries.CreateCLILoginCode(r.Context(), db.CreateCLILoginCodeParams{
-		CodeHash:      auth.HashToken(code),
-		UserID:        parseUUID(userID),
-		CodeChallenge: challenge,
-		TtlSeconds:    cliLoginCodeTTL.Seconds(),
-	}); err != nil {
+	inserted, err := h.Queries.CreateCLILoginCode(r.Context(), db.CreateCLILoginCodeParams{
+		CodeHash:                 auth.HashToken(code),
+		UserID:                   parseUUID(userID),
+		CodeChallenge:            challenge,
+		TtlSeconds:               cliLoginCodeTTL.Seconds(),
+		ConsumedRetentionSeconds: cliLoginLinkUsedRetention.Seconds(),
+	})
+	if err != nil {
 		slog.Warn("cli-login-code: failed to store code", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to generate code")
+		return
+	}
+	if inserted == 0 {
+		writeError(w, http.StatusGone, cliLoginLinkUsedMessage)
 		return
 	}
 

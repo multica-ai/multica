@@ -312,7 +312,7 @@ export function AutopilotDescriptionBlock({
           }
         }}
         className={cn(
-          "grid motion-reduce:transition-none",
+          "grid grid-cols-1 motion-reduce:transition-none",
           skipTransition
             ? "transition-none"
             : "transition-[grid-template-rows] duration-150 ease-ui-out",
@@ -322,7 +322,7 @@ export function AutopilotDescriptionBlock({
         <div
           data-slot="autopilot-description-body-inner"
           className={cn(
-            "min-h-0",
+            "min-h-0 min-w-0",
             overflowVisible && expanded ? "overflow-visible" : "overflow-hidden",
           )}
         >

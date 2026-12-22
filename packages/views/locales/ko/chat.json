@@ -46,7 +46,14 @@
     "change_project_context": "프로젝트 컨텍스트 변경",
     "remove_project_context": "프로젝트 컨텍스트 제거",
     "no_projects": "아직 프로젝트가 없습니다",
-    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다"
+    "project_context_unsupported": "프로젝트 설명이 적용되지 않습니다 — 이 에이전트의 데몬 업그레이드가 필요합니다",
+    "steer": "끼어들기",
+    "queue": "대기열",
+    "queue_send_tooltip": "대기열에 추가",
+    "run_mode_queue_reason_skill": "명시적 스킬이 포함된 메시지는 현재 실행이 끝난 뒤 새 턴으로 실행됩니다.",
+    "run_mode_queue_reason_unsupported": "지금은 끼어들 수 없습니다. 현재 실행이 끝나면 메시지가 시작됩니다.",
+    "send_failed_copy_hint": "전송에 실패했습니다. 작성 중인 새 초안은 유지되었습니다.",
+    "steer_waiting": "끼어들기 · 읽기 대기 중"
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
@@ -59,7 +66,19 @@
     "remove": "대기열에서 삭제",
     "more": "추가 대기열 작업",
     "fallback": "대기 중인 메시지",
-    "action_failed_toast": "대기 중인 메시지를 업데이트하지 못했습니다"
+    "action_failed_toast": "대기 중인 메시지를 업데이트하지 못했습니다",
+    "finish_draft": "대기 중인 메시지를 편집하기 전에 초안을 보내거나 지우세요.",
+    "edit_waiting": "현재 초안을 보내거나 지우면 대기 중인 메시지가 입력창에 다시 표시됩니다.",
+    "queued_badge": "대기 중",
+    "editing_badge": "입력창에서 편집 중...",
+    "send_now_short": "지금 보내기",
+    "show_more": "{{count}}개 더 보기",
+    "show_less": "접기",
+    "editing_inline_badge": "편집 중",
+    "move_up": "위로 이동",
+    "move_down": "아래로 이동",
+    "save_edit": "저장",
+    "cancel_edit": "취소"
   },
   "message_list": {
     "jump_to_latest": "최신으로 이동",
@@ -104,8 +123,26 @@
     "quick_actions_aria": "추천 후속 질문",
     "quick_actions_regenerate": "제안 다시 생성",
     "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요.",
-    "quick_actions_edit": "수정",
-    "quick_actions_send": "보내기"
+    "replying": "답변 중",
+    "worked_for_steps": "{{elapsed}} 처리 · {{steps}}",
+    "worklog_group_calls_other": "{{count}}회",
+    "retry_action": "다시 시도",
+    "resend_action": "다시 보내기",
+    "expand_message": "전체 보기",
+    "collapse_message": "접기",
+    "thinking": {
+      "worked_for": "{{elapsed}} 동안 작업함",
+      "finished_thinking": "생각 완료",
+      "sources_more": "+{{count}}개 더",
+      "earlier_steps_other": "이전 {{count}}개 단계 보기",
+      "step_search_web": "\"{{query}}\" 검색",
+      "step_search_web_active": "\"{{query}}\" 검색 중",
+      "step_read_files_other": "파일 {{count}}개 확인",
+      "step_read_file": "{{target}} 확인",
+      "step_search_code": "코드 검색 \"{{query}}\"",
+      "step_run_command": "실행 {{command}}",
+      "step_edit_target": "편집 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -257,9 +294,15 @@
     "rename": "이름 변경",
     "delete": "채팅 삭제",
     "archive": "채팅 보관",
-    "unarchive": "채팅 보관 해제"
+    "unarchive": "채팅 보관 해제",
+    "title_menu_hint": "클릭하여 메뉴 열기, 더블클릭하여 이름 변경"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 준비됨",
+    "waiting": "{{name}} 대기 중",
+    "due": "{{time}} 마감",
+    "wake": "지금 깨우기",
+    "wake_failed": "에이전트를 깨울 수 없습니다",
     "panel_title": "웨이크업",
     "panel_empty": "이 대화에는 웨이크업이 없습니다",
     "panel_ended": "최근 종료됨",
@@ -304,6 +347,7 @@
       "check": "주기적 확인"
     },
     "divider": {
+      "manual": "보고하러 돌아옴 · 수동으로 깨움",
       "condition": "보고하러 돌아옴 · 조건 충족",
       "at": "보고하러 돌아옴 · 알림",
       "check": "보고하러 돌아옴 · 확인",
@@ -312,5 +356,12 @@
     },
     "queue_label": "웨이크업: {{title}}",
     "queue_fallback": "웨이크업"
+  },
+  "minimap": {
+    "aria_label": "대화 개요",
+    "heading": "대화 · {{count}}턴",
+    "empty_turn": "메시지",
+    "jump_top": "맨 위로",
+    "jump_bottom": "맨 아래로"
   }
 }

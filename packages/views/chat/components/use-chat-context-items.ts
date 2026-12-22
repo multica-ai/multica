@@ -1,8 +1,9 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
@@ -80,7 +81,11 @@ export function parseCurrentContextRoute(pathname: string, searchParams: URLSear
   return null;
 }
 
-export function useChatContextItems(wsId: string): MentionItem[] {
+function isMissingContext(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+export function useChatContextItems(wsId: string, loadRecent: boolean): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
   const currentRoute = parseCurrentContextRoute(pathname, searchParams);
   const recentEntries = useRecentContextStore(selectRecentContexts(wsId));
@@ -104,9 +109,24 @@ export function useChatContextItems(wsId: string): MentionItem[] {
       ...(entry.type === "issue"
         ? issueDetailOptions(wsId, entry.id)
         : projectDetailOptions(wsId, entry.id)),
+      // Hidden composers stay mounted. Observe in-flight results for cleanup
+      // without starting new reads or detaching the current page from a draft.
+      enabled: loadRecent,
       staleTime: 30_000,
     })),
   });
+
+  // A saved visit can outlive the issue or project, e.g. after deletion
+  // on another device. Only discard it once the shared retry policy has
+  // settled on a 404 for the read bound to this workspace.
+  useEffect(() => {
+    visibleRecentEntries.forEach((entry, index) => {
+      const query = recentQueries[index];
+      if (query?.fetchStatus === "idle" && isMissingContext(query.error)) {
+        useRecentContextStore.getState().forgetContext(wsId, entry);
+      }
+    });
+  }, [recentQueries, visibleRecentEntries, wsId]);
 
   return useMemo(() => {
     const currentItems: MentionItem[] = [];

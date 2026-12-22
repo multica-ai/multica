@@ -46,7 +46,14 @@
     "change_project_context": "更改專案上下文",
     "remove_project_context": "移除專案上下文",
     "no_projects": "還沒有專案",
-    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級"
+    "project_context_unsupported": "專案描述不會生效——該 AI 代理的守護程序版本過舊，需要升級",
+    "steer": "插話",
+    "queue": "排隊",
+    "queue_send_tooltip": "加入佇列",
+    "run_mode_queue_reason_skill": "包含明確 skill 的訊息會在本輪結束後單獨啟動新一輪。",
+    "run_mode_queue_reason_unsupported": "目前暫時無法插話，訊息會在本輪結束後開始。",
+    "send_failed_copy_hint": "傳送失敗，已保留你正在輸入的新草稿。",
+    "steer_waiting": "插話 · 等待讀取"
   },
   "queue": {
     "title_other": "{{count}} 條排隊訊息",
@@ -59,7 +66,19 @@
     "remove": "移除排隊訊息",
     "more": "更多佇列操作",
     "fallback": "排隊訊息",
-    "action_failed_toast": "無法更新排隊訊息"
+    "action_failed_toast": "無法更新排隊訊息",
+    "finish_draft": "請先傳送或清空目前的草稿，再編輯排隊訊息。",
+    "edit_waiting": "送出或清空目前的草稿後，排隊訊息會自動填回輸入框。",
+    "queued_badge": "排隊中",
+    "editing_badge": "正在輸入框中編輯...",
+    "send_now_short": "立即傳送",
+    "show_more": "展開其餘 {{count}} 則",
+    "show_less": "收合",
+    "editing_inline_badge": "編輯中",
+    "move_up": "上移",
+    "move_down": "下移",
+    "save_edit": "儲存",
+    "cancel_edit": "取消"
   },
   "message_list": {
     "jump_to_latest": "跳到最新",
@@ -104,8 +123,26 @@
     "quick_actions_aria": "後續提問建議",
     "quick_actions_regenerate": "重新生成建議",
     "quick_actions_regenerate_failed": "無法重新生成建議，請重試。",
-    "quick_actions_edit": "編輯",
-    "quick_actions_send": "傳送"
+    "replying": "正在回覆",
+    "worked_for_steps": "已處理 {{elapsed}} · {{steps}}",
+    "worklog_group_calls_other": "{{count}} 次",
+    "retry_action": "重試",
+    "resend_action": "重發",
+    "expand_message": "展開全部",
+    "collapse_message": "收合",
+    "thinking": {
+      "worked_for": "已工作 {{elapsed}}",
+      "finished_thinking": "思考完成",
+      "sources_more": "+{{count}} 更多",
+      "earlier_steps_other": "展開較早的 {{count}} 步",
+      "step_search_web": "搜尋 \"{{query}}\"",
+      "step_search_web_active": "正在搜尋 \"{{query}}\"",
+      "step_read_files_other": "查閱 {{count}} 個檔案",
+      "step_read_file": "查閱 {{target}}",
+      "step_search_code": "搜尋程式碼 \"{{query}}\"",
+      "step_run_command": "執行 {{command}}",
+      "step_edit_target": "編輯 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "無標題",
@@ -257,9 +294,15 @@
     "rename": "重新命名會話",
     "delete": "刪除會話",
     "archive": "歸檔會話",
-    "unarchive": "取消歸檔"
+    "unarchive": "取消歸檔",
+    "title_menu_hint": "按一下展開選單，連按兩下重新命名"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 已就緒",
+    "waiting": "還差{{name}}",
+    "due": "{{time}} 截止",
+    "wake": "立即喚醒",
+    "wake_failed": "無法立即喚醒代理程式",
     "panel_title": "喚醒",
     "panel_empty": "這個對話沒有喚醒",
     "panel_ended": "最近結束",
@@ -304,6 +347,7 @@
       "check": "定期檢查"
     },
     "divider": {
+      "manual": "喚醒回報 · 手動喚醒",
       "condition": "喚醒回報 · 條件滿足",
       "at": "喚醒回報 · 到點",
       "check": "喚醒回報 · 檢查",
@@ -312,5 +356,12 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "minimap": {
+    "aria_label": "對話大綱",
+    "heading": "對話大綱 · {{count}} 輪",
+    "empty_turn": "訊息",
+    "jump_top": "回到頂部",
+    "jump_bottom": "跳至底部"
   }
 }

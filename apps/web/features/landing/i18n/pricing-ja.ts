@@ -3,7 +3,6 @@ import type { PricingDict } from "./types";
 export const jaPricingCopy: PricingDict = {
   eyebrow: "料金",
   title: "支払うのはチームの人数分。エージェントは使い放題。",
-  lead: "すべてのプランで、自分のランタイム上のエージェントは無制限です。自分で開始した実行はカウントされません。Claude Code や Codex など、使い慣れたコーディングエージェントをそのまま使えます。",
   launchOffer: { badge: "リリース特典", text: "{date}までに年払いで契約すると初年度 30% オフ" },
   billing: { label: "支払い周期", yearly: "年払い", monthly: "月払い", save: "20% お得" },
   recommended: "おすすめ",
@@ -12,33 +11,25 @@ export const jaPricingCopy: PricingDict = {
   yearlyNote: "月払いの場合 {price}",
   monthlyNote: "年払いの場合は月 {price}",
   firstYear: "初年度は {price}",
+  free: {
+    name: "Free",
+    title: "個人や小規模チームで始めますか？",
+    badge: "Free · ずっと無料",
+    body: "メンバー 2 人まで、エージェント・ランタイム・スクワッド・スキルは無制限。オートパイロット月 200 回、クレジットカード不要。",
+    cta: "無料で始める",
+  },
   plans: {
-    free: {
-      name: "Free",
-      audience: "個人や、これから始める小さなチームに。",
-      cadence: "ずっと無料",
-      cta: "無料で始める",
-      ctaNote: "クレジットカード不要",
-      includes: "含まれるもの",
-      features: [
-        { label: "メンバー 2 人まで" },
-        { label: "エージェント、ランタイム、スクワッド、スキルは無制限" },
-        { label: "タスク、プロジェクト、実行履歴は無制限" },
-        { label: "オートパイロットの実行 月 200 回" },
-        { label: "アプリ呼び出し 月 100 回" },
-        { label: "ファイルストレージ 1 GB" },
-        { label: "利用状況ダッシュボード 30 日分" },
-      ],
-    },
     pro: {
       name: "Pro",
       audience: "毎日リリースするチームのために、制限を外します。",
       cadence: "1 人あたり / 月",
       cta: "始める",
       ctaNote: "いつでも解約可能",
-      includes: "Free のすべてに加えて",
+      includes: "含まれるもの",
       features: [
         { label: "メンバー無制限" },
+        { label: "エージェント、ランタイム、スクワッド、スキルは無制限" },
+        { label: "タスク、プロジェクト、実行履歴は無制限" },
         { label: "オートパイロットの実行 1 人あたり月 1,000 回" },
         { label: "アプリ呼び出し 1 人あたり月 500 回" },
         { label: "1 人あたり 10 GB のストレージ" },
@@ -58,6 +49,7 @@ export const jaPricingCopy: PricingDict = {
         { label: "無料ゲスト最大 50 人" },
         { label: "エージェントとランタイムを特定のメンバーに共有" },
         { label: "チームのアプリアカウント" },
+        { label: "コメントのシークレットスキャン" },
         { label: "オートパイロットの実行 1 人あたり月 3,000 回" },
         { label: "アプリ呼び出し 1 人あたり月 1,500 回" },
         { label: "1 人あたり 100 GB のストレージ" },
@@ -139,6 +131,11 @@ export const jaPricingCopy: PricingDict = {
         title: "セキュリティと管理者",
         rows: [
           { label: "管理者ロール", cells: [true, true, true, true] },
+          {
+            label: "コメントのシークレットスキャン",
+            hint: "コメントに貼られたキーやトークンを検出し、通知またはマスク",
+            cells: [false, false, true, true],
+          },
           { label: "SAML SSO と SCIM", cells: [false, false, false, true] },
           { label: "監査ログ", cells: [false, false, false, true] },
           { label: "データの保持・削除と IP 許可リスト", cells: [false, false, false, true] },
@@ -176,7 +173,7 @@ export const jaPricingCopy: PricingDict = {
       {
         question: "トライアルが終わるとどうなりますか？",
         answer:
-          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。既存のワークスペースも、「請求とプラン」から同じトライアルを始められます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。",
+          "新しいワークスペースでは、クレジットカードなしで Business を 14 日間使えます。既存のワークスペースも、「請求とプラン」から同じトライアルを始められます。終了後はプランを選ぶか、Free に切り替えます。データは削除されず、設定済みの Business の機能はそのまま有効で、アップグレード後に再び変更できます。コメントのシークレットスキャンは、アップグレードするまで停止します。",
       },
       {
         question: "席はどのように請求されますか？",

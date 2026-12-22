@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TaskEnvFileEnv points a daemon-managed `multica` CLI invocation at a private
@@ -69,10 +71,15 @@ type taskEnvFilePayload struct {
 // WriteTaskEnvFile atomically writes the active turn's whitelisted volatile
 // variables to path (mode 0o600).
 func WriteTaskEnvFile(path string, sourceEnv map[string]string) error {
-	filtered := make(map[string]string, len(TaskEnvVolatileKeys))
+	filtered := make(map[string]string, len(TaskEnvVolatileKeys)+1)
 	for _, key := range TaskEnvVolatileKeys {
 		if val, ok := sourceEnv[key]; ok && val != "" {
 			filtered[key] = val
+		}
+	}
+	if isManagedGHEnv(sourceEnv) {
+		if val := strings.TrimSpace(sourceEnv["GH_TOKEN"]); val != "" {
+			filtered["GH_TOKEN"] = val
 		}
 	}
 	return writeTaskEnvFilePayload(path, taskEnvFilePayload{
@@ -171,9 +178,10 @@ func ApplyTaskEnvFileOverlay() error {
 // and temp-directory variables are repointed to sessionTempDir so they outlive
 // Task 1's per-task temp directory cleanup.
 func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDir string) map[string]string {
+	managedGH := isManagedGHEnv(baseEnv)
 	out := make(map[string]string, len(baseEnv)+2)
 	for k, v := range baseEnv {
-		if IsTaskEnvVolatileKey(k) {
+		if IsTaskEnvVolatileKey(k) || (managedGH && isManagedGHBlockedHostKey(strings.ToUpper(k))) {
 			continue
 		}
 		out[k] = v
@@ -189,4 +197,33 @@ func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDi
 		}
 	}
 	return out
+}
+
+// prepareWarmSessionDir creates a pooled session's private directory: a tmp
+// subdirectory that outlives the first task's per-task temp dir and the task
+// env overlay file. It returns the env the pooled child must start with. The
+// directory is created under util.CanonicalTempDir so the child's TMPDIR uses
+// the same long-name spelling as the daemon's per-task TMPDIR on Windows
+// (#12853).
+func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, taskEnvFile string, childEnv map[string]string, err error) {
+	sessionDir, err = os.MkdirTemp(util.CanonicalTempDir(), "multica-"+provider+"-warm-*")
+	if err != nil {
+		return "", "", nil, fmt.Errorf("create warm %s session dir: %w", provider, err)
+	}
+	sessionTempDir := filepath.Join(sessionDir, "tmp")
+	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("create warm %s temp dir: %w", provider, err)
+	}
+	taskEnvFile = filepath.Join(sessionDir, "task-env.json")
+	if err := WriteTaskEnvFile(taskEnvFile, env); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, fmt.Errorf("write warm %s task env overlay: %w", provider, err)
+	}
+	childEnv = PreparePooledChildEnv(env, taskEnvFile, sessionTempDir)
+	if err := prepareWarmGHShim(sessionDir, env, childEnv); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, err
+	}
+	return sessionDir, taskEnvFile, childEnv, nil
 }

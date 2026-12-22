@@ -19,7 +19,7 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 | **优先级** | `urgent`、`high`、`medium`、`low` 或 `none`。 |
 | **负责人（lead）** | 成员或智能体，表示谁负责协调项目。 |
 | **访问权限** | 整个工作区，或仅项目成员。见[私有项目](#private-projects)。 |
-| **开始和截止日期** | 项目计划的时间范围。 |
+| **开始和截止日期** | 项目计划的时间范围。在网页端或桌面端，可以从日历选日期，也可以在上方输入 `下周五`，核对预览后按回车。 |
 | **任务和进度** | 项目中的工作及其完成比例。 |
 | **资源** | 关联的 GitHub 仓库或指定电脑上的本地目录。 |
 | **工作流** | 任务经过哪些步骤，以及每一步由谁接手。 |
@@ -82,6 +82,10 @@ import { ProjectDemo } from "@/components/demos/project-demo";
 ## 私有项目 [#private-projects]
 
 项目的**访问权限**分为**整个工作区**和**仅项目成员**两种。私有项目及其中的任务、评论和附件，只有成员名单里的人能看到。对其他人来说，它不会出现在列表和搜索中，打开链接也会显示不存在。
+
+<Callout type="info">
+**Multica Cloud**：私有项目需要 Business 套餐。没有 Business 时，已有的私有项目照常可用，也可以移除成员或改回**整个工作区**，但不能把项目改为私有，也不能往名单里加人。见[套餐与计费](/billing#business-features)。
+</Callout>
 
 ### 谁能看到私有项目
 

@@ -3,7 +3,6 @@ import type { PricingDict } from "./types";
 export const zhPricingCopy: PricingDict = {
   eyebrow: "定价",
   title: "按团队成员付费，智能体随便用。",
-  lead: "每个套餐都可以在自己的运行时上使用不限数量的智能体，你自己发起的运行从不计数。Claude Code、Codex 或任何你已经在用的编码智能体都可以接入。",
   launchOffer: { badge: "发布优惠", text: "{date}前订阅年付，首年 7 折" },
   billing: { label: "付费周期", yearly: "年付", monthly: "月付", save: "省 20%" },
   recommended: "推荐",
@@ -12,33 +11,25 @@ export const zhPricingCopy: PricingDict = {
   yearlyNote: "按月付费 {price}",
   monthlyNote: "按年付费每月 {price}",
   firstYear: "首年 {price}",
+  free: {
+    name: "Free",
+    title: "个人或 2 人小团队起步？",
+    badge: "Free · 永久免费",
+    body: "支持最多 2 位成员，不限智能体、运行时、小队与 skill，含每月 200 次自动化运行，无需绑卡。",
+    cta: "免费开始",
+  },
   plans: {
-    free: {
-      name: "Free",
-      audience: "适合个人和刚起步的小团队。",
-      cadence: "永久免费",
-      cta: "免费开始",
-      ctaNote: "不需要绑卡",
-      includes: "包含",
-      features: [
-        { label: "最多 2 位成员" },
-        { label: "智能体、运行时、小队和技能不限数量" },
-        { label: "任务、项目和运行记录不限" },
-        { label: "每月 200 次自动化运行" },
-        { label: "每月 100 次应用调用" },
-        { label: "1 GB 文件存储" },
-        { label: "统计看板最近 30 天" },
-      ],
-    },
     pro: {
       name: "Pro",
       audience: "去掉限制，适合每天都在交付的团队。",
       cadence: "每人每月",
       cta: "开始使用",
       ctaNote: "随时可以取消",
-      includes: "Free 的全部功能，以及",
+      includes: "包含",
       features: [
         { label: "成员不限" },
+        { label: "智能体、运行时、小队和 skill 不限数量" },
+        { label: "任务、项目和运行记录不限" },
         { label: "每人每月 1,000 次自动化运行" },
         { label: "每人每月 500 次应用调用" },
         { label: "每人 10 GB 存储" },
@@ -58,6 +49,7 @@ export const zhPricingCopy: PricingDict = {
         { label: "最多 50 位免费访客" },
         { label: "按成员分配智能体和运行时" },
         { label: "团队应用账号" },
+        { label: "评论敏感信息扫描" },
         { label: "每人每月 3,000 次自动化运行" },
         { label: "每人每月 1,500 次应用调用" },
         { label: "每人 100 GB 存储" },
@@ -139,6 +131,7 @@ export const zhPricingCopy: PricingDict = {
         title: "安全和管理员",
         rows: [
           { label: "管理员角色", cells: [true, true, true, true] },
+          { label: "评论敏感信息扫描", hint: "发现评论中粘贴的密钥和令牌，提醒或自动脱敏", cells: [false, false, true, true] },
           { label: "SAML 单点登录和 SCIM", cells: [false, false, false, true] },
           { label: "审计日志", cells: [false, false, false, true] },
           { label: "数据保留、删除和 IP 白名单", cells: [false, false, false, true] },
@@ -174,7 +167,7 @@ export const zhPricingCopy: PricingDict = {
       {
         question: "试用结束后会怎样？",
         answer:
-          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。",
+          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。评论敏感信息扫描会暂停，升级后恢复。",
       },
       {
         question: "席位怎么计费？",

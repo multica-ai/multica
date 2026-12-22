@@ -320,11 +320,13 @@ describe("canEditComment / canDeleteComment", () => {
       true,
     );
   });
-  it("allows workspace admin to edit someone else's comment", () => {
+  it("denies workspace admin editing someone else's comment", () => {
     const c = makeComment({ author_id: ALICE });
-    expect(canEditComment(c, { userId: BOB, role: "admin" }).allowed).toBe(
-      true,
-    );
+    for (const role of ["admin", "owner"] as const) {
+      const d = canEditComment(c, { userId: BOB, role });
+      expect(d.allowed).toBe(false);
+      expect(d.reason).toBe("not_resource_owner");
+    }
   });
   it("denies non-author non-admin", () => {
     const c = makeComment({ author_id: ALICE });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { useResolveAutoArchivePrompt } from "@multica/core/notification-preferences/mutations";
@@ -9,9 +9,11 @@ import {
   autoArchivePreferences,
   type AutoArchivePreset,
 } from "@multica/core/notification-preferences/auto-archive-presets";
+import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { NotificationPreferences } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
+import { cardVariants } from "@multica/ui/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +27,7 @@ import { toast } from "sonner";
 import { useT } from "../../i18n";
 
 const PROMPT_ORDER: readonly AutoArchivePreset[] = ["handled", "completed", "never"];
+const AUTO_ARCHIVE_DIALOG_ID = "auto-archive-prompt";
 
 /**
  * Asks a member who archived notifications before auto-archive changed which
@@ -52,11 +55,21 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
     });
   };
 
+  const open = active && !answered && data?.auto_archive_prompt === true;
+
+  useEffect(() => {
+    useSessionPromptStore.getState().setDialogOpen(AUTO_ARCHIVE_DIALOG_ID, open);
+  }, [open]);
+  useEffect(
+    () => () => useSessionPromptStore.getState().setDialogOpen(AUTO_ARCHIVE_DIALOG_ID, false),
+    [],
+  );
+
   return (
     <Dialog
-      open={active && !answered && data?.auto_archive_prompt === true}
-      onOpenChange={(open) => {
-        if (!open) answer({});
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) answer({});
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -79,8 +92,8 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                 aria-checked={selected}
                 onClick={() => setChoice(preset)}
                 className={cn(
-                  "flex flex-col gap-1 rounded-lg border border-border px-3 py-2.5 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50",
-                  selected && "border-primary ring-1 ring-primary hover:bg-transparent",
+                  cardVariants({ size: "sm", interactive: true, selected }),
+                  "gap-1 px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
                 )}
               >
                 <span className="flex items-center gap-2 text-body font-medium">
@@ -95,7 +108,7 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                   </span>
                   {tSettings(($) => $.notifications.leaving.auto_presets[preset])}
                   {preset === "handled" && (
-                    <Badge variant="secondary">
+                    <Badge variant="neutral" size="sm">
                       {tSettings(($) => $.notifications.leaving.auto_recommended)}
                     </Badge>
                   )}

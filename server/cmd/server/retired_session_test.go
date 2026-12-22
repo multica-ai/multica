@@ -6,6 +6,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,7 +27,7 @@ func newPoisonTestChatSession(t *testing.T, agentID, runtimeID, title string) st
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-		testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 	})
 	return chatSessionID
 }

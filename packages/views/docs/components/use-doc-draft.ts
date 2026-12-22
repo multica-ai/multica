@@ -177,10 +177,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
     }, 1500);
     return () => clearTimeout(timer);
   }, [enabled, draft, dirty, status]);
-  const change = (patch: Partial<Pick<DocDraft, "title" | "content">>) => {
+  const change = (patch: Partial<Pick<DocDraft, "title" | "content">>, base = latestDoc) => {
     if (!inScope()) return;
     const current =
-      useDocDraftStore.getState().draft.entries[key] ?? fromDoc(latestDoc);
+      useDocDraftStore.getState().draft.entries[key] ?? fromDoc(base);
     if (patch.title !== undefined) typedTitle.current = null;
     setDocDraft(key, { ...current, ...patch });
     // Saving resumes with the next edit, which may have shortened the doc.

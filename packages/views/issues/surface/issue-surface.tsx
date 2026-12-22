@@ -13,8 +13,11 @@ import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
-import { useQuery } from "@tanstack/react-query";
-import { workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
+import { hashKey, useQuery } from "@tanstack/react-query";
+import {
+  workspaceWaitingSummariesOptions,
+  workspaceWakeupSummariesOptions,
+} from "@multica/core/issues/wakeups";
 import {
   useViewStore,
   ViewStoreProvider,
@@ -80,6 +83,12 @@ interface IssueSurfaceComponentProps extends IssueSurfaceProps {
   showClientEmpty?: (context: IssueSurfaceRenderContext) => boolean;
   batchToolbar?: "always" | "list" | "never";
   contentClassName?: string;
+  /** Compact right-pane density for ListView / ListRow (hides secondary columns
+   *  and hides empty status groups). */
+  compact?: boolean;
+  /** Skip mounting an inner IssuePeekHost so an enclosing host (such as
+   *  ProjectWorkbench) owns in-place issue peek without context shadowing. */
+  externalPeekHost?: boolean;
 }
 
 /** An explicit, caller-owned store bypasses saved views and persisted surfaces. */
@@ -109,6 +118,8 @@ export function IssueSurface({
   showClientEmpty,
   batchToolbar = "always",
   contentClassName,
+  compact = false,
+  externalPeekHost = false,
 }: IssueSurfaceComponentProps) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
@@ -214,6 +225,8 @@ export function IssueSurface({
           showClientEmpty={showClientEmpty}
           batchToolbar={batchToolbar}
           contentClassName={contentClassName}
+          compact={compact}
+          externalPeekHost={externalPeekHost}
         />
       </ViewBaselineProvider>
     </ViewStoreProvider>
@@ -259,6 +272,8 @@ function IssueSurfaceContent({
   showClientEmpty,
   batchToolbar,
   contentClassName,
+  compact = false,
+  externalPeekHost = false,
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
@@ -268,6 +283,7 @@ function IssueSurfaceContent({
   // Realtime refreshes the summary on wakeup activity, run ends and status
   // changes; the slow poll only catches what changes without them.
   useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
+  useQuery({ ...workspaceWaitingSummariesOptions(workspaceId), refetchInterval: 60_000 });
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
@@ -308,6 +324,10 @@ function IssueSurfaceContent({
     () => ({ controller, issues, canCreate }),
     [controller, issues, canCreate],
   );
+  const listQuerySignature = useMemo(
+    () => hashKey([controller.tableQuerySpec]),
+    [controller.tableQuerySpec],
+  );
   const openCreateIssue = useCallback(
     (defaults?: IssueCreateDefaults) => {
       controller.openCreateIssue(defaults);
@@ -324,25 +344,8 @@ function IssueSurfaceContent({
       controller.viewMode === "list" ||
       controller.viewMode === "table");
 
-  return (
-    <IssueSurfaceActionsProvider actions={controller.actions}>
-      {/* One shared right-click menu for every card/row this surface renders
-          — see IssueContextMenuProvider. Inside the actions provider so the
-          singleton's useIssueActions routes updates through surface
-          actions. */}
-      <IssueContextMenuProvider>
-      <IssueSurfaceSelectionProvider selection={controller.selection}>
-      <ColumnStatusesProvider statuses={controller.columnStatuses}>
-        <div className="relative flex min-h-0 flex-1 flex-col">
-        {renderHeader?.(renderContext)}
-        {/* Every view opens the side peek on Shift+Click. The host wraps the
-            loading and empty states too, so a view switch that briefly shows
-            a skeleton keeps the peek open. */}
-        <IssuePeekHost>
-        {/* A failed filter dependency precedes loading/empty/content on
-            purpose. Row fetching is suspended while it is down, so every
-            branch below would render an unexplained empty surface with no way
-            out. */}
+  const surfaceBody = (
+    <>
         {controller.filterDependencyError ? (
           <FilterDependencyErrorState
             kind={controller.filterDependencyError.kind}
@@ -420,6 +423,9 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
+                compact={compact}
+                querySignature={listQuerySignature}
+                isRefreshing={controller.isRefreshing}
                 onMoveIssue={controller.moveIssue}
                 onCreateIssue={canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination!}
@@ -457,9 +463,27 @@ function IssueSurfaceContent({
           </div>
           </IssueCursorProvider>
         )}
-        </IssuePeekHost>
+    </>
+  );
+
+  return (
+    <IssueSurfaceActionsProvider actions={controller.actions}>
+      {/* One shared right-click menu for every card/row this surface renders
+          — see IssueContextMenuProvider. Inside the actions provider so the
+          singleton's useIssueActions routes updates through surface
+          actions. */}
+      <IssueContextMenuProvider>
+      <IssueSurfaceSelectionProvider selection={controller.selection}>
+      <ColumnStatusesProvider statuses={controller.columnStatuses}>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        {renderHeader?.(renderContext)}
+        {/* Every view opens the side peek on Shift+Click. The host wraps the
+            loading and empty states too, so a view switch that briefly shows
+            a skeleton keeps the peek open. */}
+        {externalPeekHost ? surfaceBody : <IssuePeekHost>{surfaceBody}</IssuePeekHost>}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
+            compact={compact}
             issues={
               controller.viewMode === "table" ? tableLoadedIssues : issues
             }

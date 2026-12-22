@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestStripSkillsConfigEntries(t *testing.T) {
@@ -195,5 +197,179 @@ func TestSanitizeCopiedCodexConfigMissingFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.toml")
 	if err := sanitizeCopiedCodexConfig(missing); err != nil {
 		t.Errorf("missing file should be a no-op, got error: %v", err)
+	}
+}
+
+func TestStripCodexMcpServerEntries(t *testing.T) {
+	t.Parallel()
+
+	in := `model = "gpt-5.4"
+mcp_servers = { inline_srv = { command = "inline" } }
+mcp_servers.dotted.command = "dotted"
+
+[model_providers.custom]
+name = "custom"
+note = '''
+[mcp_servers.fake_inside_string]
+command = "must-stay"
+'''
+
+[mcp_servers.github]
+command = "npx"
+args = ["-y", "github-mcp"]
+
+[mcp_servers.github.env]
+GITHUB_TOKEN = "secret"
+
+[mcp_servers."quoted.server"]
+url = "https://mcp.example.com"
+
+[profiles.default]
+model = "o3"
+
+[mcp_servers]
+bare = { command = "bare-cmd" }
+`
+
+	got := string(stripCodexMcpServerEntries([]byte(in)))
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("stripped config is not valid TOML: %v\n---\n%s", err, got)
+	}
+	if _, hasMcp := parsed["mcp_servers"]; hasMcp {
+		t.Fatalf("mcp_servers leaked after strip: %#v\n---\n%s", parsed["mcp_servers"], got)
+	}
+	if parsed["model"] != "gpt-5.4" {
+		t.Errorf("model = %v, want gpt-5.4", parsed["model"])
+	}
+	if _, ok := parsed["model_providers"]; !ok {
+		t.Errorf("model_providers table dropped unexpectedly\n---\n%s", got)
+	}
+	if _, ok := parsed["profiles"]; !ok {
+		t.Errorf("profiles table dropped unexpectedly\n---\n%s", got)
+	}
+	if !strings.Contains(got, "[mcp_servers.fake_inside_string]") {
+		t.Errorf("literal string inside unrelated table must be preserved\n---\n%s", got)
+	}
+}
+
+func TestStripCodexPersonalInstructions(t *testing.T) {
+	t.Parallel()
+
+	in := `model = "gpt-5.4"
+model_catalog_json = "catalog.json"
+model_instructions_file = "personal-model.md"
+experimental_instructions_file = "personal-legacy.md"
+developer_instructions = """
+Always write a 5-section plan before answering.
+Never skip personal style rules.
+"""
+base_instructions = '''
+Personal base instructions line 1
+Personal base instructions line 2
+'''
+instructions = "legacy inline personal instructions"
+
+[profiles.default]
+model = "o3"
+model_instructions_file = "profile-instructions.md"
+developer_instructions = "Profile personal instructions"
+`
+
+	got := string(stripCodexMcpServerEntries([]byte(in)))
+	var parsed map[string]any
+	if err := toml.Unmarshal([]byte(got), &parsed); err != nil {
+		t.Fatalf("stripped config is not valid TOML: %v\n---\n%s", err, got)
+	}
+	for _, banned := range []string{
+		"model_instructions_file",
+		"experimental_instructions_file",
+		"developer_instructions",
+		"base_instructions",
+		"instructions",
+	} {
+		if _, found := parsed[banned]; found {
+			t.Errorf("root key %q leaked after strip:\n%s", banned, got)
+		}
+	}
+	if parsed["model"] != "gpt-5.4" {
+		t.Errorf("model = %v, want gpt-5.4", parsed["model"])
+	}
+	if parsed["model_catalog_json"] != "catalog.json" {
+		t.Errorf("model_catalog_json = %v, want catalog.json", parsed["model_catalog_json"])
+	}
+	profiles, _ := parsed["profiles"].(map[string]any)
+	defProf, _ := profiles["default"].(map[string]any)
+	if defProf["model"] != "o3" {
+		t.Errorf("profiles.default.model = %v, want o3", defProf["model"])
+	}
+	for _, banned := range []string{"model_instructions_file", "developer_instructions"} {
+		if _, found := defProf[banned]; found {
+			t.Errorf("profiles.default.%s leaked after strip:\n%s", banned, got)
+		}
+	}
+}
+
+func TestStripCodexPersonalInstructionsInlineTables(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "root profiles inline table",
+			in: `profile = "work"
+profiles = { work = { model = "o3", model_instructions_file = "personal.md", developer_instructions = "secret dev", base_instructions = "secret base", mcp_servers = { g = { command = "x" } } }, fast = { model = "gpt-5" } }
+`,
+		},
+		{
+			name: "section [profiles] with single-line inline table entry",
+			in: `profile = "work"
+
+[profiles]
+work = { model = "o3", experimental_instructions_file = "legacy.md", developer_instructions = "secret dev" }
+fast = { model = "gpt-5" }
+`,
+		},
+		{
+			name: "dotted profiles.work inline table",
+			in: `profile = "work"
+profiles.work = { model = "o3", model_instructions_file = "personal.md", instructions = "secret inline" }
+profiles.fast = { model = "gpt-5" }
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := string(stripCodexMcpServerEntries([]byte(tc.in)))
+			var parsed map[string]any
+			if err := toml.Unmarshal([]byte(got), &parsed); err != nil {
+				t.Fatalf("stripped config is not valid TOML: %v\n---\n%s", err, got)
+			}
+			profiles, _ := parsed["profiles"].(map[string]any)
+			work, _ := profiles["work"].(map[string]any)
+			fast, _ := profiles["fast"].(map[string]any)
+			if work["model"] != "o3" {
+				t.Errorf("profiles.work.model = %v, want o3\n---\n%s", work["model"], got)
+			}
+			if fast["model"] != "gpt-5" {
+				t.Errorf("profiles.fast.model = %v, want gpt-5\n---\n%s", fast["model"], got)
+			}
+			for _, banned := range []string{
+				"model_instructions_file",
+				"experimental_instructions_file",
+				"developer_instructions",
+				"base_instructions",
+				"instructions",
+				"mcp_servers",
+			} {
+				if _, found := work[banned]; found {
+					t.Errorf("profiles.work.%s leaked after strip:\n%s", banned, got)
+				}
+			}
+		})
 	}
 }

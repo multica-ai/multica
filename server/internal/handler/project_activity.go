@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -14,20 +15,6 @@ const (
 	projectActivityDefaultLimit = 30
 	projectActivityMaxLimit     = 100
 )
-
-// projectActivityActions are the issue activities a project feed shows: the
-// changes a person following the project acts on. Description autosaves, run
-// bookkeeping and squad evaluations stay on the issue's own timeline.
-var projectActivityActions = []string{
-	"created",
-	"status_changed",
-	"assignee_changed",
-	"priority_changed",
-	"start_date_changed",
-	"due_date_changed",
-	"title_changed",
-	"duplicate_marked",
-}
 
 // ProjectActivityEntry is one activity on an issue in the project, with the
 // issue it happened on.
@@ -84,10 +71,14 @@ func (h *Handler) ListProjectActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, projectActivityMaxLimit)
 	}
+	// The actions the feed shows are listed in the query itself, matching its
+	// partial index. An infinite upper bound gives the first page the same
+	// indexed tuple comparison as later pages.
 	params := db.ListProjectActivityParams{
 		WorkspaceID: wsUUID,
 		ProjectID:   project.ID,
-		Actions:     projectActivityActions,
+		BeforeAt:    pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true},
+		BeforeID:    project.ID,
 		RowLimit:    int32(limit + 1),
 	}
 	if before := strings.TrimSpace(r.URL.Query().Get("before")); before != "" {

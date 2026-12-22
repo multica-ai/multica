@@ -305,6 +305,7 @@ function UrlForm({
             placeholder="https://clawhub.ai/owner/skill"
             className="font-mono text-body"
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") submit();
             }}
           />

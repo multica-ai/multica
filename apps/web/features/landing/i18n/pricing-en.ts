@@ -3,7 +3,6 @@ import type { PricingDict } from "./types";
 export const enPricingCopy: PricingDict = {
   eyebrow: "Pricing",
   title: "Pay for your team. Run as many agents as you like.",
-  lead: "Every plan includes unlimited agents on your own runtimes, and runs you start yourself are never counted. Bring Claude Code, Codex, or any coding agent you already use.",
   launchOffer: { badge: "Launch offer", text: "30% off your first year on annual plans, until {date}" },
   billing: { label: "Billing period", yearly: "Yearly", monthly: "Monthly", save: "Save 20%" },
   recommended: "Recommended",
@@ -12,33 +11,25 @@ export const enPricingCopy: PricingDict = {
   yearlyNote: "{price} if billed monthly",
   monthlyNote: "{price} / month if billed yearly",
   firstYear: "{price} in your first year",
+  free: {
+    name: "Free",
+    title: "Just getting started?",
+    badge: "Free · $0 forever",
+    body: "Up to 2 members with unlimited agents, runtimes, squads, skills, and 200 autopilot runs / month — no credit card required.",
+    cta: "Start for free",
+  },
   plans: {
-    free: {
-      name: "Free",
-      audience: "For individuals and small teams getting started.",
-      cadence: "forever",
-      cta: "Get started",
-      ctaNote: "No credit card required",
-      includes: "Includes",
-      features: [
-        { label: "Up to 2 members" },
-        { label: "Unlimited agents, runtimes, squads, and skills" },
-        { label: "Unlimited issues, projects, and run history" },
-        { label: "200 autopilot runs / month" },
-        { label: "100 app calls / month" },
-        { label: "1 GB file storage" },
-        { label: "30-day usage dashboard" },
-      ],
-    },
     pro: {
       name: "Pro",
       audience: "Remove the limits for teams that ship every day.",
       cadence: "per member / month",
       cta: "Get started",
       ctaNote: "Cancel anytime",
-      includes: "Everything in Free, plus",
+      includes: "Includes",
       features: [
         { label: "Unlimited members" },
+        { label: "Unlimited agents, runtimes, squads, and skills" },
+        { label: "Unlimited issues, projects, and run history" },
         { label: "1,000 autopilot runs / member / month" },
         { label: "500 app calls / member / month" },
         { label: "10 GB storage per member" },
@@ -58,6 +49,7 @@ export const enPricingCopy: PricingDict = {
         { label: "Up to 50 free guests" },
         { label: "Agent and runtime access for specific members" },
         { label: "Team app accounts" },
+        { label: "Comment secret scanning" },
         { label: "3,000 autopilot runs / member / month" },
         { label: "1,500 app calls / member / month" },
         { label: "100 GB storage per member" },
@@ -139,6 +131,11 @@ export const enPricingCopy: PricingDict = {
         title: "Security and admin",
         rows: [
           { label: "Admin roles", cells: [true, true, true, true] },
+          {
+            label: "Comment secret scanning",
+            hint: "Flags or redacts keys and tokens pasted into comments",
+            cells: [false, false, true, true],
+          },
           { label: "SAML SSO and SCIM", cells: [false, false, false, true] },
           { label: "Audit log", cells: [false, false, false, true] },
           { label: "Data retention, deletion, and IP allowlist", cells: [false, false, false, true] },
@@ -176,7 +173,7 @@ export const enPricingCopy: PricingDict = {
       {
         question: "What happens when the trial ends?",
         answer:
-          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading.",
+          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading. Comment secret scanning pauses until you upgrade.",
       },
       {
         question: "How are seats billed?",

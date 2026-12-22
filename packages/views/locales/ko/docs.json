@@ -68,6 +68,7 @@
     "save_failed": "저장 안 됨 · 다시 시도",
     "retry": "다시 시도",
     "conflict": "{{name}}님이 수정했습니다. 초안이 보존됩니다. 다시 불러와 계속하세요.",
+    "solo_long": "문서가 {{max}}자를 초과해 실시간 공동 편집이 꺼졌습니다. 계속 편집하고 저장할 수 있습니다.",
     "too_long": "문서는 최대 {{max}}자까지 쓸 수 있습니다(현재 {{actual}}자). 줄이기 전까지 변경 사항이 저장되지 않습니다.",
     "too_long_uncounted": "문서는 최대 {{max}}자까지 쓸 수 있습니다. 줄이기 전까지 변경 사항이 저장되지 않습니다.",
     "reload": "최신 버전 불러오기",
@@ -84,7 +85,8 @@
     "current": "현재",
     "restore": "이 버전 복원",
     "loading": "불러오는 중...",
-    "from_discussion": "댓글에서: {{quote}}"
+    "from_discussion": "댓글에서: {{quote}}",
+    "from_doc_discussion": "문서 댓글에서"
   },
   "not_found": {
     "title": "문서를 찾을 수 없습니다",
@@ -104,6 +106,9 @@
     "quote_changed": "원문 변경됨",
     "reply_placeholder": "답글 또는 @ 멘션…",
     "new_placeholder": "댓글을 추가하거나 @로 멘션하세요...",
+    "doc_placeholder": "이 문서에 댓글을 남기거나 @로 멘션하세요...",
+    "clear_quote": "인용 제거",
+    "doc_comment_label": "문서 댓글",
     "submit": "댓글",
     "reply": "답글",
     "cancel": "취소",
@@ -112,12 +117,13 @@
     "delete": "댓글 삭제",
     "resolved_by": "{{name}} 님이 해결함",
     "replies_other": "답글 {{count}}개",
-    "empty_open": "미해결 댓글이 없습니다. 텍스트를 선택하고 '댓글'을 눌러 시작하세요.",
+    "empty_open": "아직 미해결 댓글이 없습니다. 아래에서 문서 전체에 댓글을 남기거나 본문을 선택해 댓글을 시작하세요.",
     "empty_resolved": "해결된 댓글이 없습니다.",
     "errors": {
       "save": "댓글을 게시하지 못했습니다",
       "delete": "댓글을 삭제하지 못했습니다",
-      "resolve": "댓글을 업데이트할 수 없습니다"
+      "resolve": "댓글을 업데이트할 수 없습니다",
+      "quote_limit": "한 번에 최대 {{count}}자까지 선택할 수 있습니다."
     },
     "run_waiting_retry": "재시도 대기 중"
   },
@@ -145,7 +151,7 @@
       },
       "agents": {
         "title": "@에이전트로 이어서 작성",
-        "description": "문장을 선택해 댓글을 달고 에이전트를 @멘션하면 토론에서 답하고 문서도 직접 수정합니다."
+        "description": "문서 전체나 선택한 문장에 댓글을 달고 에이전트를 @멘션하면 토론에서 답하고 문서도 직접 수정합니다."
       },
       "history": {
         "title": "모든 변경을 되돌릴 수 있습니다",

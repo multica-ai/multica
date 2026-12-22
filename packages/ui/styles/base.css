@@ -37,6 +37,35 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Crisp 1-physical-pixel outer hairline on 2x+ Retina displays, falling back
+ * to 1px on standard-DPI screens so the line never drops below a device pixel.
+ * Composes with Tailwind's shadow utilities (`--tw-shadow`) so themes setting
+ * `--page-shadow` still paint their shadow beside the hairline. */
+@utility ring-hairline {
+  --tw-ring-shadow: 0 0 0 1px var(--tw-ring-color, currentcolor);
+  box-shadow:
+    var(--tw-inset-shadow),
+    var(--tw-inset-ring-shadow),
+    var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow),
+    var(--tw-shadow);
+  @media (min-resolution: 2dppx) {
+    --tw-ring-shadow: 0 0 0 0.5px var(--tw-ring-color, currentcolor);
+  }
+}
+
+/* Crisp 1-physical-pixel structural dividers on 2x+ Retina displays for the
+ * main shell boundaries (sidebar/list column edge, page header rule). */
+@media (min-resolution: 2dppx) {
+  [data-mc="sidebar"] > div,
+  [data-slot="list-column"] > div {
+    border-right-width: 0.5px;
+  }
+  [data-mc="page-header"] {
+    border-bottom-width: 0.5px;
+  }
+}
+
 /* Z-index layer tokens from packages/ui/styles/tokens.css. */
 @utility z-sticky {
   z-index: var(--z-sticky);
@@ -67,6 +96,31 @@
   syntax: "<color>";
   inherits: true;
   initial-value: transparent;
+}
+
+/* Stable vertical scrollbar gutter with inline-end inset compensation for
+ * scrollable panels and lists whose visual edge padding is `--sb-pad` (default
+ * 0.5rem / 8px). On fine-pointer WebKit/Blink, `*::-webkit-scrollbar` allocates
+ * a classic 10px track (`--sb-gutter`) even while the thumb rests transparent;
+ * without `scrollbar-gutter: stable`, toggling collapsible sections across the
+ * overflow boundary shifts content width by 10px. Trimming inline-end padding
+ * down to a 2px floor keeps focus rings unclipped inside the scrollport, leaves
+ * 4px clear of the 6px capsule thumb, and avoids a lopsided 18px right gap. On
+ * coarse-pointer / overlay-scrollbar platforms (`--sb-gutter: 0px`), padding
+ * stays symmetric at `--sb-pad`. */
+@utility scrollbar-gutter-panel {
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--sb-pad, 0.5rem);
+  padding-inline-end: max(0.125rem, calc(var(--sb-pad, 0.5rem) - var(--sb-gutter)));
+}
+
+/* Matches `PanelHeader`'s 28px trailing action centre to a 24px `PanelSection`
+ * action inside `scrollbar-gutter-panel` for standard overlay (`--sb-gutter:
+ * 0px` → 24px) and fine-pointer WebKit/Blink (`--sb-gutter: 10px` → 28px)
+ * scrollbars. Under `forced-colors: active`, the OS restores native `thin`
+ * scrollbars whose width is platform-defined, so `--sb-gutter` stays `0px`. */
+@utility pe-panel-header {
+  padding-inline-end: calc(0.625rem + max(0px, var(--sb-gutter) - 0.375rem));
 }
 
 /* Shiki dual themes: CSS-only light/dark switching via CSS variables */
@@ -268,12 +322,12 @@
   }
 }
 
-[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
   animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
     animation: none;
   }
 }
@@ -294,6 +348,23 @@
 
 .animate-chat-impulse {
   animation: chat-impulse 1.6s ease-in-out infinite;
+}
+
+/* Status badge live indicator: a soft halo expands from the leading dot and
+ * fades out while an activity is running. Stopped under reduced motion below. */
+@keyframes badge-live {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70%, 100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.animate-badge-live {
+  animation: badge-live 1.8s var(--ease-ui-out) infinite;
 }
 
 /* ShimmerText keeps the base glyphs still and moves a masked highlight over
@@ -597,6 +668,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   .multica-star-enter,
   .animate-onboarding-enter,
   .animate-chat-impulse,
+  .animate-badge-live,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {
@@ -640,16 +712,23 @@ html[data-resizing] [data-right-sidebar-panel] {
   * {
     scrollbar-width: thin;
     scrollbar-color: auto;
+    --sb-gutter: 0px;
   }
 }
 
-/* Sonner toast: align icon to first line of text, not vertically centered */
-[data-sonner-toast] {
-  align-items: flex-start !important;
+/* A docked preview keeps its PDF frame inside the page when expanded.
+   Raise that page over the desktop toolbar even under backdrop isolation.
+   The viewer can then cover in-page floating windows while its menus and
+   tooltips, portaled later to the body at z-50, stay above the page. */
+[data-mc="page"]:has([data-preview-fullscreen]) {
+  z-index: 50;
 }
 
-[data-sonner-toast] [data-icon] {
-  margin-top: 2.5px;
+/* Sonner toast: keep single-line icon, title, and action vertically centered;
+   when a description is present, align the icon to the title's first line. */
+[data-sonner-toast]:has([data-description]) [data-icon] {
+  align-self: flex-start;
+  margin-top: 1.75px;
 }
 
 /* Sonner's phone layout sizes a toast with the left offset on both sides.
@@ -666,6 +745,7 @@ html[data-resizing] [data-right-sidebar-panel] {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    --sb-gutter: 0px;
   }
   /* Unified quiet slim-capsule scrollbar for fine-pointer WebKit/Blink
    * (Chrome, Electron, Safari). Setting standard `scrollbar-width` /
@@ -679,10 +759,11 @@ html[data-resizing] [data-right-sidebar-panel] {
         scrollbar-width: auto;
         scrollbar-color: auto;
         --sb-thumb: transparent;
+        --sb-gutter: 10px;
       }
       *::-webkit-scrollbar {
-        width: 10px;
-        height: 10px;
+        width: var(--sb-gutter);
+        height: var(--sb-gutter);
       }
       *::-webkit-scrollbar-track {
         background: var(--scrollbar-track);
@@ -714,6 +795,12 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
   html {
     @apply font-sans;
+    /* Let macOS CoreText keep its native optical stroke fullness on light
+     * surfaces so both Inter and PingFang SC stay steady and legible. Dark
+     * mode turns grayscale antialiasing back on below so white-on-dark glyphs
+     * do not bloom from irradiation. */
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
     /* Auto-insert 1/4em space between CJK ideographs and Latin letters/numerals.
      * Native CSS text-autospace (Chrome 119+, Electron recent versions).
      * Progressive enhancement: browsers that don't support it simply ignore the rule. */
@@ -736,6 +823,10 @@ html[data-resizing] [data-right-sidebar-panel] {
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
     font-synthesis: style;
+  }
+  html.dark {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   code,
   kbd,
