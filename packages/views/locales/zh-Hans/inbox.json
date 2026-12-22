@@ -63,7 +63,8 @@
     "retry": "重试",
     "needs_me_title": "待我处理",
     "working_title": "运行中",
-    "needs_me_caught_up": "暂无待你处理的事项"
+    "needs_me_caught_up": "暂无待你处理的事项",
+    "needs_me_caught_up_hint": "智能体完成后会自动回到这里"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",

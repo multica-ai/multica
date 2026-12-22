@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -16,16 +16,21 @@ vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
     onSelect,
+    emptyContent,
     virtuosoRef,
   }: {
     items: InboxItem[];
     onSelect: (item: InboxItem) => void;
+    emptyContent?: ReactNode;
     virtuosoRef?: RefObject<VirtuosoHandle | null>;
   }) => {
     if (virtuosoRef) {
       (virtuosoRef as { current: VirtuosoHandle | null }).current = {
         scrollIntoView: virtuosoScrollIntoView,
       } as unknown as VirtuosoHandle;
+    }
+    if (items.length === 0 && emptyContent) {
+      return <div data-testid="mock-needs-me-list">{emptyContent}</div>;
     }
     return (
       <div data-testid="mock-needs-me-list">
@@ -338,10 +343,66 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
-  it("hides the Working shelf when there are no active working entries", () => {
+  it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "issue",
+        key: "iss-queued",
+        issueId: "iss-queued",
+        agentId: "agent-1",
+        status: "running",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Background task",
+        issueIdentifier: "DEV-5",
+      },
+    ];
+
+    const { container, rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+    const workingPresence = container.querySelector('[data-slot="v1-inbox-working-presence"]') as HTMLElement;
+    expect(needsMePane.className).toContain("flex-1");
+    expect(workingPresence.className).toContain("shrink-0");
+    expect(workingPresence.className).not.toContain("flex-1");
+    expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
+    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+
+    // Explicit running-only filter hides Needs me and lets Working fill the list.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          workingOnlyFilter
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-needs-me"]')).toBeNull();
+    const filteredWorking = container.querySelector('[data-slot="v1-inbox-working-presence"]') as HTMLElement;
+    expect(filteredWorking.className).toContain("flex-1");
+  });
+
+  it("hides the Working shelf when there are no active working entries without unmounting the split shell", () => {
     const needsMe = [makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" })];
 
-    render(
+    const { container } = render(
       wrap(
         <V1InboxSplitList
           wsId="ws-1"
@@ -355,7 +416,56 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
+    expect(container.querySelector('[data-slot="v1-inbox-split-list"]')).not.toBeNull();
     expect(screen.getByText("Needs review")).toBeTruthy();
     expect(screen.queryByText("Working")).toBeNull();
+  });
+
+  it("unmounts all exiting Working rows cleanly on a burst clear without leaving stuck presence nodes", async () => {
+    const workingEntries: V1InboxWorkingEntry[] = Array.from({ length: 7 }, (_, idx) => ({
+      kind: "inbox",
+      key: `iss-${idx + 1}`,
+      issueId: `iss-${idx + 1}`,
+      item: makeItem({ id: `wk-${idx + 1}`, issue_id: `iss-${idx + 1}`, title: `Task ${idx + 1}` }),
+    }));
+
+    const { rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByTestId("working-row-wk-7")).toBeTruthy();
+
+    // Clearing >5 items in one snapshot hits the burst guard (allowExit=false).
+    // Every exiting row must still unmount cleanly via useEffect safeToRemove.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[]}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+      expect(screen.queryByTestId("working-row-wk-7")).toBeNull();
+      expect(screen.queryByText("Working")).toBeNull();
+    });
   });
 });
