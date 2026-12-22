@@ -733,7 +733,7 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 				writeError(w, http.StatusInternalServerError, "failed to cancel queued tasks for the archived session")
 				return
 			}
-			if err = service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+			if err = service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to settle terminal task state")
 				return
 			}
@@ -763,6 +763,10 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 		}
 		if err := qtx.DeleteChannelChatSessionBindingBySession(r.Context(), session.ID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to clear chat session channel binding")
+			return
+		}
+		if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle terminal autopilot runs")
 			return
 		}
 	}
@@ -1321,16 +1325,7 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	messages = visibleChatMessages(messages)
 
-	messageIDs := make([]pgtype.UUID, len(messages))
-	for i, m := range messages {
-		messageIDs[i] = m.ID
-	}
-	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
-
-	resp := make([]ChatMessageResponse, len(messages))
-	for i, m := range messages {
-		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
-	}
+	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1386,16 +1381,7 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 		messages[i], messages[j] = messages[j], messages[i]
 	}
 
-	messageIDs := make([]pgtype.UUID, len(messages))
-	for i, m := range messages {
-		messageIDs[i] = m.ID
-	}
-	groupedAtt := h.groupChatMessageAttachments(r.Context(), workspaceID, messageIDs)
-
-	resp := make([]ChatMessageResponse, len(messages))
-	for i, m := range messages {
-		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
-	}
+	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
 	writeJSON(w, http.StatusOK, ChatMessagesPageResponse{
 		Messages:   resp,
 		Limit:      limit,
@@ -2588,10 +2574,11 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 type ChatMessageResponse struct {
 	ID            string  `json:"id"`
 	ChatSessionID string  `json:"chat_session_id"`
-	Role          string  `json:"role"`
-	Content       string  `json:"content"`
-	TaskID        *string `json:"task_id"`
-	CreatedAt     string  `json:"created_at"`
+	Role        string  `json:"role"`
+	Content     string  `json:"content"`
+	TaskID      *string `json:"task_id"`
+	InputTaskID *string `json:"input_task_id,omitempty"`
+	CreatedAt   string  `json:"created_at"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2630,6 +2617,61 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		CreatedAt:     timestampToString(s.CreatedAt),
 		UpdatedAt:     timestampToString(s.UpdatedAt),
 	}
+}
+
+// buildChatMessageResponses enriches a page of chat_message rows with their
+// attachments and (for assistant rows whose owning task was an auto-retry
+// attempt) the originating input_task_id so the client can match retries back
+// to the user / wakeup / project_checkin input without losing the attempt's
+// own task_id for transcript loading.
+func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID string, messages []db.ChatMessage) []ChatMessageResponse {
+	messageIDs := make([]pgtype.UUID, len(messages))
+	var assistantTaskIDs []pgtype.UUID
+	seenTask := make(map[string]struct{})
+	for i, m := range messages {
+		messageIDs[i] = m.ID
+		if m.Role == "assistant" && m.TaskID.Valid {
+			key := uuidToString(m.TaskID)
+			if _, ok := seenTask[key]; !ok {
+				seenTask[key] = struct{}{}
+				assistantTaskIDs = append(assistantTaskIDs, m.TaskID)
+			}
+		}
+	}
+	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
+	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
+
+	resp := make([]ChatMessageResponse, len(messages))
+	for i, m := range messages {
+		item := chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
+		if m.Role == "assistant" && m.TaskID.Valid {
+			taskKey := uuidToString(m.TaskID)
+			if ownerID, ok := inputOwners[taskKey]; ok && ownerID != "" && ownerID != taskKey {
+				ownerCopy := ownerID
+				item.InputTaskID = &ownerCopy
+			}
+		}
+		resp[i] = item
+	}
+	return resp
+}
+
+func (h *Handler) groupChatMessageInputTaskIDs(ctx context.Context, taskIDs []pgtype.UUID) map[string]string {
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	rows, err := h.Queries.ListChatTaskInputOwnersByTaskIDs(ctx, taskIDs)
+	if err != nil {
+		slog.Error("failed to load chat task input owners", "error", err)
+		return nil
+	}
+	owners := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if r.ID.Valid && r.InputTaskID.Valid {
+			owners[uuidToString(r.ID)] = uuidToString(r.InputTaskID)
+		}
+	}
+	return owners
 }
 
 func chatMessageToResponse(m db.ChatMessage, attachments []AttachmentResponse) ChatMessageResponse {

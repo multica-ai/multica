@@ -239,6 +239,7 @@ function CreateIssueDialogBody({
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
+        animateSize
         finalFocus={finalFocus}
         showCloseButton={false}
         className={className}

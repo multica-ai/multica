@@ -508,7 +508,7 @@ function PaletteFrame({
           style={listHeight !== undefined ? { height: listHeight } : undefined}
           className={cn(
             "max-h-[min(440px,55vh)] overflow-y-auto overflow-x-hidden py-1.5",
-            animateHeight && "transition-[height] duration-[140ms] ease-ui-out motion-reduce:transition-none",
+            animateHeight && "transition-[height] duration-150 ease-ui-out motion-reduce:transition-none",
           )}
         >
           <div ref={contentRef}>

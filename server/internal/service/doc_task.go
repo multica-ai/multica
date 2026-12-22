@@ -259,7 +259,7 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 	}
 	// Redact and truncate before the doc row is locked: the output can be
 	// long, and live-editing saves wait on the same row.
-	content := truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes)
+	content := truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
 	// The agent's owner decides whether the run may still post on a doc that
 	// became private; read it before the transaction so the doc row lock is
 	// never held while waiting on a second pool connection.

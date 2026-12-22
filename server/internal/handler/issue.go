@@ -5362,6 +5362,16 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 // of these rows takes FOR KEY SHARE on the issue first, so none can add a row
 // between these statements and the commit.
 func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+	// The task rows are deleted below (issue_id used to cascade with the
+	// issue), so collect the Qoder sessions the issue used before the mapping
+	// disappears.
+	qoderSessions, err := qtx.ListQoderSessionIDsByIssue(ctx, issue.ID)
+	if err != nil {
+		return fmt.Errorf("list Qoder sessions: %w", err)
+	}
+	if err := service.EnqueueQoderSessionCleanup(ctx, qtx, issue.WorkspaceID, "issue_delete", qoderSessions); err != nil {
+		return fmt.Errorf("queue Qoder session cleanup: %w", err)
+	}
 	if err := service.DeleteOwnerTasks(ctx, qtx, service.IssueTasks, issue.ID); err != nil {
 		return fmt.Errorf("delete issue tasks: %w", err)
 	}

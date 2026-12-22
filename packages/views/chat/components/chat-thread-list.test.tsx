@@ -30,9 +30,13 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/agents", () => ({
-  useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
-}));
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
+  };
+});
 
 vi.mock("@multica/core/api", () => ({
   api: { cancelTaskById: vi.fn() },
@@ -206,6 +210,57 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
     expect(
       screen.queryByText("The agent finished this turn without a text reply."),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders neutral stopped preview and severity-tiered failure reason previews (MUL-11898)", () => {
+    const stoppedSession = makeSession({
+      id: "stopped-row",
+      title: "Stopped chat",
+      last_message: {
+        content: "",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+        failure_reason: "manual",
+      },
+    });
+    const configFailedSession = makeSession({
+      id: "config-failed-row",
+      title: "Model error chat",
+      last_message: {
+        content: "invalid model",
+        role: "assistant",
+        created_at: "2026-07-08T02:59:00Z",
+        failure_reason: "agent_error.model_not_found_or_unavailable",
+      },
+    });
+    const networkFailedSession = makeSession({
+      id: "network-failed-row",
+      title: "Network error chat",
+      last_message: {
+        content: "stream disconnected",
+        role: "assistant",
+        created_at: "2026-07-08T02:58:00Z",
+        failure_reason: "agent_error.provider_network",
+      },
+    });
+
+    renderList(null, {
+      renderedSessions: [stoppedSession, configFailedSession, networkFailedSession],
+    });
+
+    const stoppedEl = screen.getByText(enChat.list.stopped);
+    expect(stoppedEl.className).toContain("text-muted-foreground");
+    expect(stoppedEl.className).not.toContain("text-destructive");
+
+    const modelEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.model_not_found_or_unavailable}`,
+    );
+    expect(modelEl.className).toContain("text-warning");
+
+    const networkEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.provider_network}`,
+    );
+    expect(networkEl.className).toContain("text-destructive");
   });
 });
 

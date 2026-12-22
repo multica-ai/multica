@@ -33,7 +33,7 @@ Read the invariants below, then open the reference(s) your task actually needs
 | `references/runtimes.md` | Runtimes, daemons, `repo checkout`, and the task CLI boundary |
 | `references/connected-apps.md` | Connected Apps: `multica_apps` MCP gateway, direct remote MCP servers, `multica app list` / `multica app feishu`, and requesting missing connections or scopes |
 | `references/environments.md` | Local environments in the issue sidebar: writing `.multica/environments.toml`, `multica env start` / `stop` / `list`, detected servers |
-| `references/skill-import.md` | Importing a skill into this workspace from a URL or a local archive; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |
+| `references/skill-import.md` | Importing a skill into this workspace from a URL, a local archive, or a local directory; editing a workspace skill's content without overwriting someone else's save (`--base-revision`) |
 | `references/themes.md` | Building or changing a Multica app theme: the format, the checker, delivering to Desktop's themes folder or as a `.zip` |
 | `references/inbox.md` | Going through the runtime owner's inbox for them: listing unread notifications, marking read or unread, archiving, snoozing, bulk clean-up (`multica inbox`) |
 

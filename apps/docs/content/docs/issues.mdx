@@ -180,13 +180,15 @@ Other members can find shared views in **All views** and add them to their own s
 
 The Views section also offers four built-in views: **All issues**; **My work**, issues assigned to you or to your agents; **Working**, issues an agent is running on; and **Subscribed**, every issue you subscribe to. Issues you have [snoozed in your inbox](/inbox#snooze-an-issue) are on its **Snoozed** tab. My work, Working, and Subscribed are All issues under a fixed condition: other filters can narrow them, but that condition can't be removed or widened. The sliders button in the Views section header turns each built-in view on or off.
 
+When you expand **Working** in the sidebar, it includes sub-issues and issues in hidden statuses, even completed or cancelled issues with a run still in progress. The sidebar sort order still applies.
+
 ### Side preview
 
-Clicking an issue card or row opens the full page by default. Switch to **Side preview** in **Settings → Preferences → Opening issues** and issues open in a panel on the right of the page, with the page header and toolbar still usable. Either way, Shift+Click opens the other one. The setting applies to the current device only.
+Clicking an issue card or row opens the full page by default. Switch to **Side preview** in **Settings → Preferences → Opening issues** and issues open in a full-height docked split pane on the right: the main view narrows to make room, the divider between them resizes and remembers the width, and compact or narrow windows switch to a flush overlay drawer that closes when you click outside or press `Esc`. Either way, Shift+Click opens the other mode. The setting applies to the current device only.
 
-An issue mention works the same way: Shift+Click it, or hover it and choose **Preview** on its card, on the issue page, in the Inbox and on the **Chat** page. On the Chat page the issue opens beside the conversation, which narrows to make room; drag the divider between them to resize the preview, and `J` / `K` step through the issues the conversation mentions.
+An issue mention works the same way: Shift+Click it, or hover it and choose **Preview** on its card, on the issue page, in the Inbox, and on the **Chat** page. On the issue page and in the Inbox, opening a preview shares the right slot cleanly with the properties sidebar and file previews, and `J` / `K` (or the header arrows) step through the issues mentioned in the current issue or conversation.
 
-While the preview is open, `J` / `K` move to the next or previous issue, `H` / `L` move between adjacent board columns, and `Esc` closes it. **Open full page** takes you to the issue page.
+While the preview is open, `J` / `K` move to the next or previous issue when more than one issue is in context (the header arrows hide when only one issue is present), `H` / `L` move between adjacent board columns, and `Esc` closes it. **Open full page** takes you to the issue page.
 
 ## Batch edits
 

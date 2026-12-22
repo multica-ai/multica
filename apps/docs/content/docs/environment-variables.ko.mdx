@@ -185,6 +185,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
+| `MULTICA_BACKEND_REPLICAS` | `1` | 이 배포에서 실행되는 백엔드 프로세스 수. `1`보다 크면 유효한 `REDIS_URL` 없이 백엔드가 시작을 거부합니다. 그렇지 않으면 각 프로세스가 실시간 이벤트를 자신에게 연결된 클라이언트에만 전달하기 때문입니다. Helm chart는 `backend.replicas`로 자동 설정하며, 다른 방식으로 여러 백엔드를 실행할 때는 직접 설정하세요 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 아무도 열어 두지 않은 실행의 라이브 transcript를 daemon이 보고하는 간격. 누군가 열어 둔 실행과 chat 답변은 `150ms`를 유지합니다. `REDIS_URL`이 필요하며, `150ms`로 설정하면 모든 실행이 라이브로 유지됩니다 |
 | `RATE_LIMIT_AUTH` | `5` | IP당 1분에 인증 코드 전송 또는 Google 로그인 시작 허용 횟수 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | IP당 1분에 인증 코드 검증 허용 횟수 |
@@ -238,6 +239,7 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | GitHub | `GITHUB_APP_CLIENT_ID` | App Client ID. 연결하는 사용자의 installation 접근 권한을 확인하는 데 필수 |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client ID와 짝을 이루는 client secret. 새 연결에 필수 |
 | GitHub | `GITHUB_APP_ID` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | 커밋에 표시할 GitHub App 봇 계정의 숫자 사용자 ID(선택 사항). Multica는 GitHub에서 확인한 봇 ID를 우선 사용합니다. 대체 값이 필요할 때만 설정하세요. App ID를 입력하지 마세요. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
 | Feishu | `MULTICA_LARK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | Feishu | `MULTICA_LARK_WS_PROXY_URL` | 선택 사항. Bot의 WebSocket 핸드셰이크에만 사용하는 고정 HTTP CONNECT 프록시 URL입니다. 설정하지 않으면 핸드셰이크는 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따르며, 그 밖의 Feishu HTTP 요청은 항상 이 표준 변수를 사용합니다 |
@@ -304,6 +306,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 출력과 도구 실행이 모두 없을 때의 무응답 상한. `0`이면 watchdog 전체가 비활성화됩니다. Codex `clock.sleep`(최대 `12h`) 동안의 무응답은 세지 않으며, sleep이 끝나거나 선언된 종료 시각이 지난 뒤부터 계산합니다. Claude Code가 세션 상태를 보고하면, 실행은 직접 시작한 ambient가 아닌 백그라운드 작업(`run_in_background`, 백그라운드 에이전트, Monitor)이 아직 실행 중이거나 그 결과가 아직 처리되지 않은 동안 출력 없이 계속되며, 이 대기 시간도 무응답으로 셉니다. 세션 상태를 보고하지 않으면 실행은 첫 결과에서 끝나고, 그런 작업이 아직 실행 중이면 실패합니다 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG`와 동일 | 단일 도구 호출이 계속 무응답인 시간 상한. 모델보다 도구에 더 여유를 주고 싶을 때만 따로 설정하며, `0`이면 도구 실행 중에는 강제 종료하지 않습니다. Cursor의 백그라운드 셸은 실행한 프로세스가 종료될 때까지 실행 중으로 간주됩니다. 이 상한에 도달하면 데몬이 해당 프로세스를 정리하고, Cursor가 최종 결과를 내도록 새 watchdog 예산을 부여합니다. 프로세스 소유권이나 정리를 검증할 수 없으면 일반적인 실행 취소 정책이 적용됩니다 |
+| `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux와 macOS 전용. `run`은 실행이 끝날 때 그 실행이 시작한 모든 프로세스를 중지하고, `group`은 이전 버전처럼 런타임의 프로세스 그룹만 중지합니다. [실행이 시작한 프로세스](/daemon-runtimes#run-processes) 참고 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 전용 무응답 기준값 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle과 tool 예산 중 큰 값. 데몬 watchdog이 꺼져 있으면 `10m` | Codex 의미 활동 없음 기준값. Codex 타이머는 도구가 실행 중인지 알 수 없습니다. `MULTICA_AGENT_IDLE_WATCHDOG`가 `0`이고 이 변수를 설정하지 않으면 Codex는 자체 기본값인 `10m`을 사용합니다. Codex `clock.sleep`(최대 `12h`) 동안에는 선언된 종료 시각에 최대 `1m`을 더한 시점까지 기다리며, sleep 시작부터 최소 이 기준값만큼은 기다립니다. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |

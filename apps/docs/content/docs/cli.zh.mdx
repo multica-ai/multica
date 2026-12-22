@@ -160,9 +160,9 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 如果这次运行由另一个智能体委派，在当前任务下执行 `issue comment add` 时可能收到 `no_agent_route: true`。CLI 也会在 stderr 提示，提及和小队规则都没有触发智能体。只有需要交接时，才要检查提及链接和已有的唤醒规则。用户直接发起的请求和智能体为自己设置的唤醒都不会触发这条提示。旧版服务器会省略此字段。
 
-如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容和附件生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
+如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer` 和 `--steer-active` 参数、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
 
-智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--parent` 的用法和 `issue comment add` 相同。提问就是这一轮在该讨论里的回复：智能体随即结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
+智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
@@ -326,7 +326,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-env` 系列只在 `agent create` 中可用。之后修改用 `agent env set`，它整体替换原有变量，值写成 `****` 的键保留原值。`agent env get` 和 `agent env set` 输出的值都显示为 `****`，要看原值（比如复制到另一个智能体）请加 `--show-values`。
 - `agent update --mcp-config null` 清除 MCP 配置。
 - `--custom-args` 是 JSON 数组，排在启动参数的最后。选模型用 `--model`，部分工具会拒绝出现在自定义参数里的 `--model`。
-- 谁能调用智能体用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是旧写法，会映射到 `--permission-mode`；两者同时给出时以 `--permission-mode` 为准。在 Multica Cloud 上，`--public-to-member` 需要 Business 套餐，见[套餐与计费](/billing#business-features)。
+- 谁能调用智能体用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是旧写法，会映射到 `--permission-mode`；两者同时给出时以 `--permission-mode` 为准。在 Multica Cloud 上，`--public-to-member` 需要 Business 或 Scale 套餐，见[套餐与计费](/billing#business-features)。
 
 ### 智能体运行记录
 
@@ -555,7 +555,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 套餐 |
+| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
 | | `list` | 列出和筛选项目 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次读取项目详情、进度、资源、运行中智能体和近期活动 | `--output`（默认 `json`，可选 `table`） |
 | | `progress <id>` | 查看项目进度、每周趋势、完成预测与分组分布 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -576,7 +576,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `create/update/edit` | 创建文档、替换标题或整篇内容，或替换引用的文字。`edit` 不需要 revision，别人正在编辑时也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，来自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
 | | `move <doc-id>` | 把文档移到某个文件夹、最上层，或切换可见范围 | `--folder`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
 | | `history/restore <doc-id>` | 列出版本或查看某个版本；把早先的版本恢复为一个新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（均必填） |
-| | `comment list/add <doc-id>` | 读取文档讨论并在其中回复。开始、解决和删除讨论留给人来做 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
+| | `comment list/add <doc-id>` | 读取文档讨论并在其中回复。开始、解决和删除讨论留给人来做。针对整篇文档的首条评论在表格的 `QUOTE` 列显示 `-`，JSON 中的 `anchor_quote` 为空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文档文件夹；`update` 用于重命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
 | `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 复制为新智能体，原智能体不受影响 | `--name`（默认为原名加 ` (copy)`）、`--runtime-id`（复制到其他运行时时必须同时指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等机密配置不会复制，需用与 `create` 相同的 flag 重新提供 |

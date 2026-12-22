@@ -45,6 +45,12 @@ var (
 	httpCapacityCodeRe = regexp.MustCompile(`(^|[^0-9a-z])(429|529)([^0-9a-z]|$)`)
 )
 
+// subscriptionLimitRe matches Claude Code's subscription windows: "You've hit
+// your 5-hour limit \u00b7 resets 2pm (UTC)", and the same sentence with "session"
+// or "weekly". They carry no HTTP status. Matched without the apostrophe so both
+// quote forms land here.
+var subscriptionLimitRe = regexp.MustCompile(`\bhit your ([1-9][0-9]*-hour|session|weekly) limit\b`)
+
 // concurrentRequestLimitWitness is emitted by Anthropic-compatible providers
 // that use HTTP 403 for a transient concurrency rejection. Claude Code may
 // prefix it with an authentication or access-token failure, but credentials
@@ -68,11 +74,54 @@ func isProviderContentFilter(lower string) bool {
 	return providerContentFilterRe.MatchString(lower)
 }
 
-// isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
-// old daemons land on the same reason.
-func isUsageLimit403(lower string) bool {
-	return httpForbiddenCodeRe.MatchString(lower) && strings.Contains(lower, "usage limit")
+// quotaRejection403Witnesses name an exhausted quota or balance outright. Some
+// providers and gateways (Kimi Code, one-api style relays) report that as HTTP
+// 403, which the bare 403 auth rule would otherwise claim and blame valid
+// credentials. "quota exceeded" is matched as a phrase rather than bare
+// "quota": a 403 can mention a quota project while being a real access
+// failure.
+//
+// Except for "usage limit", which has always beaten the per-minute guard, a
+// witness yields to explicit per-minute wording: "403 quota exceeded for
+// tokens per minute limit" is a rate limit to wait out, not a balance to top up.
+// Explicit overflow wording also wins over these witnesses: "403 quota
+// exceeded: prompt is too long" would hit the same overlong input after a
+// top-up, so it stays a resume-unsafe overflow.
+var quotaRejection403Witnesses = []string{
+	"quota exceeded",
+	"exceeded your current quota",
+	"insufficient balance",
+	"insufficient_balance",
+	"balance is too low",
 }
+
+// isQuotaRejection403 is shared by Classify and NormalizeDaemonReason so new
+// and old daemons land on the same reason.
+func isQuotaRejection403(lower string) bool {
+	if !httpForbiddenCodeRe.MatchString(lower) {
+		return false
+	}
+	return strings.Contains(lower, "usage limit") ||
+		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower) &&
+			!explicitContextOverflow(lower) && !isTokenWindowOverflow(lower)
+}
+
+// isPerMinuteQuota403 is the per-minute half of the same 403 witnesses:
+// "403 quota exceeded for tokens per minute" names a TPM / RPM window, not a
+// balance, and not bad credentials either. Disjoint from isQuotaRejection403
+// ("usage limit" keeps its quota precedence), and shared by Classify and
+// NormalizeDaemonReason so both paths land on the rate limit. A single request
+// larger than the whole TPM allowance is excluded: waiting for the next minute
+// cannot help, so it stays a resume-unsafe overflow.
+func isPerMinuteQuota403(lower string) bool {
+	return httpForbiddenCodeRe.MatchString(lower) && !strings.Contains(lower, "usage limit") &&
+		containsAny(lower, quotaRejection403Witnesses...) && isTokenRateLimit(lower) &&
+		!explicitContextOverflow(lower) && !oversizedTPMRequest(lower)
+}
+
+// tpmLabelRe matches a standalone TPM (tokens per minute) label. RPM is left
+// out on purpose: a requests-per-minute limit says nothing about input size.
+var tpmLabelRe = regexp.MustCompile(`(^|[^0-9a-z])tpm([^0-9a-z]|$)`)
 
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
 // rejection: TPM (tokens per minute) and RPM (requests per minute).
@@ -88,13 +137,58 @@ func isTokenRateLimit(lower string) bool {
 }
 
 // isTokenQuotaRejection is the quota case of rule 1's token + limit match.
-// Shared by Classify and NormalizeDaemonReason, like isUsageLimit403, so new
+// Shared by Classify and NormalizeDaemonReason, like isQuotaRejection403, so new
 // and old daemons land on the same reason.
 func isTokenQuotaRejection(lower string) bool {
 	// A request larger than the entire TPM allowance cannot succeed after the
 	// quota resets. Preserve its existing resume-unsafe overflow handling.
 	return strings.Contains(lower, "token") && strings.Contains(lower, "limit") &&
 		isTokenRateLimit(lower) && !strings.Contains(lower, "request too large")
+}
+
+// tokenWindowRe matches wording that names a token window outright: "token
+// limit", "tokens limit", "token_limit", "token-limit". "token" must start a
+// word, so a provider identifier such as "acmetokenproxy" echoed into an error
+// never counts (GH #12737).
+var tokenWindowRe = regexp.MustCompile(`(^|[^a-z])tokens?[ _-]limit`)
+
+// inputTokensExceedLimitRe matches a provider saying the input or prompt
+// token count is over the limit: "prompt token count of 210000 exceeds the
+// limit of 200000" (Claude Code gateways) and "Input token exceed the limit"
+// (DeepSeek, which may add an unrelated quota_limit_reached code).
+var inputTokensExceedLimitRe = regexp.MustCompile(`(^|[^a-z])(input|prompt)[ _-]tokens?([ _-]count)?( of [0-9]+)? exceeds? (the )?limit`)
+
+// oversizedTPMRequest reports OpenAI's "Request too large ... on tokens per
+// min (TPM)" for a single request bigger than the whole per-minute allowance.
+// It needs the TPM evidence, not just "token" somewhere: a gateway slug such
+// as "acmetokenproxy" in "413 Request too large (max 32 MB)" is a byte limit,
+// and retiring the session for it would discard a healthy conversation.
+func oversizedTPMRequest(lower string) bool {
+	return strings.Contains(lower, "request too large") &&
+		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
+}
+
+// claudeLoginExpiryPhrase is the distinctive part of Claude Code's terminal
+// error for a sign-in that reached its time limit and cannot be renewed:
+// "Failed to authenticate: this login reached its time limit and cannot be
+// renewed. Run `claude auth login` ...". Shared by Classify and
+// NormalizeDaemonReason (GH #12753).
+const claudeLoginExpiryPhrase = "login reached its time limit and cannot be renewed"
+
+// isTokenWindowOverflow reports an explicit token-window overflow: the "token
+// limit" phrase, an input or prompt token count over the limit, or OpenAI's
+// TPM "Request too large" for a single request bigger than the whole
+// allowance, which cannot succeed on retry.
+//
+// It replaces the old rule of "token" and "limit" appearing anywhere in the
+// text. That rule claimed every quota, rate, and access rejection that happened
+// to carry both substrings ("usage limit reached, token budget 0 left" in
+// #9310, "acmetokenproxy ... daily_limit_amount" in #12737), and each new
+// wording needed another guard in front of it.
+func isTokenWindowOverflow(lower string) bool {
+	return tokenWindowRe.MatchString(lower) ||
+		inputTokensExceedLimitRe.MatchString(lower) ||
+		oversizedTPMRequest(lower)
 }
 
 // explicitContextOverflow reports wording that names the context window or the
@@ -104,6 +198,7 @@ func explicitContextOverflow(lower string) bool {
 	return containsAny(lower,
 		"context length",
 		"context_length_exceeded",
+		"context limit",
 		"maximum context",
 		"prompt is too long",
 		"context size has been exceeded",
@@ -127,6 +222,11 @@ func explicitContextOverflow(lower string) bool {
 // More-specific rules come before more-generic ones (e.g.
 // context_overflow before provider_quota_limit, because "token limit"
 // would otherwise be claimed by the quota bucket via "limit").
+//
+// One deliberate divergence from the SQL: its `%token%limit%` arm is not
+// mirrored. Rule 1 needs explicit token-window wording (isTokenWindowOverflow),
+// because "token" and "limit" anywhere in the text also describe quota and
+// access rejections (#9310, GH #12737).
 //
 // Why a substring classifier rather than structured error codes: the
 // 11 backend wrappers (server/pkg/agent/*) all surface upstream API
@@ -182,8 +282,10 @@ func classifyAgentErrorText(lower string) Reason {
 	// 403, and Claude Code may prefix it with an access-token failure. It must
 	// beat both the token-window rule (the text has "token" and "limit") and
 	// the bare 403 auth rule, or valid credentials get blamed.
-	case isUsageLimit403(lower):
+	case isQuotaRejection403(lower):
 		return ReasonAgentProviderQuotaLimit
+	case isPerMinuteQuota403(lower):
+		return ReasonAgentProviderCapacityOrRateLimit
 
 	// An explicit content-policy verdict is terminal even when the CLI wraps
 	// it in a stream-disconnection or process-exit error, so it must beat
@@ -201,12 +303,7 @@ func classifyAgentErrorText(lower string) Reason {
 	// 1. Context / token window overflow. Checked early so "token
 	//    limit" doesn't get swallowed by the broader "limit" / "quota"
 	//    rule below.
-	case explicitContextOverflow(lower),
-		// SQL had `%token%limit%` — ILIKE wildcard between tokens. We
-		// approximate with both substrings present, which catches "token
-		// limit" and similar wording. Per-minute quota wording goes to rule
-		// 1a above, so it never reaches this clause.
-		strings.Contains(lower, "token") && strings.Contains(lower, "limit"):
+	case explicitContextOverflow(lower), isTokenWindowOverflow(lower):
 		return ReasonAgentContextOverflow
 
 	// 2. Missing config / API key. Checked before auth because
@@ -236,12 +333,16 @@ func classifyAgentErrorText(lower string) Reason {
 			"subscription access",
 			"does not have access",
 			"you may not have access",
+			// Claude Code ends the run when its sign-in reaches its time limit
+			// (GH #12753). Like the other auth rules, this yields to rule 1 when
+			// the text also carries explicit context overflow wording.
+			claudeLoginExpiryPhrase,
 		):
 		return ReasonAgentProviderAuthOrAccess
 
 	// 4. Quota / billing. 402 / insufficient balance / monthly usage
 	//    limit / credits exhausted.
-	case httpQuotaCodeRe.MatchString(lower),
+	case httpQuotaCodeRe.MatchString(lower), subscriptionLimitRe.MatchString(lower),
 		containsAny(lower,
 			"insufficient_balance",
 			"insufficient balance",
@@ -254,12 +355,6 @@ func classifyAgentErrorText(lower string) Reason {
 			// would not match the curly form either, so this is a small
 			// in-flight improvement on top of the SQL classifier.
 			"you\u2019ve hit your limit",
-			// Claude Code's subscription windows: "You've hit your session
-			// limit \u00b7 resets 2pm (UTC)" and "You've hit your weekly limit
-			// \u00b7 resets <date>". Matched without the apostrophe so both
-			// quote forms land here.
-			"hit your session limit",
-			"hit your weekly limit",
 			"credits",
 			"quota",
 		):
@@ -381,11 +476,18 @@ func classifyAgentErrorText(lower string) Reason {
 	//    which matches "model … not found" with anything in between;
 	//    we approximate with both substrings present, which captures
 	//    typical phrasings like "model X not found" and "the requested
-	//    model was not found".
+	//    model was not found". Also matches CLI model-selection validation
+	//    failures such as agy's "invalid model selection (...): model X is
+	//    not recognized as a known model or custom model in settings".
 	case strings.Contains(lower, "model") && strings.Contains(lower, "not found"),
 		containsAny(lower,
 			"unknown model",
 			"selected model",
+			"invalid model selection",
+			"is not recognized as a known model",
+			"not a valid model",
+			"unsupported model",
+			"model is not supported",
 			"http 404",
 			"404 page not found",
 		):
@@ -816,12 +918,34 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	"agent_error":                           true,
 }
 
+// legacySubscriptionLimitReasons are the buckets a daemon predating the hourly
+// form of subscriptionLimitRe lands that limit in: process_failure when the CLI
+// exit status wraps it, or the catchalls.
+var legacySubscriptionLimitReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
 // legacyContentFilterReasons are the buckets an older daemon lands a filtered
 // response in: provider_network from the stream-disconnection wrapper (which is
 // retryable, so the stale label replays the same blocked request),
 // process_failure from the exit-status wrapper, or the catchalls.
 var legacyContentFilterReasons = map[string]bool{
 	string(ReasonAgentProviderNetwork): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
+}
+
+// legacyClaudeLoginExpiryReasons are the stale buckets a daemon reports the
+// Claude Code sign-in expiry in (GH #12753): context_overflow or the coarse
+// "agent_error" from daemons whose rule 1 matched "time limit" and
+// "setup-token", and, for daemons built after #12740 narrowed rule 1,
+// agent_error.unknown or agent_error.process_failure (when the CLI's exit
+// status wraps the text).
+var legacyClaudeLoginExpiryReasons = map[string]bool{
+	string(ReasonAgentContextOverflow): true,
 	string(ReasonAgentProcessFailure):  true,
 	string(ReasonAgentUnknown):         true,
 	"agent_error":                      true,
@@ -862,8 +986,11 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), concurrentRequestLimitWitness) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
+	if legacyUsageLimit403Reasons[reason] && isQuotaRejection403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if legacyUsageLimit403Reasons[reason] && isPerMinuteQuota403(strings.ToLower(rawError)) {
+		return ReasonAgentProviderCapacityOrRateLimit
 	}
 	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
 		return ReasonAgentProviderContentFilter
@@ -877,6 +1004,31 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if rawLower := strings.ToLower(rawError); legacyTokenRateLimitReasons[reason] &&
 		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
 		return ReasonAgentProviderCapacityOrRateLimit
+	}
+	// #9310 / GH #12737: an older daemon's rule 1 matched "token" and "limit"
+	// anywhere, so a quota rejection that carries both substrings (a provider
+	// slug such as "acmetokenproxy" plus a "daily_limit_amount" field, or
+	// "usage limit reached, token budget 0 left") arrived as context_overflow.
+	// Relabel only when the current classifier lands on quota, which requires
+	// explicit quota wording and no token-window or context wording.
+	if reason == ReasonAgentContextOverflow.String() && Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
+	}
+	// GH #12753: relabel a stale daemon report of the Claude Code sign-in
+	// expiry. The expiry phrase keeps the upgrade narrow, and requiring this
+	// server's classifier to land on auth keeps a mixed text that also names
+	// the context window outright on whatever the current rules decide.
+	if legacyClaudeLoginExpiryReasons[reason] &&
+		strings.Contains(strings.ToLower(rawError), claudeLoginExpiryPhrase) &&
+		Classify(rawError) == ReasonAgentProviderAuthOrAccess {
+		return ReasonAgentProviderAuthOrAccess
+	}
+	// Classify must still agree, so a co-occurring overflow or access signal
+	// keeps the more specific reason.
+	if legacySubscriptionLimitReasons[reason] &&
+		subscriptionLimitRe.MatchString(strings.ToLower(rawError)) &&
+		Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
 	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {
@@ -966,6 +1118,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if isAgentSideReason(reason) && hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) {
 		return ReasonEnvironmentPrepareFailed
 	}
+	// MUL-11898: a daemon predating the invalid-model-selection witnesses in
+	// rule 8 reports agy/CLI model validation rejections as unknown / process
+	// failure / coarse agent_error. Upgrade when Classify agrees so chat and
+	// run views show actionable model guidance immediately on server deploy.
+	if legacyModelUnavailableReasons[reason] &&
+		isModelSelectionFailure(lowerError) &&
+		Classify(rawError) == ReasonAgentModelNotFoundOrUnavailable {
+		return ReasonAgentModelNotFoundOrUnavailable
+	}
 	// MUL-9665: a daemon predating ReasonLocalDirectoryMissing reports a
 	// deleted or moved project folder as the generic local_directory_error,
 	// which tells the user nothing about what to fix.
@@ -973,6 +1134,24 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		return ReasonLocalDirectoryMissing
 	}
 	return Reason(reason)
+}
+
+// legacyModelUnavailableReasons are the catchall buckets a daemon predating
+// the model-selection witnesses files an unrecognized model under.
+var legacyModelUnavailableReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
+func isModelSelectionFailure(lower string) bool {
+	return containsAny(lower,
+		"invalid model selection",
+		"is not recognized as a known model",
+		"not a valid model",
+		"unsupported model",
+		"model is not supported",
+	)
 }
 
 // legacyLocalDirectoryReason is the daemon's catchall for local_directory

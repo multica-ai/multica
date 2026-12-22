@@ -15,6 +15,7 @@ const captured = vi.hoisted(() => ({
 
 vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
+  useRetryChatWakeup: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@multica/core/chat/use-quick-actions-pending-timeout", () => ({
   useQuickActionsPendingTimeout: () => {},

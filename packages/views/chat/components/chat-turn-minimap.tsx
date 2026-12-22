@@ -304,7 +304,7 @@ export function ChatTurnMinimap({
               >
                 <span
                   className={cn(
-                    "h-0.5 w-3 origin-right rounded-full transition-[scale,background-color] duration-100 ease-out motion-reduce:transition-none",
+                    "h-0.5 w-3 origin-right rounded-full transition-[scale,background-color] duration-100 ease-ui-out motion-reduce:transition-none",
                     turn.isFailed
                       ? "bg-destructive/70"
                       : turn.isStreaming

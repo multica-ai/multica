@@ -144,10 +144,10 @@ import {
   useIssuePeekId,
 } from "../surface/peek-context";
 
-// A peeked table row: the same tint and leading bar as a peeked list row, on
-// the cells, because pinned cells paint an opaque background over the row.
+// A peeked table row: the same opaque brand tint as a peeked list row, on the
+// cells, because pinned cells paint an opaque background over the row.
 const PEEKED_TABLE_ROW_CLASS =
-  "[&>td]:bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] [&>td:first-child]:shadow-[inset_2px_0_0_var(--brand)]";
+  "[&>td]:bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] hover:[&>td]:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]";
 import type { IssueCreateDefaults } from "../surface/types";
 import { ProgressRing } from "./progress-ring";
 import {

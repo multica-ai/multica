@@ -2321,6 +2321,16 @@ ORDER BY t.priority DESC, t.created_at ASC, t.id ASC
 FOR UPDATE OF t;
 
 -- name: ReassignQueuedChatTaskToAgent :one
+-- The new runtime comes from an agent read before the caller's transaction, so
+-- it may have been unbound and deleted since. The EXISTS checks take FOR KEY
+-- SHARE on the new agent and runtime, the locks the agent_id and runtime_id
+-- foreign keys take, so the move either waits for a concurrent delete of either
+-- row or writes nothing (pgx.ErrNoRows) once it is gone, and the caller cancels
+-- the task. They deliberately skip lock_task_owner_rows: the Lead Agent swap
+-- calls this while holding chat_session and agent FOR UPDATE, and that
+-- function's FOR KEY SHARE on the workspace would invert DeleteWorkspace's
+-- workspace -> chat_session order and deadlock with it. The swap does not
+-- change the task's workspace, so the workspace lock adds nothing here.
 UPDATE agent_task_queue
 SET agent_id = sqlc.arg('agent_id'),
     runtime_id = sqlc.arg('runtime_id'),
@@ -2334,8 +2344,10 @@ SET agent_id = sqlc.arg('agent_id'),
     originator_source = sqlc.narg('originator_source'),
     trigger_evidence_kind = sqlc.narg('trigger_evidence_kind'),
     trigger_evidence_ref_id = sqlc.narg('trigger_evidence_ref_id')
-WHERE id = sqlc.arg('id')
-  AND status IN ('queued', 'deferred')
+WHERE agent_task_queue.id = sqlc.arg('id')
+  AND agent_task_queue.status IN ('queued', 'deferred')
+  AND EXISTS (SELECT 1 FROM agent a WHERE a.id = sqlc.arg('agent_id') FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = sqlc.arg('runtime_id') FOR KEY SHARE)
 RETURNING *;
 
 -- name: CancelPendingProjectCheckinTasksForSession :many
@@ -2700,6 +2712,34 @@ SELECT count(*)
 FROM agent_task_queue
 WHERE trigger_evidence_kind = 'delegated_failure'
   AND trigger_evidence_ref_id = @failed_task_id;
+
+-- name: GetWorkerFailuresInRecoveryChain :one
+-- Counts the earlier failures of one worker on one issue in the automatic
+-- recovery chain that led to @source_task_id: failed run -> the recovery run it
+-- woke -> the run that recovery dispatched -> and so on. The walk covers other
+-- workers' failures too, so a coordinator alternating between two workers is
+-- still counted. Any run that is not a dedicated recovery run (a human request,
+-- an ordinary worker reply) ends the chain. Each hop is an index lookup,
+-- and the depth cap bounds chains left behind by an older server.
+WITH RECURSIVE chain AS (
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, 1 AS depth
+    FROM agent_task_queue recovery
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.id = @source_task_id
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+    UNION ALL
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, later.depth + 1
+    FROM chain later
+    JOIN agent_task_queue recovery ON recovery.id = later.delegated_from_task_id
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.trigger_evidence_kind = 'delegated_failure'
+      AND later.depth < 50
+)
+SELECT count(*) AS failures,
+       COALESCE(bool_or(chain.failure_reason = ANY(@refusal_reasons::text[])), false)::boolean AS refused
+FROM chain
+WHERE chain.agent_id = @worker_id::uuid
+  AND chain.issue_id IS NOT DISTINCT FROM sqlc.narg('worker_issue_id')::uuid;
 
 -- name: AcknowledgeExhaustedDelegatedFailureRecovery :one
 -- Once the bounded automatic attempts are exhausted, record a terminal

@@ -58,7 +58,7 @@ const maxCloudSubscriptionPlanChangeIdempotencyKeyLength = 200
 // check out or switch to. Free is never purchased: it is what a workspace falls
 // back to without an active subscription.
 func isCloudSubscriptionPaidPlan(plan string) bool {
-	return plan == "pro" || plan == "business"
+	return plan == "pro" || plan == "business" || plan == "scale"
 }
 
 type cloudSubscriptionCheckoutRequest struct {
@@ -262,7 +262,7 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		return
 	}
 	if !isCloudSubscriptionPaidPlan(in.Plan) {
-		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		writeError(w, http.StatusBadRequest, "plan must be pro, business, or scale")
 		return
 	}
 	if in.Interval != "month" && in.Interval != "year" {
@@ -447,7 +447,7 @@ func (h *Handler) PreviewCloudWorkspaceSubscriptionPlanChange(w http.ResponseWri
 		return
 	}
 	if !isCloudSubscriptionPaidPlan(in.Plan) {
-		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		writeError(w, http.StatusBadRequest, "plan must be pro, business, or scale")
 		return
 	}
 	upstreamBody, err := json.Marshal(in)
