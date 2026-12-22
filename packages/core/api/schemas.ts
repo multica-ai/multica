@@ -2950,6 +2950,17 @@ const ChatChannelSourceSchema = z.object({
   route_revision: z.number().default(0),
 }).loose();
 
+export const NotebookSchema = z.object({
+  editable: z.boolean(),
+  automatic: z.boolean(),
+  notes: z.array(z.object({
+    id: z.string(),
+    body: z.string(),
+    learned: z.boolean(),
+    source: z.string().optional(),
+  })),
+});
+
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   id: z.string(),
   workspace_id: z.string().default(""),

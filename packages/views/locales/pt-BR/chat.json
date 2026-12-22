@@ -1,4 +1,26 @@
 {
+  "notes": {
+    "personal": "Personal memory",
+    "agent": "Agent experience",
+    "squad": "Squad experience",
+    "project": "Project notes",
+    "personal_hint": "Private to you in this workspace. Available in direct chats across agents.",
+    "role_hint": "Only the text you save is shared with the team. Private conversations stay private.",
+    "project_hint": "Shared within this project, even when its lead changes.",
+    "automatic": "Learn preferences from main chats",
+    "add": "Add note",
+    "save": "Save",
+    "cancel": "Cancel",
+    "remove": "Forget",
+    "source": "View source chat",
+    "manual": "Added manually",
+    "learned": "From main chat",
+    "placeholder": "One short note, up to 240 characters",
+    "empty": "No notes yet",
+    "fail": "Could not load or save changes. Try again.",
+    "suggestion": "Review suggestion",
+    "loading": "Loading…"
+  },
   "page": {
     "open_failed": "Não foi possível abrir a conversa principal.",
     "main_chat": "Conversa principal",

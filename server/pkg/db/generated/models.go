@@ -1843,6 +1843,25 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
+type NotebookEntry struct {
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	Kind          string             `json:"kind"`
+	SubjectID     pgtype.UUID        `json:"subject_id"`
+	Body          pgtype.Text        `json:"body"`
+	Fingerprint   string             `json:"fingerprint"`
+	SourceSession pgtype.UUID        `json:"source_session"`
+	Learned       bool               `json:"learned"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type NotebookPreference struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Kind        string      `json:"kind"`
+	SubjectID   pgtype.UUID `json:"subject_id"`
+	Automatic   bool        `json:"automatic"`
+}
+
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`

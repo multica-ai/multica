@@ -38,6 +38,7 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { AgentMainChat } from "./components/agent-main-chat";
 import { agentMainHref } from "./agent-main-href";
+import { NotebookButton } from "../common/notebook";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
@@ -397,7 +398,11 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
               <CollapsedNavTrigger />
             ) : undefined
           }
-          directAction={mainAction || (effectiveListCollapsed && sideAction)}
+          directAction={v1Enabled && canChat ? <>
+            {mainAction || (effectiveListCollapsed && sideAction)}
+            <NotebookButton kind={squadId ? "squad" : "agent"} subject={squadId ?? agent.id}
+              suggestion={c.messages?.findLast((m) => m.role === "assistant")?.content?.match(/^Experience: (.{1,240})$/m)?.[1]} />
+          </> : undefined}
           session={c.currentSession}
           agent={c.activeAgent}
           onArchive={handleArchive}
@@ -415,7 +420,10 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
         conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
-        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
+        onNewChat={agent ? () => {
+          if (squadId) push(`${wsPaths.chat()}?side=${encodeURIComponent(agent.id)}&squad=${encodeURIComponent(squadId)}`);
+          else startNewChat(agent);
+        } : undefined}
         inputContextItems={contextItems}
         emptyState={
           <div

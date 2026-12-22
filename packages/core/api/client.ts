@@ -376,6 +376,7 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionSchema,
+  NotebookSchema,
   EMPTY_CHAT_SESSION,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
@@ -5063,6 +5064,15 @@ export class ApiClient {
     return parseWithFallback(raw, ChatSessionListSchema, EMPTY_CHAT_SESSION_LIST, {
       endpoint: "GET /api/chat/sessions",
     });
+  }
+
+  async notebook(workspace: WorkspaceScope, kind: string, subject: string, change?: Record<string, unknown>) {
+    const raw: unknown = await this.fetch(`/api/notebooks/${kind}/${encodeURIComponent(subject)}`, {
+      method: change ? "POST" : "GET",
+      headers: workspaceHeader(workspace),
+      body: change && JSON.stringify(change),
+    });
+    return NotebookSchema.parse(raw);
   }
 
   async createChatSession(

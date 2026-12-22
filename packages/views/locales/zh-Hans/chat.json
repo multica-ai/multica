@@ -1,4 +1,26 @@
 {
+  "notes": {
+    "personal": "个人记忆",
+    "agent": "智能体经验",
+    "squad": "小队经验",
+    "project": "项目笔记",
+    "personal_hint": "仅你可见，同一工作区的不同智能体在私聊时都能使用。",
+    "role_hint": "团队只会看到你保存的正文，看不到来源私聊。",
+    "project_hint": "仅在本项目内共享，更换负责人后仍保留。",
+    "automatic": "从主私聊自动记录偏好",
+    "add": "添加笔记",
+    "save": "保存",
+    "cancel": "取消",
+    "remove": "忘掉",
+    "source": "查看来源对话",
+    "manual": "手动添加",
+    "learned": "来自主私聊",
+    "placeholder": "每条写一个意思，最多 240 字",
+    "empty": "还没有笔记",
+    "fail": "读取或保存失败，请重试。",
+    "suggestion": "查看建议",
+    "loading": "正在加载…"
+  },
   "page": {
     "open_failed": "未能打开主对话。",
     "main_chat": "主对话",

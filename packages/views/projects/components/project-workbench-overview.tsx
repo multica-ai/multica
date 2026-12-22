@@ -1,5 +1,6 @@
 "use client";
 
+import { NotebookButton } from "../../common/notebook";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
@@ -128,7 +129,8 @@ export function ProjectWorkbenchOverview({
             data-testid="project-overview-core-properties"
             className="-mx-1.5 mt-2 flex flex-wrap items-center gap-x-1 gap-y-1"
           >
-            {/* Status */}
+            <NotebookButton kind="project" subject={project.id} />
+        {/* Status */}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={

@@ -1150,6 +1150,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := sent.Message
+	if !actsAsAgent(r, actorType) && uuidToString(session.CreatorID) == userID {
+		h.learnPreference(r.Context(), session, msg.Content)
+	}
 	task := sent.Task
 	if sent.Steered {
 		h.notifyTaskSupplementAvailable(r.Context(), task)

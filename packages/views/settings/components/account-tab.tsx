@@ -1,5 +1,6 @@
 "use client";
 
+import { NotebookButton } from "../../common/notebook";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -193,7 +194,8 @@ export function AccountTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <GitIdentitySection />
+      <NotebookButton kind="personal" subject="me" />
+        <GitIdentitySection />
 
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>

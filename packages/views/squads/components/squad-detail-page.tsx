@@ -1,5 +1,6 @@
 "use client";
 
+import { NotebookButton } from "../../common/notebook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -485,6 +486,7 @@ export function SquadDetailPage() {
           onChange={(mode) => updateSquadMut.mutate({ handoff_mode: mode }, { onSuccess: () => toast.success(t(($) => $.handoff.saved)) })}
         />
 
+        <NotebookButton kind="squad" subject={squad.id} />
         <SquadInstructionsSection
           squad={squad}
           canManage={canManage && !archived}

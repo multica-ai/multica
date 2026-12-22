@@ -3784,6 +3784,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
 	}
 	if !isQuickCreateClaim {
+		if !task.ChatSessionID.Valid {
+			resp.Agent.Instructions += h.roleContext(r.Context(), agent.WorkspaceID, task, pgtype.UUID{})
+		}
 		if useSkillRefs {
 			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
 			if err != nil {
@@ -4027,6 +4030,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		resp.Agent.Instructions += h.noteContext(r.Context(), book{agent.WorkspaceID, "project", issue.ProjectID})
 		resp.ProjectWorkflow = projectWorkflow
 
 		// Load every planned input as one chronological, de-duplicated set.
@@ -4487,6 +4491,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
+		resp.Agent.Instructions += h.roleContext(r.Context(), cs.WorkspaceID, task, cs.SquadID)
+		resp.Agent.Instructions += h.noteContext(r.Context(), book{cs.WorkspaceID, "project", chatProjectID})
+		if !chatProjectID.Valid && resp.ChatChannelType == "" {
+			resp.Agent.Instructions += h.privateContinuity(r.Context(), cs, task)
+		}
 		resp.IsProjectMainChat = cs.IsProjectMain
 		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
@@ -4497,7 +4506,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
+			if cs.WorkDir.Valid && cs.AgentID == task.AgentID && (!cs.RuntimeID.Valid || cs.RuntimeID == task.RuntimeID) {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4838,6 +4847,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 			projectCtx.applyTo(&resp)
+			resp.Agent.Instructions += h.noteContext(r.Context(), book{ap.WorkspaceID, "project", ap.ProjectID})
 		}
 	}
 
