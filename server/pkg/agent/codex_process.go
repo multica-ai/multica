@@ -51,6 +51,7 @@ type codexTurnHooks struct {
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	rateLimits               *rateLimitTracker
+	mcpLoginNotice           func(server string) string
 	preserveUsageBaseline    bool
 }
 
@@ -74,6 +75,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
 	c.rateLimits = h.rateLimits
+	c.mcpLoginNotice = h.mcpLoginNotice
 
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
@@ -118,6 +120,7 @@ func (c *codexClient) detachTurnHooks() {
 	c.onTurnDone = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil
+	c.mcpLoginNotice = nil
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
 	c.setActiveTurnID("")
