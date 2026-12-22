@@ -121,14 +121,15 @@ describe("QuickCreateFailedNotice", () => {
 describe("QuickCreateResubmitButton", () => {
   beforeEach(() => modalOpen.mockReset());
 
-  it("opens an isolated agent create dialog with the original text and agent, without sending", () => {
+  it("opens an isolated unified create dialog with the original text and agent, without sending", () => {
     render(<QuickCreateResubmitButton item={item()} />);
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
-    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: "Login page shows a blank screen\non Safari 18",
-      agent_id: "agent-1",
+      initial_description: "Login page shows a blank screen\non Safari 18",
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 
@@ -138,9 +139,9 @@ describe("QuickCreateResubmitButton", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
 
-    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: "Fix the build",
+      initial_description: "Fix the build",
     });
   });
 });
@@ -173,13 +174,14 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     expect(getIssue).toHaveBeenCalledWith("parent-1");
-    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: fullDetails.original_prompt,
+      initial_description: fullDetails.original_prompt,
       project_id: "project-1",
       parent_issue_id: "parent-1",
       parent_issue_identifier: "DEV-3",
-      squad_id: "squad-1",
+      assignee_type: "squad",
+      assignee_id: "squad-1",
       priority: "high",
       due_date: "2026-12-31",
     });
@@ -192,8 +194,12 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
 
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
     expect(modalOpen).toHaveBeenCalledWith(
-      "quick-create-issue",
-      expect.objectContaining({ agent_id: "leader-1", project_id: "project-1" }),
+      "create-issue",
+      expect.objectContaining({
+        assignee_type: "agent",
+        assignee_id: "leader-1",
+        project_id: "project-1",
+      }),
     );
     expect(modalOpen.mock.calls[0]?.[1]).not.toHaveProperty("squad_id");
   });

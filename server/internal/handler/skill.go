@@ -975,10 +975,7 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to remove skill label assignments")
 		return
 	}
-	if err := qtx.DeleteSkill(r.Context(), db.DeleteSkillParams{
-		ID:          skill.ID,
-		WorkspaceID: skill.WorkspaceID,
-	}); err != nil {
+	if err := deleteSkillRows(r.Context(), qtx, skill.ID, skill.WorkspaceID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete skill")
 		return
 	}
@@ -989,6 +986,15 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(skill.WorkspaceID))
 	h.publish(protocol.EventSkillDeleted, uuidToString(skill.WorkspaceID), actorType, actorID, map[string]any{"skill_id": uuidToString(skill.ID)})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteSkillRows deletes a skill and, in a statement after it, the files and
+// agent assignments no foreign key removes any more (MUL-11572).
+func deleteSkillRows(ctx context.Context, qtx *db.Queries, skillID, workspaceID pgtype.UUID) error {
+	if err := qtx.DeleteSkill(ctx, db.DeleteSkillParams{ID: skillID, WorkspaceID: workspaceID}); err != nil {
+		return err
+	}
+	return qtx.DeleteSkillDependents(ctx, []pgtype.UUID{skillID})
 }
 
 // --- Skill import ---

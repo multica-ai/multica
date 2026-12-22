@@ -77,7 +77,7 @@ func TestUpdateRejectsEmptyNameOrTitle(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 			t.Fatalf("decode create skill: %v", err)
 		}
-		dbfx.Cleanup(t, `DELETE FROM skill WHERE id = $1`, created.ID)
+		dbfx.Cleanup(t, testutil.DeleteSkillByID, created.ID)
 
 		w := httptest.NewRecorder()
 		testHandler.UpdateSkill(w, withURLParam(newRequest(http.MethodPut, "/api/skills/"+created.ID, map[string]any{"name": ""}), "id", created.ID))

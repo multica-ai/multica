@@ -789,7 +789,7 @@ describe("ReadonlyContent slash command rendering", () => {
 
     const pill = container.querySelector(".slash-command");
     expect(pill).not.toBeNull();
-    expect(pill?.textContent).toBe("/deploy");
+    expect(pill?.textContent).toBe("$deploy");
   });
 
   it("does not affect regular links", () => {

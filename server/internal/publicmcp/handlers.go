@@ -628,8 +628,8 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 	}
 	out["docs"] = nonNilSlice(docs[:kept])
 	// countFitting only measures docs against the budget; an empty page
-	// (no docs left) whose folders alone pass it must not reach the cut in
-	// toolJSONResult.
+	// (no docs left) whose folders alone pass it must fail here with noRoom
+	// instead of reaching the generic result budget in encodeToolResult.
 	if kept == 0 {
 		encoded, err := marshalToolJSON(out)
 		if err != nil {
@@ -784,7 +784,7 @@ func marshalToolJSON(v any) ([]byte, error) {
 
 // countFitting returns how many leading items fit in the still empty list of
 // out without the encoded result exceeding maxToolResultBytes, so
-// toolJSONResult never cuts JSON mid-payload.
+// encodeToolResult never has to shorten the list.
 func countFitting(out map[string]any, items []map[string]any) (int, error) {
 	baseBytes, err := marshalToolJSON(out)
 	if err != nil {
@@ -837,8 +837,7 @@ func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws wor
 	}
 
 	// Reserve the worst-case envelope size ("truncated": false is 1 byte longer
-	// than true) and only include complete member objects that fit inside
-	// maxToolResultBytes so toolJSONResult never cuts JSON mid-payload.
+	// than true) and only include complete member objects that fit.
 	out := map[string]any{
 		"workspace": ws.Slug,
 		"total":     total,

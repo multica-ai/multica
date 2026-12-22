@@ -243,12 +243,28 @@ describe("ViewsSection built-in filtered views", () => {
     );
   });
 
-  it("counts and lists the issues agents are running on under Working", async () => {
+  it("counts and lists the issues agents are running on under Working without project status or sub-issue hiding", async () => {
+    listIssueStatuses.mockResolvedValue({
+      statuses: [
+        TODO_STATUS,
+        { ...TODO_STATUS, key: "done", name: "Done", category: "done", position: 1 },
+        { ...TODO_STATUS, key: "cancelled", name: "Cancelled", category: "closed", position: 2 },
+      ],
+      categories: [],
+      total: 3,
+    });
     getWorkspaceWorkingAgents.mockResolvedValue([
       { id: "a1", name: "A", avatar_url: null, running_task_count: 2, issue_ids: ["i2", "i1"] },
       { id: "a2", name: "B", avatar_url: null, running_task_count: 1, issue_ids: ["i1"] },
     ]);
-    useSidebarTreeStore.setState({ expanded: [builtinSidebarSource("working")] });
+    useSidebarTreeStore.setState({
+      expanded: [builtinSidebarSource("working")],
+      issueSettings: {
+        ...useSidebarTreeStore.getState().issueSettings,
+        hiddenStatuses: null,
+        showSubIssues: false,
+      },
+    });
     renderSection();
 
     const link = await screen.findByRole("link", { name: /^Working/ });
@@ -257,7 +273,7 @@ describe("ViewsSection built-in filtered views", () => {
       expect(listIssueTableRows).toHaveBeenCalledWith(
         expect.objectContaining({
           query: expect.objectContaining({
-            filters: expect.objectContaining({ working_issue_ids: ["i1", "i2"] }),
+            filters: { working_issue_ids: ["i1", "i2"], include_sub_issues: true },
           }),
         }),
       ),

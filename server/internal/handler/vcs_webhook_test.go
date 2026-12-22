@@ -416,53 +416,93 @@ func TestVCSWebhook_MergeMovesIssueLinkedEarlier(t *testing.T) {
 	}
 }
 
-// A redelivered older event must not rewrite the link a newer event already
-// set. The PR-upsert monotonic guard protects the PR row; this covers the link.
 func TestVCSWebhook_StaleEventDoesNotRewriteLink(t *testing.T) {
-	ctx := context.Background()
-	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "forgejo", "https://forgejo.test")
-	issue := newVCSIssue(t, "Out-of-order link guard")
-	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
+	const mergedAt = "2026-05-02T00:00:00Z"
+	for _, tc := range []struct {
+		name, action, state, updatedAt string
+	}{
+		{"older open", "opened", "open", "2026-05-01T00:00:00Z"},
+		{"same time closed", "closed", "closed", mergedAt},
+		{"same time open", "opened", "open", mergedAt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			box := withVCSBox(t)
+			connID := seedVCSConnection(t, ctx, box, "forgejo", "https://forgejo.test")
+			issue := newVCSIssue(t, "Out-of-order link guard")
+			t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
 
-	fire := func(action, state string, merged bool, title, body, updatedAt string) {
-		raw, _ := json.Marshal(map[string]any{
-			"action": action,
-			"pull_request": map[string]any{
-				"number": 7, "html_url": "https://forgejo.test/acme/widget/pulls/7",
-				"title": title, "body": body, "state": state, "merged": merged,
-				"created_at": "2026-05-01T00:00:00Z", "updated_at": updatedAt,
-				"merged_at": "2026-05-02T00:00:00Z",
-				"head":      map[string]any{"ref": "wip", "sha": "abc"},
-				"user":      map[string]any{"username": "octo"},
-			},
-			"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
+			fire := func(action, state string, merged bool, title, body, updatedAt string) {
+				t.Helper()
+				pr := map[string]any{
+					"number": 7, "html_url": "https://forgejo.test/acme/widget/pulls/7",
+					"title": title, "body": body, "state": state, "merged": merged,
+					"created_at": "2026-05-01T00:00:00Z", "updated_at": updatedAt,
+					"head": map[string]any{"ref": "wip", "sha": "abc"},
+					"user": map[string]any{"username": "octo"},
+				}
+				if state == "closed" {
+					pr["closed_at"] = mergedAt
+				}
+				if merged {
+					pr["merged_at"] = mergedAt
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"action": action, "pull_request": pr,
+					"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
+				})
+				w := httptest.NewRecorder()
+				testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+					"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
+				}, raw))
+				if w.Code != http.StatusAccepted {
+					t.Fatalf("%s event: %d %s", action, w.Code, w.Body.String())
+				}
+			}
+
+			checkMerged := func(title string) {
+				t.Helper()
+				rows, err := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issue.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 || rows[0].State != "merged" || rows[0].Title != title ||
+					!rows[0].MergedAt.Valid || !rows[0].MergedAt.Time.Equal(parseGHTimeRequired(mergedAt).Time) {
+					t.Fatalf("want one linked merged PR titled %q with original merge time, got %+v", title, rows)
+				}
+			}
+
+			claim := "Closes " + issue.Identifier
+			replay := func() {
+				body := "" // An open replay without a claim would unlink the issue.
+				if tc.state == "closed" {
+					body = claim
+				}
+				fire(tc.action, tc.state, false, "WIP", body, tc.updatedAt)
+			}
+
+			// The merge must win in either delivery order, even at the same timestamp.
+			replay()
+			fire("closed", "closed", true, "Fix login", claim, mergedAt)
+			if got := issueStatusForTest(t, issue.ID); got != "done" {
+				t.Fatalf("status after merge = %q, want done", got)
+			}
+			if _, err := testHandler.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+				ID: parseUUID(issue.ID), Status: "in_progress", WorkspaceID: parseUUID(testWorkspaceID),
+			}); err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			replay()
+			checkMerged("Fix login")
+
+			fire("edited", "closed", true, "Fix session login", claim, mergedAt)
+			checkMerged("Fix session login")
+			fire("edited", "closed", true, "Fix expired sessions", claim, "2026-05-03T00:00:00Z")
+			checkMerged("Fix expired sessions")
+			if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+				t.Errorf("status after merged edits = %q, want in_progress", got)
+			}
 		})
-		w := httptest.NewRecorder()
-		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
-			"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
-		}, raw))
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("%s event: %d %s", action, w.Code, w.Body.String())
-		}
-	}
-
-	// Newer terminal event: merged with a real claim (Closes).
-	fire("closed", "closed", true, "Fix "+issue.Identifier, "Closes "+issue.Identifier, "2026-05-02T00:00:00Z")
-	// Older redelivered "opened" event: bare body mention, generic title/branch.
-	// Without the guard this would drop the link: an open PR that no longer
-	// claims the issue is unlinked.
-	fire("opened", "open", false, "WIP", "touches "+issue.Identifier, "2026-05-01T00:00:00Z")
-
-	var links int
-	testPool.QueryRow(ctx, `SELECT count(*) FROM issue_vcs_pull_request WHERE issue_id = $1`, issue.ID).Scan(&links)
-	if links != 1 {
-		t.Errorf("stale event rewrote the link: %d links, want 1", links)
-	}
-	// The PR row also stayed at the newer merged state.
-	rows, _ := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issue.ID))
-	if len(rows) != 1 || rows[0].State != "merged" {
-		t.Errorf("PR row regressed: %+v", rows)
 	}
 }
 
@@ -531,6 +571,10 @@ func configureGitlabSystemHook(t *testing.T, instance, mergeStatus string) {
 }
 
 func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
+	// System hooks confirm repository access against the stored instance URL.
+	// These tests use an httptest server on loopback; production still rejects
+	// loopback/metadata instance addresses (GH #9439).
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	for _, tc := range []struct {
 		name         string
 		status, want int
@@ -625,6 +669,7 @@ func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
 }
 
 func TestVCSWebhook_ProjectAndSystemHookDuplicateDelivery(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	for _, order := range [][]string{{"Merge Request Hook", "System Hook"}, {"System Hook", "Merge Request Hook"}} {
 		for _, target := range []string{"done", "none"} {
 			t.Run(order[0]+"/"+target, func(t *testing.T) {
@@ -685,6 +730,7 @@ func TestVCSWebhook_ProjectAndSystemHookDuplicateDelivery(t *testing.T) {
 }
 
 func TestVCSWebhook_SystemHookOnlyMirrorsConfiguredRepos(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	ctx := context.Background()
 	box := withVCSBox(t)
 	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -614,8 +614,21 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 					}()
 					refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
 					defer cancel()
+					lifecycle, _ := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context)
+					if lifecycle != nil {
+						stop := context.AfterFunc(lifecycle, cancel)
+						defer stop()
+					}
+					// AfterFunc runs asynchronously. Check the lifecycle itself
+					// before starting discovery and accepting its result.
+					stopped := func() bool {
+						return refreshCtx.Err() != nil || (lifecycle != nil && lifecycle.Err() != nil)
+					}
+					if stopped() {
+						return
+					}
 					catalog, err := fn(refreshCtx)
-					if err != nil || len(catalog.Models) == 0 || catalog.Fallback {
+					if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
 						return
 					}
 					storeModelCacheEntry(key, catalog)
@@ -2352,13 +2365,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 					Data    json.RawMessage `json:"data"`
 				}
 				_ = json.Unmarshal(env.Error, &rpcErr)
-				detail := ""
-				if len(rpcErr.Data) > 0 && string(rpcErr.Data) != "null" {
-					if err := json.Unmarshal(rpcErr.Data, &detail); err != nil {
-						detail = strings.TrimSpace(string(rpcErr.Data))
-					}
-				}
-				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: detail}
+				return nil, &acpRPCError{Method: method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}
 			}
 			if len(env.Result) == 0 {
 				return nil, fmt.Errorf("response contained neither result nor error")

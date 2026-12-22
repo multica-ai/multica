@@ -57,6 +57,7 @@ export type WSEventType =
   | "member:removed"
   | "daemon:heartbeat"
   | "daemon:register"
+  | "runtime:rate_limits_updated"
   | "skill:created"
   | "skill:updated"
   | "skill:deleted"
@@ -142,6 +143,9 @@ export interface IssueUpdatedPayload {
   project_changed?: boolean;
   stage_changed?: boolean;
   title_changed?: boolean;
+  priority_changed?: boolean;
+  start_date_changed?: boolean;
+  due_date_changed?: boolean;
   parent_changed?: boolean;
   // A blocker edge was added or removed; the issue at its other end lists
   // this one under `blocking`, so the change reaches past this issue.
@@ -807,6 +811,7 @@ export interface WSEventPayloadMap {
   // currently consume as opaque triggers (refetch on receipt).
   "daemon:heartbeat": unknown;
   "daemon:register": unknown;
+  "runtime:rate_limits_updated": { runtime_id?: string };
   "skill:created": unknown;
   "skill:updated": unknown;
   "skill:deleted": unknown;

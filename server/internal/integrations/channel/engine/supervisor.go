@@ -717,14 +717,18 @@ func (s *Supervisor) supervise(ctx context.Context, inst Installation, id string
 			Handler: s.handler,
 		})
 		if err != nil {
-			log.Error("channel engine: build channel failed", "error", err)
+			// Build only decodes the row's config and opens its sealed
+			// credentials (see channel.Factory), so retrying the same row
+			// fails the same way, e.g. a secret sealed under a key this
+			// process does not hold. Log once, give the lease back so a
+			// replica that can build it may take over, and park until the
+			// row's fingerprint changes (re-install restarts this
+			// supervisor), the row is revoked, or the process stops.
+			log.Error("channel engine: build channel failed; installation stays offline until it is reconnected", "error", err)
 			s.releaseLease(inst.ID, leaseTok)
 			s.adjustActiveOwners(-1)
-			if sleep(ctx, backoff) {
-				return
-			}
-			backoff = nextBackoff(backoff, s.cfg.MaxBackoff)
-			continue
+			<-ctx.Done()
+			return
 		}
 
 		runCtx, runCancel := context.WithCancel(ctx)

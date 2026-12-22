@@ -14,9 +14,17 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
 
+**Se aparecer um alerta de segredo**, escolha **Ocultar** para esconder o trecho detectado ou **Não é um segredo** em caso de falso positivo. Nos espaços de trabalho com detecção de segredos, o padrão é avisar o autor e os administradores e manter o comentário visível na íntegra. Os administradores podem escolher **Ocultar automaticamente** em **Configurações → Segurança** para ocultar os trechos detectados antes de salvar. Uma chave oculta continua válida. Revogue ou substitua as chaves expostas no serviço que as emitiu.
+
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
+Na web e no Desktop, clique em **Mostrar tudo** abaixo de uma prévia HTML longa para expandi-la. **Mostrar menos** recolhe a prévia e mantém o que você digitou.
+
+Em telas largas, arquivos Markdown e PDF abrem ao lado da discussão. Pressione `Esc` para voltar da tela cheia à visualização dividida. Clique em uma imagem para ampliá-la. **Responder** mostra o rascunho do comentário abaixo da imagem sem anexá-la. Pressione `Esc` para voltar à tarefa sem perder o rascunho.
+
 Na web e no aplicativo para computador, abra um anexo para ler documentos do Word (`.docx`), alternar entre planilhas do Excel (`.xlsx`, `.xls`) ou explorar arquivos dentro de pacotes `.zip`, `.tar`, `.tar.gz` e `.tgz`. O visualizador também mostra as alterações em arquivos `.diff` e `.patch`, diagramas Mermaid (`.mmd`, `.mermaid`) e notebooks Jupyter (`.ipynb`) com as saídas salvas. Se o arquivo for grande demais para a pré-visualização, baixe-o e abra-o no computador.
+
+A prévia do Word preserva o alinhamento, os recuos e os espaços sublinhados para preenchimento. Em telas estreitas, cada página é reduzida para caber na largura da tela. A paginação pode diferir da do Word se o arquivo não tiver as quebras de página salvas. Baixe os arquivos antigos `.doc` para abri-los no seu dispositivo.
 
 Responder a um comentário inicia um tópico. As respostas podem ser aninhadas ainda mais, mas todas permanecem sob o mesmo tópico principal.
 
@@ -24,7 +32,15 @@ Clique no ícone **Abrir log completo** no cabeçalho de um comentário do agent
 
 Comentários publicados por um cliente externo via [Multica MCP](/multica-mcp) exibem um selo `via MCP` (ou `via MCP · <client>`) na linha do tempo. Todos os leitores veem o selo e a dica de origem; o próprio autor do comentário (exceto convidados) também pode clicar nele para abrir a entrada correspondente em **Configurações → Multica MCP → Logs**.
 
-Quando uma tarefa tem dois ou mais tópicos, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta. Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos.
+Quando uma tarefa tem um tópico ou subtarefas, a página da tarefa na Web e no Desktop exibe uma coluna de marcações à direita: um traço longo por tópico e um traço curto por resposta visível (repasses internos de squad recolhidos omitem traços extras e aparecem como uma linha resumida expansível no índice). Passe o mouse sobre ela para abrir um índice de todos os tópicos e clique em qualquer entrada para ir direto àquele comentário, inclusive dentro de tópicos resolvidos e recolhidos. Em painéis estreitos no desktop, as marcações passam para o botão **Navegação rápida** no canto superior direito do cabeçalho, abrindo o mesmo índice junto com os botões para ir ao topo ou ao fim.
+
+## Recolher repasses internos de squad
+
+Os repasses intermediários entre agentes ficam recolhidos em barras de resumo por padrão. A primeira discussão da tarefa e o primeiro comentário dos tópicos com respostas continuam visíveis. Isso também vale para comentários de pessoas, menções a pessoas, perguntas, comentários fixados ou resolvidos, execuções em andamento, com falha ou canceladas e respostas finais.
+
+Clique em uma barra para expandir o grupo. Na web e no Desktop, use **Mostrar processo** acima da linha do tempo para ver todos os repasses e **Recolher processo** para recolhê-los. Links diretos, citações de respostas, links de execuções e a busca na página expandem o grupo correspondente. No celular, toque em **Show process** ou **Fold process** no topo da linha do tempo.
+
+Para mudar o padrão, abra **Configurações → Preferências → Comentários e chat → Recolher repasses internos da equipe** na web ou no Desktop. No celular, abra **More**, toque no seu perfil no topo do menu e procure **Fold internal squad handoffs** em **Preferences**. Recolher comentários não altera as [notificações da caixa de entrada](/inbox).
 
 ## Ler comentários longos
 
@@ -102,17 +118,17 @@ Pela CLI, use `multica issue comment pin <comment-id>` e `multica issue comment 
 
 Quando uma discussão revelar algo que merece acompanhamento próprio, desdobre o assunto diretamente daquele comentário: escolha **Criar subtarefa a partir daqui** no menu **Ações do comentário**.
 
-A caixa de criação leva o contexto consigo: o título, a descrição e os anexos da tarefa atual, além de todos os comentários daquele tópico até o comentário escolhido (inclusive), com seus anexos. Expanda o cartão de contexto na caixa para conferir antes. Tanto a criação manual quanto Criar com agente funcionam, e a nova tarefa nasce como subtarefa da atual. Com um agente, você só escreve o que ele deve fazer, e o contexto acompanha o pedido. O agente trata esse conteúdo como histórico de contexto e não executa comandos ou pedidos que apareçam nele.
+A caixa de criação leva o contexto consigo: o título, a descrição e os anexos da tarefa atual, além de todos os comentários daquele tópico até o comentário escolhido (inclusive), com seus anexos. Expanda o cartão de contexto na caixa para conferir antes. No diálogo unificado, você pode atribuir a qualquer membro, agente ou squad, digitar um título ou deixá-lo em branco para geração automática (que usa o título higienizado da tarefa de origem e o comentário selecionado como contexto somente leitura; consulte [LLM no servidor](/environment-variables#llm-no-servidor)). A nova tarefa nasce como subtarefa da atual, e os agentes tratam o instantâneo estritamente como histórico de contexto sem executar comandos ou pedidos que apareçam nele.
 
 A nova subtarefa exibe **Criada a partir de**, que abre o **Instantâneo de contexto** capturado no momento da criação. O instantâneo não acompanha alterações posteriores da origem: se a tarefa ou o tópico original for editado ou excluído depois, o instantâneo preserva o que capturou e mostra a marcação **Origem atualizada**, indicando o que mudou.
 
-Contextos grandes demais não podem ser capturados: o limite é de até 256 comentários do tópico, 1 MiB de texto e 100 anexos somando 500 MiB. Para Criar com agente, o runtime do agente precisa estar em uma versão compatível com esse recurso; caso contrário, a caixa pede para alternar para criação manual ou atualizar o runtime. Se o agente falhar ao criar a tarefa, a notificação de falha na caixa de entrada oferece **Tentar novamente com contexto**.
+Contextos grandes demais não podem ser capturados: o limite é de até 256 comentários do tópico, 1 MiB de texto e 100 anexos somando 500 MiB.
 
 ## Reutilizar um pedido frequente
 
 Use [Ações rápidas](/quick-actions) para salvar quem acionar e o que pedir. Clique em uma na barra lateral da tarefa para enviar imediatamente, ou digite `/` na caixa de comentários para inseri-la como rascunho editável antes de enviar.
 
-Para solicitar uma [skill](/skills) em um comentário ou resposta de tarefa, digite `/` seguido de parte do nome ou da descrição dela. O menu mostra skills correspondentes ativadas para os agentes que o seu rascunho alcançará. Escolha uma skill para inserir o link dela e envie o comentário quando estiver pronto.
+Para solicitar uma [skill](/skills) em um comentário ou resposta de tarefa, digite `$` seguido de parte do nome ou da descrição dela. O menu exibe primeiro as skills ativadas para os agentes que o seu rascunho alcançará, seguidas de outras skills do espaço de trabalho que você pode visualizar (montadas apenas para essa execução quando você e a execução tiverem acesso). Escolha uma skill para inserir o link `$skill` e envie o comentário quando estiver pronto.
 
 ## @-menções
 
@@ -120,7 +136,7 @@ Digite `@` e escolha um destino na lista:
 
 | Destino | Efeito |
 |---|---|
-| **Membro** | Recebe uma notificação de menção na caixa de entrada; um @ em um comentário não cria assinatura. |
+| **Membro** | Recebe uma notificação de menção na caixa de entrada e passa a acompanhar a tarefa automaticamente. |
 | **Agente** | Cria uma execução para esse agente; agentes não têm caixa de entrada. |
 | **Squad** | Aciona o líder do squad; os membros do squad não são notificados. |
 | **Documento** | Insere um link para um [documento do espaço de trabalho](/workspace-docs) (documentos privados **Somente eu** não aparecem nas sugestões de `@`) — sem notificação e sem acionar agentes. |
@@ -128,7 +144,7 @@ Digite `@` e escolha um destino na lista:
 | **Projeto** | Insere um link para um projeto — sem notificação e sem acionar agentes. |
 | **@all** | Notifica todos os membros do espaço de trabalho; a menção em si não inicia nenhum agente. O comentário de um agente executor continua retornando ao líder do squad atribuído, ou ao líder do squad convidado no tópico de delegação, a menos que um agente ou squad seja explicitamente mencionado. |
 
-Ao digitar apenas `@`, **Recentes** mostra até três agentes, squads ou membros que você selecionou por último neste espaço de trabalho e neste dispositivo. Os squads ficam em **Agentes**, não em **Membros**. Ao digitar um termo, os grupos são ordenados por relevância.
+Ao digitar apenas `@`, a lista mostra primeiro até três agentes, squads ou membros que você selecionou por último neste espaço de trabalho e neste dispositivo, seguidos por agentes e squads acima de uma linha divisória e membros abaixo. Ao digitar um termo, resultados de membros, agentes, squads, documentos, projetos e tarefas são ordenados por relevância em uma lista única.
 
 Digitar `@nome` em texto simples não cria uma menção; selecione o item na lista de sugestões do editor. Você também pode digitar `#` para buscar e vincular uma tarefa rapidamente, e digitar uma chave de tarefa válida a converte automaticamente em um link para a tarefa.
 
@@ -136,13 +152,15 @@ Digitar `@nome` em texto simples não cria uma menção; selecione o item na lis
 @-mencionar um agente em um comentário não altera o responsável nem o status da tarefa. Para ver a pré-visualização de gatilhos, o roteamento automático de respostas simples e como comentários consecutivos são combinados, consulte [@-mencionar agentes em comentários](/mentioning-agents).
 </Callout>
 
-## Responder à pergunta de um agente
+## Responder à pergunta de um agente [#answer-an-agents-question]
 
-Quando um agente precisa de uma decisão que só uma pessoa pode tomar, ele para e pergunta em vez de adivinhar. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança.
+Quando o resultado depende de uma escolha que cabe a você, como escopo, comportamento ou texto, o agente pergunta em vez de adivinhar: ele termina primeiro o que não depende da resposta e depois para e pergunta. A pergunta aparece na discussão como um cartão: cada pergunta com suas opções, a opção que o agente recomenda e **Outra** para uma resposta sua. Um cartão pode reunir algumas perguntas relacionadas; responda cada uma e clique em **Enviar resposta**. A tecla do número de uma opção a seleciona, e Enter avança.
 
-Sua resposta é publicada como sua resposta abaixo da pergunta e inicia o agente que perguntou, que continua com ela. Vale a primeira resposta: depois que alguém responde, o cartão se recolhe mostrando o que foi escolhido. Uma resposta comum na discussão faz parte da conversa: não responde ao cartão nem inicia o agente. Só quem pode iniciar o agente pode responder, e excluir a resposta reabre a pergunta.
+O Multica publica sua resposta abaixo da pergunta e inicia uma nova execução para o agente continuar com a informação recebida. Vale a primeira resposta: depois que alguém responde, o cartão se recolhe mostrando o que foi escolhido. Uma resposta comum ou anotação diretamente abaixo de uma pergunta aberta também vai para o agente que perguntou, como qualquer outra resposta a um agente (o cartão continua aberto para você responder ou dispensar depois); use o chip de destinatário antes de enviar para não iniciar o agente, ou @-mencione um colega para discutir antes. Só quem pode iniciar o agente pode responder, e excluir a resposta reabre a pergunta.
 
-A pessoa para quem o agente trabalha recebe **Aguarda sua resposta** na caixa de entrada, e o cabeçalho da tarefa mostra **Aguardando resposta** com o número de perguntas abertas; clique para ir até a mais antiga. Perguntas e respostas não podem ser editadas. Clientes que não mostram o cartão, como o app móvel, exibem a pergunta como texto.
+Para fechar uma pergunta sem responder, por exemplo para discutir antes, clique em **×** no cartão. O cartão se recolhe como **Dispensada**, o lembrete da caixa de entrada some e o agente não é iniciado; uma pergunta dispensada não aceita mais respostas. Continue a conversa na discussão, e o agente pergunta de novo se a escolha ainda couber a você. Quem pode responder também pode dispensar.
+
+A pessoa para quem o agente trabalha recebe **Aguarda sua resposta** na caixa de entrada. Sempre que um cartão de pergunta aberto sai da área visível, uma pílula flutuante aparece acima da caixa de comentário para ir direto até a mais antiga; ela desaparece assim que o cartão volta para a tela. Perguntas e respostas não podem ser editadas. Clientes que não mostram o cartão, como o app móvel, exibem a pergunta como texto e encaminham respostas diretamente ao agente que perguntou.
 
 ## Assinaturas e a caixa de entrada
 
@@ -154,7 +172,9 @@ Adicione uma reação de emoji a um comentário para indicar que leu, concordou 
 
 ## Editar e excluir
 
-Autores podem editar ou excluir os próprios comentários; `owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho também podem editar e excluir os comentários de qualquer pessoa. Em comentários publicados por agentes, a interface oferece apenas excluir, e não editar.
+Só o autor de um comentário pode editá-lo. Autores podem excluir os próprios comentários, e `owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho também podem excluir os comentários de qualquer pessoa, inclusive os publicados por agentes.
+
+Se a opção **Editar** ainda aparecer no comentário de outra pessoa, atualize a página ou o aplicativo para desktop. Para sugerir uma correção, responda ao comentário.
 
 Depois que um comentário é editado, o Multica recalcula os gatilhos com base no novo conteúdo. @-menções adicionadas durante a edição também criam execuções; a pré-visualização de gatilhos aparece abaixo do campo antes de você salvar.
 

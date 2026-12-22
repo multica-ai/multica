@@ -56,6 +56,31 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryFn: async () => [{ user_id: "user-1", name: "User One", role: mocks.role }],
   }),
   agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => [] }),
+  workspaceListOptions: () => ({
+    queryKey: ["workspaces"],
+    queryFn: async () => [],
+  }),
+}));
+
+vi.mock("./project-workbench", () => ({
+  ProjectWorkbench: ({ project }: { project: Project }) => (
+    <div data-testid="project-workbench" data-project-id={project.id} />
+  ),
+}));
+
+vi.mock("./project-workbench-lead-picker", () => ({
+  ProjectWorkbenchLeadPicker: ({ variant }: { variant: string }) => (
+    <button type="button" data-testid={`project-workbench-lead-picker-${variant}`}>
+      Activate Lead Agent
+    </button>
+  ),
+}));
+
+vi.mock("./project-checkin-control", () => ({
+  ProjectCheckinMenuItem: ({ onOpen }: { onOpen: () => void }) => (
+    <button data-testid="project-checkin-menu-item" onClick={onOpen}>Project check-in</button>
+  ),
+  ProjectCheckinDialog: ({ open }: { open: boolean }) => open ? <div>Run now</div> : null,
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -896,5 +921,78 @@ describe("ProjectDetail mobile layout", () => {
     mocks.isMobile = true;
     view.rerender(projectDetailTree());
     expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Launch Plan");
+  });
+});
+
+describe("ProjectDetail shared project with private Lead chat", () => {
+  it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-owner",
+    });
+
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-checkin-menu-item")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
+  });
+
+  it("opens the owner’s check-in panel from the compact project menu", async () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+      checkin_enabled: false,
+    });
+    renderProjectDetail();
+    expect(screen.queryByTestId("project-workbench")).toBeNull();
+    await userEvent.click(await screen.findByTestId("project-checkin-menu-item"));
+    expect(screen.getByText("Run now")).toBeInTheDocument();
+  });
+
+  it("renders ProjectWorkbench for the chat owner when the workspace flag is enabled", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail();
+
+    expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
+  });
+
+  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: null,
+      chat_session_id: null,
+      chat_session_owner_id: null,
+    });
+
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-workbench-lead-picker-activate")).toBeInTheDocument();
   });
 });

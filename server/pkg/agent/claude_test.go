@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -518,6 +519,22 @@ func TestBuildClaudeArgsUsesStrictMCPForManagedConfig(t *testing.T) {
 	}
 }
 
+func TestClaudeAppsOverlayPreservesInheritance(t *testing.T) {
+	t.Parallel()
+
+	// A managed server and an overlay can produce identical config files.
+	managed := ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"example":{"command":"example"}}}`)}
+	overlay := managed
+	overlay.ClaudeMcpOverlayOnly = true
+	if slices.Contains(buildClaudeArgs(overlay, slog.Default()), "--strict-mcp-config") {
+		t.Fatal("Apps alone should leave native MCP sources enabled")
+	}
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	if b.warmFingerprint("claude", overlay) == b.warmFingerprint("claude", managed) {
+		t.Fatal("managed and inheriting runs must not reuse the same Claude process")
+	}
+}
+
 // Claude Code reads the per-task CLAUDE.md the daemon writes into the workdir,
 // so the daemon never populates SystemPrompt for it (see
 // providerNeedsInlineSystemPrompt). Forwarding it as --append-system-prompt
@@ -834,6 +851,81 @@ func TestMergeEnvFiltersClaudeCodeVars(t *testing.T) {
 	}
 	if !found["MULTICA_SERVER_URL=https://task.example"] || !found["MULTICA_TOKEN=mat_task"] {
 		t.Fatalf("expected explicit task MULTICA_* values to be appended, got %v", env)
+	}
+}
+
+func TestMergeEnv_FiltersInheritedHostGitHubTokensInManagedBotMode(t *testing.T) {
+	t.Parallel()
+
+	isolatedDir := "/ws/.multica-shims/empty-gh-config"
+	base := []string{
+		"PATH=/usr/bin:/bin",
+		"GH_TOKEN=ghp_fake_host_secret_1",
+		"GITHUB_TOKEN=ghp_fake_host_secret_2",
+		"GH_CONFIG_DIR=/Users/owner/.config/gh",
+		"KEEP_ME=1",
+	}
+
+	// 1. Managed Bot mode (MULTICA_ISOLATED_GH_CONFIG_DIR set) drops inherited
+	// host GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR while keeping isolated dir.
+	botEnv := mergeEnv(base, map[string]string{
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": isolatedDir,
+		"GH_CONFIG_DIR":                  isolatedDir,
+	})
+	for _, entry := range botEnv {
+		if strings.HasPrefix(entry, "GH_TOKEN=") || strings.HasPrefix(entry, "GITHUB_TOKEN=") {
+			t.Fatalf("inherited host token leaked into Managed Bot child env: %q", entry)
+		}
+		if entry == "GH_CONFIG_DIR=/Users/owner/.config/gh" {
+			t.Fatalf("inherited host GH_CONFIG_DIR leaked into Managed Bot child env")
+		}
+	}
+
+	// Verify in a real child process that inherited fake tokens are absent.
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = botEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child with Managed Bot env: %v (%s)", err, out)
+		}
+		if got, want := string(out), "||"+isolatedDir; got != want {
+			t.Fatalf("Managed Bot child saw %q, want %q", got, want)
+		}
+	}
+
+	// 2. Authorized Bot GH_TOKEN explicitly supplied in extra is preserved while
+	// inherited host GITHUB_TOKEN remains stripped.
+	botWithToken := mergeEnv(base, map[string]string{
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": isolatedDir,
+		"GH_CONFIG_DIR":                  isolatedDir,
+		"GH_TOKEN":                       "ghs_authorized_bot_token",
+	})
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = botWithToken
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child with authorized Bot token: %v (%s)", err, out)
+		}
+		if got, want := string(out), "ghs_authorized_bot_token||"+isolatedDir; got != want {
+			t.Fatalf("Bot token child saw %q, want %q", got, want)
+		}
+	}
+
+	// 3. Explicit host compatibility mode (no MULTICA_ISOLATED_GH_CONFIG_DIR)
+	// preserves inherited host GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR.
+	hostEnv := mergeEnv(base, map[string]string{"KEEP_EXTRA": "yes"})
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = hostEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child in explicit host mode: %v (%s)", err, out)
+		}
+		if got, want := string(out), "ghp_fake_host_secret_1|ghp_fake_host_secret_2|/Users/owner/.config/gh"; got != want {
+			t.Fatalf("host compatibility child saw %q, want %q", got, want)
+		}
 	}
 }
 

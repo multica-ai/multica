@@ -2,10 +2,13 @@
 import { describe, expect, it } from "vitest";
 import {
   enqueuePendingChatTask,
+  hasOrderedFollowUps,
   hideQueuedChatMessages,
   prioritizePendingChatTask,
   promotePendingChatTask,
   removePendingChatTask,
+  reorderPendingChatTasks,
+  updatePendingChatTaskContent,
 } from "./pending";
 
 const task = (task_id: string, created_at: string) => ({
@@ -16,6 +19,18 @@ const task = (task_id: string, created_at: string) => ({
 });
 
 describe("pending chat queue", () => {
+  it("keeps automatic follow-ups together only until removal or promotion", () => {
+    const current = task("head", "2026-01-01T00:00:00Z");
+    const first = { ...task("first", "2026-01-01T00:00:01Z"), queue_after_task_id: "head" };
+    const second = { ...first, task_id: "second" };
+    const batch = enqueuePendingChatTask(enqueuePendingChatTask(current, first), second);
+    expect(hasOrderedFollowUps(batch)).toBe(true);
+    const remaining = removePendingChatTask(batch, "first");
+    expect(hasOrderedFollowUps(remaining)).toBe(true);
+    expect(hasOrderedFollowUps(removePendingChatTask(remaining, "second"))).toBe(false);
+    expect(hasOrderedFollowUps(promotePendingChatTask(batch, "first", "running"))).toBe(false);
+  });
+
   it("keeps the active task at the head and follow-ups in FIFO order", () => {
     const active = { ...task("active", "2026-01-01T00:00:00Z"), status: "running" };
     const withLater = enqueuePendingChatTask(active, task("later", "2026-01-01T00:00:02Z"));
@@ -406,5 +421,40 @@ describe("promotePendingChatTask wait_reason", () => {
     );
     expect(promoted.task_id).toBe("t2");
     expect(promoted.wait_reason).toBeUndefined();
+  });
+
+  it("reorders only the requested queued tasks while keeping unlisted items in place", () => {
+    const current = {
+      ...task("active", "2026-01-01T00:00:00Z"),
+      status: "running",
+      queued_tasks: [
+        task("q1", "2026-01-01T00:00:01Z"),
+        { ...task("w1", "2026-01-01T00:00:02Z"), wakeup_id: "wakeup-1" },
+        task("q2", "2026-01-01T00:00:03Z"),
+      ],
+    };
+
+    const reordered = reorderPendingChatTasks(current, ["q2", "q1"]);
+    expect(reordered.queued_tasks?.map((item) => item.task_id)).toEqual(["q2", "w1", "q1"]);
+    // Invalid / unknown ids leave cache unchanged.
+    expect(reorderPendingChatTasks(current, ["q2", "missing"])).toBe(current);
+  });
+
+  it("updates a queued task's content in place without altering order", () => {
+    const current = {
+      ...task("active", "2026-01-01T00:00:00Z"),
+      status: "running",
+      queued_tasks: [
+        task("q1", "2026-01-01T00:00:01Z"),
+        task("q2", "2026-01-01T00:00:02Z"),
+      ],
+    };
+
+    const updated = updatePendingChatTaskContent(current, "q2", "Updated follow-up");
+    expect(updated.queued_tasks?.map((item) => [item.task_id, item.content])).toEqual([
+      ["q1", "message q1"],
+      ["q2", "Updated follow-up"],
+    ]);
+    expect(updatePendingChatTaskContent(current, "missing", "Ignored")).toBe(current);
   });
 });

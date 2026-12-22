@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import type { ReactNode } from "react";
 
 import { setApiInstance } from "../api";
+import { EMPTY_COMMENT } from "../api/schemas";
 import { configStore } from "../config";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
@@ -17,6 +18,7 @@ import {
   useCreateCommentSubIssue,
   useDeleteComment,
   useDeleteIssue,
+  useDismissCommentQuestion,
   useResolveComment,
   useToggleCommentReaction,
   useToggleIssueReaction,
@@ -28,7 +30,7 @@ import {
   type IssueSortParam,
 } from "./queries";
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
-import { usePendingCommentsStore } from "./stores";
+import { stableCommentKey, usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
 import { inboxKeys, inboxListOptions } from "../inbox/queries";
 import {
@@ -1455,6 +1457,98 @@ describe("comment mutations — owner revision and last activity", () => {
   });
 });
 
+describe("useDismissCommentQuestion", () => {
+  const ISSUE_ID = "issue-1";
+  const question: TimelineEntry = {
+    type: "comment",
+    id: "q-1",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    actor_name: "Elon",
+    content: "markdown copy",
+    parent_id: null,
+    comment_type: "comment",
+    reactions: [],
+    attachments: [],
+    created_at: "2026-12-16T08:00:00Z",
+    updated_at: "2026-12-16T08:00:00Z",
+    question: { questions: [{ id: "scope", type: "single", title: "Which?", options: [{ id: "a", label: "A" }], allow_other: true }] },
+  };
+
+  let qc: QueryClient;
+  const dismiss = vi.fn();
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), [question]);
+    dismiss.mockReset();
+    setApiInstance({ dismissCommentQuestion: dismiss } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  function cached(): TimelineEntry | undefined {
+    return qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.[0];
+  }
+
+  it("replaces the cached question with the closed one", async () => {
+    dismiss.mockResolvedValue({
+      ...EMPTY_COMMENT,
+      id: "q-1",
+      issue_id: ISSUE_ID,
+      author_type: "agent",
+      author_id: "agent-1",
+      content: "markdown copy",
+      created_at: "2026-12-16T08:00:00Z",
+      updated_at: "2026-12-16T08:01:00Z",
+      question: question.question,
+      question_answered_at: "2026-12-16T08:01:00Z",
+      question_dismissed: true,
+    } satisfies Comment);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1");
+    });
+
+    expect(cached()).toMatchObject({ id: "q-1", question_dismissed: true, actor_name: "Elon" });
+    expect(cached()?.question_answered_at).toBe("2026-12-16T08:01:00Z");
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("refetches the timeline when the response could not be read", async () => {
+    // The client turns an unreadable body into EMPTY_COMMENT.
+    dismiss.mockResolvedValue(EMPTY_COMMENT);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1");
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    // The placeholder never lands in the cache.
+    expect(cached()).toEqual(question);
+  });
+
+  it("refetches the timeline when the dismissal fails", async () => {
+    dismiss.mockRejectedValue(new Error("conflict"));
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+
+    await act(async () => {
+      await result.current.mutateAsync("q-1").catch(() => {});
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueKeys.timeline(ISSUE_ID) });
+    expect(cached()).toEqual(question);
+  });
+});
+
 describe("useResolveComment", () => {
   const ISSUE_ID = "issue-1";
 
@@ -2264,6 +2358,7 @@ describe("useCreateComment — optimistic pending comments, steer receipts & unm
     await waitFor(() =>
       expect(usePendingCommentsStore.getState().byIssue[ISSUE_ID]).toBeUndefined(),
     );
+    expect(stableCommentKey("comment-retried-1")).toBe(failed.clientId);
     expect(
       qc.getQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID))?.map((e) => e.id),
     ).toEqual(["comment-retried-1"]);

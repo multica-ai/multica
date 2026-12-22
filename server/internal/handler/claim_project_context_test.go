@@ -149,11 +149,12 @@ func TestClaimTask_IssueProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *te
 	}
 }
 
-// The quick-create branch resolves its project from the task context JSONB
-// rather than an issue row, and used the same unscoped GetProject. It needs its
+// The quick-create branch resolves only project ownership from the task context
+// JSONB (not an issue row), and used the same unscoped GetProject. It needs its
 // own assertion: a requester who edits the stored project_id must not be able to
-// pull another tenant's resources into the claim.
-func TestClaimTask_QuickCreateProjectInForeignWorkspace_DegradesToWorkspaceRepos(t *testing.T) {
+// pull another tenant's project or resources into the claim, and quick-create
+// must not receive execution-time repositories or project resources.
+func TestClaimTask_QuickCreateProjectInForeignWorkspace_DegradesToNoProject(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
@@ -197,8 +198,8 @@ func TestClaimTask_QuickCreateProjectInForeignWorkspace_DegradesToWorkspaceRepos
 	if len(resp.Task.ProjectResources) != 0 {
 		t.Errorf("quick-create project_resources = %+v, want none", resp.Task.ProjectResources)
 	}
-	if len(resp.Task.Repos) != 1 || resp.Task.Repos[0].URL != localFallbackRepoURL {
-		t.Fatalf("quick-create repos = %+v, want only the local workspace fallback", resp.Task.Repos)
+	if len(resp.Task.Repos) != 0 {
+		t.Fatalf("quick-create repos = %+v, want none", resp.Task.Repos)
 	}
 }
 

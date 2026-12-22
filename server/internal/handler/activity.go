@@ -52,6 +52,7 @@ type TimelineEntry struct {
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	// Server-stamped external write source (e.g. "mcp") and client label snapshot.
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
@@ -73,6 +74,11 @@ type TimelineEntry struct {
 	SupplementStatus        string                      `json:"supplement_status,omitempty"`
 	SupplementFailureReason *string                     `json:"supplement_failure_reason,omitempty"`
 	SupplementDeliveredAt   *string                     `json:"supplement_delivered_at,omitempty"`
+	// Server-authoritative classification of whether this comment is a
+	// carried-forward intermediate agent-to-agent handoff eligible for default
+	// timeline folding (MUL-11552). Populated on comment rows; omitted on
+	// activity rows.
+	HandoffFoldable *bool `json:"handoff_foldable,omitempty"`
 }
 
 // timelineHardCap bounds the per-issue timeline payload. Sized as a defensive
@@ -259,6 +265,15 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := h.mergeTimeline(r, comments, activities, !wantWrapped)
+	tasks, err := h.Queries.ListTasksByIssue(ctx, issue.ID)
+	if err != nil {
+		slog.Warn("list timeline: failed to list tasks for handoff classification", "issue_id", uuidToString(issue.ID), "error", err)
+	}
+	var settledCommentID string
+	if cursor, cursorErr := h.Queries.GetIssueNotifyCursor(ctx, issue.ID); cursorErr == nil && cursor.LastSettledCommentID.Valid {
+		settledCommentID = uuidToString(cursor.LastSettledCommentID)
+	}
+	annotateTimelineHandoffFoldable(entries, tasks, settledCommentID)
 	// The current-member directory deliberately excludes departed members, but
 	// timeline attribution must remain readable after they leave. Hydrate only
 	// the member ids already present in this authorised issue response; lookup
@@ -347,6 +362,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 			QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 			QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
+			QuestionDismissed:       questionDismissed(c),
 			ActorSource:      textToPtr(c.ActorSource),
 			ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 			ParentID:         uuidToPtr(c.ParentID),

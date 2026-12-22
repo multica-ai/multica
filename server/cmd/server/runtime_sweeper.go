@@ -167,6 +167,21 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 	})
 }
 
+type commentDeliveryDrainer interface {
+	DrainCommentDeliveryObligations(context.Context, int32) error
+}
+
+func runCommentDeliveryObligationSweeper(ctx context.Context, drainer commentDeliveryDrainer) {
+	sweep := func() {
+		if err := drainer.DrainCommentDeliveryObligations(ctx, 50); err != nil && ctx.Err() == nil {
+			slog.Warn("comment delivery obligation replay failed", "error", err)
+		}
+	}
+	// Recover durable input at startup, before waiting for the first tick.
+	sweep()
+	runPeriodicSweep(ctx, 5*time.Second, sweep)
+}
+
 func runRuntimeGCSweeper(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Queries, metrics *obsmetrics.BusinessMetrics, publisher runtimeGCEventPublisher) {
 	runPeriodicSweep(ctx, runtimeGCSweepInterval, func() {
 		gcRuntimes(ctx, txStarter, queries, metrics, publisher)
@@ -571,7 +586,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		}
 		return result, fmt.Errorf("teardown runtime: %w", err)
 	}
-	if err := qtx.DeleteAgentRuntime(ctx, runtimeID); err != nil {
+	if err := service.DeleteAgentRuntime(ctx, qtx, runtimeID); err != nil {
 		return result, fmt.Errorf("delete runtime: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

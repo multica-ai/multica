@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -172,6 +173,12 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 			// one comment, not two — the fallback must not collide with the
 			// one-comment-per-turn rule
 			"never post a second comment",
+			// GH #12221: an empty final reply fails the turn on some
+			// runtimes (Qoder: "Empty assistant completion"), and the failure
+			// re-wakes the leader. The server already drops the final text
+			// once no_action is recorded, so silence is about comments only.
+			"Silent does not mean an empty final reply",
+			"the server never posts that line",
 		} {
 			if !strings.Contains(compact, want) {
 				t.Errorf("ownsParentStatus=%v: protocol missing %q\n--- protocol ---\n%s", ownsParentStatus, want, protocol)
@@ -237,7 +244,7 @@ func assignSkillToAgent(t *testing.T, agentID, skillName string) {
 		if _, err := testPool.Exec(ctx, `DELETE FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, agentID, skillID); err != nil {
 			t.Errorf("cleanup agent skill %s/%s: %v", agentID, skillName, err)
 		}
-		if _, err := testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, skillID); err != nil {
+		if _, err := testPool.Exec(ctx, testutil.DeleteSkillByID, skillID); err != nil {
 			t.Errorf("cleanup skill %s: %v", skillName, err)
 		}
 	})

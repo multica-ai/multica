@@ -797,4 +797,8 @@ for first_run_target in selfhost selfhost-build; do
 done
 rm -f "$recipe_dir/.env.worktree"
 
+# The readiness wait's own failure handling (stopped vs. slow-starting backend)
+# lives in its own suite; run it from here so the script-checks job covers it.
+bash scripts/selfhost-wait.test.sh
+
 echo "self-host env derivation ok"

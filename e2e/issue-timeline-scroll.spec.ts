@@ -55,7 +55,7 @@ test("a preview finishing above the reader compensates only once in a long timel
     await expect(page.getByText("Context 0", { exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await root.evaluate((el) => { el.scrollTop = (el.scrollHeight - el.clientHeight) / 2; });
-    await expect(shell).toHaveCSS("min-height", "318px");
+    await expect(shell).toHaveCSS("min-height", "314px");
     await page.locator(`#comment-${target.id}`).evaluate((el) =>
       el.scrollIntoView({ block: "start", behavior: "instant" }),
     );
@@ -68,7 +68,7 @@ test("a preview finishing above the reader compensates only once in a long timel
     expect(before?.visible).toBe(true);
     const height = await root.evaluate((el) => el.scrollHeight);
     finish();
-    await expect(shell).toHaveCSS("height", "164px");
+    await expect(shell).toHaveCSS("height", "160px");
     // Wait for the list to process the change, not just the React commit.
     await expect.poll(() => root.evaluate((el) => el.scrollHeight)).toBeLessThan(height);
     const after = await readingPosition(page, target.id);

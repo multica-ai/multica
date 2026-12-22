@@ -23,6 +23,10 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica は標準の MCP **OAuth 2.1**（RFC 9728 Protected Resource Metadata、RFC 8414 Authorization Server Metadata、RFC 7591 Dynamic Client Registration、PKCE `S256`、リフレッシュトークンローテーションおよび再利用検出）を実装しています。DCR では HTTPS、ループバック `http://127.0.0.1` / `localhost`、および RFC 8252 に準拠したカスタムネイティブスキームを受け付けます。初回接続時にブラウザで認可するだけで、静的キーを管理せずに接続できます。
 
+独自のクライアントでは、登録、認可、トークン交換の各段階で、国際化ドメイン名の表記も含めて同じ `redirect_uri` を使用してください。Multica は認可時に選択されたコールバック URL を再検証します。
+
+コールバック URL が拒否された場合は、MCP クライアントを更新して再接続してください。独自のクライアントでは、そのクライアントに登録済みの別の有効な URL を使うか、新しいクライアントを登録してください。末尾の `#` だけの場合も含め、URL にフラグメントを含めないでください。
+
 ### 汎用 MCP JSON（OpenCode、Windsurf、Cline、Cursor、カスタムクライアント）
 
 ```json
@@ -96,9 +100,15 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 `list_members` は名前またはメールアドレス（`query`）で表示可能なメンバーを検索し、`current_user_id` も返します。タスクの作成・更新時はメンバーの `user_id` を `assignee_id` とし、`assignee_type: member` を指定します。タスクの絞り込みにも同じ `user_id` を使います。メンバーシップ行の ID は担当者 ID ではありません。
 
+`list_docs` が `next_offset` を返す間は、`scope` を変えずにその値を次の `offset` に指定します。ここでの単位はドキュメント数です。フォルダー一覧は毎回返されます。途中でドキュメントを追加、削除すると、項目が抜けたり重複したりする場合があります。
+
 書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
 
+`create_issue` と `update_issue` では、`start_date` と `due_date` を `YYYY-MM-DD` 形式で指定できます。`update_issue` で日付を消すには `null` または `""` を渡します。省略すると元の値が残ります。ほかのフィールドと一緒に `description_edits` を送ると、説明の編集が先に適用されます。2 回目の書き込みに失敗した場合は、タスクを読み直してから再試行してください。
+
 すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
+
+`content[0].text` に入る JSON の上限は 60,000 バイトです。結果がこの上限を超えると、サーバーは長いテキストやリストを短縮し、`truncated` を `true` に設定します。このとき、`truncated_fields` に該当する最上位フィールドが列挙され、`continuation` には Multica でタスクを開くなど、続きを読む方法が示されます。一部のツールは自身で結果を上限内に収めます。`list_docs`、`get_doc`、`get_issue` は続きを読むための `next_offset` または `next_cursor` を返し、`list_members` は `truncated` のみを設定します。読み取り時に上限内で有用なデータを返せない場合、ツールは `isError` を `true` に設定し、エラーコード `result_too_large` を返します。成功した書き込みがエラーとして報告されることはありません。短いプレビューさえ収まらない場合、結果には書き込んだオブジェクトの ID とリビジョンだけが残ります。結果が短縮されたことを理由に書き込みを繰り返さないでください。
 
 ### 長いドキュメントや議論を読む
 
@@ -108,7 +118,7 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 - **議論**の概要を確認するには、`get_issue` に `issue` を渡すとスレッドの要約が返ります。スレッドを展開するには、親コメントの ID を `thread_id` に指定します。古いスレッドや返信を読むには、`thread_id` を変えずに `next_cursor` を `cursor` に渡します。古いピン留めコメントは別の呼び出しで `pinned_next_cursor` を `cursor` に渡して取得します。
 - **タスクの説明やコメント**の続きを読むには、`get_issue` の `content_of` に `"description"` またはコメント ID を指定し、それぞれ `description_next_offset` または `content_next_offset` を `offset` に渡します。`omitted_issue_fields` にあるフィールドは、その名前を `content_of` に指定してオフセット 0 から読み、以後は最初に返った `digest` を毎回渡します。`next_offset` が返る限り読み進めます。
 
-オフセットはバイト単位です。リビジョンが変わった場合やダイジェストが一致しない場合は、取得済みの内容を破棄してオフセット 0 から読み直してください。
+`get_doc` と `get_issue` のテキストのオフセットはバイト単位です。リビジョンが変わった場合やダイジェストが一致しない場合は、取得済みの内容を破棄してオフセット 0 から読み直してください。
 
 ### 読み取り専用 MCP Resources
 

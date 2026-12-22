@@ -17,6 +17,7 @@
     "chats": "Discussions",
     "skills": "Skills",
     "docs": "Documents",
+    "settings": "Paramètres",
     "cancelled": "Annulés",
     "recent": "Récents",
     "workspaces": "Espaces de travail",
@@ -42,6 +43,7 @@
     "new_autopilot": "Nouvelle automatisation",
     "chat_with_agent": "Discuter avec un agent",
     "change_theme": "Changer de thème...",
+    "cycle_page_width": "Changer la largeur de page",
     "send_feedback": "Envoyer un retour",
     "copy_issue_link": "Copier le lien de la tâche",
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
@@ -117,7 +119,8 @@
   "theme": {
     "light": "Clair",
     "dark": "Sombre",
-    "system": "Système"
+    "system": "Système",
+    "browse_store": "Parcourir la boutique de thèmes..."
   },
   "toast": {
     "link_copied": "Lien copié",
