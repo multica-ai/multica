@@ -518,10 +518,10 @@ export function V1SettingsSidebar({
                       onClick={() => openResult(position)}
                       onMouseMove={() => setActiveResult(position)}
                       className={cn(
-                        "w-full rounded-lg px-2 py-2 text-left transition-colors duration-100 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+                        "w-full rounded-nav-item px-2 py-2 text-left transition-colors duration-100 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
                         position === activeResult
-                          ? "bg-surface-selected text-surface-selected-foreground"
-                          : "hover:bg-surface-hover",
+                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                          : "hover:bg-sidebar-accent/60",
                       )}
                     >
                       <span className="block truncate text-label font-medium text-foreground">
@@ -601,18 +601,20 @@ export function V1SettingsSidebar({
                               data-active={item.active ? "true" : "false"}
                               aria-current={item.active ? "page" : undefined}
                               className={cn(
-                                "flex min-h-7 items-center gap-2 rounded-nav-item px-2 py-1 text-label transition-[background-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+                                "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
                                 item.active
-                                  ? "bg-surface font-medium text-foreground shadow-surface ring-1 ring-surface-border"
-                                  : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
+                                  ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                                  : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                               )}
                             >
                               <span className="flex size-4 shrink-0 items-center justify-center">
                                 <Icon
                                   aria-hidden="true"
                                   className={cn(
-                                    "size-4 shrink-0",
-                                    item.active ? "text-foreground" : "text-muted-foreground",
+                                    "size-[15px] shrink-0",
+                                    item.active
+                                      ? "text-sidebar-accent-foreground"
+                                      : "text-muted-foreground",
                                   )}
                                 />
                               </span>

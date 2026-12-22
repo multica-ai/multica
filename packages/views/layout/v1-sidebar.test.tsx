@@ -549,7 +549,10 @@ describe("V1Sidebar", () => {
     expect(screen.getByText("Issue customization")).toBeInTheDocument();
     expect(screen.getByText("Capabilities & infra")).toBeInTheDocument();
     expect(screen.getByText("Integrations")).toBeInTheDocument();
-    expect(screen.getByText("Runtimes").closest("a")).toHaveAttribute("aria-current", "page");
+    const runtimesLink = screen.getByText("Runtimes").closest("a");
+    expect(runtimesLink).toHaveAttribute("aria-current", "page");
+    expect(runtimesLink).toHaveClass("bg-sidebar-accent", "text-sidebar-accent-foreground");
+    expect(runtimesLink).not.toHaveClass("shadow-surface");
     expect(screen.getByText("Skills").closest("a")).toHaveAttribute("href", "/acme/skills");
     expect(screen.getByText("Apps").closest("a")).toHaveAttribute("href", "/acme/apps");
     expect(screen.getByText("Analytics").closest("a")).toHaveAttribute("href", "/acme/usage");
