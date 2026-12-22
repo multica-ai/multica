@@ -1727,6 +1727,8 @@
       "report_error": "エラーを報告",
       "issue_unavailable_title": "タスクを利用できません",
       "issue_unavailable_description": "このワークスペースはあなたのアカウントでは利用できなくなっています。",
+      "doc_unavailable_title": "ドキュメントを利用できません",
+      "doc_unavailable_description": "このワークスペースまたはドキュメントはあなたのアカウントでは利用できません。",
       "something_went_wrong": "問題が発生しました",
       "reload": "再読み込み",
       "close_window": "ウィンドウを閉じる",

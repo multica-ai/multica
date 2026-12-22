@@ -48,7 +48,7 @@ import {
   useTabPresentation,
   ResourceLeadingVisual,
 } from "@multica/views/layout";
-import { parseIssueWindowPath } from "../../../shared/issue-window";
+import { parseEntityWindowPath } from "../../../shared/entity-window";
 
 const TAB_SCROLL_FADE_SIZE = 24;
 const TAB_ENTRY_EASE = [0.22, 1, 0.36, 1] as const;
@@ -178,7 +178,7 @@ function SortableTabItem({
     s.tabAttention?.tabId === tab.id ? s.tabAttention.sequence : 0,
   );
   const clearTabAttention = useTabStore((s) => s.clearTabAttention);
-  const issueWindowPath = parseIssueWindowPath(tab.url);
+  const entityWindowPath = parseEntityWindowPath(tab.url);
 
   // The tab's leading visual and title are derived live from its URL and the
   // query cache — a resource's own icon/status/avatar and its real title,
@@ -260,11 +260,20 @@ function SortableTabItem({
   };
 
   const handleOpenAsWindow = () => {
-    if (!issueWindowPath) return;
-    void window.desktopAPI.openIssueWindow({
-      path: issueWindowPath.path,
-      title,
-    });
+    if (!entityWindowPath) return;
+    if (typeof window.desktopAPI.openEntityWindow === "function") {
+      void window.desktopAPI.openEntityWindow({
+        path: entityWindowPath.path,
+        title,
+      });
+      return;
+    }
+    if (entityWindowPath.kind === "issue") {
+      void window.desktopAPI.openIssueWindow({
+        path: entityWindowPath.path,
+        title,
+      });
+    }
   };
 
   // Pinned tabs keep their full title (RFC §3 D1v-ii FINAL). The only visual
@@ -462,7 +471,7 @@ function SortableTabItem({
             <ContextMenuTrigger render={tabButton} />
           </TooltipHint>
           <ContextMenuContent>
-            {issueWindowPath && (
+            {entityWindowPath && (
               <>
                 <ContextMenuItem onClick={handleOpenAsWindow}>
                   <AppWindow />

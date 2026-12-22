@@ -1743,6 +1743,8 @@
       "report_error": "Signaler l'erreur",
       "issue_unavailable_title": "Tâche indisponible",
       "issue_unavailable_description": "Cet espace de travail n'est plus disponible dans votre compte.",
+      "doc_unavailable_title": "Document indisponible",
+      "doc_unavailable_description": "Cet espace de travail ou ce document n’est pas disponible dans votre compte.",
       "something_went_wrong": "Une erreur s'est produite",
       "reload": "Recharger",
       "close_window": "Fermer la fenêtre",

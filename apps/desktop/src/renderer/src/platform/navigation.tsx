@@ -18,7 +18,10 @@ import {
   openWorkspaceInNewWindow,
   otherWindowWorkspaces,
 } from "./workspace-windows";
-import { parseIssueWindowPath } from "../../../shared/issue-window";
+import {
+  parseDocWindowPath,
+  parseIssueWindowPath,
+} from "../../../shared/entity-window";
 
 function requireRuntimeAppUrl(scope: string): string {
   const runtimeConfig = window.desktopAPI.runtimeConfig;
@@ -272,7 +275,15 @@ export function DesktopNavigationProvider({
       openWorkspaceInNewWindow,
       openIssueInNewWindow: (path: string, title: string) => {
         if (!parseIssueWindowPath(path)) return;
+        if (typeof window.desktopAPI.openEntityWindow === "function") {
+          void window.desktopAPI.openEntityWindow({ path, title });
+          return;
+        }
         void window.desktopAPI.openIssueWindow({ path, title });
+      },
+      openDocInNewWindow: (path: string, title: string) => {
+        if (!parseDocWindowPath(path)) return;
+        void window.desktopAPI.openEntityWindow?.({ path, title });
       },
       workspacesInOtherWindows: () => [...otherWindowWorkspaces()],
       getShareableUrl: (path: string) => `${appUrl}${path}`,

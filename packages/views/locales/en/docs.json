@@ -13,7 +13,9 @@
     "history": "History",
     "more": "More",
     "copy_link": "Copy link",
-    "open_folder": "Open folder"
+    "open_folder": "Open folder",
+    "open_in_new_tab": "Open in new tab",
+    "open_in_new_window": "Open in new window"
   },
   "errors": {
     "move": "Couldn't move item",

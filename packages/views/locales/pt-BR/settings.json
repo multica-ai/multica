@@ -1743,6 +1743,8 @@
       "report_error": "Relatar erro",
       "issue_unavailable_title": "Tarefa indisponível",
       "issue_unavailable_description": "Este espaço de trabalho não está mais disponível na sua conta.",
+      "doc_unavailable_title": "Documento indisponível",
+      "doc_unavailable_description": "Este espaço de trabalho ou documento não está disponível na sua conta.",
       "something_went_wrong": "Algo deu errado",
       "reload": "Recarregar",
       "close_window": "Fechar janela",

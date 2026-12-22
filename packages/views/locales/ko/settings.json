@@ -1563,6 +1563,8 @@
       "report_error": "오류 신고",
       "issue_unavailable_title": "태스크를 사용할 수 없음",
       "issue_unavailable_description": "이 워크스페이스는 계정에서 더 이상 사용할 수 없습니다.",
+      "doc_unavailable_title": "문서를 사용할 수 없음",
+      "doc_unavailable_description": "이 워크스페이스 또는 문서는 계정에서 사용할 수 없습니다.",
       "something_went_wrong": "문제가 발생했습니다",
       "reload": "다시 불러오기",
       "close_window": "창 닫기",

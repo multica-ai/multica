@@ -1743,6 +1743,8 @@
       "report_error": "Report error",
       "issue_unavailable_title": "Issue unavailable",
       "issue_unavailable_description": "This workspace is no longer available in your account.",
+      "doc_unavailable_title": "Document unavailable",
+      "doc_unavailable_description": "This workspace or document is not available in your account.",
       "something_went_wrong": "Something went wrong",
       "reload": "Reload",
       "close_window": "Close window",

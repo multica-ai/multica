@@ -30,6 +30,8 @@ export interface NavigationAdapter {
   ) => void;
   /** Desktop only: open an issue path in its own window. */
   openIssueInNewWindow?: (path: string, title: string) => void;
+  /** Desktop only: open a doc path in its own window. */
+  openDocInNewWindow?: (path: string, title: string) => void;
   /** Web only: hand an issue path to the installed desktop app. */
   openInDesktop?: (path: string) => void;
   /**
