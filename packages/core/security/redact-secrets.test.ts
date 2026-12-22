@@ -177,6 +177,18 @@ describe("redactSecrets", () => {
     expect(result).not.toContain("s3cret");
   });
 
+  it("matches the same connection strings as the server", () => {
+    const masked: [string, string][] = [
+      [["rediss://:", "Pa55word", "@cache:6380"].join(""), "[REDACTED CONNECTION STRING]@cache:6380"],
+      [["postgres://app:", "/ab//cd", "@db/x"].join(""), "[REDACTED CONNECTION STRING]@db/x"],
+      [["postgres://app@server:", "Pa55word", "@db.net/x"].join(""), "[REDACTED CONNECTION STRING]@db.net/x"],
+    ];
+    for (const [input, want] of masked) expect(redactSecrets(input)).toBe(want);
+
+    const noPassword = "postgres://localhost:5432/app?email=alice@example.com";
+    expect(redactSecrets(noPassword)).toBe(noPassword);
+  });
+
   it("keeps a prefixed env var name and redacts only the value", () => {
     const githubToken = ["ghp_", "a".repeat(36)].join("");
     const cases: [string, string][] = [

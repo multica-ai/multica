@@ -7,8 +7,7 @@ import (
 )
 
 // Prose keeps ordinary URL query parameters, Markdown links, lowercase code
-// snippets, comparisons (==), and ordinary prose intact while Text masks them
-// via namedValuePatterns.
+// snippets, comparisons (==), and ordinary prose intact while Text masks them.
 func TestProseKeepsURLsCodeAndProse(t *testing.T) {
 	t.Parallel()
 	for _, in := range []string{
@@ -21,6 +20,8 @@ func TestProseKeepsURLsCodeAndProse(t *testing.T) {
 		"if (TOKEN==expected) { return }",
 		"send as Bearer\nserver/pkg/redact/redact.go",
 		"DB_PASSWORD=<your-password>",
+		"DB_PASSWORD=<your password>",
+		`strings.HasPrefix(l, "API_KEY=") || strings.HasPrefix(l, "TOKEN=")`,
 	} {
 		if got := Prose(in); got != in {
 			t.Errorf("Prose(%q) = %q, want unchanged", in, got)
@@ -125,44 +126,59 @@ func TestProsePreservesLinkWhileMaskingCredentialInSameMessage(t *testing.T) {
 	}
 }
 
-func TestProseMasksNarrowedEnvAndOpaqueBearer(t *testing.T) {
+// An uppercase NAME=value keeps its name and loses its whole value, and the
+// Markdown around it stays as written.
+func TestProseMasksAssignments(t *testing.T) {
 	t.Parallel()
-	encodedAccessEnv := base64.StdEncoding.EncodeToString([]byte("ACCESS_TOKEN=placeholder-value"))
-	redissConn := asm("rediss://:", "Pa55word", "@cache:6380")
-	dbPass := asm("Hunter2-", "Prod-9")
-	whsec := asm("whsec_", "live_", "q8Zr0aPp")
-	opaqueBearer := asm("7f3c9a1e5b2d4f6a", "8c0e1b3d5f7a9c2e")
+	const masked = "DB_PASSWORD=[REDACTED CREDENTIAL]"
+	npm := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	hf := asm("hf_", "abcdefghijklmnopqrstuvwxyzABCDEFGH")
+	ghp := asm("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789AB")
 
-	for _, tc := range []struct {
-		name   string
-		in     string
-		secret string
-		want   string
-	}{
-		{"db password env", "DB_PASSWORD=" + dbPass, dbPass, "[REDACTED CREDENTIAL]"},
-		{"stripe webhook secret env", "STRIPE_WEBHOOK_SECRET=" + whsec, whsec, "[REDACTED CREDENTIAL]"},
-		{"opaque bearer token", "Authorization: Bearer " + opaqueBearer, opaqueBearer, "Authorization: Bearer [REDACTED]"},
-		{"opaque bearer token with padding", "Authorization: Bearer " + opaqueBearer + "==", opaqueBearer, "Authorization: Bearer [REDACTED]"},
-		{"redis url env with rediss", "REDIS_URL=" + redissConn, "Pa55word", "REDIS_URL=[REDACTED CONNECTION STRING]@cache:6380"},
-		{"database url env", "set DATABASE_URL=postgres://localhost/dev before running", "postgres://localhost/dev", "set [REDACTED CREDENTIAL] before running"},
-		{"base64 access token env", encodedAccessEnv, encodedAccessEnv, base64Placeholder},
-		{"double quoted env", `DB_PASSWORD="` + dbPass + `"`, dbPass, "[REDACTED CREDENTIAL]"},
-		{"double quoted env containing angle bracket", `DB_PASSWORD="` + asm("s3c<", "ret") + `"`, "s3c<ret", "[REDACTED CREDENTIAL]"},
-		{"single quoted env", "STRIPE_WEBHOOK_SECRET='" + whsec + "'", whsec, "[REDACTED CREDENTIAL]"},
-		{"inline code env preserves backticks", "`DB_PASSWORD=" + dbPass + "`", dbPass, "`[REDACTED CREDENTIAL]`"},
-		{"parenthesized env preserves parens", "(DB_PASSWORD=" + dbPass + ")", dbPass, "([REDACTED CREDENTIAL])"},
-		{"angle bracketed env preserves angle brackets", "<DB_PASSWORD=" + dbPass + ">", dbPass, "<[REDACTED CREDENTIAL]>"},
-		{"trailing html br tag after env", asm("DB_PASSWORD=", "sample") + "<br>next", "sample", "[REDACTED CREDENTIAL]<br>next"},
-		{"html code tags around env", "<code>" + asm("DB_PASSWORD=", "sample") + "</code>", "sample", "<code>[REDACTED CREDENTIAL]</code>"},
-		{"html code tags around quoted env", `<code>DB_PASSWORD="` + dbPass + `"</code>`, dbPass, "<code>[REDACTED CREDENTIAL]</code>"},
-		{"markdown link uppercase query param preserves parens", "[link](https://example.com/?API_KEY=" + asm("secret", "value123") + ")", "secretvalue123", "[link](https://example.com/?[REDACTED CREDENTIAL])"},
+	for _, tc := range []struct{ name, in, want string }{
+		{"plain", "EXAMPLE_TOKEN=abc123def456", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"},
+		{"unknown prefix", "STRIPE_WEBHOOK_SECRET=" + asm("whsec_", "live_", "q8Zr0aPp"), "STRIPE_WEBHOOK_SECRET=[REDACTED CREDENTIAL]"},
+		{"name without underscore", "PGPASSWORD=hunter2", "PGPASSWORD=[REDACTED CREDENTIAL]"},
+		{"url without password", "set DATABASE_URL=postgres://localhost/dev before running", "set DATABASE_URL=[REDACTED CREDENTIAL] before running"},
+		{"connection string", "REDIS_URL=" + asm("rediss://:", "Pa55word", "@cache:6380"), "REDIS_URL=[REDACTED CREDENTIAL]"},
+		{"connection string, @ in password", "DATABASE_URL=" + asm("postgres://u:", "p@ss", "@host/db"), "DATABASE_URL=[REDACTED CREDENTIAL]"},
+		{"known token keeps its label", "GITHUB_TOKEN=" + ghp, "GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
+
+		// Delimiters nobody opened before the name are part of the value.
+		{"quoted, brackets", `DB_PASSWORD="p@ss[123]"`, masked},
+		{"quoted, other quote", `DB_PASSWORD="foo'bar" DB_PASSWORD='foo"bar'`, masked + " " + masked},
+		{"quoted, backtick", "DB_PASSWORD=\"p@ss`word\"", masked},
+		{"quoted, spaces", `DB_PASSWORD="my secret pass"`, masked},
+		{"quoted, escaped quote", `DB_PASSWORD="foo\"bar baz"`, masked},
+		{"quoted, angle bracket", `DB_PASSWORD="s3c<ret"`, masked},
+		{"brackets", "DB_PASSWORD=[mysecret] DB_PASSWORD=(mysecret)", masked + " " + masked},
+		{"backticks", "DB_PASSWORD=`hunter2`", masked},
+		{"closers inside", "DB_PASSWORD=a)b]c>d`e\"f'g<h", masked},
+		{"angle brackets, not a placeholder", "DB_PASSWORD=<Hunter2-9>", masked},
+		{"quoted name", `echo 'DB_PASSWORD='hunter2 "DB_PASSWORD="hunter2`, `echo '` + masked + ` "` + masked},
+		{"nested quotes", `"DB_PASSWORD="hunter2" next"`, `"` + masked + ` next"`},
+		{"escaped json", `{"env":"DB_PASSWORD=\"hunter2\"","n":1}`, `{"env":"` + masked + `","n":1}`},
+
+		// Only an exact marker is kept, and a token inside a value does not split it.
+		{"marker-like value", "API_KEY=[REDACTED_" + asm("my_real", "_secret_key") + "]", "API_KEY=[REDACTED CREDENTIAL]"},
+		{"npm token inside", "DB_PASSWORD=pre-" + npm + "-tail", masked},
+		{"hugging face token inside", "DB_PASSWORD=pre-" + hf + "-tail", masked},
+		{"github token inside", "DB_PASSWORD=pre-" + ghp + "-tail", masked},
+		{"quoted token inside", `DB_PASSWORD="pre-` + npm + `-tail"`, masked},
+
+		// Markdown, HTML and quotes around the assignment survive.
+		{"inline code", "run `export DB_PASSWORD=hunter2`，然后重启", "run `export " + masked + "`，然后重启"},
+		{"inline code, quoted", "`DB_PASSWORD=\"a b\"`, `B_TOKEN=x`.", "`" + masked + "`, `B_TOKEN=[REDACTED CREDENTIAL]`."},
+		{"parentheses", "(DB_PASSWORD=hunter2).", "(" + masked + ")."},
+		{"markdown link", "[a](https://example.com/?API_KEY=hunter2)，[b](https://example.com/?link_token=x)", "[a](https://example.com/?API_KEY=[REDACTED CREDENTIAL])，[b](https://example.com/?link_token=x)"},
+		{"angle brackets", "<DB_PASSWORD=hunter2>", "<" + masked + ">"},
+		{"quotes", `docker run -e "DB_PASSWORD=hunter2" -e 'A_TOKEN=x' app`, `docker run -e "` + masked + `" -e 'A_TOKEN=[REDACTED CREDENTIAL]' app`},
+		{"html break", "DB_PASSWORD=hunter2<br>A_TOKEN=x<br />next", masked + "<br>A_TOKEN=[REDACTED CREDENTIAL]<br />next"},
+		{"html code", "<code>DB_PASSWORD=hunter2</code>", "<code>" + masked + "</code>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := Prose(tc.in)
-			if strings.Contains(got, tc.secret) {
-				t.Fatalf("Prose(%q) = %q, secret %q survived", tc.in, got, tc.secret)
-			}
 			if got != tc.want {
 				t.Fatalf("Prose(%q) = %q, want %q", tc.in, got, tc.want)
 			}
@@ -172,12 +188,56 @@ func TestProseMasksNarrowedEnvAndOpaqueBearer(t *testing.T) {
 		})
 	}
 
-	// Text still masks bare rediss:// password-only URIs and passwords containing '/'.
-	if got := Text(redissConn); got != "[REDACTED CONNECTION STRING]@cache:6380" {
-		t.Fatalf("Text(%q) = %q, want [REDACTED CONNECTION STRING]@cache:6380", redissConn, got)
+	for _, secret := range []string{
+		"ACCESS_TOKEN=placeholder-value",
+		`DB_PASSWORD="my secret pass"`,
+		"PASSWORD=[REDACTED " + asm("hunter", "2") + "]",
+	} {
+		encoded := base64.StdEncoding.EncodeToString([]byte(secret))
+		if got := Prose(encoded); got != base64Placeholder {
+			t.Errorf("Prose(base64 of %q) = %q, want %q", secret, got, base64Placeholder)
+		}
 	}
-	slashConn := asm("postgres://app:", "ab/cd", "@db/x")
-	if got := Text(slashConn); got != "[REDACTED CONNECTION STRING]@db/x" {
-		t.Fatalf("Text(%q) = %q, want [REDACTED CONNECTION STRING]@db/x", slashConn, got)
+}
+
+// The Bearer rule runs before the npm and Hugging Face rules in both modes, so
+// a known token inside an opaque one does not leave the rest readable.
+func TestProseMasksOpaqueBearer(t *testing.T) {
+	t.Parallel()
+	const want = "Authorization: Bearer [REDACTED]"
+	opaque := asm("7f3c9a1e5b2d4f6a", "8c0e1b3d5f7a9c2e")
+	npm := asm("npm_", "0123456789abcdefghijklmnopqrstuvwxyz")
+	hf := asm("hf_", "abcdefghijklmnopqrstuvwxyzABCDEFGH")
+	for _, in := range []string{
+		"Authorization: Bearer " + opaque,
+		"Authorization: Bearer " + opaque + "==",
+		"Authorization: bearer " + opaque,
+		"Authorization: Bearer pre-" + npm + "-tail",
+		"Authorization: Bearer pre-" + hf + "-tail",
+	} {
+		if got := Prose(in); got != want {
+			t.Errorf("Prose(%q) = %q, want %q", in, got, want)
+		}
+		if got := Text(in); !strings.HasPrefix(got, want) || strings.Contains(got, "-tail") {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRedactConnectionStringForms(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		asm("rediss://:", "Pa55word", "@cache:6380"):           "[REDACTED CONNECTION STRING]@cache:6380",
+		asm("postgres://app:", "ab/cd", "@db/x"):               "[REDACTED CONNECTION STRING]@db/x",
+		asm("postgres://app:", "ab//cd", "@db/x"):              "[REDACTED CONNECTION STRING]@db/x",
+		asm("postgres://app:", "/abcd", "@db/x"):               "[REDACTED CONNECTION STRING]@db/x",
+		asm("postgres://app@server:", "Pa55word", "@db.net/x"): "[REDACTED CONNECTION STRING]@db.net/x",
+	} {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+		if got := Prose(in); got != want {
+			t.Errorf("Prose(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

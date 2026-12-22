@@ -60,14 +60,14 @@ func TestWriteChatCompletionOutcomeProseRedaction(t *testing.T) {
 				"REDIS_URL=" + redissURL + "\n" +
 				redissURL,
 			want: "[Join](https://example.com/add?link_token=abc123)\n" +
-				"[REDACTED CREDENTIAL]\n" +
-				"[REDACTED CREDENTIAL]<br>next\n" +
-				"<code>[REDACTED CREDENTIAL]</code>\n" +
-				"[REDACTED CREDENTIAL]\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]<br>next\n" +
+				"<code>DB_PASSWORD=[REDACTED CREDENTIAL]</code>\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]\n" +
 				"DB_PASSWORD=<your-password>\n" +
-				"[REDACTED CREDENTIAL]\n" +
+				"STRIPE_WEBHOOK_SECRET=[REDACTED CREDENTIAL]\n" +
 				"Authorization: Bearer [REDACTED]\n" +
-				"REDIS_URL=[REDACTED CONNECTION STRING]@cache:6380\n" +
+				"REDIS_URL=[REDACTED CREDENTIAL]\n" +
 				"[REDACTED CONNECTION STRING]@cache:6380",
 		},
 	}
@@ -141,9 +141,9 @@ func TestCompleteTaskFallbackCommentProseRedaction(t *testing.T) {
 				`DB_PASSWORD="` + splitJoin("s3c<", "ret") + `"` + "\n" +
 				"DB_PASSWORD=<your-password>",
 			want: "[Join](https://example.com/add?link_token=abc123)\n" +
-				"[REDACTED CREDENTIAL]<br>next\n" +
-				"<code>[REDACTED CREDENTIAL]</code>\n" +
-				"[REDACTED CREDENTIAL]\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]<br>next\n" +
+				"<code>DB_PASSWORD=[REDACTED CREDENTIAL]</code>\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]\n" +
 				"DB_PASSWORD=<your-password>",
 		},
 	}
@@ -214,9 +214,9 @@ func TestEnsureDocReplyProseRedaction(t *testing.T) {
 				`DB_PASSWORD="` + splitJoin("s3c<", "ret") + `"` + "\n" +
 				"DB_PASSWORD=<your-password>",
 			want: "[Join](https://example.com/add?link_token=abc123)\n" +
-				"[REDACTED CREDENTIAL]<br>next\n" +
-				"<code>[REDACTED CREDENTIAL]</code>\n" +
-				"[REDACTED CREDENTIAL]\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]<br>next\n" +
+				"<code>DB_PASSWORD=[REDACTED CREDENTIAL]</code>\n" +
+				"DB_PASSWORD=[REDACTED CREDENTIAL]\n" +
 				"DB_PASSWORD=<your-password>",
 		},
 	}
