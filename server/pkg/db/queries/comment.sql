@@ -1174,3 +1174,10 @@ FROM comment c
 LEFT JOIN "user" u ON c.author_type = 'member' AND u.id = c.author_id
 LEFT JOIN agent a ON c.author_type = 'agent' AND a.id = c.author_id AND a.workspace_id = c.workspace_id
 WHERE c.workspace_id = @workspace_id AND c.id = ANY(@ids::uuid[]) AND c.deleted_at IS NULL;
+
+-- name: ListCommentIssueIDsInWorkspace :many
+-- Comment -> issue for the comments of @ids that still exist (not deleted)
+-- in this workspace.
+SELECT id, issue_id FROM comment
+WHERE workspace_id = sqlc.arg('workspace_id') AND id = ANY(sqlc.arg('ids')::uuid[])
+  AND deleted_at IS NULL;

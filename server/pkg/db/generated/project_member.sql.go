@@ -511,6 +511,43 @@ func (q *Queries) ListIssueProjectIDs(ctx context.Context, ids []pgtype.UUID) ([
 	return items, nil
 }
 
+const listIssueProjectIDsInWorkspace = `-- name: ListIssueProjectIDsInWorkspace :many
+SELECT id, project_id FROM issue
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListIssueProjectIDsInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Ids         []pgtype.UUID `json:"ids"`
+}
+
+type ListIssueProjectIDsInWorkspaceRow struct {
+	ID        pgtype.UUID `json:"id"`
+	ProjectID pgtype.UUID `json:"project_id"`
+}
+
+// ListIssueProjectIDs limited to one workspace: ids from other workspaces
+// (or deleted issues) are absent from the result.
+func (q *Queries) ListIssueProjectIDsInWorkspace(ctx context.Context, arg ListIssueProjectIDsInWorkspaceParams) ([]ListIssueProjectIDsInWorkspaceRow, error) {
+	rows, err := q.db.Query(ctx, listIssueProjectIDsInWorkspace, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueProjectIDsInWorkspaceRow{}
+	for rows.Next() {
+		var i ListIssueProjectIDsInWorkspaceRow
+		if err := rows.Scan(&i.ID, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPrivateProjectAudience = `-- name: ListPrivateProjectAudience :many
 SELECT p.id AS project_id, pm.user_id
 FROM project p
