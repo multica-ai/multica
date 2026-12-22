@@ -90,7 +90,6 @@ import {
 } from "./project-archive";
 import { PageHeader, PAGE_GUTTER } from "../../layout/page-header";
 import { OBJECT_PAGE_BODY } from "../../layout/object-page";
-import { ProjectCheckinDialog, ProjectCheckinMenuItem } from "./project-checkin-control";
 
 export const PROJECT_DETAIL_LAYOUT_ID = "multica_project_detail_layout";
 
@@ -363,7 +362,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const sidebarOpen = !breakpointReady ? false : isMobile ? mobileSidebarOpen : desktopSidebarOpen;
-  const [checkinOpen, setCheckinOpen] = useState(false);
   const [workflowSheetOpen, setWorkflowSheetOpen] = useState(false);
   // The flow panel is its own modal sheet; it can't stack over the mobile sidebar sheet.
   const openWorkflowSheet = useCallback(() => {
@@ -512,7 +510,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     workbenchEnabled &&
     !guest &&
     breakpointReady &&
-    !isMobile &&
     canUseProjectChat;
 
   const projectMenu = (
@@ -573,9 +570,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
-          {workbenchEnabled && !showWorkbench && canUseProjectChat && (
-            <ProjectCheckinMenuItem disabled={archived} onOpen={() => setCheckinOpen(true)} />
-          )}
           <DropdownMenuSeparator />
           {archived ? (
             <DropdownMenuItem onClick={() => restore(project)}>
@@ -725,6 +719,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       <ProjectWorkbench
         key={project.id}
         adopted={adoptedId === project.id}
+        isMobile={isMobile}
         project={project}
         onUpdate={handleUpdateField}
         onStatusChange={handleStatusChange}
@@ -777,9 +772,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <>
     {projectPage}
 
-      {workbenchEnabled && !showWorkbench && !guest && canUseProjectChat && (
-        <ProjectCheckinDialog project={project} open={checkinOpen} onOpenChange={setCheckinOpen} />
-      )}
       <ProjectWorkflowSheet project={project} open={workflowSheetOpen} onOpenChange={setWorkflowSheetOpen} />
       {archiveDialog}
 
