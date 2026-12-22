@@ -931,9 +931,19 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
     const todoHeader = container.querySelector('[data-slot="issue-group-header"][data-status="todo"]');
     const emptyHeader = container.querySelector('[data-slot="issue-group-header"][data-status="in_progress"]');
 
+    const todoCheckboxSlot = todoHeader?.querySelector('[data-slot="issue-group-checkbox-slot"]');
     const todoCheckbox = todoHeader?.querySelector('[data-slot="checkbox"]');
+    expect(todoCheckboxSlot).toHaveClass(
+      "pointer-events-none",
+      "[@media(hover:hover)]:group-hover/header:pointer-events-auto",
+      "focus-within:pointer-events-auto",
+    );
     expect(todoCheckbox).not.toBeNull();
-    expect(todoCheckbox).toHaveClass("opacity-0", "group-hover/header:opacity-100");
+    expect(todoCheckbox).toHaveClass(
+      "opacity-0",
+      "[@media(hover:hover)]:group-hover/header:opacity-100",
+      "focus-visible:opacity-100",
+    );
     expect(emptyHeader?.querySelector('[data-slot="checkbox"]')).toBeNull();
 
     // Compact mode uses the same inset rounded group header styling.
@@ -950,4 +960,106 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
     const compactHeader = compactView.container.querySelector('[data-slot="issue-group-header"]');
     expect(compactHeader).toHaveClass("rounded-issue-group-header", "bg-issue-group-header");
   });
+
+  it.each([false, true])(
+    "toggles collapse and expand when clicking the disclosure caret directly without selecting issues (compact=%s)",
+    async (compact) => {
+      const user = userEvent.setup();
+      // Start collapsed: clicking the caret itself must expand the group.
+      mockViewState.listCollapsedStatuses = ["todo"];
+      const collapsedView = renderListView(
+        [],
+        ["todo"],
+        vi.fn(),
+        [],
+        { get: () => undefined },
+        vi.fn(),
+        compact,
+        { todo: { ...emptyPage, total: 2, loaded: 0 } } as unknown as IssueStatusPagination,
+      );
+
+      const collapsedCaret = collapsedView.container.querySelector<SVGElement>(
+        '[data-status="todo"] [data-slot="issue-group-caret"]',
+      );
+      expect(collapsedCaret).not.toBeNull();
+      expect(collapsedCaret?.closest('button[aria-expanded="false"]')).not.toBeNull();
+      await user.click(collapsedCaret!);
+      expect(mockViewState.listCollapsedStatuses).toEqual([]);
+      collapsedView.unmount();
+
+      // Expanded with selectable issues: clicking the caret collapses and does not
+      // trigger the hidden select-all checkbox (preventing accidental select-all on touch).
+      mockViewState.listCollapsedStatuses = [];
+      const expandedView = renderListView(
+        ISSUES,
+        ["todo"],
+        vi.fn(),
+        [],
+        { get: () => undefined },
+        vi.fn(),
+        compact,
+        { todo: { ...emptyPage, total: 2, loaded: 2 } } as unknown as IssueStatusPagination,
+      );
+
+      const expandedCaret = expandedView.container.querySelector<SVGElement>(
+        '[data-status="todo"] [data-slot="issue-group-caret"]',
+      );
+      expect(expandedCaret).not.toBeNull();
+      expect(expandedCaret?.closest('button[aria-expanded="true"]')).not.toBeNull();
+      const checkboxSlot = expandedView.container.querySelector(
+        '[data-status="todo"] [data-slot="issue-group-checkbox-slot"]',
+      );
+      expect(checkboxSlot).toHaveClass("pointer-events-none");
+
+      await user.click(expandedCaret!);
+      expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
+      expect(
+        expandedView.container.querySelectorAll('[data-slot="issue-list-row"][data-selected="true"]'),
+      ).toHaveLength(0);
+    },
+  );
+
+  it.each([false, true])(
+    "keeps group select-all checkbox interactive once activated and flips its slot to pointer-events-auto while selected (compact=%s)",
+    async (compact) => {
+      const user = userEvent.setup();
+      const { container } = renderListView(
+        ISSUES,
+        ["todo"],
+        vi.fn(),
+        [],
+        { get: () => undefined },
+        vi.fn(),
+        compact,
+        { todo: { ...emptyPage, total: 2, loaded: 2 } } as unknown as IssueStatusPagination,
+      );
+
+      const checkboxSlot = container.querySelector(
+        '[data-status="todo"] [data-slot="issue-group-checkbox-slot"]',
+      );
+      const groupCheckbox = container.querySelector<HTMLElement>(
+        '[data-status="todo"] [data-slot="checkbox"]',
+      );
+      expect(checkboxSlot).toHaveClass("pointer-events-none");
+      expect(groupCheckbox).not.toBeNull();
+
+      // Keyboard focus activates the group select-all checkbox cleanly.
+      act(() => {
+        groupCheckbox!.focus();
+      });
+      await user.keyboard(" ");
+      expect(
+        container.querySelectorAll('[data-slot="issue-list-row"][data-selected="true"]'),
+      ).toHaveLength(2);
+      expect(checkboxSlot).toHaveClass("pointer-events-auto");
+      expect(groupCheckbox).toHaveClass("opacity-100");
+
+      // Toggling again deselects the whole group and restores resting state.
+      await user.keyboard(" ");
+      expect(
+        container.querySelectorAll('[data-slot="issue-list-row"][data-selected="true"]'),
+      ).toHaveLength(0);
+      expect(checkboxSlot).toHaveClass("pointer-events-none");
+    },
+  );
 });

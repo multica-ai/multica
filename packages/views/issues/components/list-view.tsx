@@ -132,10 +132,11 @@ function DisclosureCaret({
   return (
     <svg
       viewBox="0 0 10 10"
+      data-slot="issue-group-caret"
       aria-hidden="true"
       className={`size-2.5 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none ${
         expanded ? "rotate-90" : ""
-      } ${muted ? "text-faint-foreground/60" : "text-muted-foreground"}`}
+      } ${muted ? "text-faint-foreground" : "text-muted-foreground"}`}
       fill="currentColor"
     >
       <path d="M3.2 2.1a.6.6 0 0 1 .93-.5l3.6 2.4a.6.6 0 0 1 0 1l-3.6 2.4a.6.6 0 0 1-.93-.5V2.1Z" />
@@ -995,29 +996,25 @@ function StatusAccordionItem({
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
-          className={`group/header flex h-[var(--issue-group-header-height,2.125rem)] items-center rounded-issue-group-header bg-issue-group-header px-[var(--issue-row-padding-x,0.625rem)] transition-colors hover:bg-issue-group-header-hover ${
+          className={`group/header relative flex h-[var(--issue-group-header-height,2.125rem)] items-center rounded-issue-group-header bg-issue-group-header px-[var(--issue-row-padding-x,0.625rem)] transition-colors hover:bg-issue-group-header-hover ${
             isOver && !isExpanded
               ? "ring-2 ring-brand/25 bg-accent/15"
               : ""
           }`}
         >
-          {/* Left Track 1 (16px): quiet disclosure caret at rest, aligned with
-              row checkboxes below; swaps in place to group select-all on hover,
-              focus, or active selection when this group has selectable rows. */}
-          <div className="relative flex size-4 shrink-0 items-center justify-center">
-            <span
-              aria-hidden="true"
-              className={`pointer-events-none flex items-center justify-center transition-opacity duration-100 motion-reduce:transition-none ${
-                canSelectGroup
-                  ? someSelected
-                    ? "opacity-0"
-                    : "opacity-100 group-hover/header:opacity-0 group-has-[[data-slot=checkbox]:focus-visible]/header:opacity-0"
-                  : "opacity-100"
+          {/* Left Track 1 (16px): group select-all checkbox sits over the caret
+              slot ONLY while visible (active selection, fine-pointer hover, or
+              keyboard focus) so tapping the caret on touch or on a collapsed
+              group always hits AccordionTrigger instead of an invisible checkbox. */}
+          {canSelectGroup && (
+            <div
+              data-slot="issue-group-checkbox-slot"
+              className={`absolute left-[var(--issue-row-padding-x,0.625rem)] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center ${
+                someSelected
+                  ? "pointer-events-auto"
+                  : "pointer-events-none [@media(hover:hover)]:group-hover/header:pointer-events-auto focus-within:pointer-events-auto"
               }`}
             >
-              <DisclosureCaret expanded={isExpanded} muted={page.total === 0} />
-            </span>
-            {canSelectGroup && (
               <Checkbox
                 checked={allSelected}
                 indeterminate={someSelected && !allSelected}
@@ -1029,15 +1026,27 @@ function StatusAccordionItem({
                     select(issueIds);
                   }
                 }}
-                className={`absolute cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
+                className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
                   someSelected
                     ? "opacity-100"
-                    : "opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
+                    : "opacity-0 [@media(hover:hover)]:group-hover/header:opacity-100 focus-visible:opacity-100"
                 }`}
               />
-            )}
-          </div>
-          <AccordionTrigger className="group/trigger ml-2 flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none">
+            </div>
+          )}
+          <AccordionTrigger className="group/trigger flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none">
+            <span
+              aria-hidden="true"
+              className={`flex size-4 shrink-0 items-center justify-center transition-opacity duration-100 motion-reduce:transition-none ${
+                canSelectGroup
+                  ? someSelected
+                    ? "opacity-0"
+                    : "opacity-100 [@media(hover:hover)]:group-hover/header:opacity-0 group-has-[[data-slot=checkbox]:focus-visible]/header:opacity-0"
+                  : "opacity-100"
+              }`}
+            >
+              <DisclosureCaret expanded={isExpanded} muted={page.total === 0} />
+            </span>
             <StatusHeading status={status} count={page.total} variant="list" />
           </AccordionTrigger>
           {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
@@ -1049,7 +1058,7 @@ function StatusAccordionItem({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="size-6 text-muted-foreground/65 transition-colors hover:text-foreground"
+                    className="size-6 text-faint-foreground transition-colors hover:text-foreground"
                     aria-label={addIssueLabel}
                     onClick={() => {
                       const defaults = {
