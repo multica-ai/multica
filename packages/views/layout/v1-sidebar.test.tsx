@@ -103,14 +103,18 @@ vi.mock("@multica/core/chat/queries", () => ({
   }),
 }));
 
-vi.mock("@multica/core/projects/queries", () => ({
-  projectListOptions: () => ({
-    queryKey: ["projects"],
-    queryFn: async () => [
-      { id: "p-1", title: "Multica 1.0", icon: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
-    ],
-  }),
-}));
+vi.mock("@multica/core/projects/queries", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/projects/queries")>();
+  return {
+    ...actual,
+    projectListOptions: () => ({
+      queryKey: ["projects"],
+      queryFn: async () => [
+        { id: "p-1", title: "Multica 1.0", icon: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+      ],
+    }),
+  };
+});
 
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (url: string | null | undefined) => url ?? null,
@@ -287,37 +291,63 @@ vi.mock("./panels/team-status", () => ({
 }));
 
 vi.mock("../settings/components/use-settings-tabs", () => ({
-  useVisibleSettingsTabs: ({ isGuest }: { isGuest: boolean }) => ({
-    groups: [
-      {
-        key: "personal",
-        label: "Personal",
-        subgroups: [{ key: "personal", entries: [{ value: "profile", label: "Profile", icon: () => null }] }],
-      },
+  useVisibleSettingsTabs: ({ isGuest }: { isGuest: boolean }) => {
+    const personalEntries = [
+      { value: "profile", label: "Profile", icon: () => null },
+      { value: "preferences", label: "Preferences", icon: () => null },
+    ];
+    const workspaceEntries = [
+      { value: "workspace", label: "General", icon: () => null },
+      { value: "members", label: "Members", icon: () => null },
+    ];
+    const issueEntries = [
+      { value: "workflows", label: "Workflows & statuses", icon: () => null },
+    ];
+    const connectionEntries = [
+      { value: "code", label: "Code", icon: () => null },
+    ];
+    const tabs = [
+      ...personalEntries.map((e) => ({
+        ...e,
+        scopeKey: "personal" as const,
+        scopeLabel: "Personal",
+        scopeNavLabel: "Personal",
+      })),
       ...(!isGuest
-        ? [
-            {
-              key: "workspace",
-              label: "Acme",
-              navLabel: "Workspace",
-              subgroups: [
-                {
-                  key: "workspace",
-                  entries: [
-                    { value: "workspace", label: "General", icon: () => null },
-                    { value: "members", label: "Members", icon: () => null },
-                  ],
-                },
-                { key: "issues", entries: [] },
-                { key: "connections", entries: [] },
-              ],
-            },
-          ]
+        ? [...workspaceEntries, ...issueEntries, ...connectionEntries].map((e) => ({
+            ...e,
+            scopeKey: "workspace" as const,
+            scopeLabel: "Acme",
+            scopeNavLabel: "Workspace",
+          }))
         : []),
-    ],
-    tabs: [],
-    tabByValue: new Map(),
-  }),
+    ];
+    return {
+      groups: [
+        {
+          key: "personal",
+          label: "Personal",
+          subgroups: [{ key: "personal", entries: personalEntries }],
+        },
+        ...(!isGuest
+          ? [
+              {
+                key: "workspace",
+                label: "Acme",
+                navLabel: "Workspace",
+                subgroups: [
+                  { key: "workspace", entries: workspaceEntries },
+                  { key: "issues", label: "Issue customization", entries: issueEntries },
+                  { key: "connections", label: "Integrations", entries: connectionEntries },
+                ],
+              },
+            ]
+          : []),
+      ],
+      tabs,
+      tabByValue: new Map(tabs.map((tab) => [tab.value, tab])),
+    };
+  },
 }));
 
 function renderV1Sidebar() {
@@ -515,12 +545,37 @@ describe("V1Sidebar", () => {
     const backLink = container.querySelector('[data-slot="v1-settings-back"]');
     expect(backLink).toHaveAttribute("href", "/acme/projects/p-1");
 
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(screen.getByText("Issue customization")).toBeInTheDocument();
     expect(screen.getByText("Capabilities & infra")).toBeInTheDocument();
+    expect(screen.getByText("Integrations")).toBeInTheDocument();
     expect(screen.getByText("Runtimes").closest("a")).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("Skills").closest("a")).toHaveAttribute("href", "/acme/skills");
     expect(screen.getByText("Apps").closest("a")).toHaveAttribute("href", "/acme/apps");
     expect(screen.getByText("Analytics").closest("a")).toHaveAttribute("href", "/acme/usage");
     expect(screen.getByText("Members").closest("a")).toHaveAttribute("href", "/acme/settings?tab=members");
+    expect(screen.getByText("Workflows & statuses").closest("a")).toHaveAttribute(
+      "href",
+      "/acme/settings?tab=workflows",
+    );
+    expect(screen.getByText("Code").closest("a")).toHaveAttribute("href", "/acme/settings?tab=code");
+  });
+
+  it("supports deep settings anchor search and consolidated route search inside V1SettingsSidebar", () => {
+    navState.pathname = "/acme/settings";
+    navState.searchParams = new URLSearchParams("tab=workspace");
+    renderV1Sidebar();
+
+    const searchInput = screen.getByRole("searchbox", { name: "Search settings" });
+    fireEvent.change(searchInput, { target: { value: "Language" } });
+    expect(screen.getByRole("listbox", { name: "Search settings" })).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    expect(navState.push).toHaveBeenCalledWith("/acme/settings?tab=preferences&section=language");
+
+    navState.push.mockClear();
+    fireEvent.change(searchInput, { target: { value: "Runtimes" } });
+    fireEvent.click(screen.getAllByRole("option")[0]!);
+    expect(navState.push).toHaveBeenCalledWith("/acme/runtimes");
   });
 
   it("closes V1CompactNavSheet when searchParams change on the same pathname", async () => {
