@@ -403,7 +403,7 @@ export function V1InboxSplitList({
       >
         <Check className="size-4" />
       </span>
-      <p className="text-body font-medium text-foreground/85">
+      <p className="text-body font-medium text-foreground">
         {t(($) => $.list.needs_me_caught_up)}
       </p>
       <p className="mt-1 text-caption text-muted-foreground">
