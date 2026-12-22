@@ -48,6 +48,9 @@ vi.mock("@/hooks/use-tab-history", () => ({
 vi.mock("@/platform/navigation", () => ({
   DesktopNavigationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   routeContentLinkPath: vi.fn(),
+}));
+
+vi.mock("@/platform/v1-navigation-mode", () => ({
   setDesktopV1SingleTabMode: (enabled: boolean) => {
     state.singleTabModeCalls.push(enabled);
   },
@@ -254,7 +257,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     act(() => {
       state.menuHandler!("toggle-chat");
     });
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?session=s-existing");
     expect(state.chat.toggle).not.toHaveBeenCalled();
 
     state.navPush.mockClear();
@@ -263,6 +266,6 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     });
     expect(state.chat.setActiveSession).toHaveBeenCalledWith(null);
     expect(state.chat.startNewChat).not.toHaveBeenCalled();
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?new=1");
   });
 });

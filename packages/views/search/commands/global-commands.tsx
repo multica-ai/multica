@@ -17,6 +17,7 @@ import { nextContentWidth, useAppearanceStore } from "@multica/core/appearance";
 import { useChatStore } from "@multica/core/chat";
 import type { CommandBarContext } from "@multica/core/command-bar";
 import { useConfigStore } from "@multica/core/config";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useArchiveAllReadInbox, useMarkAllInboxRead } from "@multica/core/inbox/mutations";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
@@ -61,8 +62,9 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const markAllRead = useMarkAllInboxRead();
   const archiveAllRead = useArchiveAllReadInbox();
   const themeStoreEnabled = useConfigStore((s) => s.themeStoreEnabled);
+  const workspace = useCurrentWorkspace();
   // A guest (MUL-9420) creates nothing and never chats with agents.
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
+  const guest = useIsGuest(workspace?.id);
 
   const projectContext = contexts.find((c) => c.kind === "project");
   const projectId = projectContext?.kind === "project" ? projectContext.project.id : null;
@@ -70,7 +72,10 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const inbox = inboxContext?.kind === "inbox" ? inboxContext : null;
   const { pathname } = navigation;
   const chatPath = p.chat();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Read the workspace flag directly too because Desktop mounts SearchCommand
+  // outside AppShellProvider.
+  const shellV1 = useAppShell()?.v1Enabled ?? false;
+  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true || shellV1;
   const floatingChatEnabled = useOptionalFloatingChatEnabled();
   const canUseFloatingChat = useCanUseFloatingChatSurface(
     floatingChatEnabled && !v1Enabled,
@@ -105,6 +110,12 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
             canUseFloatingChatSurface(chat.floatingChatEnabled, pathname, chatPath)
           ) {
             chat.setOpen(true);
+          } else if (v1Enabled) {
+            navigation.push(
+              chat.activeSessionId
+                ? `${chatPath}?session=${encodeURIComponent(chat.activeSessionId)}`
+                : `${chatPath}?new=1`,
+            );
           } else {
             navigation.push(chatPath);
           }

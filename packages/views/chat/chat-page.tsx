@@ -73,6 +73,7 @@ export function ChatPage() {
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
+  const urlNew = searchParams.get("new") === "1";
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -207,6 +208,16 @@ export function ChatPage() {
       [commandBarSession],
     ),
   );
+
+  // URL → new chat: `?new=1` one-shot deep link (used by shortcuts, command
+  // palette, and desktop menus under Multica 1.0 to land straight in the composer).
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (!urlNew) return;
+    startNewChat(null);
+    replace(wsPaths.chat());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the one-shot ?new=1 intent once per URL change
+  }, [isCurrentChatRoute, workspaceSlug, urlNew]);
 
   // URL → new chat: `?agent=<id>` one-shot deep link.
   useEffect(() => {

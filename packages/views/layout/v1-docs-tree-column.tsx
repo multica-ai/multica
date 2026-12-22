@@ -1,6 +1,6 @@
 "use client";
 
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { paths, useCurrentWorkspace, useWorkspaceSlug } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { DocTree } from "../docs/components/doc-tree";
@@ -12,14 +12,17 @@ import { isPathWithin } from "./panel-nav";
 /**
  * True when the Multica 1.0 shell is showing the docked Docs tree column
  * beside the current Docs page (`> 900px`, non-guest, on `/docs*`).
+ * Reads the nullable workspace slug so it never throws while a desktop
+ * window boots or after the last workspace is deleted.
  */
 export function useV1DocsTreeVisible(): boolean {
   const shell = useAppShell();
   const { isCompact } = useSidebar();
-  const p = useWorkspacePaths();
+  const slug = useWorkspaceSlug();
   const { pathname } = useNavigation();
   const guest = useIsGuest(useCurrentWorkspace()?.id);
-  return Boolean(shell?.v1Enabled && !guest && !isCompact && isPathWithin(pathname, p.docs()));
+  if (!shell?.v1Enabled || guest || isCompact || !slug) return false;
+  return isPathWithin(pathname, paths.workspace(slug).docs());
 }
 
 /**

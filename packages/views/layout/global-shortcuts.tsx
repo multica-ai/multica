@@ -24,6 +24,7 @@ import {
 } from "@multica/core/shortcuts";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -102,11 +103,12 @@ export function GlobalShortcuts() {
   const { toggleSidebar } = useSidebar();
   const shell = useAppShell();
   const toggleNav = shell?.toggleNav ?? toggleSidebar;
-  const v1Enabled = shell?.v1Enabled ?? false;
   const { t: tSettings } = useT("settings");
   const navigation = useNavigation();
   const workspacePaths = useWorkspacePaths();
-  const workspaceId = useCurrentWorkspace()?.id;
+  const workspace = useCurrentWorkspace();
+  const workspaceId = workspace?.id;
+  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true || (shell?.v1Enabled ?? false);
   const guest = useIsGuest(workspaceId);
   const reduceMotion = useReducedMotion();
   const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);
@@ -161,7 +163,12 @@ export function GlobalShortcuts() {
       }
       if (actionId === "toggleChat") {
         if (isV1) {
-          nav.push(p.chat());
+          const activeId = useChatStore.getState().activeSessionId;
+          nav.push(
+            activeId
+              ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
+              : `${p.chat()}?new=1`,
+          );
           return;
         }
         useChatStore.getState().toggle();
@@ -170,7 +177,7 @@ export function GlobalShortcuts() {
       if (actionId === "newChat") {
         if (isV1) {
           useChatStore.getState().setActiveSession(null);
-          nav.push(p.chat());
+          nav.push(`${p.chat()}?new=1`);
           return;
         }
         // Like pressing Ask Multica: a second press closes the new chat it opened.

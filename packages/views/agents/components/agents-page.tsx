@@ -393,9 +393,87 @@ function LastActiveCell({ row }: { row: AgentListRow }) {
 
 // Page
 
+function V1MergedSquadsStrip({
+  wsId,
+  search,
+}: {
+  wsId: string;
+  search: string;
+}) {
+  const { t: tLayout } = useT("layout");
+  const paths = useWorkspacePaths();
+  const { data: squads = [] } = useQuery(squadListOptions(wsId));
+
+  const matchingSquads = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return squads.filter((squad) => {
+      if (squad.archived_at) return false;
+      if (!q) return true;
+      return (
+        squad.name.toLowerCase().includes(q) ||
+        matchesPinyin(squad.name, q) ||
+        (!!squad.description &&
+          (squad.description.toLowerCase().includes(q) ||
+            matchesPinyin(squad.description, q)))
+      );
+    });
+  }, [squads, search]);
+
+  if (matchingSquads.length === 0) return null;
+
+  return (
+    <section
+      aria-label={tLayout(($) => $.nav.squads)}
+      data-slot="v1-merged-squads"
+      className={`shrink-0 border-b border-border/60 py-2.5 ${PAGE_GUTTER}`}
+    >
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-micro font-medium text-muted-foreground">
+          {tLayout(($) => $.nav.squads)}
+        </span>
+        <AppLink
+          href={paths.squads()}
+          className="text-micro text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {matchingSquads.length}
+        </AppLink>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {matchingSquads.map((squad) => {
+          const initials = squad.name
+            .split(" ")
+            .map((w) => w[0])
+            .join("")
+            .toUpperCase()
+            .slice(0, 2);
+          return (
+            <AppLink
+              key={squad.id}
+              href={paths.squadDetail(squad.id)}
+              className="inline-flex h-8 max-w-64 items-center gap-2 rounded-lg bg-surface px-2.5 text-label text-foreground ring-1 ring-surface-border transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              <ActorAvatarBase
+                name={squad.name}
+                initials={initials}
+                avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
+                isSquad
+                size="xs"
+                className="shrink-0"
+              />
+              <span className="min-w-0 truncate font-medium">{squad.name}</span>
+              <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro text-muted-foreground">
+                {tLayout(($) => $.v1.squad_badge)}
+              </span>
+            </AppLink>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
-  const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
@@ -679,27 +757,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     v1Enabled &&
     navigation.searchParams.get("tab") !== "agents" &&
     scope !== "archived";
-  const { data: squads = [] } = useQuery({
-    ...squadListOptions(wsId),
-    enabled: showMergedSquads,
-  });
-  const matchingSquads = useMemo(() => {
-    if (!showMergedSquads) return [];
-    const q = search.trim().toLowerCase();
-    return squads.filter((squad) => {
-      if (squad.archived_at) return false;
-      if (!q) return true;
-      return (
-        squad.name.toLowerCase().includes(q) ||
-        matchesPinyin(squad.name, q) ||
-        (!!squad.description &&
-          (squad.description.toLowerCase().includes(q) ||
-            matchesPinyin(squad.description, q)))
-      );
-    });
-  }, [showMergedSquads, squads, search]);
-
-  const showEmpty = !listError && !isLoading && agents.length === 0 && matchingSquads.length === 0;
+  const showEmpty = !listError && !isLoading && agents.length === 0;
   const hasNarrowing =
     countActiveFilterDimensions(filters) > 0 || search.trim() !== "";
   const resetNarrowing = () => {
@@ -801,55 +859,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         />
       ) : (
         <>
-          {matchingSquads.length > 0 ? (
-            <section
-              aria-label={tLayout(($) => $.nav.squads)}
-              data-slot="v1-merged-squads"
-              className={`shrink-0 border-b border-border/60 py-2.5 ${PAGE_GUTTER}`}
-            >
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-micro font-medium text-muted-foreground">
-                  {tLayout(($) => $.nav.squads)}
-                </span>
-                <AppLink
-                  href={paths.squads()}
-                  className="text-micro text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {matchingSquads.length}
-                </AppLink>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {matchingSquads.map((squad) => {
-                  const initials = squad.name
-                    .split(" ")
-                    .map((w) => w[0])
-                    .join("")
-                    .toUpperCase()
-                    .slice(0, 2);
-                  return (
-                    <AppLink
-                      key={squad.id}
-                      href={paths.squadDetail(squad.id)}
-                      className="inline-flex h-8 max-w-64 items-center gap-2 rounded-lg bg-surface px-2.5 text-label text-foreground ring-1 ring-surface-border transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-                    >
-                      <ActorAvatarBase
-                        name={squad.name}
-                        initials={initials}
-                        avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
-                        isSquad
-                        size="xs"
-                        className="shrink-0"
-                      />
-                      <span className="min-w-0 truncate font-medium">{squad.name}</span>
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-[1px] text-micro text-muted-foreground">
-                        {tLayout(($) => $.v1.squad_badge)}
-                      </span>
-                    </AppLink>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
+          {showMergedSquads ? <V1MergedSquadsStrip wsId={wsId} search={search} /> : null}
           <CollectionList
             label={scopeTitles[scope]}
             columns={columns}

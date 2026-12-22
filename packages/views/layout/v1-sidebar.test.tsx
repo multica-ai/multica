@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -198,6 +198,10 @@ vi.mock("../common/use-composio-available", () => ({
 
 vi.mock("../common/use-viewer-apps-overview", () => ({
   useViewerAppsOverview: () => null,
+}));
+
+vi.mock("../docs/components/doc-tree", () => ({
+  DocTree: () => <div data-testid="compact-doc-tree">DocTree</div>,
 }));
 
 vi.mock("../navigation", () => ({
@@ -464,6 +468,44 @@ describe("V1Sidebar", () => {
     navState.searchParams = new URLSearchParams("session=s-2");
     rerender(tree());
     expect(drawer.isOpen).toBe(false);
+
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+  });
+
+  it("renders DocTree inside V1CompactNavSheet on /docs routes at <=900px with workspace toggle", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 860 });
+    navState.pathname = "/acme/docs/doc-1";
+    navState.searchParams = new URLSearchParams();
+
+    const drawer = { open: () => {} };
+    function Probe() {
+      const sb = useSidebar();
+      drawer.open = () => sb.setOpenMobile(true);
+      return null;
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <SidebarProvider compactBreakpoint={901}>
+            <Probe />
+            <V1CompactNavSheet />
+          </SidebarProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(tree());
+    drawer.open();
+    rerender(tree());
+
+    expect(screen.getByTestId("compact-doc-tree")).toBeInTheDocument();
+
+    // Switching the compact drawer tab reveals the workspace sidebar
+    fireEvent.click(screen.getByRole("tab", { name: "Back to workspace" }));
+    expect(screen.queryByTestId("compact-doc-tree")).toBeNull();
+    expect(screen.getByTestId("workspace-switcher")).toBeInTheDocument();
 
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
   });

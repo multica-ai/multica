@@ -808,4 +808,10 @@ describe("ChatPage archive and session transitions", () => {
     expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
   });
+
+  it("opens straight into the ready composer on ?new=1 and strips the query param", () => {
+    const { replace } = renderPage("new=1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
 });

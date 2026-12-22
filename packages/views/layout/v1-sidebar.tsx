@@ -60,6 +60,7 @@ import { availabilityConfig } from "../agents/presence";
 import { TrialStatus } from "../billing/trial-status";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps, ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { DocTree } from "../docs/components/doc-tree";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { ProjectIcon } from "../projects/components/project-icon";
@@ -184,7 +185,7 @@ function AgentCustomizePopover({
       <TooltipHint label={t(($) => $.v1.customize_agents)} side="top">
         <PopoverTrigger
           aria-label={t(($) => $.v1.customize_agents)}
-          className="inline-flex size-5 items-center justify-center rounded text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
         >
           <SlidersHorizontal className="size-3" />
         </PopoverTrigger>
@@ -197,7 +198,7 @@ function AgentCustomizePopover({
           <button
             type="button"
             onClick={() => resetAgents(wsId)}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-surface-hover hover:text-foreground"
           >
             <RotateCcw className="size-3" />
             {t(($) => $.panels.work.reset)}
@@ -212,7 +213,7 @@ function AgentCustomizePopover({
                 type="button"
                 onClick={() => setAgentLimit(wsId, opt)}
                 className={cn(
-                  "h-6 min-w-6 rounded px-1.5 text-micro font-medium tabular-nums transition-colors",
+                  "h-6 min-w-6 rounded-sm px-1.5 text-micro font-medium tabular-nums transition-colors",
                   limit === opt
                     ? "bg-surface-selected text-surface-selected-foreground"
                     : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -261,7 +262,7 @@ function AgentCustomizePopover({
                   aria-label={pinned ? t(($) => $.v1.unpin_from_sidebar) : t(($) => $.v1.pin_to_sidebar)}
                   onClick={() => togglePinAgent(wsId, row.key)}
                   className={cn(
-                    "inline-flex size-6 items-center justify-center rounded transition-colors hover:bg-surface-selected",
+                    "inline-flex size-6 items-center justify-center rounded-sm transition-colors hover:bg-surface-selected",
                     pinned ? "text-brand" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
@@ -272,7 +273,7 @@ function AgentCustomizePopover({
                   aria-label={hidden ? t(($) => $.v1.show_in_sidebar) : t(($) => $.v1.hide_from_sidebar)}
                   onClick={() => toggleHideAgent(wsId, row.key)}
                   className={cn(
-                    "inline-flex size-6 items-center justify-center rounded transition-colors hover:bg-surface-selected",
+                    "inline-flex size-6 items-center justify-center rounded-sm transition-colors hover:bg-surface-selected",
                     hidden ? "text-foreground" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
@@ -314,7 +315,7 @@ function ProjectCustomizePopover({
       <TooltipHint label={t(($) => $.v1.customize_projects)} side="top">
         <PopoverTrigger
           aria-label={t(($) => $.v1.customize_projects)}
-          className="inline-flex size-5 items-center justify-center rounded text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
         >
           <SlidersHorizontal className="size-3" />
         </PopoverTrigger>
@@ -327,7 +328,7 @@ function ProjectCustomizePopover({
           <button
             type="button"
             onClick={() => resetProjects(wsId)}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-micro text-muted-foreground hover:bg-surface-hover hover:text-foreground"
           >
             <RotateCcw className="size-3" />
             {t(($) => $.panels.work.reset)}
@@ -342,7 +343,7 @@ function ProjectCustomizePopover({
                 type="button"
                 onClick={() => setProjectLimit(wsId, opt)}
                 className={cn(
-                  "h-6 min-w-6 rounded px-1.5 text-micro font-medium tabular-nums transition-colors",
+                  "h-6 min-w-6 rounded-sm px-1.5 text-micro font-medium tabular-nums transition-colors",
                   limit === opt
                     ? "bg-surface-selected text-surface-selected-foreground"
                     : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -371,7 +372,7 @@ function ProjectCustomizePopover({
                   aria-label={pinned ? t(($) => $.v1.unpin_from_sidebar) : t(($) => $.v1.pin_to_sidebar)}
                   onClick={() => togglePinProject(wsId, project.id)}
                   className={cn(
-                    "inline-flex size-6 items-center justify-center rounded transition-colors hover:bg-surface-selected",
+                    "inline-flex size-6 items-center justify-center rounded-sm transition-colors hover:bg-surface-selected",
                     pinned ? "text-brand" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
@@ -382,7 +383,7 @@ function ProjectCustomizePopover({
                   aria-label={hidden ? t(($) => $.v1.show_in_sidebar) : t(($) => $.v1.hide_from_sidebar)}
                   onClick={() => toggleHideProject(wsId, project.id)}
                   className={cn(
-                    "inline-flex size-6 items-center justify-center rounded transition-colors hover:bg-surface-selected",
+                    "inline-flex size-6 items-center justify-center rounded-sm transition-colors hover:bg-surface-selected",
                     hidden ? "text-foreground" : "text-faint-foreground hover:text-foreground",
                   )}
                 >
@@ -438,7 +439,7 @@ function AgentSidebarRow({
           "flex h-[31px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-            : "text-foreground/85 hover:bg-sidebar-accent/60 hover:text-foreground",
+            : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
         )}
       >
         <span className="relative shrink-0">
@@ -463,7 +464,7 @@ function AgentSidebarRow({
         </span>
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {entry.kind === "squad" ? (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground group-hover/row:hidden">
+          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground group-hover/row:hidden">
             {t(($) => $.v1.squad_badge)}
           </span>
         ) : null}
@@ -483,7 +484,7 @@ function AgentSidebarRow({
           togglePinAgent(wsId, entry.key);
         }}
         className={cn(
-          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
+          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
           entry.pinned && "text-brand",
         )}
       >
@@ -550,7 +551,7 @@ function ProjectSidebarRow({
           "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-            : "text-foreground/85 hover:bg-sidebar-accent/60 hover:text-foreground",
+            : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
         )}
       >
         <ProjectIcon
@@ -577,7 +578,7 @@ function ProjectSidebarRow({
           togglePinProject(wsId, entry.project.id);
         }}
         className={cn(
-          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
+          "absolute top-1/2 right-1.5 hidden size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground group-hover/row:inline-flex focus-visible:inline-flex",
           entry.pinned && "text-brand",
         )}
       >
@@ -779,7 +780,7 @@ function V1WorkspaceSidebarContent({
             "flex h-[30px] shrink-0 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
             onInbox
               ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-              : "text-foreground/90 hover:bg-sidebar-accent/60 hover:text-foreground",
+              : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
           )}
         >
           <Inbox
@@ -825,7 +826,7 @@ function V1WorkspaceSidebarContent({
                     type="button"
                     aria-label={t(($) => $.panels.team.new_agent)}
                     onClick={() => push(p.newAgent())}
-                    className="inline-flex size-5 items-center justify-center rounded text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                    className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                   </button>
@@ -923,7 +924,7 @@ function V1WorkspaceSidebarContent({
                       type="button"
                       aria-label={t(($) => $.panels.work.new_project)}
                       onClick={() => openModal("create-project")}
-                      className="inline-flex size-5 items-center justify-center rounded text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                      className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
                     </button>
@@ -1190,13 +1191,25 @@ export function V1Sidebar({
 /** Single-column drawer version of V1Sidebar for narrow/mobile viewports (<= 900px). */
 export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {}) {
   const { t } = useT("layout");
+  const p = useWorkspacePaths();
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const guest = useIsGuest(wsId || undefined);
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
   const { pathname, searchParams } = useNavigation();
   const searchKey = searchParams?.toString() ?? "";
+  const onDocs = !guest && isPathWithin(pathname, p.docs());
+  const [compactDocsMode, setCompactDocsMode] = useState<"docs" | "workspace">("docs");
 
   useEffect(() => {
     setOpenMobile(false);
   }, [pathname, searchKey, setOpenMobile]);
+
+  // Default to the Docs tree whenever the compact drawer opens on a Docs route
+  // so narrow-screen users can manage folders and reorder docs without losing
+  // access to workspace navigation.
+  useEffect(() => {
+    if (openMobile && onDocs) setCompactDocsMode("docs");
+  }, [openMobile, onDocs]);
 
   if (!isCompact) return null;
 
@@ -1212,7 +1225,56 @@ export function V1CompactNavSheet({ footerSlot }: { footerSlot?: ReactNode } = {
           <SheetTitle>{t(($) => $.rail.label)}</SheetTitle>
           <SheetDescription>{t(($) => $.rail.sheet_description)}</SheetDescription>
         </SheetHeader>
-        <V1SidebarBody showWebCollapseButton={false} footerSlot={footerSlot} />
+        {onDocs ? (
+          <div className="flex h-full min-h-0 flex-1 flex-col">
+            <div className="shrink-0 border-b border-sidebar-border/60 px-2.5 pt-2.5 pb-2">
+              <div
+                role="tablist"
+                aria-label={t(($) => $.rail.label)}
+                data-slot="v1-compact-docs-switcher"
+                className="grid grid-cols-2 gap-0.5 rounded-lg bg-muted p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={compactDocsMode === "docs"}
+                  onClick={() => setCompactDocsMode("docs")}
+                  className={cn(
+                    "h-6 rounded-md text-caption font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                    compactDocsMode === "docs"
+                      ? "bg-background text-foreground shadow-surface"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t(($) => $.nav.docs)}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={compactDocsMode === "workspace"}
+                  onClick={() => setCompactDocsMode("workspace")}
+                  className={cn(
+                    "h-6 rounded-md text-caption font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                    compactDocsMode === "workspace"
+                      ? "bg-background text-foreground shadow-surface"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t(($) => $.v1.back_to_workspace)}
+                </button>
+              </div>
+            </div>
+            {compactDocsMode === "docs" ? (
+              <div data-slot="v1-compact-doc-tree" className="flex min-h-0 flex-1 flex-col bg-sidebar">
+                <DocTree />
+              </div>
+            ) : (
+              <V1SidebarBody showWebCollapseButton={false} footerSlot={footerSlot} />
+            )}
+          </div>
+        ) : (
+          <V1SidebarBody showWebCollapseButton={false} footerSlot={footerSlot} />
+        )}
       </SheetContent>
     </Sheet>
   );

@@ -296,7 +296,7 @@ export function V1SettingsSidebar() {
               type="button"
               onClick={() => setFilter("")}
               aria-label={tSettings(($) => $.page.search_clear)}
-              className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -329,7 +329,7 @@ export function V1SettingsSidebar() {
                         "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         item.active
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                          : "text-foreground/80 hover:bg-sidebar-accent/60 hover:text-foreground",
+                          : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                       )}
                     >
                       <Icon

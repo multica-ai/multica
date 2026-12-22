@@ -19,20 +19,12 @@ import {
   otherWindowWorkspaces,
 } from "./workspace-windows";
 import { parseIssueWindowPath } from "../../../shared/issue-window";
+import {
+  isDesktopV1SingleTabMode,
+  setDesktopV1SingleTabMode,
+} from "./v1-navigation-mode";
 
-// When Multica 1.0 is active on the current workspace, the desktop shell
-// removes the tab strip (1A). Keep all links, modifier clicks, deep links,
-// and pinned-tab pushes on the single active session so hidden tabs are never
-// spawned behind the user's back.
-let desktopV1SingleTabMode = false;
-
-export function setDesktopV1SingleTabMode(enabled: boolean): void {
-  desktopV1SingleTabMode = enabled;
-}
-
-export function isDesktopV1SingleTabMode(): boolean {
-  return desktopV1SingleTabMode;
-}
+export { isDesktopV1SingleTabMode, setDesktopV1SingleTabMode };
 
 function requireRuntimeAppUrl(scope: string): string {
   const runtimeConfig = window.desktopAPI.runtimeConfig;
@@ -135,10 +127,10 @@ export function routeContentLinkPath(
     if (!handOffToWorkspaceWindow(slug, path)) store.switchWorkspace(slug, path);
     return;
   }
-  if (disposition === "push" || desktopV1SingleTabMode) {
+  if (disposition === "push" || isDesktopV1SingleTabMode()) {
     const active = getActiveTab(store);
     if (active && active.url === path) return;
-    if (!desktopV1SingleTabMode && tryRouteToPinnedNewTab(path)) return;
+    if (!isDesktopV1SingleTabMode() && tryRouteToPinnedNewTab(path)) return;
     store.navigateActiveSession(path);
     return;
   }
@@ -158,7 +150,7 @@ export function routeIssueDeepLinkPath(path: string): void {
   if (slug !== store.activeWorkspaceSlug) {
     if (handOffToWorkspaceWindow(slug, path, { navigate: true })) return;
     store.switchWorkspace(slug, path);
-  } else if (!desktopV1SingleTabMode) {
+  } else if (!isDesktopV1SingleTabMode()) {
     store.openTab(path, "", { activate: true });
   }
   // Ordinary opens restore a reused tab's view. A deep link must also apply
@@ -180,7 +172,7 @@ export function routeIssueDeepLinkPath(path: string): void {
  * explicit user action, not a background cmd+click, so the focus follows.
  */
 function tryRouteToPinnedNewTab(path: string): boolean {
-  if (desktopV1SingleTabMode) return false;
+  if (isDesktopV1SingleTabMode()) return false;
   const store = useTabStore.getState();
   const active = getActiveTab(store);
   if (!active?.pinned) return false;
@@ -282,7 +274,7 @@ export function DesktopNavigationProvider({
           }
           return;
         }
-        if (desktopV1SingleTabMode) {
+        if (isDesktopV1SingleTabMode()) {
           const active = getActiveTab(store);
           if (!active || active.url !== path) {
             store.navigateActiveSession(path);

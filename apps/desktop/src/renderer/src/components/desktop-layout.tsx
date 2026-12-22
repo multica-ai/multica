@@ -58,8 +58,8 @@ import { useT } from "@multica/views/i18n";
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
-  setDesktopV1SingleTabMode,
 } from "@/platform/navigation";
+import { setDesktopV1SingleTabMode } from "@/platform/v1-navigation-mode";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
@@ -188,6 +188,7 @@ function MainCanvas({
   showWorkspaceLoading,
   v1 = false,
   v1TitleBarOverlay = false,
+  leadingSlot,
   rightPaneTitleBar,
 }: {
   children: React.ReactNode;
@@ -195,10 +196,10 @@ function MainCanvas({
   showWorkspaceLoading: boolean;
   v1?: boolean;
   v1TitleBarOverlay?: boolean;
+  leadingSlot?: React.ReactNode;
   rightPaneTitleBar?: { leadingInset?: number | null } | null;
 }) {
   const { open, isCompact } = useSidebar();
-  const docsTreeVisible = useV1DocsTreeVisible();
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
@@ -223,14 +224,9 @@ function MainCanvas({
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
-      {railMounted && v1 && (
-        <>
-          <KeptRowsRelease />
-          <V1DocsTreeColumn />
-        </>
-      )}
-      {railMounted && v1 && docsTreeVisible ? (
-        <WindowTitleBarProvider value={rightPaneTitleBar ?? null}>
+      {leadingSlot}
+      {rightPaneTitleBar !== undefined ? (
+        <WindowTitleBarProvider value={rightPaneTitleBar}>
           {content}
         </WindowTitleBarProvider>
       ) : (
@@ -257,16 +253,13 @@ function MainCanvas({
 
 /**
  * Multica 1.0 Desktop shell (Option 1A merged-top frameless inset):
- * no tab bar, no bottom bar, no floating quick chat. When the single V1
- * sidebar is expanded, native window controls + Back/Forward + sidebar toggle
- * live in its top row and the canvas PageHeader becomes a clean drag region;
- * when collapsed or compact, WindowToolbar floats at top-left on EVERY OS
- * (including Linux and macOS fullscreen) and PageHeader/PanelHeader always
- * shift past it via WindowTitleBarProvider. On Windows titleBarOverlay,
- * `data-v1-titlebar-overlay` reserves trailing clearance for caption buttons.
+ * no tab bar, no bottom bar, no floating quick chat. Only mounted once a
+ * workspace slug is resolved and `multica_v1` is enabled, so zero-workspace
+ * startup and V0 workspaces never invoke V1 workspace-scoped hooks.
  */
 function DesktopV1ShellBody({ slug }: { slug: string }) {
   const { open, isCompact } = useSidebar();
+  const docsTreeVisible = useV1DocsTreeVisible();
   const { toolbarWidth, rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
   const sidebarExpanded = open && !isCompact;
   const titleBar = useMemo(
@@ -298,7 +291,13 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
             showWorkspaceLoading={!slug}
             v1
             v1TitleBarOverlay={hasTitleBarOverlay}
-            rightPaneTitleBar={rightPaneTitleBar}
+            leadingSlot={
+              <>
+                <KeptRowsRelease />
+                <V1DocsTreeColumn />
+              </>
+            }
+            rightPaneTitleBar={docsTreeVisible ? rightPaneTitleBar : undefined}
           >
             <NavigationProgress />
             <WorkspaceTrialNotices />
@@ -444,7 +443,7 @@ function DesktopAppMenuBridge({
           if (isV1) {
             if (!isGuest) {
               useChatStore.getState().setActiveSession(null);
-              nav.push(p.chat());
+              nav.push(`${p.chat()}?new=1`);
             }
             return;
           }
@@ -466,7 +465,14 @@ function DesktopAppMenuBridge({
           return;
         case "toggle-chat":
           if (isV1) {
-            if (!isGuest) nav.push(p.chat());
+            if (!isGuest) {
+              const activeId = useChatStore.getState().activeSessionId;
+              nav.push(
+                activeId
+                  ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
+                  : `${p.chat()}?new=1`,
+              );
+            }
             return;
           }
           if (canUseFloatingChat()) {
