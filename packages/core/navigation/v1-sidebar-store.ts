@@ -617,12 +617,21 @@ export function resolveV1SidebarAgents(input: {
 }
 
 /**
+ * Closed project lifecycle statuses excluded from the sidebar by default,
+ * matching `DEFAULT_SIDEBAR_PROJECT_SETTINGS` (`planned`, `in_progress`, `paused`)
+ * and `ProjectsPage`'s `CLOSED_STATUSES`.
+ */
+const V1_CLOSED_PROJECT_STATUSES: ReadonlySet<string> = new Set(["completed", "cancelled"]);
+
+/**
  * Whether a single live project belongs in the user's static Projects list.
  * Shared by both V1Sidebar and the All Projects directory toggle so both
  * surfaces always agree on membership.
  */
 export function isV1ProjectInSidebar(
-  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at">,
+  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at"> & {
+    status?: Project["status"] | null;
+  },
   prefs: V1WorkspaceSidebarPrefs,
   userId?: string | null,
   guest = false,
@@ -634,6 +643,7 @@ export function isV1ProjectInSidebar(
   const normalized = normalizeV1SidebarPrefs(prefs);
   if (normalized.addedProjectIds.includes(project.id)) return true;
   if (normalized.removedProjectIds.includes(project.id)) return false;
+  if (project.status && V1_CLOSED_PROJECT_STATUSES.has(project.status)) return false;
   if (!userId) return false;
   return (
     project.creator_id === userId ||
