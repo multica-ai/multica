@@ -10,7 +10,7 @@ import type { NavigationAdapter } from "../../navigation/types";
 
 const TEST_RESOURCES = { en: { common: enCommon, docs: enDocs } };
 
-const mockViewer = vi.hoisted(() => ({ guest: false }));
+const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
 const mockTree = vi.hoisted(() => ({
   current: {
     folders: [],
@@ -30,7 +30,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/permissions", () => ({
-  useIsGuest: () => mockViewer.guest,
+  useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
 vi.mock("@tanstack/react-query", async () => {
@@ -74,7 +74,7 @@ function renderCard(adapter: NavigationAdapter, fallbackLabel?: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
-  mockViewer.guest = false;
+  mockViewer.role = "member";
   seenQueryOptions.enabled = undefined;
   mockTree.current = {
     folders: [],
@@ -96,7 +96,7 @@ describe("DocMentionCard", () => {
   });
 
   it("skips doc-tree queries and renders a static chip for guests", () => {
-    mockViewer.guest = true;
+    mockViewer.role = "guest";
     const push = vi.fn();
     renderCard(makeAdapter({ push }), "Architecture Spec");
 
@@ -108,5 +108,31 @@ describe("DocMentionCard", () => {
 
     fireEvent.click(chipText);
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("stays fail-closed while viewer role is unresolved and activates once member role resolves", () => {
+    mockViewer.role = null;
+    const push = vi.fn();
+    const adapter = makeAdapter({ push });
+    const { rerender } = renderCard(adapter, "Architecture Spec");
+
+    expect(seenQueryOptions.enabled).toBe(false);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Architecture Spec"));
+    expect(push).not.toHaveBeenCalled();
+
+    mockViewer.role = "member";
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <NavigationProvider value={adapter}>
+          <DocMentionCard docId="doc-1" fallbackLabel="Architecture Spec" />
+        </NavigationProvider>
+      </I18nProvider>,
+    );
+
+    expect(seenQueryOptions.enabled).toBe(true);
+    const link = screen.getByRole("link", { name: "Live Architecture Doc" });
+    fireEvent.click(link);
+    expect(push).toHaveBeenCalledWith("/acme/docs/doc-1");
   });
 });

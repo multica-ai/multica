@@ -6,7 +6,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { docTreeOptions } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 
@@ -25,17 +25,19 @@ export function DocMentionCard({
   fallbackLabel?: string;
 }) {
   const wsId = useWorkspaceId();
-  const isGuest = useIsGuest(wsId);
+  const { role } = useCurrentMember(wsId);
+  const canOpenDoc = role !== null && role !== "guest";
   const p = useWorkspacePaths();
   const { t } = useT("docs");
-  // Guests cannot open workspace docs or query /api/docs (MUL-9420): skip the
-  // tree fetch and render the cited title as a static chip instead of a link
-  // that would redirect them back to inbox.
+  // Guests cannot open workspace docs or query /api/docs (MUL-9420). Stay
+  // fail-closed while membership is still loading so a guest opening an issue
+  // cold neither triggers a 403 /api/docs fetch nor sees a link that bounces
+  // back to inbox.
   const { data: tree } = useQuery({
     ...docTreeOptions(wsId),
-    enabled: !isGuest,
+    enabled: canOpenDoc,
   });
-  const doc = isGuest ? undefined : tree?.docs.find((d) => d.id === docId);
+  const doc = canOpenDoc ? tree?.docs.find((d) => d.id === docId) : undefined;
   const title = doc
     ? doc.title || t(($) => $.untitled)
     : fallbackLabel || t(($) => $.untitled);
@@ -43,7 +45,7 @@ export function DocMentionCard({
     <span
       className={cn(
         "doc-chip mx-0.5 inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted px-1.5 py-0.5 text-caption",
-        !isGuest && "cursor-pointer transition-colors hover:bg-surface-selected",
+        canOpenDoc && "cursor-pointer transition-colors hover:bg-surface-selected",
       )}
     >
       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
@@ -57,7 +59,7 @@ export function DocMentionCard({
       </span>
     </span>
   );
-  if (isGuest) {
+  if (!canOpenDoc) {
     return <span className="doc-mention align-middle">{chip}</span>;
   }
   // The link stays a plain inline box, as in IssueMentionCard: a flex wrapper

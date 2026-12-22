@@ -45,11 +45,11 @@ vi.mock("../../navigation", () => ({
 const mockAgents = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockMembers = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockRuntimes = vi.hoisted(() => ({ current: [] as unknown[] }));
-const mockViewer = vi.hoisted(() => ({ guest: false }));
+const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
 const seenQueryOptions = vi.hoisted(() => ({ runtimesEnabled: undefined as boolean | undefined }));
 
 vi.mock("@multica/core/permissions", () => ({
-  useIsGuest: () => mockViewer.guest,
+  useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
 // Distinguish the three list queries the card spreads into useQuery by their
@@ -141,7 +141,7 @@ function renderCard() {
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
-  mockViewer.guest = false;
+  mockViewer.role = "member";
   seenQueryOptions.runtimesEnabled = undefined;
   mockMembers.current = [];
   mockRuntimes.current = [];
@@ -219,12 +219,34 @@ describe("AgentProfileCard — Settings", () => {
   });
 
   it("hides agent detail and settings links and skips runtime queries for guests", () => {
-    mockViewer.guest = true;
+    mockViewer.role = "guest";
     renderCard();
 
     expect(screen.getByText("Lambda")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
     expect(seenQueryOptions.runtimesEnabled).toBe(false);
+  });
+
+  it("stays fail-closed while viewer role is unresolved and enables links once member role resolves", () => {
+    mockViewer.role = null;
+    const { rerender } = renderCard();
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+    expect(seenQueryOptions.runtimesEnabled).toBe(false);
+
+    mockViewer.role = "member";
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentProfileCard agentId="agent-1" />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/test/agents/agent-1?view=general",
+    );
+    expect(seenQueryOptions.runtimesEnabled).toBe(true);
   });
 });

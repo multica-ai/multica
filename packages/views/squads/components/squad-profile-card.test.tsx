@@ -8,7 +8,7 @@ import enSquads from "../../locales/en/squads.json";
 
 const TEST_RESOURCES = { en: { common: enCommon, squads: enSquads } };
 
-const mockViewer = vi.hoisted(() => ({ guest: false }));
+const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
 const mockSquads = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockAgents = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockMembers = vi.hoisted(() => ({ current: [] as unknown[] }));
@@ -26,7 +26,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/permissions", () => ({
-  useIsGuest: () => mockViewer.guest,
+  useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -86,7 +86,7 @@ function renderCard() {
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
-  mockViewer.guest = false;
+  mockViewer.role = "member";
   mockSquads.current = [
     {
       id: "squad-1",
@@ -125,7 +125,7 @@ describe("SquadProfileCard", () => {
   });
 
   it("hides squad and member navigation links for guests", () => {
-    mockViewer.guest = true;
+    mockViewer.role = "guest";
     renderCard();
 
     expect(screen.getByText("Core Squad")).toBeInTheDocument();
@@ -133,5 +133,24 @@ describe("SquadProfileCard", () => {
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(enSquads.profile_card.detail_link)).not.toBeInTheDocument();
+  });
+
+  it("stays fail-closed while viewer role is unresolved and enables links once member role resolves", () => {
+    mockViewer.role = null;
+    const { rerender } = renderCard();
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+
+    mockViewer.role = "member";
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <SquadProfileCard squadId="squad-1" />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: enSquads.profile_card.detail_link })).toHaveAttribute(
+      "href",
+      "/acme/squads/squad-1",
+    );
   });
 });

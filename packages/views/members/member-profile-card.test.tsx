@@ -8,7 +8,7 @@ import enMembers from "../locales/en/members.json";
 
 const TEST_RESOURCES = { en: { common: enCommon, members: enMembers } };
 
-const mockViewer = vi.hoisted(() => ({ guest: false }));
+const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "member" | "guest" | null }));
 const mockMembers = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockAgents = vi.hoisted(() => ({ current: [] as unknown[] }));
 const seenQueryOptions = vi.hoisted(() => ({ runCountsEnabled: undefined as boolean | undefined }));
@@ -24,7 +24,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/permissions", () => ({
-  useIsGuest: () => mockViewer.guest,
+  useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -91,7 +91,7 @@ function renderCard() {
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
-  mockViewer.guest = false;
+  mockViewer.role = "member";
   seenQueryOptions.runCountsEnabled = undefined;
   mockMembers.current = [
     {
@@ -130,7 +130,7 @@ describe("MemberProfileCard", () => {
   });
 
   it("renders owned agents as static rows and skips run-count queries for guests", () => {
-    mockViewer.guest = true;
+    mockViewer.role = "guest";
     renderCard();
 
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
@@ -138,5 +138,26 @@ describe("MemberProfileCard", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(enMembers.card.detail_link)).not.toBeInTheDocument();
     expect(seenQueryOptions.runCountsEnabled).toBe(false);
+  });
+
+  it("stays fail-closed while viewer role is unresolved and enables links once member role resolves", () => {
+    mockViewer.role = null;
+    const { rerender } = renderCard();
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(seenQueryOptions.runCountsEnabled).toBe(false);
+
+    mockViewer.role = "member";
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <MemberProfileCard userId="user-1" />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: /Lambda/ })).toHaveAttribute(
+      "href",
+      "/acme/agents/agent-1",
+    );
+    expect(seenQueryOptions.runCountsEnabled).toBe(true);
   });
 });
