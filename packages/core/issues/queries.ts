@@ -142,6 +142,11 @@ export const issueKeys = {
     [...issueKeys.all(wsId), "children"] as const,
   children: (wsId: string, id: string) =>
     [...issueKeys.childrenAll(wsId), id] as const,
+  /** Prefix for every per-issue full-tree query in a workspace. */
+  treeAll: (wsId: string) =>
+    [...issueKeys.all(wsId), "tree"] as const,
+  tree: (wsId: string, id: string) =>
+    [...issueKeys.treeAll(wsId), id] as const,
   /** Prefix for invalidating all batched-children queries in a workspace. */
   childrenByParentsAll: (wsId: string) =>
     [...issueKeys.all(wsId), "children-by-parents"] as const,
@@ -487,7 +492,8 @@ export function sidebarIssuesOptions(
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
-    queryFn: () => api.getIssue(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
   });
 }
 
@@ -586,6 +592,15 @@ export function childIssuesOptions(wsId: string, id: string) {
     // event marked the list outdated (see outdated-child-lists.ts), which
     // holds only while nothing goes stale by age.
     staleTime: Infinity,
+  });
+}
+
+export function issueTreeOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: issueKeys.tree(wsId, id),
+    queryFn: ({ signal }) => api.getIssueTree(id, { signal }),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

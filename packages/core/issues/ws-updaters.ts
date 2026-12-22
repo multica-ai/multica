@@ -23,7 +23,11 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
-import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
+import {
+  refreshIssueTableQueries,
+  refreshIssueTreeQueries,
+  refreshSidebarIssueQueries,
+} from "./projection-refresh";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { markChildListOutdated } from "./outdated-child-lists";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
@@ -568,6 +572,7 @@ export function onIssueCreated(
   // issues in a row refetched each of them once per issue.
   markForCoalescedRefresh(qc, wsId, marks);
   refreshSidebarIssueQueries(qc, wsId);
+  refreshIssueTreeQueries(qc, wsId, [issue.parent_issue_id]);
 }
 
 /**
@@ -788,6 +793,8 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   }
   reconcileIssueFullSnapshotRevision(qc, wsId, issue.id, issue.revision);
+  // Trees showing the issue, or the parent it left or joined.
+  refreshIssueTreeQueries(qc, wsId, [issue.id, oldParentId, newParentId]);
 }
 
 /**

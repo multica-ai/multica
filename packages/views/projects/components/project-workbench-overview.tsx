@@ -57,11 +57,11 @@ import { ProjectStartDatePicker } from "./project-start-date-picker";
 
 /** Shared trigger style for all inline core properties so font size, height, and hover match pixel-for-pixel. */
 const INLINE_PROPERTY_TRIGGER =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer";
 
 /** Shared trigger style for properties inside the collapsible More properties 2-column grid. */
 const GRID_PROPERTY_TRIGGER =
-  "-ml-1.5 inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "-ml-1.5 inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer";
 
 interface ProjectWorkbenchOverviewProps {
   project: Project;

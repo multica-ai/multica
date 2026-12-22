@@ -169,6 +169,7 @@
     "view": "보기",
     "copy_source": "소스 복사",
     "show_all": "모두 보기",
+    "show_less": "접기",
     "rendering": "렌더링 중...",
     "generating_html": "HTML 미리보기 생성 중...",
     "generating_mermaid": "Mermaid 다이어그램 생성 중...",

@@ -156,14 +156,14 @@ describe("appearanceRootVariables", () => {
       expect(parseFloat(compact[name]!)).toBeLessThan(parseFloat(comfortable[name]!));
     }
     expect(compact).toMatchObject({
-      "--nav-item-height": "1.75rem",
+      "--nav-item-height": "1.5rem",
       "--board-card-gap": "0.375rem",
       "--detail-section-gap": "1.25rem",
       "--chat-message-padding-y": "0.25rem",
       "--comment-body-indent": "0px",
     });
     expect(comfortable).toMatchObject({
-      "--nav-item-height": "2.25rem",
+      "--nav-item-height": "2rem",
       "--board-card-padding-y": "1rem",
       "--detail-page-padding-y": "2.5rem",
       "--detail-section-gap": "2.5rem",

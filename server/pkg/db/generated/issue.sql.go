@@ -1510,6 +1510,100 @@ func (q *Queries) ListChildrenByParents(ctx context.Context, arg ListChildrenByP
 	return items, nil
 }
 
+const listIssueAncestors = `-- name: ListIssueAncestors :many
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = $1::uuid
+      AND i.workspace_id = $2::uuid
+      AND ($3::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = $2::uuid
+      AND a.depth < $4::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND ($3::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC
+`
+
+type ListIssueAncestorsParams struct {
+	IssueID          pgtype.UUID   `json:"issue_id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	MaxDepth         int32         `json:"max_depth"`
+}
+
+type ListIssueAncestorsRow struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	Number        int32       `json:"number"`
+	Title         string      `json:"title"`
+	Status        string      `json:"status"`
+	Priority      string      `json:"priority"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Stage         pgtype.Int4 `json:"stage"`
+	Depth         int32       `json:"depth"`
+}
+
+// Walks upward from an issue along parent_issue_id to find the highest visible
+// ancestor within the same workspace. Every step, the starting issue included,
+// skips hidden projects, so a start the reader cannot see returns no rows.
+// Stops at cycles or max_depth so callers can detect upward depth truncation.
+func (q *Queries) ListIssueAncestors(ctx context.Context, arg ListIssueAncestorsParams) ([]ListIssueAncestorsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueAncestors,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.HiddenProjectIds,
+		arg.MaxDepth,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueAncestorsRow{}
+	for rows.Next() {
+		var i ListIssueAncestorsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.ParentIssueID,
+			&i.ProjectID,
+			&i.Stage,
+			&i.Depth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueDuplicates = `-- name: ListIssueDuplicates :many
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
 WHERE workspace_id = $1
@@ -1650,6 +1744,80 @@ func (q *Queries) ListIssueRefsInWorkspace(ctx context.Context, arg ListIssueRef
 			&i.Title,
 			&i.Status,
 			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueTreeLevel = `-- name: ListIssueTreeLevel :many
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = $1::uuid
+  AND parent_issue_id = ANY($2::uuid[])
+  AND ($3::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+ORDER BY number ASC
+LIMIT $4::int
+`
+
+type ListIssueTreeLevelParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ParentIds        []pgtype.UUID `json:"parent_ids"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	RowLimit         int32         `json:"row_limit"`
+}
+
+type ListIssueTreeLevelRow struct {
+	ID            pgtype.UUID `json:"id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	Number        int32       `json:"number"`
+	Title         string      `json:"title"`
+	Status        string      `json:"status"`
+	Priority      string      `json:"priority"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Stage         pgtype.Int4 `json:"stage"`
+}
+
+// One level of the issue tree walk: the visible children of the given parents
+// within the workspace, in ListChildIssues sibling order (number ASC). The
+// caller passes its remaining node budget + 1 as row_limit, so a wide level
+// reads at most one row past the cap and the walk never descends further.
+func (q *Queries) ListIssueTreeLevel(ctx context.Context, arg ListIssueTreeLevelParams) ([]ListIssueTreeLevelRow, error) {
+	rows, err := q.db.Query(ctx, listIssueTreeLevel,
+		arg.WorkspaceID,
+		arg.ParentIds,
+		arg.HiddenProjectIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueTreeLevelRow{}
+	for rows.Next() {
+		var i ListIssueTreeLevelRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.ParentIssueID,
+			&i.ProjectID,
+			&i.Stage,
 		); err != nil {
 			return nil, err
 		}

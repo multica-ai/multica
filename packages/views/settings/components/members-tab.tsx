@@ -120,6 +120,7 @@ import {
 import { resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { formatStripeMinorAmount } from "./billing-format";
 import { PaidFeatureNotice, usePaidFeatureErrorMessage } from "../../billing";
+import { LAUNCH_TRIAL_DAYS, useStartTrialAction } from "../../billing/launch-offer";
 import { GuestProjectsDialog, GuestProjectsField, useShareableProjects } from "./guest-projects";
 import {
   isSingleSeatInvitePreview,
@@ -626,6 +627,12 @@ export function MembersTab() {
     subscriptionSummary?.availableActions.checkout === false;
   const canUpgradeForInvite =
     inviteBlockedByMemberLimit && billingEnabled && !subscriptionNeedsAttention;
+  // A workspace that may still start its Business trial is offered that
+  // first (MUL-10771): it lifts the member limit at once, with no card, and
+  // the invitation goes out as soon as the trial has started.
+  const canStartTrialForInvite =
+    canUpgradeForInvite && subscriptionSummary?.availableActions.startTrial === true;
+  const { start: startTrial, isPending: trialPending } = useStartTrialAction(wsId, "member_limit");
   const guestsEnabled = useFeatureEnabled(WORKSPACE_GUESTS_FLAG, false);
   // Guests are a paid feature: a plan without them keeps its existing guests
   // (they can be removed, narrowed or made members) but adds no new ones.
@@ -661,6 +668,7 @@ export function MembersTab() {
   const inviteFull = inviteLimited && inviteBlockedByMemberLimit;
   const inviteNeedsAttention = inviteLimited && subscriptionNeedsAttention;
   const inviteCanUpgrade = inviteLimited && canUpgradeForInvite;
+  const inviteCanStartTrial = inviteLimited && canStartTrialForInvite;
   // A guest takes a guest slot instead.
   const inviteGuestFull = inviteRole === "guest" && isGuestLimitFull(guestLimit);
   const memberLimitPaywallRef = useRef(false);
@@ -941,6 +949,24 @@ export function MembersTab() {
     setInviteOpen(false);
     const href = settingsHref(navigation.pathname, navigation.searchParams, "billing");
     navigation.push(`${href}&upgrade=pro&held_invite=${encodeURIComponent(token)}`);
+  };
+
+  // The workspace is full and may start its trial: start it, then send the
+  // invitation. The send retries a member-limit refusal, like a held
+  // invitation after an upgrade, in case a server still answers from the
+  // Free policy it read moments ago.
+  const handleTrialAndInvite = async () => {
+    const email = inviteEmail.trim();
+    const problem = upgradeInviteProblem(email);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    const result = await startTrial();
+    if (result === "failed") return;
+    await qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
+    if (result !== "started") return;
+    await inviteMember(email, inviteRole, { retryLimitRefusals: HELD_INVITE_RETRIES });
   };
 
   const handlePurchaseSeatAndInvite = async () => {
@@ -1478,7 +1504,7 @@ export function MembersTab() {
       <Dialog
         open={inviteOpen}
         onOpenChange={(open) => {
-          if (!open && !inviteLoading) setInviteOpen(false);
+          if (!open && !inviteLoading && !trialPending) setInviteOpen(false);
         }}
       >
         <DialogContent className="sm:max-w-md">
@@ -1490,7 +1516,8 @@ export function MembersTab() {
             onSubmit={(event) => {
               event.preventDefault();
               if (!inviteEmail.trim() || guestInviteMissingProjects || guestInviteLocked) return;
-              if (inviteCanUpgrade) handleUpgradeAndInvite();
+              if (inviteCanStartTrial) void handleTrialAndInvite();
+              else if (inviteCanUpgrade) handleUpgradeAndInvite();
               else if (!inviteFull && !inviteGuestFull) void handleInviteMember();
             }}
           >
@@ -1572,7 +1599,23 @@ export function MembersTab() {
                   {/* Over the limit (a workspace that predates it, or a trial
                       that ended), removing one member frees nothing: say how
                       many slots are taken instead. */}
-                  {enforcedMemberLimit.used > enforcedMemberLimit.limit
+                  {inviteCanStartTrial ? (
+                    <>
+                      {t(($) => $.members.member_limit_trial_description, { count: LAUNCH_TRIAL_DAYS })}
+                      <div className="mt-1.5">
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0"
+                          disabled={inviteLoading || trialPending || !inviteEmail.trim() || !navigation || !inviteChecksReady}
+                          onClick={handleUpgradeAndInvite}
+                        >
+                          {t(($) => $.members.upgrade_instead)}
+                        </Button>
+                      </div>
+                    </>
+                  ) : enforcedMemberLimit.used > enforcedMemberLimit.limit
                     ? !billingEnabled
                       ? t(($) => $.members.member_limit_over_description_no_upgrade, enforcedMemberLimit)
                       : subscriptionNeedsAttention
@@ -1608,7 +1651,7 @@ export function MembersTab() {
                   type="button"
                   variant="outline"
                   onClick={() => setInviteOpen(false)}
-                  disabled={inviteLoading}
+                  disabled={inviteLoading || trialPending}
                 >
                   {t(($) => $.members.confirm_cancel)}
                 </Button>
@@ -1623,6 +1666,17 @@ export function MembersTab() {
                     }}
                   >
                     {t(($) => $.members.open_billing)}
+                  </Button>
+                ) : inviteCanStartTrial ? (
+                  <Button
+                    type="button"
+                    disabled={inviteLoading || trialPending || !inviteEmail.trim() || !inviteChecksReady}
+                    aria-busy={inviteLoading || trialPending || undefined}
+                    onClick={() => void handleTrialAndInvite()}
+                  >
+                    {inviteLoading
+                      ? t(($) => $.members.inviting)
+                      : t(($) => $.members.trial_and_invite)}
                   </Button>
                 ) : inviteCanUpgrade ? (
                   <Button

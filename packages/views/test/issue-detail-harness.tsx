@@ -344,6 +344,7 @@ export interface IssueDetailMockApi {
   rerunIssue: Mock;
   listTaskMessages: Mock;
   listChildIssues: Mock;
+  getIssueTree: Mock;
   getChildIssueProgress: Mock;
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
@@ -387,6 +388,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   rerunIssue: vi.fn(),
   listTaskMessages: vi.fn().mockResolvedValue([]),
   listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
+  getIssueTree: vi.fn().mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false }),
   getChildIssueProgress: vi.fn().mockResolvedValue({ progress: [] }),
   getAgentTaskSnapshot: vi.fn().mockResolvedValue([]),
   // The sub-issues header chip reads this narrowed to the parent issue.
@@ -571,13 +573,14 @@ const mockVirtualWindow = vi.hoisted(() => ({
 
 vi.mock("react-virtuoso", () => ({
   Virtuoso: forwardRef(function MockVirtuoso(
-    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged }: {
+    { data, itemContent, computeItemKey, customScrollParent, initialScrollTop, totalListHeightChanged, rangeChanged }: {
       data: unknown[];
       itemContent: (i: number, item: unknown) => unknown;
       computeItemKey: (i: number, item: unknown) => React.Key;
       customScrollParent?: HTMLElement;
       initialScrollTop?: number;
       totalListHeightChanged?: (height: number) => void;
+      rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
     },
     ref: any,
   ) {
@@ -654,6 +657,11 @@ vi.mock("react-virtuoso", () => ({
     }));
     const start = mockVirtualWindow.enabled ? windowStart : 0;
     const visible = mockVirtualWindow.enabled ? data.slice(start, start + 8) : data;
+    const visibleEnd = visible.length > 0 ? start + visible.length - 1 : -1;
+    useEffect(() => {
+      if (visibleEnd < start) return;
+      rangeChanged?.({ startIndex: start, endIndex: visibleEnd });
+    }, [rangeChanged, start, visibleEnd]);
     return (
       <div data-testid="virtuoso-mock">
         {visible.map((item, i) => (
@@ -909,6 +917,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.listIssueReactions.mockResolvedValue([]);
   mockApiObj.listIssueSubscribers.mockResolvedValue([]);
   mockApiObj.listChildIssues.mockResolvedValue({ issues: [] });
+  mockApiObj.getIssueTree.mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false });
   mockApiObj.getChildIssueProgress.mockResolvedValue({ progress: [] });
   mockApiObj.listIssueSystemWakeups.mockResolvedValue([]);
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);

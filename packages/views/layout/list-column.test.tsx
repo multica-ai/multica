@@ -32,6 +32,14 @@ describe("ListColumn", () => {
 
     expect(container.querySelector("[data-slot='list-column']")).toHaveClass(
       "w-(--sidebar-width)",
+      "bg-sidebar",
+    );
+    expect(container.querySelector("[data-slot='list-column']")).toHaveAttribute(
+      "data-mc",
+      "sidebar",
+    );
+    expect(container.querySelector("[data-slot='list-column']")?.firstElementChild).not.toHaveClass(
+      "bg-sidebar",
     );
     fireEvent.click(container.querySelector("[data-slot='space-panel-resize']")!);
     expect(shell?.listCollapsed).toBe(true);

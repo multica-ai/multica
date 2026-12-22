@@ -19,10 +19,11 @@ import { DynamicBlock } from "./dynamic-block";
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderBlock() {
+function renderBlock(bodyHeight?: number) {
   return render(
     <DynamicBlock
       kind="html"
+      bodyHeight={bodyHeight}
       title="Latency"
       source="<p>chart</p>"
       preview={() => <div data-testid="content">chart</div>}
@@ -31,22 +32,30 @@ function renderBlock() {
 }
 
 describe("DynamicBlock", () => {
-  it("collapses content taller than 480px behind Show all", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(900);
-    const { container } = renderBlock();
+  it("collapses HTML taller than 720px behind Show all", () => {
+    const { container } = renderBlock(900);
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
 
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(container.querySelector("[data-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
 
+  it("keeps the measured 480px fallback for oversized diagrams", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    const { container } = render(
+      <DynamicBlock kind="mermaid" source="graph TD" preview={() => <div>chart</div>} />,
+    );
+    expect(container.querySelector<HTMLElement>("[data-collapsed]")?.style.maxHeight).toBe("480px");
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(container.querySelector("[data-collapsed]")).toBeNull();
+  });
+
   it("leaves content that fits alone", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
-    const { container } = renderBlock();
+    const { container } = renderBlock(300);
     expect(container.querySelector("[data-collapsed]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });
@@ -66,19 +75,77 @@ describe("DynamicBlock", () => {
 
     // The title always shows; only the actions wait for hover or focus.
     expect(actions.textContent).not.toContain("Latency");
+    expect(screen.queryByText("HTML")).toBeNull();
     expect(actions.className).toContain(hiddenUntilHover);
     expect(actions.className).toContain("group-hover/dynamic-block:opacity-100");
     expect(actions.className).toContain("group-focus-within/dynamic-block:opacity-100");
 
     // Preview is the way back from the source view, so it cannot hide.
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => expect(actions.className).not.toContain(hiddenUntilHover));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(actions.className).toContain(hiddenUntilHover));
 
     // The copy confirmation stays readable after the pointer leaves.
     fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
     await waitFor(() => expect(actions.className).not.toContain(hiddenUntilHover));
+  });
+
+  it("hides placeholder kind labels on untitled previews while keeping actions in the dedicated header row", () => {
+    const onReload = vi.fn();
+    const { container } = render(
+      <DynamicBlock
+        kind="html"
+        source="<p>chart</p>"
+        onReload={onReload}
+        preview={() => <div data-testid="content">chart</div>}
+      />,
+    );
+
+    const header = container.querySelector<HTMLElement>("[data-dynamic-block-header]");
+    const preview = container.querySelector<HTMLElement>("[data-dynamic-block-preview]");
+    const actions = container.querySelector<HTMLElement>("[data-dynamic-block-actions]");
+    expect(header).not.toBeNull();
+    expect(header?.contains(actions)).toBe(true);
+    expect(preview?.contains(actions)).toBe(false);
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByText("HTML")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.queryByText("HTML")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
+  it.each([
+    { label: "titled", title: "Latency" },
+    { label: "untitled", title: undefined },
+  ])("keeps focus on the view toggle button across Source and Preview round-trips ($label)", ({ title }) => {
+    render(
+      <DynamicBlock
+        kind="html"
+        title={title}
+        source="<p>chart</p>"
+        preview={() => <div data-testid="content">chart</div>}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Source" });
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Preview" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Source" })).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("has no fullscreen button unless the kind offers one", () => {
@@ -98,7 +165,7 @@ describe("DynamicBlock", () => {
         source="<p>chart</p>"
         bodyHeight={3000}
         preview={({ collapsed }) => (
-          <div data-testid="content" style={{ height: collapsed ? 480 : 3000 }}>
+          <div data-testid="content" style={{ height: collapsed ? 672 : 3000 }}>
             chart
           </div>
         )}
@@ -107,9 +174,9 @@ describe("DynamicBlock", () => {
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
     // The preview laid out at the clamp, not at the full height.
-    expect(screen.getByTestId("content").style.height).toBe("480px");
+    expect(screen.getByTestId("content").style.height).toBe("672px");
   });
 
   // Regression: enlarging must not lift the inline clamp. The enlarged dialog
@@ -126,7 +193,7 @@ describe("DynamicBlock", () => {
         fullscreen
         bodyHeight={3000}
         preview={({ collapsed }) => (
-          <div data-testid="content" style={{ height: collapsed ? 480 : 3000 }}>
+          <div data-testid="content" style={{ height: collapsed ? 672 : 3000 }}>
             chart
           </div>
         )}
@@ -135,9 +202,9 @@ describe("DynamicBlock", () => {
 
     const body = container.querySelector<HTMLElement>("[data-collapsed]");
     expect(body).not.toBeNull();
-    expect(body!.style.maxHeight).toBe("480px");
+    expect(body!.style.maxHeight).toBe("672px");
     // The in-place footprint stays at the clamp, never at the full height.
-    expect(screen.getByTestId("content").style.height).toBe("480px");
+    expect(screen.getByTestId("content").style.height).toBe("672px");
     expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
 
@@ -172,11 +239,11 @@ describe("DynamicBlock", () => {
 
     // Opt-in source peek shows the streaming source and offers one-click copy.
     copyTextMock.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => expect(container.textContent).toContain("streaming..."));
     fireEvent.click(screen.getByRole("button", { name: "Copy source" }));
     await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith("<div>streaming..."));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
 
     // Transitioning out of generating upgrades the exact same frame in place.
     rerender(
@@ -209,7 +276,7 @@ describe("DynamicBlock", () => {
         preview={() => null}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Copy source" })).toBeNull();
     });

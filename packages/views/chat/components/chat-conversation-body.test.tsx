@@ -9,7 +9,6 @@ import type { ChatConversation } from "./use-chat-conversation";
 
 const captured = vi.hoisted(() => ({
   chatInputProps: null as Record<string, unknown> | null,
-  chatQueueProps: null as Record<string, unknown> | null,
   chatMessageListProps: null as Record<string, unknown> | null,
   imageReplyAgent: null as string | null,
 }));
@@ -55,12 +54,6 @@ vi.mock("./chat-input", () => ({
   ChatInput: (props: Record<string, unknown>) => {
     captured.chatInputProps = props;
     return <div data-testid="chat-input" />;
-  },
-}));
-vi.mock("./chat-queue", () => ({
-  ChatQueue: (props: Record<string, unknown>) => {
-    captured.chatQueueProps = props;
-    return <div data-testid="chat-queue" />;
   },
 }));
 vi.mock("./agent-access-revoked-banner", () => ({
@@ -150,6 +143,8 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     cancelChatTask: vi.fn(),
     handleSendQueuedTaskNow: vi.fn(),
     handleEditQueuedTask: vi.fn(),
+    handleUpdateQueuedTask: vi.fn(async () => true),
+    handleMoveQueuedTask: vi.fn(),
     handleRemoveQueuedTask: vi.fn(),
     handleClearQueuedTasks: vi.fn(),
     ...overrides,
@@ -187,7 +182,7 @@ describe("ChatConversationBody", () => {
     expect(screen.getByTestId("app-requests")).toHaveAttribute("data-session-id", "sess-1");
     expect(captured.imageReplyAgent).toBe("Lambda");
     expect(captured.chatMessageListProps?.annotations).toBeTruthy();
-    expect(captured.chatQueueProps?.restoring).toBe(true);
+    expect((captured.chatMessageListProps?.queue as Record<string, unknown> | undefined)?.restoring).toBe(true);
     expect(captured.chatInputProps?.hasOrderedFollowUps).toBe(true);
     expect(captured.chatInputProps?.restoreDeferredMessage).toBe("waiting");
     expect(captured.chatInputProps?.draftKeyOverride).toBe("project-workbench:p1");
@@ -206,7 +201,7 @@ describe("ChatConversationBody", () => {
 
     expect(screen.getByTestId("banner-revoked")).toHaveTextContent("Lambda");
     expect(captured.imageReplyAgent).toBeNull();
-    expect(captured.chatQueueProps?.sendNowDisabled).toBe(true);
+    expect((captured.chatMessageListProps?.queue as Record<string, unknown> | undefined)?.sendNowDisabled).toBe(true);
     expect(captured.chatInputProps?.agentAccessRevoked).toBe(true);
   });
 

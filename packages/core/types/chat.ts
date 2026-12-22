@@ -320,6 +320,10 @@ export interface PrioritizeQueuedChatTaskResponse {
   active_task_id?: string;
 }
 
+export interface ReorderQueuedChatTasksResponse {
+  queued_tasks: ChatQueuedTask[];
+}
+
 export interface ChatPendingTask {
   task_id?: string;
   status?: string;

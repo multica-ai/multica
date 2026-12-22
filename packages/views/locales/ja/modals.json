@@ -194,6 +194,17 @@
     "lead_agent_offline_hint": "オフラインです。メッセージを残せます。"
   },
   "create_issue": {
+    "sr_dialog": "新規タスク",
+    "dialog_breadcrumb": "新規タスク",
+    "title_placeholder_auto": "タイトル（空欄の場合は自動要約）",
+    "title_placeholder_auto_fallback": "タイトル（空欄の場合は本文の先頭から作成）",
+    "source_context_description_placeholder": "このコンテキストで対応する内容を入力...",
+    "content_required": "作成するにはタイトルまたは説明を入力してください",
+    "assign_to": "担当者",
+    "frequent_assignees_aria": "よく割り当てる担当者",
+    "all_assignees_tooltip": "すべてのメンバー、エージェント、スクワッド",
+    "clear_assignee_aria": "担当者を解除",
+    "pick_assignee": "担当者を選択...",
     "sr_manual": "新規タスク",
     "sr_agent": "エージェントでタスクを作成",
     "manual_breadcrumb": "手動で作成",

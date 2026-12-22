@@ -4,6 +4,7 @@ import {
   byTextContent,
   resetBillingTabTestState,
 } from "../../test/billing-tab-harness";
+import { storageUpgradeHref } from "../../billing/storage-upgrade";
 import { BillingTab, formatStripeMinorAmount } from "./billing-tab";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -16,6 +17,88 @@ import type { Invitation } from "@multica/core/types";
 describe("BillingTab", () => {
   beforeEach(() => {
     resetBillingTabTestState();
+  });
+
+  describe("storage-driven checkout", () => {
+    beforeEach(() => {
+      navigationState.search = storageUpgradeHref("tab=billing&upgrade=business", {
+        workspaceId: "workspace-1", filename: "draft.png", bytes: 15_000_000, plan: "business", changePlan: false,
+      });
+      mocks.summary.humanMembers = 2;
+      mocks.summary.storageUpgrade = { seats: 2, proBytes: 20e9, businessBytes: 200e9, trialBytes: null };
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 24e9 } });
+    });
+
+    it("uses the refreshed checkout capacity, then rechecks it before sending", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      expect(confirm).toHaveTextContent("draft.png (15 MB)");
+      expect(confirm).toHaveTextContent("2 seats");
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({
+        plan: "business", expectedStorageBytes: 200e9,
+      })));
+    });
+
+    it("requires another confirmation when the seat count changes but the file still fits", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      mocks.summary.storageUpgrade = { seats: 3, proBytes: 30e9, businessBytes: 300e9, trialBytes: null };
+      const pay = within(confirm).getByRole("button", { name: "Continue to Stripe" });
+      await user.click(pay);
+      await within(confirm).findByText("276 GB available");
+      expect(confirm).toHaveTextContent("3 seats");
+      expect(confirm).toHaveTextContent("Pending invitations take a paid seat too (1 now)");
+      expect(confirm).toHaveTextContent("The seat count or estimate changed");
+      expect(mocks.checkout).not.toHaveBeenCalled();
+      await user.click(pay);
+      await waitFor(() => expect(mocks.checkout).toHaveBeenCalledWith(expect.objectContaining({
+        expectedStorageBytes: 300e9,
+      })));
+    });
+
+    it("discards a pending recheck when checkout is cancelled", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      const pending = Promise.withResolvers<{ data: { usedBytes: number } }>();
+      mocks.refetchStorage.mockReturnValueOnce(pending.promise);
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await act(async () => pending.resolve({ data: { usedBytes: 24e9 } }));
+      expect(mocks.checkout).not.toHaveBeenCalled();
+    });
+
+    it("does not submit if usage grew after opening", async () => {
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText("176 GB available");
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 200e9 } });
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await within(confirm).findByText(/Still 15 MB short/);
+      expect(mocks.checkout).not.toHaveBeenCalled();
+      expect(within(confirm).getByRole("button", { name: "Continue to Stripe" })).toBeDisabled();
+    });
+
+    it("blocks a failed refresh even with cached usage", async () => {
+      mocks.refetchStorage.mockResolvedValue({ isError: true, data: { usedBytes: 100 } });
+      renderWithI18n(<BillingTab />);
+      const confirm = await screen.findByRole("alertdialog");
+      await within(confirm).findByText(/verify storage/);
+      expect(within(confirm).getByRole("button", { name: "Continue to Stripe" })).toBeDisabled();
+    });
+
+    it("ignores stale storage links in another workspace", () => {
+      mocks.workspaceId = "workspace-2";
+      renderWithI18n(<BillingTab />);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
   });
 
   it("renders nothing and issues no query when the feature flag is absent", () => {

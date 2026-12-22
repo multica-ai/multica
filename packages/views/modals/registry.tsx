@@ -88,20 +88,10 @@ export function ModalRegistry() {
     };
 
     switch (currentModal) {
-      // Both modal types open the same shell so the in-modal mode switch is
-      // instant — only the inner panel swaps, the Dialog Root stays mounted.
+      // Both modal names route to the unified CreateIssueDialog (the legacy
+      // `quick-create-issue` alias stays supported so older callers/recovery
+      // payloads normalize seamlessly without losing seed fields).
       case "create-issue":
-        activeModal = (
-          <CreateIssueDialog
-            key={sessionKey}
-            open={isOpen}
-            onClose={close}
-            onOpenChangeComplete={handleOpenChangeComplete}
-            initialMode="manual"
-            data={currentData}
-          />
-        );
-        break;
       case "quick-create-issue":
         activeModal = (
           <CreateIssueDialog
@@ -109,7 +99,6 @@ export function ModalRegistry() {
             open={isOpen}
             onClose={close}
             onOpenChangeComplete={handleOpenChangeComplete}
-            initialMode="agent"
             data={currentData}
           />
         );

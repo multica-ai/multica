@@ -844,8 +844,10 @@ export function useIssueSurfaceController({
     query: tableQuerySpec,
     statuses: serverStatuses,
     facets: tableFacetsQuery.data,
+    facetsUpdatedAt: tableFacetsQuery.dataUpdatedAt,
     facetsPending: tableFacetsQuery.isPending,
     facetsFetching: tableFacetsQuery.isFetching,
+    relocateLiveStatusPatches: effectiveViewMode === "list",
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
   });
   const serverGroupSpec = useMemo<IssueTableGroupsRequest["group"]>(() => {

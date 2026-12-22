@@ -65,6 +65,10 @@ vi.mock("./components/chat-message-list", () => ({
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
+const mockChatContextItems = vi.hoisted(() => vi.fn(() => []));
+vi.mock("./components/use-chat-context-items", () => ({
+  useChatContextItems: mockChatContextItems,
+}));
 vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
     activeSessionId,
@@ -275,6 +279,8 @@ vi.mock("./components/use-chat-controller", async () => {
         cancelChatTask: vi.fn(),
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
       };
@@ -325,6 +331,8 @@ vi.mock("./components/use-chat-controller", async () => {
         handleStop,
         handleSendQueuedTaskNow: vi.fn(),
         handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
         uploadEnabled: true,
@@ -436,12 +444,14 @@ describe("ChatPage URL synchronization", () => {
     (pathname) => {
       const { replace, rerender } = renderPage("session=session-1");
       expect(storeRef.current.activeSessionId).toBe("session-1");
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", true);
       mockSetActiveSession.mockClear();
 
       // App Router can retain the outgoing page after the shared navigation
       // adapter has already published the destination URL.
       rerender({ pathname, search: "" });
 
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", false);
       expect(replace).not.toHaveBeenCalled();
       expect(mockSetActiveSession).not.toHaveBeenCalled();
     },
@@ -621,6 +631,18 @@ describe("ChatPage ?agent= deep link", () => {
 
 describe("ChatPage responsive layout", () => {
   const SELECT_PROMPT = "Pick a conversation, or start a new one with +";
+
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])(
+    "gives the new-chat welcome area the remaining space above the composer at %spx",
+    (width) => {
+      layout.width = width;
+      renderPage("agent=agent-1");
+
+      const welcome = screen.getByText("chat-empty-state").parentElement;
+      expect(welcome).toHaveClass("flex-1", "min-h-0");
+      expect(welcome).not.toContainElement(screen.getByText("chat-input"));
+    },
+  );
 
   it("folds to a single column on a foldable's inner screen held upright", () => {
     // Below the compact breakpoint, with nothing open, the page spends the

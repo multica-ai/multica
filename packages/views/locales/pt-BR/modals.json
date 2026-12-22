@@ -195,6 +195,17 @@
     "lead_agent_offline_hint": "Offline. Você pode deixar uma mensagem."
   },
   "create_issue": {
+    "sr_dialog": "Nova tarefa",
+    "dialog_breadcrumb": "Nova tarefa",
+    "title_placeholder_auto": "Título (gerado automaticamente se vazio)",
+    "title_placeholder_auto_fallback": "Título (derivado da descrição se vazio)",
+    "source_context_description_placeholder": "Descreva o que fazer com este contexto...",
+    "content_required": "Digite um título ou uma descrição para criar",
+    "assign_to": "Atribuir a",
+    "frequent_assignees_aria": "Atribuídos com frequência",
+    "all_assignees_tooltip": "Todos os membros, agentes e squads",
+    "clear_assignee_aria": "Remover responsável",
+    "pick_assignee": "Atribuir a...",
     "sr_manual": "Nova tarefa",
     "sr_agent": "Criar tarefa com agente",
     "manual_breadcrumb": "Criar manualmente",

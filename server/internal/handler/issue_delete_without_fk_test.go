@@ -27,8 +27,9 @@ import (
 
 // The relationships an issue delete used to leave to foreign keys (MUL-11573):
 // the 13 keys to issue, and the keys to the comments and tasks it deletes with
-// it. MUL-11577 drops them; until then these tests drop them in a database of
-// their own, so no cascade can do the work the delete path must do itself.
+// it. Migrations 972-975 dropped the comment keys (MUL-11576); MUL-11577 drops
+// the rest, and until then these tests drop them in a database of their own,
+// so no cascade can do the work the delete path must do itself.
 var (
 	noFKActivityRef    = testutil.Reference{Table: "activity_log", Column: "issue_id", Parent: "issue"}
 	noFKTaskRef        = testutil.Reference{Table: "agent_task_queue", Column: "issue_id", Parent: "issue"}
@@ -91,7 +92,7 @@ func newNoFKIssueDB(t *testing.T) *noFKIssueDB {
 	}
 	pool := testutil.IsolatedDB(t, testPool.Config().ConnString())
 	fx := testutil.New(pool, "", "")
-	for _, refs := range [][]testutil.Reference{issueForeignRefs, commentForeignRefs, taskForeignRefs} {
+	for _, refs := range [][]testutil.Reference{issueForeignRefs, taskForeignRefs} {
 		for _, ref := range refs {
 			if name := fx.ForeignKey(t, ref); name != "" {
 				if err := testutil.ExecDDL(t.Context(), pool, fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT %s`,
@@ -102,6 +103,11 @@ func newNoFKIssueDB(t *testing.T) *noFKIssueDB {
 			if name := fx.ForeignKey(t, ref); name != "" {
 				t.Fatalf("%s is still enforced by %s", ref, name)
 			}
+		}
+	}
+	for _, ref := range commentForeignRefs {
+		if name := fx.ForeignKey(t, ref); name != "" {
+			t.Fatalf("%s is still enforced by %s, which migrations 972-975 drop", ref, name)
 		}
 	}
 	fx.UserID = fx.User(t, "No FK Owner", "nofk-owner@multica.test")

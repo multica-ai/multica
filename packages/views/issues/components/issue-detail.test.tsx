@@ -220,14 +220,14 @@ describe("IssueDetail (shared)", () => {
     const branchAction = await screen.findByText("Create sub-issue from here");
     expect(branchAction.closest('[role="menuitem"]')?.querySelector(".icon-message-square-plus")).toBeInTheDocument();
     fireEvent.click(branchAction);
-    expect(mockOpenModal).toHaveBeenLastCalledWith("quick-create-issue", expect.objectContaining({
+    expect(mockOpenModal).toHaveBeenLastCalledWith("create-issue", expect.objectContaining({
       anchor_comment_id: "source-root",
       parent_issue_id: "issue-1",
     }));
 
     fireEvent.click(menuButton("source-reply")!);
     fireEvent.click(await screen.findByText("Create sub-issue from here"));
-    expect(mockOpenModal).toHaveBeenLastCalledWith("quick-create-issue", expect.objectContaining({
+    expect(mockOpenModal).toHaveBeenLastCalledWith("create-issue", expect.objectContaining({
       anchor_comment_id: "source-reply",
       parent_issue_id: "issue-1",
     }));
@@ -442,7 +442,7 @@ describe("IssueDetail (shared)", () => {
     // The summary replaces the plain parent row rather than adding a second one.
     expect(screen.getAllByText("Sub-issue of")).toHaveLength(1);
     expect(screen.queryByText(/From TES-7/)).not.toBeInTheDocument();
-    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1");
+    expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
   });
 
   it("opts the description editor into the unmount flush", async () => {

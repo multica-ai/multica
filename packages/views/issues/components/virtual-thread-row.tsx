@@ -72,7 +72,7 @@ export function resetRememberedThreadRowHeights() {
  * The anchor `id` lives on the wrapper only while virtualized; otherwise the
  * row content carries it as before.
  */
-export function VirtualThreadRow({ id, taskId, scrollParent, virtualize = true, engaged: forceEngaged = false, children }: {
+export function VirtualThreadRow({ id, taskId, scrollParent, virtualize = true, engaged: forceEngaged = false, initialVisible = false, children }: {
   id: string;
   taskId?: string;
   scrollParent?: HTMLElement | null;
@@ -80,6 +80,8 @@ export function VirtualThreadRow({ id, taskId, scrollParent, virtualize = true, 
   virtualize?: boolean;
   /** True while an external control (e.g. a portaled annotation editor) targets this row. */
   engaged?: boolean;
+  /** Start mounted on initial render (e.g. a freshly posted local reply) so it never flashes a 320px blank placeholder. */
+  initialVisible?: boolean;
   children: () => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -89,7 +91,7 @@ export function VirtualThreadRow({ id, taskId, scrollParent, virtualize = true, 
   forceEngagedRef.current = forceEngaged;
   // A row that starts inline counts as visible, so turning virtualization on
   // later keeps it mounted until the observer reports it offscreen.
-  const [visible, setVisible] = useState(!active || forceEngaged);
+  const [visible, setVisible] = useState(!active || forceEngaged || initialVisible);
   const mounted = !active || visible || forceEngaged;
 
   useEffect(() => {

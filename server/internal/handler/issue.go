@@ -3498,6 +3498,10 @@ type CreateIssueRequest struct {
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
 	SuppressRun            bool `json:"suppress_run,omitempty"`
+	// AutoTitle opts in to deriving the issue title from Description when Title
+	// is left blank (MUL-11737). Omitting it preserves the historical 400
+	// "title is required" contract for existing API/CLI/MCP callers.
+	AutoTitle bool `json:"auto_title,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3642,10 +3646,30 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Title = sanitizeNullBytes(req.Title)
+	if req.Description != nil {
+		cleanedDesc := sanitizeNullBytes(*req.Description)
+		req.Description = &cleanedDesc
+	}
 
-	if req.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
-		return
+	if strings.TrimSpace(req.Title) == "" {
+		if !req.AutoTitle {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
+		if req.Description == nil || strings.TrimSpace(*req.Description) == "" {
+			writeError(w, http.StatusBadRequest, "title or description is required")
+			return
+		}
+		if err := fieldlimit.CheckIssueDescription(*req.Description, ""); err != nil {
+			var tooLong *fieldlimit.TooLongError
+			if errors.As(err, &tooLong) {
+				writeFieldTooLong(w, tooLong)
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Title = ""
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -3931,6 +3955,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
+	}
+	if req.Title == "" && req.AutoTitle {
+		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,

@@ -5,6 +5,7 @@ import {
   setSeatCapacity,
   resetBillingTabTestState,
 } from "../../test/billing-tab-harness";
+import { storageUpgradeHref } from "../../billing/storage-upgrade";
 import { BillingTab } from "./billing-tab";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,6 +30,25 @@ describe("BillingTab (plans and trials)", () => {
       mocks.summary.billingInterval = "month";
       mocks.summary.availableActions.changePlan = true;
     }
+
+    it("verifies storage against the paid seats before changing from Pro", async () => {
+      setPaidPlan("pro");
+      mocks.summary.storageUpgrade = { seats: 4, proBytes: 40e9, businessBytes: 400e9, trialBytes: null };
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 50e9 } });
+      navigationState.search = storageUpgradeHref("tab=billing&upgrade=business", {
+        workspaceId: "workspace-1", filename: "draft.png", bytes: 15e6, plan: "business", changePlan: true,
+      });
+      const user = userEvent.setup();
+      renderWithI18n(<BillingTab />);
+      const dialog = await screen.findByRole("dialog");
+      await within(dialog).findByText("350 GB available");
+      await within(dialog).findByText("$30.00");
+      mocks.refetchStorage.mockResolvedValue({ data: { usedBytes: 400e9 } });
+      await user.click(within(dialog).getByRole("button", { name: "Upgrade to Business" }));
+      await within(dialog).findByText(/Still 15 MB short/);
+      expect(mocks.changePlan).not.toHaveBeenCalled();
+      expect(mocks.checkout).not.toHaveBeenCalled();
+    });
 
     it("shows a confirming plan change and lets a manager check it now", async () => {
       const user = userEvent.setup();

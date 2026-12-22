@@ -174,7 +174,7 @@ func insertAgent(t *testing.T, ctx context.Context, workspaceID, runtimeID, owne
 	`, workspaceID, name, runtimeID, ownerID).Scan(&id); err != nil {
 		t.Fatalf("create agent %q: %v", name, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, id) })
 	return id
 }
 

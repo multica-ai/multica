@@ -169,6 +169,7 @@
     "view": "表示",
     "copy_source": "ソースをコピー",
     "show_all": "すべて表示",
+    "show_less": "折りたたむ",
     "rendering": "レンダリング中...",
     "generating_html": "HTML プレビューを生成中...",
     "generating_mermaid": "Mermaid 図を生成中...",

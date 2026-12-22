@@ -55,7 +55,7 @@ import {
   type IssueIdentifierResolver,
 } from "./issue-identifier-autolink";
 import { SlashCommandExtension } from "./slash-command-extension";
-import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
+import { createBuiltinCommandSuggestion } from "./slash-command-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
 import { createSkillSuggestionExtension, type SkillPickerMode } from "./skill-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
@@ -150,15 +150,14 @@ export interface EditorExtensionsOptions {
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
-  /** When true, attach the `/` picker. Default false. */
+  /** When true, attach the `/` picker. Default false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to attach when enableSlashCommands is true:
-   * - "skill" (default) — the chat picker listing `getSlashSkills()`.
-   * - "command" — Issue quick actions, skills matching a nonempty query, and /note.
-   * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
+   * Which `/` menu to attach when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note`.
+   * - `"blocks"` — the document block menu: headings, lists, code, tables, uploads.
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
+  slashCommandMode?: "command" | "blocks";
   /** Disable the `$` skill picker (e.g. external feedback modal or squad instructions). */
   disableSkills?: boolean;
   /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
@@ -294,7 +293,7 @@ export function createEditorExtensions(
           ? createBlockInsertSuggestion(options.onUploadFileRef)
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
-            : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
+            : { char: "/", allow: () => false },
     }),
     // `$` Skill picker — orthogonal to `/`, offering target-agent enabled
     // skills first followed by all viewer-accessible workspace skills mounted

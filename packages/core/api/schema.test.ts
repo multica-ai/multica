@@ -1193,6 +1193,45 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("getIssueTree", () => {
+    it("parses valid tree payload with lenient optional node defaults", async () => {
+      stubFetchJson({
+        root_id: "root-1",
+        current_id: "cur-1",
+        nodes: [
+          {
+            id: "root-1",
+            workspace_id: "ws-1",
+            number: 1,
+            identifier: "TES-1",
+            title: "Root",
+            status: "in_progress",
+            future_field: "ignored",
+          },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.getIssueTree("cur-1");
+      expect(res).toMatchObject({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+      });
+      expect(res.nodes[0]).toMatchObject({
+        id: "root-1",
+        identifier: "TES-1",
+        parent_issue_id: null,
+        priority: "none",
+      });
+    });
+
+    it("throws on malformed tree response missing root_id or current_id", async () => {
+      stubFetchJson({ nodes: [] });
+      const client = new ApiClient("https://api.example.test");
+      await expect(client.getIssueTree("cur-1")).rejects.toThrow("malformed");
+    });
+  });
+
   describe("listIssueDuplicates", () => {
     it("falls back to an empty relation when the body is null", async () => {
       stubFetchJson(null);
@@ -1516,6 +1555,7 @@ describe("ApiClient schema fallback", () => {
           plan: "business",
           interval: "year",
           idempotencyKey: "checkout-intent-1",
+          expectedStorageBytes: 200_000_000_000,
         }),
       ).resolves.toEqual({
         requestId: "request-1",
@@ -1532,6 +1572,7 @@ describe("ApiClient schema fallback", () => {
         plan: "business",
         interval: "year",
         idempotency_key: "checkout-intent-1",
+        expected_storage_bytes: 200_000_000_000,
       });
     });
 
@@ -1766,6 +1807,24 @@ describe("workspace subscription contract", () => {
     expect(malformed?.autopilotAddon).toBeNull();
   });
 
+  it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const limits = { seats: 3, pro_bytes: 30, business_bytes: 300, trial_bytes: 200 };
+    stubFetchJson({ ...base, storage_upgrade: limits });
+    expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toEqual({
+      seats: 3, proBytes: 30, businessBytes: 300, trialBytes: 200,
+    });
+    for (const upgrade of [undefined, { ...limits, seats: 0 }, { ...limits, pro_bytes: "30" }]) {
+      stubFetchJson({ ...base, storage_upgrade: upgrade });
+      expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toBeNull();
+    }
+  });
+
   it("reads the start-trial action and starts the trial", async () => {
     const base = {
       entitlement,
@@ -1808,6 +1867,13 @@ describe("workspace subscription contract", () => {
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/trial",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: false } }, 201);
+    await client.startWorkspaceTrial("member_limit");
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial?trigger_source=member_limit",
       expect.objectContaining({ method: "POST" }),
     );
 

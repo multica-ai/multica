@@ -3680,6 +3680,132 @@ func codexMCPToolResultOutput(item map[string]any) string {
 	return strings.Join(segments, "\n")
 }
 
+// codexWebSearchInput normalizes v2 `webSearch` items and legacy
+// `web_search_begin` events into a compact, redacted tool input map so the
+// Chat thinking stream can show live web search queries and opened URLs.
+func codexWebSearchInput(item map[string]any) map[string]any {
+	input := make(map[string]any, 4)
+	query := strings.TrimSpace(codexString(item, "query"))
+	action, _ := item["action"].(map[string]any)
+	actionType := strings.TrimSpace(codexString(action, "type"))
+	actionURL := strings.TrimSpace(codexString(action, "url"))
+	actionQuery := strings.TrimSpace(codexString(action, "query"))
+	actionPattern := strings.TrimSpace(codexString(action, "pattern"))
+	if actionQuery == "" && action != nil {
+		if rawQueries, ok := action["queries"].([]any); ok {
+			for _, q := range rawQueries {
+				if s, ok := q.(string); ok && strings.TrimSpace(s) != "" {
+					actionQuery = strings.TrimSpace(s)
+					break
+				}
+			}
+		}
+	}
+	if actionURL != "" {
+		input["url"] = actionURL
+	}
+	if query != "" {
+		input["query"] = query
+	} else if actionQuery != "" {
+		input["query"] = actionQuery
+	}
+	if actionType != "" && actionType != "other" {
+		input["action"] = actionType
+	}
+	if actionPattern != "" {
+		input["pattern"] = actionPattern
+	}
+	if len(input) == 0 {
+		return nil
+	}
+	return redact.InputMap(input)
+}
+
+// codexWebSearchResultOutput produces a compact, sanitized summary of a
+// completed Codex webSearch item (query, opened URL, and up to 12 public
+// title+URL source entries) without dumping raw page snippets or private fields.
+func codexWebSearchResultOutput(item map[string]any) string {
+	type webSearchResultItem struct {
+		Title string `json:"title,omitempty"`
+		URL   string `json:"url"`
+	}
+	payload := make(map[string]any, 3)
+	if input := codexWebSearchInput(item); input != nil {
+		if q, ok := input["query"].(string); ok && q != "" {
+			payload["query"] = q
+		}
+		if u, ok := input["url"].(string); ok && u != "" {
+			payload["url"] = u
+		}
+	}
+	if rawResults, ok := item["results"].([]any); ok {
+		results := make([]webSearchResultItem, 0, min(len(rawResults), 12))
+		for _, raw := range rawResults {
+			if len(results) >= 12 {
+				break
+			}
+			rec, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			rawURL := strings.TrimSpace(codexString(rec, "url"))
+			if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+				continue
+			}
+			title := strings.TrimSpace(codexString(rec, "title"))
+			results = append(results, webSearchResultItem{
+				Title: redact.Text(title),
+				URL:   redact.Text(rawURL),
+			})
+		}
+		if len(results) > 0 {
+			payload["results"] = results
+		}
+	}
+	if len(payload) == 0 {
+		return "completed"
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "completed"
+	}
+	return string(encoded)
+}
+
+// codexReasoningSummary extracts human-readable reasoning summary text when
+// present on a completed Codex reasoning item, returning "" for encrypted
+// reasoning blocks that carry no summary.
+func codexReasoningSummary(item map[string]any) string {
+	var rawList []any
+	if list, ok := item["summary"].([]any); ok {
+		rawList = list
+	} else if list, ok := item["summary_text"].([]any); ok {
+		rawList = list
+	}
+	parts := make([]string, 0, len(rawList))
+	for _, entry := range rawList {
+		switch v := entry.(type) {
+		case string:
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		case map[string]any:
+			if trimmed := strings.TrimSpace(codexString(v, "text")); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func codexString(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
+}
+
 func codexPatchHeadline(status string, fileCount int) string {
 	switch {
 	case status == "" && fileCount == 0:
@@ -3802,6 +3928,33 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 				Tool:   "patch_apply",
 				CallID: callID,
 				Output: codexPatchResultOutput(codexNormalizePatchStatus(status), changes, stdout, stderr),
+			})
+		}
+	case "web_search_begin":
+		callID, _ := msg["call_id"].(string)
+		if callID == "" {
+			callID, _ = msg["callId"].(string)
+		}
+		if c.onMessage != nil {
+			c.onMessage(Message{
+				Type:   MessageToolUse,
+				Tool:   "web_search",
+				CallID: callID,
+				Input:  codexWebSearchInput(msg),
+			})
+		}
+	case "web_search_end":
+		callID, _ := msg["call_id"].(string)
+		if callID == "" {
+			callID, _ = msg["callId"].(string)
+		}
+		if c.onMessage != nil {
+			c.onMessage(Message{
+				Type:   MessageToolResult,
+				Tool:   "web_search",
+				CallID: callID,
+				Output: codexWebSearchResultOutput(msg),
+				Status: "completed",
 			})
 		}
 	case "context_compacted":
@@ -4224,6 +4377,35 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 			})
 		}
 
+	case method == "item/started" && itemType == "webSearch":
+		if c.onMessage != nil {
+			c.onMessage(Message{
+				Type:   MessageToolUse,
+				Tool:   "web_search",
+				CallID: itemID,
+				Input:  codexWebSearchInput(item),
+			})
+		}
+
+	case method == "item/completed" && itemType == "webSearch":
+		if c.onMessage != nil {
+			c.onMessage(Message{
+				Type:   MessageToolResult,
+				Tool:   "web_search",
+				CallID: itemID,
+				Output: codexWebSearchResultOutput(item),
+				Status: "completed",
+			})
+		}
+
+	case method == "item/completed" && itemType == "reasoning":
+		if summary := codexReasoningSummary(item); summary != "" && c.onMessage != nil {
+			c.onMessage(Message{
+				Type:    MessageThinking,
+				Content: redact.Text(summary),
+			})
+		}
+
 	case method == "item/completed" && itemType == "agentMessage":
 		text, _ := item["text"].(string)
 		phase, _ := item["phase"].(string)
@@ -4302,8 +4484,8 @@ func codexRawTokenUsageFromV2(usage map[string]any) codexRawTokenUsage {
 
 // codexToolItemTypes are the v2 thread item types that are tool calls, as
 // opposed to messages, reasoning, plans and review/compaction markers. Several
-// (webSearch, dynamicToolCall, imageGeneration, ...) never reach the
-// transcript, but they still mark the text before them as narration.
+// (dynamicToolCall, imageGeneration, ...) never reach the transcript,
+// but they still mark the text before them as narration.
 var codexToolItemTypes = map[string]struct{}{
 	"commandExecution":    {},
 	"fileChange":          {},

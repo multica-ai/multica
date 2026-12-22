@@ -116,7 +116,7 @@ const TRIGGER_ICON: Record<AutopilotTrigger["kind"], typeof Clock> = {
 
 // A property value that opens its picker; the row around it carries the hover.
 const PROPERTY_TRIGGER =
-  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default";
+  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default";
 
 const OUTPUT_MODES: AutopilotExecutionMode[] = ["create_issue", "run_only"];
 const OUTPUT_MODE_ICONS: Record<AutopilotExecutionMode, typeof FilePlus2> = {

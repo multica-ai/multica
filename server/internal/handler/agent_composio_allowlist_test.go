@@ -51,7 +51,7 @@ func allowlistFixture(t *testing.T) (agentID, agentOwnerID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE id = $1`, agentID)
+			testutil.DeleteAgentByID, agentID)
 	})
 	return agentID, agentOwnerID
 }
