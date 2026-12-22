@@ -1394,7 +1394,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
       id={!standalone && !managedAnchor ? `comment-${slotEntry?.id ?? run.task.id}` : undefined}
       className={cn(
         standalone
-          ? !reply && cn("overflow-clip rounded-xl border bg-card", commentHighlightCardClass, commentHighlightStandaloneClass)
+          ? !reply && cn("overflow-clip rounded-xl bg-card", commentHighlightCardClass, commentHighlightStandaloneClass)
           : cn("border-t border-border/50", commentHighlightBlockClass({ hasTopDivider: true, bottomEdge: isCardBottom })),
         !reply && "py-1.5",
       )}>

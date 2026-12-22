@@ -18,15 +18,24 @@ const COMMENT_HIGHLIGHT_MOTION =
  * `rounded-bl-card` / `rounded-l-xl` curve smoothly along the card's corner radius.
  */
 const COMMENT_HIGHLIGHT_LEFT_BORDER =
-  `${COMMENT_HIGHLIGHT_MOTION} before:-left-px before:w-3.5 before:border-l-2 before:border-brand/80 dark:before:border-brand/85`;
+  `${COMMENT_HIGHLIGHT_MOTION} before:left-0 before:w-3.5 before:border-l-2 before:border-brand/85 dark:before:border-brand/90`;
 
 /**
- * Expands a bordered `overflow-clip` card's clip region by 1px (the border
- * thickness) so child rows' `before:-left-px` / `before:-top-px` left-border
- * highlights cover the card's own 1px border seamlessly while still clipping
- * cleanly to the outer card corner radius.
+ * Draws the comment card's 1px border as an inset overlay (`::after`) instead
+ * of an outer CSS border. That keeps `overflow-clip` strictly at the outer card
+ * corners (so opaque sticky headers never clip the rounded corner arcs) while
+ * letting child rows' `before:left-0` sit directly on the card's outer left
+ * edge with zero double-line seam.
+ *
+ * Layering inside the card:
+ *   - `StickyHeaderShell`: `z-10`
+ *   - Highlight left border (`::before`): `z-11`
+ *   - Resolved/handoff collapse bars: `z-20`
+ *   - Card hairline border (`::after`): `z-20` (later in DOM than children, so
+ *     all four outer border arcs stay continuous over sticky headers and bars)
  */
-export const commentHighlightCardClass = "[overflow-clip-margin:1px]";
+export const commentHighlightCardClass =
+  "relative border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
 
 export interface CommentHighlightEdgeOptions {
   /** Row sits flush against the card's top border (no collapse bar above it). */
@@ -44,12 +53,12 @@ export function commentHighlightBlockClass({
   hasTopDivider = false,
 }: CommentHighlightEdgeOptions = {}): string {
   const topClass = topEdge
-    ? "before:-top-px before:rounded-tl-card"
+    ? "before:top-0 before:rounded-tl-card"
     : hasTopDivider
       ? "before:-top-px"
       : "before:top-0";
   const bottomClass = bottomEdge
-    ? "before:-bottom-px before:rounded-bl-card"
+    ? "before:bottom-0 before:rounded-bl-card"
     : "before:bottom-0";
   return `${COMMENT_HIGHLIGHT_LEFT_BORDER} ${topClass} ${bottomClass}`;
 }
@@ -58,7 +67,7 @@ export function commentHighlightBlockClass({
 export const commentHighlightClass = commentHighlightBlockClass({ hasTopDivider: true });
 
 /** Standalone agent run card (no reply body yet, renders as its own `rounded-xl` bordered card). */
-export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_LEFT_BORDER} before:-inset-y-px before:rounded-l-xl`;
+export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_LEFT_BORDER} before:inset-y-0 before:rounded-l-xl`;
 
 /** Single-line quiet run row inside the timeline activity stream (no card border). */
 export const commentHighlightQuietRowClass = `${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;
