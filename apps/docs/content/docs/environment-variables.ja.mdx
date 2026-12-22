@@ -89,6 +89,20 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 セルフホストのデプロイでは `FRONTEND_ORIGIN` の設定が必須です。設定しないと、招待リンク、cookie のセキュリティ属性、WebSocket の origin 検証が実際のドメインと食い違うおそれがあります。
 </Callout>
 
+### セルフホストのリンクと入口 [#self-hosted-links]
+
+任意。これらはバックエンドが `/api/config` で配信するため、変更にはバックエンドの再起動が必要ですが、Web の再ビルドは不要です。空のままなら公式リンクとすべての入口を維持します。不正な値は無視されます。
+
+| 変数 | 既定値 | 説明 |
+|---|---|---|
+| `MULTICA_DOCS_URL` | 空 | アプリ内ヘルプリンクと、サーバーが書き出すドキュメントリンク（レート制限エラーなど）のドキュメントルート。絶対 HTTP/HTTPS URL、または `/docs` などの同一オリジンパス。空で `DOCS_URL` が設定されている場合は `/docs` を導出します（Web が `/docs` をドキュメントサイトへプロキシします）。`MULTICA_APP_URL` または `FRONTEND_ORIGIN` が設定されていれば、同一オリジンパスは絶対 URL として配信されます |
+| `MULTICA_SUPPORT_EMAIL` | 空 | アカウント関連メールに記載する連絡先アドレス |
+| `MULTICA_FEEDBACK_URL` | 空 | フィードバックダイアログで公開 issue トラッカーの代わりに表示するリンク |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | `true` でフィードバックの入口を非表示にします |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | `true` で公式の料金、ダウンロード、変更履歴、Discord の入口を非表示にします |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | `true` でブラウザが GitHub API にスター数を問い合わせなくなり、スターの案内も非表示になります |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | バックエンドではなく Web が読み取ります。`true` でマーケティングページ（トップ、料金、ダウンロード、利用規約など、全言語）の訪問者を `/login` に送ります。サインイン済みのユーザーが `/` を開くと、引き続き最後に使ったワークスペースに移動します |
+
 ## メールとログイン
 
 ### Resend

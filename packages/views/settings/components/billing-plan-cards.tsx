@@ -32,6 +32,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
 import { PRICING_URL } from "../../layout/help-links";
+import { useOfficialLinksHidden } from "../../common/public-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { openExternal } from "../../platform";
 import {
@@ -152,6 +153,7 @@ export function BillingPlanCards({
   showCheckoutFootnote?: boolean;
 }) {
   const { t } = useT("billing");
+  const officialLinksHidden = useOfficialLinksHidden();
   const locale = useLocale();
 
   const planLabel = (plan: WorkspaceSubscriptionPaidPlan) =>
@@ -428,19 +430,21 @@ export function BillingPlanCards({
           ) : (
             <span />
           )}
-          <a
-            href={PRICING_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(event) => {
-              event.preventDefault();
-              openExternal(PRICING_URL);
-            }}
-            className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            {t(($) => $.workspace.actions.compare_all_plans)}
-            <ExternalLink className="size-3" aria-hidden="true" />
-          </a>
+          {officialLinksHidden ? null : (
+            <a
+              href={PRICING_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                openExternal(PRICING_URL);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {t(($) => $.workspace.actions.compare_all_plans)}
+              <ExternalLink className="size-3" aria-hidden="true" />
+            </a>
+          )}
         </div>
         {canRetryPrice ? (
           <>

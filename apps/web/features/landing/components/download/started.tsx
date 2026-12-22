@@ -7,6 +7,7 @@ import { useLocale } from "../../i18n";
 import { PROVIDER_MARKS } from "../../site/demo/mock-kit";
 import { ActionLink, Container, Eyebrow, actionClassName, focusRing } from "../../site/primitives";
 import { fileName, formatSize } from "../../utils/download-target";
+import { usePublicLinks } from "@multica/views/common/public-links";
 import { formatStarCount, useGithubStars } from "../../utils/use-github-stars";
 import type { DownloadKey } from "../../utils/parse-release-assets";
 import { DiscordMark, GitHubMark, XMark, discordUrl, githubUrl, twitterUrl } from "../shared";
@@ -46,6 +47,9 @@ export function DownloadStarted({
   const { t } = useLocale();
   const d = t.download.started;
   const stars = useGithubStars();
+  // Self-hosted switches: no star card when star prompts are off, no Discord
+  // row when official community links are hidden.
+  const { githubStarsDisabled, officialLinksHidden } = usePublicLinks();
 
   const steps: { title: string; body: ReactNode; extra?: ReactNode }[] = [
     { title: d.install.title, body: d.install[installStep(downloadKey)] },
@@ -135,36 +139,40 @@ export function DownloadStarted({
 
       <Container className="pb-site-section">
         <Eyebrow>{d.community.label}</Eyebrow>
-        <div className="mt-4 grid gap-4 lg:grid-cols-[7fr_5fr]">
-          <div className="relative flex flex-col justify-between gap-8 overflow-hidden rounded-site-panel bg-site-sunken p-7 sm:flex-row sm:items-end">
-            <GitHubMark className="pointer-events-none absolute -top-10 -right-8 size-56 text-site-line" />
-            <div className="relative">
-              <p className="flex items-center gap-2 font-site-mono text-[0.8125rem] text-site-ink-secondary">
-                <GitHubMark className="size-4 text-site-ink" />
-                multica-ai/multica
-              </p>
-              <h2 className="mt-4 font-site-display text-site-title text-site-ink text-balance">{d.community.githubTitle}</h2>
-              <p className="mt-2 max-w-[28rem] text-site-small text-site-muted text-pretty">{d.community.githubBody}</p>
-              {stars != null ? (
-                <p className="mt-4 flex items-center gap-1.5 text-site-small text-site-muted">
-                  <Star className="size-3.5" aria-hidden />
-                  {d.community.stars.replace("{count}", formatStarCount(stars))}
+        <div className={cn("mt-4 grid gap-4", !githubStarsDisabled && "lg:grid-cols-[7fr_5fr]")}>
+          {githubStarsDisabled ? null : (
+            <div data-testid="download-github-card" className="relative flex flex-col justify-between gap-8 overflow-hidden rounded-site-panel bg-site-sunken p-7 sm:flex-row sm:items-end">
+              <GitHubMark className="pointer-events-none absolute -top-10 -right-8 size-56 text-site-line" />
+              <div className="relative">
+                <p className="flex items-center gap-2 font-site-mono text-[0.8125rem] text-site-ink-secondary">
+                  <GitHubMark className="size-4 text-site-ink" />
+                  multica-ai/multica
                 </p>
-              ) : null}
+                <h2 className="mt-4 font-site-display text-site-title text-site-ink text-balance">{d.community.githubTitle}</h2>
+                <p className="mt-2 max-w-[28rem] text-site-small text-site-muted text-pretty">{d.community.githubBody}</p>
+                {stars != null ? (
+                  <p className="mt-4 flex items-center gap-1.5 text-site-small text-site-muted">
+                    <Star className="size-3.5" aria-hidden />
+                    {d.community.stars.replace("{count}", formatStarCount(stars))}
+                  </p>
+                ) : null}
+              </div>
+              <ActionLink href={githubUrl} size="lg" className="relative self-start sm:self-auto">
+                <Star className="size-4" aria-hidden />
+                {d.community.star}
+              </ActionLink>
             </div>
-            <ActionLink href={githubUrl} size="lg" className="relative self-start sm:self-auto">
-              <Star className="size-4" aria-hidden />
-              {d.community.star}
-            </ActionLink>
-          </div>
+          )}
           <div className="grid gap-4">
-            <CommunityRow
-              icon={DiscordMark}
-              title={d.community.discordTitle}
-              body={d.community.discordBody}
-              href={discordUrl}
-              action={d.community.join}
-            />
+            {officialLinksHidden ? null : (
+              <CommunityRow
+                icon={DiscordMark}
+                title={d.community.discordTitle}
+                body={d.community.discordBody}
+                href={discordUrl}
+                action={d.community.join}
+              />
+            )}
             <CommunityRow icon={XMark} title={d.community.xTitle} body={d.community.xBody} href={twitterUrl} action={d.community.follow} />
           </div>
         </div>

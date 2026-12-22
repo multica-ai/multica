@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import { ApiClient, ApiError } from "../api/client";
-import { configStore } from "../config";
+import { configStore, DEFAULT_PUBLIC_LINKS } from "../config";
 import { daemonCommands } from "../runtimes/commands";
 import {
   createAuthStore,
@@ -281,6 +281,28 @@ describe("AuthInitializer recovery", () => {
     await waitFor(() => {
       expect(configStore.getState().attachmentPublicUrl).toBe("https://api.example.test");
     });
+  });
+
+  it("publishes the self-hosted public links from the config", async () => {
+    configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
+    const api = makeApi({
+      getConfig: vi.fn().mockResolvedValue({
+        docs_url: "/docs",
+        support_email: "help@example.com",
+        official_links_hidden: true,
+      }),
+    });
+    renderInitializer({ api });
+
+    await waitFor(() => {
+      expect(configStore.getState().publicLinks).toMatchObject({
+        docsUrl: "/docs",
+        supportEmail: "help@example.com",
+        officialLinksHidden: true,
+        githubStarsDisabled: false,
+      });
+    });
+    configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
   });
 
   it("keeps the token and recovers on the online event after a network failure", async () => {

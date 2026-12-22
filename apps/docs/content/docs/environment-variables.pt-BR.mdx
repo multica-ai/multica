@@ -89,6 +89,20 @@ Quando o frontend e a API rodam em hosts diferentes e o navegador fala diretamen
 Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de convite, atributos de segurança de cookies e verificações de origem WebSocket podem divergir do seu domínio real.
 </Callout>
 
+### Links e pontos de entrada em auto-hospedagem [#self-hosted-links]
+
+Opcional. O backend entrega esses valores por `/api/config`, então alterá-los exige reiniciar o backend, mas não recompilar o web. Vazios, mantêm os links oficiais e todos os pontos de entrada; valores inválidos são ignorados.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MULTICA_DOCS_URL` | vazio | Raiz da documentação para os links de ajuda do app e os links que o servidor escreve (por exemplo, em erros de limite de taxa): uma URL HTTP ou HTTPS absoluta, ou um caminho de mesma origem como `/docs`. Vazio, assume `/docs` quando `DOCS_URL` está definido (o web então faz proxy de `/docs` para o seu site de documentação). Um caminho de mesma origem é enviado como URL absoluta quando `MULTICA_APP_URL` ou `FRONTEND_ORIGIN` está definido |
+| `MULTICA_SUPPORT_EMAIL` | vazio | Endereço de contato nos e-mails da conta |
+| `MULTICA_FEEDBACK_URL` | vazio | Link exibido na caixa de diálogo de feedback no lugar do rastreador público de issues |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | `true` oculta os pontos de entrada de feedback |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | `true` oculta as entradas oficiais de preços, download, changelog e Discord |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | `true` impede que os navegadores consultem a API do GitHub para a contagem de estrelas e oculta os convites para dar estrela |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | Lido pelo web, não pelo backend. `true` envia os visitantes das páginas de marketing (início, preços, download, termos e as demais, em todos os idiomas) para `/login`; usuários conectados que abrem `/` continuam indo para o último workspace |
+
 ## E-mail e login
 
 ### Resend

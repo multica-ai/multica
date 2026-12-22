@@ -65,6 +65,7 @@ import {
 } from "./runtime-profile-catalog";
 import { useT } from "../../i18n";
 import { customRuntimeDocsHref } from "./runtime-docs";
+import { useDocsBaseUrl } from "../../common/public-links";
 
 // The dialog runs in two surfaces that swap inside one Popup:
 //   - "browse": custom-first master list + adaptive detail
@@ -119,7 +120,8 @@ export function RuntimeProfilesDialog({
     entries.find((entry) => entry.id === selectedId) ?? null;
   const openCreateForm = () =>
     setState({ surface: "form", mode: "create", step: "family" });
-  const docsHref = customRuntimeDocsHref(i18n.language);
+  const docsBaseUrl = useDocsBaseUrl();
+  const docsHref = customRuntimeDocsHref(i18n.language, docsBaseUrl);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>

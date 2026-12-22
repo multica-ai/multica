@@ -2534,3 +2534,20 @@ func TestParseConversationStarters(t *testing.T) {
 		}
 	})
 }
+
+func TestCLIDocsURLHonorsSelfHostedDocs(t *testing.T) {
+	t.Setenv("MULTICA_DOCS_URL", "")
+	if got := cliDocsURL("daemon-runtimes#secrets-managers"); got != "https://multica.ai/docs/daemon-runtimes#secrets-managers" {
+		t.Fatalf("default cliDocsURL = %q", got)
+	}
+	t.Setenv("MULTICA_DOCS_URL", "https://app.example.test/docs/")
+	if got := cliDocsURL("daemon-runtimes#secrets-managers"); got != "https://app.example.test/docs/daemon-runtimes#secrets-managers" {
+		t.Fatalf("self-hosted cliDocsURL = %q", got)
+	}
+	for _, unusable := range []string{"/docs", "javascript:alert(1)", "https://user:pw@docs.example.test"} {
+		t.Setenv("MULTICA_DOCS_URL", unusable)
+		if got := cliDocsURL("x"); got != "https://multica.ai/docs/x" {
+			t.Fatalf("cliDocsURL with %q = %q, want official fallback", unusable, got)
+		}
+	}
+}

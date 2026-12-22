@@ -16,6 +16,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 
 import { docsLocalePrefix } from "../../common/docs-locale";
+import { useDocsBaseUrl } from "../../common/public-links";
 import { ObjectSection, ObjectSectionAction } from "../../layout/object-page";
 import { useT, useTimeAgo } from "../../i18n";
 import { openExternal } from "../../platform";
@@ -195,6 +196,7 @@ function AgentChannelRow({
   canForget: boolean;
 }) {
   const { t, i18n } = useT("settings");
+  const docsBaseUrl = useDocsBaseUrl();
   const timeAgo = useTimeAgo();
   const { channel, installation } = connection;
   const [confirm, setConfirm] = useState(false);
@@ -313,7 +315,7 @@ function AgentChannelRow({
                   <DropdownMenuItem
                     onClick={() =>
                       openExternal(
-                        `https://multica.ai/docs${docsLocalePrefix(i18n.language)}/lark-bot-integration`,
+                        `${docsBaseUrl}${docsLocalePrefix(i18n.language)}/lark-bot-integration`,
                       )
                     }
                   >

@@ -175,4 +175,34 @@ capacity_config="$(
 )"
 require_rendered_value "$capacity_config" 'MULTICA_CLOUD_URL: "https://multica-cloud.internal"'
 
+# Self-hosted links: defaults keep upstream behavior; frontend.config.docsUrl
+# implies same-origin /docs; explicit values pass through.
+require_rendered_value "$default_config" 'MULTICA_DOCS_URL: ""'
+require_rendered_value "$default_config" 'MULTICA_HIDE_OFFICIAL_LINKS: "false"'
+require_rendered_value "$default_config" 'MULTICA_GITHUB_STARS_DISABLED: "false"'
+require_rendered_value "$default_config" 'MULTICA_FEEDBACK_DISABLED: "false"'
+docs_proxy_config="$(helm template multica "$CHART_DIR" --show-only templates/configmap.yaml --set-string frontend.config.docsUrl=http://docs:3000)"
+require_rendered_value "$docs_proxy_config" 'MULTICA_DOCS_URL: "/docs"'
+links_config="$(
+  helm template multica "$CHART_DIR" \
+    --show-only templates/configmap.yaml \
+    --set-string frontend.config.docsUrl=http://docs:3000 \
+    --set-string backend.config.publicLinks.docsUrl=https://docs.example.test \
+    --set-string backend.config.publicLinks.supportEmail=help@example.test \
+    --set-string backend.config.publicLinks.feedbackUrl=https://git.example.test/issues \
+    --set backend.config.publicLinks.feedbackDisabled=true \
+    --set backend.config.publicLinks.hideOfficialLinks=true \
+    --set backend.config.publicLinks.githubStarsDisabled=true
+)"
+require_rendered_value "$links_config" 'MULTICA_DOCS_URL: "https://docs.example.test"'
+require_rendered_value "$links_config" 'MULTICA_SUPPORT_EMAIL: "help@example.test"'
+require_rendered_value "$links_config" 'MULTICA_FEEDBACK_URL: "https://git.example.test/issues"'
+require_rendered_value "$links_config" 'MULTICA_FEEDBACK_DISABLED: "true"'
+require_rendered_value "$links_config" 'MULTICA_HIDE_OFFICIAL_LINKS: "true"'
+require_rendered_value "$links_config" 'MULTICA_GITHUB_STARS_DISABLED: "true"'
+default_frontend="$(helm template multica "$CHART_DIR" --show-only templates/frontend.yaml)"
+reject_rendered_value "$default_frontend" 'MULTICA_LANDING_PAGE_DISABLED'
+landing_frontend="$(helm template multica "$CHART_DIR" --show-only templates/frontend.yaml --set frontend.config.landingPageDisabled=true)"
+require_rendered_value "$landing_frontend" 'name: MULTICA_LANDING_PAGE_DISABLED'
+
 echo "helm config rendering ok"

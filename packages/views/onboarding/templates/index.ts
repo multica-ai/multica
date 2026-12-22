@@ -1,4 +1,5 @@
 import { matchLocale, type SupportedLocale } from "@multica/core/i18n";
+import { OFFICIAL_DOCS_URL } from "@multica/core/config";
 
 import {
   INSTALL_RUNTIME_ISSUE_TITLE,
@@ -65,13 +66,23 @@ const INSTALL_RUNTIME_ISSUE_LANG_BY_LOCALE: Record<
   "pt-BR": "en",
 };
 
-export function getInstallRuntimeIssue(language: string | null | undefined) {
+/**
+ * @param docsBaseUrl Absolute docs root for the persisted guide; the body is
+ *   stored in an issue, so it must not hold a same-origin path.
+ */
+export function getInstallRuntimeIssue(
+  language: string | null | undefined,
+  docsBaseUrl: string = OFFICIAL_DOCS_URL,
+) {
   const contentLang =
     INSTALL_RUNTIME_ISSUE_LANG_BY_LOCALE[
       matchLocale(language ? [language] : [])
     ];
   return {
     title: INSTALL_RUNTIME_ISSUE_TITLE[contentLang],
-    description: INSTALL_RUNTIME_ISSUE_BODY[contentLang],
+    description: INSTALL_RUNTIME_ISSUE_BODY[contentLang].replaceAll(
+      `${OFFICIAL_DOCS_URL}/`,
+      `${docsBaseUrl}/`,
+    ),
   };
 }

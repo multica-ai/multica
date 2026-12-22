@@ -14,7 +14,9 @@ import {
 } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
+import { OFFICIAL_DOCS_URL } from "@multica/core/config";
 import { docsLocalePrefix } from "../common/docs-locale";
+import { useDocsBaseUrl } from "../common/public-links";
 import { useLocale, useT } from "../i18n";
 
 export type FeatureDocsSlug =
@@ -27,8 +29,12 @@ export type FeatureDocsSlug =
   | "issue-wakeups"
   | "workspace-docs";
 
-export function featureDocsHref(slug: FeatureDocsSlug, language?: string): string {
-  return `https://multica.ai/docs${docsLocalePrefix(language)}/${slug}`;
+export function featureDocsHref(
+  slug: FeatureDocsSlug,
+  language?: string,
+  docsBaseUrl: string = OFFICIAL_DOCS_URL,
+): string {
+  return `${docsBaseUrl}${docsLocalePrefix(language)}/${slug}`;
 }
 
 interface FeatureIntroProps {
@@ -70,6 +76,7 @@ export function FeatureIntro({
 }: FeatureIntroProps) {
   const { t } = useT("layout");
   const locale = useLocale();
+  const docsBaseUrl = useDocsBaseUrl();
   const titleId = useId();
 
   return (
@@ -105,7 +112,7 @@ export function FeatureIntro({
               {action}
               {secondaryAction ?? (
                 <a
-                  href={featureDocsHref(docs, locale)}
+                  href={featureDocsHref(docs, locale, docsBaseUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={buttonVariants({ variant: "outline" })}

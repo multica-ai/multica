@@ -231,6 +231,15 @@ services:
       # Community theme store (Settings → Appearance → Manage). Always on; the
       # registry URL points it at another registry's index.json.
       MULTICA_THEME_REGISTRY_URL: ${MULTICA_THEME_REGISTRY_URL:-}
+      # Self-hosted links and entry points served through /api/config; see
+      # .env.example. DOCS_URL only tells the backend the frontend serves /docs.
+      DOCS_URL: ${DOCS_URL:-}
+      MULTICA_DOCS_URL: ${MULTICA_DOCS_URL:-}
+      MULTICA_SUPPORT_EMAIL: ${MULTICA_SUPPORT_EMAIL:-}
+      MULTICA_FEEDBACK_URL: ${MULTICA_FEEDBACK_URL:-}
+      MULTICA_FEEDBACK_DISABLED: ${MULTICA_FEEDBACK_DISABLED:-}
+      MULTICA_HIDE_OFFICIAL_LINKS: ${MULTICA_HIDE_OFFICIAL_LINKS:-}
+      MULTICA_GITHUB_STARS_DISABLED: ${MULTICA_GITHUB_STARS_DISABLED:-}
       # WeCom smart-bot integration. MULTICA_WECOM_SECRET_KEY is the
       # opt-in: unset = integration disabled. It encrypts each installation's
       # smart-bot secret at rest. The server needs it to unseal a bot's
@@ -319,6 +328,7 @@ services:
       HOSTNAME: "0.0.0.0"
       REMOTE_API_URL: ${REMOTE_API_URL:-http://backend:8080}
       DOCS_URL: ${DOCS_URL:-}
+      MULTICA_LANDING_PAGE_DISABLED: ${MULTICA_LANDING_PAGE_DISABLED:-}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
       GOOGLE_ANALYTICS_ID: ${GOOGLE_ANALYTICS_ID:-}

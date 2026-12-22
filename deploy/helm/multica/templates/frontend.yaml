@@ -38,6 +38,10 @@ spec:
             - name: DOCS_URL
               value: {{ .Values.frontend.config.docsUrl | quote }}
             {{- end }}
+            {{- if .Values.frontend.config.landingPageDisabled }}
+            - name: MULTICA_LANDING_PAGE_DISABLED
+              value: "true"
+            {{- end }}
             {{- if .Values.frontend.config.publicApiUrl }}
             - name: NEXT_PUBLIC_API_URL
               value: {{ .Values.frontend.config.publicApiUrl | quote }}

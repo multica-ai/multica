@@ -67,6 +67,14 @@ export function resolveDocsUrl(env: RuntimeEnv): string | undefined {
   return cleanHttpUrl(env.DOCS_URL);
 }
 
+// Self-host switch: hide the official marketing site (landing, pricing,
+// download, terms…) and send those paths to /login. Read at request time
+// like DOCS_URL, so a prebuilt image honours it without a rebuild.
+export function isLandingPageDisabled(env: RuntimeEnv): boolean {
+  const value = env.MULTICA_LANDING_PAGE_DISABLED?.trim().toLowerCase();
+  return value === "true" || value === "1";
+}
+
 // Dev-only fallbacks: `next dev` runs on a developer machine, where the
 // conventional localhost backend/docs ports are safe to assume when nothing
 // is configured. Builds and the runtime proxy keep the strict resolvers so a

@@ -89,6 +89,20 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 自託管部署需要設定 `FRONTEND_ORIGIN`。缺少它時，邀請連結、cookie 安全屬性和 WebSocket origin 校驗都可能與實際網域不一致。
 </Callout>
 
+### 自架外部連結與入口 [#self-hosted-links]
+
+選用。這些值由後端透過 `/api/config` 下發，修改後需要重新啟動後端，不必重新建置 Web。留空時保留官方連結與所有入口；無效的值會被忽略。
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_DOCS_URL` | 空 | 應用內說明連結以及伺服器寫出的文件連結（例如速率限制錯誤）所用的文件根位址：絕對 HTTP/HTTPS URL，或同源路徑（如 `/docs`）。留空且設定了 `DOCS_URL` 時推導為 `/docs`（此時 Web 會把 `/docs` 代理到你的文件站）。設定了 `MULTICA_APP_URL` 或 `FRONTEND_ORIGIN` 時，同源路徑會以絕對 URL 下發 |
+| `MULTICA_SUPPORT_EMAIL` | 空 | 帳號相關郵件中的聯絡信箱 |
+| `MULTICA_FEEDBACK_URL` | 空 | 意見回饋對話框中取代公開 issue 追蹤器的連結 |
+| `MULTICA_FEEDBACK_DISABLED` | `false` | 設為 `true` 隱藏意見回饋入口 |
+| `MULTICA_HIDE_OFFICIAL_LINKS` | `false` | 設為 `true` 隱藏官方定價、下載、更新日誌與 Discord 入口 |
+| `MULTICA_GITHUB_STARS_DISABLED` | `false` | 設為 `true` 後瀏覽器不再向 GitHub API 查詢 Star 數，並隱藏 Star 提示 |
+| `MULTICA_LANDING_PAGE_DISABLED` | `false` | 由 Web 讀取，而非後端。設為 `true` 時，造訪行銷頁面（首頁、定價、下載、條款等，所有語言）的訪客會被導向 `/login`；已登入使用者造訪 `/` 仍會進入上次使用的工作區 |
+
 ## 郵件與登入
 
 ### Resend

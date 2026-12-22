@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/publiclinks"
 )
 
 var agentCmd = &cobra.Command{
@@ -432,7 +433,20 @@ func replacedTaskTokenHint(token string) string {
 	if !strings.HasPrefix(token, "mul_") || strings.TrimSpace(os.Getenv("MULTICA_TASK_ID")) == "" {
 		return ""
 	}
-	return "; MULTICA_TOKEN holds a personal access token (mul_) although MULTICA_TASK_ID is set, so something between the daemon and this command replaced the task token — usually a secrets manager in the runtime's launch command or a shell profile exporting MULTICA_TOKEN. Let the daemon's MULTICA_* values win (Doppler: doppler run --preserve-env=MULTICA_TOKEN -- <agent command>); see https://multica.ai/docs/daemon-runtimes#secrets-managers"
+	return "; MULTICA_TOKEN holds a personal access token (mul_) although MULTICA_TASK_ID is set, so something between the daemon and this command replaced the task token — usually a secrets manager in the runtime's launch command or a shell profile exporting MULTICA_TOKEN. Let the daemon's MULTICA_* values win (Doppler: doppler run --preserve-env=MULTICA_TOKEN -- <agent command>); see " + cliDocsURL("daemon-runtimes#secrets-managers")
+}
+
+// cliDocsURL links a docs page on MULTICA_DOCS_URL when the environment sets
+// it to an absolute http(s) URL (self-hosted docs), else on the official docs.
+// The CLI has no server config here, so a same-origin path is not usable.
+func cliDocsURL(page string) string {
+	root := publiclinks.OfficialDocsURL
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_DOCS_URL")), "/"); strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://") {
+		if u, err := url.Parse(v); err == nil && u.Host != "" && u.User == nil {
+			root = v
+		}
+	}
+	return root + "/" + strings.TrimLeft(page, "/")
 }
 
 // requireTaskLocalConfigRoot prevents daemon-managed subprocesses that lost

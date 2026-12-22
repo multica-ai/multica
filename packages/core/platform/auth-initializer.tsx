@@ -15,7 +15,7 @@ import {
   identify as identifyAnalytics,
   initAnalytics,
 } from "../analytics";
-import { configStore } from "../config";
+import { configStore, publicLinksFromConfig } from "../config";
 import { normalizeCommandURL } from "../runtimes/commands";
 import { workspaceListOptions } from "../workspace/queries";
 import { createLogger } from "../logger";
@@ -135,6 +135,7 @@ export function AuthInitializer({
             cfg.comment_delete_keep_replies_supported === true,
           );
         configStore.getState().setThemeStoreEnabled(cfg.theme_store_enabled === true);
+        configStore.getState().setPublicLinks(publicLinksFromConfig(cfg));
         if (cfg.posthog_key) {
           initAnalytics({
             key: cfg.posthog_key,

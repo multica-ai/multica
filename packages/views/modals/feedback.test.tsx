@@ -141,6 +141,7 @@ vi.mock("../editor", async () => {
   };
 });
 
+import { configStore, DEFAULT_PUBLIC_LINKS } from "@multica/core/config";
 import { FeedbackModal } from "./feedback";
 
 describe("FeedbackModal", () => {
@@ -153,6 +154,29 @@ describe("FeedbackModal", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    configStore.getState().setPublicLinks(DEFAULT_PUBLIC_LINKS);
+  });
+
+  it("links the public issue tracker by default", () => {
+    storedDraftMessage = "";
+    render(<FeedbackModal onClose={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "Open an issue" })).toHaveAttribute(
+      "href",
+      "https://github.com/multica-ai/multica/issues",
+    );
+  });
+
+  it("links a configured feedback destination by its host", () => {
+    storedDraftMessage = "";
+    configStore.getState().setPublicLinks({
+      ...DEFAULT_PUBLIC_LINKS,
+      feedbackUrl: "https://tracker.example.com/new",
+    });
+    render(<FeedbackModal onClose={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "tracker.example.com" })).toHaveAttribute(
+      "href",
+      "https://tracker.example.com/new",
+    );
   });
 
   it("uses a crash-report initialMessage when there is no saved draft", () => {

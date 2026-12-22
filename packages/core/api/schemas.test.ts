@@ -3136,3 +3136,27 @@ describe("IssueWaitingSummaryRowSchema", () => {
     expect(blockerRow.condition).toBeNull();
   });
 });
+
+describe("AppConfigSchema self-hosted public links drift", () => {
+  it("defaults every switch to off and leaves links absent", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.feedback_disabled).toBe(false);
+    expect(parsed.official_links_hidden).toBe(false);
+    expect(parsed.github_stars_disabled).toBe(false);
+    expect(parsed.docs_url).toBeUndefined();
+    expect(parsed.support_email).toBeUndefined();
+  });
+
+  it("drops wrong-typed link fields instead of failing the config", () => {
+    const parsed = AppConfigSchema.parse({
+      docs_url: 42,
+      feedback_url: { href: "x" },
+      support_email: null,
+      feedback_disabled: "yes",
+    });
+    expect(parsed.docs_url).toBeUndefined();
+    expect(parsed.feedback_url).toBeUndefined();
+    expect(parsed.support_email).toBeUndefined();
+    expect(parsed.feedback_disabled).toBe(false);
+  });
+});
