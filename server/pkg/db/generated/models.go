@@ -27,6 +27,19 @@ type AccountDeletion struct {
 	CompletedAt       pgtype.Timestamptz `json:"completed_at"`
 }
 
+type ActionConsent struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Kind        string             `json:"kind"`
+	SubjectID   pgtype.UUID        `json:"subject_id"`
+	Requester   pgtype.UUID        `json:"requester"`
+	Category    string             `json:"category"`
+	Operation   string             `json:"operation"`
+	Digest      string             `json:"digest"`
+	Approved    bool               `json:"approved"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
 type ActivityLog struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -1860,6 +1873,8 @@ type NotebookPreference struct {
 	Kind        string      `json:"kind"`
 	SubjectID   pgtype.UUID `json:"subject_id"`
 	Automatic   bool        `json:"automatic"`
+	Autonomy    string      `json:"autonomy"`
+	Grants      []string    `json:"grants"`
 }
 
 type NotificationPreference struct {

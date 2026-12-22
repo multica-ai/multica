@@ -25,6 +25,8 @@ type book struct {
 	id   pgtype.UUID
 }
 type bookChange struct {
+	Mode      string
+	Grants    []string
 	Action    string
 	ID        string
 	Body      string
@@ -37,9 +39,11 @@ type note struct {
 	Learned bool    `json:"learned"`
 }
 type notebook struct {
-	Editable  bool   `json:"editable"`
-	Automatic bool   `json:"automatic"`
-	Notes     []note `json:"notes"`
+	Policy    *autonomy `json:"policy,omitempty"`
+	Requests  []consent `json:"requests,omitempty"`
+	Editable  bool      `json:"editable"`
+	Automatic bool      `json:"automatic"`
+	Notes     []note    `json:"notes"`
 }
 
 func (h *Handler) v1For(ctx context.Context, ws pgtype.UUID) bool {
@@ -107,21 +111,33 @@ func (h *Handler) Notebook(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method == http.MethodPost {
-		if !out.Editable {
-			writeError(w, 403, "read only")
-			return
-		}
 		var c bookChange
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&c) != nil {
 			writeError(w, 400, "invalid change")
 			return
 		}
-		if err = h.changeBook(ctx, b, c); err != nil {
+		if b.role() && (c.Action == "approve" || c.Action == "deny") {
+			err = h.decide(ctx, b, m.UserID, c)
+		} else if !out.Editable {
+			writeError(w, 403, "read only")
+			return
+		} else {
+			err = h.changeBook(ctx, b, c)
+		}
+		if err != nil {
 			writeError(w, 400, "cannot apply change")
 			return
 		}
 	}
 	out.Notes, err = h.readNotes(ctx, b)
+	if err == nil && b.role() {
+		var a autonomy
+		a, err = h.policy(ctx, b)
+		out.Policy = &a
+		if err == nil {
+			out.Requests, err = h.consents(ctx, b, m.UserID)
+		}
+	}
 	if err == nil && b.kind == "personal" {
 		err = h.DB.QueryRow(ctx, `SELECT COALESCE((SELECT automatic FROM notebook_preference WHERE workspace_id=$1 AND kind=$2 AND subject_id=$3),true)`, b.ws, b.kind, b.id).Scan(&out.Automatic)
 	}
@@ -159,6 +175,8 @@ var errInvalidChange = errors.New("invalid notebook change")
 
 func (h *Handler) changeBook(ctx context.Context, b book, c bookChange) error {
 	switch c.Action {
+	case "policy":
+		return h.savePolicy(ctx, b, c)
 	case "automatic":
 		if b.kind != "personal" || c.Automatic == nil {
 			return errInvalidChange
@@ -237,6 +255,7 @@ func (h *Handler) RunNotebookMaintenance(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			_, _ = h.DB.Exec(ctx, "DELETE FROM action_consent WHERE expires_at<=now()")
 			_, _ = h.DB.Exec(ctx, `WITH ranked AS (
  SELECT id, learned, row_number() OVER (PARTITION BY workspace_id,subject_id,regexp_replace(lower(body),'[[:space:]。、，,.!！]+','','g') ORDER BY learned,updated_at DESC,id) AS pos FROM notebook_entry WHERE kind='personal' AND body IS NOT NULL)
  UPDATE notebook_entry SET body=NULL,source_session=NULL,learned=false WHERE id IN (SELECT id FROM ranked WHERE learned AND pos>1 LIMIT 500)`)
@@ -286,5 +305,14 @@ func (h *Handler) roleContext(ctx context.Context, ws pgtype.UUID, task *db.Agen
 	if !squad.Valid {
 		squad = task.UsageSquadID
 	}
-	return h.noteContext(ctx, book{ws, "agent", task.AgentID}) + h.noteContext(ctx, book{ws, "squad", squad})
+	if !h.v1For(ctx, ws) {
+		return ""
+	}
+	scope := book{ws, "agent", task.AgentID}
+	if squad.Valid {
+		scope = book{ws, "squad", squad}
+	}
+	a, _ := h.policy(ctx, scope)
+	guidance := "\nAutonomy: " + a.Mode + ". Only perform reversible internal changes without asking in balanced/full mode. In cautious mode ask before shared changes. Never send, delete, share or merge without explicit approval unless in full mode with the corresponding grant. Grants: " + strings.Join(a.Grants, ", ") + ". Existing access restrictions always apply. On approval required, ask the initiator to open Autonomy in this chat and approve once before retrying unchanged. Never use alternative tools to bypass a denial."
+	return guidance + h.noteContext(ctx, book{ws, "agent", task.AgentID}) + h.noteContext(ctx, book{ws, "squad", squad})
 }

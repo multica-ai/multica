@@ -35,6 +35,7 @@ function Book({ kind, subject, suggestion }: Props) {
   const ws = useWorkspaceId();
   const paths = useWorkspacePaths();
   const { push } = useNavigation();
+  const [tab, setTab] = useState<"notes" | "autonomy" | "devices">("notes");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<{ id?: string; body: string }>();
   const client = useQueryClient();
@@ -44,6 +45,7 @@ function Book({ kind, subject, suggestion }: Props) {
     enabled: open && !!ws,
     queryFn: () => api.notebook(ws, kind, subject),
     gcTime: 0,
+    refetchInterval: open && tab === "autonomy" ? 10000 : false,
   });
   const data = query.data;
   const change = useMutation({
@@ -61,7 +63,13 @@ function Book({ kind, subject, suggestion }: Props) {
   return (
     <>
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        {title}
+        {suggestion
+          ? t(($) => $.notes.suggestion)
+          : kind === "agent"
+            ? t(($) => $.autonomy.agent)
+            : kind === "squad"
+              ? t(($) => $.autonomy.squad)
+              : title}
       </Button>
       <Dialog
         open={open}
@@ -73,13 +81,40 @@ function Book({ kind, subject, suggestion }: Props) {
       >
         <DialogContent className="flex max-h-[85vh] flex-col gap-4 overflow-y-auto sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
+            <DialogTitle>
+              {role
+                ? kind === "agent"
+                  ? t(($) => $.autonomy.agent)
+                  : t(($) => $.autonomy.squad)
+                : title}
+            </DialogTitle>
+            {role && (
+              <div className="flex items-center gap-1 py-1">
+                <Button
+                  size="sm"
+                  variant={tab === "notes" ? "secondary" : "ghost"}
+                  onClick={() => setTab("notes")}
+                >
+                  {title}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={tab === "autonomy" ? "secondary" : "ghost"}
+                  onClick={() => setTab("autonomy")}
+                >
+                  {t(($) => $.autonomy.title)}
+                  {data?.requests?.length ? ` (${data.requests.length})` : ""}
+                </Button>
+              </div>
+            )}
             <DialogDescription>
-              {personal
-                ? t(($) => $.notes.personal_hint)
-                : role
-                  ? t(($) => $.notes.role_hint)
-                  : t(($) => $.notes.project_hint)}
+              {tab === "autonomy"
+                ? t(($) => $.autonomy.hint)
+                : personal
+                  ? t(($) => $.notes.personal_hint)
+                  : role
+                    ? t(($) => $.notes.role_hint)
+                    : t(($) => $.notes.project_hint)}
             </DialogDescription>
           </DialogHeader>
           {query.isLoading && <p>{t(($) => $.notes.loading)}</p>}
@@ -88,7 +123,105 @@ function Book({ kind, subject, suggestion }: Props) {
               {t(($) => $.notes.fail)}
             </p>
           )}
-          {data && (
+          {data?.policy && tab === "autonomy" && (
+            <>
+              <div className="space-y-1">
+                {(["cautious", "balanced", "full"] as const).map((mode) => (
+                  <Button
+                    className="h-auto w-full flex-col items-start gap-1 whitespace-normal py-3 text-left"
+                    variant={data.policy?.mode === mode ? "secondary" : "ghost"}
+                    key={mode}
+                    disabled={!data.editable || change.isPending}
+                    aria-pressed={mode === data.policy?.mode}
+                    onClick={() =>
+                      change.mutate({
+                        action: "policy",
+                        mode,
+                        grants: data.policy?.grants,
+                      })
+                    }
+                  >
+                    {t(($) => $.autonomy[mode])}
+                    <span className="text-caption font-normal text-muted-foreground">
+                      {t(
+                        ($) =>
+                          $.autonomy[
+                            mode === "full"
+                              ? "full_hint"
+                              : mode === "balanced"
+                                ? "balanced_hint"
+                                : "cautious_hint"
+                          ],
+                      )}
+                    </span>
+                  </Button>
+                ))}
+              </div>
+              {data.policy.mode === "full" && (
+                <div className="grid grid-cols-2 gap-3 border-t border-border pt-4">
+                  {(["send", "share", "delete", "merge"] as const).map((g) => (
+                    <label
+                      key={g}
+                      className="flex items-center justify-between gap-2 text-sm"
+                    >
+                      {t(($) => $.autonomy[g])}
+                      <Switch
+                        checked={data.policy?.grants.includes(g)}
+                        disabled={!data.editable || change.isPending}
+                        onCheckedChange={(on) => {
+                          const current = data.policy?.grants ?? [];
+                          change.mutate({
+                            action: "policy",
+                            mode: "full",
+                            grants: on
+                              ? [...current, g]
+                              : current.filter((x) => x !== g),
+                          });
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+              {data.requests?.map((req) => (
+                <div
+                  key={req.id}
+                  className="space-y-2 border-t border-border pt-3 text-sm"
+                >
+                  <p className="break-all">{req.operation}</p>
+                  <p className="text-caption text-muted-foreground">
+                    {req.approved
+                      ? t(($) => $.autonomy.retry)
+                      : t(($) => $.autonomy.once)}
+                  </p>
+                  <div className="flex gap-2">
+                    {!req.approved && (
+                      <Button
+                        size="sm"
+                        disabled={change.isPending}
+                        onClick={() =>
+                          change.mutate({ action: "approve", id: req.id })
+                        }
+                      >
+                        {t(($) => $.autonomy.approve)}
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={change.isPending}
+                      onClick={() =>
+                        change.mutate({ action: "deny", id: req.id })
+                      }
+                    >
+                      {t(($) => $.autonomy.deny)}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+          {data && tab === "notes" && (
             <>
               {personal && (
                 <label className="flex items-center justify-between gap-3 text-sm">

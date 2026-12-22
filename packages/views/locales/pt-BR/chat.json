@@ -1,4 +1,24 @@
 {
+  "autonomy": {
+    "agent": "Agent settings",
+    "squad": "Squad settings",
+    "title": "Autonomy",
+    "hint": "Existing permissions still apply. Changing the policy clears pending approvals.",
+    "cautious": "Cautious",
+    "balanced": "Balanced",
+    "full": "Full delegation",
+    "cautious_hint": "Ask before creating or assigning work and changing shared content.",
+    "balanced_hint": "Allow reversible internal changes. Ask before external or destructive actions.",
+    "full_hint": "Allow only the additional actions selected below without asking.",
+    "send": "Send or write externally",
+    "delete": "Delete",
+    "share": "Share access",
+    "merge": "Merge pull requests",
+    "approve": "Allow once",
+    "deny": "Dismiss or revoke",
+    "once": "Valid for one identical retry within 15 minutes of the request.",
+    "retry": "Approved. Ask the agent to retry the same action."
+  },
   "notes": {
     "personal": "Personal memory",
     "agent": "Agent experience",
