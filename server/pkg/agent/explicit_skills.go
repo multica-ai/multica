@@ -182,8 +182,9 @@ func antigravityHelp(ctx context.Context, cfg Config, executable string, opts Ex
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := cfg.commandAt(executable).exec(probeCtx, "--help")
+	hideAgentWindow(cmd)
 	cmd.Dir = opts.Cwd
-	cmd.Env = buildEnv(cfg.Env)
+	cmd.Env = antigravityEnv(buildEnv(cfg.Env))
 	cmd.WaitDelay = time.Second
 	output := &tailBuffer{max: 128 << 10}
 	cmd.Stdout, cmd.Stderr = output, output
