@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -541,6 +542,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		registerCollabListeners(bus, collabClient)
 	}
 	h.ThemeStore = themeStoreFromEnv()
+	h.ContentScreen = contentScreenFromEnv()
+	h.IssueService.ContentScreen = h.ContentScreen
 	h.TaskService.FeatureFlags = opts.FeatureFlags
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
@@ -3455,6 +3458,24 @@ func themeStoreFromEnv() *themestore.Store {
 		return nil
 	}
 	return store
+}
+
+// contentScreenFromEnv builds the screen that redacts credentials from issue
+// descriptions and chat messages (and, through an external screen, comments)
+// before they are stored. It is off unless MULTICA_CONTENT_SCREEN_ENABLED or
+// MULTICA_CONTENT_SCREEN_URL is set.
+// A configuration that does not parse refuses those writes rather than
+// storing them unscreened.
+func contentScreenFromEnv() contentscreen.Screener {
+	screen, err := contentscreen.FromEnv(os.Getenv)
+	if err != nil {
+		slog.Error("content screen: invalid configuration; issue description, comment and chat writes are refused until it is fixed", "error", err)
+		return screen
+	}
+	if screen != nil {
+		slog.Info("content screen: on", "external", strings.TrimSpace(os.Getenv(contentscreen.EnvURL)) != "")
+	}
+	return screen
 }
 
 func splitAndTrim(s string) []string {

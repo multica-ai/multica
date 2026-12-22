@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -923,6 +924,12 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// can no longer reach. Agent senders bypass to preserve A2A collaboration.
 	session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, sessionID)
 	if !ok {
+		return
+	}
+	// Screened before the submission lookup, whose fingerprint covers the
+	// content: a retry of a screened send must match what was stored.
+	screenType, screenID := h.resolveActor(r, userID, workspaceID)
+	if !h.screenContent(w, r, contentscreen.KindChatMessage, workspaceID, screenType, screenID, &req.Content) {
 		return
 	}
 	if submissionID.Valid {

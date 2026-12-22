@@ -259,6 +259,24 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 
 설정 단계는 [GitHub 연동](/github-integration#자체-호스팅-설정), [Feishu Bot](/lark-bot-integration#자체-호스팅-설정), [Slack Bot](/slack-bot-integration#자체-호스팅-설정), [Telegram Bot](/telegram-bot-integration#관리-및-자체-호스팅)을 참고하세요.
 
+## 콘텐츠 검사 [#content-screening]
+
+콘텐츠 검사는 서버가 저장하기 전에 issue 설명과 채팅 메시지에 포함된 자격 증명을 바꿉니다. 누군가 붙여 넣은 토큰이나 비밀번호가 데이터베이스에 남지 않습니다. 탐지기와 대체 문자열은 비밀 정보 스캔과 같습니다(예: `[REDACTED GITHUB TOKEN]`). 기본값은 꺼짐입니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MULTICA_CONTENT_SCREEN_ENABLED` | `false` | 기본 제공 검사기를 켭니다. 비밀 정보 스캔이 탐지하는 자격 증명을 바꿉니다. 바꾼 뒤 텍스트가 원래보다 길어지지 않습니다 |
+| `MULTICA_CONTENT_SCREEN_URL` | 비어 있음 | 기본 제공 검사기 다음에 호출하는 외부 검사기. 설정하면 검사도 켜집니다 |
+| `MULTICA_CONTENT_SCREEN_TOKEN` | 비어 있음 | 외부 검사기에 bearer 토큰으로 전송됩니다 |
+| `MULTICA_CONTENT_SCREEN_TIMEOUT` | `5s` | 쓰기마다 외부 검사기를 기다리는 최대 시간 |
+| `MULTICA_CONTENT_SCREEN_FAIL_OPEN` | `false` | 외부 검사기가 실패하면 쓰기를 거부하지 않고 기본 제공 검사기의 결과를 저장합니다 |
+
+외부 검사기는 `{"texts": [...], "kind": ..., "workspace_id": ..., "author_type": ..., "author_id": ...}`를 `POST`로 받고(`kind`는 `issue_description`, `comment`, `chat_message` 중 하나), `200`과 `{"texts": [...]}`로 응답합니다. 요청 텍스트마다 하나씩, 같은 순서로 반환해야 합니다. 선택 항목인 `"redactions"` 개수는 서버 로그에 기록됩니다. 외부 검사기가 오류를 내거나 시간이 초과되거나 다른 응답을 보내면 쓰기는 `503`(코드 `content_screen_unavailable`)으로 거부되고 아무것도 저장되지 않습니다. 구문을 해석할 수 없는 설정도 이 쓰기를 거부하며, 서버가 시작할 때 이유를 로그에 남깁니다.
+
+댓글은 비밀 정보 스캔(설정 → 보안)이 처리합니다. 자격 증명을 알릴지 가릴지는 워크스페이스 설정이 정하므로 기본 제공 검사기는 댓글을 바꾸지 않습니다. 외부 검사기를 설정하면 비밀 정보 스캔보다 먼저 `kind`가 `comment`인 댓글을 받습니다.
+
+검사는 새 쓰기와 편집에 적용됩니다. 켜기 전에 저장된 텍스트는 누군가 편집할 때까지 그대로 남습니다. 채팅 앱 연동으로 들어오는 메시지와 워크스페이스 문서는 검사하지 않습니다.
+
 ## 서버 측 LLM
 
 이 설정 그룹은 대화 제목, 후속 질문, 태스크 자동 제목 생성 같은 서버 측 보조 생성 기능에 사용됩니다. 에이전트 실행에 사용하는 AI 코딩 도구의 자격 증명이 아닙니다.

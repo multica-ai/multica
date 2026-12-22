@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
@@ -266,6 +267,11 @@ type Handler struct {
 	// Collab is the live co-editing service for docs. Nil turns live editing
 	// off: docs save through the REST autosave path.
 	Collab *collab.Client
+	// ContentScreen redacts credentials from issue descriptions and chat
+	// messages before they are stored, and passes comments to an external
+	// screen when one is configured. Nil stores them as written, which is the
+	// default.
+	ContentScreen contentscreen.Screener
 	// ThemeStore serves the community theme registry. Nil only when
 	// MULTICA_THEME_REGISTRY_URL is invalid: its routes return 404 and
 	// /api/config omits it.

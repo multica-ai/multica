@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -337,6 +338,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Content = sanitizeNullBytes(req.Content)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(req.Content, "")) {
+		return
+	}
+	if !h.screenContent(w, r, contentscreen.KindComment, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), &req.Content) {
 		return
 	}
 	if strings.TrimSpace(req.Content) == "" {

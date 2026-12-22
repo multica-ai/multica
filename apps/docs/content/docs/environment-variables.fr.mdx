@@ -259,6 +259,24 @@ Sans `GITHUB_APP_ID` et la clé privée, les PR sont toujours liées, reflétée
 
 Pour les étapes de configuration, consultez [Intégration GitHub](/github-integration#configuration-en-auto-hébergement), [Bot Lark](/lark-bot-integration#configuration-en-auto-hébergement), [Bot Slack](/slack-bot-integration#configuration-en-auto-hébergement) et [Bot Telegram](/telegram-bot-integration#configuration-en-auto-hébergement).
 
+## Filtrage du contenu [#content-screening]
+
+Le filtrage du contenu remplace les identifiants présents dans les descriptions d'issues et les messages de chat avant que le serveur ne les enregistre : la base de données ne conserve jamais un jeton ou un mot de passe collé par quelqu'un. Il utilise le détecteur et les libellés de remplacement de la Détection de secrets (par exemple `[REDACTED GITHUB TOKEN]`). Il est désactivé par défaut.
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `MULTICA_CONTENT_SCREEN_ENABLED` | `false` | Active le filtre intégré, qui remplace les identifiants que reconnaît la Détection de secrets. Un remplacement ne rallonge jamais le texte |
+| `MULTICA_CONTENT_SCREEN_URL` | vide | Filtre externe, appelé après le filtre intégré ; le définir active aussi le filtrage |
+| `MULTICA_CONTENT_SCREEN_TOKEN` | vide | Envoyé au filtre externe comme jeton bearer |
+| `MULTICA_CONTENT_SCREEN_TIMEOUT` | `5s` | Attente maximale du filtre externe pour chaque écriture |
+| `MULTICA_CONTENT_SCREEN_FAIL_OPEN` | `false` | Enregistre le résultat du filtre intégré quand le filtre externe échoue, au lieu de refuser l'écriture |
+
+Le filtre externe reçoit un `POST` avec `{"texts": [...], "kind": ..., "workspace_id": ..., "author_type": ..., "author_id": ...}`, où `kind` vaut `issue_description`, `comment` ou `chat_message`, et répond `200` avec `{"texts": [...]}` : un texte par texte reçu, dans le même ordre. Un compteur `"redactions"` facultatif est écrit dans le journal du serveur. Si le filtre externe échoue, dépasse le délai ou répond autre chose, l'écriture est refusée avec `503` et le code `content_screen_unavailable`, et rien n'est enregistré. Une configuration illisible refuse aussi ces écritures, et le serveur en journalise la raison au démarrage.
+
+Les commentaires relèvent de la Détection de secrets (Paramètres → Sécurité), dont le réglage de l'espace de travail décide si un identifiant est signalé ou masqué : le filtre intégré les laisse tels quels. Un filtre externe configuré reçoit quand même les commentaires, avec `kind` égal à `comment`, avant la Détection de secrets.
+
+Le filtrage s'applique aux nouvelles écritures et aux modifications. Le texte enregistré avant son activation reste tel quel jusqu'à ce que quelqu'un le modifie. Les messages reçus par les intégrations d'applications de chat et les docs de l'espace de travail ne sont pas filtrés.
+
 ## LLM côté serveur
 
 Ce groupe configure la génération d'assistance côté serveur, comme les titres de discussions, les questions de suivi et les titres automatiques de tâches ; il ne s'agit pas des identifiants des outils de codage IA que les agents utilisent pour réaliser les exécutions.

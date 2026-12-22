@@ -990,6 +990,8 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 	case errors.As(err, &tooLong):
 		writeFieldTooLong(w, tooLong)
 		return
+	case writeIfContentScreenFailed(w, err):
+		return
 	case errors.Is(err, service.ErrSourceContextChanged):
 		status, code = http.StatusConflict, "source_context_changed"
 		message = err.Error()
