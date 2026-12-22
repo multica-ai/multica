@@ -16,8 +16,10 @@ import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
 import { cn } from "@multica/ui/lib/utils";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
+import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Collapsible,
   CollapsibleContent,
@@ -93,6 +95,7 @@ import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
 import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
+import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
 import { ChatTurnMinimap, type ChatTurnMinimapItem } from "./chat-turn-minimap";
 import {
@@ -1405,9 +1408,26 @@ function AssistantMessage({
   const showTimeline = timeline.length > 0 || (!message && !!pendingTask);
   const showFollowUps =
     Boolean(onQuickAction) &&
+    !showStarterCards &&
     canShowQuickActions &&
     !quickActionsDisabled &&
     !isPending;
+  const followUpsContent =
+    showFollowUps && (message?.quick_actions?.length ?? 0) > 0 && message ? (
+      <QuickActions
+        actions={message.quick_actions ?? []}
+        onSelect={onQuickAction!}
+        onEdit={onEditQuickAction}
+        onRegenerate={
+          onRegenerateQuickActions && canRegenerateQuickActions
+            ? () => onRegenerateQuickActions(message)
+            : undefined
+        }
+        pending={quickActionsPending}
+      />
+    ) : showFollowUps && quickActionsPending ? (
+      <QuickActionsSkeleton />
+    ) : null;
 
   return (
     <div className="w-full space-y-1.5">
@@ -1463,21 +1483,19 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : showFollowUps && (message.quick_actions?.length ?? 0) > 0 ? (
-            <QuickActions
-              actions={message.quick_actions ?? []}
-              onSelect={onQuickAction!}
-              onEdit={onEditQuickAction}
-              onRegenerate={
-                onRegenerateQuickActions && canRegenerateQuickActions
-                  ? () => onRegenerateQuickActions(message)
-                  : undefined
-              }
-              pending={quickActionsPending}
-            />
-          ) : showFollowUps && quickActionsPending ? (
-            <QuickActionsSkeleton />
-          ) : null}
+          ) : (
+            <CollapsibleSlot
+              slotKey="chat-quick-actions-slot"
+              visible={followUpsContent !== null}
+            >
+              <AnimatedHeight
+                duration={UI_MOTION_DURATION.fast}
+                className="-mx-2 px-2"
+              >
+                {followUpsContent}
+              </AnimatedHeight>
+            </CollapsibleSlot>
+          )}
         </>
       )}
     </div>
@@ -1567,7 +1585,7 @@ function QuickActions({
   return (
     <div
       data-slot="chat-quick-actions"
-      className="mt-3.5 border-t border-border/50 pt-2.5 animate-in fade-in slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+      className="mt-3.5 border-t border-border/50 pt-2.5"
     >
       <div className="mb-1 flex items-center justify-between gap-2">
         <QuickActionsHeading />
@@ -1661,13 +1679,13 @@ function QuickActionRow({
           aria-hidden="true"
           className="size-3.5 shrink-0 text-faint-foreground transition-colors duration-100 group-hover/followup:text-foreground group-focus-within/followup:text-foreground motion-reduce:transition-none"
         />
-        <span className="min-w-0 flex-1 text-label leading-snug text-foreground/80 transition-colors duration-100 group-hover/followup:text-foreground group-focus-within/followup:text-foreground motion-reduce:transition-none">
+        <span className="min-w-0 flex-1 text-label leading-snug text-foreground wrap-anywhere">
           {action.label}
         </span>
       </button>
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 pr-2 opacity-0 transition-opacity duration-100 motion-reduce:transition-none",
+          "pointer-events-none flex shrink-0 items-center gap-1 pr-2 opacity-0 transition-opacity duration-100 motion-reduce:transition-none",
           "group-hover/followup:opacity-100 group-focus-within/followup:opacity-100 [@media(hover:none)]:opacity-100",
         )}
       >
@@ -1680,7 +1698,7 @@ function QuickActionRow({
                   disabled={disabled}
                   aria-label={insertTooltip}
                   onClick={onEdit}
-                  className="relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground shadow-xs transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  className="pointer-events-auto relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground shadow-xs transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring"
                 />
               }
             >
@@ -1721,7 +1739,7 @@ function QuickActionsSkeleton() {
   return (
     <div
       data-slot="chat-quick-actions-skeleton"
-      className="mt-3.5 border-t border-border/50 pt-2.5 animate-in fade-in duration-200 motion-reduce:animate-none"
+      className="mt-3.5 border-t border-border/50 pt-2.5"
     >
       <div className="mb-1 flex items-center justify-between gap-2">
         <QuickActionsHeading />
@@ -1729,15 +1747,15 @@ function QuickActionsSkeleton() {
       </div>
       <div className="flex flex-col gap-0.5" aria-hidden="true">
         <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground/45" />
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
           <Skeleton className="h-4 w-44 max-w-[65%]" />
         </div>
         <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground/45" />
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
           <Skeleton className="h-4 w-56 max-w-[78%]" />
         </div>
         <div className="flex min-h-8.5 items-center gap-2.5 py-1.5">
-          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground/45" />
+          <CornerDownRight className="size-3.5 shrink-0 text-faint-foreground" />
           <Skeleton className="h-4 w-36 max-w-[52%]" />
         </div>
       </div>
