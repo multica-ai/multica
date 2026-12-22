@@ -2372,6 +2372,7 @@
     "ended": "Waiting tasks ended",
     "count_one": "Waiting for {{count}} task",
     "count_other": "Waiting for {{count}} tasks",
+    "marker_label": "Waiting on issues",
     "marker_title": "Blocked by {{count}} tasks",
     "marker_title_one": "Blocked by {{count}} task",
     "marker_title_other": "Blocked by {{count}} tasks",

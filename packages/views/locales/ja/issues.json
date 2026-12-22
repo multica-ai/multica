@@ -2267,6 +2267,7 @@
     "picker_hint": "このタスクの前に終了する必要があるタスクを選択してください。",
     "restricted": "閲覧できない先行タスク {{count}} 件",
     "ended": "待機中のタスクが終了しました",
+    "marker_label": "先行タスク待ち",
     "marker_title": "{{count}} 件のタスクにブロックされています",
     "marker_title_other": "{{count}} 件のタスクにブロックされています",
     "marker_ended": "{{finished}}/{{total}} 件終了",
