@@ -96,6 +96,20 @@ func TestStopProcessGroupStopsEveryMember(t *testing.T) {
 	}
 }
 
+// A daemon that replaced itself in place finds its own PID and start time as
+// the owner of what the image before it left running.
+func TestStopProcessGroupStopsWhatThePreviousImageLeft(t *testing.T) {
+	g, children, _ := startTestGroup(t, `sleep 600 & echo $!; wait`)
+	g.Owner = identify(t, os.Getpid())
+	stopped, err := StopProcessGroup(t.Context(), g, ignoreSave)
+	if err != nil || !stopped {
+		t.Fatalf("stopped=%v err=%v", stopped, err)
+	}
+	if runs(t, g.Leader.PID) || runs(t, children[0]) {
+		t.Fatal("the group is still running")
+	}
+}
+
 // The leader obeys SIGTERM and its child does not, so the rest of the group
 // has to be stopped without the leader.
 func TestStopProcessGroupKillsWhatIgnoresSIGTERM(t *testing.T) {
@@ -142,7 +156,7 @@ func TestStopProcessGroupLeavesWhatItCannotProve(t *testing.T) {
 		{name: "recorded before a reboot", change: func(_ *testing.T, g *ProcessGroup) { g.Boot = "another boot" }},
 		{name: "no start time", change: func(_ *testing.T, g *ProcessGroup) { g.Leader.Start = 0 }, wantErr: true},
 		{name: "no owner", change: func(_ *testing.T, g *ProcessGroup) { g.Owner = ProcessIdentity{} }, wantErr: true},
-		{name: "owner still running", change: func(t *testing.T, g *ProcessGroup) { g.Owner = identify(t, os.Getpid()) }, wantErr: true},
+		{name: "owner still running", change: func(_ *testing.T, g *ProcessGroup) { g.Owner = g.Leader }, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, children, _ := startTestGroup(t, `sleep 600 & echo $!; wait`)
