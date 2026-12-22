@@ -66,16 +66,22 @@ vi.mock("./project-workbench", () => ({
   ProjectWorkbench: ({
     project,
     isMobile,
+    initialRightTab,
+    initialCompactRightOpen,
     menu,
   }: {
     project: Project;
     isMobile?: boolean;
+    initialRightTab?: string;
+    initialCompactRightOpen?: boolean;
     menu?: React.ReactNode;
   }) => (
     <div
       data-testid="project-workbench"
       data-project-id={project.id}
       data-is-mobile={isMobile ? "true" : "false"}
+      data-initial-right-tab={initialRightTab ?? ""}
+      data-initial-compact-right-open={initialCompactRightOpen ? "true" : "false"}
     >
       {menu}
     </div>
@@ -968,6 +974,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     const workbench = await screen.findByTestId("project-workbench");
     expect(workbench).toHaveAttribute("data-is-mobile", "true");
+    expect(workbench).toHaveAttribute("data-initial-compact-right-open", "false");
 
     // Workbench menu retains access to Activity.
     const activityItem = screen.getByRole("button", { name: "Activity" });
@@ -975,7 +982,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
   });
 
-  it("preserves ?tab=activity direct link for workbench owners on mobile and returns to chat", async () => {
+  it("preserves ?tab=activity direct link for workbench owners on mobile, returns to chat, and opens selected right-pane tab on Overview/Issues click", async () => {
     mocks.isMobile = true;
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
@@ -987,14 +994,29 @@ describe("ProjectDetail shared project with private Lead chat", () => {
       chat_session_owner_id: "user-1",
     });
 
-    renderProjectDetail("?tab=activity");
+    const view = renderProjectDetail("?tab=activity");
 
     expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-activity-page")).toBeInTheDocument();
 
+    // Clicking Overview navigates to ?tab=overview, which opens workbench directly on the Overview right pane.
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=overview");
+
+    view.rerender(projectDetailTree("?tab=overview"));
+    const overviewWb = await screen.findByTestId("project-workbench");
+    expect(overviewWb).toHaveAttribute("data-initial-right-tab", "overview");
+    expect(overviewWb).toHaveAttribute("data-initial-compact-right-open", "true");
+
+    // Clicking Back to Chat clears ?tab so normal entry defaults to Chat.
+    view.rerender(projectDetailTree("?tab=activity"));
     const backToChat = screen.getByTestId("project-activity-back-to-chat");
     await userEvent.click(backToChat);
     expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1");
+
+    view.rerender(projectDetailTree(""));
+    const chatWb = await screen.findByTestId("project-workbench");
+    expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
   });
 
   it("keeps standard shared project view on mobile for a non-owner member", () => {

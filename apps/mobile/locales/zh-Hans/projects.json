@@ -82,6 +82,7 @@
     "swap_failed": "切换 Lead Agent 失败",
     "swap_blocked_title": "暂时无法切换 Lead Agent",
     "swap_blocked_unbound_pending": "该 Agent 未绑定运行环境。当前有进行中或排队中的消息，请等待完成或停止后再切换，避免未发送的消息与附件丢失。",
+    "swap_blocked_unbound_unverified": "该 Agent 未绑定运行环境，且暂未能确认当前是否有排队中的消息。请重试同步后再切换，避免未发送的消息与附件丢失。",
     "activate_failed": "开启项目对话失败"
   },
   "resources": {

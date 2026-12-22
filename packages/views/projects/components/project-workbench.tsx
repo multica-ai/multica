@@ -154,6 +154,10 @@ interface ProjectWorkbenchProps {
   adopted?: boolean;
   /** Mobile viewport (<768px): single-pane stack without ResizablePanelGroup so touch scrolling is never intercepted. */
   isMobile?: boolean;
+  /** Explicit tab requested via URL (e.g. clicking Overview/Issues from Activity). */
+  initialRightTab?: WorkbenchRightTab;
+  /** Open the right pane immediately in compact/mobile mode when an explicit right-pane tab was selected. */
+  initialCompactRightOpen?: boolean;
 }
 
 /**
@@ -259,6 +263,8 @@ export function ProjectWorkbench({
   menu,
   adopted = false,
   isMobile = false,
+  initialRightTab,
+  initialCompactRightOpen = false,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -268,8 +274,8 @@ export function ProjectWorkbench({
   const openModal = useModalStore((s) => s.open);
   const statusCatalog = useIssueStatuses(wsId);
 
-  const [rightTab, setRightTab] = useState<WorkbenchRightTab>(() =>
-    readSavedWorkbenchTab(project.id),
+  const [rightTab, setRightTab] = useState<WorkbenchRightTab>(
+    () => initialRightTab ?? readSavedWorkbenchTab(project.id),
   );
   const [expanded, setExpanded] = useState<boolean>(() =>
     readSavedWorkbenchExpanded(project.id),
@@ -285,7 +291,7 @@ export function ProjectWorkbench({
   const rightRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const backChatRef = useRef<HTMLButtonElement>(null);
-  const [narrowRight, setNarrowRight] = useState(false);
+  const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
   const showRight = compact ? narrowRight : rightPanelOpen;
   const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);

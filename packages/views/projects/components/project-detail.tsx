@@ -757,6 +757,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         key={project.id}
         adopted={adoptedId === project.id}
         isMobile={isMobile}
+        initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
+        initialCompactRightOpen={tabParam === "overview" || tabParam === "issues"}
         project={project}
         onUpdate={handleUpdateField}
         onStatusChange={handleStatusChange}

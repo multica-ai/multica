@@ -173,13 +173,32 @@ export default function ProjectDetail() {
         isLeadSwapToUnboundBlocked({
           targetRuntimeBound: isAgentRuntimeBound(agent),
           pendingTask: pendingTaskQuery.data,
-          pendingTaskLoaded: pendingTaskQuery.isFetched,
+          pendingTaskStatus: pendingTaskQuery.status,
+          pendingTaskFetching: pendingTaskQuery.isFetching,
         })
       ) {
-        Alert.alert(
-          t("chat.swap_blocked_title"),
-          t("chat.swap_blocked_unbound_pending"),
-        );
+        const needsRefresh =
+          pendingTaskQuery.status !== "success" || pendingTaskQuery.isFetching;
+        if (needsRefresh) {
+          Alert.alert(
+            t("chat.swap_blocked_title"),
+            t("chat.swap_blocked_unbound_unverified"),
+            [
+              { text: t("common:actions.cancel"), style: "cancel" },
+              {
+                text: t("common:actions.retry"),
+                onPress: () => {
+                  void pendingTaskQuery.refetch();
+                },
+              },
+            ],
+          );
+        } else {
+          Alert.alert(
+            t("chat.swap_blocked_title"),
+            t("chat.swap_blocked_unbound_pending"),
+          );
+        }
         return;
       }
       try {
@@ -204,8 +223,7 @@ export default function ProjectDetail() {
     },
     [
       leadPickerMode,
-      pendingTaskQuery.data,
-      pendingTaskQuery.isFetched,
+      pendingTaskQuery,
       project,
       t,
       updateProject,

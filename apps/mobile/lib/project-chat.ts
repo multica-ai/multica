@@ -96,16 +96,20 @@ export function hasPendingProjectChatInput(
 /**
  * Swapping to a Lead Agent without a bound runtime causes the server to cancel
  * queued user follow-ups, detach attachments, and move them into web-only
- * `chat_draft_restore` rows. Block that swap on mobile whenever a turn is in
- * flight, queued, or not yet loaded so user text and attachments cannot vanish.
+ * `chat_draft_restore` rows. Allow that swap on mobile ONLY when the pending
+ * task query has cleanly succeeded (not errored, not initial-loading, and not
+ * refreshing stale cache) and confirmed no active or queued work.
  */
 export function isLeadSwapToUnboundBlocked(params: {
   targetRuntimeBound: boolean;
   pendingTask: ChatPendingTask | null | undefined;
-  pendingTaskLoaded: boolean;
+  pendingTaskStatus: "pending" | "error" | "success";
+  pendingTaskFetching?: boolean;
 }): boolean {
   if (params.targetRuntimeBound) return false;
-  if (!params.pendingTaskLoaded) return true;
+  if (params.pendingTaskStatus !== "success" || params.pendingTaskFetching) {
+    return true;
+  }
   return hasPendingProjectChatInput(params.pendingTask);
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ChatMessage,
@@ -272,7 +272,7 @@ describe("project-chat helpers", () => {
     ).toBe(true);
   });
 
-  it("blocks swapping to an unbound Lead Agent whenever a turn is active, queued, or loading", () => {
+  it("blocks swapping to an unbound Lead Agent unless pending status is confirmed idle (including timeout/error and refetching)", async () => {
     const activeTurn: ChatPendingTask = {
       task_id: "task-1",
       status: "running",
@@ -298,48 +298,93 @@ describe("project-chat helpers", () => {
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: true,
         pendingTask: activeTurn,
-        pendingTaskLoaded: true,
+        pendingTaskStatus: "success",
+        pendingTaskFetching: false,
       }),
     ).toBe(false);
     expect(
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: true,
         pendingTask: undefined,
-        pendingTaskLoaded: false,
+        pendingTaskStatus: "error",
+        pendingTaskFetching: false,
       }),
     ).toBe(false);
 
-    // Unbound target is blocked while running, queued, or pending state is not yet loaded.
+    // Unbound target is blocked while running, queued, pending, errored, or refetching stale cache.
     expect(
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: false,
         pendingTask: activeTurn,
-        pendingTaskLoaded: true,
+        pendingTaskStatus: "success",
+        pendingTaskFetching: false,
       }),
     ).toBe(true);
     expect(
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: false,
         pendingTask: queuedOnly,
-        pendingTaskLoaded: true,
+        pendingTaskStatus: "success",
+        pendingTaskFetching: false,
       }),
     ).toBe(true);
     expect(
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: false,
         pendingTask: undefined,
-        pendingTaskLoaded: false,
+        pendingTaskStatus: "pending",
+        pendingTaskFetching: true,
       }),
     ).toBe(true);
-
-    // Unbound target is allowed once idle and loaded (no queued input to lose).
     expect(
       isLeadSwapToUnboundBlocked({
         targetRuntimeBound: false,
         pendingTask: {},
-        pendingTaskLoaded: true,
+        pendingTaskStatus: "success",
+        pendingTaskFetching: true,
+      }),
+    ).toBe(true);
+
+    // Real QueryObserver timeout/error case: status="error", isFetched=true, data=undefined -> MUST stay blocked.
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    mockApi.getPendingChatTask
+      .mockReset()
+      .mockRejectedValueOnce(new Error("Request timed out"))
+      .mockResolvedValueOnce({});
+
+    const observer = new QueryObserver(qc, pendingChatTaskOptions("sess-err"));
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.refetch();
+    const errored = observer.getCurrentResult();
+    expect(errored.status).toBe("error");
+    expect(errored.isFetched).toBe(true);
+    expect(errored.data).toBeUndefined();
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: errored.data,
+        pendingTaskStatus: errored.status,
+        pendingTaskFetching: errored.isFetching,
+      }),
+    ).toBe(true);
+
+    // After user taps Retry and server confirms idle -> swap is allowed.
+    await observer.refetch();
+    const recovered = observer.getCurrentResult();
+    expect(recovered.status).toBe("success");
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: recovered.data,
+        pendingTaskStatus: recovered.status,
+        pendingTaskFetching: recovered.isFetching,
       }),
     ).toBe(false);
+
+    unsubscribe();
+    qc.clear();
   });
 
   it("syncChatSessionQueries refetches staleTime:Infinity messages and pendingTask on re-entry", async () => {

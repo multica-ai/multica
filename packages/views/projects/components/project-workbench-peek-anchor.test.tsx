@@ -197,7 +197,12 @@ const ISSUES = [
   },
 ] as unknown as Issue[];
 
-function renderWorkbench(options?: { isMobile?: boolean; adopted?: boolean }) {
+function renderWorkbench(options?: {
+  isMobile?: boolean;
+  adopted?: boolean;
+  initialRightTab?: "overview" | "issues";
+  initialCompactRightOpen?: boolean;
+}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
     byStatus: {
@@ -212,6 +217,8 @@ function renderWorkbench(options?: { isMobile?: boolean; adopted?: boolean }) {
             project={PROJECT}
             isMobile={options?.isMobile}
             adopted={options?.adopted}
+            initialRightTab={options?.initialRightTab}
+            initialCompactRightOpen={options?.initialCompactRightOpen}
             onUpdate={vi.fn()}
             onStatusChange={vi.fn()}
             onOpenWorkflow={vi.fn()}
@@ -377,6 +384,22 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     fireEvent.click(openChatBtn);
 
     const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("opens the requested Overview or Issues right pane directly on mobile while keeping Back-to-Chat", () => {
+    renderWorkbench({
+      isMobile: true,
+      initialRightTab: "overview",
+      initialCompactRightOpen: true,
+    });
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
+
+    // Clicking Back-to-Chat switches back to Chat cleanly.
+    fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
     expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 });
