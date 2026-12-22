@@ -358,9 +358,15 @@ vi.mock("./panels/pinned-section", () => ({
     isDraggingRef: { current: false },
     viewPins: [],
   }),
-  PinnedSection: ({ pins }: { pins: { visible: Array<{ id: string }> } }) =>
+  PinnedSection: ({
+    pins,
+    variant,
+  }: {
+    pins: { visible: Array<{ id: string }> };
+    variant?: string;
+  }) =>
     pins.visible.length > 0 ? (
-      <section data-pinned-section="" aria-label="Pinned">
+      <section data-pinned-section="" data-variant={variant ?? "panel"} aria-label="Pinned">
         Pinned items ({pins.visible.length})
       </section>
     ) : null,
@@ -830,6 +836,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       el.getAttribute("aria-label"),
     );
     expect(scrollSections).toEqual(["Pinned", "Agents", "Projects", "Issues"]);
+    expect(container.querySelector("[data-pinned-section]")).toHaveAttribute("data-variant", "v1");
   });
 
   it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {

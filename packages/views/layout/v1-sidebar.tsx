@@ -124,6 +124,10 @@ import { IssueContextMenuProvider } from "../issues/actions";
 import { PanelDisclosure, isPathWithin } from "./panel-nav";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { PinnedSection, usePanelPins } from "./panels/pinned-section";
+import {
+  V1_SECTION_ACTION_BUTTON_CLASS,
+  V1_SECTION_ACTIONS_REVEAL_CLASS,
+} from "./panels/sidebar-settings";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
 import { RailWorkspaces } from "./rail-workspaces";
@@ -1093,15 +1097,15 @@ function V1WorkspaceSidebarContent({
       return (
         <IssueContextMenuProvider key="pinned">
           <div
-            className="shrink-0 [&_[data-pinned-section]]:mt-4 [&_[data-pinned-section]>.group\/section]:mb-0.5 [&_[data-pinned-section]>.group\/section]:h-auto [&_[data-pinned-section]>.group\/section]:pr-0.5 [&_[data-pinned-section]>.group\/section]:pl-2 [&_[data-pinned-section]_h3]:text-micro [&_[data-pinned-section]_h3]:text-faint-foreground [&_[data-pinned-section]_[data-mc=nav-item]]:min-h-7 [&_[data-pinned-section]_[data-mc=nav-item]]:py-0 [&_[data-pinned-section]_[data-mc=nav-item]]:pl-2 [&_[data-pinned-section]_.group\/pin>button]:right-0.5"
+            className="shrink-0 [&_[data-pinned-section]]:mt-4"
             onContextMenu={(event) => {
               const target = event.target as HTMLElement | null;
-              if (target?.closest('[data-pinned-section] > .group\\/section')) {
+              if (target?.closest("[data-pinned-section] > div:first-child")) {
                 openSidebarMenu(event, { kind: "section", section: "pinned" });
               }
             }}
           >
-            <PinnedSection pins={pins} wsId={wsId} />
+            <PinnedSection pins={pins} wsId={wsId} variant="v1" />
           </div>
         </IssueContextMenuProvider>
       );
@@ -1134,13 +1138,13 @@ function V1WorkspaceSidebarContent({
                 aria-hidden="true"
               />
             </button>
-            <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100">
+            <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
               <TooltipHint label={t(($) => $.panels.team.new_agent)} side="top">
                 <button
                   type="button"
                   aria-label={t(($) => $.panels.team.new_agent)}
                   onClick={() => push(p.newAgent())}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                  className={V1_SECTION_ACTION_BUTTON_CLASS}
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                 </button>
@@ -1277,13 +1281,13 @@ function V1WorkspaceSidebarContent({
               />
             </button>
             {!guest ? (
-              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100">
+              <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
                 <TooltipHint label={t(($) => $.panels.work.new_project)} side="top">
                   <button
                     type="button"
                     aria-label={t(($) => $.panels.work.new_project)}
                     onClick={() => openModal("create-project")}
-                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                    className={V1_SECTION_ACTION_BUTTON_CLASS}
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                   </button>
@@ -1438,13 +1442,13 @@ function V1WorkspaceSidebarContent({
               </span>
             ) : null}
             {!guest ? (
-              <div className="flex items-center opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100">
+              <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
                 <TooltipHint label={t(($) => $.sidebar.new_issue)} side="top">
                   <button
                     type="button"
                     aria-label={t(($) => $.sidebar.new_issue)}
                     onClick={() => openModal("create-issue")}
-                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                    className={V1_SECTION_ACTION_BUTTON_CLASS}
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                   </button>
