@@ -1045,6 +1045,10 @@
     "is_working": "{{name}} 在工作",
     "is_working_round": "{{label}} · 第 {{round}} 轮",
     "is_queued": "{{name}} 排队中",
+    "is_finished": "{{name}} 已完成",
+    "round_badge": "第 {{round}} 轮",
+    "running_and_queued": "{{running}} 个运行中 · {{queued}} 个排队",
+    "full_log_short": "完整日志",
     "fallback_name": "智能体",
     "stop_tooltip": "停止智能体",
     "cancel_failed": "停止运行失败"
