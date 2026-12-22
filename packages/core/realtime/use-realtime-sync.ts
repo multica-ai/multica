@@ -126,6 +126,7 @@ import {
   promotePendingChatTask,
   removePendingChatTask,
 } from "../chat/pending";
+import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
 import type {
   IssueTableFacetsRequest,
@@ -1956,6 +1957,11 @@ export function useRealtimeSync(
       const payload = p as CommentUpdatedPayload;
       const { comment, issue_revision } = payload;
       if (!comment?.issue_id) return;
+      // The card may be unmounted, and deleting the answer reopens the question
+      // under the same id: drop the unsent answer now or it would come back.
+      if (comment.question_answered_at || comment.question_dismissed) {
+        useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
+      }
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
       const wsId = getCurrentWsId();

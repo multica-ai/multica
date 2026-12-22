@@ -13,8 +13,9 @@ let isPending = false;
 const dismissAsync = vi.fn();
 
 vi.mock("@multica/core/issues/mutations", () => ({
-  useAnswerCommentQuestion: () => ({ mutateAsync, isPending }),
-  useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync, isPending: false }),
+  useAnswerCommentQuestion: () => ({ mutateAsync }),
+  useDismissCommentQuestion: () => ({ mutateAsync: dismissAsync }),
+  usePendingQuestionRequest: () => (isPending ? "answer" : null),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),

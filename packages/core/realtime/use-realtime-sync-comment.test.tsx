@@ -6,6 +6,7 @@ import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { WSClient } from "../api/ws-client";
+import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
 import { issueKeys, type IssueSortParam } from "../issues/queries";
 import type { Issue, ListIssuesCache } from "../types";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -119,6 +120,29 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(
       qc.getQueryState(issueKeys.timeline("issue-1"))?.isInvalidated,
     ).toBe(true);
+  });
+
+  it("drops an unsent question answer once the question is reported closed", () => {
+    const draft = { step: 1, drafts: { scope: { selected: ["all"], other: "" } } };
+    const answered = questionDraftKey("issue-1", "q-answered");
+    const dismissed = questionDraftKey("issue-1", "q-dismissed");
+    const open = questionDraftKey("issue-1", "q-open");
+    for (const key of [answered, dismissed, open]) useQuestionDraftStore.getState().setCard(key, draft);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-dismissed", issue_id: "issue-1", question_dismissed: true },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-open", issue_id: "issue-1", question_answered_at: null },
+    });
+
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [open]: draft });
+    useQuestionDraftStore.setState({ cards: {} });
   });
 
   it("uses update/delete owner revisions and re-sorts only last_activity", () => {

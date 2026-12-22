@@ -37,6 +37,14 @@ export {
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
+  useQuestionDraftStore,
+  questionDraftKey,
+  sanitizeQuestionDraft,
+  QUESTION_OTHER_OPTION,
+  type QuestionCardDraft,
+  type QuestionItemDraft,
+} from "./question-draft-store";
+export {
   usePendingCommentsStore,
   EMPTY_PENDING_COMMENTS,
   selectPendingComments,
