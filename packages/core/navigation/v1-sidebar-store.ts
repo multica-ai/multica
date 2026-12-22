@@ -54,6 +54,7 @@ export interface V1WorkspaceSidebarPrefs {
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
   workbenchCollapsed: boolean;
+  inboxWorkingCollapsed: boolean;
 }
 
 export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
@@ -66,6 +67,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   agentsCollapsed: false,
   projectsCollapsed: false,
   workbenchCollapsed: false,
+  inboxWorkingCollapsed: false,
 };
 
 interface V1SidebarState {
@@ -83,6 +85,7 @@ interface V1SidebarState {
     section: "agents" | "projects" | "workbench",
     collapsed: boolean,
   ) => void;
+  setInboxWorkingCollapsed: (wsId: string, collapsed: boolean) => void;
   resetAgents: (wsId: string) => void;
   resetProjects: (wsId: string) => void;
   rememberWorkspacePath: (wsId: string, path: string) => void;
@@ -219,6 +222,13 @@ export const useV1SidebarStore = create<V1SidebarState>()(
             if (section === "projects") return { ...prev, projectsCollapsed: collapsed };
             return { ...prev, workbenchCollapsed: collapsed };
           }),
+        ),
+      setInboxWorkingCollapsed: (wsId, collapsed) =>
+        set((state) =>
+          updatePrefs(state, wsId, (prev) => ({
+            ...prev,
+            inboxWorkingCollapsed: collapsed,
+          })),
         ),
       resetAgents: (wsId) =>
         set((state) =>

@@ -39,14 +39,21 @@ import {
   X,
   Zap,
 } from "@multica/ui/icons";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
-import { useInboxUnreadCount } from "@multica/core/inbox/queries";
+import {
+  deduplicateInboxItems,
+  inboxListOptions,
+  snoozedInboxOptions,
+  useInboxUnreadCount,
+} from "@multica/core/inbox/queries";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
+import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -76,6 +83,8 @@ import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
+import { countV1InboxWorking, countV1NeedsMeUnread } from "../inbox/components/v1-inbox-sections";
+import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { ProjectIcon } from "../projects/components/project-icon";
@@ -627,8 +636,52 @@ function V1WorkspaceSidebarContent({
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
 
-  const inboxUnread = useInboxUnreadCount(wsId || undefined);
+  const inboxUnreadRaw = useInboxUnreadCount(wsId || undefined);
   useInboxSnoozeWake(wsId || undefined);
+  const { data: taskSnapshot } = useQuery({
+    ...agentTaskSnapshotOptions(memberWsId ?? ""),
+    enabled: !!memberWsId,
+  });
+  const { data: rawInboxItems } = useQuery({
+    ...inboxListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: subscribedIssueList = [] } = useQuery({
+    ...subscribedIssueIdsOptions(memberWsId ?? ""),
+    enabled: !!memberWsId,
+  });
+  const { data: snoozedRows = [] } = useQuery({
+    ...snoozedInboxOptions(memberWsId ?? ""),
+    enabled: !!memberWsId,
+  });
+  const activeWorkingIssueIds = useMemo(
+    () =>
+      taskSnapshot
+        ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
+        : new Set<string>(),
+    [taskSnapshot],
+  );
+  const subscribedIssueIds = useMemo(
+    () => new Set(subscribedIssueList),
+    [subscribedIssueList],
+  );
+  const snoozedIssueIds = useMemo(
+    () => new Set(snoozedRows.map((row) => row.issue_id)),
+    [snoozedRows],
+  );
+  const inboxWorkingCount = useMemo(() => {
+    if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
+    return countV1InboxWorking({
+      inboxItems: rawInboxItems ? deduplicateInboxItems(rawInboxItems) : [],
+      activeIssueIds: activeWorkingIssueIds,
+      subscribedIssueIds,
+      snoozedIssueIds,
+    });
+  }, [memberWsId, rawInboxItems, activeWorkingIssueIds, subscribedIssueIds, snoozedIssueIds]);
+  const inboxUnread = useMemo(() => {
+    if (!rawInboxItems) return inboxUnreadRaw;
+    return countV1NeedsMeUnread(deduplicateInboxItems(rawInboxItems), activeWorkingIssueIds);
+  }, [rawInboxItems, inboxUnreadRaw, activeWorkingIssueIds]);
 
   const prefs = useV1SidebarStore((s) =>
     wsId ? (s.byWorkspace[wsId] ?? DEFAULT_V1_SIDEBAR_PREFS) : DEFAULT_V1_SIDEBAR_PREFS,
@@ -835,6 +888,20 @@ function V1WorkspaceSidebarContent({
             />
           </span>
           <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
+          {!guest && inboxWorkingCount > 0 ? (
+            <TooltipHint
+              label={t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount })}
+              side="right"
+            >
+              <span
+                data-slot="v1-inbox-working-badge"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full px-1 text-micro tabular-nums text-info"
+              >
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+                {inboxWorkingCount}
+              </span>
+            </TooltipHint>
+          ) : null}
           {inboxUnread > 0 ? (
             <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand">
               {inboxUnread > 99 ? "99+" : inboxUnread}

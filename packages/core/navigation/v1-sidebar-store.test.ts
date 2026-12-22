@@ -77,6 +77,14 @@ describe("v1-sidebar-store route helpers", () => {
     expect(isV1IssuesPath("/acme/views", p)).toBe(true);
     expect(isV1IssuesPath("/acme/projects", p)).toBe(false);
   });
+
+  it("persists per-workspace collapse toggle for the inbox working shelf", () => {
+    const store = useV1SidebarStore.getState();
+    store.setInboxWorkingCollapsed("ws-toggle", true);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-toggle"]?.inboxWorkingCollapsed).toBe(true);
+    store.setInboxWorkingCollapsed("ws-toggle", false);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-toggle"]?.inboxWorkingCollapsed).toBe(false);
+  });
 });
 
 describe("resolveV1SidebarAgents", () => {

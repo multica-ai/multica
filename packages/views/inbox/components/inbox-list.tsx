@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { isEditableShortcutTarget } from "@multica/core/shortcuts";
@@ -57,6 +58,8 @@ export function InboxList({
   emptyLabel,
   emptyAction,
   scrollRestoration = true,
+  disableArrowKeys = false,
+  virtuosoRef: externalVirtuosoRef,
 }: {
   items: InboxItem[];
   view: InboxView;
@@ -73,6 +76,13 @@ export function InboxList({
    * nor be captured as that route's `list` scroll offset.
    */
   scrollRestoration?: boolean;
+  /**
+   * Delegate Up/Down arrow navigation to an enclosing split list that spans
+   * multiple sections (e.g. Multica 1.0 `Needs me` + `Working`).
+   */
+  disableArrowKeys?: boolean;
+  /** Optional external Virtuoso handle so a parent list can scroll rows into view. */
+  virtuosoRef?: RefObject<VirtuosoHandle | null>;
 }) {
   const { t } = useT("inbox");
   // Virtuoso's `customScrollParent` wants the actual HTMLElement, not a ref.
@@ -92,7 +102,8 @@ export function InboxList({
     },
     [restoreScrollRef, scrollRestoration],
   );
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const internalVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const virtuosoRef = externalVirtuosoRef ?? internalVirtuosoRef;
   const isArchivedView = view === "archived";
 
   // Keyboard focus for the list lives on the scroll container, not on a row:
@@ -121,6 +132,7 @@ export function InboxList({
   // pressing Down while reading the issue detail must not swap the row out
   // from under the reader.
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disableArrowKeys) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     // A menu, editor, or text field that already acted on the arrow key owns
     // it; so does an IME candidate list mid-composition.

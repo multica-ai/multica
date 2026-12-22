@@ -62,7 +62,10 @@
     "actions_aria": "Acciones de la notificación",
     "load_more": "Cargar más",
     "loading_more": "Cargando…",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "needs_me_title": "Requiere atención",
+    "working_title": "En curso",
+    "needs_me_caught_up": "Nada pendiente por tu parte"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",

@@ -60,7 +60,10 @@
     "actions_aria": "通知操作",
     "load_more": "載入更多",
     "loading_more": "載入中...",
-    "retry": "重試"
+    "retry": "重試",
+    "needs_me_title": "待我處理",
+    "working_title": "執行中",
+    "needs_me_caught_up": "目前沒有待你處理的事項"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",
