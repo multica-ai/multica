@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -94,6 +98,15 @@ func (fx *questionFixture) wokenRun(t *testing.T, issueID, originator string, fr
 // ask posts a question from taskID the way the HTTP handler does.
 func (fx *questionFixture) ask(t *testing.T, issueID, taskID, content string, parentID *string) string {
 	t.Helper()
+	question := fx.store(t, issueID, taskID, content, parentID)
+	fx.publish(question)
+	return question.ID
+}
+
+// store saves a question without telling anyone yet, so a test can act on it
+// before or while its cards go out.
+func (fx *questionFixture) store(t *testing.T, issueID, taskID, content string, parentID *string) handler.CommentResponse {
+	t.Helper()
 	question := json.RawMessage(`{"questions":[{"id":"q","type":"single","title":"Merge?","options":[{"id":"a","label":"Yes"},{"id":"b","label":"No"}]}]}`)
 	cols := testutil.Cols{
 		"author_type": "agent", "author_id": fx.workerA, "source_task_id": taskID, "question": string(question),
@@ -101,12 +114,10 @@ func (fx *questionFixture) ask(t *testing.T, issueID, taskID, content string, pa
 	if parentID != nil {
 		cols["parent_id"] = *parentID
 	}
-	id := fx.f.Comment(t, issueID, content, cols)
-	fx.publish(handler.CommentResponse{
-		ID: id, IssueID: issueID, AuthorType: "agent", AuthorID: fx.workerA, Content: content,
+	return handler.CommentResponse{
+		ID: fx.f.Comment(t, issueID, content, cols), IssueID: issueID, AuthorType: "agent", AuthorID: fx.workerA, Content: content,
 		Type: "comment", ParentID: parentID, SourceTaskID: &taskID, Question: question,
-	})
-	return id
+	}
 }
 
 func (fx *questionFixture) publish(c handler.CommentResponse) {
@@ -292,6 +303,173 @@ func TestAgentQuestionRecipient_MentionedMembersComeFirst(t *testing.T) {
 			t.Fatalf("unread dots = %v, want none", unread)
 		}
 	})
+}
+
+// A mention link may spell a UUID in any case. It is still one member, who gets
+// one row.
+func TestAgentQuestionRecipient_OneCardHoweverTheMentionIsSpelled(t *testing.T) {
+	fx := newQuestionFixture(t)
+	upper := strings.ToUpper(fx.ann)
+	for name, mentions := range map[string]string{
+		"canonical": memberMention(fx.ann),
+		"uppercase": memberMention(upper),
+		"both":      memberMention(upper) + " " + memberMention(fx.ann),
+	} {
+		t.Run(name, func(t *testing.T) {
+			issueID := fx.issue(t, nil)
+			addTestSubscriber(t, issueID, "member", fx.ann, "manual")
+			fx.ask(t, issueID, fx.autopilotRun(t, issueID), mentions+" Merge?", nil)
+			fx.wantOnlyQuestion(t, issueID, fx.ann)
+		})
+	}
+}
+
+// Closing a question retires every card it leaves, wherever delivery has got to
+// when it closes.
+func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
+	fx := newQuestionFixture(t)
+	var announced []string
+	onAnnounce := func() {}
+	fx.bus.Subscribe(protocol.EventInboxNew, func(e events.Event) {
+		item := e.Payload.(map[string]any)["item"].(map[string]any)
+		announced = append(announced, item["recipient_id"].(string))
+		onAnnounce()
+	})
+	// setup stores a question for ann and ben without delivering it.
+	setup := func(t *testing.T) handler.CommentResponse {
+		t.Helper()
+		announced, onAnnounce = nil, func() {}
+		issueID := fx.issue(t, nil)
+		addTestSubscriber(t, issueID, "member", fx.ann, "manual")
+		return fx.store(t, issueID, fx.autopilotRun(t, issueID), memberMention(fx.ann)+" "+memberMention(fx.ben)+" Merge?", nil)
+	}
+	// dismiss makes the writes of the dismiss endpoint and returns how many
+	// cards they archived.
+	dismiss := func(t *testing.T, q *db.Queries, question handler.CommentResponse) int {
+		t.Helper()
+		dismissed, err := q.DismissCommentQuestion(t.Context(), db.DismissCommentQuestionParams{
+			ID: parseUUID(question.ID), WorkspaceID: parseUUID(testWorkspaceID),
+		})
+		if err != nil {
+			t.Fatalf("dismiss: %v", err)
+		}
+		rows, err := q.ArchiveInboxByIssueTypeAndComment(t.Context(), db.ArchiveInboxByIssueTypeAndCommentParams{
+			WorkspaceID: dismissed.WorkspaceID, IssueID: dismissed.IssueID, Type: agentQuestionInboxType, CommentID: question.ID,
+		})
+		if err != nil {
+			t.Fatalf("archive cards: %v", err)
+		}
+		return len(rows)
+	}
+	// wantRetired is both cards archived and no other row standing in for them.
+	wantRetired := func(t *testing.T, issueID string) {
+		t.Helper()
+		fx.wantOnlyQuestion(t, issueID)
+		want := map[string][]string{fx.ann: {agentQuestionInboxType}, fx.ben: {agentQuestionInboxType}}
+		if got := fx.rows(t, issueID, true); !reflect.DeepEqual(got, want) {
+			t.Fatalf("archived rows = %v, want %v", got, want)
+		}
+	}
+
+	t.Run("while cards are announced", func(t *testing.T) {
+		question := setup(t)
+		archived := -1
+		onAnnounce = func() {
+			if archived < 0 {
+				archived = dismiss(t, db.New(testPool), question)
+			}
+		}
+		fx.publish(question)
+		if archived != 2 {
+			t.Fatalf("dismissing archived %d cards, want both", archived)
+		}
+		wantRetired(t, question.IssueID)
+	})
+
+	t.Run("dismissal still committing", func(t *testing.T) {
+		question := setup(t)
+		tx, pid := beginBlocker(t)
+		dismiss(t, db.New(tx), question)
+		done := make(chan struct{})
+		go func() { defer close(done); fx.publish(question) }()
+		waitBlockedBy(t, pid)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatalf("commit dismissal: %v", err)
+		}
+		<-done
+		wantRetired(t, question.IssueID)
+		if len(announced) != 0 {
+			t.Fatalf("announced a closed question to %v", announced)
+		}
+	})
+
+	// Deleting the answer opens the question again and brings its cards back,
+	// so they have to exist.
+	t.Run("answered first", func(t *testing.T) {
+		question := setup(t)
+		answerID := fx.f.Comment(t, question.IssueID, "Yes", testutil.Cols{"author_id": fx.asker, "parent_id": question.ID})
+		if _, err := db.New(testPool).MarkCommentQuestionAnswered(t.Context(), db.MarkCommentQuestionAnsweredParams{
+			ID: parseUUID(question.ID), WorkspaceID: parseUUID(testWorkspaceID), AnswerCommentID: parseUUID(answerID),
+		}); err != nil {
+			t.Fatalf("answer: %v", err)
+		}
+		fx.publish(question)
+		wantRetired(t, question.IssueID)
+		if len(announced) != 0 {
+			t.Fatalf("announced a closed question to %v", announced)
+		}
+	})
+
+	// A workspace delete locks the workspace, then its issues. Delivery takes
+	// them in the same order, so the two cannot deadlock.
+	t.Run("workspace delete in progress", func(t *testing.T) {
+		question := setup(t)
+		tx, pid := beginBlocker(t)
+		if _, err := tx.Exec(t.Context(), `SELECT id FROM workspace WHERE id = $1 FOR UPDATE`, testWorkspaceID); err != nil {
+			t.Fatalf("lock workspace: %v", err)
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); fx.publish(question) }()
+		waitBlockedBy(t, pid)
+		if _, err := tx.Exec(t.Context(), `SELECT id FROM issue WHERE id = $1 FOR UPDATE`, question.IssueID); err != nil {
+			t.Fatalf("lock issue: %v", err)
+		}
+		if err := tx.Rollback(t.Context()); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+		<-done
+		fx.wantOnlyQuestion(t, question.IssueID, fx.ann, fx.ben)
+	})
+}
+
+// beginBlocker opens a transaction other connections can be made to wait on.
+func beginBlocker(t *testing.T) (pgx.Tx, int) {
+	t.Helper()
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { tx.Rollback(context.Background()) })
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatalf("backend pid: %v", err)
+	}
+	return tx, pid
+}
+
+func waitBlockedBy(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var blocked bool
+		if err := testPool.QueryRow(t.Context(), `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatalf("poll blocked backends: %v", err)
+		}
+		if blocked {
+			return
+		}
+	}
+	t.Fatal("delivery never waited, so the interleaving under test did not happen")
 }
 
 // The unread dot follows the same recipient rule as the card.

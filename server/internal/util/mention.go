@@ -19,7 +19,7 @@ import (
 // Mention represents a parsed @mention from markdown content.
 type Mention struct {
 	Type string // "member", "agent", "squad", "issue", or "all"
-	ID   string // user_id, agent_id, issue_id, or "all"
+	ID   string // user_id, agent_id, issue_id, or "all"; a UUID is in its canonical lowercase form
 }
 
 // MentionOccurrence records one canonical mention link in markdown content
@@ -155,6 +155,11 @@ func parseMentionLink(link *ast.Link, span text.Segment, source []byte) (Mention
 	mention := Mention{Type: string(raw[m[4]:m[5]]), ID: string(raw[m[6]:m[7]])}
 	if string(link.Destination) != "mention://"+mention.Type+"/"+mention.ID {
 		return Mention{}, false
+	}
+	// Callers compare and deduplicate IDs as strings, against IDs read from the
+	// database too, so every spelling of one UUID has to come out the same.
+	if id, err := ParseUUID(mention.ID); err == nil {
+		mention.ID = UUIDToString(id)
 	}
 
 	var label strings.Builder

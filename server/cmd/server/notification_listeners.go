@@ -1309,8 +1309,8 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// items.
 		var questionRecipients []string
 		if isQuestion && authorType == "agent" {
-			questionRecipients, notified = deliverAgentQuestion(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
-				commentContent, commentDetails, targetedMemberIDs(mentions, e.ActorID), parentID, sourceTaskID)
+			questionRecipients, notified = deliverAgentQuestion(ctx, pool, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, commentDetails, targetedMemberIDs(mentions, e.ActorID), parentID, commentID, sourceTaskID)
 		}
 		if len(mentions) > 0 {
 			skip := maps.Clone(notified)

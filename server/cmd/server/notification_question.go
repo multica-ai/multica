@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -29,29 +30,86 @@ const agentQuestionInboxType = "agent_question"
 // Everyone else subscribed sees the comment as usual and can answer it too.
 func deliverAgentQuestion(
 	ctx context.Context,
-	queries *db.Queries,
+	pool *pgxpool.Pool,
 	bus *events.Bus,
 	e events.Event,
 	issueID, issueTitle, issueStatus, body string,
 	details []byte,
 	targeted map[string]bool,
-	parentID, sourceTaskID string,
+	parentID, questionID, sourceTaskID string,
 ) (recipients []string, delivered map[string]bool) {
-	recipients = agentQuestionRecipients(ctx, queries, e.WorkspaceID, issueID, targeted, parentID, sourceTaskID)
-	delivered = map[string]bool{}
-	for _, recipient := range recipients {
-		_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipient,
+	recipients = agentQuestionRecipients(ctx, db.New(pool), e.WorkspaceID, issueID, targeted, parentID, sourceTaskID)
+	if len(recipients) == 0 {
+		return nil, map[string]bool{}
+	}
+	notifications := make([]inbox.Notification, len(recipients))
+	for i, recipient := range recipients {
+		notifications[i] = issueNotification(e, "member", recipient,
 			e.WorkspaceID, issueID, issueStatus, agentQuestionInboxType, "action_required", issueTitle, body,
-			details, nil))
-		if err != nil {
-			slog.Error("agent question inbox creation failed", "issue_id", issueID, "recipient_id", recipient, "error", err)
-			continue
+			details, nil)
+	}
+	delivered, err := writeAgentQuestionCards(ctx, pool, bus, parseUUID(e.WorkspaceID), parseUUID(issueID), parseUUID(questionID), notifications)
+	if err != nil {
+		// None were written. The recipients still hear about the comment the
+		// way any other comment would reach them. A question deleted meanwhile
+		// is not a failure.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Error("agent question inbox creation failed", "issue_id", issueID, "comment_id", questionID, "recipient_ids", recipients, "error", err)
 		}
-		if inserted {
-			delivered[recipient] = true
-		}
+		return recipients, map[string]bool{}
 	}
 	return recipients, delivered
+}
+
+// writeAgentQuestionCards writes one question's cards together, holding the
+// question so it cannot close halfway through: an answer or a dismissal either
+// waits and then archives every card, or came first and is seen here. In the
+// second case the cards are written already archived and nobody is told, which
+// leaves what closing a moment later would have, including a card to bring back
+// if the answer is deleted.
+func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *events.Bus, workspaceID, issueID, questionID pgtype.UUID, cards []inbox.Notification) (map[string]bool, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	q := db.New(tx)
+	// The inserts below take the workspace fence. Take it before the issue
+	// and comment, the order a workspace delete locks them in.
+	if _, err := q.LockWorkspaceForChatSessionCreate(ctx, workspaceID); err != nil {
+		return nil, err
+	}
+	question, err := q.LockLiveComment(ctx, db.LockLiveCommentParams{ID: questionID, WorkspaceID: workspaceID})
+	if err != nil {
+		return nil, err
+	}
+	delivered := map[string]bool{}
+	var announce inbox.Deferred
+	for _, card := range cards {
+		_, inserted, err := inbox.Deliver(ctx, q, &announce, card)
+		if err != nil {
+			return nil, err
+		}
+		if inserted {
+			delivered[util.UUIDToString(card.Params.RecipientID)] = true
+		}
+	}
+	if question.QuestionAnsweredAt.Valid {
+		if _, err := q.ArchiveInboxByIssueTypeAndComment(ctx, db.ArchiveInboxByIssueTypeAndCommentParams{
+			WorkspaceID: workspaceID,
+			IssueID:     issueID,
+			Type:        agentQuestionInboxType,
+			CommentID:   util.UUIDToString(questionID),
+		}); err != nil {
+			return nil, err
+		}
+		announce = inbox.Deferred{}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	announce.Flush(bus)
+	return delivered, nil
 }
 
 // agentQuestionRecipients resolves who an agent question is for. The first rule
