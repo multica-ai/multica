@@ -238,6 +238,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | GitHub | `GITHUB_APP_CLIENT_ID` | App 的 Client ID。新連線必需，用於驗證操作者能否存取該 installation |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | 與 Client ID 配對的 client secret，新連線必需 |
 | GitHub | `GITHUB_APP_ID` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | 選填。用於提交署名的 GitHub App 機器人帳號的數字使用者 ID。Multica 優先使用向 GitHub 核實的機器人 ID。通常留空，只有需要備用值時才填寫。請勿填入 App ID。 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新連線必需，用於驗證安裝管理權限；也用於 PR 卡片和倉庫瀏覽 |
 | 飛書 | `MULTICA_LARK_SECRET_KEY` | base64 編碼的 32 位元組憑據加密金鑰 |
 | 飛書 | `MULTICA_LARK_WS_PROXY_URL` | 選填，僅用於 Bot WebSocket 握手的固定 HTTP CONNECT 代理位址。未設定時握手使用標準的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 變數；其他飛書 HTTP 請求始終使用這些標準變數 |
