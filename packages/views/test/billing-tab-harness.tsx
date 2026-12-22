@@ -405,6 +405,9 @@ export function resetBillingTabTestState(): void {
       return { data: mocks.members, isPending: false, isError: false };
     }
     if (queryKey?.length === 3 && queryKey[0] === "workspaces" && queryKey[2] === "invitations") {
+      if ((options as { enabled?: boolean }).enabled === false) {
+        return { data: undefined, isPending: false, isError: false };
+      }
       return { data: mocks.invitations, isPending: false, isError: false };
     }
     if (queryKey?.[queryKey.length - 1] === "limit") {

@@ -51,6 +51,8 @@ func TestNormalizePR3LabelsCollapseUnknownValues(t *testing.T) {
 		{"daemon_ws_kind_unknown", metrics.NormalizeDaemonWSKind, "future_event", "other", "other"},
 		{"feedback_kind_unknown", metrics.NormalizeFeedbackKind, "rant", "other", "other"},
 		{"contact_sales_source_unknown", metrics.NormalizeContactSalesSource, "homepage_modal", "other", "other"},
+		{"billing_plan_scale", metrics.NormalizeBillingPlan, "scale", "scale", "other"},
+		{"billing_plan_unknown", metrics.NormalizeBillingPlan, "enterprise_custom", "other", "other"},
 	}
 
 	for _, tt := range tests {
