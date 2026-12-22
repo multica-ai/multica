@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Gauge } from "@multica/ui/icons";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   Popover,
   PopoverContent,
@@ -18,13 +19,15 @@ import {
 } from "@multica/core/runtimes";
 import {
   describeRateLimitWindow,
+  hasActiveRateLimitCredits,
+  orderRateLimitWindowViews,
   tightestRateLimitWindow,
   type RateLimitTone,
   type RateLimitWindowView,
 } from "@multica/core/runtimes/rate-limits";
 import type { AgentRuntime, RuntimeRateLimits } from "@multica/core/types";
 import { useT, useTimeAgo } from "../../i18n";
-import { BOTTOM_BAR_ITEM_CLASS } from "../../layout/bottom-bar-styles";
+import { RAIL_ICON_BUTTON_CLASS } from "../../layout/rail-styles";
 import { useNavigation } from "../../navigation";
 import { ProviderLogo } from "./provider-logo";
 import {
@@ -70,41 +73,6 @@ function urgencyScore(view: RateLimitWindowView | undefined): number {
   return view.used ?? -1;
 }
 
-export const BOTTOM_BAR_ALERT_REMAINING_THRESHOLD = 20;
-const BOTTOM_BAR_CRITICAL_REMAINING_THRESHOLD = 10;
-
-interface BottomBarQuotaAlert {
-  tone: "warning" | "critical";
-  limited: boolean;
-  remaining?: number;
-}
-
-/**
- * Decides whether the quiet bottom-bar trigger should surface an alert.
- * Only triggers when a window is actually rate-limited (rejected / 0% left)
- * or its known remaining percentage drops to <= 20%. A provider warning flag
- * with > 20% left or an unknown percentage stays monochrome at rest and is
- * never misreported as "limited".
- */
-export function deriveBottomBarAlert(
-  view: RateLimitWindowView | undefined,
-): BottomBarQuotaAlert | null {
-  if (!view || view.hasReset) return null;
-  if (view.limited) {
-    return { tone: "critical", limited: true, remaining: 0 };
-  }
-  if (view.remaining === undefined) {
-    return null;
-  }
-  if (view.remaining <= BOTTOM_BAR_CRITICAL_REMAINING_THRESHOLD) {
-    return { tone: "critical", limited: false, remaining: view.remaining };
-  }
-  if (view.remaining <= BOTTOM_BAR_ALERT_REMAINING_THRESHOLD) {
-    return { tone: "warning", limited: false, remaining: view.remaining };
-  }
-  return null;
-}
-
 function resolveMachineTitle(group: AgentRuntime[]): string | null {
   const shared = sharedCustomName(group);
   if (shared) return shared;
@@ -128,23 +96,17 @@ function formatEntryNames(
   };
 }
 
-function shortProviderLabel(runtime: AgentRuntime): string {
-  switch (runtime.provider) {
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "antigravity":
-      return "Antigravity";
-    case "copilot":
-      return "Copilot";
-    case "kimi":
-      return "Kimi";
-    case "grok":
-      return "Grok";
-    default:
-      return splitRuntimeName(runtime.name).base;
+function latestObservedAt(entries: readonly RuntimeQuotaEntry[]): string | null {
+  let latestMs = -Infinity;
+  let latestIso: string | null = null;
+  for (const entry of entries) {
+    const ms = Date.parse(entry.rateLimits.observed_at);
+    if (Number.isFinite(ms) && ms > latestMs) {
+      latestMs = ms;
+      latestIso = entry.rateLimits.observed_at;
+    }
   }
+  return latestIso;
 }
 
 export function partitionRuntimeQuotas(
@@ -175,10 +137,13 @@ export function partitionRuntimeQuotas(
   for (const runtime of runtimes) {
     const rateLimits = rateLimitsByRuntimeId[runtime.id];
     if (!rateLimits) continue;
-    const views = rateLimits.windows.map((w) =>
-      describeRateLimitWindow(w, rateLimits.observed_at, now),
+    const views = orderRateLimitWindowViews(
+      rateLimits.windows.map((w) =>
+        describeRateLimitWindow(w, rateLimits.observed_at, now),
+      ),
     );
-    if (views.length === 0 && !rateLimits.credits) continue;
+    const hasCredits = hasActiveRateLimitCredits(rateLimits.credits);
+    if (views.length === 0 && !hasCredits) continue;
     const tightest = tightestRateLimitWindow(views);
     const online = deriveRuntimeHealth(runtime, now) === "online";
     const isMine = !!currentUserId && runtime.owner_id === currentUserId;
@@ -224,13 +189,12 @@ function PopoverWindowMeter({
   const label = text.windowLabel(view.window);
   const usageShort = text.usageShort(view);
   const reset = view.hasReset ? null : text.reset(view);
-  const verdict = !muted ? text.verdict(view) : null;
-  const showVerdict = verdict && (view.limited || view.aheadOfPace !== undefined);
+  const verdict = !muted ? text.verdictShort(view) : null;
   const remaining = view.hasReset ? 100 : view.limited ? 0 : (view.remaining ?? 0);
 
   return (
     <div className="space-y-1">
-      <div className="flex items-baseline justify-between gap-2 text-caption">
+      <div className="flex items-baseline justify-between gap-3 text-caption">
         <span className={cn("truncate", muted ? "text-muted-foreground" : "text-foreground")}>
           {label}
         </span>
@@ -277,7 +241,7 @@ function PopoverWindowMeter({
         )}
       </div>
 
-      {showVerdict && (
+      {verdict && (
         <p className={cn("truncate text-micro", TEXT_TONE[verdict.tone] || "text-muted-foreground")}>
           {verdict.text}
         </p>
@@ -296,11 +260,11 @@ function PopoverRuntimeCard({
   onOpen: (runtime: AgentRuntime) => void;
 }) {
   const text = useRateLimitText();
-  const timeAgo = useTimeAgo();
   const credits = entry.rateLimits.credits;
+  const showCredits = hasActiveRateLimitCredits(credits);
 
   return (
-    <div className="space-y-2 px-3.5 py-2.5">
+    <div className="space-y-2.5 px-3.5 py-3">
       <button
         type="button"
         onClick={() => onOpen(entry.runtime)}
@@ -325,16 +289,13 @@ function PopoverRuntimeCard({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1 text-micro text-muted-foreground tabular-nums">
-          <span>{timeAgo(entry.rateLimits.observed_at)}</span>
-          <ChevronRight
-            aria-hidden="true"
-            className="size-3 opacity-0 transition-opacity group-hover:opacity-100"
-          />
-        </div>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+        />
       </button>
 
-      <div className="space-y-2 pl-[22px]">
+      <div className="space-y-2.5 pl-[22px]">
         {entry.views.map((view, idx) => (
           <PopoverWindowMeter
             key={`${view.window.kind}-${view.window.label ?? idx}`}
@@ -342,15 +303,13 @@ function PopoverRuntimeCard({
             muted={muted}
           />
         ))}
-        {credits && (
+        {showCredits && credits && (
           <div className="flex items-center justify-between text-caption text-muted-foreground">
             <span>{text.t(($) => $.rate_limits.credits)}</span>
             <span className="tabular-nums text-foreground">
               {credits.unlimited
                 ? text.t(($) => $.rate_limits.credits_unlimited)
-                : credits.has_credits && credits.balance
-                  ? text.creditBalance(credits.balance)
-                  : text.t(($) => $.rate_limits.credits_none)}
+                : text.creditBalance(credits.balance)}
             </span>
           </div>
         )}
@@ -360,18 +319,23 @@ function PopoverRuntimeCard({
 }
 
 /**
- * Quiet bottom-bar runtime remaining-quota entry (MUL-11464).
- * Stays monochrome ("Quota") at rest so it never competes with the workspace;
- * gently surfaces a dot + short remaining % only when one of the viewer's own
- * online runtimes crosses warning/critical. Clicking opens a compact two-tab
- * popover ("My online" by default, "Others" for offline and shared runtimes).
+ * Quiet, pull-on-demand runtime quota popover in the left app rail (MUL-11840).
+ * Always stays monochrome with zero proactive alerts, dots, or status text at
+ * rest. Clicking opens a calm panel grouped by model pool with pace-aware tones.
  */
-export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
+export function RuntimeQuotaStatus({
+  wsId,
+  tooltipDelay,
+}: {
+  wsId: string;
+  tooltipDelay?: number;
+}) {
   const { t } = useT("runtimes");
+  const timeAgo = useTimeAgo();
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
-  // Gate runtime queries on resolved non-guest membership (matching
-  // TrialStatus) so guests never fire a 403 request while members load.
+  // Gate runtime queries on resolved non-guest membership so guests never fire
+  // a 403 request while workspace members load.
   const { userId, role } = useCurrentMember(wsId);
   const canReadRuntimes = role !== null && role !== "guest";
   const now = useMinuteTick();
@@ -402,94 +366,74 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
   const totalCount = partitioned.myOnline.length + othersCount;
   if (totalCount === 0) return null;
 
-  const activeTab: QuotaTab =
-    selectedTab === "others" && othersCount > 0
+  const showTabs = partitioned.myOnline.length > 0 && othersCount > 0;
+  const activeTab: QuotaTab = !showTabs
+    ? partitioned.myOnline.length > 0
+      ? "my_online"
+      : "others"
+    : selectedTab === "others"
       ? "others"
-      : selectedTab === "my_online"
-        ? "my_online"
-        : partitioned.myOnline.length > 0
-          ? "my_online"
-          : "others";
+      : "my_online";
 
-  // Bottom bar surfaces alerts ONLY for the user's own online runtimes when
-  // remaining quota drops to <= 20% or the provider actually rejected requests.
-  const topMine = partitioned.myOnline[0];
-  const alert = deriveBottomBarAlert(topMine?.tightest);
+  const visibleEntries =
+    activeTab === "my_online"
+      ? partitioned.myOnline
+      : [...partitioned.myOffline, ...partitioned.shared];
+  const syncedAt = latestObservedAt(visibleEntries);
 
   const openRuntime = (runtime: AgentRuntime) => {
     setOpen(false);
     push(wsPaths.runtimeSettings(runtimeMachineId(runtime), runtime.id));
   };
 
+  const triggerLabel = t(($) => $.rate_limits.rail_trigger);
+
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSelectedTab(null);
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) setSelectedTab(null);
       }}
     >
-      <PopoverTrigger
-        data-slot="runtime-quota-trigger"
-        aria-label={t(($) => $.rate_limits.bar_aria)}
-        className={BOTTOM_BAR_ITEM_CLASS}
-      >
-        {!alert || !topMine ? (
-          <>
-            <Gauge aria-hidden="true" />
-            <span>{t(($) => $.rate_limits.bar_trigger)}</span>
-          </>
-        ) : (
-          <>
-            <span
-              aria-hidden="true"
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                alert.tone === "critical" ? "bg-destructive" : "bg-warning",
-              )}
-            />
-            <span className={cn("font-medium tabular-nums", TEXT_TONE[alert.tone])}>
-              {alert.limited
-                ? t(($) => $.rate_limits.bar_provider_limited, {
-                    provider: shortProviderLabel(topMine.runtime),
-                  })
-                : t(($) => $.rate_limits.bar_provider_remaining, {
-                    provider: shortProviderLabel(topMine.runtime),
-                    pct: Math.round(alert.remaining ?? 0),
-                  })}
-            </span>
-          </>
-        )}
-      </PopoverTrigger>
+      <TooltipHint label={triggerLabel} side="right" delay={tooltipDelay}>
+        <PopoverTrigger
+          data-slot="runtime-quota-trigger"
+          aria-label={triggerLabel}
+          className={RAIL_ICON_BUTTON_CLASS}
+        >
+          <Gauge aria-hidden="true" />
+        </PopoverTrigger>
+      </TooltipHint>
 
       <PopoverContent
-        side="top"
-        align="start"
+        side="right"
+        align="end"
         sideOffset={8}
-        className="w-[348px] gap-0 overflow-hidden p-0"
+        className="w-[368px] max-w-[calc(100vw-4rem)] gap-0 overflow-hidden p-0"
         data-slot="runtime-quota-popover"
       >
-        <div className="flex items-center justify-between border-b border-border/70 px-3 pt-2 pb-1.5">
-          <div role="tablist" className="flex items-center gap-1">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "my_online"}
-              onClick={() => setSelectedTab("my_online")}
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-caption transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                activeTab === "my_online"
-                  ? "bg-surface-selected font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-              )}
-            >
-              <span>{t(($) => $.rate_limits.tab_my_online)}</span>
-              <span className="text-micro text-muted-foreground tabular-nums">
-                {partitioned.myOnline.length}
-              </span>
-            </button>
+        {showTabs ? (
+          <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
+            <div role="tablist" className="flex items-center gap-1">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "my_online"}
+                onClick={() => setSelectedTab("my_online")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-caption transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === "my_online"
+                    ? "bg-surface-selected font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                )}
+              >
+                <span>{t(($) => $.rate_limits.tab_my_online)}</span>
+                <span className="text-micro text-muted-foreground tabular-nums">
+                  {partitioned.myOnline.length}
+                </span>
+              </button>
 
-            {othersCount > 0 && (
               <button
                 type="button"
                 role="tab"
@@ -507,27 +451,34 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
                   {othersCount}
                 </span>
               </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+            <span className="text-label font-medium text-foreground">
+              {triggerLabel}
+            </span>
+            {partitioned.myOnline.length > 0 && (
+              <span className="text-micro text-muted-foreground tabular-nums">
+                {t(($) => $.rate_limits.online_count, {
+                  count: partitioned.myOnline.length,
+                })}
+              </span>
             )}
           </div>
-        </div>
+        )}
 
-        <div className="max-h-[400px] overflow-y-auto">
+        <div className="max-h-[420px] overflow-y-auto">
           {activeTab === "my_online" ? (
-            partitioned.myOnline.length > 0 ? (
-              <div className="divide-y divide-border/50">
-                {partitioned.myOnline.map((entry) => (
-                  <PopoverRuntimeCard
-                    key={entry.runtime.id}
-                    entry={entry}
-                    onOpen={openRuntime}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="px-4 py-8 text-center text-caption text-muted-foreground">
-                {t(($) => $.rate_limits.empty_my_online)}
-              </div>
-            )
+            <div className="divide-y divide-border/50">
+              {partitioned.myOnline.map((entry) => (
+                <PopoverRuntimeCard
+                  key={entry.runtime.id}
+                  entry={entry}
+                  onOpen={openRuntime}
+                />
+              ))}
+            </div>
           ) : (
             <div>
               {partitioned.myOffline.length > 0 && (
@@ -567,14 +518,17 @@ export function RuntimeQuotaStatus({ wsId }: { wsId: string }) {
           )}
         </div>
 
-        <div className="flex items-center justify-end border-t border-border/60 bg-surface/35 px-3.5 py-2">
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-3.5 py-2">
+          <span className="truncate text-micro text-muted-foreground tabular-nums">
+            {syncedAt ? t(($) => $.rate_limits.synced_ago, { ago: timeAgo(syncedAt) }) : null}
+          </span>
           <button
             type="button"
             onClick={() => {
               setOpen(false);
               push(wsPaths.runtimes());
             }}
-            className="inline-flex cursor-pointer items-center gap-1 text-caption text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:underline"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-caption text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:underline"
           >
             <span>{t(($) => $.rate_limits.manage_runtimes)}</span>
             <ChevronRight aria-hidden="true" className="size-3" />
