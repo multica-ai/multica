@@ -13,7 +13,7 @@ Multica is a task management platform where people and agents collaborate on iss
 
 - Before editing `apps/mobile/`, read [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md).
 - For naming, i18n glossary, or Chinese UI/docs copy, read [conventions.mdx](apps/docs/content/docs/developers/conventions.mdx) and [conventions.zh.mdx](apps/docs/content/docs/developers/conventions.zh.mdx).
-- For layout-changing UI motion (overlays, expand/collapse, list rows, drag and drop, content switches, indicators, value feedback), read [packages/ui/docs/motion.md](packages/ui/docs/motion.md) and attach a GIF + `scripts/motion/capture.mjs` output to the PR.
+- For layout-changing UI motion (overlays, expand/collapse, list rows, drag and drop, content switches, indicators, value feedback), read [packages/ui/docs/motion.md](packages/ui/docs/motion.md), reuse `@multica/ui` primitives + the 4-tier motion ladder (`100 / 150 / 200 / 260ms`, `ease-ui-out / ease-ui-in / ease-ui-spring`) enforced by `pnpm check:ui-motion`, and attach a GIF + `scripts/motion/capture.mjs` output to the PR.
 - To draw a missing icon in `@multica/ui/icons`, follow `.agents/skills/multica-icons/SKILL.md`.
 - When superseding a community PR or crediting an external contributor, add their ID-based GitHub noreply `Co-authored-by:` trailer to a branch commit via `scripts/co-author` (not only the PR description); see [CONTRIBUTING.md](CONTRIBUTING.md#crediting-co-authors).
 
@@ -29,7 +29,7 @@ Dependency direction is `views -> core + ui` (`core` and `ui` stay independent);
 
 Run from repo root (`make up`/`make down` manage worktree environments via `.env.worktree`; run `make sqlc` after SQL changes):
 
-- Frontend (excluding mobile): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`
+- Frontend (excluding mobile): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
 - Combined: `make check`; E2E: `pnpm exec playwright test`

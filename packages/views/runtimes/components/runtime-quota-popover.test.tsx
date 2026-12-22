@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentRuntime, RuntimeRateLimits } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -49,7 +50,7 @@ vi.mock("../../common/use-viewing-timezone", () => ({
   useViewingTimezone: () => "UTC",
 }));
 
-import { RuntimeQuotaStatus } from "./bottom-bar-quota";
+import { RuntimeQuotaStatus } from "./runtime-quota-popover";
 
 const NOW = Date.parse("2026-12-18T02:00:00Z");
 
@@ -74,7 +75,11 @@ function makeRuntime(overrides: Partial<AgentRuntime>): AgentRuntime {
   };
 }
 
-function makeSnapshot(usedPercent: number, status: "" | "allowed" | "warning" | "rejected" = "allowed"): RuntimeRateLimits {
+function makeSnapshot(
+  usedPercent: number,
+  status: "" | "allowed" | "warning" | "rejected" = "allowed",
+  extra: Partial<RuntimeRateLimits> = {},
+): RuntimeRateLimits {
   return {
     plan_type: "pro",
     status,
@@ -88,6 +93,7 @@ function makeSnapshot(usedPercent: number, status: "" | "allowed" | "warning" | 
       },
     ],
     observed_at: new Date(NOW - 60_000).toISOString(),
+    ...extra,
   };
 }
 
@@ -104,9 +110,11 @@ function Wrapper({ children }: { children: ReactNode }) {
   };
   return (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <NavigationProvider value={nav}>{children}</NavigationProvider>
-      </I18nProvider>
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <NavigationProvider value={nav}>{children}</NavigationProvider>
+        </I18nProvider>
+      </TooltipProvider>
     </QueryClientProvider>
   );
 }
@@ -136,7 +144,95 @@ describe("RuntimeQuotaStatus", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("stays quiet ('Quota') when own online runtimes are healthy even if a shared runtime is critical", async () => {
+  it("stays a quiet monochrome icon button with zero proactive alert text even when a bucket hits its limit", async () => {
+    const myAntigravity = makeRuntime({
+      id: "rt-agy",
+      name: "Antigravity (dev-box)",
+      provider: "antigravity",
+    });
+    const myCodex = makeRuntime({
+      id: "rt-codex",
+      name: "Codex (dev-box)",
+      provider: "codex",
+    });
+
+    mocks.listRuntimes.mockResolvedValue([myAntigravity, myCodex]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-agy": {
+          plan_type: "",
+          status: "rejected",
+          observed_at: new Date(NOW - 60_000).toISOString(),
+          windows: [
+            {
+              kind: "session",
+              label: "Gemini Models · Five Hour",
+              used_percent: 3,
+              window_minutes: 300,
+              resets_at: new Date(NOW + 135 * 60_000).toISOString(),
+              status: "allowed",
+            },
+            {
+              kind: "other",
+              label: "Claude and GPT models",
+              used_percent: 100,
+              window_minutes: 10080,
+              resets_at: new Date(NOW + 4 * 24 * 60 * 60_000).toISOString(),
+              status: "rejected",
+            },
+            {
+              kind: "weekly",
+              label: "Gemini Models · Weekly Limit",
+              used_percent: 71,
+              window_minutes: 10080,
+              resets_at: new Date(NOW + 28 * 60 * 60_000).toISOString(),
+              status: "warning",
+            },
+          ],
+        },
+        "rt-codex": makeSnapshot(26, "allowed", {
+          credits: { has_credits: false, unlimited: false, balance: "" },
+        }),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    const trigger = await screen.findByRole("button", { name: "Runtime quota" });
+    // Strictly icon-only monochrome trigger: no provider name, no percentage, no alert dot.
+    expect(trigger.textContent).toBe("");
+    expect(trigger.querySelector(".bg-destructive, .bg-warning")).toBeNull();
+
+    // Open popover: single-group header (no lone 1-tab switcher).
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Runtime quota")).toBeInTheDocument();
+    expect(screen.getByText("2 online")).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+
+    // Multi-pool windows are grouped cleanly by pool with normalized labels.
+    const meters = screen.getAllByRole("meter");
+    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Gemini · 5h",
+      "Gemini · Week",
+      "Claude / GPT",
+      "5-hour session",
+    ]);
+
+    // On-pace 29% remaining stays calm (no false warning tone).
+    expect(screen.getByText("29% left")).not.toHaveClass("text-warning");
+
+    // Exhausted row shows Limit reached without redundant "Resumes after the reset".
+    expect(screen.getByText("Limit reached")).toHaveClass("text-destructive");
+    expect(screen.queryByText(/Resumes after/)).not.toBeInTheDocument();
+
+    // Empty Codex credits ("None") are hidden.
+    expect(screen.queryByText("Credits")).not.toBeInTheDocument();
+    expect(screen.queryByText("None")).not.toBeInTheDocument();
+
+    // Footer shows quiet consolidated sync timestamp.
+    expect(screen.getByText("Synced 1m ago")).toBeInTheDocument();
+  });
+
+  it("shows My online / Others tabs only when offline or shared runtimes exist", async () => {
     const myOnline = makeRuntime({ id: "rt-mine-on", name: "Claude Code (MacBook)", provider: "claude" });
     const myOffline = makeRuntime({
       id: "rt-mine-off",
@@ -163,11 +259,9 @@ describe("RuntimeQuotaStatus", () => {
     });
 
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    expect(trigger).toHaveTextContent("Quota");
-
-    // Open popover: default tab is "My online" with only my online runtime.
+    const trigger = await screen.findByRole("button", { name: "Runtime quota" });
     fireEvent.click(trigger);
+
     expect(await screen.findByRole("tab", { name: /My online/i })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("72% left")).toBeInTheDocument();
     expect(screen.queryByText("My offline runtimes")).not.toBeInTheDocument();
@@ -182,83 +276,33 @@ describe("RuntimeQuotaStatus", () => {
     expect(mocks.push).toHaveBeenCalledWith("/acme/runtimes/local%3Ad-1/runtime/rt-shared");
   });
 
-  it("surfaces a gentle low-quota warning only when viewer's own online runtime is tight", async () => {
-    const myCodex = makeRuntime({ id: "rt-codex", name: "Codex (MacBook)", provider: "codex" });
-    mocks.listRuntimes.mockResolvedValue([myCodex]);
-    mocks.listRuntimeRateLimits.mockResolvedValue({
-      rate_limits: {
-        "rt-codex": makeSnapshot(84, "warning"),
-      },
-    });
-
-    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    expect(trigger).toHaveTextContent("Codex 16% left");
-  });
-
-  it("stays quiet at 30% remaining even with a warning status, and never labels unknown % as limited", async () => {
+  it("shows a concise pace warning inside the popover only when genuinely ahead of pace", async () => {
     const myClaude = makeRuntime({ id: "rt-claude", name: "Claude Code (MacBook)", provider: "claude" });
     mocks.listRuntimes.mockResolvedValue([myClaude]);
     mocks.listRuntimeRateLimits.mockResolvedValue({
       rate_limits: {
-        "rt-claude": makeSnapshot(70, "warning"),
-      },
-    });
-
-    const { unmount } = render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    expect(trigger).toHaveTextContent("Quota");
-    expect(trigger).not.toHaveTextContent("30%");
-    unmount();
-
-    // Provider warning without a reported percentage must NOT show "limited".
-    mocks.listRuntimeRateLimits.mockResolvedValue({
-      rate_limits: {
+        // 86% used with 3h 40m left out of 5h (27% elapsed, 59% ahead of pace).
         "rt-claude": {
-          plan_type: "pro",
+          plan_type: "max",
           status: "warning",
+          observed_at: new Date(NOW - 60_000).toISOString(),
           windows: [
             {
               kind: "session",
+              used_percent: 86,
               window_minutes: 300,
-              resets_at: new Date(NOW + 2 * 60 * 60_000).toISOString(),
+              resets_at: new Date(NOW + 220 * 60_000).toISOString(),
               status: "warning",
             },
           ],
-          observed_at: new Date(NOW - 60_000).toISOString(),
-        },
-      },
-    });
-    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const triggerUnknown = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    expect(triggerUnknown).toHaveTextContent("Quota");
-    expect(triggerUnknown).not.toHaveTextContent(/limited/i);
-  });
-
-  it("shows limited in the bottom bar when the provider rejected requests without a percentage", async () => {
-    const myClaude = makeRuntime({ id: "rt-claude", name: "Claude Code (MacBook)", provider: "claude" });
-    mocks.listRuntimes.mockResolvedValue([myClaude]);
-    mocks.listRuntimeRateLimits.mockResolvedValue({
-      rate_limits: {
-        "rt-claude": {
-          plan_type: "pro",
-          status: "rejected",
-          windows: [
-            {
-              kind: "session",
-              window_minutes: 300,
-              resets_at: new Date(NOW + 2 * 60 * 60_000).toISOString(),
-              status: "rejected",
-            },
-          ],
-          observed_at: new Date(NOW - 60_000).toISOString(),
         },
       },
     });
 
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    expect(trigger).toHaveTextContent("Claude limit");
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+    expect(await screen.findByText("14% left")).toHaveClass("text-warning");
+    expect(screen.getByText(/Ahead of pace · runs out in ~/i)).toBeInTheDocument();
   });
 
   it("reuses machine-list naming when a machine rename stamps the same custom_name on sibling runtimes", async () => {
@@ -285,8 +329,7 @@ describe("RuntimeQuotaStatus", () => {
     });
 
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
-    const trigger = await screen.findByRole("button", { name: "Runtime remaining quota" });
-    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
 
     expect(await screen.findByText("Claude Code")).toBeInTheDocument();
     expect(screen.getByText("Codex")).toBeInTheDocument();

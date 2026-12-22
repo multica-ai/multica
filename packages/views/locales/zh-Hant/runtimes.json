@@ -689,7 +689,6 @@
     "reset_since": "上次記錄後已重置",
     "verdict_ahead": "超出節奏 {{pct}}% · 約 {{duration}}後用完",
     "verdict_on_pace": "依目前節奏可撐到重置",
-    "verdict_limited": "重置後恢復",
     "credits": "Credits",
     "credits_balance": "餘額 {{balance}}",
     "credits_unlimited": "不限",
@@ -702,15 +701,17 @@
     "remaining": "剩餘 {{pct}}%",
     "remaining_short": "剩 {{pct}}%",
     "reset_short": "已重設",
-    "bar_trigger": "額度",
-    "bar_aria": "執行環境剩餘用量",
-    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 已達上限",
     "tab_my_online": "我的線上",
     "tab_others": "其他",
     "group_my_offline": "我的離線執行環境",
     "group_shared": "工作區共享",
     "empty_my_online": "目前沒有線上的個人執行環境",
-    "manage_runtimes": "管理執行環境"
+    "manage_runtimes": "管理執行環境",
+    "rail_trigger": "執行環境額度",
+    "online_count": "{{count}} 個在線",
+    "short_session_hours": "{{hours}} 小時",
+    "partial_limit": "部分達上限",
+    "synced_ago": "{{ago}}同步",
+    "verdict_ahead_short": "超出節奏 · 約 {{duration}}後用完"
   }
 }

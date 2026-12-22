@@ -441,10 +441,10 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       onOpenChangeComplete={props.onOpenChangeComplete}
     >
       <DialogContent
+        animateSize
         showCloseButton={false}
         className={cn(
-          "p-0 gap-0 flex flex-col overflow-hidden",
-          "[transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms] !-translate-y-1/2",
+          "p-0 gap-0 flex flex-col overflow-hidden !-translate-y-1/2",
           "!w-[calc(100%-2rem)]",
           isExpanded
             ? "!max-w-6xl !h-[calc(100%-4rem)]"

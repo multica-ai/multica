@@ -212,6 +212,7 @@ function ListRowContent({
       color={statusCatalog.colorOf(issue.status)}
       icon={statusCatalog.iconOf(issue.status)}
       className="size-3.5 shrink-0"
+      animateChange
     />
   );
 

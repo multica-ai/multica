@@ -834,7 +834,7 @@ function ThinkingStepRow({
               </div>
             )}
 
-            <CollapsibleContent>
+            <CollapsibleContent className="duration-260 data-ending-style:duration-200">
               <StepInspectSurface entry={entry} selectedCallSeq={selectedCallSeq} />
             </CollapsibleContent>
           </Collapsible>

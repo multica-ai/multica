@@ -131,7 +131,7 @@ export const TreeToggleRow = forwardRef<HTMLButtonElement, TreeToggleRowProps>(f
         <ChevronRight
           aria-hidden
           className={cn(
-            "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-150 ease-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
+            "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-200 ease-ui-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
             expanded && "rotate-90",
           )}
         />
@@ -222,7 +222,7 @@ export const TreeRow = forwardRef<HTMLAnchorElement, TreeRowProps>(function Tree
           >
             <ChevronRight
               className={cn(
-                "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                "size-3.5 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
                 expanded && "rotate-90",
               )}
             />
