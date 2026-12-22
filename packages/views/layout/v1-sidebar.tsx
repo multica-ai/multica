@@ -47,11 +47,13 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import {
   deduplicateInboxItems,
   inboxListOptions,
+  snoozedInboxOptions,
   useInboxUnreadCount,
 } from "@multica/core/inbox/queries";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
+import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -81,7 +83,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
-import { countV1NeedsMeUnread } from "../inbox/components/v1-inbox-sections";
+import { countV1InboxWorking, countV1NeedsMeUnread } from "../inbox/components/v1-inbox-sections";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -640,6 +642,14 @@ function V1WorkspaceSidebarContent({
     ...inboxListOptions(wsId),
     enabled: !!wsId,
   });
+  const { data: subscribedIssueList = [] } = useQuery({
+    ...subscribedIssueIdsOptions(memberWsId ?? ""),
+    enabled: !!memberWsId,
+  });
+  const { data: snoozedRows = [] } = useQuery({
+    ...snoozedInboxOptions(memberWsId ?? ""),
+    enabled: !!memberWsId,
+  });
   const activeWorkingIssueIds = useMemo(
     () =>
       taskSnapshot
@@ -647,15 +657,23 @@ function V1WorkspaceSidebarContent({
         : new Set<string>(),
     [taskSnapshot],
   );
+  const subscribedIssueIds = useMemo(
+    () => new Set(subscribedIssueList),
+    [subscribedIssueList],
+  );
+  const snoozedIssueIds = useMemo(
+    () => new Set(snoozedRows.map((row) => row.issue_id)),
+    [snoozedRows],
+  );
   const inboxWorkingCount = useMemo(() => {
-    if (!memberWsId || !rawInboxItems || activeWorkingIssueIds.size === 0) return 0;
-    const deduped = deduplicateInboxItems(rawInboxItems);
-    let count = 0;
-    for (const item of deduped) {
-      if (item.issue_id && activeWorkingIssueIds.has(item.issue_id)) count += 1;
-    }
-    return count;
-  }, [memberWsId, rawInboxItems, activeWorkingIssueIds]);
+    if (!memberWsId || activeWorkingIssueIds.size === 0) return 0;
+    return countV1InboxWorking({
+      inboxItems: rawInboxItems ? deduplicateInboxItems(rawInboxItems) : [],
+      activeIssueIds: activeWorkingIssueIds,
+      subscribedIssueIds,
+      snoozedIssueIds,
+    });
+  }, [memberWsId, rawInboxItems, activeWorkingIssueIds, subscribedIssueIds, snoozedIssueIds]);
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
     return countV1NeedsMeUnread(deduplicateInboxItems(rawInboxItems), activeWorkingIssueIds);

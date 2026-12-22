@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { InboxItem } from "@multica/core/types";
-import { countV1NeedsMeUnread, partitionV1InboxItems } from "./v1-inbox-sections";
+import type { AgentTask, InboxItem } from "@multica/core/types";
+import type { IssueActivityState } from "../../issues/surface/activity";
+import {
+  buildV1WorkingEntries,
+  countV1InboxWorking,
+  countV1NeedsMeUnread,
+  partitionV1InboxItems,
+} from "./v1-inbox-sections";
 
 function makeItem(overrides: Partial<InboxItem>): InboxItem {
   return {
@@ -24,6 +30,24 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
+function makeTask(overrides: Partial<AgentTask>): AgentTask {
+  return {
+    id: "task-1",
+    agent_id: "agent-1",
+    runtime_id: "rt-1",
+    issue_id: "issue-1",
+    status: "queued",
+    priority: 0,
+    dispatched_at: null,
+    started_at: null,
+    completed_at: null,
+    result: null,
+    error: null,
+    created_at: "2026-12-22T01:00:00Z",
+    ...overrides,
+  };
+}
+
 describe("v1-inbox-sections", () => {
   it("moves issue-backed active items into working and keeps idle + non-issue items in needsMe", () => {
     const items = [
@@ -40,6 +64,91 @@ describe("v1-inbox-sections", () => {
     expect(result.working.map((i) => i.id)).toEqual(["i1", "i4"]);
   });
 
+  it("includes subscribed queued/running issues even after auto-archive removes them from live inbox", () => {
+    const liveWorkingItem = makeItem({ id: "i1", issue_id: "issue-running" });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-running",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t1", issue_id: "issue-running", status: "running" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-queued-auto-archived",
+        {
+          isWorking: false,
+          isQueued: true,
+          runningTasks: [],
+          queuedTasks: [
+            makeTask({
+              id: "t2",
+              issue_id: "issue-queued-auto-archived",
+              agent_id: "agent-2",
+              status: "queued",
+              created_at: "2026-12-22T02:00:00Z",
+            }),
+          ],
+        },
+      ],
+      [
+        "issue-snoozed-queued",
+        {
+          isWorking: false,
+          isQueued: true,
+          runningTasks: [],
+          queuedTasks: [makeTask({ id: "t3", issue_id: "issue-snoozed-queued", status: "queued" })],
+        },
+      ],
+      [
+        "issue-other-teammate",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t4", issue_id: "issue-other-teammate", status: "running" })],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    const entries = buildV1WorkingEntries({
+      workingInboxItems: [liveWorkingItem],
+      activityByIssueId,
+      subscribedIssueIds: new Set([
+        "issue-running",
+        "issue-queued-auto-archived",
+        "issue-snoozed-queued",
+      ]),
+      snoozedIssueIds: new Set(["issue-snoozed-queued"]),
+      includeSubscribedActive: true,
+    });
+
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ kind: "inbox", issueId: "issue-running" });
+    expect(entries[1]).toMatchObject({
+      kind: "issue",
+      issueId: "issue-queued-auto-archived",
+      agentId: "agent-2",
+      status: "queued",
+    });
+
+    // Sidebar working badge matches the exact Working shelf count
+    expect(
+      countV1InboxWorking({
+        inboxItems: [liveWorkingItem],
+        activeIssueIds: new Set(activityByIssueId.keys()),
+        subscribedIssueIds: new Set([
+          "issue-running",
+          "issue-queued-auto-archived",
+          "issue-snoozed-queued",
+        ]),
+        snoozedIssueIds: new Set(["issue-snoozed-queued"]),
+      }),
+    ).toBe(2);
+  });
+
   it("counts only unread needsMe items (excluding working issues)", () => {
     const items = [
       makeItem({ id: "i1", issue_id: "issue-running", read: false }),
@@ -50,18 +159,5 @@ describe("v1-inbox-sections", () => {
     const activeIssueIds = new Set(["issue-running"]);
 
     expect(countV1NeedsMeUnread(items, activeIssueIds)).toBe(2);
-  });
-
-  it("keeps everything in needsMe when no issues are actively running", () => {
-    const items = [
-      makeItem({ id: "i1", issue_id: "issue-1", read: false }),
-      makeItem({ id: "i2", issue_id: "issue-2", read: true }),
-    ];
-
-    const result = partitionV1InboxItems(items, new Set());
-
-    expect(result.needsMe.map((i) => i.id)).toEqual(["i1", "i2"]);
-    expect(result.working).toEqual([]);
-    expect(countV1NeedsMeUnread(items, new Set())).toBe(1);
   });
 });

@@ -11,6 +11,8 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIsGuest } from "@multica/core/permissions";
+import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
@@ -109,7 +111,11 @@ import {
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
-import { countV1NeedsMeUnread, partitionV1InboxItems } from "./v1-inbox-sections";
+import {
+  buildV1WorkingEntries,
+  countV1NeedsMeUnread,
+  partitionV1InboxItems,
+} from "./v1-inbox-sections";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
@@ -186,6 +192,7 @@ export function InboxPage() {
   }
 
   const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
   const isCompact = useIsCompact();
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const usesPageList = isCompact || v1Enabled;
@@ -225,6 +232,18 @@ export function InboxPage() {
   const archivedLoading = archiveQuery.isLoading;
   const archivedError = archiveQuery.isError && !archiveQuery.data;
   const snoozed = useSnoozedInboxRows(wsId, isSnoozedView || usesPageList);
+  const snoozedIssueIds = useMemo(
+    () => new Set(snoozed.rows.map((row) => row.issue_id)),
+    [snoozed.rows],
+  );
+  const { data: subscribedIssueList = [] } = useQuery({
+    ...subscribedIssueIdsOptions(wsId),
+    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+  });
+  const subscribedIssueIds = useMemo(
+    () => new Set(subscribedIssueList),
+    [subscribedIssueList],
+  );
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
   // empty pages.
@@ -365,11 +384,48 @@ export function InboxPage() {
         : null,
     [v1Enabled, tab, visibleItems, activeIssueIds],
   );
+  const includeSubscribedWorking =
+    !hasActiveFilters ||
+    (inboxFilterCount(effectiveFilters) === 1 && effectiveFilters.agent === "running");
+  const v1WorkingEntries = useMemo(
+    () =>
+      v1LiveSplit
+        ? buildV1WorkingEntries({
+            workingInboxItems: v1LiveSplit.working,
+            activityByIssueId,
+            subscribedIssueIds,
+            snoozedIssueIds,
+            includeSubscribedActive: !isGuest && includeSubscribedWorking,
+          })
+        : [],
+    [
+      v1LiveSplit,
+      activityByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      isGuest,
+      includeSubscribedWorking,
+    ],
+  );
+  const v1WorkingIssueKeySet = useMemo(
+    () =>
+      new Set(
+        v1WorkingEntries
+          .filter((entry) => entry.kind === "issue")
+          .map((entry) => entry.issueId),
+      ),
+    [v1WorkingEntries],
+  );
 
   // Inbox zero: the bleeding m rises once, at the moment the last notification
   // leaves; opening an already-empty inbox shows it at rest. Archived and
   // filtered views are not inbox zero, so they never arm it.
-  const inboxZeroCount = tab !== "inbox" || hasActiveFilters || liveFailed ? -1 : visibleItems.length;
+  const inboxZeroCount =
+    tab !== "inbox" || hasActiveFilters || liveFailed
+      ? -1
+      : v1LiveSplit
+        ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+        : visibleItems.length;
   const [prevInboxZeroCount, setPrevInboxZeroCount] = useState(inboxZeroCount);
   const [inboxZeroRises, setInboxZeroRises] = useState(false);
   if (inboxZeroCount !== prevInboxZeroCount) {
@@ -475,6 +531,7 @@ export function InboxPage() {
     if (viewLoading || viewError || lookupLoading || lookupError) return;
     if (!selectedKey) return;
     if (selected) return;
+    if (v1WorkingIssueKeySet.has(selectedKey)) return;
     if (selectionFilteredOut) return;
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
@@ -492,6 +549,7 @@ export function InboxPage() {
     lookupError,
     selectedKey,
     selected,
+    v1WorkingIssueKeySet,
     selectionFilteredOut,
     replace,
     wsPaths,
@@ -864,9 +922,25 @@ export function InboxPage() {
     if (isSnoozedView) {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
+    if (v1LiveSplit) {
+      return [
+        ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
+        ...v1WorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
+      ];
+    }
     const source = isArchivedView ? (usesPageList ? visibleItems : archivedItems) : listedItems;
     return source.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id }));
-  }, [isSnoozedView, snoozed.rows, isArchivedView, usesPageList, visibleItems, archivedItems, listedItems]);
+  }, [
+    isSnoozedView,
+    snoozed.rows,
+    v1LiveSplit,
+    v1WorkingEntries,
+    isArchivedView,
+    usesPageList,
+    visibleItems,
+    archivedItems,
+    listedItems,
+  ]);
 
   const stepSelection = (direction: "next" | "prev") => {
     if (navigationTargets.length === 0) return;
@@ -1091,9 +1165,10 @@ export function InboxPage() {
         <V1InboxSplitList
           wsId={wsId}
           needsMeItems={v1LiveSplit.needsMe}
-          workingItems={v1LiveSplit.working}
+          workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           onSelect={handleSelect}
+          onSelectIssue={openFromList}
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           emptyLabel={
@@ -1217,9 +1292,13 @@ export function InboxPage() {
     </PageHeader>
   ) : null;
 
-  // The issue the detail shows: the open notification's, or on the Snoozed
-  // tab the snoozed issue itself.
-  const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
+  // The issue the detail shows: the open notification's, a subscribed active
+  // issue selected from the V1 Working shelf, or on the Snoozed tab the
+  // snoozed issue itself.
+  const detailIssueId =
+    isSnoozedView || (detailKey && v1WorkingIssueKeySet.has(detailKey))
+      ? detailKey || null
+      : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
     bar: (controls) =>

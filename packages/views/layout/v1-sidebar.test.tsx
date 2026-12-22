@@ -23,6 +23,7 @@ const navState = vi.hoisted(() => ({
     archived: boolean;
   }>,
   activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
+  subscribedIssueIds: [] as string[],
   quotaTone: "none" as "none" | "healthy" | "warning",
   globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
   isActivePinnedRoute: false,
@@ -82,12 +83,25 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
   };
 });
 
+vi.mock("@multica/core/issues/subscribed", () => ({
+  subscribedIssueIdsOptions: () => ({
+    queryKey: ["issue-subscribed"],
+    queryFn: async () => navState.subscribedIssueIds,
+    initialData: navState.subscribedIssueIds,
+  }),
+}));
+
 vi.mock("@multica/core/inbox/queries", () => ({
   useInboxUnreadCount: () => navState.inboxUnread,
   inboxListOptions: () => ({
     queryKey: ["inbox-list"],
     queryFn: async () => navState.inboxItems,
     initialData: navState.inboxItems,
+  }),
+  snoozedInboxOptions: () => ({
+    queryKey: ["inbox-snoozed"],
+    queryFn: async () => [],
+    initialData: [],
   }),
   deduplicateInboxItems: <T extends { archived?: boolean }>(items: readonly T[]) =>
     items.filter((item) => !item.archived),
