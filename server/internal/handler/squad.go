@@ -546,7 +546,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.LeaderID != nil && updated.LeaderID != squad.LeaderID {
 		var busy bool
-		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM chat_session c JOIN agent_task_queue t ON t.chat_session_id=c.id WHERE c.squad_id=$1 AND t.status IN ('queued','dispatched','running','waiting_local_directory'))`, squad.ID).Scan(&busy); err != nil || busy {
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM chat_session c JOIN agent_task_queue t ON t.chat_session_id=c.id WHERE c.squad_id=$1 AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory'))`, squad.ID).Scan(&busy); err != nil || busy {
 			writeError(w, 409, "finish or cancel pending squad chats before changing leader")
 			return
 		}

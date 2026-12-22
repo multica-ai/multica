@@ -1684,6 +1684,9 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	if len(classes) > 1 {
+		call.class = strings.Join(classes, ",")
+	}
 	if refusal := s.refuseCall(r.Context(), rn, agentApp, &call, policy, []any{rawMethod, rawTarget, rawPath, body}); refusal != nil {
 		status := http.StatusForbidden
 		code := "policy_blocked"

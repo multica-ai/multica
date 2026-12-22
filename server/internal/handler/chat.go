@@ -61,6 +61,10 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.AgentChat != "" || req.SquadID != "" {
+		if isMachineCredentialActor(r) {
+			writeError(w, 403, humanActorOnlyMessage)
+			return
+		}
 		if !h.multicaV1EnabledForRequest(r) || (req.AgentChat != "main" && req.AgentChat != "side") || req.ProjectID != nil {
 			writeError(w, http.StatusBadRequest, "invalid agent chat intent")
 			return

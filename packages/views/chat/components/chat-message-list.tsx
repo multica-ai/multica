@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ChatNotebook, NotebookButton } from "../../common/notebook";
 import { AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
@@ -1609,9 +1610,10 @@ function AssistantMessage({
   // without any text. Keep whatever tool/thinking timeline the run produced and
   // show a localized "no text reply" notice instead of an empty markdown block.
   const isNoResponse = message?.message_kind === "no_response";
-  const settledContent = message
-    ? canonicalAnswerText(message, transformContent)
-    : undefined;
+  const notebook = use(ChatNotebook);
+  const rawAnswer = message ? canonicalAnswerText(message, transformContent) : undefined;
+  const suggestion = notebook ? rawAnswer?.match(/^Experience: (.{1,240})$/m) : undefined;
+  const settledContent = suggestion && rawAnswer ? rawAnswer.replace(suggestion[0], "").trim() || rawAnswer : rawAnswer;
   // Empty persisted content is valid for attachment-only/no-response turns and
   // for legacy rows whose transcript is the only remaining text source. Only
   // a non-empty canonical answer replaces timeline text after settlement.
@@ -1680,6 +1682,9 @@ function AssistantMessage({
       ) : null}
       {message ? (
         <>
+          {notebook && suggestion?.[1] && (
+            <NotebookButton {...notebook} suggestion={suggestion[1]} />
+          )}
           <AttachmentList
             attachments={message.attachments}
             content={settledContent ?? message.content}

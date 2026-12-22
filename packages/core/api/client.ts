@@ -5072,7 +5072,11 @@ export class ApiClient {
       headers: workspaceHeader(workspace),
       body: change && JSON.stringify(change),
     });
-    return NotebookSchema.parse(raw);
+    const book = parseWithFallback<ReturnType<typeof NotebookSchema.parse> | null>(
+      raw, NotebookSchema, null, { endpoint: "/api/notebooks/:kind/:subject" },
+    );
+    if (!book) throw new Error("Invalid notebook response");
+    return book;
   }
 
   async createChatSession(

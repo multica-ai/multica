@@ -34,7 +34,15 @@ func (a autonomy) allows(category string) bool {
 	case "balanced":
 		return category == "internal"
 	case "full":
-		return category == "internal" || slices.Contains(a.Grants, category)
+		if category == "internal" {
+			return true
+		}
+		for _, risk := range strings.Split(category, ",") {
+			if !slices.Contains(a.Grants, risk) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -168,7 +176,7 @@ func (h *Handler) AppAutonomy(ctx context.Context, ws pgtype.UUID, t db.AgentTas
 	}
 	if strings.Contains(strings.ToLower(tool), "merge") {
 		class = "merge"
-	} else if class != "delete" && class != "share" {
+	} else if !strings.Contains(class, ",") && class != "delete" && class != "share" {
 		class = "send"
 	}
 	return h.permit(ctx, ws, t, user, class, tool, args)

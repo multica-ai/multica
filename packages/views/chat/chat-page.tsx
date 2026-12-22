@@ -38,7 +38,7 @@ import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { AgentMainChat } from "./components/agent-main-chat";
 import { agentMainHref } from "./agent-main-href";
-import { NotebookButton } from "../common/notebook";
+import { ChatNotebook, NotebookButton } from "../common/notebook";
 import { ChatPeekScope } from "./components/chat-peek-scope";
 
 /**
@@ -400,8 +400,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
           }
           directAction={v1Enabled && canChat ? <>
             {mainAction || (effectiveListCollapsed && sideAction)}
-            <NotebookButton kind={squadId ? "squad" : "agent"} subject={squadId ?? agent.id}
-              suggestion={c.messages?.findLast((m) => m.role === "assistant")?.content?.match(/^Experience: (.{1,240})$/m)?.[1]} />
+            <NotebookButton kind={squadId ? "squad" : "agent"} subject={squadId ?? agent.id} />
           </> : undefined}
           session={c.currentSession}
           agent={c.activeAgent}
@@ -416,8 +415,12 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
         </PageHeader>
       ) : null}
 
+      <ChatNotebook.Provider value={v1Enabled && canChat ? { kind: squadId ? "squad" : "agent", subject: squadId ?? agent.id } : null}>
       <ChatConversationBody
-        conversation={c.conversation}
+        conversation={squad && c.conversation.agent ? {
+          ...c.conversation,
+          agent: { ...c.conversation.agent, name: squad.name },
+        } : c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
         onNewChat={agent ? () => {
@@ -431,6 +434,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
             className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
           >
             <EmptyState
+              squadId={squadId}
               agent={squad && c.activeAgent ? { ...c.activeAgent, name: squad.name, description: squad.description } : c.activeAgent}
               hasSessions={c.sessions.length > 0}
               onPickPrompt={c.sendConversationStarter}
@@ -443,12 +447,13 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
             <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
           </CollapsibleSlot>
         }
-        inputProjects={c.projects}
+        inputProjects={squadId ? undefined : c.projects}
         inputProjectId={c.activeProjectId}
         inputProjectContextUnsupported={c.projectContextUnsupported}
-        onInputProjectChange={changeProjectContext}
+        onInputProjectChange={squadId ? undefined : changeProjectContext}
         inputIsProjectUpdating={c.isProjectUpdating}
       />
+      </ChatNotebook.Provider>
     </div>
   );
 

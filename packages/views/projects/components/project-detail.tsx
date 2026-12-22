@@ -30,6 +30,7 @@ import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
+import { NotebookButton } from "../../common/notebook";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
@@ -693,7 +694,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             tabs={projectTabs}
             menu={projectMenu}
             badge={archived ? <ArchivedProjectTag /> : undefined}
-            trailing={sidebarToggle}
+            trailing={<>
+              {!archived && <NotebookButton kind="project" subject={project.id} />}
+              {sidebarToggle}
+            </>}
           />
           {archived && (
             <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>

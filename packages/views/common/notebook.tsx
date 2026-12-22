@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useAuthStore } from "@multica/core/auth";
+import { createContext, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
@@ -25,6 +27,11 @@ type Props = {
   suggestion?: string;
 };
 
+export const ChatNotebook = createContext<{
+  kind: "agent" | "squad";
+  subject: string;
+} | null>(null);
+
 export function NotebookButton(props: Props) {
   const enabled = useAppShell()?.v1Enabled;
   return enabled ? <Book key={props.kind + props.subject} {...props} /> : null;
@@ -34,25 +41,33 @@ function Book({ kind, subject, suggestion }: Props) {
   const { t } = useT("chat");
   const ws = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const { push } = useNavigation();
+  const { push, searchParams } = useNavigation();
+  const linked = kind === "personal" ? searchParams.get("memory") : null;
   const [tab, setTab] = useState<"notes" | "autonomy" | "devices">("notes");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!linked);
   const [draft, setDraft] = useState<{ id?: string; body: string }>();
   const client = useQueryClient();
-  const queryKey = ["notebook", ws, kind, subject];
+  const viewer = useAuthStore((s) => s.user?.id);
+  const queryKey = ["notebook", viewer, ws, kind, subject];
   const query = useQuery({
     queryKey,
     enabled: open && !!ws,
-    queryFn: () => api.notebook(ws, kind, subject),
+    queryFn: () => api.notebook({ workspaceId: ws }, kind, subject),
     gcTime: 0,
     refetchInterval: open && tab !== "notes" ? 10000 : false,
   });
   const data = query.data;
   const change = useMutation({
     mutationFn: (c: Record<string, unknown>) =>
-      api.notebook(ws, kind, subject, c),
+      api.notebook({ workspaceId: ws }, kind, subject, c),
     onSuccess: (next, c) => {
       client.setQueryData(queryKey, next);
+      if (c.action === "devices") {
+        void client.invalidateQueries({ queryKey: workspaceKeys.agents(ws) });
+        void client.invalidateQueries({
+          queryKey: workspaceKeys.agent(ws, subject),
+        });
+      }
       if (c.action === "save" || c.action === "delete") setDraft(undefined);
     },
   });
@@ -68,7 +83,14 @@ function Book({ kind, subject, suggestion }: Props) {
   const source = data?.notes.find((n) => n.id === draft?.id);
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          setOpen(true);
+          if (suggestion) setDraft({ body: suggestion });
+        }}
+      >
         {suggestion
           ? t(($) => $.notes.suggestion)
           : kind === "agent"
@@ -174,7 +196,8 @@ function Book({ kind, subject, suggestion }: Props) {
                             disabled={change.isPending}
                             onClick={() => {
                               const next = order.slice();
-                              next.splice(i,1); next.splice(i-1,0,d.id);
+                              next.splice(i, 1);
+                              next.splice(i - 1, 0, d.id);
                               route(next);
                             }}
                           >
@@ -349,7 +372,7 @@ function Book({ kind, subject, suggestion }: Props) {
                     )}
                 </div>
               )}
-              {draft && (
+              {draft && data.editable && (
                 <form
                   className="space-y-3"
                   onSubmit={(e) => {
@@ -428,17 +451,22 @@ function Book({ kind, subject, suggestion }: Props) {
                     {t(($) => $.notes.empty)}
                   </p>
                 )}
-                {data.notes.map((n) => (
-                  <button
-                    type="button"
-                    key={n.id}
-                    className="block w-full rounded-md px-2 py-2.5 text-left break-words enabled:hover:bg-muted"
-                    disabled={!data.editable || !!draft}
-                    onClick={() => setDraft(n)}
-                  >
-                    {n.body}
-                  </button>
-                ))}
+                {[...data.notes]
+                  .sort(
+                    (a, b) => Number(b.id === linked) - Number(a.id === linked),
+                  )
+                  .map((n) => (
+                    <button
+                      type="button"
+                      key={n.id}
+                      aria-current={linked === n.id}
+                      className="aria-[current=true]:bg-muted block w-full rounded-md px-2 py-2.5 text-left break-words enabled:hover:bg-muted"
+                      disabled={!data.editable || !!draft}
+                      onClick={() => setDraft(n)}
+                    >
+                      {n.body}
+                    </button>
+                  ))}
               </div>
             </>
           )}
