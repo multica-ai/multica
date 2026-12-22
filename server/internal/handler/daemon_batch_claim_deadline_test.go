@@ -271,3 +271,88 @@ func TestClaimTasksByRuntime_ChatRecoversAfterRepeatedInputFailures(t *testing.T
 		t.Fatalf("successful chat delivery was duplicated: %+v", duplicate)
 	}
 }
+
+// reboundAgentDB moves an agent to another runtime just before the claim loads
+// it, so the server rejects that agent's claimed task.
+type reboundAgentDB struct {
+	db.DBTX
+	agent  pgtype.UUID
+	rebind func()
+}
+
+func (d *reboundAgentDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if d.rebind != nil && strings.Contains(query, "-- name: GetAgent :one") && args[0] == d.agent {
+		d.rebind()
+		d.rebind = nil
+	}
+	return d.DBTX.QueryRow(ctx, query, args...)
+}
+
+// blockedErrorCommentDB blocks a rejected task's error comment until its
+// context ends. A context that outlives limit is reported, not waited for.
+type blockedErrorCommentDB struct {
+	db.DBTX
+	limit             time.Time
+	blocked, overruns bool
+}
+
+func (d *blockedErrorCommentDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if !strings.Contains(query, "-- name: CreateComment :one") {
+		return d.DBTX.QueryRow(ctx, query, args...)
+	}
+	d.blocked = true
+	if deadline, ok := ctx.Deadline(); !ok || deadline.After(d.limit) {
+		d.overruns = true
+		return errRow{err: context.DeadlineExceeded}
+	}
+	<-ctx.Done()
+	return errRow{err: ctx.Err()}
+}
+
+// One task is ready and the next is rejected. Writing the rejection's error
+// comment is slow, but it must stay inside the claim's own deadline, or the
+// ready task misses the daemon's request timeout too.
+func TestClaimTasksByRuntime_SlowRejectionKeepsReadyTaskOnTime(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	runtimeID := createClaimReclaimRuntime(t, ctx, "Slow rejection runtime")
+	otherRuntimeID := createClaimReclaimRuntime(t, ctx, "Slow rejection other runtime")
+	readyAgent, readyIssue := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Ready claim")
+	readyTask := seedQueuedIssueTask(t, ctx, readyAgent, runtimeID, readyIssue)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET priority = 100 WHERE id = $1`, readyTask)
+	rejectedAgent, rejectedIssue := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Rejected claim")
+	rejectedTask := seedQueuedIssueTask(t, ctx, rejectedAgent, runtimeID, rejectedIssue)
+
+	h := *testHandler
+	h.Queries = db.New(&reboundAgentDB{DBTX: testPool, agent: parseUUID(rejectedAgent), rebind: func() {
+		dbfx.Exec(t, `UPDATE agent SET runtime_id = $1 WHERE id = $2`, otherRuntimeID, rejectedAgent)
+	}})
+	start := time.Now()
+	commentDB := &blockedErrorCommentDB{DBTX: testPool, limit: start.Add(protocol.DaemonBatchClaimRequestTimeout)}
+	h.TaskService = service.NewTaskService(db.New(commentDB), testPool, testHandler.TaskService.Hub, testHandler.TaskService.Bus)
+
+	var response batchClaimResponse
+	testutil.Call(t, h.ClaimTasksByRuntime, batchClaimRequest(testWorkspaceID, []string{runtimeID}, 2, "")).Want(http.StatusOK).JSON(&response)
+	elapsed := time.Since(start)
+
+	if !commentDB.blocked {
+		t.Fatal("the rejected task's error comment was never attempted")
+	}
+	if commentDB.overruns {
+		t.Error("the rejected task's error comment may outlive the daemon's claim request")
+	}
+	if elapsed >= protocol.DaemonBatchClaimRequestTimeout {
+		t.Errorf("claim took %s, want less than %s", elapsed, protocol.DaemonBatchClaimRequestTimeout)
+	}
+	if len(response.Tasks) != 1 || response.Tasks[0].ID != readyTask || response.Tasks[0].AuthToken == "" {
+		t.Errorf("claimed tasks = %+v, want only the ready task %s", response.Tasks, readyTask)
+	}
+	if got := taskStatusOf(t, readyTask); got != "dispatched" {
+		t.Errorf("ready task status = %q, want dispatched", got)
+	}
+	if got := taskStatusOf(t, rejectedTask); got != "failed" {
+		t.Errorf("rejected task status = %q, want failed", got)
+	}
+}

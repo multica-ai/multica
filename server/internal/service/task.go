@@ -5994,7 +5994,20 @@ func (s *TaskService) FailTask(ctx context.Context, taskID pgtype.UUID, errMsg, 
 // CompleteTaskWithTransition. The bool is false for an idempotent replay that
 // observed an already-terminal row.
 func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
-	return s.failTaskWithTransition(ctx, taskID, report, nil)
+	return s.failTaskWithTransition(ctx, taskID, report, nil, false)
+}
+
+// failureFollowUpTimeout bounds the work that follows a reported failure once
+// the daemon that reported it may be gone.
+const failureFollowUpTimeout = 2 * time.Minute
+
+// FailReportedTask is FailTaskWithTransition for a failure reported by the
+// daemon. Its save still stops with ctx, but the work after the save does not:
+// a repeated report changes nothing, so an error comment or hand-off skipped
+// there would never be made. Callers with a deadline of their own, such as a
+// claim that must answer in time, use the other entry points.
+func (s *TaskService) FailReportedTask(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
+	return s.failTaskWithTransition(ctx, taskID, report, nil, true)
 }
 
 // FailClaimedTask fails a task a claim handler rejected before launch, fenced
@@ -6004,14 +6017,11 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string) (*db.AgentTaskQueue, error) {
 	failed, _, err := s.failTaskWithTransition(ctx, task.ID, protocol.TaskFailRequest{
 		Error: errMsg, FailureReason: failureReason,
-	}, claimGenerationOf(task))
+	}, claimGenerationOf(task), false)
 	return failed, err
 }
 
-// failureFollowUpTimeout bounds the work that follows a saved failure.
-const failureFollowUpTimeout = 2 * time.Minute
-
-func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
+func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence, detachAfterSave bool) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
 	// text we will actually persist (GH #7098). Kept at the service boundary
@@ -6415,10 +6425,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		return nil, false, fmt.Errorf("fail task: %w", err)
 	}
 
-	// The failure is saved and a repeated report changes nothing, so its error
-	// comment, hand-off and notices must not stop when the caller disconnects.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureFollowUpTimeout)
-	defer cancel()
+	if detachAfterSave {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), failureFollowUpTimeout)
+		defer cancel()
+	}
 
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
