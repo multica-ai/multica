@@ -433,6 +433,8 @@ Na página do Qoder Cloud Agents, administradores podem editar a conexão e os r
 
 Execuções além do limite de concorrência aguardam na fila. Uma continuação na mesma tarefa retoma a sessão anterior do agente no Qoder quando ela estiver ociosa. Um agente pode definir um repositório padrão, usado quando o projeto da tarefa não tiver nenhum. O agente recebe instruções para enviar um branch com o identificador da tarefa e colocar esse identificador como prefixo no título do pull request, para que o pull request fique vinculado à tarefa.
 
+Excluir uma tarefa ou um chat arquiva as sessões do Qoder criadas por suas execuções; o servidor faz essa limpeza de forma assíncrona e tenta novamente em caso de falhas temporárias.
+
 Esta primeira versão suporta execuções de tarefas, chat, líderes de squad, criação de tarefas com agente, relato de progresso, cancelamento e recuperação a partir de um diário de execução persistido. Configure modelos, ferramentas e skills no Qoder. Arquivos e imagens anexados a tarefas e mensagens de chat chegam à sessão, incluindo PDFs e documentos do Office, até 5 MB por arquivo; arquivos maiores não são encaminhados, e o agente é avisado de que eles existem. Diretórios locais e criação de agentes no Qoder Cloud Agents a partir do Multica não são suportados. A página Runtimes separa runtimes remotos de computadores conectados. No chat, arquivos que o agente entrega com DeliverArtifacts, de até 10 MB cada, são anexados à resposta dele.
 
 Para configuração de ponte standalone e limitações operacionais, veja o [README do runtime Qoder](https://github.com/multica-ai/multica/blob/main/server/cmd/qoder-runtime/README.md).

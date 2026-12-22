@@ -102,6 +102,18 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 		return out, ChatDeleteStepError{"failed to capture channel reaction targets", err}
 	}
 
+	// chat_session_id is cleared when the tasks detach below, so the run rows
+	// cannot be traced back to this chat afterwards. Queue every session the
+	// chat ever used (not only the active runs cancelled above) while the link
+	// still exists.
+	qoderSessions, err := qtx.ListQoderSessionIDsByChatSession(ctx, session.ID)
+	if err != nil {
+		return out, ChatDeleteStepError{"failed to list Qoder sessions", err}
+	}
+	if err := EnqueueQoderSessionCleanup(ctx, qtx, session.WorkspaceID, "chat_delete", qoderSessions); err != nil {
+		return out, ChatDeleteStepError{"failed to queue Qoder session cleanup", err}
+	}
+
 	// The session's runs outlive it with chat_session_id cleared, and that
 	// column is what keeps a private chat's result and error out of everyone
 	// else's task lists. Clear their content and logs while it still links;
