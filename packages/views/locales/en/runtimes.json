@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} running",
     "running_chip_other": "· {{count}} running",
     "queued_chip_one": "· {{count}} queued",
-    "queued_chip_other": "· {{count}} queued"
+    "queued_chip_other": "· {{count}} queued",
+    "registration_error_title": "Custom runtime failed to register",
+    "registration_error_hint": "Verify the command is installed and available on this machine's PATH (or use an absolute path), then edit the custom runtime or restart the daemon."
   },
   "detail_page": {
     "not_found_title": "Runtime not found",

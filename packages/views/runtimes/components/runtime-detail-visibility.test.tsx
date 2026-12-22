@@ -541,6 +541,34 @@ describe("RuntimeDetail visibility section", () => {
       within(screen.getByRole("banner")).queryByRole("button", { name: "More actions" }),
     ).not.toBeInTheDocument();
   });
+
+  it("surfaces custom runtime registration failure reason, command, and status on the detail page", () => {
+    renderDetail(
+      makeRuntime({
+        profile_id: "profile-1",
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason:
+            'command "missing-codex" not found on PATH',
+          command_name: "missing-codex",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Custom runtime failed to register");
+    expect(alert).toHaveTextContent('command "missing-codex" not found on PATH');
+    expect(alert).toHaveTextContent("missing-codex");
+    expect(alert).toHaveTextContent(/Verify the command is installed/);
+    // Shown in both the header badge and the Properties panel Status row.
+    expect(screen.getAllByText("Registration error")).toHaveLength(2);
+  });
+
+  it("does not render a registration error alert for healthy runtimes", () => {
+    renderDetail(makeRuntime({ status: "online", metadata: {} }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 async function openDeleteItem() {

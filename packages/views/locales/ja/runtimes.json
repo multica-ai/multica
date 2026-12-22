@@ -270,7 +270,9 @@
     "toast_deleted": "ランタイムを削除しました",
     "toast_delete_failed": "ランタイムを削除できませんでした",
     "running_chip_other": "· 実行中 {{count}} 件",
-    "queued_chip_other": "· キュー待ち {{count}} 件"
+    "queued_chip_other": "· キュー待ち {{count}} 件",
+    "registration_error_title": "カスタムランタイムの登録に失敗しました",
+    "registration_error_hint": "コマンドがこのマシンにインストールされ PATH に含まれているか確認するか（または絶対パスを使用）、カスタムランタイムを編集して Daemon を再起動してください。"
   },
   "detail_page": {
     "not_found_title": "ランタイムが見つかりません",

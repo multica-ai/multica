@@ -270,7 +270,9 @@
     "toast_deleted": "런타임을 삭제했습니다",
     "toast_delete_failed": "런타임을 삭제하지 못했습니다",
     "running_chip_other": "· 실행 중 {{count}}개",
-    "queued_chip_other": "· 대기 중 {{count}}개"
+    "queued_chip_other": "· 대기 중 {{count}}개",
+    "registration_error_title": "사용자 지정 런타임 등록에 실패했습니다",
+    "registration_error_hint": "명령이 이 머신에 설치되어 PATH에서 찾을 수 있는지 확인하거나(또는 절대 경로 사용) 사용자 지정 런타임을 편집한 뒤 Daemon을 다시 시작하세요."
   },
   "detail_page": {
     "not_found_title": "런타임을 찾을 수 없습니다",
