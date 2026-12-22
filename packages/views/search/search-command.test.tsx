@@ -537,18 +537,24 @@ describe("SearchCommand", () => {
     });
 
     it("does not ask for the autopilot, skill or doc lists the server refuses it (MUL-9883)", async () => {
-      const user = userEvent.setup();
-      renderSearch();
-      await user.type(input(), "a");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        renderSearch();
+        fireEvent.change(input(), { target: { value: "a" } });
 
-      // Past the doc search debounce, so a request would have gone out.
-      await act(() => new Promise((resolve) => setTimeout(resolve, DOC_SEARCH_DEBOUNCE_MS + 100)));
-      expect(api("searchDocs")).not.toHaveBeenCalled();
+        // Past the doc search debounce, so a request would have gone out.
+        await act(async () => {
+          vi.advanceTimersByTime(DOC_SEARCH_DEBOUNCE_MS + 100);
+        });
+        expect(api("searchDocs")).not.toHaveBeenCalled();
 
-      expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+        expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("drops Change status and New issue from a project's context commands", () => {

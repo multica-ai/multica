@@ -1,6 +1,4 @@
-// The assignee picker's Recent group and per-group order: ranked from this
-// user's local pick queue (core's assignee-picks-store), fed by manual picks.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -9,42 +7,71 @@ import {
   useAssigneePicksStore,
   type AssigneePick,
 } from "@multica/core/issues/stores/assignee-picks-store";
-import { AssigneePicker } from "./assignee-picker";
+import { AssigneePicker, canAssignAgent } from "./assignee-picker";
 
-const MEMBERS = [
+const WORKSPACE_GRANT = [{ target_type: "workspace", target_id: "workspace-1" }];
+const MEMBER_GRANT = [{ target_type: "member", target_id: "user-1" }];
+
+const DEFAULT_MEMBERS = [
   { user_id: "user-1", name: "Ada Lovelace", role: "member" },
   { user_id: "user-2", name: "Grace Hopper", role: "member" },
 ];
-const AGENTS = [
-  { id: "agent-1", name: "Builder", archived_at: null, visibility: "workspace" },
-  { id: "agent-2", name: "Retired", archived_at: "2026-01-01T00:00:00Z", visibility: "workspace" },
+const DEFAULT_AGENTS = [
+  {
+    id: "agent-1",
+    name: "Builder",
+    owner_id: "user-1",
+    permission_mode: "public_to",
+    invocation_targets: WORKSPACE_GRANT,
+    runtime_id: "rt-1",
+    archived_at: null,
+    visibility: "workspace",
+  },
+  {
+    id: "agent-2",
+    name: "Retired",
+    owner_id: "user-1",
+    permission_mode: "public_to",
+    invocation_targets: WORKSPACE_GRANT,
+    runtime_id: "rt-1",
+    archived_at: "2026-01-01T00:00:00Z",
+    visibility: "workspace",
+  },
 ];
-const SQUADS = [{ id: "squad-1", name: "Platform", archived_at: null, leader_id: "agent-1" }];
+const DEFAULT_SQUADS = [
+  { id: "squad-1", name: "Platform", archived_at: null, leader_id: "agent-1" },
+];
 
-const SCOPE = "user-1:workspace-1";
-
-/** Seed the queue: each `[pick, n]` is appended n times, in order. */
-function seed(...entries: [AssigneePick, number][]) {
-  const queue = entries.flatMap(([pick, n]) => Array.from({ length: n }, () => pick));
-  useAssigneePicksStore.setState({ byScope: { [SCOPE]: queue } });
-}
-
-const queue = () => useAssigneePicksStore.getState().byScope[SCOPE] ?? [];
+const fixture = vi.hoisted(() => ({
+  members: [] as Array<Record<string, unknown>>,
+  agents: [] as Array<Record<string, unknown>>,
+  squads: [] as Array<Record<string, unknown>>,
+}));
 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: ({ queryKey }: { queryKey: string[] }) => {
-    if (queryKey[0] === "members") return { data: MEMBERS };
-    if (queryKey[0] === "agents") return { data: AGENTS };
-    if (queryKey[0] === "squads") return { data: SQUADS };
+    if (queryKey[0] === "members") return { data: fixture.members };
+    if (queryKey[0] === "agents") return { data: fixture.agents };
+    if (queryKey[0] === "squads") return { data: fixture.squads };
     return { data: [] };
   },
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
-vi.mock("@multica/core/auth", () => ({ useAuthStore: () => ({ id: "user-1" }) }));
-vi.mock("@multica/core/agents", () => ({ isAgentRuntimeBound: () => true }));
-vi.mock("@multica/core/permissions", () => ({
-  canAssignAgentToIssue: () => ({ allowed: true }),
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "user-1" } };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
+      { getState: () => state },
+    ),
+  };
+});
+vi.mock("@multica/core/agents", () => ({
+  isAgentRuntimeBound: (a: { runtime_id: string | null }) => !!a.runtime_id,
+}));
+vi.mock("@multica/core/permissions", async () => ({
+  canAssignAgentToIssue: (await import("@multica/core/permissions/rules")).canAssignAgentToIssue,
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Ada Lovelace" }),
@@ -57,6 +84,15 @@ vi.mock("@multica/core/workspace/queries", () => ({
 vi.mock("../../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
 }));
+
+const SCOPE = "user-1:workspace-1";
+
+function seed(...entries: [AssigneePick, number][]) {
+  const queue = entries.flatMap(([pick, n]) => Array.from({ length: n }, () => pick));
+  useAssigneePicksStore.setState({ byScope: { [SCOPE]: queue } });
+}
+
+const queue = () => useAssigneePicksStore.getState().byScope[SCOPE] ?? [];
 
 type PickerProps = Partial<React.ComponentProps<typeof AssigneePicker>>;
 
@@ -79,7 +115,6 @@ function renderPicker(onUpdate: () => void = () => {}, props: PickerProps = {}) 
   return render(picker(onUpdate, props));
 }
 
-/** Row names inside a labelled section, in display order. */
 function sectionRows(label: string): string[] {
   const section = screen.getByText(label).parentElement as HTMLElement;
   return Array.from(section.querySelectorAll("[data-picker-item]")).map(
@@ -87,7 +122,6 @@ function sectionRows(label: string): string[] {
   );
 }
 
-/** Row names inside the Recent section, in display order. */
 async function recentRows(): Promise<string[]> {
   const label = await screen.findByText("Recent");
   const section = label.parentElement as HTMLElement;
@@ -96,8 +130,116 @@ async function recentRows(): Promise<string[]> {
   );
 }
 
+describe("AssigneePicker unpickable actors", () => {
+  const HIDDEN_MEMBERS = [{ user_id: "user-1", name: "Ada Lovelace", role: "member" }];
+  const HIDDEN_AGENTS = [
+    {
+      id: "agent-shared",
+      name: "Shared",
+      owner_id: "user-2",
+      permission_mode: "public_to",
+      invocation_targets: WORKSPACE_GRANT,
+      runtime_id: "rt-1",
+      archived_at: null,
+      visibility: "workspace",
+    },
+    {
+      id: "agent-mine",
+      name: "Mine",
+      owner_id: "user-1",
+      permission_mode: "private",
+      invocation_targets: [],
+      runtime_id: "rt-1",
+      archived_at: null,
+      visibility: "private",
+    },
+    {
+      id: "agent-theirs",
+      name: "Theirs",
+      owner_id: "user-2",
+      permission_mode: "private",
+      invocation_targets: [],
+      runtime_id: "rt-1",
+      archived_at: null,
+      visibility: "private",
+    },
+    {
+      id: "agent-granted",
+      name: "Granted",
+      owner_id: "user-2",
+      permission_mode: "public_to",
+      invocation_targets: MEMBER_GRANT,
+      runtime_id: "rt-1",
+      archived_at: null,
+      visibility: "private",
+    },
+    {
+      id: "agent-unbound",
+      name: "Unbound",
+      owner_id: "user-2",
+      permission_mode: "public_to",
+      invocation_targets: WORKSPACE_GRANT,
+      runtime_id: null,
+      archived_at: null,
+      visibility: "workspace",
+    },
+  ];
+  const HIDDEN_SQUADS = [
+    { id: "squad-ok", name: "Runnable Squad", archived_at: null, leader_id: "agent-shared" },
+    { id: "squad-stuck", name: "Stuck Squad", archived_at: null, leader_id: "agent-unbound" },
+    { id: "squad-private", name: "Private Squad", archived_at: null, leader_id: "agent-theirs" },
+  ];
+  const PICKS: AssigneePick[] = [
+    ...Array.from({ length: 9 }, () => ({ type: "agent" as const, id: "agent-theirs" })),
+    ...Array.from({ length: 8 }, () => ({ type: "squad" as const, id: "squad-stuck" })),
+    { type: "agent" as const, id: "agent-shared" },
+  ];
+
+  beforeEach(() => {
+    fixture.members = HIDDEN_MEMBERS;
+    fixture.agents = HIDDEN_AGENTS;
+    fixture.squads = HIDDEN_SQUADS;
+  });
+
+  afterEach(() => {
+    HIDDEN_MEMBERS[0]!.role = "member";
+  });
+
+  it("hides agents and squads the user cannot assign, including from Recent", async () => {
+    useAssigneePicksStore.setState({ byScope: { [SCOPE]: PICKS } });
+    renderPicker();
+
+    await screen.findByText("Agents");
+    expect(sectionRows("Agents")).toEqual(["Shared", "Mine", "Granted"]);
+    expect(sectionRows("Squads")).toEqual(["Runnable Squad"]);
+    expect(sectionRows("Recent")).toEqual(["Shared"]);
+    expect(screen.queryByText("Theirs")).toBeNull();
+    expect(screen.queryByText("Unbound")).toBeNull();
+    expect(screen.queryByText("Stuck Squad")).toBeNull();
+    expect(screen.queryByText("Private Squad")).toBeNull();
+  });
+
+  it("offers a guest no agent or squad, not even one it owns or was granted (MUL-9877)", async () => {
+    HIDDEN_MEMBERS[0]!.role = "guest";
+    useAssigneePicksStore.setState({ byScope: { [SCOPE]: PICKS } });
+    renderPicker();
+
+    await screen.findByText("Ada Lovelace");
+    for (const name of ["Shared", "Mine", "Granted", "Runnable Squad"]) {
+      expect(screen.queryByText(name)).toBeNull();
+    }
+    for (const agent of HIDDEN_AGENTS) {
+      expect(canAssignAgent(agent as never, "user-1", "guest")).toBe(false);
+    }
+    expect(canAssignAgent(HIDDEN_AGENTS[1] as never, "user-1", "member")).toBe(true);
+  });
+});
+
 describe("AssigneePicker Recent group", () => {
   beforeEach(() => {
+    fixture.members = DEFAULT_MEMBERS;
+    fixture.agents = DEFAULT_AGENTS;
+    fixture.squads = DEFAULT_SQUADS;
     useAssigneePicksStore.setState({ byScope: {} });
   });
 
@@ -117,22 +259,20 @@ describe("AssigneePicker Recent group", () => {
     renderPicker();
 
     expect(await recentRows()).toEqual(["Platform", "Builder", "Ada Lovelace"]);
-    // Recent sits between the Unassigned row and Members.
     const follows = (a: Node, b: Node) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const unassignedRow = screen.getAllByText("Unassigned").at(-1)!;
     const recentLabel = screen.getByText("Recent");
     expect(follows(unassignedRow, recentLabel)).toBe(true);
     expect(follows(recentLabel, screen.getByText("Members"))).toBe(true);
-    // The same actors still appear in their own groups.
     expect(screen.getAllByText("Platform")).toHaveLength(2);
   });
 
   it("skips archived and removed actors, letting the next one move up", async () => {
     seed(
-      [{ type: "agent", id: "agent-2" }, 10], // archived
-      [{ type: "member", id: "user-gone" }, 8], // removed
-      [{ type: "squad", id: "squad-gone" }, 7], // deleted
+      [{ type: "agent", id: "agent-2" }, 10],
+      [{ type: "member", id: "user-gone" }, 8],
+      [{ type: "squad", id: "squad-gone" }, 7],
       [{ type: "member", id: "user-2" }, 3],
     );
     renderPicker();
@@ -194,11 +334,9 @@ describe("AssigneePicker Recent group", () => {
     const { rerender } = renderPicker(onUpdate);
 
     await screen.findByText("Members");
-    // Unassigned, then Ada Lovelace.
     await user.click(screen.getByPlaceholderText("Assign to..."));
     await user.keyboard("{ArrowDown}{ArrowDown}");
 
-    // A pick from another picker lands and Recent is inserted above Members.
     act(() => seed([{ type: "agent", id: "agent-1" }, 4]));
     rerender(picker(onUpdate));
     await screen.findByText("Recent");
@@ -210,6 +348,9 @@ describe("AssigneePicker Recent group", () => {
 
 describe("AssigneePicker pick recording", () => {
   beforeEach(() => {
+    fixture.members = DEFAULT_MEMBERS;
+    fixture.agents = DEFAULT_AGENTS;
+    fixture.squads = DEFAULT_SQUADS;
     useAssigneePicksStore.setState({ byScope: {} });
   });
 
@@ -218,7 +359,6 @@ describe("AssigneePicker pick recording", () => {
     renderPicker();
 
     await user.click(await screen.findByText("Builder"));
-    // Now listed twice: in Recent and under Agents.
     await user.click(screen.getAllByText("Builder").at(-1)!);
     expect(queue()).toEqual([
       { type: "agent", id: "agent-1" },
@@ -262,6 +402,9 @@ describe("AssigneePicker search keyboard defaults", () => {
   const SEARCH_PLACEHOLDER = "Assign to...";
 
   beforeEach(() => {
+    fixture.members = DEFAULT_MEMBERS;
+    fixture.agents = DEFAULT_AGENTS;
+    fixture.squads = DEFAULT_SQUADS;
     useAssigneePicksStore.setState({ byScope: {} });
   });
 
