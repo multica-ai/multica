@@ -58,7 +58,7 @@ test("skips views tests when only unit tests inside sibling packages (core/ui/pl
   assert.equal(plan.reason, "dep-tests-only");
 });
 
-test("real locale consumer scanner scopes docs/skills and fails closed on common", () => {
+test("real locale consumer scanner scopes docs/skills, includes ru/mcp locale guards, and fails closed on common", () => {
   const viewsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../packages/views");
   const scanner = scanLocaleConsumers(viewsDir);
 
@@ -70,17 +70,26 @@ test("real locale consumer scanner scopes docs/skills and fails closed on common
   assert.equal(commonPlan.mode, "full");
   assert.match(commonPlan.reason, /^high-fanout-locale:en\/common\.json:/);
 
-  const zhPlan = planViewsPrRun(["packages/views/locales/zh-Hans/docs.json"], scanner);
-  assert.equal(zhPlan.mode, "direct-tests");
-  assert.ok(zhPlan.relatedFiles.includes("test/i18n.test.ts"));
+  const ruPlan = planViewsPrRun(["packages/views/locales/ru/settings.json"], scanner);
+  assert.equal(ruPlan.mode, "direct-tests");
+  assert.ok(ruPlan.relatedFiles.includes("locales/russian-plurals.test.ts"));
+  assert.ok(ruPlan.relatedFiles.includes("test/i18n.test.ts"));
+
+  const zhAgentsPlan = planViewsPrRun(["packages/views/locales/zh-Hans/agents.json"], scanner);
+  assert.equal(zhAgentsPlan.mode, "direct-tests");
+  assert.ok(zhAgentsPlan.relatedFiles.includes("locales/mcp.test.ts"));
+  assert.ok(zhAgentsPlan.relatedFiles.includes("test/i18n.test.ts"));
 });
 
-test("ignores unrelated packages/ee components but guards packages/ee/index.ts and EE locales", () => {
-  const unrelated = planViewsPrRun([
+test("skips views tests for unrelated packages/ee files and guards packages/ee/index.ts and EE locales", () => {
+  for (const eeFile of [
     "packages/ee/secret-scanning/components.tsx",
-  ]);
-  assert.equal(unrelated.mode, "full");
-  assert.equal(unrelated.reason, "turbo-cache-eligible");
+    "packages/ee/secret-scanning/secret-scanning.test.tsx",
+  ]) {
+    const unrelated = planViewsPrRun([eeFile]);
+    assert.equal(unrelated.mode, "skip", `expected skip for ${eeFile}`);
+    assert.equal(unrelated.reason, "ee-non-views-only");
+  }
 
   const withViewsEdit = planViewsPrRun([
     "packages/ee/secret-scanning/components.tsx",
@@ -88,6 +97,12 @@ test("ignores unrelated packages/ee components but guards packages/ee/index.ts a
   ]);
   assert.equal(withViewsEdit.mode, "related");
   assert.deepEqual(withViewsEdit.relatedFiles, ["chat/components/stick-to-bottom.ts"]);
+
+  const withEeGuard = planViewsPrRun([
+    "packages/ee/secret-scanning/components.tsx",
+    "packages/ee/index.ts",
+  ]);
+  assert.equal(withEeGuard.mode, "guards-only");
 
   for (const guardFile of [
     "packages/ee/index.ts",
@@ -104,6 +119,8 @@ test("scopes English locale JSON edits to namespace consumers and fails closed o
   assert.deepEqual(docsPlan.relatedFiles, [
     "docs/docs-page.test.tsx",
     "docs/docs-page.tsx",
+    "locales/mcp.test.ts",
+    "locales/russian-plurals.test.ts",
     "test/i18n.test.ts",
   ]);
 
@@ -112,10 +129,12 @@ test("scopes English locale JSON edits to namespace consumers and fails closed o
   assert.match(commonPlan.reason, /^high-fanout-locale:en\/common\.json:/);
 });
 
-test("scopes non-English locale JSON edits to direct locale tests plus guards", () => {
+test("scopes non-English locale JSON edits to direct locale tests plus locale guards", () => {
   const plan = planViewsPrRun(["packages/views/locales/zh-Hans/docs.json"], stubScanner);
   assert.equal(plan.mode, "direct-tests");
   assert.deepEqual(plan.relatedFiles, [
+    "locales/mcp.test.ts",
+    "locales/russian-plurals.test.ts",
     "locales/zh-Hans-check.test.tsx",
     "test/i18n.test.ts",
   ]);

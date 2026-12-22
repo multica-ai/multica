@@ -21,6 +21,12 @@ export const STATIC_GUARD_TESTS = [
   "rich-content/package-exports.test.ts",
 ];
 
+export const LOCALE_GUARD_TESTS = [
+  "locales/mcp.test.ts",
+  "locales/russian-plurals.test.ts",
+  "test/i18n.test.ts",
+];
+
 const MAX_CHANGED_SOURCE_FILES = 30;
 const MAX_LOCALE_CONSUMER_FILES = 120;
 const VIEWS_SOURCE_EXT = /\.(?:ts|tsx|js|jsx)$/;
@@ -99,7 +105,10 @@ export function scanLocaleConsumers(viewsDir) {
         rel: relative(viewsDir, fullPath).replaceAll("\\", "/"),
         src: readFileSync(fullPath, "utf8"),
       }))
-      .filter(({ rel }) => !rel.startsWith("locales/"));
+      // Skip locale barrel/registration source files (`locales/index.ts`,
+      // `locales/en.ts`, etc.), while keeping `locales/*.test.ts` so domain
+      // locale tests (e.g. russian-plurals, mcp) are discovered automatically.
+      .filter(({ rel }) => !rel.startsWith("locales/") || TEST_FILE_RE.test(rel));
     return cachedFiles;
   }
 
@@ -130,7 +139,7 @@ export function scanLocaleConsumers(viewsDir) {
     findNonEnLocaleTests(locale) {
       const escaped = escapeRegExp(locale);
       const localeRefRe = new RegExp(`["'\`]${escaped}["'\`]|locales/${escaped}/|from\\s+["'](?:\\.\\.\\/)+locales["']`);
-      const matched = ["test/i18n.test.ts"];
+      const matched = [...LOCALE_GUARD_TESTS];
       for (const { rel, src } of getFiles()) {
         if (!TEST_FILE_RE.test(rel)) continue;
         if (localeRefRe.test(src)) {
@@ -160,6 +169,7 @@ export function planViewsPrRun(
   let changedSourceCount = 0;
   let touchesGuardInput = false;
   let hasIgnoredDepTest = false;
+  let hasIgnoredEeFile = false;
 
   for (const raw of changedFiles) {
     const file = raw.trim();
@@ -182,6 +192,8 @@ export function planViewsPrRun(
           return { mode: "full", reason: `deleted-ee-guard-input:${file}`, relatedFiles: [] };
         }
         touchesGuardInput = true;
+      } else {
+        hasIgnoredEeFile = true;
       }
       continue;
     }
@@ -260,13 +272,18 @@ export function planViewsPrRun(
           relatedFiles: [],
         };
       }
-      relatedSet.add("test/i18n.test.ts");
+      for (const guardTest of LOCALE_GUARD_TESTS) {
+        relatedSet.add(guardTest);
+      }
       for (const consumer of consumers) {
         relatedSet.add(consumer);
       }
     }
 
     for (const locale of touchedNonEnLocales) {
+      for (const guardTest of LOCALE_GUARD_TESTS) {
+        relatedSet.add(guardTest);
+      }
       for (const testFile of findNonEnLocaleTests(locale)) {
         relatedSet.add(testFile);
       }
@@ -289,8 +306,12 @@ export function planViewsPrRun(
     return { mode: "guards-only", reason: "guard-inputs-only", relatedFiles: [] };
   }
 
-  if (hasIgnoredDepTest) {
-    return { mode: "skip", reason: "dep-tests-only", relatedFiles: [] };
+  if (hasIgnoredDepTest || hasIgnoredEeFile) {
+    return {
+      mode: "skip",
+      reason: hasIgnoredDepTest ? "dep-tests-only" : "ee-non-views-only",
+      relatedFiles: [],
+    };
   }
 
   // No views files and no guard inputs changed: Turbo's @multica/views
