@@ -1481,6 +1481,50 @@ describe("useRealtimeSync — Table server membership invalidation", () => {
     expect(qc.getQueryState(workingFacet("ws-2"))?.isInvalidated).toBe(false);
   });
 
+  it("refreshes project-scoped working-agents caches when an issue moves between projects", async () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), {
+        wrapper: createWrapper(qc),
+      });
+      const issueUpdated = vi
+        .mocked(ws.on)
+        .mock.calls.find(([event]) => event === "issue:updated")?.[1];
+      expect(issueUpdated).toBeDefined();
+
+      const projectAKey = workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-a");
+      const projectBKey = workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-b");
+      qc.setQueryData(projectAKey, []);
+      qc.setQueryData(projectBKey, []);
+
+      // Non-project edits do not churn project working-agent caches.
+      act(() => {
+        issueUpdated!({
+          issue: { id: "issue-1", project_id: "proj-a", title: "Renamed" },
+          title_changed: true,
+          project_changed: false,
+        });
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(qc.getQueryState(projectAKey)?.isInvalidated).toBe(false);
+      expect(qc.getQueryState(projectBKey)?.isInvalidated).toBe(false);
+
+      // Moving the issue from proj-a to proj-b refreshes both project caches.
+      act(() => {
+        issueUpdated!({
+          issue: { id: "issue-1", project_id: "proj-b", title: "Renamed" },
+          project_changed: true,
+        });
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(qc.getQueryState(projectAKey)?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(projectBKey)?.isInvalidated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not schedule a trailing refresh after unmounting during a slow request", async () => {
     const { emit, unmount } = mountRealtime();
     let finish!: (value: number) => void;

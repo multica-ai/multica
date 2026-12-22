@@ -956,18 +956,82 @@ describe("ApiClient workspace working agents", () => {
     await expect(
       client.getWorkspaceWorkingAgents("issue", undefined, "parent-1"),
     ).resolves.toEqual(payload);
-    // The server rejects parent alongside scope, so a My Issues relation wins
-    // and the parent is dropped rather than sent into a 400.
     await expect(
-      client.getWorkspaceWorkingAgents("issue", "assigned", "parent-1"),
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual(payload);
+    // The server rejects parent/project alongside scope or each other, so the
+    // narrower precedence (scope > parent > project) drops extra filters rather
+    // than sending a 400.
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", "assigned", "parent-1", "project-1"),
+    ).resolves.toEqual(payload);
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, "parent-1", "project-1"),
     ).resolves.toEqual(payload);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "https://api.example.test/api/working-agents?type=issue&scope=mine&relation=assigned",
       "https://api.example.test/api/working-agents?type=issue",
       "https://api.example.test/api/working-agents",
       "https://api.example.test/api/working-agents?type=issue&parent=parent-1",
+      "https://api.example.test/api/working-agents?type=issue&project=project-1",
       "https://api.example.test/api/working-agents?type=issue&scope=mine&relation=assigned",
+      "https://api.example.test/api/working-agents?type=issue&parent=parent-1",
     ]);
+  });
+
+  it("degrades malformed working-agents payloads safely", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              id: "agent-1",
+              name: "Nova",
+              avatar_url: null,
+              running_task_count: 1,
+              issue_ids: null,
+            },
+            {
+              id: "agent-2",
+              name: "Orion",
+              running_task_count: "bad",
+              issue_ids: ["issue-1", null, 42, ""],
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ unexpected: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual([
+      {
+        id: "agent-1",
+        name: "Nova",
+        avatar_url: null,
+        running_task_count: 1,
+        issue_ids: [],
+      },
+      {
+        id: "agent-2",
+        name: "Orion",
+        avatar_url: null,
+        running_task_count: 0,
+        issue_ids: ["issue-1"],
+      },
+    ]);
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual([]);
   });
 });
 

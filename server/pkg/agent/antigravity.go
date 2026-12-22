@@ -473,6 +473,28 @@ func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) 
 	return "unknown"
 }
 
+// antigravityDisableAutoUpdateEnv is injected into every non-interactive `agy`
+// invocation Multica spawns. Once 15 minutes have passed since agy's last update
+// check (~/.gemini/antigravity-cli/last_check.timestamp), any `agy` call —
+// `models`, `--version`, `-p` — spawns a detached background updater that
+// spawns `agy --version` again, and on Windows that detached grandchild
+// allocates its own console: a terminal window flashes on the user's desktop
+// every check interval, whether or not the caller had a console
+// (google-antigravity/antigravity-cli#942). hideAgentWindow cannot reach it,
+// because the updater's child is two levels below the process we launched. A
+// runtime CLI that replaces itself underneath a running task is unwanted for
+// its own sake; grok gets `--no-auto-update` for the same reason. agy only
+// honours the exact lowercase "true".
+const antigravityDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+
+// antigravityEnv returns env with agy's auto-updater disabled unless env
+// already carries a non-empty AGY_CLI_DISABLE_AUTO_UPDATE — an explicit
+// `=false` from the agent's custom_env or the daemon's environment is the
+// user's choice and is kept.
+func antigravityEnv(env []string) []string {
+	return withDefaultEnv(env, antigravityDisableAutoUpdateEnv)
+}
+
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	execPath := b.cfg.ExecutablePath
 	if execPath == "" {
@@ -539,7 +561,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = antigravityEnv(buildEnv(b.cfg.Env))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

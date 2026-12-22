@@ -148,8 +148,11 @@ These stay instant:
 | Changing numbers | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | Circular progress | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | Copy confirmation | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| Binary toggle icon morphs (pin, visibility, notifications) | `PinToggleIcon`, `VisibilityToggleIcon`, `BellToggleIcon` | `packages/ui/components/common/toggle-icons.tsx` |
 | Spinning icon | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | Loading placeholder | `.animate-skeleton` | `packages/ui/styles/base.css` |
+| Toast notifications (stack, hover fan-out, promise morph, swipe) | `Toaster` | `packages/ui/components/ui/sonner.tsx` |
+| Persistent bottom-right corner notices & clearance | `CornerNoticeCard`, `CornerNoticeStack`, `useCornerCardClearance` | `packages/ui/components/ui/corner-notice.tsx` |
 
 Add a row when you add a primitive, and point the rules above at it.
 

@@ -29,7 +29,7 @@ export function createZhDict(): LandingDict {
       {
         question: "Multica Cloud 如何收费？",
         answer:
-          "Multica Cloud 按人类团队成员（席位）收费，所有套餐的智能体、运行时、Squad 与 Skill 均不限量。免费版支持最多 2 位成员，并可体验 14 天免卡 Business 试用；Pro（$15/人·月）与 Business（$30/人·月）提供不限成员、更高自动化额度与团队权限管理，年付省 20%。组织内部自托管保持免费。详见[定价页](/pricing)。",
+          "Multica Cloud 的 Pro（年付 $12/人·月）与 Business（年付 $24/人·月）按人类成员计费，Scale（年付 $299/月）全公司不限人数一口价；所有套餐的智能体、运行时、Squad 与 Skill 均不限量。免费版支持最多 2 位成员，并可体验 14 天免卡 Business 试用。组织内部自托管保持免费。详见[定价页](/pricing)。",
       },
       {
         question: "可以商用吗？",

@@ -67,7 +67,6 @@ import {
   onIssueReactionAdded,
   onIssueReactionRemoved,
   invalidateIssueOwnerProjections,
-  invalidateProjectProgress,
 } from "../issues/ws-updaters";
 import {
   invalidateLastActivitySortedIssueLists,
@@ -1102,7 +1101,6 @@ export function useRealtimeSync(
         if (wsId) {
           qc.invalidateQueries({ queryKey: ["labels", wsId] });
           qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
-          invalidateProjectProgress(qc, wsId);
           markForCoalescedRefresh(qc, wsId, [{ queryKey: workspaceKeys.agents(wsId) }]);
           qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
         }
@@ -1668,6 +1666,12 @@ export function useRealtimeSync(
           debouncedRefresh(`issue-waiting-summaries:${wsId}`, () => {
             qc.invalidateQueries({ queryKey: ["issue-waiting-summaries", wsId] });
           });
+        }
+        // Moving an issue between projects (or into/out of a project) shifts
+        // project-scoped working-agent lists for both source and target
+        // projects without emitting a task lifecycle event.
+        if (payload.project_changed) {
+          scheduleWorkingAgentRefresh(wsId);
         }
         refreshRelationsAfterIssueUpdated(qc, wsId, payload);
         onIssueUpdated(qc, wsId, issue, {

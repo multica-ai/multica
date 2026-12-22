@@ -43,7 +43,7 @@ afterEach(() => {
 describe("VoiceInputTab", () => {
   it("starts off with only the switch and history, and turning it on shows the rest", async () => {
     renderWithI18n(<VoiceInputTab />);
-    const toggle = screen.getByRole("switch", { name: "Voice input" });
+    const toggle = screen.getByRole("switch", { name: "Enable voice input" });
     expect(toggle).not.toBeChecked();
     expect(screen.queryByText("Speech model")).not.toBeInTheDocument();
     expect(screen.queryByText("Microphone")).not.toBeInTheDocument();
@@ -51,7 +51,7 @@ describe("VoiceInputTab", () => {
 
     await userEvent.click(toggle);
     expect(useVoiceSettingsStore.getState().enabled).toBe(true);
-    expect(screen.getByRole("switch", { name: "Voice input" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Enable voice input" })).toBeChecked();
     expect(screen.getByText("Speech model")).toBeInTheDocument();
   });
 });

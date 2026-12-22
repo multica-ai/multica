@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -12,7 +12,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, Folder, X } from "@multica/ui/icons";
+import { Archive, ChevronRight, Folder, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
@@ -33,6 +33,7 @@ import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
 import {
   PANEL_ROW_CLASS,
+  PanelDisclosure,
   PanelList,
   PanelSection,
   PanelStickyCollapse,
@@ -41,7 +42,11 @@ import {
   panelRowStateClass,
 } from "../panel-nav";
 import { useDragClickGuard } from "../use-drag-click-guard";
-import { PinnedSectionSettings, SECTION_SETTINGS_REVEAL_CLASS } from "./sidebar-settings";
+import {
+  PinnedSectionSettings,
+  SECTION_SETTINGS_REVEAL_CLASS,
+  V1_SECTION_ACTIONS_REVEAL_CLASS,
+} from "./sidebar-settings";
 import {
   ISSUE_ROW_LINK_CLASS,
   IssueAgentBadge,
@@ -127,8 +132,18 @@ export function usePanelPins(
 
 type PanelPins = ReturnType<typeof usePanelPins>;
 
-export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string }) {
+export function PinnedSection({
+  pins,
+  wsId,
+  variant = "panel",
+}: {
+  pins: PanelPins;
+  wsId: string;
+  variant?: "panel" | "v1";
+}) {
   const { t } = useT("layout");
+  const headingId = useId();
+  const contentId = useId();
   const deletePin = useDeletePin();
   const reorderPins = useReorderPins();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -163,14 +178,9 @@ export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string })
 
   if (visible.length === 0) return null;
 
-  return (
-    <PanelSection
-      data-pinned-section
-      label={t(($) => $.sidebar.pinned_label)}
-      collapsed={collapsed}
-      onCollapsedChange={setCollapsed}
-      action={<PinnedSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />}
-    >
+  const v1 = variant === "v1";
+  const body = (
+    <>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -187,6 +197,7 @@ export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string })
                 active={isPinActive(pin)}
                 onUnpin={() => deletePin.mutate({ itemType: pin.item_type, itemId: pin.item_id })}
                 wsId={wsId}
+                v1={v1}
               />
             ))}
           </PanelList>
@@ -206,6 +217,55 @@ export function PinnedSection({ pins, wsId }: { pins: PanelPins; wsId: string })
           </button>
         </PanelStickyCollapse>
       )}
+    </>
+  );
+
+  if (v1) {
+    return (
+      <section
+        data-pinned-section
+        aria-labelledby={headingId}
+        className="group/section mt-5 shrink-0"
+      >
+        <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
+          <h3 id={headingId} className="flex min-w-0 items-center">
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              aria-controls={collapsed ? undefined : contentId}
+              onClick={() => setCollapsed(!collapsed)}
+              className="inline-flex items-center gap-1 rounded-sm text-micro font-medium text-faint-foreground transition-colors outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              <span>{t(($) => $.sidebar.pinned_label)}</span>
+              <ChevronRight
+                className={cn(
+                  "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  !collapsed && "rotate-90",
+                )}
+                aria-hidden="true"
+              />
+            </button>
+          </h3>
+          <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
+            <PinnedSectionSettings variant="v1" />
+          </div>
+        </div>
+        <PanelDisclosure open={!collapsed} id={contentId}>
+          {body}
+        </PanelDisclosure>
+      </section>
+    );
+  }
+
+  return (
+    <PanelSection
+      data-pinned-section
+      label={t(($) => $.sidebar.pinned_label)}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
+      action={<PinnedSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />}
+    >
+      {body}
     </PanelSection>
   );
 }
@@ -222,6 +282,7 @@ function SortablePinItem({
   labelSuffix,
   trailing,
   issue,
+  v1 = false,
 }: {
   pin: PinnedItem;
   href: string;
@@ -238,6 +299,7 @@ function SortablePinItem({
   trailing?: React.ReactNode;
   /** A pinned issue's row opens the issue context menu on right-click. */
   issue?: Issue;
+  v1?: boolean;
 }) {
   const { t } = useT("layout");
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pin.id });
@@ -250,6 +312,7 @@ function SortablePinItem({
         panelRowStateClass(active),
         issue && issueRowMenuOpenClass(active),
         "relative",
+        v1 && "min-h-7 py-0 pl-2",
         trailing ? "pr-2" : "pr-8",
         isDragging && "pointer-events-none",
       )}
@@ -296,7 +359,10 @@ function SortablePinItem({
         <button
           type="button"
           aria-label={t(($) => $.sidebar.unpin_tooltip)}
-          className="pointer-events-none absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground"
+          className={cn(
+            "pointer-events-none absolute top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 motion-reduce:transition-none group-hover/pin:pointer-events-auto group-hover/pin:opacity-100 group-focus-within/pin:pointer-events-auto group-focus-within/pin:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-surface-selected hover:text-foreground",
+            v1 ? "right-0.5" : "right-1.5",
+          )}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.preventDefault();
@@ -325,11 +391,13 @@ function PinRow({
   active,
   onUnpin,
   wsId,
+  v1 = false,
 }: {
   pin: PinnedItem;
   active: boolean;
   onUnpin: () => void;
   wsId: string;
+  v1?: boolean;
 }) {
   const { t: tProjects } = useT("projects");
   const p = useWorkspacePaths();
@@ -378,6 +446,7 @@ function PinRow({
           )
         }
         issue={issue}
+        v1={v1}
         iconNode={
           <SidebarIssueStatus
             issue={issue}
@@ -401,6 +470,7 @@ function PinRow({
       onUnpin={onUnpin}
       label={project.title}
       active={active}
+      v1={v1}
       labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
       trailing={
         project.archived_at ? (

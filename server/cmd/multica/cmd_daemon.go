@@ -2629,7 +2629,8 @@ func countDiskUsageTaskDirs(root string) int {
 	}
 	count := 0
 	for _, wsEntry := range wsEntries {
-		if !wsEntry.IsDir() || wsEntry.Name() == ".repos" {
+		// Dot directories are daemon-internal, never workspaces.
+		if !wsEntry.IsDir() || strings.HasPrefix(wsEntry.Name(), ".") {
 			continue
 		}
 		taskEntries, err := os.ReadDir(filepath.Join(root, wsEntry.Name()))

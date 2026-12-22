@@ -147,6 +147,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 变化的数字 | `NumberFlow` | `packages/ui/components/ui/number-flow.tsx` |
 | 环形进度 | `ProgressRing` | `packages/ui/components/ui/progress-ring.tsx` |
 | 复制确认 | `CopyCheckIcon` | `packages/ui/components/common/copy-check-icon.tsx` |
+| 二元开关图标形变（固定、显隐、通知） | `PinToggleIcon`、`VisibilityToggleIcon`、`BellToggleIcon` | `packages/ui/components/common/toggle-icons.tsx` |
 | 转圈图标 | `Spinner` | `packages/ui/components/ui/spinner.tsx` |
 | 加载占位 | `.animate-skeleton` | `packages/ui/styles/base.css` |
 

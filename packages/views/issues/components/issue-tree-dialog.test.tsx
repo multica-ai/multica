@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { onIssueCreated, onIssueDeleted } from "@multica/core/issues/ws-updaters";
@@ -254,84 +254,89 @@ describe("IssueTreeDialog", () => {
   });
 
   it("drops a deleted sub-issue from the open tree after the refresh window", async () => {
-    const root = makeNode("root-1", "TES-10", "Root Task", null, "in_progress", 10);
-    const current = makeNode("cur-1", "TES-11", "Current Task", "root-1", "todo", 11);
-    const doomed = makeNode("gone-1", "TES-12", "Deleted Task", "root-1", "todo", 12);
-    mockApiObj.getIssueTree
-      .mockResolvedValueOnce({
-        root_id: "root-1",
-        current_id: "cur-1",
-        truncated: false,
-        nodes: [root, current, doomed],
-      })
-      .mockResolvedValue({
-        root_id: "root-1",
-        current_id: "cur-1",
-        truncated: false,
-        nodes: [root, current],
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const root = makeNode("root-1", "TES-10", "Root Task", null, "in_progress", 10);
+      const current = makeNode("cur-1", "TES-11", "Current Task", "root-1", "todo", 11);
+      const doomed = makeNode("gone-1", "TES-12", "Deleted Task", "root-1", "todo", 12);
+      mockApiObj.getIssueTree
+        .mockResolvedValueOnce({
+          root_id: "root-1",
+          current_id: "cur-1",
+          truncated: false,
+          nodes: [root, current, doomed],
+        })
+        .mockResolvedValue({
+          root_id: "root-1",
+          current_id: "cur-1",
+          truncated: false,
+          nodes: [root, current],
+        });
+      const { qc } = renderTreeDialog();
+      await waitFor(() => {
+        expect(screen.getByText("Deleted Task")).toBeInTheDocument();
       });
-    const { qc } = renderTreeDialog();
-    await waitFor(() => {
-      expect(screen.getByText("Deleted Task")).toBeInTheDocument();
-    });
 
-    onIssueDeleted(qc, "ws-1", "gone-1");
+      onIssueDeleted(qc, "ws-1", "gone-1");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
 
-    await waitFor(
-      () => {
+      await waitFor(() => {
         expect(screen.queryByText("Deleted Task")).not.toBeInTheDocument();
-      },
-      { timeout: 3000 },
-    );
-    expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("link", { name: /TES-12/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Current Task")).toBeInTheDocument();
+      });
+      expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("link", { name: /TES-12/ })).not.toBeInTheDocument();
+      expect(screen.getByText("Current Task")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops a sub-issue deleted while the tree refresh that added it is in flight", async () => {
-    const root = makeNode("root-1", "TES-10", "Root Task", null, "in_progress", 10);
-    const current = makeNode("cur-1", "TES-11", "Current Task", "root-1", "todo", 11);
-    const added = makeNode("new-1", "TES-13", "Short-lived Task", "root-1", "todo", 13);
-    const tree = (nodes: IssueTreeNode[]): IssueTreeResponse => ({
-      root_id: "root-1",
-      current_id: "cur-1",
-      truncated: false,
-      nodes,
-    });
-    let answerStale: (value: IssueTreeResponse) => void = () => {};
-    mockApiObj.getIssueTree
-      .mockResolvedValueOnce(tree([root, current]))
-      .mockImplementationOnce(
-        () => new Promise<IssueTreeResponse>((resolve) => (answerStale = resolve)),
-      )
-      .mockResolvedValue(tree([root, current]));
-    const { qc } = renderTreeDialog();
-    await waitFor(() => {
-      expect(screen.getByText("Current Task")).toBeInTheDocument();
-    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const root = makeNode("root-1", "TES-10", "Root Task", null, "in_progress", 10);
+      const current = makeNode("cur-1", "TES-11", "Current Task", "root-1", "todo", 11);
+      const added = makeNode("new-1", "TES-13", "Short-lived Task", "root-1", "todo", 13);
+      const tree = (nodes: IssueTreeNode[]): IssueTreeResponse => ({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+        nodes,
+      });
+      let answerStale: (value: IssueTreeResponse) => void = () => {};
+      mockApiObj.getIssueTree
+        .mockResolvedValueOnce(tree([root, current]))
+        .mockImplementationOnce(
+          () => new Promise<IssueTreeResponse>((resolve) => (answerStale = resolve)),
+        )
+        .mockResolvedValue(tree([root, current]));
+      const { qc } = renderTreeDialog();
+      await waitFor(() => {
+        expect(screen.getByText("Current Task")).toBeInTheDocument();
+      });
 
-    onIssueCreated(qc, "ws-1", {
-      id: "new-1",
-      workspace_id: "ws-1",
-      parent_issue_id: "root-1",
-      status: "todo",
-    } as Issue);
-    await waitFor(() => expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(2), {
-      timeout: 3000,
-    });
+      onIssueCreated(qc, "ws-1", {
+        id: "new-1",
+        workspace_id: "ws-1",
+        parent_issue_id: "root-1",
+        status: "todo",
+      } as Issue);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      await waitFor(() => expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(2));
 
-    // Deleted before the refresh answers, with the issue still in its response.
-    onIssueDeleted(qc, "ws-1", "new-1");
-    answerStale(tree([root, current, added]));
+      // Deleted before the refresh answers, with the issue still in its response.
+      onIssueDeleted(qc, "ws-1", "new-1");
+      answerStale(tree([root, current, added]));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
 
-    await waitFor(
-      () => {
+      await waitFor(() => {
         expect(mockApiObj.getIssueTree).toHaveBeenCalledTimes(3);
         expect(screen.queryByText("Short-lived Task")).not.toBeInTheDocument();
-      },
-      { timeout: 3000 },
-    );
-    expect(screen.queryByRole("link", { name: /TES-13/ })).not.toBeInTheDocument();
+      });
+      expect(screen.queryByRole("link", { name: /TES-13/ })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts levels in the depth notice like the footer summary", async () => {

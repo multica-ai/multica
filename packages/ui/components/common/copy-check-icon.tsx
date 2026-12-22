@@ -6,9 +6,9 @@ import { cn } from "@multica/ui/lib/utils";
 
 /**
  * Shared Copy ↔ Check micro-feedback icon. Cross-scales between the two glyphs
- * over 150ms using the shared ease-out curve and tints the check with `text-success`.
- * Only the active icon is mounted so DOM assertions on `.icon-check` stay accurate,
- * and initial mount stays static until `copied` actually flips.
+ * over 150ms using the shared ease-out curve, keeping neutral `currentColor`
+ * by default. Only the active icon is mounted so DOM assertions on `.icon-check`
+ * stay accurate, and initial mount stays static until `copied` actually flips.
  */
 export function CopyCheckIcon({
   copied,
@@ -44,7 +44,7 @@ export function CopyCheckIcon({
         <Check
           key="check"
           aria-hidden="true"
-          className={cn("size-full text-success", enterAnimation, checkClassName)}
+          className={cn("size-full", enterAnimation, checkClassName)}
         />
       ) : (
         <Copy

@@ -166,7 +166,6 @@ import type {
   Project,
   ArchiveProjectResponse,
   ProjectCheckinStatus,
-  ProjectProgressDetail,
   ProjectActivityPage,
   CreateProjectRequest,
   UpdateProjectRequest,
@@ -365,6 +364,7 @@ import {
   AgentTaskListSchema,
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
+  WorkspaceWorkingAgentListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -467,8 +467,6 @@ import {
   ProjectSchema,
   ArchiveProjectResponseSchema,
   ProjectCheckinStatusSchema,
-  ProjectProgressDetailSchema,
-  EMPTY_PROJECT_PROGRESS_DETAIL,
   ProjectActivityPageSchema,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
@@ -3864,12 +3862,14 @@ export class ApiClient {
   // issue work, the authenticated member's My Issues relation.
   // `parentIssueId` narrows the projection to that issue's direct children,
   // which is how the sub-issue header on issue detail reads the same source
-  // as the Issues list header. The server rejects combining it with `scope`,
-  // so callers pass one or the other.
+  // as the Issues list header. `projectId` narrows it to one project's issues
+  // for the Project workbench running-agents pill. The server rejects
+  // combining scope, parent, or project, so callers pass at most one.
   async getWorkspaceWorkingAgents(
     type?: WorkspaceWorkingAgentType,
     mineRelation?: WorkspaceWorkingAgentMineRelation,
     parentIssueId?: string,
+    projectId?: string,
   ): Promise<WorkspaceWorkingAgent[]> {
     const search = new URLSearchParams();
     if (type) search.set("type", type);
@@ -3878,9 +3878,14 @@ export class ApiClient {
       search.set("relation", mineRelation);
     } else if (parentIssueId) {
       search.set("parent", parentIssueId);
+    } else if (projectId) {
+      search.set("project", projectId);
     }
     const query = search.toString();
-    return this.fetch(`/api/working-agents${query ? `?${query}` : ""}`);
+    const raw = await this.fetch<unknown>(`/api/working-agents${query ? `?${query}` : ""}`);
+    return parseWithFallback<WorkspaceWorkingAgent[]>(raw, WorkspaceWorkingAgentListSchema, [], {
+      endpoint: "GET /api/working-agents",
+    });
   }
 
   // Per-agent daily activity for the last 30 days, anchored on
@@ -5581,13 +5586,6 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin/run`, { method: "POST" });
     return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
       { status: "unknown", manual: false, overdue: false }, { endpoint: "POST /api/projects/:id/checkin/run" });
-  }
-
-  async getProjectProgress(id: string): Promise<ProjectProgressDetail> {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/progress`);
-    return parseWithFallback(raw, ProjectProgressDetailSchema, EMPTY_PROJECT_PROGRESS_DETAIL, {
-      endpoint: "GET /api/projects/:id/progress",
-    });
   }
 
   async listProjectActivity(

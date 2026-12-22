@@ -21,11 +21,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import {
   SettingsCard,
   SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
   SettingsTab,
   SettingsViewTabs,
 } from "@multica/views/settings";
@@ -314,11 +318,26 @@ export function StorageSettingsTab() {
       )}
 
       {loading && !report ? (
-        <SettingsCard>
-          <div className="px-5 py-10 text-center text-body text-muted-foreground">
-            {t(($) => $.desktop.storage.loading)}
+        <SettingsSkeleton label={t(($) => $.desktop.storage.loading)}>
+          <div className="space-y-3.5 px-5 py-4.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-2">
+                <Skeleton className="h-6 w-28 rounded-md" />
+                <Skeleton className="h-3 w-44 rounded-full" />
+              </div>
+              <SettingsSkeletonControl kind="button" className="w-28" />
+            </div>
+            <Skeleton className="h-1.75 w-full rounded-full" />
           </div>
-        </SettingsCard>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <SettingsSkeletonRow
+              key={i}
+              title={<Skeleton className="h-3.5 w-36 rounded-full" />}
+              description={<Skeleton className="h-2.5 w-20 rounded-full" />}
+              control={<Skeleton className="h-3.5 w-14 rounded-full" />}
+            />
+          ))}
+        </SettingsSkeleton>
       ) : (
         <>
           {/* Compact overview card */}
@@ -345,6 +364,7 @@ export function StorageSettingsTab() {
 
                 <Button
                   size="sm"
+                  variant={safeReclaimable > 0 ? "default" : "outline"}
                   onClick={() => void handleOpenCleanupDialog()}
                   disabled={loading || cleaning || isDaemonOffline}
                 >

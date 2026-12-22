@@ -19,7 +19,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 个人访问令牌（PAT）以 `mul_` 开头，代表你的账号。它可以访问你有权访问的全部工作区和 API，需要像密码一样保管。
 
-在 **设置 → API Token** 中创建令牌时，需要填写名称，并选择 30 天、90 天、1 年或永不过期，默认选中 90 天。完整令牌只显示一次；收起后，Multica 只保留：
+在 **设置 → 开发者接入 → API Token** 中创建令牌时，需要填写名称，并选择 30 天、90 天、1 年或永不过期，默认选中 90 天。完整令牌只显示一次；收起后，Multica 只保留：
 
 - 令牌的哈希值；
 - 用于辨认它的开头几位；
@@ -27,7 +27,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 完整值无法找回，丢失时吊销旧令牌并创建新的。
 
-仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → Multica MCP** 中生成与吊销，不显示在 **设置 → API Token** 中，且无法调用常规 REST、守护进程或 WebSocket 接口。
+仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → 开发者接入 → 外部客户端 (MCP)** 中生成与吊销，不显示在 **设置 → 开发者接入 → API Token** 中，且无法调用常规 REST、守护进程或 WebSocket 接口。
 
 <Callout type="warning">
 不要把 PAT 写入仓库、任务、评论、截图或日志，也不要直接放进会被保存的 shell 命令中。
@@ -104,11 +104,11 @@ API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的�
 
 `multica auth logout` 只删除当前 CLI profile 中保存的 PAT；Web 退出登录只删除当前浏览器的 cookie。它们不会吊销服务器上的个人访问令牌。
 
-如果令牌可能泄露，到 **设置 → API Token** 中立即吊销。吊销后，这个 PAT 无法再次使用，已经保存它的其他电脑和脚本也会失去访问权限。
+如果令牌可能泄露，到 **设置 → 开发者接入 → API Token** 中立即吊销。吊销后，这个 PAT 无法再次使用，已经保存它的其他电脑和脚本也会失去访问权限。
 
 ## Multica MCP OAuth 2.1 令牌
 
-通过 [Multica MCP](/multica-mcp) OAuth 2.1 连接的外部 MCP 客户端会获得有效期 1 小时的 `moa_` 访问令牌与有效期 30 天的轮换式 `mor_` 刷新令牌（重放已轮换或已吊销的刷新令牌会立即吊销整组授权）。`moa_` 令牌仅可用于 MCP 端点，常规 REST 与守护进程接口会拒绝它；随时可在 **设置 → Multica MCP → 连接** 断开以立即吊销对应授权和全部令牌。
+通过 [Multica MCP](/multica-mcp) OAuth 2.1 连接的外部 MCP 客户端会获得有效期 1 小时的 `moa_` 访问令牌与有效期 30 天的轮换式 `mor_` 刷新令牌（重放已轮换或已吊销的刷新令牌会立即吊销整组授权）。`moa_` 令牌仅可用于 MCP 端点，常规 REST 与守护进程接口会拒绝它；随时可在 **设置 → 开发者接入 → 外部客户端 (MCP)** 断开以立即吊销对应授权和全部令牌。
 
 ## 智能体执行的临时令牌
 

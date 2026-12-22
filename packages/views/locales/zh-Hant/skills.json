@@ -194,7 +194,8 @@
       "mode_aria": "檔案檢視",
       "mode_preview": "預覽",
       "mode_edit": "編輯",
-      "mode_raw": "純文字"
+      "mode_raw": "純文字",
+      "link_unavailable": "目前 skill 不包含此連結指向的檔案。"
     },
     "versions": {
       "list_aria": "skill 版本",

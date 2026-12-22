@@ -119,7 +119,7 @@ The status library holds the available statuses. A project’s workflow chooses 
 
 ## Custom properties
 
-Fields specific to your team, such as severity, customer, or budget, are custom properties. A workspace `owner` or `admin` manages them in **Settings → Properties**; a workspace can have up to 20 active properties.
+Fields specific to your team, such as severity, customer, or budget, are custom properties. A workspace `owner` or `admin` manages them in **Settings → Labels & properties → Properties**; a workspace can have up to 20 active properties.
 
 The types are text, number, select, multi-select, date, checkbox, URL, member, members, text list, and URL list. The type cannot be changed after creation. Properties can be used in filters; boards can also be grouped by a select property, and number and date properties can be used for sorting.
 
@@ -215,7 +215,8 @@ Choose **Wait for another task** to add a blocker that must end before this issu
 - Adding blockers does not change the issue's status — use the manual `blocked` status when work is held up by missing information or an external condition.
 - While unfinished blockers remain, assigning an agent or squad (or moving the issue out of a parked status) does not start a run. Direct @-mentions and comment replies still run.
 - Once every blocker reaches a `done` or `closed` status (including `cancelled`) or is removed, an agent or squad assignee starts automatically and a member assignee receives a **Waiting tasks ended** inbox notification. If the issue is in a parked status, nothing starts until it leaves that status.
-- Unfinished issues with open blockers show a red flag and count in lists, boards, and tables; hover the flag to see the blockers and whether the assignee will start automatically or be notified. Use the **Relationships → Blocked** filter (or `multica issue list --blocked`) to find waiting issues; already-finished issues are excluded. Blockers in private projects or projects a guest cannot see are counted as restricted prerequisites without revealing their titles.
+- Full lists, tables, boards and swimlanes show **Waiting on issues** when an unfinished issue has open prerequisites and its status allows automatic starts. Hover over the label to see the prerequisites and what happens when they end.
+- Use the **Relationships → Blocked** filter (or `multica issue list --blocked`) to find all unfinished issues with open prerequisites, including those in parked statuses. Blockers in private projects or projects a guest cannot see are counted as restricted prerequisites without revealing their titles.
 
 ### Mark as duplicate
 

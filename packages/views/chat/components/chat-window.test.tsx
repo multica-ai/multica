@@ -83,7 +83,15 @@ vi.mock("./chat-input", () => ({
   },
 }));
 vi.mock("./chat-empty-state", () => ({ EmptyState: () => null }));
-vi.mock("./session-history-list", () => ({ SessionHistoryList: () => null }));
+vi.mock("./session-history-list", () => ({
+  SessionHistoryList: ({
+    sessions,
+    renderRow,
+  }: {
+    sessions: ChatSession[];
+    renderRow: (session: ChatSession) => ReactNode;
+  }) => <div>{sessions.map((s) => <div key={s.id}>{renderRow(s)}</div>)}</div>,
+}));
 vi.mock("./chat-resize-handles", () => ({ ChatResizeHandles: () => null }));
 vi.mock("./offline-banner", () => ({ OfflineBanner: () => null }));
 vi.mock("./no-agent-banner", () => ({ NoAgentBanner: () => null }));
@@ -340,5 +348,16 @@ describe("ChatWindow minimize and close", () => {
     fireEvent.click(screen.getByRole("button", { name: enChat.window.minimize_tooltip }));
 
     expect(chatInputProps.last?.hidden).toBe(true);
+  });
+
+  it("highlights the current session row in the history dropdown without a left accent bar", () => {
+    renderWindow();
+
+    fireEvent.click(screen.getByRole("button", { name: session.title! }));
+
+    const currentRow = document.querySelector('[aria-current="true"]');
+    expect(currentRow).not.toBeNull();
+    expect(currentRow?.className).toContain("bg-accent/70");
+    expect(currentRow?.querySelector(".bg-brand")).toBeNull();
   });
 });

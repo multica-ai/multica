@@ -142,6 +142,12 @@ const SquadHandoffsPref = "squad_handoffs"
 // Inbox list otherwise.
 const SquadHandoffDetail = "squad_handoff"
 
+// ClosedByAnswerDetail is the agent_question details key naming the answer
+// comment that had already closed the question when its card was written. Such
+// a card starts out archived and unannounced. The key tells it apart from one
+// its recipient archived, so taking that answer back can deliver it.
+const ClosedByAnswerDetail = "closed_by_answer"
+
 // SquadResultDetail is the new_comment details key, set to "true", on the row
 // that delivers the final settled report of an agent/squad turn (MUL-10054,
 // MUL-10815). Only members in default/quiet mode (squad_handoffs != "all")

@@ -3,7 +3,8 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
-import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { CheckCircle2, ChevronRight, ChevronUp, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
 import { Card } from "@multica/ui/components/ui/card";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
@@ -47,7 +48,7 @@ import { AppCallChips } from "./app-call-chips";
 import { useCommentTriggerPreview } from "../hooks/use-comment-trigger-preview";
 import { useRecipientActions } from "../hooks/use-recipient-actions";
 import { SteerBadge, SteerReceipts } from "./steer-receipts";
-import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
+import type { AgentTask, TimelineEntry, Attachment, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import {
@@ -97,7 +98,8 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
 
 function SecretNotice({ issueId, commentId, className }: { issueId: string; commentId: string; className: string }) {
@@ -205,6 +207,11 @@ interface CommentCardProps {
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   /** Resolve/unresolve any comment in this thread (commentId = the target row). */
   onResolveToggle?: (commentId: string, resolved: boolean) => void;
+  /** Update fields on the parent issue (used by built-in reply action buttons). */
+  onUpdateIssue?: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   /** Pin/unpin any comment in this thread; absent for viewers who cannot pin. */
   onPinToggle?: (commentId: string, pinned: boolean) => void;
   /** Copy a deep link (`#comment-…`) to a single comment in this thread. */
@@ -752,9 +759,12 @@ function useCommentMenuGroups({
   if (resolve) act.push({ key: "resolve", ...resolve });
   if (onPinToggle) {
     const pinned = !!entry.pinned_at;
-    act.push(pinned
-      ? { key: "pin", icon: <PinOff className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.unpin_action), onSelect: () => onPinToggle(entry.id, false) }
-      : { key: "pin", icon: <Pin className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.pin_action), onSelect: () => onPinToggle(entry.id, true) });
+    act.push({
+      key: "pin",
+      icon: <PinToggleIcon pinned={pinned} className="size-3.5" />,
+      label: pinned ? t(($) => $.comment.pin.unpin_action) : t(($) => $.comment.pin.pin_action),
+      onSelect: () => onPinToggle(entry.id, !pinned),
+    });
   }
   if (onCreateSubIssue && entry.comment_type === "comment") {
     act.push({
@@ -926,12 +936,14 @@ function CommentRow({
   currentUserId,
   canModerate = false,
   isResolution = false,
+  threadResolved = false,
   hasReplies = false,
   onEdit,
   onDelete,
   onToggleReaction,
   onCreateSubIssue,
   onResolveToggle,
+  onUpdateIssue,
   onPinToggle,
   onCopyLink,
   onFocusReply,
@@ -950,6 +962,8 @@ function CommentRow({
   canModerate?: boolean;
   /** True when this reply is the thread's resolution (shows the green badge). */
   isResolution?: boolean;
+  /** True when the enclosing thread is already resolved. */
+  threadResolved?: boolean;
   /** True when other replies answer this one; they are kept when it is deleted. */
   hasReplies?: boolean;
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
@@ -957,6 +971,10 @@ function CommentRow({
   onToggleReaction: (commentId: string, emoji: string) => void;
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   onResolveToggle?: (commentId: string, resolved: boolean) => void;
+  onUpdateIssue?: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   onPinToggle?: (commentId: string, pinned: boolean) => void;
   onCopyLink?: (commentId: string) => void;
   /** Moves the caret into the thread's reply box. */
@@ -1259,7 +1277,7 @@ function CommentRow({
         <>
           <CollapsibleCommentBody
             commentId={entry.id}
-            content={entry.content ?? ""}
+            content={commentVisibleText(entry)}
             hasDraftAnnotations={hasDraftAnnotations}
             exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
             onOverflowChange={setIsFoldableBody}
@@ -1271,7 +1289,15 @@ function CommentRow({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
-          <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <CommentReplyActions
+            issueId={issueId}
+            entry={entry}
+            threadResolved={threadResolved}
+            onUpdateIssue={onUpdateIssue}
+            onResolveToggle={onResolveToggle}
+            className={REPLY_BODY_INSET}
+          />
           <SecretNotice issueId={issueId} commentId={entry.id} className={REPLY_BODY_INSET} />
           <div className={REPLY_BODY_INSET}>
             <SteerReceipts issueId={issueId} entry={entry} />
@@ -1445,6 +1471,7 @@ function CommentCardImpl({
   onToggleReaction,
   onCreateSubIssue,
   onResolveToggle,
+  onUpdateIssue,
   onPinToggle,
   onCopyLink,
   onJumpToComment,
@@ -1613,7 +1640,7 @@ function CommentCardImpl({
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
-        onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, onCopyLink, highlightedCommentId, enteringRunIds,
+        onToggleReaction, onCreateSubIssue, onResolveToggle, onUpdateIssue, onPinToggle, onCopyLink, highlightedCommentId, enteringRunIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor, isCardBottom);
 
@@ -1640,12 +1667,14 @@ function CommentCardImpl({
             currentUserId={currentUserId}
             canModerate={canModerate}
             isResolution={reply.id === replyResolutionId}
+            threadResolved={resolution.kind !== "none"}
             hasReplies={repliedToIds.has(reply.id)}
             onEdit={onEdit}
             onDelete={onDelete}
             onToggleReaction={onToggleReaction}
             onCreateSubIssue={onCreateSubIssue}
             onResolveToggle={onResolveToggle}
+            onUpdateIssue={onUpdateIssue}
             onPinToggle={onPinToggle}
             onCopyLink={onCopyLink}
             onFocusReply={currentUserId ? focusReply : undefined}
@@ -1766,6 +1795,17 @@ function CommentCardImpl({
   const lastVisibleFoldedRow = replyFolded
     ? [...threadRows].reverse().find((row) => "run" in row || !isDeletedComment(row))
     : undefined;
+  // Single-comment cards (no visible replies/run slots, or collapsed) light up
+  // the entire card's rounded 1px outer border when their root comment is the
+  // jump target, rather than slicing a blue horizontal line above an empty
+  // reply bar. Multi-reply threads (and cards with a top collapse bar) highlight
+  // only the targeted root block so unrelated replies stay neutral.
+  const hasVisibleThreadRows =
+    open &&
+    !isOptimisticEntry &&
+    (threadRows.some((row) => "run" in row || !isDeletedComment(row)) ||
+      (replyFolded && foldedReplies.length > 0));
+  const highlightWholeCard = isHighlighted && !onCollapseResolved && !hasVisibleThreadRows;
   const eagerExpandedReplies = userExpandedRepliesRef.current && !replyFolded;
   const renderRows = () =>
     handoffDisplayUnits.map((unit, unitIndex) => {
@@ -1816,11 +1856,13 @@ function CommentCardImpl({
       data-mc="comment"
       data-author-type={entry.actor_type}
       data-optimistic-status={entry.optimistic_status}
+      data-comment-highlighted={highlightWholeCard ? "true" : undefined}
       ref={cardRef}
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip",
         commentHighlightCardClass,
+        commentHighlightStandaloneClass,
         // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
         // when collapsing a preview scrolls its toolbar back into view.
         "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
@@ -1850,7 +1892,7 @@ function CommentCardImpl({
         <div
           ref={rootScopeRef}
           data-comment-block
-          data-comment-highlighted={isHighlighted ? "true" : undefined}
+          data-comment-highlighted={isHighlighted && !highlightWholeCard ? "true" : undefined}
           className={commentHighlightBlockClass({
             topEdge: !onCollapseResolved,
             bottomEdge: !open || (isOptimisticEntry && !isPendingEntry),
@@ -2122,7 +2164,7 @@ function CommentCardImpl({
               <>
                 <CollapsibleCommentBody
                   commentId={entry.id}
-                  content={entry.content ?? ""}
+                  content={commentVisibleText(entry)}
                   hasDraftAnnotations={rootHasDraftAnnotations}
                   exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
                   onOverflowChange={setIsRootFoldableBody}
@@ -2134,7 +2176,15 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
-                <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <CommentReplyActions
+                  issueId={issueId}
+                  entry={entry}
+                  threadResolved={resolution.kind !== "none"}
+                  onUpdateIssue={onUpdateIssue}
+                  onResolveToggle={onResolveToggle}
+                  className={ROOT_BODY_INDENT}
+                />
                 <SecretNotice issueId={issueId} commentId={entry.id} className={ROOT_BODY_INDENT} />
                 <div className={ROOT_BODY_INDENT}>
                   <SteerReceipts issueId={issueId} entry={entry} />

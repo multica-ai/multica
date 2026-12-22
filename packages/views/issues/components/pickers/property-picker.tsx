@@ -361,7 +361,7 @@ export function PickerPanel({
         onFocus={handleListFocus}
         onPointerMove={handleListPointerMove}
         onPointerLeave={handleListPointerLeave}
-        className={`relative p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}
+        className={`relative isolate p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}
       >
         <MenuHighlight />
         {children}

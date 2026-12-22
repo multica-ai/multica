@@ -88,17 +88,27 @@ vi.mock("../../issues/components/issue-chip", () => ({
 vi.mock("../../issues/components/issue-detail", () => ({
   IssueDetail: ({
     issueId,
+    variant,
     leadingAction,
+    trailingActions,
   }: {
     issueId: string;
+    variant?: string;
     leadingAction?: ReactNode;
+    trailingActions?: ReactNode;
   }) => {
     useEffect(() => {
       detailMounts(issueId);
     }, [issueId]);
     return (
-      <div data-testid="workbench-detail-body" data-issue-id={issueId}>
+      <div
+        data-testid="workbench-detail-body"
+        data-issue-id={issueId}
+        data-variant={variant}
+        data-has-trailing={trailingActions ? "true" : "false"}
+      >
         {leadingAction}
+        {trailingActions}
         <CurrentIssueRenderContextProvider value={{ id: issueId, identifier: "DEV-26" }}>
           <IssuePeekAnchorScope scope="detail">
             <IssueMentionCard issueId={issueId} fallbackLabel="DEV-26" anchorKey="0" />
@@ -228,7 +238,7 @@ function renderWorkbench(options?: {
     </QueryClientProvider>
   );
   const rendered = render(ui());
-  return { ...rendered, rerenderWorkbench: () => rendered.rerender(ui()) };
+  return { ...rendered, qc, rerenderWorkbench: () => rendered.rerender(ui()) };
 }
 
 describe("ProjectWorkbench single-point mention highlight", () => {
@@ -401,5 +411,18 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     // Clicking Back-to-Chat switches back to Chat cleanly.
     fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
     expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("delegates opening the full issue page to IssueDetail's peek header instead of rendering a separate trailing icon button", () => {
+    renderWorkbench();
+
+    const chatPane = screen.getByTestId("mock-chat-pane");
+    const [chip1] = Array.from(chatPane.querySelectorAll("a.issue-mention"));
+    fireEvent.click(chip1!);
+
+    const detail = screen.getByTestId("workbench-detail-body");
+    expect(detail).toHaveAttribute("data-variant", "peek");
+    expect(detail).toHaveAttribute("data-has-trailing", "false");
+    expect(screen.queryByRole("link", { name: projects.workbench.open_full_page })).toBeNull();
   });
 });
