@@ -90,7 +90,6 @@ import type {
   IssueUnread,
   Label,
   Project,
-  ProjectProgressDetail,
   ProjectActivityPage,
   ListProjectsResponse,
   MemberWithUser,
@@ -2041,42 +2040,6 @@ export const ProjectCheckinStatusSchema = z.object({
   next_at: z.string().optional().catch(undefined),
   overdue: z.boolean().catch(false),
 });
-
-export const ProjectProgressDetailSchema = z.object({
-  progress: ProjectProgressSchema,
-  by_assignee: z.array(z.object({
-    assignee_type: z.enum(["member", "agent", "squad"]).nullable().catch(null),
-    assignee_id: z.string().nullable().default(null),
-    scope: z.number().default(0),
-    completed: z.number().default(0),
-    started: z.number().default(0),
-  }).loose()).default([]),
-  // Older servers omit it; the label breakdown then has nothing to show.
-  by_label: z.array(z.object({
-    label_id: z.string().nullable().default(null),
-    scope: z.number().default(0),
-    completed: z.number().default(0),
-    started: z.number().default(0),
-  }).loose()).default([]).catch([]),
-  history: z.array(z.object({
-    date: z.string(),
-    scope: z.number().default(0),
-    started: z.number().default(0),
-    completed: z.number().default(0),
-  }).loose()).default([]),
-  forecast: z.object({
-    completion_date: z.string(),
-    weekly_velocity: z.number(),
-  }).loose().nullable().default(null).catch(null),
-}).loose();
-
-export const EMPTY_PROJECT_PROGRESS_DETAIL: ProjectProgressDetail = {
-  progress: { unit: "issues", scope: 0, completed: 0, started: 0, unstarted: 0, cancelled: 0, percent: 0 },
-  by_assignee: [],
-  by_label: [],
-  history: [],
-  forecast: null,
-};
 
 export const ProjectActivityPageSchema = z.object({
   entries: z.array(z.object({
