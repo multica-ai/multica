@@ -722,12 +722,22 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// the router's bounded-reads rule.
 				"--roots-only --summary --compact --output json",
 				"--thread <thread-id> --tail 30 --compact --output json",
+				// MUL-11799: a squad import keeps new agents private unless
+				// wider access was chosen, writes only inside its own
+				// directory, and defers the final status to the brief.
+				"New agents are private (owner only) by default",
+				"Remove `<import-dir>` and nothing else",
+				"the status its map gives for finished work",
 			},
 			notWant: []string{
 				// MUL-5696: no unbounded comment pull. Both shapes contradict
 				// the brief's "two bounded reads, never one bulk pull".
 				"multica issue comment list <issue-id> --output json",
 				"--recent 10",
+				// MUL-11799: no default workspace-wide access, and no
+				// workdir-wide cleanup glob.
+				"--public-to-workspace --output json",
+				"`./agent-*.md`",
 			},
 		},
 		{
@@ -890,10 +900,14 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
 				"revision_conflict",
 				"Do not drop `--base-revision` to force the write through",
+				// MUL-11799: --dir is the third import source.
+				"multica skill import --dir <path-to-skill-dir> --output json",
+				"Pass exactly one of `--url`, `--file`, or `--dir`",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",
 				"merge the new skill id with the existing ids",
+				"`--url` and `--file` are mutually exclusive",
 			},
 		},
 	}
