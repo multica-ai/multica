@@ -1,24 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { inboxListOptions } from "@multica/core/inbox/queries";
+import { inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import type { InboxItem } from "@multica/core/types";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { getTestResources } from "../../test/i18n";
+import { beginInboxUndoAction, dismissInboxUndo } from "./inbox-undo-toast";
 import { useArchiveInboxBatchWithUndo, useArchiveInboxWithUndo } from "./use-leave-inbox-row";
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 
 const api = {
   archiveInbox: vi.fn(async (id: string) => ({ id })),
   unarchiveInbox: vi.fn(async (id: string) => ({ id })),
-  listInbox: vi.fn(async () => []),
+  listInbox: vi.fn(async (): Promise<InboxItem[]> => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
 
@@ -45,16 +47,32 @@ function item(id: string, overrides: Partial<InboxItem> = {}): InboxItem {
   };
 }
 
+function makeNav(): NavigationAdapter & { push: ReturnType<typeof vi.fn<(path: string) => void>> } {
+  return {
+    push: vi.fn<(path: string) => void>(),
+    replace: vi.fn<(path: string) => void>(),
+    back: vi.fn<() => void>(),
+    pathname: "/acme/inbox",
+    searchParams: new URLSearchParams(),
+    hash: "",
+    getShareableUrl: (path: string) => path,
+  };
+}
+
 function setup<T>(hook: () => T, items: InboxItem[] = []) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(inboxListOptions("ws").queryKey, items);
+  const nav = makeNav();
   const resources = getTestResources();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <I18nProvider locale="en" resources={resources}>
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>{children}</NavigationProvider>
+      </QueryClientProvider>
     </I18nProvider>
   );
-  return renderHook(hook, { wrapper }).result;
+  const { result, unmount } = renderHook(hook, { wrapper });
+  return { result, unmount, qc, nav };
 }
 
 const undoOf = () =>
@@ -64,24 +82,111 @@ const left = () => useInboxSelectionStore.getState().leftRowKeyByWorkspace.ws;
 beforeEach(() => {
   vi.clearAllMocks();
   setApiInstance(api as unknown as ApiClient);
-  useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: { ws: "issue-a" } });
+  useInboxSelectionStore.setState({
+    heldRows: {},
+    leftRowKeyByWorkspace: { ws: "issue-a" },
+    lastClearedByWorkspace: {},
+    transitionByWorkspace: {},
+  });
 });
-afterEach(cleanup);
+afterEach(() => {
+  dismissInboxUndo();
+  cleanup();
+});
 
 describe("useArchiveInboxWithUndo", () => {
   it("returns the row it left when undone, so it can be kept in place again", async () => {
-    const archive = setup(useArchiveInboxWithUndo);
+    const { result: archive, nav } = setup(useArchiveInboxWithUndo);
     await act(() => archive.current("n-a", "issue-a"));
     expect(left()).toBe("issue-a");
 
     await act(async () => undoOf().onClick());
     expect(left()).toBeUndefined();
     expect(api.unarchiveInbox).toHaveBeenCalledWith("n-a");
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the inbox list and focuses back on the restored row when returnHref is set", async () => {
+    const { result: archive, qc, nav, unmount } = setup(useArchiveInboxWithUndo);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+    // Simulate the detail header unmounting after advancing to the next issue.
+    unmount();
+
+    await act(async () => undoOf().onClick());
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.list("ws") });
+    expect(invalidate.mock.invocationCallOrder.at(-1)!).toBeLessThan(nav.push.mock.invocationCallOrder[0]!);
+    expect(useInboxSelectionStore.getState().transitionByWorkspace.ws).toMatchObject({
+      targetKey: "issue-a",
+      direction: "prev",
+    });
+    expect(left()).toBeUndefined();
+  });
+
+  it("refetches an inactive inbox list cache before focusing back on the restored row", async () => {
+    const { result: archive, qc, nav } = setup(useArchiveInboxWithUndo);
+    // Populate an inactive query entry with a real queryFn (e.g. user left /inbox before clicking Undo).
+    await qc.fetchQuery({ ...inboxListOptions("ws"), staleTime: 0 });
+    api.listInbox.mockClear();
+    api.listInbox.mockResolvedValueOnce([item("n-a", { issue_id: "issue-a" })]);
+
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+    await act(async () => undoOf().onClick());
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a"));
+    expect(api.listInbox).toHaveBeenCalledTimes(1);
+    expect(api.listInbox.mock.invocationCallOrder[0]!).toBeLessThan(nav.push.mock.invocationCallOrder[0]!);
+  });
+
+  it("does not navigate back when the refreshed live inbox list still omits the target row", async () => {
+    const { result: archive, qc, nav } = setup(useArchiveInboxWithUndo);
+    await qc.fetchQuery({ ...inboxListOptions("ws"), staleTime: 0 });
+    api.listInbox.mockClear();
+    api.listInbox.mockResolvedValueOnce([item("n-b", { issue_id: "issue-b" })]);
+
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+    await act(async () => undoOf().onClick());
+    await waitFor(() => expect(api.listInbox).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(left()).toBeUndefined();
+  });
+
+  it("does not navigate back when unarchive fails", async () => {
+    api.unarchiveInbox.mockRejectedValueOnce(new Error("Server error"));
+    const { result: archive, nav } = setup(useArchiveInboxWithUndo);
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+
+    await act(async () => undoOf().onClick());
+    expect(toast.error).toHaveBeenCalledWith("Server error");
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(left()).toBe("issue-a");
+  });
+
+  it("does not yank focus back if a newer inbox action starts while undo is in flight", async () => {
+    let finishUnarchive!: (val: { id: string }) => void;
+    api.unarchiveInbox.mockImplementationOnce(() => new Promise((resolve) => (finishUnarchive = resolve)));
+    const { result: archive, nav } = setup(useArchiveInboxWithUndo);
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+
+    act(() => undoOf().onClick());
+    await waitFor(() => expect(api.unarchiveInbox).toHaveBeenCalledWith("n-a"));
+    // User starts a newer inbox action before unarchive completes.
+    beginInboxUndoAction();
+    await act(async () => {
+      finishUnarchive({ id: "n-a" });
+    });
+
+    expect(left()).toBeUndefined();
+    expect(nav.push).not.toHaveBeenCalled();
   });
 
   it("returns the row when the archive fails", async () => {
     api.archiveInbox.mockRejectedValueOnce(new Error("Offline"));
-    const archive = setup(useArchiveInboxWithUndo);
+    const { result: archive } = setup(useArchiveInboxWithUndo);
     await act(() => archive.current("n-a", "issue-a"));
     expect(toast.error).toHaveBeenCalledWith("Offline");
     expect(left()).toBeUndefined();
@@ -97,27 +202,38 @@ describe("useArchiveInboxBatchWithUndo", () => {
   ];
   const isRead = (row: InboxItem) => row.read === true;
 
-  it("says how many it archived, and its undo restores each row it took", async () => {
-    const archiveBatch = setup(useArchiveInboxBatchWithUndo, items);
-    await act(() => archiveBatch.current(async () => ({ count: 3 }), isRead, "Failed", "issue-a"));
+  it("says how many it archived, and its undo restores each row it took and refocuses the open row", async () => {
+    const { result: archiveBatch, qc, nav } = setup(useArchiveInboxBatchWithUndo, items);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    await act(() =>
+      archiveBatch.current(async () => ({ count: 3 }), isRead, "Failed", "issue-a", {
+        returnHref: "/acme/inbox?issue=issue-a",
+      }),
+    );
     expect(toast.success).toHaveBeenCalledWith(
       "3 notifications archived",
       expect.objectContaining({ duration: 10_000, action: { label: "Undo", onClick: expect.any(Function) } }),
     );
 
     await act(async () => undoOf().onClick());
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a"));
     expect(api.unarchiveInbox.mock.calls.map(([id]) => id)).toEqual(["n-a1", "n-notice"]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.list("ws") });
+    expect(useInboxSelectionStore.getState().transitionByWorkspace.ws).toMatchObject({
+      targetKey: "issue-a",
+      direction: "prev",
+    });
     expect(left()).toBeUndefined();
   });
 
   it("stays quiet when there was nothing to archive", async () => {
-    const archiveBatch = setup(useArchiveInboxBatchWithUndo, items);
+    const { result: archiveBatch } = setup(useArchiveInboxBatchWithUndo, items);
     await act(() => archiveBatch.current(async () => ({ count: 0 }), isRead, "Failed", null));
     expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("reports a failure and returns the open row it left", async () => {
-    const archiveBatch = setup(useArchiveInboxBatchWithUndo, items);
+    const { result: archiveBatch } = setup(useArchiveInboxBatchWithUndo, items);
     await act(() => archiveBatch.current(() => Promise.reject(new Error("")), isRead, "Failed", "issue-a"));
     expect(toast.error).toHaveBeenCalledWith("Failed");
     expect(left()).toBeUndefined();
