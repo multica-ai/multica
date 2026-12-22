@@ -29,7 +29,6 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { Virtuoso } from "react-virtuoso";
 import { Button } from "@multica/ui/components/ui/button";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
@@ -61,7 +60,6 @@ import {
   IssueCardPointerSensor,
 } from "../utils/drag-utils";
 import type { BoardColumnGroup } from "./board-column";
-import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { useIssuePeekActions } from "../surface/peek-context";
 import type { IssueCreateDefaults } from "../surface/types";
 import type {
@@ -744,10 +742,6 @@ function StatusAccordionItem({
   arrivalMarks: ReadonlyMap<string, ListRowArrivalMark>;
 }) {
   const { t } = useT("issues");
-  const selection = useIssueSurfaceSelection();
-  const selectedIds = selection.selectedIds;
-  const select = selection.select;
-  const deselect = selection.deselect;
 
   const issues = useMemo(
     () => issueIds.flatMap((id) => {
@@ -756,10 +750,6 @@ function StatusAccordionItem({
     }),
     [issueIds, issueMap],
   );
-
-  const selectedCount = issueIds.filter((id) => selectedIds.has(id)).length;
-  const allSelected = issues.length > 0 && selectedCount === issues.length;
-  const someSelected = selectedCount > 0;
 
   const statusWsId = useWorkspaceId();
   const statusCatalog = useIssueStatuses(statusWsId);
@@ -980,7 +970,6 @@ function StatusAccordionItem({
     </p>
   ) : null;
 
-  const canSelectGroup = issueIds.length > 0;
   const headerInsetClass = compact
     ? "sticky top-0 z-10 bg-page-canvas pl-3 pr-[max(0.125rem,calc(0.75rem-var(--sb-gutter,0px)))]"
     : "sticky top-0 z-10 bg-page-canvas px-[var(--page-padding-x,var(--space-md,1rem))]";
@@ -996,55 +985,19 @@ function StatusAccordionItem({
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
-          className={`group/header relative flex h-[var(--issue-group-header-height,2.125rem)] items-center rounded-issue-group-header bg-issue-group-header px-[var(--issue-row-padding-x,0.625rem)] transition-colors hover:bg-issue-group-header-hover ${
+          className={`group/header flex h-[var(--issue-group-header-height,2.125rem)] items-center rounded-issue-group-header bg-issue-group-header px-[var(--issue-row-padding-x,0.625rem)] transition-colors hover:bg-issue-group-header-hover ${
             isOver && !isExpanded
               ? "ring-2 ring-brand/25 bg-accent/15"
               : ""
           }`}
         >
-          {/* Left Track 1 (16px): group select-all checkbox sits over the caret
-              slot ONLY while pointer-visible (active selection or fine-pointer
-              hover) so tapping the caret on touch — including right after
-              deselecting while the checkbox still holds focus — always hits
-              AccordionTrigger. Keyboard Space/Enter works without pointer-events. */}
-          {canSelectGroup && (
-            <div
-              data-slot="issue-group-checkbox-slot"
-              className={`absolute left-[var(--issue-row-padding-x,0.625rem)] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center ${
-                someSelected
-                  ? "pointer-events-auto"
-                  : "pointer-events-none [@media(hover:hover)]:group-hover/header:pointer-events-auto"
-              }`}
-            >
-              <Checkbox
-                checked={allSelected}
-                indeterminate={someSelected && !allSelected}
-                aria-label={t(($) => $.table.select_all)}
-                onCheckedChange={() => {
-                  if (allSelected) {
-                    deselect(issueIds);
-                  } else {
-                    select(issueIds);
-                  }
-                }}
-                className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
-                  someSelected
-                    ? "opacity-100"
-                    : "opacity-0 [@media(hover:hover)]:group-hover/header:opacity-100 focus-visible:opacity-100"
-                }`}
-              />
-            </div>
-          )}
+          {/* Left Track 1 (16px): always-clickable disclosure caret aligned
+              over row checkboxes below; batch selection happens per-row so
+              hovering a group header never steals the collapse toggle. */}
           <AccordionTrigger className="group/trigger flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none">
             <span
               aria-hidden="true"
-              className={`flex size-4 shrink-0 items-center justify-center transition-opacity duration-100 motion-reduce:transition-none ${
-                canSelectGroup
-                  ? someSelected
-                    ? "opacity-0"
-                    : "opacity-100 [@media(hover:hover)]:group-hover/header:opacity-0 group-has-[[data-slot=checkbox]:focus-visible]/header:opacity-0"
-                  : "opacity-100"
-              }`}
+              className="flex size-4 shrink-0 items-center justify-center"
             >
               <DisclosureCaret expanded={isExpanded} muted={page.total === 0} />
             </span>
