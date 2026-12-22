@@ -227,9 +227,9 @@ vi.mock("./panels/pinned-section", () => ({
     isDraggingRef: { current: false },
     viewPins: [],
   }),
-  PinnedSection: ({ pins }: { pins: { visible: Array<{ id: string }> } }) =>
+  PinnedSection: ({ pins, variant }: { pins: { visible: Array<{ id: string }> }; variant?: string }) =>
     pins.visible.length > 0 ? (
-      <section data-pinned-section="" aria-label="Pinned">
+      <section data-pinned-section="" data-variant={variant} aria-label="Pinned">
         Pinned items ({pins.visible.length})
       </section>
     ) : null,
@@ -409,6 +409,7 @@ describe("V1Sidebar", () => {
       el.getAttribute("aria-label"),
     );
     expect(scrollSections).toEqual(["Pinned", "Agents", "Projects"]);
+    expect(container.querySelector("[data-pinned-section]")).toHaveAttribute("data-variant", "v1");
   });
 
   it("supports drag-to-reorder on Agents and Projects without redundant per-group pin buttons", async () => {
