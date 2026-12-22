@@ -225,8 +225,10 @@ function Deck({
   const count = cards.length;
   const last = index === count - 1;
   const frontHeight = heights[index] || undefined;
+  // Back cards peek 10px upward each (max 2 peeking = 20px above front card's top).
+  const backPeekTopPx = Math.min(Math.max(count - 1 - index, 0), 2) * 10;
 
-  useCornerCardClearance(deckRef, !hidden && !leaving);
+  useCornerCardClearance(deckRef, !hidden && !leaving, backPeekTopPx);
 
   // The pressed button goes inert with its card; hand focus to the new front card.
   useEffect(() => {

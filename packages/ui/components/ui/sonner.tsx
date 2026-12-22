@@ -134,37 +134,40 @@ function toastChanged(prev: ToastT, next: ToastT): boolean {
 }
 
 /**
- * Single SVG status glyph that seamlessly morphs from a spinning loading arc
- * into a closed ring with a drawn check, cross, warning, or info mark.
+ * Single SVG status glyph that stays mounted across loading -> settled transitions
+ * so the spinning arc freezes in place and closes smoothly into a faint ring while
+ * the check, cross, warning, or info mark draws in.
  */
 function ToastStatusIcon({
   type,
-  version,
   reducedMotion,
 }: {
   type: ToastType;
-  version: number;
   reducedMotion: boolean;
 }) {
   const isSettledState =
     type === "success" || type === "error" || type === "warning";
-  const animateDraw = !reducedMotion;
+  const markClass = (active: boolean, delayed = false) =>
+    cn(
+      "mc-toast-mark",
+      active &&
+        (reducedMotion
+          ? "mc-toast-mark-visible"
+          : delayed
+            ? "mc-toast-mark-draw mc-toast-mark-delay"
+            : "mc-toast-mark-draw"),
+    );
 
   return (
     <svg
       viewBox="0 0 24 24"
       className={cn(
         "mc-toast-svg",
-        isSettledState && animateDraw && "mc-toast-status-pop",
+        isSettledState && !reducedMotion && "mc-toast-status-pop",
       )}
-      key={`${type}-${version > 0 ? "morph" : "init"}`}
       aria-hidden="true"
     >
-      <g
-        className={cn(
-          type === "loading" && !reducedMotion && "mc-toast-spin",
-        )}
-      >
+      <g className={reducedMotion ? undefined : "mc-toast-spin"}>
         <circle
           className="mc-toast-ring"
           cx="12"
@@ -174,48 +177,27 @@ function ToastStatusIcon({
         />
       </g>
       <path
-        className={cn(
-          "mc-toast-mark",
-          type === "success" && (animateDraw ? "mc-toast-mark-draw" : "opacity-100 [stroke-dashoffset:0]"),
-        )}
+        className={markClass(type === "success")}
         d="M8.3 12.4l2.5 2.5 4.9-5.3"
         pathLength={1}
       />
       <path
-        className={cn(
-          "mc-toast-mark",
-          type === "error" && (animateDraw ? "mc-toast-mark-draw" : "opacity-100 [stroke-dashoffset:0]"),
-        )}
+        className={markClass(type === "error")}
         d="M9.5 9.5l5 5"
         pathLength={1}
       />
       <path
-        className={cn(
-          "mc-toast-mark",
-          type === "error" &&
-            (animateDraw
-              ? "mc-toast-mark-draw mc-toast-mark-delay"
-              : "opacity-100 [stroke-dashoffset:0]"),
-        )}
+        className={markClass(type === "error", true)}
         d="M14.5 9.5l-5 5"
         pathLength={1}
       />
       <path
-        className={cn(
-          "mc-toast-mark",
-          type === "warning" && (animateDraw ? "mc-toast-mark-draw" : "opacity-100 [stroke-dashoffset:0]"),
-        )}
+        className={markClass(type === "warning")}
         d="M12 8.2v4.5"
         pathLength={1}
       />
       <path
-        className={cn(
-          "mc-toast-mark",
-          type === "warning" &&
-            (animateDraw
-              ? "mc-toast-mark-draw mc-toast-mark-delay"
-              : "opacity-100 [stroke-dashoffset:0]"),
-        )}
+        className={markClass(type === "warning", true)}
         d="M12 15.8h.01"
         pathLength={1}
       />
@@ -510,7 +492,6 @@ function ToastItem({
                   {customIcon ?? (
                     <ToastStatusIcon
                       type={type}
-                      version={version}
                       reducedMotion={reducedMotion}
                     />
                   )}
@@ -704,10 +685,21 @@ const Toaster = ({
   }, []);
 
   // Reconcile incoming Sonner store snapshots with local animated exit records.
+  // Keep the updater pure; committed `removing: true` records are finalized in
+  // the dedicated effect below so batched/concurrent renders never miss cleanup.
   useEffect(() => {
     const incoming = liveFromStore.filter((t) => (t.toasterId ?? null) === (id ?? null));
     const incomingByKey = new Map(incoming.map((t) => [keyOf(t.id), t]));
-    const externallyDismissed: ManagedToast[] = [];
+
+    for (const t of incoming) {
+      const key = keyOf(t.id);
+      settledKeysRef.current.delete(key);
+      const existingTimer = exitTimersRef.current.get(key);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+        exitTimersRef.current.delete(key);
+      }
+    }
 
     setRecords((prev) => {
       const prevByKey = new Map(prev.map((r) => [r.key, r]));
@@ -716,12 +708,6 @@ const Toaster = ({
       // Keep newest-first ordering from Sonner store for all active toasts.
       for (const t of incoming) {
         const key = keyOf(t.id);
-        settledKeysRef.current.delete(key);
-        const existingTimer = exitTimersRef.current.get(key);
-        if (existingTimer !== undefined) {
-          window.clearTimeout(existingTimer);
-          exitTimersRef.current.delete(key);
-        }
         const existing = prevByKey.get(key);
         const nextType = normalizeType(t.type);
         if (existing && !existing.removing) {
@@ -745,25 +731,27 @@ const Toaster = ({
       // Preserve removing toasts briefly for exit animation.
       for (const existing of prev) {
         if (incomingByKey.has(existing.key)) continue;
-        if (existing.removing) {
-          next.push(existing);
-        } else {
-          externallyDismissed.push(existing);
-          next.push({ ...existing, removing: true });
-        }
+        next.push(existing.removing ? existing : { ...existing, removing: true });
       }
 
       return next;
     });
+  }, [liveFromStore, id]);
 
-    for (const removed of externallyDismissed) {
-      if (!settledKeysRef.current.has(removed.key)) {
-        settledKeysRef.current.add(removed.key);
-        removed.data.onDismiss?.(removed.data);
+  // Finalize every committed `removing` toast exactly once: fire `onDismiss`
+  // for externally dismissed toasts and schedule DOM unmount after EXIT_MS.
+  useEffect(() => {
+    for (const record of records) {
+      if (!record.removing) continue;
+      if (!settledKeysRef.current.has(record.key)) {
+        settledKeysRef.current.add(record.key);
+        record.data.onDismiss?.(record.data);
       }
-      scheduleDrop(removed.key);
+      if (!exitTimersRef.current.has(record.key)) {
+        scheduleDrop(record.key);
+      }
     }
-  }, [liveFromStore, id, scheduleDrop]);
+  }, [records, scheduleDrop]);
 
   const dismissItem = useCallback(
     (item: ManagedToast, reason: "dismiss" | "auto") => {
@@ -781,9 +769,8 @@ const Toaster = ({
       }
 
       toast.dismiss(item.data.id);
-      scheduleDrop(item.key);
     },
-    [scheduleDrop],
+    [],
   );
 
   const where: ToastPosition = POSITIONS.includes(position as ToastPosition)
@@ -901,16 +888,23 @@ const Toaster = ({
       ) ?? [],
     );
 
-  // F8 moves keyboard focus to the newest toast and fans the stack out.
+  // F8 and legacy Alt+T focus the newest toast, fan the stack out, and pause timers.
   useEffect(() => {
     const onWindowKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "F8" && e.code !== "F8") return;
+      const isF8 = e.key === "F8" || e.code === "F8";
+      const isAltT =
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.code === "KeyT" || e.key.toLowerCase() === "t");
+      if (!isF8 && !isAltT) return;
       const first = toastNodes().find((el) => !el.inert);
       if (!first) return;
       e.preventDefault();
       if (!sectionRef.current?.contains(document.activeElement)) {
         returnFocusRef.current = document.activeElement as HTMLElement | null;
       }
+      setFocused(true);
       first.focus();
     };
     window.addEventListener("keydown", onWindowKeyDown);
@@ -952,7 +946,7 @@ const Toaster = ({
       data-x={xEdge}
       data-expanded={expanded ? "true" : undefined}
       data-empty={!live.length ? "true" : undefined}
-      aria-label={`${containerAriaLabel} (F8)`}
+      aria-label={`${containerAriaLabel} (Alt+T / F8)`}
       tabIndex={-1}
       className={cn("mc-toaster", className)}
       style={

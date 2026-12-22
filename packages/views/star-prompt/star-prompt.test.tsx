@@ -903,4 +903,24 @@ describe("StarPrompt on Web with personal online local daemon relay", () => {
       "https://github.com/multica-ai/multica",
     );
   });
+
+  it("stacks behind a higher-priority trial notice and promotes to front when trial closes", async () => {
+    useSessionPromptStore.getState().claimCorner("trial");
+    renderPrompt();
+
+    await userCompletesThreeAgentIssues("stack-");
+
+    // StarPrompt joins the stack behind `trial` instead of being blocked.
+    expect(useSessionPromptStore.getState().corner).toBe("trial");
+    expect(useSessionPromptStore.getState().cornerStack).toEqual(["trial", "star"]);
+    expect(document.querySelector('[data-slot="star-prompt"]')).toBeInTheDocument();
+
+    act(() => {
+      useSessionPromptStore.getState().releaseCorner("trial");
+    });
+
+    expect(useSessionPromptStore.getState().corner).toBe("star");
+    expect(useSessionPromptStore.getState().cornerStack).toEqual(["star"]);
+    expect(document.querySelector('[data-slot="star-prompt"]')).toHaveAttribute("data-depth", "0");
+  });
 });

@@ -5,6 +5,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -16,16 +18,21 @@ import { cn } from "@multica/ui/lib/utils";
  * Bottom-right Corner Clearance Registry
  *
  * Persistent corner notice cards (Desktop Update, Trial Welcome, Star Prompt,
- * What's New) register their visible DOM element here. The registry measures
- * the highest occupied top edge and publishes `--mc-toast-bottom-clearance` on
- * `<html>`, so transient toasts smoothly lift 12px above any active corner
- * card instead of covering its controls.
+ * What's New) register their visible DOM element plus any upward peeking offset
+ * from stacked back cards here. The registry measures the highest visible edge
+ * and publishes `--mc-toast-bottom-clearance` on `<html>`, so transient toasts
+ * smoothly lift 12px above the highest visible edge without overlapping.
  * ============================================================================ */
 
 const CORNER_TOAST_GAP_PX = 12;
 const CLEARANCE_CSS_VAR = "--mc-toast-bottom-clearance";
 
-const activeCornerElements = new Map<symbol, HTMLElement>();
+interface ClearanceEntry {
+  el: HTMLElement;
+  extraTopPx: number;
+}
+
+const activeCornerElements = new Map<symbol, ClearanceEntry>();
 let clearanceResizeObserver: ResizeObserver | null = null;
 let windowResizeBound = false;
 
@@ -34,11 +41,12 @@ function syncCornerClearance() {
   const viewportHeight = window.innerHeight;
   let maxClearance = 0;
 
-  activeCornerElements.forEach((el) => {
+  activeCornerElements.forEach(({ el, extraTopPx }) => {
     if (!el.isConnected) return;
     const rect = el.getBoundingClientRect();
     if (rect.height <= 0 || viewportHeight <= 0) return;
-    const clearance = Math.ceil(viewportHeight - rect.top + CORNER_TOAST_GAP_PX);
+    const highestVisibleTop = rect.top - Math.max(0, extraTopPx);
+    const clearance = Math.ceil(viewportHeight - highestVisibleTop + CORNER_TOAST_GAP_PX);
     if (clearance > maxClearance) maxClearance = clearance;
   });
 
@@ -72,11 +80,13 @@ function teardownObserversIfIdle() {
 
 /**
  * Registers a visible bottom-right corner surface so the global `<Toaster />`
- * lifts above it rather than overlapping its buttons.
+ * lifts 12px above its highest visible edge (including any upward-peeking back
+ * cards via `extraTopPx`).
  */
 export function useCornerCardClearance(
   ref: RefObject<HTMLElement | null>,
   active: boolean,
+  extraTopPx = 0,
 ): void {
   const tokenRef = useRef<symbol | null>(null);
   if (tokenRef.current === null) {
@@ -88,8 +98,8 @@ export function useCornerCardClearance(
     const el = active ? ref.current : null;
     if (!el) {
       if (activeCornerElements.has(token)) {
-        const prevEl = activeCornerElements.get(token);
-        if (prevEl) clearanceResizeObserver?.unobserve(prevEl);
+        const prev = activeCornerElements.get(token);
+        if (prev) clearanceResizeObserver?.unobserve(prev.el);
         activeCornerElements.delete(token);
         syncCornerClearance();
         teardownObserversIfIdle();
@@ -98,17 +108,161 @@ export function useCornerCardClearance(
     }
 
     ensureObservers();
-    activeCornerElements.set(token, el);
+    activeCornerElements.set(token, { el, extraTopPx });
     clearanceResizeObserver?.observe(el);
+    el.addEventListener("transitionend", syncCornerClearance);
+    el.addEventListener("animationend", syncCornerClearance);
     syncCornerClearance();
 
     return () => {
+      el.removeEventListener("transitionend", syncCornerClearance);
+      el.removeEventListener("animationend", syncCornerClearance);
       clearanceResizeObserver?.unobserve(el);
       activeCornerElements.delete(token);
       syncCornerClearance();
       teardownObserversIfIdle();
     };
-  }, [ref, active]);
+  }, [ref, active, extraTopPx]);
+}
+
+/* ============================================================================
+ * Shared Ordered Stack Registry for Sibling Persistent Corner Notices
+ *
+ * Production persistent corner notices (`UpdatePromptCornerCard`,
+ * `TrialWelcomeCard`, `StarPrompt`) live as sibling components in the shell.
+ * Registering each mounted notice here gives them one unified stack geometry:
+ * depth 0 sits in front (interactive), up to 2 lower-priority notices peek 10px
+ * / 20px upward behind it with their outer card surface visible and inner body
+ * hidden (`inert`). Dismissing the front card smoothly promotes the next one.
+ * ============================================================================ */
+
+const CORNER_STACK_PEEK_PX = 10;
+const CORNER_STACK_SCALE_STEP = 0.05;
+
+interface CornerStackSlotEntry {
+  id: string;
+  priority: number;
+  height: number;
+}
+
+let stackEntries: CornerStackSlotEntry[] = [];
+const stackListeners = new Set<() => void>();
+
+function emitStack() {
+  stackListeners.forEach((listener) => listener());
+}
+
+function subscribeStack(listener: () => void) {
+  stackListeners.add(listener);
+  return () => {
+    stackListeners.delete(listener);
+  };
+}
+
+function getStackSnapshot(): readonly CornerStackSlotEntry[] {
+  return stackEntries;
+}
+
+function upsertStackSlot(id: string, priority: number, height: number) {
+  const existing = stackEntries.find((entry) => entry.id === id);
+  if (existing && existing.priority === priority && existing.height === height) return;
+  const next = existing
+    ? stackEntries.map((entry) =>
+        entry.id === id ? { ...entry, priority, height } : entry,
+      )
+    : [...stackEntries, { id, priority, height }];
+  next.sort((a, b) => a.priority - b.priority);
+  stackEntries = next;
+  emitStack();
+}
+
+function removeStackSlot(id: string) {
+  if (!stackEntries.some((entry) => entry.id === id)) return;
+  stackEntries = stackEntries.filter((entry) => entry.id !== id);
+  emitStack();
+}
+
+export interface CornerNoticeStackSlotState {
+  depth: number;
+  total: number;
+  isFront: boolean;
+  isHidden: boolean;
+  extraTopPx: number;
+  style: CSSProperties;
+}
+
+/**
+ * Coordinates a sibling bottom-right persistent notice card inside the shared
+ * stacked notice deck and automatically updates `<Toaster />` clearance.
+ */
+export function useCornerNoticeStackSlot(
+  id: string,
+  priority: number,
+  ref: RefObject<HTMLElement | null>,
+  active: boolean,
+): CornerNoticeStackSlotState {
+  const reducedMotion = useUIReducedMotion();
+  const entries = useSyncExternalStore(subscribeStack, getStackSnapshot, getStackSnapshot);
+
+  useLayoutEffect(() => {
+    const el = active ? ref.current : null;
+    if (!active) {
+      removeStackSlot(id);
+      return;
+    }
+
+    const measure = () => {
+      const h = el ? el.offsetHeight || el.scrollHeight : 0;
+      upsertStackSlot(id, priority, h);
+    };
+    measure();
+
+    if (!el || typeof ResizeObserver === "undefined") {
+      return () => removeStackSlot(id);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      removeStackSlot(id);
+    };
+  }, [id, priority, ref, active]);
+
+  const idx = entries.findIndex((entry) => entry.id === id);
+  const depth = idx === -1 ? 0 : idx;
+  const total = entries.length;
+  const isFront = depth === 0;
+  const isHidden = depth > 2;
+  const frontHeight = entries[0]?.height ?? 0;
+  const extraTopPx = Math.min(Math.max(total - 1, 0), 2) * CORNER_STACK_PEEK_PX;
+
+  useCornerCardClearance(ref, active && isFront, extraTopPx);
+
+  const clampedDepth = Math.min(depth, 2);
+  const style: CSSProperties = isFront
+    ? {
+        zIndex: 52,
+        transformOrigin: "50% 0%",
+        transition: reducedMotion ? "none" : undefined,
+      }
+    : {
+        zIndex: 52 - clampedDepth,
+        transformOrigin: "50% 0%",
+        transform: `translateY(${-clampedDepth * CORNER_STACK_PEEK_PX}px) scale(${1 - clampedDepth * CORNER_STACK_SCALE_STEP})`,
+        height: frontHeight > 0 ? `${frontHeight}px` : undefined,
+        opacity: isHidden ? 0 : 1,
+        pointerEvents: "none",
+        transition: reducedMotion ? "none" : undefined,
+      };
+
+  return {
+    depth,
+    total,
+    isFront,
+    isHidden,
+    extraTopPx,
+    style,
+  };
 }
 
 /* ============================================================================
@@ -221,9 +375,9 @@ export function CornerNoticeCard({
   const hasFooter = footerLeading != null || footerActions != null;
 
   return (
-    <div className={cn("mc-notice-card relative", className)}>
+    <div className={cn("mc-notice-card relative h-full", className)}>
       <CornerNoticePattern kind={pattern} />
-      <div className="relative px-4 pt-3 pb-4">
+      <div className="mc-notice-body relative px-4 pt-3 pb-4">
         <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
           {badge ? (
             <span
@@ -286,11 +440,12 @@ export function CornerNoticeCard({
 }
 
 /* ============================================================================
- * Stacked Persistent Corner Notices
+ * Stacked Persistent Corner Notices (Declarative List Component)
  *
  * Displays persistent notice cards stacked behind each other: only the front
- * card is readable and focusable, up to two more peek 12px below it. Dismissing
- * the front card slides it away and glides the next one into place.
+ * card is readable and focusable, up to two more peek 12px below it with their
+ * card frame visible and inner body hidden. Dismissing the front card slides it
+ * away and glides the next one into place.
  * ============================================================================ */
 
 export interface CornerNoticeItem {
@@ -408,11 +563,7 @@ export function CornerNoticeStack({
         const depth = Math.max(0, index);
         if (!leaving && depth > 3) return null;
         const isBehind = !leaving && depth > 0;
-        const ownHeight = heights[notice.id] ?? frontHeight;
-        const y =
-          leaving || depth === 0
-            ? 0
-            : frontHeight - Math.min(ownHeight, frontHeight) + Math.min(depth, 2) * STACK_PEEK_PX;
+        const y = leaving || depth === 0 ? 0 : Math.min(depth, 2) * STACK_PEEK_PX;
         const scale = leaving ? 1 : 1 - Math.min(depth, 2) * 0.05;
         const titleId = `corner-notice-${notice.id}-title`;
 
@@ -433,7 +584,7 @@ export function CornerNoticeStack({
               zIndex: leaving ? 10 : 10 - depth,
               transform: leaving ? undefined : `translateY(${y}px) scale(${scale})`,
               opacity: depth > 2 ? 0 : undefined,
-              maxHeight: isBehind && frontHeight ? frontHeight : undefined,
+              height: isBehind && frontHeight ? frontHeight : undefined,
               transition: reducedMotion ? "none" : undefined,
             }}
           >

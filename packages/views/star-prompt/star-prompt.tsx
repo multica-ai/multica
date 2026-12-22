@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   CORNER_NOTICE_WIDTH_CLASS,
   CornerNoticeCard,
-  useCornerCardClearance,
+  useCornerNoticeStackSlot,
 } from "@multica/ui/components/ui/corner-notice";
 import { cn } from "@multica/ui/lib/utils";
 import { prefersReducedMotion } from "@multica/core/appearance";
@@ -192,7 +192,7 @@ export function StarPrompt() {
     (tracker: ReturnType<typeof createQuietTypingTracker> | null) => {
       if (!tracker || !tracker.isQuiet(STAR_PROMPT_DELAY_MS)) return false;
       const session = useSessionPromptStore.getState();
-      if (session.corner !== null || session.surveyPending || session.updatePending) return false;
+      if (!session.canClaimCorner("star") || session.surveyPending) return false;
       if (useChatStore.getState().isOpen) return false;
       return true;
     },
@@ -593,7 +593,12 @@ export function StarPrompt() {
 
   const cardRef = useRef<HTMLElement>(null);
   const visible = Boolean(showing && !chatOpen);
-  useCornerCardClearance(cardRef, visible && !showing?.leaving);
+  const stackSlot = useCornerNoticeStackSlot(
+    "star",
+    2,
+    cardRef,
+    visible && !showing?.leaving,
+  );
 
   // The chat window covers this corner while it is open.
   if (!showing || chatOpen) return null;
@@ -609,14 +614,19 @@ export function StarPrompt() {
     <section
       ref={cardRef}
       aria-labelledby={titleId}
-      aria-live="polite"
+      aria-live={stackSlot.isFront ? "polite" : undefined}
+      aria-hidden={!stackSlot.isFront || undefined}
       data-slot="star-prompt"
+      data-depth={stackSlot.depth}
       data-state={showing.leaving ? "leaving" : showing.confirmed ? "confirmed" : "open"}
-      inert={showing.leaving || undefined}
+      inert={showing.leaving || !stackSlot.isFront ? true : undefined}
+      style={stackSlot.style}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50",
+        "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
         CORNER_NOTICE_WIDTH_CLASS,
-        "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none",
+        stackSlot.isFront
+          ? "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none"
+          : "animate-in fade-in-0 duration-200 ease-ui-out motion-reduce:animate-none",
         "transition-[opacity,translate] duration-150 ease-ui-in motion-reduce:transition-none",
         showing.leaving && "pointer-events-none translate-y-1 opacity-0",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",

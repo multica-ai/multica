@@ -29,7 +29,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import {
   CORNER_NOTICE_WIDTH_CLASS,
   CornerNoticeCard,
-  useCornerCardClearance,
+  useCornerNoticeStackSlot,
 } from "@multica/ui/components/ui/corner-notice";
 import {
   Dialog,
@@ -206,35 +206,47 @@ function TrialWelcomeCard({
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const corner = useSessionPromptStore((s) => s.corner);
+  const cornerStack = useSessionPromptStore((s) => s.cornerStack);
   const updatePending = useSessionPromptStore((s) => s.updatePending);
+  const updateExiting = useSessionPromptStore((s) => s.updateExiting);
   const launcherVisible =
     floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
 
-  // Claim the corner whenever it is free, including after another card that
-  // held it closes; give it back once seen or unmounted.
+  // Join the corner notice stack whenever eligible (stacks behind higher-priority
+  // update cards once mounted, yields to What's New); release once seen or unmounted.
   useEffect(() => {
     const store = useSessionPromptStore.getState();
     if (seen) store.releaseCorner("trial");
-    else if (corner === null && !updatePending) store.claimCorner("trial");
-  }, [corner, seen, updatePending]);
+    else if (store.canClaimCorner("trial")) store.claimCorner("trial");
+  }, [corner, cornerStack, seen, updatePending, updateExiting]);
   useEffect(() => () => useSessionPromptStore.getState().releaseCorner("trial"), []);
 
-  const visible = !seen && corner === "trial" && !chatOpen;
-  useCornerCardClearance(cardRef, visible);
+  const inStack =
+    corner !== null &&
+    corner !== "whats-new" &&
+    (corner === "trial" || cornerStack.includes("trial"));
+  const visible = !seen && inStack && !chatOpen;
+  const stackSlot = useCornerNoticeStackSlot("trial", 1, cardRef, visible);
 
-  // Another card holds the corner, or the chat window covers it.
+  // Another exclusive card holds the corner, or the chat window covers it.
   if (!visible) return null;
 
   return (
     <section
       ref={cardRef}
       aria-labelledby={titleId}
-      aria-live="polite"
+      aria-live={stackSlot.isFront ? "polite" : undefined}
+      aria-hidden={!stackSlot.isFront || undefined}
+      inert={!stackSlot.isFront ? true : undefined}
       data-slot="trial-welcome"
+      data-depth={stackSlot.depth}
+      style={stackSlot.style}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50",
+        "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
         CORNER_NOTICE_WIDTH_CLASS,
-        "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none",
+        stackSlot.isFront
+          ? "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none"
+          : "animate-in fade-in-0 duration-200 ease-ui-out motion-reduce:animate-none",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
     >

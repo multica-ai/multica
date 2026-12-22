@@ -22,7 +22,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import {
   CORNER_NOTICE_WIDTH_CLASS,
   CornerNoticeCard,
-  useCornerCardClearance,
+  useCornerNoticeStackSlot,
 } from "@multica/ui/components/ui/corner-notice";
 import {
   Popover,
@@ -331,7 +331,7 @@ function CornerUpdateCardSurface({
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
 
-  useCornerCardClearance(cardRef, isPresent);
+  const stackSlot = useCornerNoticeStackSlot("update", 0, cardRef, isPresent);
 
   useEffect(() => {
     if (!isPresent) return;
@@ -374,6 +374,7 @@ function CornerUpdateCardSurface({
       aria-labelledby={titleId}
       aria-live="polite"
       data-slot="update-notification-corner"
+      data-depth={stackSlot.depth}
       inert={!isPresent}
       initial={prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.98 }}
       animate={{
@@ -394,8 +395,9 @@ function CornerUpdateCardSurface({
           ease: UI_EASE_IN,
         },
       }}
+      style={stackSlot.style}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50",
+        "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
         CORNER_NOTICE_WIDTH_CLASS,
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
         !isPresent && "pointer-events-none",
@@ -530,6 +532,7 @@ export function UpdatePromptCornerCard() {
     clearExitFallback();
     mountedInCornerRef.current = false;
     const store = useSessionPromptStore.getState();
+    store.setUpdateExiting(false);
     store.releaseCorner("update");
     store.setUpdatePending(false);
   }, [clearExitFallback]);
@@ -556,6 +559,7 @@ export function UpdatePromptCornerCard() {
     const store = useSessionPromptStore.getState();
     if (version !== null && shouldAutoOpen) {
       clearExitFallback();
+      store.setUpdateExiting(false);
       store.setUpdatePending(true);
       return;
     }
@@ -565,6 +569,7 @@ export function UpdatePromptCornerCard() {
     if (!mountedInCornerRef.current) {
       releaseCornerSlot();
     } else {
+      store.setUpdateExiting(true);
       scheduleExitReleaseFallback();
     }
   }, [
@@ -602,7 +607,7 @@ export function UpdatePromptCornerCard() {
       if (floatingChatVisibleRef.current) return false;
       const session = useSessionPromptStore.getState();
       if (session.surveyPending) return false;
-      if (session.corner !== null && session.corner !== "update") return false;
+      if (!session.canClaimCorner("update")) return false;
       return true;
     };
 
