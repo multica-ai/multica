@@ -7,6 +7,8 @@ CREATE FUNCTION usage_hour_slice(p_start timestamptz, p_end timestamptz,
 RETURNS SETOF task_usage_hourly
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
+    -- RETURN QUERY matches task_usage_hourly by position. Keep this list in
+    -- sync with its column order and types when migrating the rollup table.
     RETURN QUERY
     SELECT tu.created_at, a.workspace_id, q.runtime_id, q.agent_id, i.project_id,
            tu.provider, tu.model, tu.input_tokens, tu.output_tokens,
