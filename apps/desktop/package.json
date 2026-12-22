@@ -54,6 +54,7 @@
     "motion": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-resizable-panels": "catalog:",
     "react-router-dom": "^7.6.0",
     "shadcn": "catalog:",
     "sonner": "catalog:",

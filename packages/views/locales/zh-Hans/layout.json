@@ -32,7 +32,8 @@
     "my_agents": "我的智能体动态",
     "unknown": "未知页面",
     "doc": "文档",
-    "docFolder": "文件夹"
+    "docFolder": "文件夹",
+    "preview": "页面预览"
   },
   "help": {
     "trigger": "帮助",
@@ -289,5 +290,31 @@
     "copy_table": "复制表格",
     "copied": "已复制",
     "copy_failed": "复制失败"
+  },
+  "preview": {
+    "close_browser": "关闭浏览器",
+    "comment_current_issue": "评论当前任务",
+    "hide_confirm": "关闭浏览器？未发送的批注会保留。",
+    "address_placeholder": "输入网址",
+    "back": "后退",
+    "forward": "前进",
+    "reload": "刷新",
+    "annotate": "批注",
+    "open_external": "在浏览器中打开",
+    "empty": "输入网址以预览页面。",
+    "invalid_url": "请输入有效的 http(s) 网址。",
+    "tray_full": "这个标签页已有 20 条批注。",
+    "tray_title_other": "{{count}} 条批注",
+    "remove": "删除批注",
+    "no_screenshot": "无截图",
+    "sending": "发送中...",
+    "sent_comment": "已追加到该 issue",
+    "send_failed": "批注发送失败。",
+    "close_confirm": "这个标签页有未发送的批注。关闭并丢弃它们？",
+    "screenshot_uploading": "截图上传中…",
+    "screenshot_retry": "截图上传失败 · 重试",
+    "note_label": "元素备注",
+    "note_save": "保存",
+    "note_cancel": "取消"
   }
 }

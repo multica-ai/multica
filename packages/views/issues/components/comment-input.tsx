@@ -39,6 +39,7 @@ import { useCommentUploads } from "./use-comment-uploads";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
 import { registerComposerFocus } from "./composer-focus";
+import { usePageAnnotations } from "../../platform/page-annotations";
 
 interface CommentInputProps {
   issueId: string;
@@ -83,6 +84,9 @@ function CommentInput({
   onEditAnnotation,
   annotationComposer,
 }: CommentInputProps) {
+  const pageAnnotations = usePageAnnotations(issueId);
+  const hasPageAnnotations = !!pageAnnotations?.hasContent;
+  const optimisticSend = optimistic && !hasPageAnnotations;
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
   const sendShortcut = useShortcut("send");
@@ -105,9 +109,9 @@ function CommentInput({
   const annotations = useCommentDraftStore((s) => s.getAnnotations(draftKey));
   const previewAnnotations = useMemo(() => annotationsWithPending(annotations, annotationComposer?.pending), [annotations, annotationComposer?.pending]);
   const composedContent = useMemo(() => composeAnnotatedReply(content, previewAnnotations), [content, previewAnnotations]);
-  const canSend = annotations.length ? hasReplyIntent(content, annotations) : !isEmpty;
+  const canSend = hasPageAnnotations || (annotations.length ? hasReplyIntent(content, annotations) : !isEmpty);
   const previewContent = canSend || annotationComposer?.pending.note.trim() ? composedContent : "";
-  const triggerPreview = useCommentTriggerPreview({ issueId, content: previewContent });
+  const triggerPreview = useCommentTriggerPreview({ issueId, content: pageAnnotations?.compose(previewContent) ?? previewContent });
   // Uploads for this composer session (MUL-5181). Owned by the module-level
   // coordinator and persisted in the draft store, so closing/scrolling the
   // composer away no longer drops an in-flight upload — its result lands in the
@@ -198,7 +202,8 @@ function CommentInput({
     uploadGate: gate,
     normalize: (raw) => {
       const current = useCommentDraftStore.getState().getAnnotations(draftKey);
-      return hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
+      const body = hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
+      return pageAnnotations?.compose(body) ?? body;
     },
     // A top-level comment ends a turn: the caret is dropped rather than kept,
     // so the composer stops reading as "still writing" once the comment is
@@ -221,15 +226,16 @@ function CommentInput({
       // inline image really unbinds it. Uploads that finished after a close
       // are written back into the body by the settle handler, so surviving
       // files are referenced too — never silently attached.
-      const activeAttachments = pendingAttachments.filter((a) =>
+      const prepared = hasPageAnnotations ? await pageAnnotations!.prepare() : undefined;
+      const activeAttachments = [...pendingAttachments.filter((a) =>
         contentReferencesAttachment(content, a),
-      );
+      ), ...(prepared?.attachments ?? [])];
       const activeIds = activeAttachments.map((a) => a.id);
-      const pendingBefore = optimistic
+      const pendingBefore = optimisticSend
         ? usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId
         : undefined;
       const request =
-        optimistic && activeAttachments.length > 0
+        optimisticSend && activeAttachments.length > 0
           ? onSubmit(
               content,
               activeIds.length > 0 ? activeIds : undefined,
@@ -243,7 +249,7 @@ function CommentInput({
               suppressAgentIds.length > 0 ? suppressAgentIds : undefined,
               steerTaskIds.length > 0 ? steerTaskIds : undefined,
             );
-      if (optimistic) {
+      if (optimisticSend) {
         const pendingAfter = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1)?.clientId;
         const enqueuedPending = pendingAfter !== undefined && pendingAfter !== pendingBefore;
         if (!enqueuedPending) {
@@ -271,9 +277,10 @@ function CommentInput({
         return true;
       }
       return request.then((commentId) => {
+        if (commentId) prepared?.accepted();
         acceptedCommentIdRef.current = typeof commentId === "string" ? commentId : null;
         return !!commentId;
-      });
+      }).finally(() => prepared?.settled?.());
     },
     onAccepted: () => {
       // Success may only consume the entry it submitted (MUL-5181 P0): edits
@@ -293,7 +300,7 @@ function CommentInput({
       setIsEmpty(true);
       resetRecipients();
       editorScrubbedRef.current = true;
-      if (optimistic) {
+      if (optimisticSend) {
         onOptimisticSend?.();
       } else if (acceptedCommentIdRef.current) {
         onAccepted?.(acceptedCommentIdRef.current);
@@ -330,6 +337,7 @@ function CommentInput({
       ref={voice.rootRef}
       onFocusCapture={voice.onFocusCapture}
     >
+      {pageAnnotations?.render(submitting)}
       {annotations.length > 0 && <div className="px-3 pt-2">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />

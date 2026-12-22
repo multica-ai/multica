@@ -72,6 +72,7 @@ import { useLocale, useT } from "../../i18n";
 export { contextPrimitives, dropdownPrimitives, type MenuPrimitives };
 
 interface IssueActionsMenuItemsProps {
+  onOpenBrowser?: () => void;
   issue: Issue;
   actions: UseIssueActionsResult;
   primitives: MenuPrimitives;
@@ -106,6 +107,7 @@ export function IssueActionsMenuItems({
   variant = "full",
   onStopRun,
   onShowInSidebar,
+  onOpenBrowser,
 }: IssueActionsMenuItemsProps) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -208,6 +210,12 @@ export function IssueActionsMenuItems({
 
   return (
     <>
+      {onOpenBrowser && !guest && !sidebar && (
+        <P.Item onClick={() => { onClose(); onOpenBrowser(); }}>
+          <AppWindow />
+          {t(($) => $.actions.open_browser)}
+        </P.Item>
+      )}
       {sidebar ? (
         <>
           <div className="px-2 pt-1 pb-1.5">

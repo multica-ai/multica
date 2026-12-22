@@ -16,6 +16,7 @@ import {
 } from "./issue-actions-menu-items";
 
 interface IssueActionsDropdownProps {
+  onOpenBrowser?: () => void;
   issue: Issue;
   /** A single React element cloned by Base UI as the trigger (via `render` prop). */
   trigger: ReactElement;
@@ -58,6 +59,7 @@ export function IssueActionsDropdown({
   onShowInSidebar,
   rowMenu,
   leadingItems,
+  onOpenBrowser,
 }: IssueActionsDropdownProps) {
   const actions = useIssueActions(issue);
   const [ownOpen, setOwnOpen] = useState(false);
@@ -79,6 +81,7 @@ export function IssueActionsDropdown({
         {leadingItems}
         <IssueActionsMenuItems
           issue={issue}
+          onOpenBrowser={onOpenBrowser}
           actions={actions}
           primitives={dropdownPrimitives}
           onClose={close}

@@ -1299,6 +1299,7 @@
     "updated_ago": "Mis à jour {{time}}"
   },
   "actions": {
+    "open_browser": "Ouvrir le navigateur intégré",
     "rename_issue": "Renommer la tâche",
     "status": "Statut",
     "priority": "Priorité",

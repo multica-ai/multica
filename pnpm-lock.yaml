@@ -384,6 +384,9 @@ importers:
       react-router-dom:
         specifier: ^7.6.0
         version: 7.14.0(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      react-resizable-panels:
+        specifier: 'catalog:'
+        version: 4.7.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       shadcn:
         specifier: 'catalog:'
         version: 4.1.0(@types/node@25.5.0)(@typescript/typescript6@6.0.2)

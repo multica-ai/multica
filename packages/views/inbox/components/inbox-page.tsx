@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -144,7 +145,9 @@ import { useLimitRecoveryPrompt } from "../../modals/use-limit-recovery-prompt";
 /** The phone's Inbox list, apart from the Work panel section's. */
 const INBOX_PAGE_LIST = "page";
 
-export function InboxPage() {
+export function InboxPage({ renderIssueDetail = (props) => <IssueDetail {...props} /> }: {
+  renderIssueDetail?: (props: ComponentProps<typeof IssueDetail>) => ReactNode;
+} = {}) {
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
@@ -1198,39 +1201,36 @@ export function InboxPage() {
         scopeLabel={tIssues(($) => $.peek.issue_scope)}
         highlightStepMention
       >
-        <IssueDetail
-          key={detailIssueId}
-          issueId={detailIssueId}
-          defaultSidebarOpen={false}
-          layoutId="multica_inbox_issue_detail_layout"
-          highlightCommentId={landingCommentId}
-          highlightRequestToken={highlightRequestToken}
+        {renderIssueDetail({
+          issueId: detailIssueId,
+          defaultSidebarOpen: false,
+          layoutId: "multica_inbox_issue_detail_layout",
+          highlightCommentId: landingCommentId,
+          highlightRequestToken,
           // A row clicked on another page could not clear this page's record
           // that it already landed there.
-          highlightRequestPending={
-            !!landingRequest && !landingRequest.landed && landingRequest.issueId === detailIssueId
-          }
-          onHighlightLanded={() => {
+          highlightRequestPending:
+            !!landingRequest && !landingRequest.landed && landingRequest.issueId === detailIssueId,
+          onHighlightLanded: () => {
             if (landingRequest) completeLanding(landingRequest.token);
-          }}
-          highlightAppRequestId={
-            detailItem?.type.startsWith("app_") ? (detailItem.details?.request_id ?? undefined) : undefined
-          }
+          },
+          highlightAppRequestId:
+            detailItem?.type.startsWith("app_") ? (detailItem.details?.request_id ?? undefined) : undefined,
           // The inbox reads the row it selected itself (see the auto-read
           // effect above), and must keep a row marked unread while it is open.
-          readsInbox={false}
+          readsInbox: false,
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
-          leadingAction={isCompact ? <CollapsedNavTrigger /> : undefined}
-          inbox={inboxHost(detailIssueId)}
-          onDelete={() => {
+          leadingAction: isCompact ? <CollapsedNavTrigger /> : undefined,
+          inbox: inboxHost(detailIssueId),
+          onDelete: () => {
             // Issue deletion CASCADE-deletes the inbox item server-side, and the
             // issue:deleted WS event prunes it from the inbox cache. Just clear
             // the selection — calling archive here would 404 on a row that no
             // longer exists.
             setSelectedKey("");
-          }}
-        />
+          },
+        })}
       </IssuePeekHost>
     </ErrorBoundary>
   ) : detailItem ? (

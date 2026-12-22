@@ -32,7 +32,8 @@
     "my_agents": "My agents' work",
     "unknown": "Unknown page",
     "doc": "Doc",
-    "docFolder": "Folder"
+    "docFolder": "Folder",
+    "preview": "Page preview"
   },
   "help": {
     "trigger": "Help",
@@ -300,5 +301,32 @@
     "copy_table": "Copy table",
     "copied": "Copied",
     "copy_failed": "Couldn't copy"
+  },
+  "preview": {
+    "close_browser": "Close browser",
+    "comment_current_issue": "Comment on current issue",
+    "hide_confirm": "Hide the browser? Unsent notes will be kept.",
+    "address_placeholder": "Enter a URL",
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "annotate": "Annotate",
+    "open_external": "Open in browser",
+    "empty": "Enter a URL to preview a page.",
+    "invalid_url": "Enter a valid http(s) URL.",
+    "tray_full": "This tab already has 20 notes.",
+    "tray_title_one": "{{count}} note",
+    "tray_title_other": "{{count}} notes",
+    "remove": "Remove note",
+    "no_screenshot": "No image",
+    "sending": "Sending...",
+    "sent_comment": "Added to the issue",
+    "send_failed": "Could not send the notes.",
+    "close_confirm": "This tab has unsent notes. Close it and discard them?",
+    "screenshot_uploading": "Uploading screenshot…",
+    "screenshot_retry": "Screenshot upload failed · Retry",
+    "note_label": "Element note",
+    "note_save": "Save",
+    "note_cancel": "Cancel"
   }
 }
