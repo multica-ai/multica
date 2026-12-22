@@ -224,7 +224,8 @@ func (p *codexProcess) Close() bool {
 		startProcessWait := func() {
 			startWait.Do(func() {
 				go func() {
-					waitErr = p.cmd.Wait()
+					// Stops what codex left behind before reaping it.
+					waitErr = waitOwnedProcessLeader(p.cmd)
 					close(waitCh)
 				}()
 			})

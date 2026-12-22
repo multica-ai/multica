@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -129,6 +130,41 @@ describe("Chat app requests", () => {
     const { container } = renderChat();
     await waitFor(() => expect(api.listAppRequests).toHaveBeenCalled());
     expect(container.querySelector('[data-slot="chat-app-requests"]')).toBeNull();
+  });
+
+  it("settles the last chat approval card on the narrative tier and exits instantly under reduced motion", async () => {
+    request = { ...request, issue_id: null, chat_session_id: "chat-1", status: "pending" };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const navigation: NavigationAdapter = {
+      push: vi.fn(), replace: vi.fn(), back: vi.fn(),
+      pathname: "/ws/chat", searchParams: new URLSearchParams(), hash: "",
+      getShareableUrl: (p) => p,
+    };
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <I18nProvider locale="en" resources={getTestResources()}>
+          <NavigationProvider value={navigation}>
+            <ChatAppRequests sessionId="chat-1" />
+          </NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Ops Assistant wants to use Google Calendar");
+    const slot = container.querySelector<HTMLElement>('[data-slot="chat-app-requests"]');
+    expect(slot).toHaveAttribute("data-motion-tier", "narrative");
+
+    // Flip to approved under reduced motion -> unmounts immediately once refetched.
+    useAppearanceStore.setState({ reduceMotion: true });
+    try {
+      request = { ...request, status: "approved" };
+      await client.invalidateQueries();
+      await waitFor(() =>
+        expect(container.querySelector('[data-slot="chat-app-requests"]')).toBeNull(),
+      );
+    } finally {
+      useAppearanceStore.setState({ reduceMotion: false });
+    }
   });
 });
 

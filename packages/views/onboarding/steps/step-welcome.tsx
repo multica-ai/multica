@@ -312,7 +312,7 @@ function MockActivityCard({
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
-        "transition-all duration-200 ease-out will-change-transform",
+        "transition-all duration-200 ease-ui-out will-change-transform motion-reduce:transition-none",
         "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-menu",
         className,
       )}

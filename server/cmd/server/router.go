@@ -1524,17 +1524,19 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 								Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
 							}
 						}
-						// Remote MCP apps (MUL-9792) store OAuth tokens, so
-						// they need their own at-rest key; without it they
-						// stay off and Composio apps work as before.
+						// Remote MCP apps (MUL-9792) and native Feishu / Lark
+						// CLI app (MUL-11014) store OAuth tokens and app
+						// credentials at rest, so they share
+						// MULTICA_APPS_SECRET_KEY; without it both stay off
+						// and Composio apps work as before.
 						if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
 							if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
 								appsCfg.SecretBox, appsCfg.DB = box, pool
 							} else {
-								slog.Error("connected apps: secretbox.New failed; remote MCP apps disabled", "error", berr)
+								slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
 							}
 						} else {
-							slog.Info("connected apps: remote MCP apps disabled (MULTICA_APPS_SECRET_KEY not set)")
+							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
 						}
 						appsSvc, aerr := connectedapps.New(appsCfg)
 						if aerr != nil {

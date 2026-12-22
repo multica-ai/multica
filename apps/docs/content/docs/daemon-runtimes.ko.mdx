@@ -234,6 +234,16 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
 
+### 실행이 시작한 프로세스 [#run-processes]
+
+실행이 끝나면 데몬은 그 실행이 시작한 모든 프로세스를 중지합니다. `&`, `nohup`, `setsid`로 분리한 프로세스와 도구가 별도 프로세스 그룹에서 시작한 명령도 포함됩니다. 이 프로세스들은 먼저 `SIGTERM`을 받고 2초 안에 종료하지 않으면 `SIGKILL`을 받습니다. 취소되었거나 시간이 초과된 실행은 이 2초를 기다리지 않습니다. 실행 결과는 바뀌지 않습니다. 10초 뒤에도 실행 중인 프로세스는 로그에 기록되고 다음에 데몬이 시작될 때 다시 중지됩니다. Windows에서는 각 실행이 시작되는 Job Object가 원래 모든 프로세스를 종료합니다.
+
+개발 서버 같은 서비스를 실행이 끝난 뒤에도 계속 실행하려면 `.multica/environments.toml`에 선언하고 `multica env start`로 시작하세요. 데몬이 실행 밖에서 관리합니다. 자세한 내용은 [환경](/environments)을 참고하세요.
+
+다음 실행을 위해 예열 상태로 유지되는 Claude Code나 Codex 프로세스는 실행보다 오래 살아 있습니다. 데몬이 이 프로세스를 유지할 때 실행이 남긴 프로세스는 중지하고, MCP 서버처럼 그 프로세스 자신의 자식 프로세스는 프로세스가 종료될 때까지 남겨 둡니다. 에이전트가 해제하지 않은 ACP 터미널은 세션이 끝날 때 중지됩니다.
+
+Linux와 macOS에서 데몬은 런타임의 프로세스 그룹과 프로세스가 상속한 `MULTICA_RUN_SCOPE` 값으로 실행의 프로세스를 식별합니다. macOS는 `/bin/sh`, `sleep` 같은 시스템 기본 프로그램의 환경 변수를 공개하지 않으므로, macOS에서는 데몬이 실행 중에 시작되는 프로세스도 추적합니다. 그래도 프로세스 그룹을 벗어나면서 환경 변수를 지운 프로세스나, macOS에서 데몬이 확인하기 전에 부모 프로세스가 종료된 시스템 기본 프로그램은 중지되지 않을 수 있습니다. 이전 버전처럼 런타임의 프로세스 그룹만 중지하려면 데몬에 `MULTICA_AGENT_PROCESS_CLEANUP=group`을 설정하세요.
+
 ### 세션, 메모리, 임시 디렉터리
 
 | 데이터 | 위치 | 보존 |

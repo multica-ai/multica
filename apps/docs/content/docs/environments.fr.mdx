@@ -14,7 +14,7 @@ Un environnement y apparaît de deux façons :
 |---|---|---|
 | D'où il vient | Le daemon trouve un serveur à l'écoute dans le répertoire d'une exécution | Le dépôt le décrit dans `.multica/environments.toml`, et un agent le démarre avec `multica env start` |
 | Mise en place | Aucune | Ajouter le fichier au dépôt |
-| Après la fin de l'exécution | Reste affiché tant que le processus tourne | Supervisé par le daemon jusqu'à son arrêt ou la fin de son TTL |
+| Après la fin de l'exécution | Arrêté avec les autres processus de l'exécution | Supervisé par le daemon jusqu'à son arrêt ou la fin de son TTL |
 | Depuis la barre latérale | Ouvrir, copier l'URL, arrêter | Ouvrir, copier l'URL, démarrer, arrêter, redémarrer, voir les journaux |
 
 La détection rend la section utile sans configuration. La déclaration rend un environnement reproductible : chaque exécution le démarre de la même façon, sur ses propres ports, avec un journal lisible depuis la barre latérale.
@@ -35,7 +35,7 @@ Sont exclus :
 
 Une app de bureau (par exemple une app Electron) est listée une seule fois, comme une app, et non port par port. Elle n'a pas d'URL ; depuis Multica Desktop sur le même appareil, **Afficher la fenêtre** la met au premier plan. Ses ports de débogage à distance ne sont pas proposés comme liens.
 
-Un serveur détecté reste affiché après la fin de son exécution, tant qu'il reste à l'écoute. Les membres peuvent l'arrêter depuis la barre latérale, mais le daemon ne sait pas comment il a été lancé : il n'a donc pas de journal et ne peut pas être redémarré. Pour en disposer, déclarez-le.
+Un serveur détecté est arrêté à la fin de son exécution, avec tous les autres processus qu'elle a lancés (voir [Processus lancés par une exécution](/daemon-runtimes#run-processes)). D'ici là, les membres peuvent l'arrêter depuis la barre latérale, mais le daemon ne sait pas comment il a été lancé : il n'a donc pas de journal et ne peut pas être redémarré. Pour en disposer, et pour qu'il continue de tourner après l'exécution, déclarez-le.
 
 ## Déclarer des environnements [#declare]
 

@@ -1819,6 +1819,9 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// resets it.
 			u = c.turnUsage()
 			proc.threadID = threadID
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			if mcpBinding != nil && mcpBinding.Finish != nil {
 				mcpBinding.Finish(true, threadID)
 			}

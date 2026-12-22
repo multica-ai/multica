@@ -235,6 +235,16 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
 
+### 執行啟動的程序 [#run-processes]
+
+執行結束時，守護程序會停止這次執行啟動的所有程序，包括用 `&`、`nohup`、`setsid` 脫離的程序，以及工具放進獨立程序群組的命令。這些程序先收到 `SIGTERM`，有兩秒時間結束，之後收到 `SIGKILL`；已取消或逾時的執行會略過這兩秒。執行結果不受影響。十秒後仍在執行的程序會記入日誌，下次守護程序啟動時再停止一次。在 Windows 上，每次執行所在的 Job Object 本來就會結束它的全部程序。
+
+要讓開發伺服器等服務在執行結束後繼續執行，請在 `.multica/environments.toml` 裡宣告它，再用 `multica env start` 啟動。守護程序會在執行之外託管它，請見[環境](/environments)。
+
+為下次執行保持預熱的 Claude Code 或 Codex 程序會比執行存活得更久。守護程序保留它時，會停止這次執行留下的程序，而該程序自己的子程序（例如 MCP 伺服器）會一直保留到它結束。AI 代理沒有釋放的 ACP 終端會在會話結束時停止。
+
+在 Linux 和 macOS 上，守護程序透過執行環境的程序群組，以及程序繼承的 `MULTICA_RUN_SCOPE` 值辨識一次執行的程序。macOS 不公開系統內建程式（例如 `/bin/sh`、`sleep`）的環境變數，因此守護程序在 macOS 上還會在執行期間追蹤執行啟動的程序。以下程序仍可能逃過清理：離開程序群組且清空了環境變數的程序；在 macOS 上，父程序在守護程序看到它之前就已結束的系統程式。如果只想像舊版本一樣停止執行環境的程序群組，請為守護程序設定 `MULTICA_AGENT_PROCESS_CLEANUP=group`。
+
 ### 會話、記憶與臨時目錄
 
 | 資料 | 位置 | 保留 |

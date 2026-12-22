@@ -55,6 +55,7 @@ export type LastInboxCleared =
       count: number;
       itemIds: string[];
       key: string | null;
+      href?: string;
       clearedAt: number;
     };
 

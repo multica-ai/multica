@@ -4054,6 +4054,8 @@ var (
 	memberOrAgentKinds = assigneeKinds{member: true, agent: true}
 	// Actor property values are members only (MUL-6286).
 	memberOnlyKinds = assigneeKinds{member: true}
+	// Project Lead Agent binds to an agent only (MUL-11814).
+	agentOnlyKinds = assigneeKinds{agent: true}
 )
 
 var assigneeResolveRetrySleep = func(ctx context.Context, d time.Duration) bool {

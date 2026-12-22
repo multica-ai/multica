@@ -353,6 +353,88 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 	return dispatched, err
 }
 
+// IgnoreQueuedWebhookDelivery settles a claimed delivery whose trigger or
+// autopilot no longer accepts work. One transaction marks its admitted run
+// skipped, releases the run's reserved quota, and marks the delivery ignored.
+// A run that already has a task is left alone and reported as started.
+// pgx.ErrNoRows means the caller lost the delivery's lease; nothing is written.
+//
+// The run is written before the delivery because DeleteAutopilotTrigger locks
+// them in that order.
+func (s *AutopilotService) IgnoreQueuedWebhookDelivery(
+	ctx context.Context,
+	delivery db.WebhookDelivery,
+	runID pgtype.UUID,
+	reason string,
+) (started bool, err error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	qtx := s.Queries.WithTx(tx)
+
+	// dispatchCreateIssue holds this lock while it creates the run's issue, so
+	// a worker that outlived its lease cannot create one behind this decision.
+	if err := qtx.LockIssueDuplicateKey(ctx, util.UUIDToString(runID)); err != nil {
+		return false, fmt.Errorf("lock webhook run: %w", err)
+	}
+	run, err := qtx.GetAutopilotRun(ctx, runID)
+	if err != nil {
+		return false, fmt.Errorf("reload webhook run: %w", err)
+	}
+	started, err = webhookRunHasTask(ctx, qtx, run)
+	if err != nil || started {
+		return started, err
+	}
+
+	// A run that ingress already skipped keeps its own reason.
+	skip := run.Status != "completed" && run.Status != "failed" && run.Status != "skipped"
+	if skip {
+		row, err := qtx.UpdateAutopilotRunTerminalWithQuota(ctx, db.UpdateAutopilotRunTerminalWithQuotaParams{
+			TerminalStatus: "skipped",
+			FailureReason:  pgtype.Text{String: reason, Valid: true},
+			RunID:          run.ID,
+		})
+		if err != nil {
+			return false, fmt.Errorf("skip webhook run: %w", err)
+		}
+		run = autopilotRunFromTerminalRow(row)
+	}
+	if _, err := qtx.CompleteClaimedWebhookDelivery(ctx, db.CompleteClaimedWebhookDeliveryParams{
+		ID:             delivery.ID,
+		LeaseToken:     delivery.LeaseToken,
+		Status:         "ignored",
+		AutopilotRunID: run.ID,
+		Error:          pgtype.Text{String: reason, Valid: true},
+	}); err != nil {
+		return false, fmt.Errorf("ignore delivery: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit tx: %w", err)
+	}
+	if skip {
+		s.publishRunDone(util.UUIDToString(delivery.WorkspaceID), run, "skipped")
+	}
+	return false, nil
+}
+
+// webhookRunHasTask reports whether dispatch already produced the run's task,
+// including one a crash left unlinked from the run.
+func webhookRunHasTask(ctx context.Context, q *db.Queries, run db.AutopilotRun) (bool, error) {
+	if run.TaskID.Valid {
+		return true, nil
+	}
+	if run.IssueID.Valid {
+		return q.HasTaskForIssue(ctx, run.IssueID)
+	}
+	_, err := q.GetAutopilotTaskByRun(ctx, run.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ensureWebhookCreateIssueTask repairs the create_issue crash window after the
 // issue/run transaction commits but before the ordinary task enqueue commits.
 // Any existing issue task is sufficient evidence that ownership has already

@@ -10,7 +10,7 @@ import {
   renderIssueDetail,
   renderIssueDetailWithStatusCatalog,
   renderIssueDetailWithHighlight,
-  highlightedCommentBackgroundClass,
+  COMMENT_HIGHLIGHTED_ATTR,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
@@ -1763,7 +1763,7 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     expect(container.querySelector("[data-quiet-run-row]")).toBeNull();
     const target = runs[count - 1]!.id;
     rerender(ui(target));
-    await waitFor(() => expect(container.querySelector(`#comment-${target}`)).toHaveClass(highlightedCommentBackgroundClass));
+    await waitFor(() => expect(container.querySelector(`#comment-${target}`)).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
     expect(activity).toHaveAttribute("aria-selected", "true");
     expect(container.querySelector(`#comment-${target}`)?.closest("[data-item-index]")).toHaveAttribute("data-item-index", "31");
   });

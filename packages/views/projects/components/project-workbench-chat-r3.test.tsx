@@ -106,6 +106,7 @@ vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
 }));
 vi.mock("../../layout/page-header", () => ({
+  CollapsedNavTrigger: () => <button type="button" data-testid="mock-collapsed-nav-trigger" />,
   usePageHeaderTitleBar: () => ({ className: "", style: undefined }),
 }));
 vi.mock("../../common/actor-avatar", () => ({
@@ -490,12 +491,15 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
   it("MUL-11728: surfaces revoked invoke permission up front with banner and blocks sends in Space", async () => {
     const qc = makeQueryClient();
-    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), {
+    const pending: ChatPendingTask = {
       task_id: "11111111-1111-4111-8111-111111111111",
       status: "running",
+      created_at: new Date().toISOString(),
       supports_queue: true,
       queued_tasks: [],
-    });
+    };
+    mocks.getPendingChatTask.mockResolvedValue(pending);
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
     renderWorkbenchChat(qc, { ...PROJECT_BASE, lead_agent_id: "agent-revoked" });
 
     expect(
@@ -552,5 +556,13 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     ).toEqual([
       "task-human",
     ]);
+  });
+
+  it("renders CollapsedNavTrigger in the workbench chat header so mobile and collapsed-sidebar users can reopen navigation", () => {
+    const qc = makeQueryClient();
+    renderWorkbenchChat(qc);
+
+    const header = screen.getByTestId("project-workbench-chat").querySelector("header");
+    expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
   });
 });

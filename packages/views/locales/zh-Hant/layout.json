@@ -136,7 +136,10 @@
   },
   "bottom_bar": {
     "label": "狀態列",
-    "working_other": "{{count}} 個 AI 代理正在工作"
+    "working_other": "{{count}} 個 AI 代理正在工作",
+    "realtime_paused": "即時更新已暫停",
+    "realtime_reconnect": "重連",
+    "realtime_paused_hint": "即時連線已中斷，目前正在背景定時重新整理，點擊立即重新連線並更新。"
   },
   "panels": {
     "work": {

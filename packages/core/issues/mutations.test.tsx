@@ -16,6 +16,7 @@ import {
   useBatchUpdateIssues,
   useCreateComment,
   useCreateCommentSubIssue,
+  useCreateIssue,
   useDeleteComment,
   useDeleteIssue,
   useDismissCommentQuestion,
@@ -29,6 +30,10 @@ import {
   issueKeys,
   type IssueSortParam,
 } from "./queries";
+import {
+  agentTaskSnapshotKeys,
+  workspaceWorkingAgentsKeys,
+} from "../agents/queries";
 import { onIssueReactionAdded, onIssueUpdated, onIssueAuxiliaryRevision } from "./ws-updaters";
 import { stableCommentKey, usePendingCommentsStore } from "./stores";
 import { useStarPromptStore } from "../star-prompt";
@@ -2372,5 +2377,141 @@ describe("useCreateComment — optimistic pending comments, steer receipts & unm
       undefined,
       failed.idempotencyKey,
     );
+  });
+});
+
+describe("post-dispatch agent run refresh (MUL-11183)", () => {
+  const ISSUE_ID = "issue-dispatch-1";
+
+  it("refreshes issue tasks and working-agent caches when creating or assigning an agent issue", async () => {
+    const qc = createQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const createdAgentIssue = makeIssue(10, {
+      id: ISSUE_ID,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+      status: "todo",
+    });
+    const createdMemberIssue = makeIssue(11, {
+      id: "issue-member-1",
+      assignee_type: "member",
+      assignee_id: "user-1",
+      status: "todo",
+    });
+    const createIssue = vi
+      .fn()
+      .mockResolvedValueOnce(createdAgentIssue)
+      .mockResolvedValueOnce(createdMemberIssue);
+    const updateIssue = vi
+      .fn()
+      .mockResolvedValueOnce({ ...createdAgentIssue, status: "in_progress", revision: 2 })
+      .mockResolvedValueOnce({ ...createdMemberIssue, title: "Renamed", revision: 2 });
+    setApiInstance({ createIssue, updateIssue } as unknown as ApiClient);
+
+    const { result: createHook } = renderHook(() => useCreateIssue(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await createHook.current.mutateAsync({
+        title: "Agent task",
+        assignee_type: "agent",
+        assignee_id: "agent-1",
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: agentTaskSnapshotKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await createHook.current.mutateAsync({
+        title: "Member task",
+        assignee_type: "member",
+        assignee_id: "user-1",
+      });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks("issue-member-1") });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    const { result: updateHook } = renderHook(() => useUpdateIssue(), {
+      wrapper: createWrapper(qc),
+    });
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({ id: ISSUE_ID, status: "in_progress" });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({ id: "issue-member-1", title: "Renamed" });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks("issue-member-1") });
+  });
+
+  it("refreshes issue tasks and working-agent caches when a comment dispatches an agent", async () => {
+    const qc = createQueryClient();
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const triggeredComment: Comment = {
+      ...EMPTY_COMMENT,
+      id: "comment-trigger-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "please check @Lambda",
+      trigger_outcomes: [
+        {
+          target_type: "agent",
+          target_id: "agent-1",
+          status: "queued",
+          reason_code: "queued",
+        },
+      ],
+    };
+    const plainComment: Comment = {
+      ...EMPTY_COMMENT,
+      id: "comment-plain-1",
+      issue_id: ISSUE_ID,
+      author_type: "member",
+      author_id: "user-1",
+      content: "just a note",
+      trigger_outcomes: [],
+    };
+    const createComment = vi
+      .fn()
+      .mockResolvedValueOnce(triggeredComment)
+      .mockResolvedValueOnce(plainComment);
+    const updateComment = vi.fn().mockResolvedValueOnce(triggeredComment);
+    setApiInstance({ createComment, updateComment } as unknown as ApiClient);
+
+    const { result: createHook } = renderHook(() => useCreateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await createHook.current.mutateAsync({ content: "please check @Lambda", optimistic: false });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await createHook.current.mutateAsync({ content: "just a note", optimistic: false });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+
+    const { result: updateHook } = renderHook(() => useUpdateComment(ISSUE_ID), {
+      wrapper: createWrapper(qc),
+    });
+    invalidateSpy.mockClear();
+    await act(async () => {
+      await updateHook.current.mutateAsync({
+        commentId: "comment-plain-1",
+        content: "please check @Lambda",
+        attachmentIds: [],
+      });
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: issueKeys.tasks(ISSUE_ID) });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceWorkingAgentsKeys.all(WS_ID) });
   });
 });

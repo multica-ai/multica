@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -16,8 +16,10 @@ import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { useLocale, useT } from "../../i18n";
+import { useNavigation } from "../../navigation";
 import { formatSnoozeTime } from "./inbox-snooze-time";
 import { beginInboxUndoAction, dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
+import { completeInboxUndoReturn, runInboxUndoOnce } from "./use-leave-inbox-row";
 
 const snoozeUndoScope = (wsId: string, key: string) => `snooze:${wsId}:${key}`;
 
@@ -59,6 +61,9 @@ export function useInboxSnooze() {
   const locale = useLocale();
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const { push } = useNavigation();
+  const pushRef = useRef(push);
+  pushRef.current = push;
   const { mutateAsync: snoozeAsync } = useSnoozeInbox();
   const { mutateAsync: unsnoozeAsync } = useUnsnoozeInbox();
 
@@ -79,7 +84,11 @@ export function useInboxSnooze() {
   );
 
   const snooze = useCallback(
-    (item: { id: string; issue_id?: string | null; read?: boolean }, until: Date) => {
+    (
+      item: { id: string; issue_id?: string | null; read?: boolean },
+      until: Date,
+      options?: { returnHref?: string },
+    ) => {
       const wasRead = item.read === true;
       const previous = cachedInboxSnoozedUntil(qc, wsId, item.id);
       const resolvedIssueId =
@@ -89,17 +98,37 @@ export function useInboxSnooze() {
         qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((entry) => entry.id === item.id)?.issue_id ??
         null;
       const key = resolvedIssueId ?? item.id;
+      const returnHref = options?.returnHref;
       const scope = snoozeUndoScope(wsId, key);
       const seq = nextSnoozeActionSeq(scope);
       const turn = beginInboxUndoAction();
       const undo = () => {
-        nextSnoozeActionSeq(scope);
-        returnRow(key);
-        if (previous && previous.getTime() > Date.now()) {
-          snoozeAsync({ id: item.id, until: previous }).catch(failed(t(($) => $.snooze.failed)));
-        } else {
-          unsnoozeAsync({ id: item.id, read: wasRead }).catch(failed(t(($) => $.snooze.unsnooze_failed)));
-        }
+        void runInboxUndoOnce(`${wsId}:snoozed:${item.id}`, async () => {
+          const undoSeq = nextSnoozeActionSeq(scope);
+          if (previous && previous.getTime() > Date.now()) {
+            try {
+              await snoozeAsync({ id: item.id, until: previous });
+            } catch (err: unknown) {
+              failed(t(($) => $.snooze.failed))(err);
+              return;
+            }
+            returnRow(key);
+            return;
+          }
+          try {
+            await unsnoozeAsync({ id: item.id, read: wasRead });
+          } catch (err: unknown) {
+            failed(t(($) => $.snooze.unsnooze_failed))(err);
+            return;
+          }
+          if (!isLatestSnoozeAction(scope, undoSeq)) return;
+          await completeInboxUndoReturn(qc, wsId, {
+            key,
+            returnHref,
+            push: pushRef.current,
+            turn,
+          });
+        });
       };
       snoozeAsync({ id: item.id, until }).then(
         () => {
