@@ -20,6 +20,7 @@ func TestTaskSupplementVersionGate(t *testing.T) {
 		{"hermes", "0.22.3", true}, {"hermes", "0.22.5", true}, {"hermes", "0.22.2", false}, {"hermes", "", false},
 		{"areal", "0.1.30", false},
 		{"mcode", "0.7.4", true}, {"mcode", "0.7.6", true}, {"mcode", "0.7.3", false}, {"mcode", "", false},
+		{"opencode", "opencode v2.2.7", true}, {"opencode", "2.2.6", false}, {"opencode", "1.19.4", false}, {"opencode", "", false},
 		{"codex", "", false}, {"claude", "dev", false}, {"kimi", "9.0.0", false},
 	} {
 		if got := SupportsTaskSupplement(tc.provider, tc.version); got != tc.want {

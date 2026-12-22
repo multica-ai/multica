@@ -1185,12 +1185,15 @@ export type RuntimeRateLimitWindowKind =
   | "weekly"
   | "weekly_opus"
   | "weekly_sonnet"
+  | "monthly"
   | "other";
 
 export type RuntimeRateLimitStatus = "allowed" | "warning" | "rejected" | "";
 
 export interface RuntimeRateLimitWindow {
   kind: RuntimeRateLimitWindowKind;
+  /** Optional provider-supplied bucket label (e.g. Antigravity pool or Copilot Premium). */
+  label?: string;
   /** 0-100; can run slightly past 100. Absent when the CLI did not say. */
   used_percent?: number;
   /** 0 when unknown. */
@@ -1209,6 +1212,10 @@ export interface RuntimeRateLimits {
 
 export interface RuntimeRateLimitsResponse {
   rate_limits: RuntimeRateLimits | null;
+}
+
+export interface WorkspaceRuntimeRateLimitsResponse {
+  rate_limits: Record<string, RuntimeRateLimits>;
 }
 
 // One (agent, provider, model) row of the "Cost by agent" tab on the runtime

@@ -5,10 +5,11 @@
 // the old `description.length` gate refused to save while the counter read
 // 128 / 255.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest, signOutForTest } from "../../test/session";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -63,8 +64,13 @@ function renderInspector({
 }
 
 describe("AgentDetailInspector description limit", () => {
+  beforeEach(() => {
+    signInForTest();
+  });
+
   afterEach(() => {
     cleanup();
+    signOutForTest();
   });
 
   it("saves 128 emoji: counter and autosave both count code points", async () => {

@@ -107,6 +107,17 @@ type AppConfig struct {
 	IssueCreatePropertiesSupported bool `json:"issue_create_properties_supported"`
 	IssueBlockersSupported         bool `json:"issue_blockers_supported"`
 
+	// IssueAutoTitleSupported tells clients that POST /api/issues and
+	// POST /api/comments/{id}/sub-issues accept an empty title with
+	// auto_title=true when description is non-empty. Older servers reject
+	// blank titles with 400, so clients gate optional-title UX on this flag.
+	IssueAutoTitleSupported bool `json:"issue_auto_title_supported"`
+	// IssueAutoTitleLLMEnabled reports whether the deployment's assist LLM is
+	// configured (MULTICA_LLM_API_KEY / MULTICA_LLM_BASE_URL) so the unified
+	// create dialog can describe honestly whether empty titles are summarized
+	// by the assist model or derived from the first sentence. Omitted when false.
+	IssueAutoTitleLLMEnabled bool `json:"issue_auto_title_llm_enabled,omitempty"`
+
 	// CommentDeleteKeepRepliesSupported tells clients that deleting a comment
 	// removes only that comment and keeps its replies (#8296), and that
 	// DELETE /api/comments/{id}/keep-replies exists. Older servers deleted the
@@ -141,6 +152,8 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		WebhookPayloadConditionsSupported:  true,
 		IssueCreatePropertiesSupported:     true,
 		IssueBlockersSupported:             true,
+		IssueAutoTitleSupported:            true,
+		IssueAutoTitleLLMEnabled:           h.LLM != nil && h.LLM.Enabled(),
 		CommentDeleteKeepRepliesSupported:  true,
 		IssueBatchOpsSupported:             true,
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",

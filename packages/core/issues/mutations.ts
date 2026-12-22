@@ -8,6 +8,10 @@ import {
 } from "@tanstack/react-query";
 import { api } from "../api";
 import { issueKeys, issueTasksOptions } from "./queries";
+import {
+  agentTaskSnapshotKeys,
+  workspaceWorkingAgentsKeys,
+} from "../agents/queries";
 import { projectKeys } from "../projects/queries";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
@@ -43,7 +47,10 @@ import { refreshSubscribedIssues } from "./subscribed";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { useRecentIssuesStore } from "./stores";
-import { usePendingCommentsStore } from "./stores/pending-comments-store";
+import {
+  recordCommittedCommentId,
+  usePendingCommentsStore,
+} from "./stores/pending-comments-store";
 import { createSafeId } from "../utils";
 import { hasRecordedCleanTask, useStarPromptStore } from "../star-prompt";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueReaction } from "../types";
@@ -89,6 +96,48 @@ export type ToggleIssueReactionVars = {
 };
 
 let optimisticReactionSeq = 0;
+
+const DISPATCHED_COMMENT_OUTCOME_STATUSES = new Set([
+  "queued",
+  "coalesced",
+  "deferred",
+  "steered",
+]);
+
+function commentDispatchedAgent(comment: Comment): boolean {
+  return (
+    comment.trigger_outcomes?.some((outcome) =>
+      DISPATCHED_COMMENT_OUTCOME_STATUSES.has(outcome.status),
+    ) ?? false
+  );
+}
+
+function isAgentOrSquadAssignee(
+  assigneeType: Issue["assignee_type"] | null | undefined,
+): boolean {
+  return assigneeType === "agent" || assigneeType === "squad";
+}
+
+/**
+ * Refresh per-issue runs and workspace working-agent caches right after a local
+ * write that can enqueue, steer, or cancel an agent task. Realtime `task:*`
+ * broadcasts remain the cross-client signal; invalidating here removes the
+ * blind spot right after dispatch when the socket is half-open or disconnected
+ * (MUL-11183).
+ */
+function refreshAgentRunsAfterDispatch(
+  qc: QueryClient,
+  wsId: string,
+  issueIds: readonly string[],
+): void {
+  for (const issueId of issueIds) {
+    qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+  }
+  if (wsId) {
+    qc.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId) });
+    qc.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId) });
+  }
+}
 
 function resolveReactionActorId(actorId?: string): string {
   return actorId ?? useAuthStore.getState?.()?.user?.id ?? "";
@@ -312,6 +361,9 @@ function useIssueCreateMutation<TVariables>(
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newIssue.parent_issue_id) });
         qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
       }
+      if (isAgentOrSquadAssignee(newIssue.assignee_type)) {
+        refreshAgentRunsAfterDispatch(qc, wsId, [newIssue.id]);
+      }
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
@@ -458,7 +510,7 @@ export function useUpdateIssue() {
       qc.invalidateQueries({ queryKey: issueKeys.flatAll(wsId) });
       qc.invalidateQueries({ queryKey: issueKeys.tableAll(wsId) });
     },
-    onSuccess: (serverIssue, vars) => {
+    onSuccess: (serverIssue, vars, ctx) => {
       // Reconcile with the authoritative server entity by patching the one card
       // in place — NOT by invalidating + refetching the list. The list refetch
       // is what made a successful move flicker: the optimistic card was already
@@ -520,6 +572,18 @@ export function useUpdateIssue() {
           agentId: serverIssue.assignee_id,
           issueId: serverIssue.id,
         });
+      }
+      const dispatchFieldChanged =
+        vars.assignee_id !== undefined ||
+        vars.assignee_type !== undefined ||
+        vars.status !== undefined ||
+        vars.enter_workflow_step !== undefined;
+      if (
+        dispatchFieldChanged &&
+        (isAgentOrSquadAssignee(serverIssue.assignee_type) ||
+          isAgentOrSquadAssignee(ctx?.change.prevIssue?.assignee_type))
+      ) {
+        refreshAgentRunsAfterDispatch(qc, wsId, [serverIssue.id]);
       }
     },
     onSettled: (_data, err, vars, ctx) => {
@@ -840,7 +904,16 @@ export function useBatchUpdateIssues() {
     // issue's workflow does not list, an assignee it cannot take) and reports
     // only how many it wrote. Which ones were skipped is unknown, so the
     // optimistic writes are undone and the affected caches refetched.
-    onSuccess: (data, { ids }, ctx) => {
+    onSuccess: (data, vars, ctx) => {
+      const { ids, updates } = vars;
+      if (
+        data.updated > 0 &&
+        (updates.assignee_id !== undefined ||
+          updates.assignee_type !== undefined ||
+          updates.status !== undefined)
+      ) {
+        refreshAgentRunsAfterDispatch(qc, wsId, ids);
+      }
       if (data.updated >= ids.length) return;
       rollback(ctx);
       qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
@@ -1171,10 +1244,27 @@ export function useCreateComment(issueId: string) {
         return sortTimelineEntriesAsc([...old, entry]);
       });
       if (ctx?.clientId) {
+        recordCommittedCommentId(ctx.clientId, comment.id);
         usePendingCommentsStore.getState().remove(issueId, ctx.clientId);
       }
-      // A steered turn now lists this comment among its inputs.
-      if (steered) qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+      // A steered turn or triggered/reply run now reflects this comment.
+      const cachedIssue = wsId
+        ? qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId))
+        : undefined;
+      const parentComment = comment.parent_id
+        ? qc
+            .getQueryData<TimelineCache>(issueKeys.timeline(issueId))
+            ?.find((e) => e.type === "comment" && e.id === comment.parent_id)
+        : undefined;
+      if (
+        steered ||
+        commentDispatchedAgent(comment) ||
+        isAgentOrSquadAssignee(cachedIssue?.assignee_type) ||
+        parentComment?.actor_type === "agent" ||
+        comment.trigger_outcomes === undefined
+      ) {
+        refreshAgentRunsAfterDispatch(qc, wsId, [issueId]);
+      }
       // Posting a comment changes the trigger answer itself (the enqueued
       // task now dedupes follow-up triggers), so cached previews for this
       // issue are stale the moment the create lands.
@@ -1237,6 +1327,9 @@ export function useUpdateComment(issueId: string) {
       }
       invalidateLastActivitySortedIssueLists(qc, wsId);
       flushIssueProjectionRefresh(qc, wsId);
+      if (commentDispatchedAgent(comment)) {
+        refreshAgentRunsAfterDispatch(qc, wsId, [issueId]);
+      }
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
@@ -1333,6 +1426,7 @@ function collectThreadCommentIds(
  */
 export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
+  const wsId = useWorkspaceId();
   return useMutation({
     mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
       api.answerCommentQuestion(commentId, answers),
@@ -1353,7 +1447,37 @@ export function useAnswerCommentQuestion(issueId: string) {
         return next.some((e) => e.id === answerEntry.id) ? next : sortTimelineEntriesAsc([...next, answerEntry]);
       });
       // The answer starts the asking agent's next run.
-      qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+      refreshAgentRunsAfterDispatch(qc, wsId, [issueId]);
+    },
+    onError: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+    },
+  });
+}
+
+/**
+ * Dismiss an agent question card without answering it (MUL-11760). The
+ * server answers with the question, now closed, which replaces the cached
+ * entry. A failure (including 409, it closed meanwhile) refetches the
+ * timeline so the card shows how it actually closed.
+ */
+export function useDismissCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (commentId: string) => api.dismissCommentQuestion(commentId),
+    onSuccess: (question) => {
+      if (!question.id) {
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) =>
+        old?.map((e) =>
+          e.id === questionEntry.id
+            ? { ...questionEntry, actor_name: e.actor_name, actor_avatar_url: e.actor_avatar_url }
+            : e,
+        ),
+      );
     },
     onError: () => {
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });

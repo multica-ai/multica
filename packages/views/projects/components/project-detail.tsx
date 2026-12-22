@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
@@ -18,10 +20,11 @@ import { useUpdateProject, useDeleteProject, useSetProjectSubscription, ProjectD
 import { pinListOptions } from "@multica/core/pins";
 import { useCreatePin, useDeletePin } from "@multica/core/pins";
 import { useModalStore } from "@multica/core/modals";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, agentListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
@@ -29,6 +32,12 @@ import { ProjectActivityPage } from "./project-activity";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
+import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
+
+const ProjectWorkbench = lazy(() =>
+  import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
+);
 import {
   defaultProjectTab,
   isProjectTab,
@@ -228,7 +237,11 @@ export function ProjectDetailSkeleton({
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
+  const { t: tChat } = useT("chat");
   const wsId = useWorkspaceId();
+  const { data: workspaceList = [] } = useQuery(workspaceListOptions());
+  const workbenchEnabled =
+    workspaceList.find((w) => w.id === wsId)?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
@@ -301,6 +314,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // An Overview title edit that has not been saved yet, lifted here so a
   // layout switch that remounts the page body keeps it. Once the title is
   // saved (or changed elsewhere) the project's own title is the source again.
+  const [adoptedId, setAdoptedId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
   const projectTitle = project?.title;
   useEffect(() => {
@@ -321,12 +335,21 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const handleTabChange = useCallback(
     (next: ProjectTab) => {
       rememberTab(projectId, next);
+      if (next === "overview" || next === "issues") {
+        saveWorkbenchTab(projectId, next);
+      }
       const params = new URLSearchParams(router.searchParams);
       params.set("tab", next);
       router.replace(`${router.pathname}?${params.toString()}`);
     },
     [projectId, rememberTab, router],
   );
+  const handleReturnToWorkbench = useCallback(() => {
+    const params = new URLSearchParams(router.searchParams);
+    params.delete("tab");
+    const qs = params.toString();
+    router.replace(qs ? `${router.pathname}?${qs}` : router.pathname);
+  }, [router]);
 
   // Sidebar panel
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -488,6 +511,23 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     </div>
   );
 
+  const hasProjectChat =
+    Boolean(project.lead_agent_id) && Boolean(project.chat_session_id);
+  const isProjectChatOwner =
+    !project.chat_session_owner_id ||
+    (Boolean(userId) && project.chat_session_owner_id === userId);
+  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+
+  const canOpenWorkbench =
+    workbenchEnabled &&
+    !guest &&
+    breakpointReady &&
+    canUseProjectChat;
+  // Preserve direct `?tab=activity` links and the workbench Activity menu item
+  // by rendering the full ProjectActivityPage with a one-click return to Chat.
+  const showActivityOverride = canOpenWorkbench && tabParam === "activity";
+  const showWorkbench = canOpenWorkbench && !showActivityOverride;
+
   const projectMenu = (
     <>
       {!guest && (
@@ -533,16 +573,25 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           createPin.mutate({ item_type: "project", item_id: projectId });
         }
       }}>
-        {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+        <PinToggleIcon pinned={isPinned} className="size-3.5" />
         {isPinned ? t(($) => $.detail.unpin_tooltip) : t(($) => $.detail.pin_tooltip)}
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={setSubscription.isPending}
         onClick={handleToggleSubscription}
       >
-        {isSubscribed ? <BellOff className="h-3.5 w-3.5" /> : <BellRing className="h-3.5 w-3.5" />}
+        <BellToggleIcon active={isSubscribed} className="size-3.5" />
         {isSubscribed ? t(($) => $.detail.unsubscribe_action) : t(($) => $.detail.subscribe_action)}
       </DropdownMenuItem>
+      {showWorkbench && (
+        <DropdownMenuItem
+          data-testid="project-workbench-activity-menu-item"
+          onClick={() => handleTabChange("activity")}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          {t(($) => $.detail.tab_activity)}
+        </DropdownMenuItem>
+      )}
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
@@ -575,22 +624,61 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
 
   const sidebarToggle = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            size="icon-sm"
-            className={sidebarOpen ? "" : "text-muted-foreground"}
-            aria-label={t(($) => $.detail.sidebar_tooltip)}
-            onClick={handleToggleSidebar}
-          >
-            <PanelRight />
-          </Button>
-        }
-      />
-      <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
-    </Tooltip>
+    <div className="flex items-center gap-1.5">
+      {showActivityOverride && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="project-activity-back-to-chat"
+          aria-label={tChat(($) => $.page.title)}
+          onClick={handleReturnToWorkbench}
+          className="h-7 gap-1.5 px-2 text-caption sm:px-2.5"
+        >
+          <MessageSquare className="size-3.5 text-muted-foreground" />
+          <span>{tChat(($) => $.page.title)}</span>
+        </Button>
+      )}
+      {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
+        <ProjectWorkbenchLeadPicker
+          variant="activate"
+          leadAgentId={project.lead_agent_id}
+          projectTitle={project.title}
+          issueCount={project.issue_count}
+          onSelect={(agentId) => {
+            if (tab === "issues") {
+              saveWorkbenchTab(project.id, "issues");
+              const scopeKey = issueScopeKey({ type: "project", projectId: project.id });
+              const currentViewMode = getIssueSurfaceViewStore(scopeKey).getState().viewMode;
+              // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
+              if (currentViewMode !== "list") {
+                saveWorkbenchExpanded(project.id, true);
+                setAdoptedId(project.id);
+              }
+            }
+            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
+          }}
+        />
+      )}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
+              aria-label={t(($) => $.detail.sidebar_tooltip)}
+              aria-expanded={sidebarOpen}
+              data-sidebar-open={sidebarOpen ? "true" : "false"}
+              onClick={handleToggleSidebar}
+            >
+              <SidebarToggleIcon side="right" open={sidebarOpen} />
+            </Button>
+          }
+        />
+        <TooltipContent side="bottom">{t(($) => $.detail.sidebar_tooltip)}</TooltipContent>
+      </Tooltip>
+    </div>
   );
 
   const projectTabs = (
@@ -667,7 +755,22 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Until the breakpoint is known, skip the desktop group so it cannot flash
   // or rewrite the saved split at a narrow width. The first render must also
   // match SSR, so we do not read window here.
-  const projectPage = !breakpointReady ? (
+  const projectPage = showWorkbench ? (
+    <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
+      <ProjectWorkbench
+        key={project.id}
+        adopted={adoptedId === project.id}
+        isMobile={isMobile}
+        initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
+        initialCompactRightOpen={tabParam === "overview" || tabParam === "issues"}
+        project={project}
+        onUpdate={handleUpdateField}
+        onStatusChange={handleStatusChange}
+        onOpenWorkflow={openWorkflowSheet}
+        menu={projectMenu}
+      />
+    </Suspense>
+  ) : !breakpointReady ? (
     <div data-mc="object-page" data-type="project" data-testid="project-layout-pending" className="flex min-h-0 min-w-0 flex-1">
       {detailContent}
     </div>

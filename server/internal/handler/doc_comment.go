@@ -17,12 +17,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Doc comments are discussions on a doc's text (MUL-8370). A root comment
-// carries the anchor — the quoted text and a little context on each side,
-// which clients re-locate by text after every save — and replies hang off the
-// root, one level deep. Agents take part by replying (MUL-9933): an agent can
-// answer in an existing discussion but cannot start one, and resolving,
-// reopening and deleting stay with people.
+// Doc comments are discussions on a doc (MUL-8370, MUL-11696). A root comment
+// optionally carries an anchor — the quoted text and a little context on each
+// side, which clients re-locate by text after every save — or leaves the
+// anchor empty for a document-level discussion. Replies hang off the root, one
+// level deep. Agents take part by replying (MUL-9933): an agent can answer in
+// an existing discussion but cannot start one, and resolving, reopening and
+// deleting stay with people.
 
 const (
 	docCommentMaxContent = 20000
@@ -100,25 +101,46 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
+	// The body is read and checked before the transaction opens, but a
+	// rejected body is reported only after the access check below, so a
+	// caller who cannot see the doc gets 404 before any 400 or 403.
+	var req CreateDocCommentRequest
+	var reqStatus int
+	var reqError string
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		reqStatus, reqError = http.StatusBadRequest, "invalid request body"
+	}
+	content := strings.TrimSpace(strings.ReplaceAll(req.Content, "\x00", ""))
+	if reqError == "" && (content == "" || utf8.RuneCountInString(content) > docCommentMaxContent) {
+		reqStatus, reqError = http.StatusBadRequest, "content must be 1 to 20000 characters"
+	}
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if reqError == "" && actorType != "member" && req.ParentID == nil {
+		reqStatus, reqError = http.StatusForbidden, "agents can only reply in an existing discussion"
+	}
+	// Everything read through the pool (the viewer, the run's task) is read
+	// before the transaction opens, so the request never holds the doc row
+	// lock while waiting for a second connection.
+	viewer := h.docViewerID(r)
+	sourceTaskID, _ := h.docTaskContext(r, actorType)
+	// The access check and the insert share one transaction holding the doc
+	// row, so a doc made private (or deleted) concurrently is either seen here
+	// or waits for this write.
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to create comment")
 	if !ok {
 		return
 	}
-	var req CreateDocCommentRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	content := strings.TrimSpace(strings.ReplaceAll(req.Content, "\x00", ""))
-	if content == "" || utf8.RuneCountInString(content) > docCommentMaxContent {
-		writeError(w, http.StatusBadRequest, "content must be 1 to 20000 characters")
-		return
-	}
-
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if actorType != "member" && req.ParentID == nil {
-		writeError(w, http.StatusForbidden, "agents can only reply in an existing discussion")
+	if reqError != "" {
+		writeError(w, reqStatus, reqError)
 		return
 	}
 	params := db.CreateDocCommentParams{
@@ -131,7 +153,7 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		parent, err := h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: parentUUID, DocID: doc.ID, WorkspaceID: wsUUID})
+		parent, err := qtx.GetDocComment(ctx, db.GetDocCommentParams{ID: parentUUID, DocID: doc.ID, WorkspaceID: wsUUID})
 		if err != nil {
 			if isNotFound(err) {
 				writeError(w, http.StatusBadRequest, "parent comment not found")
@@ -145,7 +167,7 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		answered := parent
 		replyTo = &answered
 		if parent.ParentID.Valid {
-			parent, err = h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: parent.ParentID, DocID: doc.ID, WorkspaceID: wsUUID})
+			parent, err = qtx.GetDocComment(ctx, db.GetDocCommentParams{ID: parent.ParentID, DocID: doc.ID, WorkspaceID: wsUUID})
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "parent comment not found")
 				return
@@ -155,20 +177,28 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		params.ParentID = parent.ID
 	} else {
 		quote := strings.ReplaceAll(req.AnchorQuote, "\x00", "")
-		if strings.TrimSpace(quote) == "" || utf8.RuneCountInString(quote) > docCommentMaxQuote {
-			writeError(w, http.StatusBadRequest, "anchor_quote must be 1 to 4000 characters")
+		if utf8.RuneCountInString(quote) > docCommentMaxQuote {
+			writeError(w, http.StatusBadRequest, "anchor_quote must be at most 4000 characters")
 			return
 		}
-		params.AnchorQuote = quote
-		params.AnchorPrefix = lastRunes(strings.ReplaceAll(req.AnchorPrefix, "\x00", ""), docCommentMaxContext)
-		params.AnchorSuffix = firstRunes(strings.ReplaceAll(req.AnchorSuffix, "\x00", ""), docCommentMaxContext)
+		// An empty or whitespace-only quote starts a document-level discussion
+		// with no text anchor; drop any stray surrounding context with it.
+		if strings.TrimSpace(quote) != "" {
+			params.AnchorQuote = quote
+			params.AnchorPrefix = lastRunes(strings.ReplaceAll(req.AnchorPrefix, "\x00", ""), docCommentMaxContext)
+			params.AnchorSuffix = firstRunes(strings.ReplaceAll(req.AnchorSuffix, "\x00", ""), docCommentMaxContext)
+		}
 	}
 
 	params.AuthorType = actorType
 	params.AuthorID = parseUUID(actorID)
-	params.SourceTaskID, _ = h.docTaskContext(r, actorType)
-	comment, err := h.Queries.CreateDocComment(r.Context(), params)
+	params.SourceTaskID = sourceTaskID
+	comment, err := qtx.CreateDocComment(ctx, params)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create comment")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
@@ -183,12 +213,12 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, docCommentToResponse(comment))
 }
 
-func (h *Handler) loadDocComment(w http.ResponseWriter, r *http.Request, doc db.Doc) (db.DocComment, bool) {
+func (h *Handler) loadDocComment(w http.ResponseWriter, r *http.Request, q *db.Queries, doc db.Doc) (db.DocComment, bool) {
 	commentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "docCommentId"), "comment id")
 	if !ok {
 		return db.DocComment{}, false
 	}
-	comment, err := h.Queries.GetDocComment(r.Context(), db.GetDocCommentParams{ID: commentUUID, DocID: doc.ID, WorkspaceID: doc.WorkspaceID})
+	comment, err := q.GetDocComment(r.Context(), db.GetDocCommentParams{ID: commentUUID, DocID: doc.ID, WorkspaceID: doc.WorkspaceID})
 	if err != nil {
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "comment not found")
@@ -205,11 +235,22 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
+	// Read pool data before the transaction; see CreateDocComment.
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	viewer := h.docViewerID(r)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to update comment")
 	if !ok {
 		return
 	}
-	comment, ok := h.loadDocComment(w, r, doc)
+	comment, ok := h.loadDocComment(w, r, qtx, doc)
 	if !ok {
 		return
 	}
@@ -217,15 +258,18 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "only a discussion's first comment can be resolved")
 		return
 	}
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	params := db.SetDocCommentResolutionParams{ID: comment.ID, DocID: doc.ID, WorkspaceID: wsUUID}
 	if resolve {
 		params.ResolvedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
 		params.ResolvedByType = pgtype.Text{String: actorType, Valid: true}
 		params.ResolvedByID = parseUUID(actorID)
 	}
-	updated, err := h.Queries.SetDocCommentResolution(r.Context(), params)
+	updated, err := qtx.SetDocCommentResolution(ctx, params)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update comment")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
@@ -250,22 +294,36 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, ok := h.loadDoc(w, r, wsUUID)
-	if !ok {
-		return
-	}
-	comment, ok := h.loadDocComment(w, r, doc)
-	if !ok {
-		return
-	}
+	// Read pool data before the transaction; see CreateDocComment.
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	viewer := h.docViewerID(r)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	doc, ok := h.lockDocForWrite(w, r, qtx, wsUUID, viewer, "failed to delete comment")
+	if !ok {
+		return
+	}
+	comment, ok := h.loadDocComment(w, r, qtx, doc)
+	if !ok {
+		return
+	}
 	if comment.AuthorType != actorType || uuidToString(comment.AuthorID) != actorID {
 		writeError(w, http.StatusForbidden, "only the author can delete a comment")
 		return
 	}
-	if err := h.Queries.DeleteDocCommentThread(r.Context(), db.DeleteDocCommentThreadParams{
+	if err := qtx.DeleteDocCommentThread(ctx, db.DeleteDocCommentThreadParams{
 		WorkspaceID: wsUUID, DocID: doc.ID, ID: comment.ID,
 	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete comment")
 		return
 	}

@@ -140,7 +140,7 @@ const EXPECTED = [
   {
     what: "the issue peek panel",
     find: (els) => els.filter((el) => "data-issue-peek" in el.attrs),
-    classes: ["ring-floating-border", "shadow-floating"],
+    classes: ["border-border", "bg-background"],
     source: "packages/views/issues/components/issue-peek.tsx",
   },
   {
@@ -209,6 +209,7 @@ const NOT_DRAWN = {
     "board-card": "the page shows the list, not the board",
   },
   color: {
+    "floating-border": "no floating overlay is open (the docked issue peek uses border-border)",
     "menu-item-hover": "no menu is open",
     "menu-item-hover-foreground": "no menu is open",
     "nav-item-hover": "hover",

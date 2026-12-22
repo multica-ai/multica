@@ -84,13 +84,14 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const archiveItem = () => {
     if (!item) return;
-    archiveWithUndo(item.id, issueId);
+    const href = inboxRowHref(p, item);
+    archiveWithUndo(item.id, issueId, { returnHref: href });
     leave(issueId, next, {
       kind: "archived",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       clearedAt: Date.now(),
     });
   };
@@ -103,7 +104,6 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
       id: item.id,
       issueId,
       prevStatus: currentStatus,
-      label,
       returnHref: href,
     });
     leave(issueId, next, {
@@ -121,14 +121,15 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const unsubscribeItem = (scope: InboxUnsubscribeScope) => {
     if (!item?.issue_id) return;
-    unsubscribeArchive({ id: item.id, issueId: item.issue_id }, scope);
+    const href = inboxRowHref(p, item);
+    unsubscribeArchive({ id: item.id, issueId: item.issue_id, returnHref: href }, scope);
     leave(issueId, next, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
@@ -136,13 +137,14 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
 
   const snoozeItem = (until: Date) => {
     if (!item) return;
-    snooze(item, until);
+    const href = inboxRowHref(p, item);
+    snooze(item, until, { returnHref: href });
     leave(issueId, next, {
       kind: "snoozed",
       itemId: item.id,
       key: issueId,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(p, item),
+      href,
       until: until.toISOString(),
       wasRead: item.read === true,
       clearedAt: Date.now(),
@@ -503,7 +505,6 @@ function SnoozedBar({
       <InboxSnoozeMenu
         open={open}
         onOpenChange={onOpenChange}
-        snoozed
         onSnooze={onSnooze}
         onUnsnooze={onUnsnooze}
         onCancel={onCancel}

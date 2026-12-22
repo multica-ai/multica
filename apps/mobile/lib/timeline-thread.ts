@@ -60,10 +60,6 @@ export function buildTimelineRows(
   }
 
   function collectDescendants(parentId: string): TimelineEntry[] {
-    // BFS — children are inserted in chronological order during the scan
-    // above, so the bundle preserves "first reply first" without extra
-    // sorting. Reply-to-reply gets appended after all top-level replies of
-    // the same parent.
     const out: TimelineEntry[] = [];
     const queue: string[] = [parentId];
     while (queue.length > 0) {
@@ -75,6 +71,14 @@ export function buildTimelineRows(
         queue.push(child.id);
       }
     }
+    // Sort chronologically by (created_at, id) so nested reply-to-reply
+    // chains preserve exact conversation order matching Web (e.g. a later
+    // final summary replying to the root stays AFTER an earlier nested member
+    // report replying to the dispatch).
+    out.sort((a, b) => {
+      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
     return out;
   }
 

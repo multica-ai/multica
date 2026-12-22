@@ -33,6 +33,8 @@ export interface TimelineEntry extends AgentQuestionFields {
   pinned_by_type?: CommentAuthorType | null;
   pinned_by_id?: string | null;
   source_task_id?: string | null;
+  /** Server-authoritative flag for default folding of intermediate agent-to-agent handoffs (MUL-11552). */
+  handoff_foldable?: boolean;
   /** Every running turn this comment steered, one receipt per run. */
   supplements?: CommentSupplementReceipt[];
   /** Mirrors the first receipt; servers that predate `supplements` send only these. */

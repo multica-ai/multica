@@ -29,8 +29,9 @@ export function inboxListOptions(wsId: string) {
 }
 
 /**
- * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, so
- * every inbox event refreshes it with the lists.
+ * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, but
+ * reads and most new notifications leave it alone; see
+ * `inboxQueriesExceptSnoozed` in ws-updaters.
  */
 export function snoozedInboxOptions(wsId: string) {
   return queryOptions({

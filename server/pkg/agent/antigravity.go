@@ -85,6 +85,12 @@ type antigravityToolState struct {
 	done bool
 }
 
+// antigravityStepTerminal reports whether a snapshot ends its step. agy ends
+// a failed tool step with ERROR and never follows it with DONE.
+func antigravityStepTerminal(state string) bool {
+	return strings.EqualFold(state, "done") || strings.EqualFold(state, "error")
+}
+
 // Normalize the shared transcript input without duplicating commands or file
 // bodies. Preserve collisions and unknown fields, and do not mutate the snapshot.
 func antigravityToolInput(parameters map[string]any) map[string]any {
@@ -113,14 +119,14 @@ func antigravityToolInput(parameters map[string]any) map[string]any {
 }
 
 // Each step has one tool lifecycle, even when agy repeats state snapshots or
-// only emits DONE. The existing daemon uploader handles these normal messages;
+// only emits DONE/ERROR. The existing daemon uploader handles these messages;
 // tool output must never be appended to the assistant's final answer.
 func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]antigravityToolState) []Message {
 	if step.StepType != "tool" || step.StepIndex == nil || *step.StepIndex < 0 {
 		return nil
 	}
 	active := strings.EqualFold(step.State, "active")
-	done := strings.EqualFold(step.State, "done")
+	done := antigravityStepTerminal(step.State)
 	if !active && !done {
 		return nil
 	}
@@ -147,7 +153,8 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 		messages = append(messages, Message{Type: MessageToolUse, Tool: name, CallID: callID, Input: input})
 	}
 	if done {
-		var output string
+		var output, detail string
+		failed := strings.EqualFold(step.State, "error")
 		if info := step.ToolInfo; info != nil {
 			if len(info.Output) > 0 && string(info.Output) != "null" {
 				if err := json.Unmarshal(info.Output, &output); err != nil {
@@ -155,7 +162,8 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 				}
 			}
 			if info.Error != nil {
-				detail := info.Error.Message
+				failed = true
+				detail = info.Error.Message
 				if info.Error.Type != "" {
 					if detail != "" {
 						detail = info.Error.Type + ": " + detail
@@ -163,13 +171,18 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 						detail = info.Error.Type
 					}
 				}
-				// The daemon uploads a bounded prefix of tool output. Put the
-				// error first so verbose stdout cannot hide the failure detail.
-				if output != "" {
-					output = "\n" + output
-				}
-				output = "Tool error: " + detail + output
 			}
+		}
+		if failed {
+			if detail == "" {
+				detail = "tool failed"
+			}
+			// The daemon uploads a bounded prefix of tool output. Put the
+			// error first so verbose stdout cannot hide the failure detail.
+			if output != "" {
+				output = "\n" + output
+			}
+			output = "Tool error: " + detail + output
 		}
 		messages = append(messages, Message{Type: MessageToolResult, Tool: state.name, CallID: callID, Output: output})
 		state.done = true
@@ -460,6 +473,28 @@ func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) 
 	return "unknown"
 }
 
+// antigravityDisableAutoUpdateEnv is injected into every non-interactive `agy`
+// invocation Multica spawns. Once 15 minutes have passed since agy's last update
+// check (~/.gemini/antigravity-cli/last_check.timestamp), any `agy` call —
+// `models`, `--version`, `-p` — spawns a detached background updater that
+// spawns `agy --version` again, and on Windows that detached grandchild
+// allocates its own console: a terminal window flashes on the user's desktop
+// every check interval, whether or not the caller had a console
+// (google-antigravity/antigravity-cli#942). hideAgentWindow cannot reach it,
+// because the updater's child is two levels below the process we launched. A
+// runtime CLI that replaces itself underneath a running task is unwanted for
+// its own sake; grok gets `--no-auto-update` for the same reason. agy only
+// honours the exact lowercase "true".
+const antigravityDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+
+// antigravityEnv returns env with agy's auto-updater disabled unless env
+// already carries a non-empty AGY_CLI_DISABLE_AUTO_UPDATE — an explicit
+// `=false` from the agent's custom_env or the daemon's environment is the
+// user's choice and is kept.
+func antigravityEnv(env []string) []string {
+	return withDefaultEnv(env, antigravityDisableAutoUpdateEnv)
+}
+
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	execPath := b.cfg.ExecutablePath
 	if execPath == "" {
@@ -526,7 +561,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = antigravityEnv(buildEnv(b.cfg.Env))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -661,9 +696,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						output.WriteString(event.StepUpdate.TextDelta)
 						trySend(msgCh, Message{Type: MessageText, Content: event.StepUpdate.TextDelta})
 					}
-					if strings.EqualFold(event.StepUpdate.State, "done") && event.StepUpdate.StepIndex != nil && event.StepUpdate.Usage != nil && event.StepUpdate.Usage.hasTokens() {
+					if antigravityStepTerminal(event.StepUpdate.State) && event.StepUpdate.StepIndex != nil && event.StepUpdate.Usage != nil && event.StepUpdate.Usage.hasTokens() {
 						// A step may be re-emitted as its state changes. Keying by
-						// index makes the final DONE snapshot replace, not duplicate,
+						// index makes the final DONE/ERROR snapshot replace, not duplicate,
 						// an earlier copy of the same step.
 						streamStepUsage[*event.StepUpdate.StepIndex] = event.StepUpdate.Usage.tokenUsage()
 					}
@@ -715,8 +750,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 
 		turn.confirmInjected(supplements, transcript, streamSessionID)
 		supplements.end()
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		// Remove the managed hooks before the result is reported, so a
 		// follow-up run never observes them. The MCP directory goes too: it
 		// holds credentials and agy has exited.

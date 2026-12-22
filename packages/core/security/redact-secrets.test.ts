@@ -5,6 +5,53 @@ import { redactSecrets } from "./redact-secrets";
 describe("redactSecrets", () => {
   const multicaTokenBody = "0123456789abcdef".repeat(2) + "01234567";
 
+  it("redacts npm access tokens", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (const input of ["npm token " + tok, "//registry.npmjs.org/:_authToken=" + tok, "NPM_TOKEN=" + tok]) {
+      const result = redactSecrets(input);
+      expect(result).not.toContain(tok);
+      expect(result).toContain("[REDACTED");
+    }
+    const once = redactSecrets("npm token " + tok);
+    expect(redactSecrets(once)).toBe(once);
+    const assignment = redactSecrets("NPM_TOKEN=" + tok);
+    expect(assignment).toBe("NPM_TOKEN=[REDACTED_NPM_TOKEN]");
+    expect(redactSecrets(assignment)).toBe(assignment);
+  });
+
+  it("keeps the whole connection-string password redacted when it contains an npm token", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    const result = redactSecrets("redis://app:pre-" + tok + "-tail@cache.example.com:6379");
+    for (const leak of [tok, "pre-", "-tail"]) {
+      expect(result).not.toContain(leak);
+    }
+  });
+
+  it("keeps the whole assigned value redacted when it contains an npm token", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    const once = redactSecrets("DB_PASSWORD=pre-" + tok + "-tail");
+    expect(once).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    expect(redactSecrets(once)).toBe(once);
+  });
+
+  it("redacts npm tokens after JSON control escapes and keeps the escape", () => {
+    const tok = "npm_" + "0123456789abcdefghijklmnopqrstuvwxyz";
+    expect(redactSecrets(String.raw`{"value":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
+      String.raw`{"value":"line1\n[REDACTED_NPM_TOKEN]\t[REDACTED_NPM_TOKEN]"}`,
+    );
+  });
+
+  it("leaves npm_* names and wrong-length npm_ strings alone", () => {
+    for (const s of [
+      "npm_0123456789abcdefghijklmnopqrstuvwxy",
+      "npm_0123456789abcdefghijklmnopqrstuvwxyz0",
+      "npm_config_verify_deps_before_run_abcdefghijklmnop",
+      "npm_config_registry",
+    ]) {
+      expect(redactSecrets(s)).toBe(s);
+    }
+  });
+
   it("redacts AWS access key", () => {
     const result = redactSecrets("key: AKIAIOSFODNN7EXAMPLE");
     expect(result).not.toContain("AKIAIOSFODNN7EXAMPLE");
@@ -67,9 +114,10 @@ describe("redactSecrets", () => {
       .toBe(JSON.stringify({ value: "line1\n[REDACTED_MULTICA_TOKEN]\t[REDACTED_MULTICA_TOKEN]" }));
   });
 
-  it("preserves the generic credential marker for Multica environment assignments", () => {
-    expect(redactSecrets("MULTICA_TOKEN=mat_" + multicaTokenBody))
-      .toBe("MULTICA_[REDACTED CREDENTIAL]");
+  it("keeps the variable name and marker for Multica environment assignments", () => {
+    const result = redactSecrets("MULTICA_TOKEN=mat_" + multicaTokenBody);
+    expect(result).toBe("MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN]");
+    expect(redactSecrets(result)).toBe(result);
   });
 
   it("preserves incomplete Multica credentials and identifiers containing a token prefix", () => {
@@ -129,6 +177,67 @@ describe("redactSecrets", () => {
     expect(result).not.toContain("s3cret");
   });
 
+  it("matches the same connection strings as the server", () => {
+    const masked: [string, string][] = [
+      [["rediss://:", "Pa55word", "@cache:6380"].join(""), "[REDACTED CONNECTION STRING]@cache:6380"],
+      [["postgres://app:", "/ab//cd", "@db/x"].join(""), "[REDACTED CONNECTION STRING]@db/x"],
+      [["postgres://app@server:", "Pa55word", "@db.net/x"].join(""), "[REDACTED CONNECTION STRING]@db.net/x"],
+    ];
+    for (const [input, want] of masked) expect(redactSecrets(input)).toBe(want);
+
+    const noPassword = "postgres://localhost:5432/app?email=alice@example.com";
+    expect(redactSecrets(noPassword)).toBe(noPassword);
+  });
+
+  it("scans a long line after a connection-string prefix in linear time", () => {
+    // Milliseconds when linear, well over ten seconds when it backtracks.
+    const input = "postgres://u:" + "a".repeat(200_000);
+    const start = performance.now();
+    expect(redactSecrets(input)).toBe(input);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
+  it("keeps a prefixed env var name and redacts only the value", () => {
+    const githubToken = ["ghp_", "a".repeat(36)].join("");
+    const cases: [string, string][] = [
+      ["EXAMPLE_TOKEN=abc123def456", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      [`GITHUB_TOKEN=${githubToken}`, "GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"],
+      [`GITHUB_TOKEN="${githubToken}"`, "GITHUB_TOKEN=[REDACTED CREDENTIAL]"],
+      ["EXAMPLE_TOKEN=[REDACTEDfixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      ["EXAMPLE_TOKEN=[REDACTED CREDENTIAL]fixture", "EXAMPLE_TOKEN=[REDACTED CREDENTIAL]"],
+      [`GITEA_TOKEN=${["0123456789", "abcdef0123456789abcdef0123456789abcd"].join("")}`, "GITEA_TOKEN=[REDACTED CREDENTIAL]"],
+      [`JELLYFIN_API_KEY=${["a1b2c3d4", "e5f60718293a4b5c6d7e8f90"].join("")}`, "JELLYFIN_API_KEY=[REDACTED CREDENTIAL]"],
+      [`export DB_PASSWORD: ${["hunter2", "-extra"].join("")}`, "export DB_PASSWORD: [REDACTED CREDENTIAL]"],
+      [`gitea_token=${["abc123", "def456"].join("")}`, "gitea_token=[REDACTED CREDENTIAL]"],
+      [`OPENAI_API_KEY="${["sk-", "proj-", "a".repeat(24)].join("")}"`, "OPENAI_API_KEY=[REDACTED CREDENTIAL]"],
+      [`DATABASE_URL="${["postgres://user:", "pass@host/db"].join("")}"`, "DATABASE_URL=[REDACTED CREDENTIAL]"],
+      [`api_key="[REDACTED CREDENTIAL]"`, "api_key=[REDACTED CREDENTIAL]"],
+      // Only the exact markers Multica emits are kept.
+      [`API_KEY=[REDACTED_${["my_real", "_secret_key"].join("")}]`, "API_KEY=[REDACTED CREDENTIAL]"],
+      ["api_key=[redacted]", "api_key=[REDACTED CREDENTIAL]"],
+      [
+        `TOKEN=[REDACTED_${["secret", "_1"].join("")} other_field=hello [tag]suffix`,
+        "TOKEN=[REDACTED CREDENTIAL] other_field=hello [tag]suffix",
+      ],
+    ];
+    for (const [input, want] of cases) {
+      const result = redactSecrets(input);
+      expect(result).toBe(want);
+      expect(redactSecrets(result)).toBe(result);
+    }
+  });
+
+  it("keeps every marker the redactors emit as a whole value", () => {
+    const labels = [
+      "API KEY", "AWS KEY", "AWS SECRET", "BASE64 SECRET", "CONNECTION STRING", "CREDENTIAL", "DEPTH LIMIT",
+      "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
+      "URL CREDENTIALS",
+    ];
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+      expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
+    }
+  });
+
   it("redacts generic credential env vars", () => {
     for (const key of ["PASSWORD", "SECRET", "TOKEN", "DATABASE_URL", "API_KEY"]) {
       const result = redactSecrets(`${key}=supersecretvalue123`);
@@ -153,6 +262,54 @@ describe("redactSecrets", () => {
     ];
     for (const input of inputs) {
       expect(redactSecrets(input)).toBe(input);
+    }
+  });
+  it("redacts Hugging Face user access tokens", () => {
+    const tok34 = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const tok40 = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN";
+    for (const tok of [tok34, tok40]) {
+      for (const input of ["token " + tok, "https://user:" + tok + "@huggingface.co/org/repo"]) {
+        const result = redactSecrets(input);
+        expect(result).not.toContain(tok);
+        expect(result).toContain("[REDACTED");
+      }
+      const once = redactSecrets("token " + tok);
+      expect(redactSecrets(once)).toBe(once);
+    }
+    expect(redactSecrets("HF_TOKEN=" + tok34)).toBe("HF_TOKEN=[REDACTED_HUGGING_FACE_TOKEN]");
+  });
+
+  it("masks the whole assigned value when a Hugging Face token is glued inside it", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const once = redactSecrets("DB_PASSWORD=pre-" + tok + "-tail");
+    expect(once).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    expect(redactSecrets(once)).toBe(once);
+  });
+
+  it("redacts Hugging Face tokens after JSON control escapes and keeps the escape", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    expect(redactSecrets(String.raw`{"t":"line1\n` + tok + String.raw`\t` + tok + `"}`)).toBe(
+      String.raw`{"t":"line1\n[REDACTED_HUGGING_FACE_TOKEN]\t[REDACTED_HUGGING_FACE_TOKEN]"}`,
+    );
+  });
+
+  it("keeps the whole connection-string password redacted when it contains a Hugging Face token", () => {
+    const tok = "hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH";
+    const result = redactSecrets("redis://app:pre-" + tok + "-tail@cache.example.com:6379");
+    for (const leak of [tok, "pre-", "-tail"]) {
+      expect(result).not.toContain(leak);
+    }
+  });
+
+  it("leaves wrong-length hf_ strings alone", () => {
+    for (const s of [
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFG",
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFGHI",
+      "hf_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO",
+      "hf_short",
+      "Xhf_abcdefghijklmnopqrstuvwxyzABCDEFGH",
+    ]) {
+      expect(redactSecrets(s)).toBe(s);
     }
   });
 });

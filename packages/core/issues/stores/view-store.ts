@@ -1029,6 +1029,16 @@ export function createIssueViewStore(persistKey: string): StoreApi<IssueViewStat
   return store;
 }
 
+/** Factory: creates an ephemeral (non-persisted) vanilla StoreApi with initial overrides. */
+export function createScopedIssueViewStore(
+  overrides?: Partial<IssueViewState>,
+): StoreApi<IssueViewState> {
+  return createStore<IssueViewState>()((set) => ({
+    ...viewStoreSlice(set),
+    ...overrides,
+  }));
+}
+
 /** Global singleton for the /issues page. */
 export const useIssueViewStore = create<IssueViewState>()(
   persist(viewStoreSlice, viewStorePersistOptions("multica_issues_view"))

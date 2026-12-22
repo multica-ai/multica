@@ -104,7 +104,10 @@
     "working_one": "{{count}} агент работает",
     "working_few": "{{count}} агента работают",
     "working_many": "{{count}} агентов работают",
-    "working_other": "{{count}} агента работают"
+    "working_other": "{{count}} агента работают",
+    "realtime_paused": "Обновления в реальном времени приостановлены",
+    "realtime_reconnect": "Переподключить",
+    "realtime_paused_hint": "Соединение потеряно. Данные обновляются периодически — нажмите, чтобы переподключиться и обновить сейчас."
   },
   "panels": {
     "work": {
@@ -220,6 +223,7 @@
       "system": "Системная"
     },
     "mode": "Режим",
+    "get_more_themes": "Найти больше тем...",
     "appearance_settings": "Настройки внешнего вида",
     "language": "Язык",
     "shortcuts": "Сочетания клавиш"

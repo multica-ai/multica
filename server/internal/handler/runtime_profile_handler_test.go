@@ -46,7 +46,7 @@ func insertProfileRuntimeFixture(t *testing.T, ctx context.Context, profileID, n
 		t.Fatalf("insert profile runtime fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE runtime_id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("runtime_id = $1"), runtimeID)
 		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
 	})
 	return runtimeID

@@ -1,11 +1,13 @@
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
+import { act, render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
-import { searchIssues } from "@multica/core/search-index";
+import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
+import { IssueHashList, type IssueHashItem, type IssueHashListRef } from "./issue-mention-suggestion";
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentWsId: () => "ws-1",
@@ -16,8 +18,11 @@ vi.mock("../../issues/components/issue-mention-card", () => ({
 }));
 
 vi.mock("@multica/core/search-index", () => ({
+  isLocalSearchReady: vi.fn().mockReturnValue(false),
   searchIssues: vi.fn().mockResolvedValue({ issues: [], total: 0 }),
+  searchIssuesLite: vi.fn().mockResolvedValue({ issues: [] }),
   searchProjects: vi.fn().mockResolvedValue({ projects: [], total: 0 }),
+  searchProjectsLite: vi.fn().mockResolvedValue({ projects: [] }),
 }));
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
@@ -205,12 +210,11 @@ describe("# issue quick mention", () => {
     expect(document.querySelector('[data-kind="issue-hash-mention"]')).toBeNull();
   });
 
-  it("places ranked searchIssues results ahead of cached list issues", async () => {
-    vi.mocked(searchIssues).mockResolvedValueOnce({
+  it("places ranked searchIssuesLite results ahead of cached list issues", async () => {
+    vi.mocked(searchIssuesLite).mockResolvedValueOnce({
       issues: [
         makeIssue("iss-fresh", "MUL-10999", "Fresh search fix"),
       ],
-      total: 1,
     } as never);
     const ed = await mountEditor([
       makeIssue("iss-old", "MUL-10001", "Old cached search item"),
@@ -225,5 +229,241 @@ describe("# issue quick mention", () => {
       expect(options[0]).toContain("MUL-10999");
       expect(options[1]).toContain("MUL-10001");
     });
+  });
+
+  it("resets selection on query change, preserves explicit pick across async arrival, and ignores stationary hover", async () => {
+    vi.mocked(searchIssuesLite).mockClear();
+    let resolveSearch!: (value: { issues: Issue[] }) => void;
+    vi.mocked(searchIssuesLite).mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSearch = resolve;
+      }) as never,
+    );
+
+    const items: IssueHashItem[] = [
+      { id: "iss-1", identifier: "MUL-1", title: "Alpha bug", status: "todo" },
+      { id: "iss-2", identifier: "MUL-2", title: "Alpha follow-up", status: "todo" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<IssueHashListRef>();
+
+    const { rerender } = render(
+      <IssueHashList ref={ref} items={items} query="alpha" command={command} />,
+    );
+
+    const selectedText = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+        (el) => el.getAttribute("aria-selected") === "true",
+      )?.textContent ?? "";
+
+    expect(selectedText()).toContain("MUL-1");
+
+    // Stationary mouseEnter / initial mouseMove must not hijack default row 0.
+    const secondOption = document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]!;
+    fireEvent.mouseEnter(secondOption, { clientX: 120, clientY: 120 });
+    fireEvent.mouseMove(secondOption, { clientX: 120, clientY: 120 });
+    expect(selectedText()).toContain("MUL-1");
+
+    // Explicit keyboard selection stays pinned to MUL-2 even when 10 remote results arrive and would push it past MAX_RESULTS.
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+    });
+    expect(selectedText()).toContain("MUL-2");
+
+    await vi.waitFor(() => {
+      expect(searchIssuesLite).toHaveBeenCalled();
+    });
+    await act(async () => {
+      resolveSearch({
+        issues: Array.from({ length: 10 }, (_, idx) =>
+          makeIssue(`iss-remote-${idx}`, `MUL-${500 + idx}`, `Alpha remote hit ${idx}`),
+        ),
+      });
+    });
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(10);
+    expect(selectedText()).toContain("MUL-2");
+
+    // Tab commits the preserved cached selection rather than the newly arrived top remote item.
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Tab" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-2", identifier: "MUL-2" }));
+
+    // Typing a new query synchronously resets selection back to the first row.
+    rerender(
+      <IssueHashList ref={ref} items={items} query="alpha b" command={command} />,
+    );
+    expect(selectedText()).toContain("MUL-1");
+    command.mockClear();
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-1", identifier: "MUL-1" }));
+  });
+
+  it("queries immediately with zero debounce when local search index is ready", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(isLocalSearchReady).mockReturnValue(true);
+      vi.mocked(searchIssuesLite).mockClear();
+
+      render(
+        <IssueHashList items={[]} query="search" command={vi.fn()} />,
+      );
+
+      // Zero timers advanced — invoked immediately on mount.
+      expect(searchIssuesLite).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "search", limit: 10, include_closed: true }),
+      );
+    } finally {
+      vi.mocked(isLocalSearchReady).mockReturnValue(false);
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-ranks exact MUL-12 ahead of stale MUL-120 and disables invalidated rows instead of disappearing (MUL-11685)", async () => {
+    vi.mocked(isLocalSearchReady).mockReturnValue(true);
+    vi.mocked(searchIssuesLite).mockReset();
+    vi.mocked(searchIssuesLite)
+      .mockResolvedValueOnce({
+        issues: [
+          makeIssue("iss-120", "MUL-120", "Search worker cleanup"),
+          makeIssue("iss-12", "MUL-12", "Search cache"),
+        ],
+      } as never)
+      // Pending response for MUL-12
+      .mockImplementationOnce(() => new Promise(() => {}) as never)
+      // Pending response for zero-intersection "Search re"
+      .mockImplementationOnce(() => new Promise(() => {}) as never);
+
+    const command = vi.fn();
+    const ref = createRef<IssueHashListRef>();
+    try {
+      const { rerender } = render(
+        <IssueHashList ref={ref} items={[]} query="MUL-1" command={command} />,
+      );
+
+      await vi.waitFor(() => {
+        const opts = Array.from(document.querySelectorAll('[role="option"]')).map((el) => el.textContent ?? "");
+        expect(opts[0]).toContain("MUL-120");
+        expect(opts[1]).toContain("MUL-12");
+      });
+
+      // Narrowing to MUL-12 while pending puts exact MUL-12 at #0 and disables stale MUL-120.
+      rerender(<IssueHashList ref={ref} items={[]} query="MUL-12" command={command} />);
+      const mul12Opts = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(mul12Opts[0]!.textContent).toContain("MUL-12");
+      expect(mul12Opts[0]!.getAttribute("aria-disabled")).toBeNull();
+      expect(mul12Opts[1]!.textContent).toContain("MUL-120");
+      expect(mul12Opts[1]!.getAttribute("aria-disabled")).toBe("true");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-12", identifier: "MUL-12" }));
+
+      // Narrowing to zero-intersection "Search re" while pending keeps the popup mounted
+      // with disabled stale rows instead of returning null and vanishing.
+      command.mockClear();
+      rerender(<IssueHashList ref={ref} items={[]} query="Search re" command={command} />);
+      expect(document.querySelector('[data-kind="issue-hash-mention"]')).not.toBeNull();
+      const staleOpts = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(staleOpts.length).toBeGreaterThan(0);
+      for (const opt of staleOpts) {
+        expect(opt.getAttribute("aria-disabled")).toBe("true");
+      }
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(isLocalSearchReady).mockReturnValue(false);
+    }
+  });
+
+  it("refuses to submit stale MUL-120 when MUL-12 is not yet loaded during in-flight refresh (MUL-11685)", async () => {
+    vi.mocked(isLocalSearchReady).mockReturnValue(true);
+    vi.mocked(searchIssuesLite).mockReset();
+    vi.mocked(searchIssuesLite)
+      .mockResolvedValueOnce({
+        issues: [makeIssue("iss-120", "MUL-120", "Unrelated task")],
+      } as never)
+      .mockImplementationOnce(() => new Promise(() => {}) as never);
+
+    const command = vi.fn();
+    const ref = createRef<IssueHashListRef>();
+    try {
+      const { rerender } = render(
+        <IssueHashList ref={ref} items={[]} query="MUL-1" command={command} />,
+      );
+      await vi.waitFor(() => {
+        expect(document.querySelector('[role="option"]')?.textContent).toContain("MUL-120");
+      });
+
+      rerender(<IssueHashList ref={ref} items={[]} query="MUL-12" command={command} />);
+      const opt = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+      expect(opt.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(isLocalSearchReady).mockReturnValue(false);
+    }
+  });
+
+  it("blocks Enter on a cached prefix row MUL-120 while exact MUL-12 search is in flight, then commits MUL-12 once resolved (MUL-11685)", async () => {
+    vi.mocked(isLocalSearchReady).mockReturnValue(true);
+    vi.mocked(searchIssuesLite).mockReset();
+    let resolveMul12!: (value: { issues: Issue[] }) => void;
+    vi.mocked(searchIssuesLite)
+      .mockResolvedValueOnce({
+        issues: [makeIssue("iss-120", "MUL-120", "Prefix cached task")],
+      } as never)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveMul12 = resolve;
+          }) as never,
+      );
+
+    const cachedPrefix: IssueHashItem[] = [
+      { id: "iss-120", identifier: "MUL-120", title: "Prefix cached task", status: "todo" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<IssueHashListRef>();
+    try {
+      const { rerender } = render(
+        <IssueHashList ref={ref} items={cachedPrefix} query="MUL-1" command={command} />,
+      );
+      await vi.waitFor(() => {
+        expect(document.querySelector('[role="option"]')?.textContent).toContain("MUL-120");
+      });
+
+      // Refine to exact MUL-12 while remote search is still pending: even though MUL-120
+      // lives in the local list cache, it must NOT be submitted on Enter before MUL-12 resolves.
+      rerender(<IssueHashList ref={ref} items={cachedPrefix} query="MUL-12" command={command} />);
+      const pendingOpt = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+      expect(pendingOpt.textContent).toContain("MUL-120");
+      expect(pendingOpt.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+
+      // Once MUL-12 arrives, it takes row 0 and Enter commits MUL-12.
+      await act(async () => {
+        resolveMul12({ issues: [makeIssue("iss-12", "MUL-12", "Exact target task")] });
+      });
+      const settledOpts = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+      expect(settledOpts[0]!.textContent).toContain("MUL-12");
+      expect(settledOpts[0]!.getAttribute("aria-disabled")).toBeNull();
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-12", identifier: "MUL-12" }));
+    } finally {
+      vi.mocked(isLocalSearchReady).mockReturnValue(false);
+    }
   });
 });

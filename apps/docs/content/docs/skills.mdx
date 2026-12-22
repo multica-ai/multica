@@ -85,6 +85,8 @@ When creating or editing a skill, each file, including `SKILL.md`, must be at mo
 
 After creating or importing a skill, add it to specific agents so they can load it automatically: choose **Add to agent** on the skill page, or open the agent's **Skills** tab and click **Add skill**. The agent decides when to load an attached skill from its description. You can also type `$` in a chat message or issue comment to pick any workspace skill you can view and mount it for that single run without attaching it permanently (subject to both your and the run's access permissions).
 
+Select the skill from the `$` menu so the message includes its link. Typing the name as plain text won’t attach it. In issue descriptions, docs, and autopilot runbooks, skill links are references only.
+
 <SkillDemo />
 
 - One agent can use multiple skills;
@@ -106,7 +108,7 @@ For Oh-My-Pi, the inherited list and runtime copies follow the runtime command's
 
 ### Check skill delivery and tool calls [#skill-execution]
 
-In the issue’s execution log, open the run and select the **Context received** icon. The receipt lists workspace skills for that run. A skill marked **Not verified** with a file path means Multica wrote the complete skill package to that location. Whether the runtime read or executed the skill is still unverified. **Not delivered** means delivery failed.
+In the issue’s execution log, open the run and select **Context receipt**. For each workspace skill, **Written to disk** means Multica wrote the complete package to the path shown. The receipt is recorded before launch, so it cannot confirm whether the runtime read or used the skill. **Not delivered** indicates a delivery failure.
 
 Tool rows show the calls the runtime reported. If OpenCode runs a skill script directly, the log may show only the shell command. Check the tool output to see what ran.
 

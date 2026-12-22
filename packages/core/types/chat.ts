@@ -24,13 +24,18 @@ export type ChatMessageKind =
   | "no_response"
   | "onboarding_kickoff"
   | "onboarding_opening"
-  | "wakeup";
+  | "wakeup"
+  | "project_notice"
+  | "project_kickoff"
+  | "project_checkin";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
- * the UI while `prompt` is the full text sent back to the agent. At most one
- * action should be primary; clients still render safely if an older or future
- * server sends more than one.
+ * the UI and sent verbatim to the agent; `prompt` mirrors `label` on
+ * server-generated follow-ups for mixed-version client compatibility (while
+ * product-authored onboarding starter cards still pass their own full prompt).
+ * At most one action should be primary; clients still render safely if an older
+ * or future server sends more than one.
  */
 export interface ChatQuickAction {
   label: string;
@@ -109,6 +114,8 @@ export interface ChatSession {
   /** True when the user has pinned this chat to the top of the list.
    *  Optional so older clients / non-list payloads stay valid. */
   pinned?: boolean;
+  /** True when this session is a Project workbench's canonical 1:1 Lead chat. */
+  is_project_main?: boolean;
   /** Present for Chats created by an external Channel. Historical Chats keep
    *  their source even after a newer route generation becomes current. */
   channel_source?: ChatChannelSource;
@@ -143,6 +150,12 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   task_id: string | null;
+  /**
+   * Input-owner task ID when this assistant message came from an auto-retry
+   * attempt whose own `task_id` differs from the original user / wakeup /
+   * check-in input row's `task_id`. Absent when identical or on older servers.
+   */
+  input_task_id?: string | null;
   created_at: string;
   /**
    * Attachments linked to this message via the attachment table's
@@ -193,7 +206,14 @@ export interface ChatMessagesPage {
   next_cursor?: ChatMessagesCursor | null;
 }
 
+export interface ChatSendOptions {
+  queue?: boolean;
+  /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
+  preserveOrder?: boolean;
+}
+
 export interface SendChatMessageResponse {
+  queue_after_task_id?: string;
   /** Accepted into the running reply without creating another turn. */
   steered?: boolean;
   message_created_at?: string;
@@ -288,10 +308,13 @@ export interface ChatDraftRestoresResponse {
  * so the timer survives refresh / reopen without "resetting to 0s".
  */
 export interface ChatQueuedTask {
+  /** Automatic queue batch, scoped to the turn it must not overtake. */
+  queue_after_task_id?: string;
   task_id: string;
   status: string;
   created_at: string;
   message_id?: string;
+  message_kind?: ChatMessageKind;
   content?: string;
   /** Set when a chat wakeup started this turn; `content` is then empty. */
   wakeup_id?: string;
@@ -301,6 +324,10 @@ export interface PrioritizeQueuedChatTaskResponse {
   task_id: string;
   /** Server-authoritative task to stop after the selected task is prioritized. */
   active_task_id?: string;
+}
+
+export interface ReorderQueuedChatTasksResponse {
+  queued_tasks: ChatQueuedTask[];
 }
 
 export interface ChatPendingTask {
@@ -346,6 +373,21 @@ export type ChatWakeupStatus =
   | "cancelled"
   | "failed";
 
+export interface ChatWakeupIssueProgress {
+  issue_id: string;
+  identifier: string;
+  title: string;
+  status: string;
+  satisfied: boolean;
+  blocked?: boolean;
+}
+
+export interface ChatWakeupProgress {
+  ready: number;
+  total: number;
+  items: ChatWakeupIssueProgress[];
+}
+
 /**
  * A promise an agent made in a chat to come back and report: when a condition
  * holds ("condition"), at a time ("at"), or on periodic checks ("check"). Every
@@ -362,6 +404,7 @@ export interface ChatWakeup {
   instruction: string;
   kind: ChatWakeupKind;
   condition?: Record<string, unknown> | null;
+  progress?: ChatWakeupProgress | null;
   interval_seconds: number | null;
   fire_at: string | null;
   next_eval_at: string;

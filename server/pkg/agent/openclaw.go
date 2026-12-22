@@ -152,8 +152,7 @@ func (b *openclawBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		}
 
 		// Wait for process exit.
-		exitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		exitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 
 		switch {

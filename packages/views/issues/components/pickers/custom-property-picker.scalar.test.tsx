@@ -103,7 +103,7 @@ describe("scalar property editing sessions", () => {
 
     vi.mocked(api.getIssue).mockResolvedValue({ ...issue, revision: 4, properties });
     await act(async () => { await client.refetchQueries({ queryKey: key }); });
-    expect(api.getIssue).toHaveBeenCalledWith(issue.id);
+    expect(api.getIssue).toHaveBeenCalledWith(issue.id, { workspace: { workspaceId: "ws-1" } });
     expect(client.getQueryData<Issue>(key)).toMatchObject({ properties, revision: 4 });
     await waitFor(() => expect(screen.getByRole("button", { name: triggerName })).toBeInTheDocument());
     expect(input).toHaveDisplayValue(draft);
@@ -147,6 +147,26 @@ describe("scalar property editing sessions", () => {
     showValue(" original ");
     showValue("another remote value");
     expect(input).toHaveValue(" original ");
+  });
+
+  it.each([
+    ["url", "https://one.example"],
+    ["multi_url", ["https://one.example", "https://two.example"]],
+  ] as const)("exposes saved %s destinations to the iOS home-screen link menu", async (type, value) => {
+    Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    try {
+      renderInput(type, typeof value === "string" ? value : [...value]);
+      const links = await screen.findAllByRole("link", { name: "Open link" });
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([value].flat());
+      for (const link of links) {
+        expect(link).toHaveAttribute("target", "_blank");
+        expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      }
+    } finally {
+      Reflect.deleteProperty(navigator, "standalone");
+      Reflect.deleteProperty(navigator, "maxTouchPoints");
+    }
   });
 
   it("keeps a URL draft on internal blur and opens the latest saved URL", async () => {

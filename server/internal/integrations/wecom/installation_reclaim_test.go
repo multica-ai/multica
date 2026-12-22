@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -99,7 +100,7 @@ VALUES ($1, $2, $3, 'local', $4, now()) ON CONFLICT (id) DO NOTHING`, wcRclAgent
 func cleanReclaim(ctx context.Context, pool *pgxpool.Pool) {
 	apps := []string{wcRclBotRevoked, wcRclBotLive, wcRclBotArchived, wcRclBotSame}
 	_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE config->>'app_id' = ANY($1)`, apps)
-	_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wcRclWS)
+	_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wcRclWS)
 }
 
 func uuid(t *testing.T, s string) pgtype.UUID {

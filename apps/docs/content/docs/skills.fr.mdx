@@ -85,6 +85,8 @@ Lors de la création ou de la modification d'un skill, chaque fichier, y compris
 
 Après sa création ou son import, ajoutez un skill à des agents précis pour qu'ils puissent le charger automatiquement : choisissez **Ajouter à un agent** sur la page du skill, ou ouvrez l'onglet **Skills** de l'agent et cliquez sur **Ajouter un skill**. L'agent s'appuie sur la description du skill pour décider quand le charger. Vous pouvez aussi saisir `$` dans un message de discussion ou un commentaire de tâche pour choisir un skill d'espace de travail auquel vous avez accès et le monter temporairement pour cette seule exécution, sans le rattacher durablement (sous réserve de vos autorisations et de celles de l'exécution).
 
+Choisissez le skill dans le menu `$` pour insérer son lien dans le message. Saisir son nom en texte brut ne suffit pas. Dans la description d’une tâche, un document ou la procédure d’une automatisation, le lien sert uniquement de référence.
+
 <SkillDemo />
 
 - Un agent peut utiliser plusieurs skills ;
@@ -104,7 +106,7 @@ L’onglet **Skills** de l’agent peut afficher les skills installés localemen
 
 ### Vérifier la transmission d’un skill et les appels d’outils [#skill-execution]
 
-Dans le journal d’exécution de la tâche, ouvrez l’exécution et sélectionnez l’icône **Contexte reçu**. Le récapitulatif liste les skills de l’espace de travail pour cette exécution. Si un skill affiche un chemin et l’état **Non vérifié**, Multica a écrit le paquet complet à cet emplacement. Il reste à vérifier si l’environnement d’exécution a lu ou exécuté le skill. L’état **Non transmis** indique un échec de transmission.
+Dans le journal d’exécution de la tâche, ouvrez l’exécution et sélectionnez **Récapitulatif du contexte** pour voir les skills de l’espace de travail. L’état **Écrit sur le disque** indique que Multica a écrit le paquet complet du skill à l’emplacement affiché. Le récapitulatif est établi avant le démarrage et ne permet pas de savoir si l’environnement d’exécution a lu ou utilisé le skill. L’état **Non transmis** signale un échec de transmission.
 
 Les lignes d’outils affichent les appels signalés par l’environnement d’exécution. Si OpenCode lance directement un script d’un skill, le journal peut afficher uniquement la commande shell. Consultez la sortie des outils pour savoir ce qui a été exécuté.
 

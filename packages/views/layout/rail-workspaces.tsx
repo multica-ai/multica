@@ -2,7 +2,8 @@
 
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { AppWindow, Check, Link2, Mail, Pin, Plus, Settings, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -103,7 +104,7 @@ function PinButton({ pinned, unread, onToggle }: { pinned: boolean; unread: bool
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
       >
-        <Pin className={cn("size-4", pinned && "fill-current")} />
+        <PinToggleIcon pinned={pinned} className="size-4" />
       </button>
     </TooltipHint>
   );
@@ -171,13 +172,14 @@ export function RailWorkspaces() {
           <DropdownMenuTrigger
             aria-label={label}
             onContextMenu={tileMenu.openAtPointer}
-            className="relative inline-flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-lg))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-md))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <WorkspaceAvatar
               name={current.name}
               avatarUrl={current.avatar_url}
-              radius="lg"
-              className="h-[34px] w-[34px] border-surface-border bg-surface-raised text-body text-foreground shadow-surface"
+              size="md"
+              radius="md"
+              className="border-surface-border bg-surface-raised text-foreground"
             />
             {(otherUnread || invitations.length > 0) && (
               <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
@@ -303,7 +305,7 @@ function WorkspaceTileMenu({
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPinned.mutate({ workspaceId: workspace.id, pinned: !pinned })}>
-          {pinned ? <PinOff /> : <Pin />}
+          <PinToggleIcon pinned={pinned} className="size-4" />
           {pinned ? t(($) => $.rail.unpin_workspace) : t(($) => $.rail.pin_workspace)}
         </DropdownMenuItem>
         <DropdownMenuSeparator />

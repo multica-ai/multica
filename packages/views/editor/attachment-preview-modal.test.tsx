@@ -194,7 +194,7 @@ vi.mock("../i18n", () => ({
           table_columns: "columns",
           spreadsheet_sheets: "Sheets",
           spreadsheet_truncated: "Showing first rows",
-          docx_empty: "This document is empty.",
+          docx_frame_title: "Word document preview",
           archive_empty: "This archive is empty.",
           archive_filter: "Filter files...",
           archive_no_matches: "No matching files",
@@ -221,6 +221,7 @@ import { withFragmentNavShim } from "./utils/iframe-fragment-nav";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
 import { withLocationBridge } from "./utils/iframe-location-bridge";
 import { renderHook, act as hookAct } from "@testing-library/react";
+import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 
 // Fresh QueryClient per render — no retries (preview errors are typed,
 // not transient) and no caching across tests so each scenario is hermetic.
@@ -457,6 +458,83 @@ describe("AttachmentPreviewModal — dispatch", () => {
     // With nothing left to drop, Escape closes the viewer as usual.
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes only the viewer on Escape when it was opened from inside a dialog", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // The dialog is already up when the reader opens a file from its editor.
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    fireEvent.keyDown(viewer, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open on Escape after focus left the viewer for the body", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    const onPreviewClose = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => {
+                onPreviewClose();
+                setPreviewOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // Wait for Base UI Dialog's initial focus rAF to settle on the dialog's
+    // trigger before clicking Preview, otherwise it fires after the viewer
+    // mounts and steals focus back to the button.
+    const previewBtn = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previewBtn).toHaveFocus());
+    fireEvent.click(previewBtn);
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    await waitFor(() => expect(viewer).toHaveFocus());
+    // Clicking non-focusable content (or a control that disables itself) can
+    // then move focus back to the body.
+    viewer.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
   });
 
   it("renders a code block with lowlight for source files", async () => {

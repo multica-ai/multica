@@ -2,7 +2,8 @@
 
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellOff, Pencil } from "@multica/ui/icons";
+import { Pencil } from "@multica/ui/icons";
+import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -120,11 +121,10 @@ function SystemWakeupChip({
           />
         }
       >
-        {rule.enabled ? (
-          <Bell className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <BellOff className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-        )}
+        <BellToggleIcon
+          active={rule.enabled}
+          className={cn("size-3.5 shrink-0", !rule.enabled && "text-faint-foreground")}
+        />
         <span className="truncate">{label}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto" keepMounted>

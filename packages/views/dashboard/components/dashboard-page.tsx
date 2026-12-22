@@ -17,7 +17,10 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   DASHBOARD_HISTORY_365D_FLAG,
 } from "@multica/core/feature-flags";
-import { workspaceSubscriptionPricesOptions } from "@multica/core/billing";
+import {
+  workspaceSubscriptionPricesOptions,
+  workspaceSubscriptionSummaryOptions,
+} from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { Agent, Squad } from "@multica/core/types";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
@@ -200,6 +203,10 @@ export function DashboardPage() {
   const hasLockedRange = ranges.some((r) => !isRangeAllowed(r.days, history.maxDays));
   const { data: prices } = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
+    enabled: billingEnabled && hasLockedRange && wsId.length > 0,
+  });
+  const { data: summary } = useQuery({
+    ...workspaceSubscriptionSummaryOptions(wsId),
     enabled: billingEnabled && hasLockedRange && wsId.length > 0,
   });
   const planLimits = prices?.planLimits ?? null;
@@ -680,7 +687,12 @@ export function DashboardPage() {
             days={days}
             onChange={setSelectedDays}
             maxDays={history.maxDays}
-            planForDays={(range) => planForRange(range, planLimits)}
+            planForDays={(range) =>
+              planForRange(range, planLimits, {
+                prices,
+                humanMembers: summary?.humanMembers,
+              })
+            }
             onViewPlans={billingEnabled ? viewPlans : null}
             ranges={ranges}
           />

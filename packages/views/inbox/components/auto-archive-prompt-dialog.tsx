@@ -13,6 +13,7 @@ import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { NotificationPreferences } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
+import { cardVariants } from "@multica/ui/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -91,8 +92,8 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                 aria-checked={selected}
                 onClick={() => setChoice(preset)}
                 className={cn(
-                  "flex flex-col gap-1 rounded-lg border border-border px-3 py-2.5 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50",
-                  selected && "border-primary ring-1 ring-primary hover:bg-transparent",
+                  cardVariants({ size: "sm", interactive: true, selected }),
+                  "gap-1 px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
                 )}
               >
                 <span className="flex items-center gap-2 text-body font-medium">
@@ -107,7 +108,7 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                   </span>
                   {tSettings(($) => $.notifications.leaving.auto_presets[preset])}
                   {preset === "handled" && (
-                    <Badge variant="secondary">
+                    <Badge variant="neutral" size="sm">
                       {tSettings(($) => $.notifications.leaving.auto_recommended)}
                     </Badge>
                   )}

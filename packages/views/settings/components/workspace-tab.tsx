@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy } from "@multica/ui/icons";
+import { Copy, Maximize2, Minimize2, Trash2 } from "@multica/ui/icons";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Label } from "@multica/ui/components/ui/label";
+import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -16,6 +17,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { copyText } from "@multica/ui/lib/clipboard";
+import { cn } from "@multica/ui/lib/utils";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -29,6 +31,7 @@ import {
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
+import { isImeComposing } from "@multica/core/utils";
 import { useLeaveWorkspace, useDeleteWorkspace } from "@multica/core/workspace/mutations";
 import {
   memberListOptions,
@@ -46,7 +49,6 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
-import { DeleteWorkspaceDialog } from "./delete-workspace-dialog";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { useT } from "../../i18n";
 import {
@@ -80,6 +82,7 @@ function workspaceDetailsEqual(
 
 export function WorkspaceTab() {
   const { t } = useT("settings");
+  const { t: tc } = useT("common");
   const user = useAuthStore((s) => s.user);
   const workspace = useCurrentWorkspace();
   // Derive the id from useCurrentWorkspace instead of the throwing
@@ -157,7 +160,9 @@ export function WorkspaceTab() {
     variant?: "destructive";
     onConfirm: () => Promise<void>;
   } | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [contextExpanded, setContextExpanded] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteTyped, setDeleteTyped] = useState("");
 
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
@@ -172,7 +177,16 @@ export function WorkspaceTab() {
 
   useEffect(() => {
     setPrefixDraft(null);
+    setContextExpanded(false);
+    setDeleteConfirmOpen(false);
+    setDeleteTyped("");
   }, [workspace?.id]);
+
+  // Reset the typed workspace name whenever the inline confirmation toggles
+  // or the workspace is renamed elsewhere, preventing stale matches.
+  useEffect(() => {
+    setDeleteTyped("");
+  }, [deleteConfirmOpen, workspace?.name]);
 
   // Letters + digits only, uppercase, capped at 10 chars. The backend
   // uppercases and trims on its side too — this is purely a UX guardrail
@@ -275,18 +289,20 @@ export function WorkspaceTab() {
     });
   };
 
+  const deleteNameMatched = !!workspace && deleteTyped === workspace.name;
+
   const handleConfirmDelete = async () => {
-    if (!workspace) return;
+    if (!workspace || !deleteNameMatched || actionId === "delete-workspace") return;
     setActionId("delete-workspace");
-    // Await the DELETE with the dialog in its loading state, and only
-    // navigate on success (no optimistic removal). The realtime `workspace:deleted`
-    // handler skips self-initiated deletes via the pending-delete registry,
-    // so it can't race this navigation with its own full-page relocate.
-    // On failure the dialog stays open, the cache was never touched, and
-    // the user is exactly where they started.
+    // Await the DELETE with the inline confirmation in its loading state, and
+    // only navigate on success (no optimistic removal). The realtime
+    // `workspace:deleted` handler skips self-initiated deletes via the
+    // pending-delete registry, so it can't race this navigation with its own
+    // full-page relocate. On failure the inline panel stays open, the cache
+    // was never touched, and the user is exactly where they started.
     try {
       await deleteWorkspace.mutateAsync(workspace.id);
-      setDeleteDialogOpen(false);
+      setDeleteConfirmOpen(false);
       navigateAwayFromCurrentWorkspace();
     } catch (e) {
       toast.error(
@@ -317,26 +333,24 @@ export function WorkspaceTab() {
         : detailsAutoSave.status;
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.general)} scope="workspace">
+    <SettingsTab
+      title={t(($) => $.page.tabs.general)}
+      scope="workspace"
+      actions={
+        <SettingsSaveState
+          status={saveStatus}
+          savingLabel={t(($) => $.auto_save.saving)}
+          savedLabel={t(($) => $.auto_save.saved)}
+          errorLabel={t(($) => $.auto_save.failed)}
+        />
+      }
+    >
       {readOnly ? <SettingsReadOnlyNotice wsId={workspace.id} /> : null}
-      <SettingsSection
-        title={t(($) => $.workspace.section_general)}
-        action={
-          <SettingsSaveState
-            status={saveStatus}
-            savingLabel={t(($) => $.auto_save.saving)}
-            savedLabel={t(($) => $.auto_save.saved)}
-            errorLabel={t(($) => $.auto_save.failed)}
-          />
-        }
-      >
+      <SettingsSection>
         <SettingsCard>
           <SettingsRow
             anchor="logo"
             label={t(($) => $.workspace.logo_label)}
-            description={
-              canManageWorkspace ? t(($) => $.workspace.click_logo_hint) : undefined
-            }
             size="none"
           >
             <div className="flex justify-start sm:justify-end">
@@ -344,7 +358,7 @@ export function WorkspaceTab() {
                 variant="workspace"
                 value={workspace.avatar_url ?? null}
                 name={workspace.name}
-                size={64}
+                size={48}
                 disabled={!canManageWorkspace}
                 textIconEnabled
                 ariaLabel={t(($) => $.workspace.change_logo_aria)}
@@ -395,47 +409,20 @@ export function WorkspaceTab() {
             anchor="description"
             label={t(($) => $.workspace.description_label)}
             size={readOnly ? undefined : "text"}
-            align="start"
           >
             {readOnly ? (
               readOnlyText(workspace.description ?? "")
             ) : (
-              <Textarea
+              <Input
+                type="text"
                 name="workspace-description"
                 autoComplete="off"
                 aria-label={t(($) => $.workspace.description_label)}
                 value={description}
                 onChange={(event) => descriptionField.edit(event.target.value)}
                 onBlur={detailsAutoSave.flush}
-                rows={3}
                 disabled={!canManageWorkspace}
-                className="resize-none"
                 placeholder={t(($) => $.workspace.description_placeholder)}
-              />
-            )}
-          </SettingsRow>
-
-          <SettingsRow
-            anchor="context"
-            label={t(($) => $.workspace.context_label)}
-            description={t(($) => $.workspace.context_hint)}
-            size={readOnly ? undefined : "text"}
-            align="start"
-          >
-            {readOnly ? (
-              readOnlyText(workspace.context ?? "")
-            ) : (
-              <Textarea
-                name="workspace-context"
-                autoComplete="off"
-                aria-label={t(($) => $.workspace.context_label)}
-                value={context}
-                onChange={(event) => contextField.edit(event.target.value)}
-                onBlur={detailsAutoSave.flush}
-                rows={4}
-                disabled={!canManageWorkspace}
-                className="resize-y"
-                placeholder={t(($) => $.workspace.context_placeholder)}
               />
             )}
           </SettingsRow>
@@ -446,7 +433,9 @@ export function WorkspaceTab() {
             description={t(($) => $.workspace.slug_hint)}
           >
             <span className="flex items-center gap-1">
-              <code className="font-mono text-label text-foreground">{workspace.slug}</code>
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption text-foreground">
+                {workspace.slug}
+              </code>
               <IconButton
                 variant="ghost"
                 size="icon-xs"
@@ -469,8 +458,8 @@ export function WorkspaceTab() {
               example: `${workspace.issue_prefix}-123`,
             })}
           >
-            <span className="flex items-center gap-3">
-              <code className="font-mono text-label text-foreground">
+            <span className="flex items-center gap-2.5">
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-caption font-medium text-foreground">
                 {workspace.issue_prefix}
               </code>
               {canManageWorkspace ? (
@@ -490,11 +479,59 @@ export function WorkspaceTab() {
         </SettingsCard>
       </SettingsSection>
 
+      <SettingsSection
+        anchor="context"
+        title={t(($) => $.workspace.context_label)}
+        description={t(($) => $.workspace.context_hint)}
+      >
+        {readOnly ? (
+          <SettingsCard>
+            <div className="px-4 py-3 whitespace-pre-wrap break-words text-body text-foreground">
+              {workspace.context || <span className="text-faint-foreground">—</span>}
+            </div>
+          </SettingsCard>
+        ) : (
+          <div className="relative">
+            <Textarea
+              name="workspace-context"
+              autoComplete="off"
+              aria-label={t(($) => $.workspace.context_label)}
+              value={context}
+              onChange={(event) => contextField.edit(event.target.value)}
+              onBlur={detailsAutoSave.flush}
+              rows={contextExpanded ? 12 : 4}
+              disabled={!canManageWorkspace}
+              className={cn(
+                "resize-y bg-surface pr-9 shadow-surface transition-[min-height] duration-200 ease-ui-out motion-reduce:transition-none",
+                contextExpanded ? "min-h-64" : "min-h-24",
+              )}
+              placeholder={t(($) => $.workspace.context_placeholder)}
+            />
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-expanded={contextExpanded}
+              label={
+                contextExpanded
+                  ? tc(($) => $.expandable_description.collapse)
+                  : tc(($) => $.expandable_description.expand)
+              }
+              onClick={() => setContextExpanded((expanded) => !expanded)}
+              className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+            >
+              {contextExpanded ? (
+                <Minimize2 className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="size-3.5" aria-hidden="true" />
+              )}
+            </IconButton>
+          </div>
+        )}
+      </SettingsSection>
+
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}
 
-      {/* Danger Zone — gated on the member query settling so the owner-only
-          Delete button and the sole-owner Leave guidance don't flash in
-          after mount. */}
       {membersFetched && (
         <SettingsSection title={t(($) => $.workspace.danger_zone)}>
           <SettingsCard>
@@ -506,7 +543,7 @@ export function WorkspaceTab() {
                   ? isSoleMember
                     ? t(($) => $.workspace.leave_sole_member)
                     : t(($) => $.workspace.leave_sole_owner)
-                  : t(($) => $.workspace.leave_default)
+                  : undefined
               }
             >
               <Button
@@ -520,24 +557,89 @@ export function WorkspaceTab() {
             </SettingsRow>
 
             {isOwner && (
-              <SettingsRow
-                anchor="delete"
-                label={
-                  <span className="text-destructive">
-                    {t(($) => $.workspace.delete_title)}
-                  </span>
-                }
-                description={t(($) => $.workspace.delete_description)}
-              >
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => setDeleteDialogOpen(true)}
-                  disabled={actionId === "delete-workspace"}
+              <div>
+                <SettingsRow
+                  anchor="delete"
+                  label={t(($) => $.workspace.delete_title)}
+                  description={t(($) => $.workspace.delete_description)}
                 >
-                  {actionId === "delete-workspace" ? t(($) => $.workspace.deleting) : t(($) => $.workspace.delete_button)}
-                </Button>
-              </SettingsRow>
+                  {!deleteConfirmOpen ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-destructive/35 text-destructive hover:bg-destructive-soft hover:text-destructive"
+                      onClick={() => setDeleteConfirmOpen(true)}
+                      disabled={actionId === "delete-workspace"}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      {t(($) => $.workspace.delete_button)}
+                    </Button>
+                  ) : null}
+                </SettingsRow>
+                <Collapsible open={deleteConfirmOpen}>
+                  <CollapsibleContent>
+                    <div className="space-y-2.5 px-4 pb-4 pt-0.5">
+                      <Label
+                        htmlFor="delete-workspace-confirm"
+                        className="block text-caption font-normal text-muted-foreground"
+                      >
+                        {t(($) => $.delete_workspace_dialog.type_to_confirm_prefix)}{" "}
+                        <code className="rounded-xs bg-muted px-1 py-0.5 font-mono text-caption text-foreground">
+                          {workspace.name}
+                        </code>{" "}
+                        {t(($) => $.delete_workspace_dialog.type_to_confirm_suffix)}
+                      </Label>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <Input
+                          id="delete-workspace-confirm"
+                          value={deleteTyped}
+                          onChange={(event) => setDeleteTyped(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (isImeComposing(event)) return;
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void handleConfirmDelete();
+                            }
+                          }}
+                          placeholder={workspace.name}
+                          autoFocus
+                          disabled={actionId === "delete-workspace"}
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          className="sm:max-w-xs"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              if (actionId === "delete-workspace") return;
+                              setDeleteConfirmOpen(false);
+                            }}
+                            disabled={actionId === "delete-workspace"}
+                          >
+                            {t(($) => $.delete_workspace_dialog.cancel)}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => void handleConfirmDelete()}
+                            disabled={!deleteNameMatched || actionId === "delete-workspace"}
+                          >
+                            {actionId === "delete-workspace"
+                              ? t(($) => $.delete_workspace_dialog.deleting)
+                              : t(($) => $.delete_workspace_dialog.confirm)}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              </div>
             )}
           </SettingsCard>
         </SettingsSection>
@@ -643,19 +745,6 @@ export function WorkspaceTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeleteWorkspaceDialog
-        workspaceName={workspace.name}
-        loading={actionId === "delete-workspace"}
-        open={deleteDialogOpen}
-        onOpenChange={(open) => {
-          // Ignore close requests while the delete mutation is in flight
-          // so the user can't accidentally dismiss mid-operation.
-          if (actionId === "delete-workspace" && !open) return;
-          setDeleteDialogOpen(open);
-        }}
-        onConfirm={handleConfirmDelete}
-      />
     </SettingsTab>
   );
 }
