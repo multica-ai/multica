@@ -66,7 +66,17 @@
     "needs_me_title": "À traiter",
     "working_title": "En cours",
     "needs_me_caught_up": "Rien en attente de votre part",
-    "needs_me_caught_up_hint": "Les tickets reviendront ici une fois les agents terminés"
+    "needs_me_caught_up_hint": "Les tickets reviendront ici une fois les agents terminés",
+    "working_display_settings": "Paramètres d'affichage",
+    "working_settings_title": "Vue en cours",
+    "working_compact_label": "Vue compacte",
+    "working_compact_hint": "Lignes simples pour afficher plus de tâches",
+    "working_workspace_label": "Tout l'espace de travail",
+    "working_workspace_hint": "Inclure les tickets actifs non suivis de l'équipe",
+    "working_scope_all_badge": "Tous",
+    "working_workspace_others": "Autres de l'espace",
+    "working_collapse_aria": "Réduire la section",
+    "working_expand_aria": "Développer la section"
   },
   "detail": {
     "select_prompt": "Sélectionnez une notification pour afficher les détails",

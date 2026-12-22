@@ -1,3 +1,4 @@
+import type { V1InboxWorkingScope } from "@multica/core/navigation";
 import type { InboxItem } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 
@@ -14,6 +15,9 @@ export type V1InboxWorkingEntry =
       key: string;
       issueId: string;
       item: InboxItem;
+      agentId?: string | null;
+      status?: "running" | "queued";
+      taskCreatedAt?: string;
     }
   | {
       kind: "issue";
@@ -24,6 +28,8 @@ export type V1InboxWorkingEntry =
       issueIdentifier?: string;
       status: "running" | "queued";
       createdAt: string;
+      /** `"mine"` for subscribed issues; `"workspace"` for unsubscribed team issues when workspace scope is enabled. */
+      scope?: V1InboxWorkingScope;
     };
 
 /**
@@ -50,15 +56,28 @@ export function partitionV1InboxItems(
   return { needsMe, working };
 }
 
+function primaryTaskOf(activity: IssueActivityState | undefined) {
+  if (!activity) return undefined;
+  return activity.runningTasks[0] ?? activity.queuedTasks[0];
+}
+
+function taskTimestampOf(activity: IssueActivityState | undefined): string {
+  const task = primaryTaskOf(activity);
+  if (!task) return "";
+  return task.started_at ?? task.created_at ?? "";
+}
+
 /**
  * Builds the complete `Working` shelf entries for Multica 1.0 Inbox.
  *
- * Combines:
+ * Combines, in priority order:
  * 1. Live unarchived inbox items whose issue currently has an active run/queued task.
  * 2. Subscribed issues with active runs/queued tasks that have no live inbox item
  *    (for example, after `auto_archive_on_agent_trigger` archives the notification
  *    when the user replies and queues an agent, or when an agent is newly assigned).
- *    Snoozed issues stay in the Snoozed tab and are excluded here.
+ * 3. When `scope === "workspace"`, remaining accessible active issues across the
+ *    workspace (excluding snoozed issues), tagged `scope: "workspace"` so the UI
+ *    keeps personal items first and lightly separates workspace-other runs.
  */
 export function buildV1WorkingEntries(input: {
   workingInboxItems: readonly InboxItem[];
@@ -66,6 +85,7 @@ export function buildV1WorkingEntries(input: {
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
   includeSubscribedActive: boolean;
+  scope?: V1InboxWorkingScope;
 }): V1InboxWorkingEntry[] {
   const {
     workingInboxItems,
@@ -73,6 +93,7 @@ export function buildV1WorkingEntries(input: {
     subscribedIssueIds,
     snoozedIssueIds,
     includeSubscribedActive,
+    scope = "mine",
   } = input;
 
   const entries: V1InboxWorkingEntry[] = [];
@@ -81,25 +102,37 @@ export function buildV1WorkingEntries(input: {
   for (const item of workingInboxItems) {
     if (!item.issue_id) continue;
     seenIssueIds.add(item.issue_id);
+    const activity = activityByIssueId.get(item.issue_id);
+    const primaryTask = primaryTaskOf(activity);
     entries.push({
       kind: "inbox",
       key: item.issue_id,
       issueId: item.issue_id,
       item,
+      agentId: primaryTask?.agent_id ?? null,
+      status: activity ? (activity.isWorking ? "running" : "queued") : undefined,
+      taskCreatedAt: taskTimestampOf(activity) || undefined,
     });
   }
 
-  if (!includeSubscribedActive || subscribedIssueIds.size === 0) {
+  if (!includeSubscribedActive) {
     return entries;
   }
 
-  const extraIssues: Array<Extract<V1InboxWorkingEntry, { kind: "issue" }>> = [];
+  if (scope === "mine" && subscribedIssueIds.size === 0) {
+    return entries;
+  }
+
+  const mineExtraIssues: Array<Extract<V1InboxWorkingEntry, { kind: "issue" }>> = [];
+  const workspaceExtraIssues: Array<Extract<V1InboxWorkingEntry, { kind: "issue" }>> = [];
+
   for (const [issueId, activity] of activityByIssueId) {
     if (seenIssueIds.has(issueId)) continue;
-    if (!subscribedIssueIds.has(issueId)) continue;
     if (snoozedIssueIds.has(issueId)) continue;
-    const primaryTask = activity.runningTasks[0] ?? activity.queuedTasks[0];
-    extraIssues.push({
+    const isSubscribed = subscribedIssueIds.has(issueId);
+    if (!isSubscribed && scope !== "workspace") continue;
+    const primaryTask = primaryTaskOf(activity);
+    const entry: Extract<V1InboxWorkingEntry, { kind: "issue" }> = {
       kind: "issue",
       key: issueId,
       issueId,
@@ -107,12 +140,24 @@ export function buildV1WorkingEntries(input: {
       issueTitle: primaryTask?.issue_title,
       issueIdentifier: primaryTask?.issue_identifier,
       status: activity.isWorking ? "running" : "queued",
-      createdAt: primaryTask?.created_at ?? "",
-    });
+      createdAt: taskTimestampOf(activity),
+      scope: isSubscribed ? "mine" : "workspace",
+    };
+    if (isSubscribed) {
+      mineExtraIssues.push(entry);
+    } else {
+      workspaceExtraIssues.push(entry);
+    }
   }
 
-  extraIssues.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return [...entries, ...extraIssues];
+  const byNewest = (
+    a: Extract<V1InboxWorkingEntry, { kind: "issue" }>,
+    b: Extract<V1InboxWorkingEntry, { kind: "issue" }>,
+  ) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+
+  mineExtraIssues.sort(byNewest);
+  workspaceExtraIssues.sort(byNewest);
+  return [...entries, ...mineExtraIssues, ...workspaceExtraIssues];
 }
 
 /**
@@ -134,16 +179,24 @@ export function countV1NeedsMeUnread(
 
 /**
  * Counts total active issues shown in the Multica 1.0 Inbox `Working` shelf
- * (live active inbox items + active subscribed non-snoozed issues), keeping the
- * outer sidebar badge in exact sync with the Inbox Working shelf.
+ * (live active inbox items + subscribed or workspace-wide active non-snoozed
+ * issues matching the user's `inboxWorkingScope`), keeping the outer sidebar
+ * badge in exact sync with the Inbox Working shelf.
  */
 export function countV1InboxWorking(input: {
   inboxItems: readonly InboxItem[];
   activeIssueIds: ReadonlySet<string>;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
+  scope?: V1InboxWorkingScope;
 }): number {
-  const { inboxItems, activeIssueIds, subscribedIssueIds, snoozedIssueIds } = input;
+  const {
+    inboxItems,
+    activeIssueIds,
+    subscribedIssueIds,
+    snoozedIssueIds,
+    scope = "mine",
+  } = input;
   if (activeIssueIds.size === 0) return 0;
   const seen = new Set<string>();
   for (const item of inboxItems) {
@@ -152,7 +205,8 @@ export function countV1InboxWorking(input: {
     }
   }
   for (const issueId of activeIssueIds) {
-    if (subscribedIssueIds.has(issueId) && !snoozedIssueIds.has(issueId)) {
+    if (snoozedIssueIds.has(issueId)) continue;
+    if (scope === "workspace" || subscribedIssueIds.has(issueId)) {
       seen.add(issueId);
     }
   }

@@ -161,4 +161,149 @@ describe("v1-inbox-sections", () => {
 
     expect(countV1NeedsMeUnread(items, activeIssueIds)).toBe(2);
   });
+
+  it("includes unsubscribed workspace active issues after personal items when scope is workspace and keeps count in sync", () => {
+    const liveWorkingItem = makeItem({ id: "i1", issue_id: "issue-mine-inbox" });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-mine-inbox",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t1",
+              issue_id: "issue-mine-inbox",
+              agent_id: "agent-1",
+              status: "running",
+              started_at: "2026-12-22T01:30:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-mine-sub",
+        {
+          isWorking: false,
+          isQueued: true,
+          runningTasks: [],
+          queuedTasks: [
+            makeTask({
+              id: "t2",
+              issue_id: "issue-mine-sub",
+              agent_id: "agent-2",
+              status: "queued",
+              created_at: "2026-12-22T02:00:00Z",
+            }),
+          ],
+        },
+      ],
+      [
+        "issue-team-older",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t3",
+              issue_id: "issue-team-older",
+              agent_id: "agent-3",
+              status: "running",
+              started_at: "2026-12-22T01:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-team-newer",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t4",
+              issue_id: "issue-team-newer",
+              agent_id: "agent-4",
+              status: "running",
+              started_at: "2026-12-22T03:00:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-snoozed",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t5", issue_id: "issue-snoozed", status: "running" })],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+
+    const entries = buildV1WorkingEntries({
+      workingInboxItems: [liveWorkingItem],
+      activityByIssueId,
+      subscribedIssueIds: new Set(["issue-mine-sub"]),
+      snoozedIssueIds: new Set(["issue-snoozed"]),
+      includeSubscribedActive: true,
+      scope: "workspace",
+    });
+
+    // Personal items always come first (inbox -> subscribed), then workspace others newest-first; snoozed stays excluded.
+    expect(entries.map((e) => e.issueId)).toEqual([
+      "issue-mine-inbox",
+      "issue-mine-sub",
+      "issue-team-newer",
+      "issue-team-older",
+    ]);
+    expect(entries[0]).toMatchObject({
+      kind: "inbox",
+      agentId: "agent-1",
+      status: "running",
+    });
+    expect(entries[1]).toMatchObject({ kind: "issue", scope: "mine", status: "queued" });
+    expect(entries[2]).toMatchObject({ kind: "issue", scope: "workspace", status: "running" });
+    expect(entries[3]).toMatchObject({ kind: "issue", scope: "workspace", status: "running" });
+
+    // Workspace scope still returns active workspace issues even when user has 0 subscribed issues.
+    const noSubEntries = buildV1WorkingEntries({
+      workingInboxItems: [],
+      activityByIssueId,
+      subscribedIssueIds: new Set(),
+      snoozedIssueIds: new Set(["issue-snoozed"]),
+      includeSubscribedActive: true,
+      scope: "workspace",
+    });
+    expect(noSubEntries.map((e) => e.issueId)).toEqual([
+      "issue-team-newer",
+      "issue-mine-sub",
+      "issue-mine-inbox",
+      "issue-team-older",
+    ]);
+
+    // Sidebar working badge count stays in exact sync for both scopes.
+    const activeIds = new Set(activityByIssueId.keys());
+    expect(
+      countV1InboxWorking({
+        inboxItems: [liveWorkingItem],
+        activeIssueIds: activeIds,
+        subscribedIssueIds: new Set(["issue-mine-sub"]),
+        snoozedIssueIds: new Set(["issue-snoozed"]),
+        scope: "mine",
+      }),
+    ).toBe(2);
+    expect(
+      countV1InboxWorking({
+        inboxItems: [liveWorkingItem],
+        activeIssueIds: activeIds,
+        subscribedIssueIds: new Set(["issue-mine-sub"]),
+        snoozedIssueIds: new Set(["issue-snoozed"]),
+        scope: "workspace",
+      }),
+    ).toBe(4);
+  });
 });

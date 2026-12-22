@@ -18,11 +18,14 @@ import {
   computeResetSidebarLayout,
   computeSectionCollapsed,
   computeSetInboxWorkingCollapsed,
+  computeSetInboxWorkingCompact,
+  computeSetInboxWorkingScope,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   v1SidebarPrefsFromDoc,
   v1SidebarPrefsToDoc,
   type V1AgentEntryKey,
+  type V1InboxWorkingScope,
   type V1SidebarSectionKey,
   type V1TopGlobalItemKey,
   type V1WorkspaceSidebarPrefs,
@@ -36,8 +39,10 @@ export const V1_SIDEBAR_PREFS_SCOPE = { scope_type: "v1_sidebar" } as const;
  * no device-local localStorage mirror, so switching accounts on a shared browser
  * can never leak one user's sidebar state into another user's cloud document.
  */
-export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loaded: boolean } {
-  const { data, isSuccess } = useQuery({
+export function useV1SidebarPrefs(
+  wsId: string,
+): V1WorkspaceSidebarPrefs & { loaded: boolean; loading: boolean } {
+  const { data, isSuccess, isLoading } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
     retry: false,
   });
@@ -46,7 +51,7 @@ export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loa
     () => (saved ? v1SidebarPrefsFromDoc(saved) : DEFAULT_V1_SIDEBAR_PREFS),
     [saved],
   );
-  return { ...prefs, loaded: isSuccess };
+  return { ...prefs, loaded: isSuccess, loading: isLoading };
 }
 
 /**
@@ -111,6 +116,10 @@ export function useV1SidebarActions(wsId: string) {
         commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
       setInboxWorkingCollapsed: (collapsed: boolean) =>
         commit((prev) => computeSetInboxWorkingCollapsed(prev, collapsed)),
+      setInboxWorkingCompact: (compact: boolean) =>
+        commit((prev) => computeSetInboxWorkingCompact(prev, compact)),
+      setInboxWorkingScope: (scope: V1InboxWorkingScope) =>
+        commit((prev) => computeSetInboxWorkingScope(prev, scope)),
       setTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) =>
         commit((prev) => computeSetTopItemVisible(prev, item, visible)),
       setSectionVisible: (section: V1SidebarSectionKey, visible: boolean) =>
