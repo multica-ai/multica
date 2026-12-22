@@ -165,3 +165,22 @@ func TestExecuteTool_RecordsCallLogsAndStampsClientLabel(t *testing.T) {
 		t.Fatalf("unexpected denied log: %+v", deniedLog)
 	}
 }
+
+// A create acts on no existing object, so an ID passed along with it is not
+// the target of the call. Only the created object is.
+func TestExtractCallMetadataCreateTargetsOnlyTheResult(t *testing.T) {
+	const stray, created = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	for tool, key := range map[string]string{toolCreateIssue: "issue", toolCreateDoc: "doc"} {
+		args := map[string]any{"title": "Plan", "issue": stray, "doc_id": stray}
+		if m := extractCallMetadata(tool, args, nil); m.TargetType != key || m.TargetID != "" || m.IssueID != "" || m.IssueIdentifier != "" || m.Summary != "Plan" {
+			t.Errorf("failed %s: %+v", tool, m)
+		}
+		args["issue"] = "ABC-1"
+		if m := extractCallMetadata(tool, args, nil); m.IssueIdentifier != "" {
+			t.Errorf("failed %s with an identifier: %+v", tool, m)
+		}
+		if m := extractCallMetadata(tool, args, map[string]any{key: map[string]any{"id": created, "title": "Plan"}}); m.TargetID != created {
+			t.Errorf("successful %s: %+v", tool, m)
+		}
+	}
+}

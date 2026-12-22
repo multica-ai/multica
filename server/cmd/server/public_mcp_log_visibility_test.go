@@ -183,6 +183,7 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		}, "project_id = $1 AND user_id = $2", merger, alice)
 	}
 	fx.Issue(t, "Merger budget", dbfx.Cols{"project_id": merger})
+	openIssue := fx.Issue(t, "Readable by everyone")
 	mergerURI := "multica://w/" + slug + "/projects/merger"
 	named := []struct {
 		log               handler.MCPCallLogResponse
@@ -191,6 +192,7 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		{call("get_project_context", map[string]any{"project": "merger"}), "merger", "Merger north"},
 		{rpc("resources/read", map[string]any{"uri": mergerURI}), mergerURI, "Merger north"},
 		{call("create_issue", map[string]any{"title": "merger budget", "project_id": merger}), "merger budget", "Merger budget"},
+		{call("create_issue", map[string]any{"title": "merger budget", "project_id": merger, "issue": openIssue}), "merger budget", "Merger budget"},
 		{readMissingWorkspace(), missingURI, otherSlug},
 		{call("list_docs", map[string]any{"scope": "private", "offset": 99, "idempotency_key": "k-2"}), "scope=private", "1 docs"},
 	}
@@ -213,7 +215,7 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 			t.Fatalf("%s recorded error %q (%v), want it to name %q", tc.log.ToolName, recorded, err, tc.recorded)
 		}
 		for when, l := range map[string]handler.MCPCallLogResponse{"before": tc.log, "after": after.Logs[len(named)-1-i]} {
-			if l.ID != tc.log.ID || l.Status != "error" || l.Summary != tc.summary || l.ErrorMessage != "" {
+			if l.ID != tc.log.ID || l.Status != "error" || l.Summary != tc.summary || l.ErrorMessage != "" || l.IssueID != nil {
 				t.Errorf("own %s log %s losing access: %+v", tc.log.ToolName, when, l)
 			}
 		}

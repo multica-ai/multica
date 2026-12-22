@@ -199,8 +199,9 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 
 	case toolCreateIssue, toolUpdateIssue, toolGetIssue:
 		meta.TargetType = "issue"
+		// A create acts on no existing issue; only its result is a target.
 		issueRef := strings.TrimSpace(stringArg(args, "issue"))
-		if issueRef != "" {
+		if issueRef != "" && toolName != toolCreateIssue {
 			if isUUIDString(issueRef) {
 				meta.IssueID = issueRef
 				meta.TargetID = issueRef
@@ -228,7 +229,7 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 
 	case toolCreateDoc, toolEditDoc, toolGetDoc:
 		meta.TargetType = "doc"
-		if docID := strings.TrimSpace(stringArg(args, "doc_id")); docID != "" {
+		if docID := strings.TrimSpace(stringArg(args, "doc_id")); docID != "" && toolName != toolCreateDoc {
 			meta.TargetID = docID
 		}
 		if title := stringArg(args, "title"); title != "" {

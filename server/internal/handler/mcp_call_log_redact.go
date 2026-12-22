@@ -47,7 +47,14 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 	// UUID the caller typed under any target kind, so one ID may appear as
 	// several kinds on a page and must be checked as each of them.
 	var docIDs, issueIDs, projectIDs, commentIDs uuidSet
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
+		// A create that failed has no target. Logs may still hold an ID passed
+		// along with it, which says nothing about what the call acted on.
+		if row.Status != "ok" && (row.ToolName == "create_issue" || row.ToolName == "create_doc") {
+			row.TargetID, row.IssueID, row.IssueIdentifier = "", pgtype.UUID{}, ""
+			logs[i].TargetID, logs[i].IssueID, logs[i].IssueIdentifier = "", nil, ""
+		}
 		switch row.TargetType {
 		case "doc":
 			if id, ok := parse(row.TargetID); ok {
