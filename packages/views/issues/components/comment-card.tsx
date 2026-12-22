@@ -86,7 +86,12 @@ import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type Co
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { anchorCommentTopOnCollapse, CollapsibleCommentBody } from "./collapsible-comment-body";
-import { commentHighlightClass, commentHighlightCompactClass } from "./comment-highlight";
+import {
+  commentHighlightBlockClass,
+  commentHighlightCardClass,
+  commentHighlightClass,
+  commentHighlightStandaloneClass,
+} from "./comment-highlight";
 import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
@@ -1334,6 +1339,8 @@ type AgentRunCommentProps = {
   hasDraftAnnotations?: boolean;
   /** True when the reply inside this run slot is exempt from automatic folding. */
   exemptFromAutoFold?: boolean;
+  /** True when this inline run slot sits flush against the enclosing Card's bottom border. */
+  isCardBottom?: boolean;
 };
 
 function shallowEqual<T extends object>(a: T | undefined, b: T | undefined): boolean {
@@ -1360,7 +1367,7 @@ function agentRunCommentPropsEqual(prev: AgentRunCommentProps, next: AgentRunCom
 /** A run without a persisted reply still belongs to the agent, never its trigger author. */
 export const AgentRunComment = memo(AgentRunCommentImpl, agentRunCommentPropsEqual);
 
-function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, hasDraftAnnotations = false, exemptFromAutoFold = false }: AgentRunCommentProps) {
+function AgentRunCommentImpl({ run, standalone = false, commentProps, entering = false, replyTo, highlightedId, managedAnchor = false, hasDraftAnnotations = false, exemptFromAutoFold = false, isCardBottom = false }: AgentRunCommentProps) {
   const viewState = useInlineCommentRunState();
   const replyEntry = commentProps?.entry;
   // A deleted reply renders nothing in a run slot either (see CommentRow), so
@@ -1387,8 +1394,8 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
       id={!standalone && !managedAnchor ? `comment-${slotEntry?.id ?? run.task.id}` : undefined}
       className={cn(
         standalone
-          ? !reply && cn("overflow-clip rounded-xl border bg-card", commentHighlightCompactClass)
-          : cn("border-t border-border/50", reply ? commentHighlightClass : commentHighlightCompactClass),
+          ? !reply && cn("overflow-clip rounded-xl bg-card", commentHighlightCardClass, commentHighlightStandaloneClass)
+          : cn("border-t border-border/50", commentHighlightBlockClass({ hasTopDivider: true, bottomEdge: isCardBottom })),
         !reply && "py-1.5",
       )}>
       {commentProps && reply ? standalone ? (
@@ -1597,9 +1604,10 @@ function CommentCardImpl({
 
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
-  const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false) => "run" in row ? (
+  const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false, isCardBottom = false) => "run" in row ? (
     <AgentRunComment key={row.run.task.id} run={row.run} managedAnchor={managedAnchor} entering={enteringRunIds?.has(row.run.task.id)}
       highlightedId={highlightedCommentId}
+      isCardBottom={isCardBottom}
       hasDraftAnnotations={!!row.reply && threadAnnotations.some((a) => a.sourceCommentId === row.reply!.id)}
       exemptFromAutoFold={!!row.reply && isExemptFromAutoFold(row.reply)}
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
@@ -1607,9 +1615,9 @@ function CommentCardImpl({
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
         onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, onCopyLink, highlightedCommentId, enteringRunIds,
       } : undefined} />
-  ) : renderReply(row, managedAnchor);
+  ) : renderReply(row, managedAnchor, isCardBottom);
 
-  const renderReply = (reply: TimelineEntry, managedAnchor: boolean) => (
+  const renderReply = (reply: TimelineEntry, managedAnchor: boolean, isCardBottom = false) => (
     <Fragment key={stableCommentKey(reply.id)}>
       {/* A tombstone keeps its place in the thread but contributes no row
           of its own. */}
@@ -1619,7 +1627,10 @@ function CommentCardImpl({
           data-author-type={reply.actor_type}
           data-comment-highlighted={highlightedCommentId === reply.id ? "true" : undefined}
           id={managedAnchor ? undefined : `comment-${reply.id}`}
-          className={cn("border-t border-border/50", commentHighlightClass)}
+          className={cn(
+            "border-t border-border/50",
+            isCardBottom ? commentHighlightBlockClass({ hasTopDivider: true, bottomEdge: true }) : commentHighlightClass,
+          )}
         >
           <CommentRow
             issueId={issueId}
@@ -1724,8 +1735,8 @@ function CommentCardImpl({
   const virtualizeRows = !!replyScrollParent && shouldVirtualizeThreadRows(
     threadRows.map((row) => ("run" in row ? row.reply?.content : row.content)?.length ?? 0),
   );
-  const renderSingleRow = (row: TimelineEntry | ThreadRunSlot) => {
-    if (!replyScrollParent) return renderThreadRow(row);
+  const renderSingleRow = (row: TimelineEntry | ThreadRunSlot, isCardBottom = false) => {
+    if (!replyScrollParent) return renderThreadRow(row, false, isCardBottom);
     if (!("run" in row) && isDeletedComment(row)) return null;
     const anchorId = "run" in row
       ? (row.reply && !isDeletedComment(row.reply) ? row.reply.id : row.run.task.id)
@@ -1745,12 +1756,15 @@ function CommentCardImpl({
     // the row stays mounted without flashing a 320px placeholder.
     return <VirtualThreadRow key={rowKey} id={`comment-${anchorId}`} virtualize={virtualizeRows}
       engaged={rowEngaged} initialVisible={isLocalReply} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
-      {() => renderThreadRow(row, virtualizeRows)}
+      {() => renderThreadRow(row, virtualizeRows, isCardBottom)}
     </VirtualThreadRow>;
   };
+  const lastVisibleFoldedRow = replyFolded
+    ? [...threadRows].reverse().find((row) => "run" in row || !isDeletedComment(row))
+    : undefined;
   const renderRows = () =>
     handoffDisplayUnits.map((unit) => {
-      if (unit.kind === "row") return renderSingleRow(unit.row);
+      if (unit.kind === "row") return renderSingleRow(unit.row, unit.row === lastVisibleFoldedRow);
       const motionKey = unit.commentIds[0]!;
       const pendingMotion = handoffMotionRef.current.get(motionKey);
       if (unit.kind === "handoff-folded") {
@@ -1837,6 +1851,7 @@ function CommentCardImpl({
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip",
+        commentHighlightCardClass,
         // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
         // when collapsing a preview scrolls its toolbar back into view.
         "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
@@ -1867,7 +1882,10 @@ function CommentCardImpl({
           ref={rootScopeRef}
           data-comment-block
           data-comment-highlighted={isHighlighted ? "true" : undefined}
-          className={commentHighlightClass}
+          className={commentHighlightBlockClass({
+            topEdge: !onCollapseResolved,
+            bottomEdge: !open || (isOptimisticEntry && !isPendingEntry),
+          })}
           // Same right-click as a reply's; only while the thread is open, since
           // the menu lives in the open header.
           onContextMenu={(e) => {
