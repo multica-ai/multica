@@ -1192,6 +1192,7 @@ export function InboxPage() {
           onSelectIssue={openFromList}
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
+          isHydrating={v1WorkingLoading}
           motionScopeKey={v1MotionScopeKey}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0

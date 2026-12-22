@@ -29,35 +29,20 @@ export const V1_INBOX_PLAIN_MOTION_THRESHOLD = 40;
  */
 export const V1_INBOX_MOTION_BURST_LIMIT = 5;
 
-/**
- * Time window (ms) to bridge a split cross-section transfer.
- *
- * With `auto_archive_on_agent_trigger` on by default, replying to an agent
- * archives the inbox notification (leaving `Needs me`) and creates/updates the
- * agent task (entering `Working`) via two separate events that can arrive
- * 50–400ms apart. Recording recent departures for a brief window bridges both
- * `Needs me → Working` and `Working → Needs me` reliably.
- */
-export const V1_CROSS_EVENT_BRIDGE_MS = 1500;
-
-export const V1_ARRIVAL_HIGHLIGHT_DURATION_MS = 750;
-const ARRIVAL_FRESHNESS_WINDOW_MS = 450;
-const COLLAPSED_PULSE_DURATION_MS = 650;
+const ARRIVAL_WASH_DURATION_MS = UI_MOTION_DURATION.standard * 1000;
+const ARRIVAL_FRESHNESS_WINDOW_MS = UI_MOTION_DURATION.standard * 1000;
 
 export interface V1RowArrivalMark {
   token: number;
   at: number;
-  /** True when the issue crossed between `Needs me` and `Working`. */
-  transferred: boolean;
 }
 
 export interface V1InboxMotionSnapshot {
   scopeKey: string;
+  hydrated: boolean;
   needsMeSet: Set<string>;
   workingSet: Set<string>;
   workingOpen: boolean;
-  recentNeedsMeDepartures: Map<string, number>;
-  recentWorkingDepartures: Map<string, number>;
   needsMeArrivals: Map<string, V1RowArrivalMark>;
   workingArrivals: Map<string, V1RowArrivalMark>;
   collapsedPulseToken: number;
@@ -66,7 +51,6 @@ export interface V1InboxMotionSnapshot {
 
 export interface V1InboxMotionState {
   allowExit: boolean;
-  exitingToWorkingKeys: ReadonlySet<string>;
   enterNeedsMeKeys: ReadonlySet<string>;
   needsMeArrivals: ReadonlyMap<string, V1RowArrivalMark>;
   enterWorkingKeys: ReadonlySet<string>;
@@ -78,19 +62,6 @@ export interface V1InboxMotionState {
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_ARRIVAL_MAP: ReadonlyMap<string, V1RowArrivalMark> = new Map();
 
-function pruneRecentDepartures(
-  prev: ReadonlyMap<string, number>,
-  now: number,
-): Map<string, number> {
-  const next = new Map<string, number>();
-  for (const [key, departedAt] of prev) {
-    if (now - departedAt <= V1_CROSS_EVENT_BRIDGE_MS) {
-      next.set(key, departedAt);
-    }
-  }
-  return next;
-}
-
 function pruneArrivalMarks(
   prev: ReadonlyMap<string, V1RowArrivalMark>,
   activeSet: ReadonlySet<string>,
@@ -99,7 +70,7 @@ function pruneArrivalMarks(
   const next = new Map<string, V1RowArrivalMark>();
   for (const [key, mark] of prev) {
     if (!activeSet.has(key)) continue;
-    if (now - mark.at < V1_ARRIVAL_HIGHLIGHT_DURATION_MS + ARRIVAL_FRESHNESS_WINDOW_MS) {
+    if (now - mark.at < ARRIVAL_WASH_DURATION_MS + ARRIVAL_FRESHNESS_WINDOW_MS) {
       next.set(key, mark);
     }
   }
@@ -109,15 +80,18 @@ function pruneArrivalMarks(
 /**
  * Pure diff engine for Multica 1.0 Inbox `Needs me` ↔ `Working` motion.
  *
- * Suppresses motion on initial mount, scope/filter changes, manual shelf
- * expand/collapse, bulk bursts (> 5 changed keys), and reduced-motion mode.
- * Bridges split events across `V1_CROSS_EVENT_BRIDGE_MS` so transfers under
- * `auto_archive_on_agent_trigger` animate seamlessly.
+ * Suppresses motion on initial mount, while initial working data is still
+ * hydrating (`isHydrating`), on scope/filter changes, on manual shelf
+ * expand/collapse, on bulk bursts (> 5 changed keys), and in reduced-motion
+ * mode. Live row arrivals after hydration trigger row enter motion, an arrival
+ * wash (or collapsed-header pulse when `Working` is folded), and `0 → 1` shelf
+ * entry without double-animating per-row height.
  */
 export function computeV1InboxMotion(
   prev: V1InboxMotionSnapshot | null,
   input: {
     scopeKey: string;
+    isHydrating?: boolean;
     needsMeKeys: readonly string[];
     workingKeys: readonly string[];
     workingOpen: boolean;
@@ -125,19 +99,34 @@ export function computeV1InboxMotion(
     now: number;
   },
 ): { state: V1InboxMotionState; nextSnapshot: V1InboxMotionSnapshot } {
-  const { scopeKey, needsMeKeys, workingKeys, workingOpen, reducedMotion, now } = input;
+  const {
+    scopeKey,
+    isHydrating = false,
+    needsMeKeys,
+    workingKeys,
+    workingOpen,
+    reducedMotion,
+    now,
+  } = input;
   const currentNeedsMeSet = new Set(needsMeKeys);
   const currentWorkingSet = new Set(workingKeys);
 
-  // Silent baseline on initial mount, scope/filter reset, or reduced motion.
-  if (!prev || prev.scopeKey !== scopeKey || reducedMotion) {
+  // Silent baseline on initial mount, while waiting for initial hydration to
+  // settle (including the first settled commit), on scope/filter reset, or
+  // under reduced motion.
+  if (
+    !prev ||
+    prev.scopeKey !== scopeKey ||
+    !prev.hydrated ||
+    isHydrating ||
+    reducedMotion
+  ) {
     const nextSnapshot: V1InboxMotionSnapshot = {
       scopeKey,
+      hydrated: !isHydrating,
       needsMeSet: currentNeedsMeSet,
       workingSet: currentWorkingSet,
       workingOpen,
-      recentNeedsMeDepartures: new Map(),
-      recentWorkingDepartures: new Map(),
       needsMeArrivals: new Map(),
       workingArrivals: new Map(),
       collapsedPulseToken: prev?.collapsedPulseToken ?? 0,
@@ -146,7 +135,6 @@ export function computeV1InboxMotion(
     return {
       state: {
         allowExit: false,
-        exitingToWorkingKeys: EMPTY_STRING_SET,
         enterNeedsMeKeys: EMPTY_STRING_SET,
         needsMeArrivals: EMPTY_ARRIVAL_MAP,
         enterWorkingKeys: EMPTY_STRING_SET,
@@ -159,9 +147,7 @@ export function computeV1InboxMotion(
   }
 
   const addedNeedsMe: string[] = [];
-  const removedNeedsMe: string[] = [];
   const addedWorking: string[] = [];
-  const removedWorking: string[] = [];
   const changedKeys = new Set<string>();
 
   for (const key of currentNeedsMeSet) {
@@ -172,7 +158,6 @@ export function computeV1InboxMotion(
   }
   for (const key of prev.needsMeSet) {
     if (!currentNeedsMeSet.has(key)) {
-      removedNeedsMe.push(key);
       changedKeys.add(key);
     }
   }
@@ -184,7 +169,6 @@ export function computeV1InboxMotion(
   }
   for (const key of prev.workingSet) {
     if (!currentWorkingSet.has(key)) {
-      removedWorking.push(key);
       changedKeys.add(key);
     }
   }
@@ -193,11 +177,10 @@ export function computeV1InboxMotion(
   if (changedKeys.size > V1_INBOX_MOTION_BURST_LIMIT) {
     const nextSnapshot: V1InboxMotionSnapshot = {
       scopeKey,
+      hydrated: true,
       needsMeSet: currentNeedsMeSet,
       workingSet: currentWorkingSet,
       workingOpen,
-      recentNeedsMeDepartures: new Map(),
-      recentWorkingDepartures: new Map(),
       needsMeArrivals: new Map(),
       workingArrivals: new Map(),
       collapsedPulseToken: prev.collapsedPulseToken,
@@ -206,7 +189,6 @@ export function computeV1InboxMotion(
     return {
       state: {
         allowExit: false,
-        exitingToWorkingKeys: EMPTY_STRING_SET,
         enterNeedsMeKeys: EMPTY_STRING_SET,
         needsMeArrivals: EMPTY_ARRIVAL_MAP,
         enterWorkingKeys: EMPTY_STRING_SET,
@@ -216,29 +198,6 @@ export function computeV1InboxMotion(
       },
       nextSnapshot,
     };
-  }
-
-  const recentNeedsMeDepartures = pruneRecentDepartures(prev.recentNeedsMeDepartures, now);
-  const recentWorkingDepartures = pruneRecentDepartures(prev.recentWorkingDepartures, now);
-
-  const addedWorkingSet = new Set(addedWorking);
-  const addedNeedsMeSet = new Set(addedNeedsMe);
-  const exitingToWorkingKeys = new Set<string>();
-
-  for (const key of removedNeedsMe) {
-    if (addedWorkingSet.has(key) || currentWorkingSet.has(key)) {
-      exitingToWorkingKeys.add(key);
-      recentNeedsMeDepartures.delete(key);
-    } else {
-      recentNeedsMeDepartures.set(key, now);
-    }
-  }
-  for (const key of removedWorking) {
-    if (addedNeedsMeSet.has(key) || currentNeedsMeSet.has(key)) {
-      recentWorkingDepartures.delete(key);
-    } else {
-      recentWorkingDepartures.set(key, now);
-    }
   }
 
   const nextNeedsMeArrivals = pruneArrivalMarks(prev.needsMeArrivals, currentNeedsMeSet, now);
@@ -252,25 +211,14 @@ export function computeV1InboxMotion(
 
   const enterNeedsMeKeys = new Set<string>();
   for (const key of addedNeedsMe) {
-    const cameFromWorking =
-      prev.workingSet.has(key) || recentWorkingDepartures.has(key);
-    if (cameFromWorking) recentWorkingDepartures.delete(key);
     enterNeedsMeKeys.add(key);
     tokenSeq += 1;
-    nextNeedsMeArrivals.set(key, {
-      token: tokenSeq,
-      at: now,
-      transferred: cameFromWorking,
-    });
+    nextNeedsMeArrivals.set(key, { token: tokenSeq, at: now });
   }
 
   const enterWorkingKeys = new Set<string>();
   let pulsedThisCommit = false;
   for (const key of addedWorking) {
-    const cameFromNeedsMe =
-      prev.needsMeSet.has(key) || recentNeedsMeDepartures.has(key);
-    if (cameFromNeedsMe) recentNeedsMeDepartures.delete(key);
-
     if (workingOpen) {
       // Skip per-row height animation when the entire Working shelf is sliding
       // in from 0 → 1 or unfolding from collapsed, preventing double height
@@ -279,11 +227,7 @@ export function computeV1InboxMotion(
         enterWorkingKeys.add(key);
       }
       tokenSeq += 1;
-      nextWorkingArrivals.set(key, {
-        token: tokenSeq,
-        at: now,
-        transferred: cameFromNeedsMe,
-      });
+      nextWorkingArrivals.set(key, { token: tokenSeq, at: now });
     } else if (!pulsedThisCommit) {
       collapsedPulseToken += 1;
       pulsedThisCommit = true;
@@ -292,11 +236,10 @@ export function computeV1InboxMotion(
 
   const nextSnapshot: V1InboxMotionSnapshot = {
     scopeKey,
+    hydrated: true,
     needsMeSet: currentNeedsMeSet,
     workingSet: currentWorkingSet,
     workingOpen,
-    recentNeedsMeDepartures,
-    recentWorkingDepartures,
     needsMeArrivals: nextNeedsMeArrivals,
     workingArrivals: nextWorkingArrivals,
     collapsedPulseToken,
@@ -306,8 +249,6 @@ export function computeV1InboxMotion(
   return {
     state: {
       allowExit: true,
-      exitingToWorkingKeys:
-        exitingToWorkingKeys.size > 0 ? exitingToWorkingKeys : EMPTY_STRING_SET,
       enterNeedsMeKeys: enterNeedsMeKeys.size > 0 ? enterNeedsMeKeys : EMPTY_STRING_SET,
       needsMeArrivals:
         nextNeedsMeArrivals.size > 0 ? nextNeedsMeArrivals : EMPTY_ARRIVAL_MAP,
@@ -323,25 +264,28 @@ export function computeV1InboxMotion(
 
 export function useV1InboxMotion(input: {
   scopeKey: string;
+  isHydrating?: boolean;
   needsMeKeys: readonly string[];
   workingKeys: readonly string[];
   workingOpen: boolean;
   reducedMotion: boolean;
 }): V1InboxMotionState {
-  const { scopeKey, needsMeKeys, workingKeys, workingOpen, reducedMotion } = input;
+  const { scopeKey, isHydrating = false, needsMeKeys, workingKeys, workingOpen, reducedMotion } =
+    input;
   const committedRef = useRef<V1InboxMotionSnapshot | null>(null);
 
   const computed = useMemo(() => {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     return computeV1InboxMotion(committedRef.current, {
       scopeKey,
+      isHydrating,
       needsMeKeys,
       workingKeys,
       workingOpen,
       reducedMotion,
       now,
     });
-  }, [scopeKey, needsMeKeys, workingKeys, workingOpen, reducedMotion]);
+  }, [scopeKey, isHydrating, needsMeKeys, workingKeys, workingOpen, reducedMotion]);
 
   useEffect(() => {
     committedRef.current = computed.nextSnapshot;
@@ -353,8 +297,8 @@ export function useV1InboxMotion(input: {
 /**
  * Animated row wrapper for plain-DOM rows inside V1 Inbox `Needs me` and
  * `Working`. Uses synchronous pre-paint WAAPI height + opacity + subtle slide
- * (150ms, `UI_EASE_OUT_CSS`), clips ONLY during transition so focus rings
- * stay intact at rest, and sets `inert` immediately when leaving.
+ * (150ms, max 4px, `UI_EASE_OUT_CSS`), clips ONLY during transition so focus
+ * rings stay intact at rest, and sets `inert` immediately when leaving.
  */
 export function V1AnimatedInboxRow({
   enterAnimated,
@@ -378,6 +322,7 @@ export function V1AnimatedInboxRow({
   const innerRef = useRef<HTMLDivElement>(null);
   const enteredRef = useRef(!enterAnimated);
   const exitingStartedRef = useRef(false);
+  const [needsImmediateRemove, setNeedsImmediateRemove] = useState(false);
 
   const setCombinedRef = (el: HTMLDivElement | null) => {
     outerRef.current = el;
@@ -430,8 +375,6 @@ export function V1AnimatedInboxRow({
       innerAnim?.cancel();
     };
   }, [enterSlideY]);
-
-  const [needsImmediateRemove, setNeedsImmediateRemove] = useState(false);
 
   useLayoutEffect(() => {
     if (isPresent) {
@@ -521,9 +464,9 @@ export function V1AnimatedInboxRow({
 }
 
 /**
- * One-shot subtle arrival wash confirming where a live or transferred row
- * landed (`info` tone in `Working`, `brand` tone in `Needs me`). Skipped under
- * reduced motion.
+ * One-shot subtle arrival wash confirming where a live row landed (`info` tone
+ * in `Working`, `brand` tone in `Needs me`), kept within the standard 200ms
+ * workspace motion tier and skipped under reduced motion.
  */
 export function V1RowArrivalHighlight({
   arrival,
@@ -560,11 +503,11 @@ export function V1RowArrivalHighlight({
     const anim = el.animate(
       [
         { opacity: 1, offset: 0 },
-        { opacity: 1, offset: 0.16 },
+        { opacity: 1, offset: 0.25 },
         { opacity: 0, offset: 1 },
       ],
       {
-        duration: V1_ARRIVAL_HIGHLIGHT_DURATION_MS,
+        duration: ARRIVAL_WASH_DURATION_MS,
         easing: UI_EASE_OUT_CSS,
         fill: "forwards",
       },
@@ -623,6 +566,7 @@ export function V1WorkingShelfPresence({
   const elRef = useRef<HTMLDivElement>(null);
   const enteredRef = useRef(!enterAnimated);
   const exitingStartedRef = useRef(false);
+  const [needsImmediateRemove, setNeedsImmediateRemove] = useState(false);
 
   useLayoutEffect(() => {
     if (enteredRef.current) return;
@@ -651,8 +595,6 @@ export function V1WorkingShelfPresence({
     };
     return () => anim.cancel();
   }, []);
-
-  const [needsImmediateRemove, setNeedsImmediateRemove] = useState(false);
 
   useLayoutEffect(() => {
     if (isPresent) {
@@ -722,7 +664,8 @@ export function V1WorkingShelfPresence({
 
 /**
  * Quiet one-shot background pulse on the collapsed bottom `Working` header bar
- * when an issue transfers into `Working` without forcing the shelf open.
+ * when an issue arrives in `Working` without forcing the shelf open (200ms
+ * standard motion tier, skipped under reduced motion).
  */
 export function V1CollapsedWorkingPulse({
   pulseToken,
@@ -751,11 +694,11 @@ export function V1CollapsedWorkingPulse({
     const anim = el.animate(
       [
         { opacity: 0, offset: 0 },
-        { opacity: 1, offset: 0.22 },
+        { opacity: 1, offset: 0.25 },
         { opacity: 0, offset: 1 },
       ],
       {
-        duration: COLLAPSED_PULSE_DURATION_MS,
+        duration: ARRIVAL_WASH_DURATION_MS,
         easing: UI_EASE_OUT_CSS,
         fill: "forwards",
       },

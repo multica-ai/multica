@@ -1,6 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  V1_CROSS_EVENT_BRIDGE_MS,
   V1_INBOX_MOTION_BURST_LIMIT,
   computeV1InboxMotion,
   type V1InboxMotionSnapshot,
@@ -25,7 +25,52 @@ describe("computeV1InboxMotion", () => {
     expect(res.state.collapsedPulseToken).toBe(0);
   });
 
-  it("animates a same-tick Needs me -> Working transfer with arrival highlight", () => {
+  it("stays silent while initial working data hydrates and only animates subsequent live changes", () => {
+    // Notifications arrive first while working snapshot is still loading.
+    const hydrating = computeV1InboxMotion(null, {
+      scopeKey: "ws-1:all",
+      isHydrating: true,
+      needsMeKeys: ["iss-1", "iss-2"],
+      workingKeys: [],
+      workingOpen: true,
+      reducedMotion: false,
+      now: 1000,
+    });
+    expect(hydrating.state.allowExit).toBe(false);
+    expect(hydrating.state.workingShelfEntering).toBe(false);
+
+    // Initial working snapshot lands: must settle silently with zero shelf/row animation.
+    const settled = computeV1InboxMotion(hydrating.nextSnapshot, {
+      scopeKey: "ws-1:all",
+      isHydrating: false,
+      needsMeKeys: ["iss-2"],
+      workingKeys: ["iss-1", "iss-3"],
+      workingOpen: true,
+      reducedMotion: false,
+      now: 1080,
+    });
+    expect(settled.state.allowExit).toBe(false);
+    expect(settled.state.workingShelfEntering).toBe(false);
+    expect(settled.state.enterWorkingKeys.size).toBe(0);
+    expect(settled.state.workingArrivals.size).toBe(0);
+    expect(settled.state.collapsedPulseToken).toBe(0);
+
+    // Subsequent live change after hydration animates normally.
+    const liveMove = computeV1InboxMotion(settled.nextSnapshot, {
+      scopeKey: "ws-1:all",
+      isHydrating: false,
+      needsMeKeys: [],
+      workingKeys: ["iss-2", "iss-1", "iss-3"],
+      workingOpen: true,
+      reducedMotion: false,
+      now: 1400,
+    });
+    expect(liveMove.state.allowExit).toBe(true);
+    expect(liveMove.state.enterWorkingKeys.has("iss-2")).toBe(true);
+    expect(liveMove.state.workingArrivals.has("iss-2")).toBe(true);
+  });
+
+  it("animates a live Needs me -> Working transfer with arrival highlight", () => {
     const base = computeV1InboxMotion(null, {
       scopeKey: "ws-1:all",
       needsMeKeys: ["iss-1", "iss-2"],
@@ -45,13 +90,12 @@ describe("computeV1InboxMotion", () => {
     });
 
     expect(moved.state.allowExit).toBe(true);
-    expect(moved.state.exitingToWorkingKeys.has("iss-1")).toBe(true);
     expect(moved.state.enterWorkingKeys.has("iss-1")).toBe(true);
-    expect(moved.state.workingArrivals.get("iss-1")?.transferred).toBe(true);
+    expect(moved.state.workingArrivals.has("iss-1")).toBe(true);
     expect(moved.state.workingShelfEntering).toBe(false);
   });
 
-  it("bridges a split-event Needs me -> Working transfer under auto-archive within bridge window", () => {
+  it("animates split-event Needs me -> Working transfers under auto-archive across separate snapshots", () => {
     let snap: V1InboxMotionSnapshot = computeV1InboxMotion(null, {
       scopeKey: "ws-1:all",
       needsMeKeys: ["iss-1", "iss-2"],
@@ -73,7 +117,7 @@ describe("computeV1InboxMotion", () => {
     expect(tick1.state.allowExit).toBe(true);
     snap = tick1.nextSnapshot;
 
-    // Tick 2: 200ms later, agent task starts and iss-1 enters Working.
+    // Tick 2: agent task starts and iss-1 enters Working.
     const tick2 = computeV1InboxMotion(snap, {
       scopeKey: "ws-1:all",
       needsMeKeys: ["iss-2"],
@@ -83,42 +127,10 @@ describe("computeV1InboxMotion", () => {
       now: 1300,
     });
     expect(tick2.state.enterWorkingKeys.has("iss-1")).toBe(true);
-    expect(tick2.state.workingArrivals.get("iss-1")?.transferred).toBe(true);
+    expect(tick2.state.workingArrivals.has("iss-1")).toBe(true);
   });
 
-  it("expires the split-event bridge after V1_CROSS_EVENT_BRIDGE_MS", () => {
-    const base = computeV1InboxMotion(null, {
-      scopeKey: "ws-1:all",
-      needsMeKeys: ["iss-1"],
-      workingKeys: ["iss-3"],
-      workingOpen: true,
-      reducedMotion: false,
-      now: 1000,
-    }).nextSnapshot;
-
-    const removed = computeV1InboxMotion(base, {
-      scopeKey: "ws-1:all",
-      needsMeKeys: [],
-      workingKeys: ["iss-3"],
-      workingOpen: true,
-      reducedMotion: false,
-      now: 1100,
-    }).nextSnapshot;
-
-    const lateArrival = computeV1InboxMotion(removed, {
-      scopeKey: "ws-1:all",
-      needsMeKeys: [],
-      workingKeys: ["iss-1", "iss-3"],
-      workingOpen: true,
-      reducedMotion: false,
-      now: 1100 + V1_CROSS_EVENT_BRIDGE_MS + 100,
-    });
-
-    expect(lateArrival.state.enterWorkingKeys.has("iss-1")).toBe(true);
-    expect(lateArrival.state.workingArrivals.get("iss-1")?.transferred).toBe(false);
-  });
-
-  it("marks symmetric Working -> Needs me returns with arrival highlight", () => {
+  it("animates symmetric Working -> Needs me returns with arrival highlight", () => {
     const base = computeV1InboxMotion(null, {
       scopeKey: "ws-1:all",
       needsMeKeys: ["iss-2"],
@@ -138,7 +150,7 @@ describe("computeV1InboxMotion", () => {
     });
 
     expect(returned.state.enterNeedsMeKeys.has("iss-1")).toBe(true);
-    expect(returned.state.needsMeArrivals.get("iss-1")?.transferred).toBe(true);
+    expect(returned.state.needsMeArrivals.has("iss-1")).toBe(true);
   });
 
   it("suppresses per-row height animation on 0 -> 1 Working shelf appear while keeping arrival wash", () => {
@@ -162,7 +174,7 @@ describe("computeV1InboxMotion", () => {
 
     expect(appeared.state.workingShelfEntering).toBe(true);
     expect(appeared.state.enterWorkingKeys.size).toBe(0);
-    expect(appeared.state.workingArrivals.get("iss-1")?.transferred).toBe(true);
+    expect(appeared.state.workingArrivals.has("iss-1")).toBe(true);
   });
 
   it("pulses the collapsed Working header instead of animating hidden rows when shelf is collapsed", () => {

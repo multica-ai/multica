@@ -173,6 +173,7 @@ export function V1InboxSplitList({
   emptyLabel,
   emptyAction,
   workingOnlyFilter = false,
+  isHydrating = false,
   motionScopeKey,
 }: {
   wsId: string;
@@ -186,6 +187,8 @@ export function V1InboxSplitList({
   emptyAction?: ReactNode;
   /** True when the user explicitly filtered the Inbox to agent=running. */
   workingOnlyFilter?: boolean;
+  /** True while initial Working snapshot / subscriptions are still loading. */
+  isHydrating?: boolean;
   /** Stable key identifying the active workspace + filter state so filter changes settle silently. */
   motionScopeKey?: string;
 }) {
@@ -203,9 +206,10 @@ export function V1InboxSplitList({
     Boolean(selectedKey) &&
     workingEntries.some((entry) => entry.key === selectedKey);
 
-  // Auto-expand the Working shelf when entering a Working selection (or
-  // enabling the running-only filter), then respect manual collapse clicks
-  // even while that row remains selected.
+  // Auto-expand the Working shelf when the user navigates/deep-links to a
+  // Working selection (including right as initial data hydrates) or enables
+  // the running-only filter, while keeping a manually collapsed shelf closed
+  // when the already-selected issue transitions from `Needs me` into `Working`.
   const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(
     () => (selectionInWorking ? selectedKey : null),
   );
@@ -216,21 +220,25 @@ export function V1InboxSplitList({
     key: selectedKey,
     inWorking: selectionInWorking,
     workingOnlyFilter,
+    hydrating: isHydrating,
   });
   if (
     selectedKey !== prevSelection.key ||
     selectionInWorking !== prevSelection.inWorking ||
-    workingOnlyFilter !== prevSelection.workingOnlyFilter
+    workingOnlyFilter !== prevSelection.workingOnlyFilter ||
+    isHydrating !== prevSelection.hydrating
   ) {
     const enteredWorkingSelection =
       selectionInWorking &&
-      (!prevSelection.inWorking || selectedKey !== prevSelection.key);
+      (selectedKey !== prevSelection.key ||
+        (prevSelection.hydrating && !prevSelection.inWorking));
     const enteredWorkingFilter =
       workingOnlyFilter && !prevSelection.workingOnlyFilter;
     setPrevSelection({
       key: selectedKey,
       inWorking: selectionInWorking,
       workingOnlyFilter,
+      hydrating: isHydrating,
     });
     if (enteredWorkingSelection) {
       setAutoExpandedForKey(selectedKey);
@@ -283,8 +291,12 @@ export function V1InboxSplitList({
     scrollWorkingRowIntoView(selectedKey);
   }, [workingOpen, selectionInWorking, selectedKey, scrollWorkingRowIntoView]);
 
-  const hideNeedsMePane = workingOnlyFilter && needsMeItems.length === 0;
   const hasWorking = workingEntries.length > 0;
+  // Only hide the upper pane under the running-only filter when there are
+  // Working rows to show; otherwise keep `InboxList` mounted so the empty
+  // filter state and its "Clear filters" action remain reachable.
+  const hideNeedsMePane =
+    workingOnlyFilter && needsMeItems.length === 0 && hasWorking;
 
   const needsMeKeys = useMemo(
     () => needsMeItems.map((item) => item.issue_id ?? item.id),
@@ -296,6 +308,7 @@ export function V1InboxSplitList({
   );
   const motionState = useV1InboxMotion({
     scopeKey: motionScopeKey ?? `${wsId}:${workingOnlyFilter ? "running" : "all"}`,
+    isHydrating,
     needsMeKeys,
     workingKeys,
     workingOpen,
@@ -491,7 +504,7 @@ export function V1InboxSplitList({
                         key={entry.key}
                         enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
                         allowExitRef={allowExitRef}
-                        enterSlideY={-6}
+                        enterSlideY={-4}
                         exitSlideY={-4}
                         rowRef={(el) => {
                           if (el) workingRowRefs.current.set(entry.key, el);
