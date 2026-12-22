@@ -17,6 +17,8 @@ import {
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { IssuePeekHost } from "./issue-peek";
+import { useIssuePeekActions } from "../surface/peek-context";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -960,6 +962,68 @@ describe("IssueDetail (shared)", () => {
     scroller.scrollTop = 800;
     fireEvent.click(tick);
     expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("publishes mentioned issues to an enclosing IssuePeekHost and yields its properties sidebar while peek is open", async () => {
+    const MENTION_A = "019d61d5-0000-7000-8000-000000000101";
+    const MENTION_B = "019d61d5-0000-7000-8000-000000000102";
+    mockApiObj.getIssue.mockImplementation(async (id: string) => {
+      if (id === MENTION_A) return { ...mockIssue, id: MENTION_A, identifier: "MUL-101", title: "Mentioned A", description: "" };
+      if (id === MENTION_B) return { ...mockIssue, id: MENTION_B, identifier: "MUL-102", title: "Mentioned B", description: "" };
+      return {
+        ...mockIssue,
+        description: `See [MUL-101](mention://issue/${MENTION_A}) and self [MUL-1](mention://issue/issue-1).`,
+      };
+    });
+    mockApiObj.listTimeline.mockImplementation(async (id: string) => {
+      if (id !== "issue-1") return [];
+      return [
+        {
+          ...mockTimeline[0]!,
+          id: "comment-mentions",
+          type: "comment" as const,
+          content: `Also check [MUL-102](mention://issue/${MENTION_B}).`,
+        },
+      ];
+    });
+
+    function TriggerPeekButton() {
+      const peek = useIssuePeekActions();
+      return (
+        <button type="button" onClick={() => peek?.open(MENTION_A)}>
+          open mention A
+        </button>
+      );
+    }
+
+    const queryClient = createTestQueryClient();
+    const { container } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssuePeekHost scopeLabel="In this issue">
+            <TriggerPeekButton />
+            <IssueDetail issueId="issue-1" defaultSidebarOpen />
+          </IssuePeekHost>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await screen.findByRole("button", { name: "Implement authentication" });
+
+    // Open the side peek on the first mentioned issue.
+    fireEvent.click(screen.getByRole("button", { name: "open mention A" }));
+
+    const peekPanel = await screen.findByRole("complementary", { name: "Issue preview" });
+    await waitFor(() => expect(peekPanel).toHaveTextContent("In this issue1 / 2"));
+
+    // Host properties sidebar yields to 0px while the peek owns the right slot.
+    const hostGroup = container.querySelector<HTMLElement>(".group\\/preview > div");
+    expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("0px");
+
+    // Clicking "Toggle right sidebar" on the host closes the peek and restores properties.
+    fireEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Issue preview" })).toBeNull());
+    expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("");
   });
 
 });

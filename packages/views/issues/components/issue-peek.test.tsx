@@ -464,12 +464,12 @@ describe("IssuePeekHost docked", () => {
     useIssueOpeningStore.setState({ dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
   });
 
-  function renderDocked() {
+  function renderDocked(columns: IssuePeekColumns = [["i-1", "i-2", "i-3"]], scopeLabel = "In this chat") {
     return renderWithI18n(
       <QueryClientProvider client={qc}>
         <NavigationProvider value={navigation}>
-          <IssuePeekHost layout="dock" scopeLabel="In this chat">
-            <FakeBoard columns={[["i-1", "i-2", "i-3"]]} />
+          <IssuePeekHost scopeLabel={scopeLabel}>
+            <FakeBoard columns={columns} />
           </IssuePeekHost>
         </NavigationProvider>
       </QueryClientProvider>,
@@ -502,7 +502,7 @@ describe("IssuePeekHost docked", () => {
     expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
   });
 
-  it("floats instead in a host too narrow for two columns", () => {
+  it("falls back to a flush overlay drawer with click-outside dismiss in a host too narrow for two columns", async () => {
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
@@ -512,11 +512,37 @@ describe("IssuePeekHost docked", () => {
     try {
       renderDocked();
       openCard("i-2");
-      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("float");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("drawer");
       expect(panel()!.className).not.toContain("dock-render-width");
+      expect(panel()!.className).toContain("inset-y-0");
+      expect(panel()!.className).not.toContain("rounded-xl");
+      expect(panel()!.className).not.toContain("above-chat-launcher");
+
+      const backdrop = screen.getByTestId("issue-peek-backdrop");
+      fireEvent.click(backdrop);
+      await waitForClosed();
     } finally {
       measured.mockRestore();
     }
+  });
+
+  it("hides the step buttons and counter when there is only one issue in context", () => {
+    renderDocked([["i-1"]], "In this issue");
+    openCard("i-1");
+    expect(panel()).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Previous issue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next issue" })).toBeNull();
+    expect(panel()).not.toHaveTextContent("1 / 1");
+    expect(panel()).not.toHaveAttribute("data-issue-peek-nav");
+  });
+
+  it("marks data-issue-peek-nav when multiple issues are published for stepping", () => {
+    renderDocked([["i-1", "i-2"]], "In this issue");
+    openCard("i-1");
+    expect(panel()).toHaveAttribute("data-issue-peek-nav");
+    expect(screen.getByRole("button", { name: "Previous issue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next issue" })).toBeEnabled();
+    expect(panel()).toHaveTextContent("In this issue1 / 2");
   });
 
   it("resizes from the divider with the arrow keys and remembers the width", () => {
@@ -592,7 +618,7 @@ describe("IssuePeekHost docked", () => {
     renderWithI18n(
       <QueryClientProvider client={qc}>
         <NavigationProvider value={navigation}>
-          <IssuePeekHost layout="dock" scopeLabel="In this chat">
+          <IssuePeekHost scopeLabel="In this chat">
             <ChatFeed />
           </IssuePeekHost>
         </NavigationProvider>

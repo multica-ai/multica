@@ -506,6 +506,7 @@
     "open": "Preview",
     "click_key": "Click",
     "conversation_scope": "In this chat",
+    "issue_scope": "In this issue",
     "resize": "Resize preview"
   },
   "detail": {

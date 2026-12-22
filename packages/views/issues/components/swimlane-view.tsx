@@ -1498,11 +1498,7 @@ function SwimLaneViewImpl({
         ref={attachScroller}
         data-tab-scroll-root="swimlane"
         data-board-scroller=""
-        className={cn(
-          "flex flex-1 min-h-0 gap-4 overflow-auto p-4",
-          // Room to scroll the last status clear of an open side peek (see BoardView).
-          "group-data-[peek-open]/peek:after:w-(--issue-peek-width) group-data-[peek-open]/peek:after:shrink-0 group-data-[peek-open]/peek:after:content-['']",
-        )}
+        className="flex flex-1 min-h-0 gap-4 overflow-auto p-4"
       >
         <div className="flex shrink-0 flex-col" style={{ width: `${trackWidth}px` }}>
         {groupBranches?.isError && laneGroups.length === 0 && (
