@@ -17,8 +17,12 @@ func NormalizeTitle(title string) string {
 	return strings.ToLower(strings.Join(strings.Fields(title), " "))
 }
 
+// DuplicateMessagePrefix starts every DuplicateMessage. MCP call logs store the
+// message and recognize it by this prefix, because it names another issue.
+const DuplicateMessagePrefix = "Active duplicate issue exists: "
+
 func DuplicateMessage(identifier, title, status string) string {
-	return "Active duplicate issue exists: " + identifier + " " + title + " (status: " + status + "). Set allow_duplicate=true or use --allow-duplicate to create another."
+	return DuplicateMessagePrefix + identifier + " " + title + " (status: " + status + "). Set allow_duplicate=true or use --allow-duplicate to create another."
 }
 
 // inactiveStatusKeys are the status keys the duplicate guards never count as an

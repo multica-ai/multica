@@ -394,8 +394,9 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 var docMentionPattern = regexp.MustCompile(`mention://doc/([0-9a-fA-F-]{36})`)
 
 // AmbiguousProjectError starts the error for a project name that matches more
-// than one project. The rest of the text lists those projects, so readers of
-// call logs use it to recognize error text that names projects.
+// than one project. The rest of the text lists those projects. Call logs store
+// the error and recognize it by this prefix, so logs written with an earlier
+// wording must stay recognizable if it changes.
 const AmbiguousProjectError = "multiple projects match"
 
 func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {

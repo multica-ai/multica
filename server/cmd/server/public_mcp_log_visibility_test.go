@@ -94,17 +94,20 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		}
 		return resp.Logs[0]
 	}
-	// call runs one tool as Alice and returns the entry in her own logs.
-	call := func(tool string, args map[string]any) handler.MCPCallLogResponse {
+	// rpc sends one MCP request as Alice and returns the entry in her own logs.
+	rpc := func(method string, params map[string]any) handler.MCPCallLogResponse {
 		t.Helper()
 		rec := serve(http.MethodPost, "/w/"+slug+"/mcp", alicePAT, map[string]any{
-			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": tool, "arguments": args},
+			"jsonrpc": "2.0", "id": 1, "method": method, "params": params,
 		})
 		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", tool, rec.Code, rec.Body)
+			t.Fatalf("%s: %d %s", method, rec.Code, rec.Body)
 		}
-		log := latest(alice, "me")
+		return latest(alice, "me")
+	}
+	call := func(tool string, args map[string]any) handler.MCPCallLogResponse {
+		t.Helper()
+		log := rpc("tools/call", map[string]any{"name": tool, "arguments": args})
 		if log.ToolName != tool {
 			t.Fatalf("latest log is %s, want %s", log.ToolName, tool)
 		}
@@ -152,23 +155,41 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		t.Errorf("own log after losing access and deletion: %+v", l)
 	}
 
-	// A name that matches several projects fails with a list of them, which no
-	// single target covers: the log keeps the name typed, not the list.
+	// Some errors name objects the caller did not type: the projects a name
+	// matches, or the issue a new one duplicates. No target covers them, so the
+	// log keeps what was typed and the failed status, not the error.
+	var merger string
 	for _, title := range []string{"Merger north", "Merger south"} {
-		id := fx.Project(t, title, dbfx.Cols{"visibility": "private"})
+		merger = fx.Project(t, title, dbfx.Cols{"visibility": "private"})
 		fx.InsertNoID(t, "project_member", dbfx.Cols{
-			"workspace_id": fx.WorkspaceID, "project_id": id, "user_id": alice, "added_by": fx.UserID,
-		}, "project_id = $1 AND user_id = $2", id, alice)
+			"workspace_id": fx.WorkspaceID, "project_id": merger, "user_id": alice, "added_by": fx.UserID,
+		}, "project_id = $1 AND user_id = $2", merger, alice)
 	}
-	ambiguous := call("get_project_context", map[string]any{"project": "merger"})
-	var recorded string
-	if err := testPool.QueryRow(t.Context(), `SELECT error_message FROM mcp_call_log WHERE id = $1`, ambiguous.ID).Scan(&recorded); err != nil || !strings.Contains(recorded, "Merger north") {
-		t.Fatalf("recorded error %q (%v), want the matching projects", recorded, err)
+	fx.Issue(t, "Merger budget", dbfx.Cols{"project_id": merger})
+	mergerURI := "multica://w/" + slug + "/projects/merger"
+	named := []struct {
+		log               handler.MCPCallLogResponse
+		summary, recorded string
+	}{
+		{call("get_project_context", map[string]any{"project": "merger"}), "merger", "Merger north"},
+		{rpc("resources/read", map[string]any{"uri": mergerURI}), mergerURI, "Merger north"},
+		{call("create_issue", map[string]any{"title": "merger budget", "project_id": merger}), "merger budget", "Merger budget"},
 	}
 	fx.Exec(t, `DELETE FROM project_member WHERE workspace_id = $1 AND user_id = $2`, fx.WorkspaceID, alice)
-	for name, l := range map[string]handler.MCPCallLogResponse{"member": ambiguous, "former member": latest(alice, "me")} {
-		if l.Status != "error" || l.Summary != "merger" || l.ErrorMessage != "" {
-			t.Errorf("own log of an ambiguous project name as a %s: %+v", name, l)
+	rec := serve(http.MethodGet, "/api/mcp/logs?limit=3", bearer(alice), nil)
+	var after handler.ListMCPCallLogsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &after) != nil || len(after.Logs) != len(named) {
+		t.Fatalf("read logs: %d %s", rec.Code, rec.Body)
+	}
+	for i, tc := range named {
+		var recorded string
+		if err := testPool.QueryRow(t.Context(), `SELECT error_message FROM mcp_call_log WHERE id = $1`, tc.log.ID).Scan(&recorded); err != nil || !strings.Contains(recorded, tc.recorded) {
+			t.Fatalf("%s recorded error %q (%v), want it to name %q", tc.log.ToolName, recorded, err, tc.recorded)
+		}
+		for when, l := range map[string]handler.MCPCallLogResponse{"before": tc.log, "after": after.Logs[len(named)-1-i]} {
+			if l.ID != tc.log.ID || l.Status != "error" || l.Summary != tc.summary || l.ErrorMessage != "" {
+				t.Errorf("own %s log %s leaving the project: %+v", tc.log.ToolName, when, l)
+			}
 		}
 	}
 	if l := call("get_project_context", map[string]any{"project": "nowhere"}); !strings.Contains(l.ErrorMessage, "not found") {
