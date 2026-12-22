@@ -553,7 +553,7 @@ function ProjectFolderTreeItem({
                     <IconButton
                       label={folders.labels.addTo(folder.name)}
                       size="icon-xs"
-                      className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                      className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
                       onPointerDown={(event) => event.stopPropagation()}
                     >
                       <Plus />
@@ -678,13 +678,13 @@ function NoProjectTreeItem({
             {showCount && (
               <PanelCount
                 value={count}
-                className="transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
+                className="transition-opacity group-has-[:focus-visible]/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
               />
             )}
             <IconButton
               label={t(($) => $.panels.work.new_issue_no_project)}
               size="icon-xs"
-              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
               onPointerDown={(event) => event.stopPropagation()}
               // Explicit: an unfinished draft's project must not fill in.
               onClick={() => openCreateIssueWithPreference({ project_id: null })}
@@ -796,13 +796,13 @@ function ProjectTreeItem({
             {showCount && (
               <PanelCount
                 value={project.issue_count - project.done_count}
-                className="transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
+                className="transition-opacity group-has-[:focus-visible]/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
               />
             )}
             <IconButton
               label={t(($) => $.panels.work.new_issue_in_project, { name: project.title })}
               size="icon-xs"
-              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => openCreateIssueWithPreference({ project_id: project.id })}
             >
