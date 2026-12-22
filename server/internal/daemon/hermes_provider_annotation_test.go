@@ -36,6 +36,20 @@ func TestAnnotateHermesProviderUnconfigured(t *testing.T) {
 		}
 	})
 
+	t.Run("missing Codex credentials after root link failure", func(t *testing.T) {
+		const msg = "hermes session/new failed: No Codex credentials stored."
+		got := annotateHermesProfileLogin(msg, "", "reviewer", true)
+		if !strings.HasPrefix(got, msg) || !strings.Contains(got, "file symlinks") || !strings.Contains(got, "Developer Mode") {
+			t.Fatalf("missing root link guidance: %s", got)
+		}
+		if taskfailure.Classify(got) != taskfailure.Classify(msg) {
+			t.Fatal("root link hint changed failure classification")
+		}
+		if annotateHermesProfileLogin(msg, "", "reviewer", false) != msg {
+			t.Fatal("unexpected hint without a root link failure")
+		}
+	})
+
 	t.Run("leaves unrelated failures alone", func(t *testing.T) {
 		t.Parallel()
 		cases := []struct {
@@ -120,6 +134,9 @@ func TestAnnotateHermesProfileLogin(t *testing.T) {
 
 	const turnFailed = `hermes session/prompt failed: session/prompt: Internal error (code=-32603, data={"details":"admitted_turn_failed"})`
 	const noLogin = "No Codex credentials stored. Run `hermes auth add openai-codex --type oauth` to authenticate."
+	if got := annotateHermesProfileLogin(turnFailed, noLogin, "reviewer", true); !strings.Contains(got, "Developer Mode") || strings.Contains(got, "auth add") {
+		t.Fatalf("expected only inheritance guidance for gateway reply: %s", got)
+	}
 
 	cases := []struct {
 		name, errMsg, reply, profile, want string
@@ -136,7 +153,7 @@ func TestAnnotateHermesProfileLogin(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := annotateHermesProfileLogin(tc.errMsg, tc.reply, tc.profile)
+			got := annotateHermesProfileLogin(tc.errMsg, tc.reply, tc.profile, false)
 			if tc.want == "" {
 				if got != tc.errMsg {
 					t.Fatalf("error text must be untouched, got: %s", got)

@@ -50,22 +50,34 @@ func hermesMemoryProvider(t *testing.T, configPath string) (string, bool) {
 	return *parsed.Memory.Provider, true
 }
 
-func TestHermesRootAuthWithoutSymlinkNeverCopiesRotatingGrant(t *testing.T) {
-	auth := filepath.Join(t.TempDir(), "auth.json")
-	dst := filepath.Join(t.TempDir(), "auth.json")
-	denied := func(string, string) error { return os.ErrPermission }
-	if err := linkHermesRootAuth(auth, dst, denied); err != nil {
-		t.Fatalf("absent root store should need no link: %v", err)
-	}
-	for _, token := range []string{"initial", "rotated"} {
-		if err := writeFileAtomic(auth, []byte(`{"refresh_token":"`+token+`"}`), 0o600); err != nil {
+func TestHermesDeniedRootLinkKeepsLocalAuth(t *testing.T) {
+	original := hermesRootAuthSymlink
+	t.Cleanup(func() { hermesRootAuthSymlink = original })
+	hermesRootAuthSymlink = func(string, string) error { return os.ErrPermission }
+	root := t.TempDir()
+	profile := filepath.Join(root, "profiles", "reviewer")
+	const local = `{"providers":{"openai-codex":{"tokens":{"access_token":"local"}}}}`
+	mustWrite(t, filepath.Join(profile, "auth.json"), local)
+	mustWrite(t, filepath.Join(profile, "config.yaml"), "model: test\n")
+	task, store := filepath.Join(t.TempDir(), "hermes-home"), t.TempDir()
+	for _, token := range []string{"", "initial", "rotated"} {
+		if token != "" {
+			if err := writeFileAtomic(filepath.Join(root, "auth.json"), []byte(`{"providers":{"openai-codex":{"tokens":{"refresh_token":"`+token+`"}}}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mount, err := prepareHermesHome(task, profile, true, nil, nil, "", store, testLogger())
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := linkHermesRootAuth(auth, dst, denied); !os.IsPermission(err) {
-			t.Fatalf("expected symlink denial, got %v", err)
+		if mount.RootAuthUnavailable != (token != "") {
+			t.Fatal("expected a link failure only when a root store exists")
 		}
-		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
-			t.Fatal("left a detached root auth snapshot")
+		if got, err := os.ReadFile(filepath.Join(mount.Home, "auth.json")); err != nil || string(got) != local {
+			t.Fatalf("local credentials unavailable: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(hermesRootFromHome(mount.Home), "auth.json")); !os.IsNotExist(err) {
+			t.Fatal("unexpected root auth snapshot")
 		}
 	}
 }

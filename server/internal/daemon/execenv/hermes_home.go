@@ -421,8 +421,12 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 			return hermesSessionMount{}, fmt.Errorf("create Hermes profile root: %w", err)
 		}
 		auth := filepath.Join(hermesRootFromHome(sharedHome), "auth.json")
-		if err := linkHermesRootAuth(auth, filepath.Join(profileRoot, "auth.json"), os.Symlink); err != nil {
-			return hermesSessionMount{}, fmt.Errorf("Hermes root credential inheritance requires a file symlink (on Windows, enable Developer Mode): %w", err)
+		if err := linkHermesRootAuth(auth, filepath.Join(profileRoot, "auth.json")); err != nil {
+			// Let Hermes try profile-local and environment credentials first.
+			sessions.RootAuthUnavailable = true
+			if logger != nil {
+				logger.Warn("Hermes root auth link unavailable; continuing without inheritance", "error", err)
+			}
 		}
 		sessions.Home = filepath.Join(profiles, filepath.Base(sharedHome))
 		if err := createDirLink(hermesHome, sessions.Home); err != nil {
@@ -440,15 +444,17 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 
 const hermesProfileRootSuffix = "-profile-root"
 
+var hermesRootAuthSymlink = os.Symlink
+
 // Hermes locks and atomically replaces the resolved store. Neither a copy nor
 // a hard link survives rotation, so never use createFileLink's copy fallback.
-func linkHermesRootAuth(src, dst string, symlink func(string, string) error) error {
+func linkHermesRootAuth(src, dst string) error {
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	return symlink(src, dst)
+	return hermesRootAuthSymlink(src, dst)
 }
 
 func removeHermesOverlay(home string) error {
