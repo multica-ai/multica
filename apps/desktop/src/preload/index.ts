@@ -121,6 +121,12 @@ import {
   WINDOW_THEME_SET_CHANNEL,
   type ThemeMode,
 } from "../shared/window-chrome";
+import {
+  PREVIEW_CAPTURE_CHANNEL,
+  type PreviewCaptureFailure,
+  type PreviewCaptureRequest,
+  type PreviewCaptureResult,
+} from "../shared/element-grab/preview-channels";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -274,6 +280,15 @@ const desktopAPI = {
    *  avoids browser rendering of HTML files on Linux.
    *  On non-desktop platforms this property is undefined. */
   downloadURL: (url: string) => ipcRenderer.invoke("file:download-url", url),
+  /**
+   * Crop a rectangle out of a preview webview. The renderer names the guest by
+   * the id from `webview.getWebContentsId()`; main refuses anything that is
+   * not that window's own preview guest.
+   */
+  capturePreviewElement: (
+    request: PreviewCaptureRequest,
+  ): Promise<PreviewCaptureResult | PreviewCaptureFailure> =>
+    ipcRenderer.invoke(PREVIEW_CAPTURE_CHANNEL, request),
   /** Toggle immersive mode — hide macOS traffic lights for full-screen modals */
   setImmersiveMode: (immersive: boolean) =>
     ipcRenderer.invoke("window:setImmersive", immersive),

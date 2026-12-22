@@ -15,6 +15,7 @@ import { renderWithI18n } from "../../test/i18n";
 import { CommentInput } from "./comment-input";
 import { ReplyInput } from "./reply-input";
 import { replyComposerFocusFor } from "./composer-focus";
+import { PageAnnotationsProvider } from "../../platform/page-annotations";
 
 /** Shape of ContentEditor's `quickActionMenu` prop, as the composers pass it. */
 type QuickActionMenuProp = {
@@ -352,6 +353,23 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("quick action `/` menu", () => {
+  it("submits page notes and screenshots through the existing comment button and retains them on failure", async () => {
+    const accepted = vi.fn();
+    const attachment = { id: "screenshot" } as Attachment;
+    const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("comment-id");
+    renderInWorkspace(<PageAnnotationsProvider value={{ issueId: "issue-1", hasContent: true,
+      render: () => <div data-testid="page-note">Page note</div>,
+      compose: (body) => `${body}\nCaptured element`,
+      prepare: async () => ({ attachments: [attachment], accepted }),
+    }}><CommentInput issueId="issue-1" onSubmit={onSubmit} optimistic /></PageAnnotationsProvider>);
+    expect(screen.getByTestId("page-note").closest('[data-mc="comment-composer"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("\nCaptured element", ["screenshot"], undefined, undefined));
+    expect(accepted).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
+  });
   const workspace = { id: "ws-1", slug: "acme", name: "Acme" };
 
   function renderInWorkspace(ui: ReactNode) {

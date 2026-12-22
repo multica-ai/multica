@@ -32,7 +32,8 @@
     "my_agents": "Travail de mes agents",
     "unknown": "Page inconnue",
     "doc": "Document",
-    "docFolder": "Dossier"
+    "docFolder": "Dossier",
+    "preview": "Aperçu de page"
   },
   "help": {
     "trigger": "Aide",
@@ -300,5 +301,32 @@
     "copy_table": "Copier le tableau",
     "copied": "Copié",
     "copy_failed": "Impossible de copier"
+  },
+  "preview": {
+    "close_browser": "Fermer le navigateur",
+    "comment_current_issue": "Commenter le ticket actuel",
+    "hide_confirm": "Fermer le navigateur ? Les notes non envoyées seront conservées.",
+    "address_placeholder": "Saisir une URL",
+    "back": "Précédent",
+    "forward": "Suivant",
+    "reload": "Actualiser",
+    "annotate": "Annoter",
+    "open_external": "Ouvrir dans le navigateur",
+    "empty": "Saisissez une URL pour prévisualiser une page.",
+    "invalid_url": "Saisissez une URL http(s) valide.",
+    "tray_full": "Cet onglet a déjà 20 notes.",
+    "tray_title_one": "{{count}} note",
+    "tray_title_other": "{{count}} notes",
+    "remove": "Supprimer la note",
+    "no_screenshot": "Pas d'image",
+    "sending": "Envoi…",
+    "sent_comment": "Ajouté à l'issue",
+    "send_failed": "Impossible d'envoyer les notes.",
+    "close_confirm": "Cet onglet a des notes non envoyées. Le fermer et les abandonner ?",
+    "screenshot_uploading": "Envoi de la capture…",
+    "screenshot_retry": "Échec de l’envoi · Réessayer",
+    "note_label": "Note de l’élément",
+    "note_save": "Enregistrer",
+    "note_cancel": "Annuler"
   }
 }

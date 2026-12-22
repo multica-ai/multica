@@ -1228,6 +1228,7 @@
     "updated_ago": "{{time}} に更新"
   },
   "actions": {
+    "open_browser": "内蔵ブラウザーを開く",
     "rename_issue": "タスク名を変更",
     "status": "ステータス",
     "priority": "優先度",

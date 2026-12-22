@@ -1209,6 +1209,7 @@
     "updated_ago": "Actualizada {{time}}"
   },
   "actions": {
+    "open_browser": "Abrir navegador integrado",
     "status": "Estado",
     "priority": "Prioridad",
     "assignee": "Asignado",

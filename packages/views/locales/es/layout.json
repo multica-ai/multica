@@ -32,7 +32,8 @@
     "unknown": "Página desconocida",
     "my_agents": "Trabajo de mis agentes",
     "doc": "Documento",
-    "docFolder": "Carpeta"
+    "docFolder": "Carpeta",
+    "preview": "Vista previa"
   },
   "help": {
     "trigger": "Ayuda",
@@ -300,5 +301,32 @@
     "copy_table": "Copiar tabla",
     "copied": "Copiado",
     "copy_failed": "No se pudo copiar"
+  },
+  "preview": {
+    "close_browser": "Cerrar navegador",
+    "comment_current_issue": "Comentar en la incidencia actual",
+    "hide_confirm": "¿Cerrar el navegador? Se conservarán las notas sin enviar.",
+    "address_placeholder": "Introduce una URL",
+    "back": "Atrás",
+    "forward": "Adelante",
+    "reload": "Recargar",
+    "annotate": "Anotar",
+    "open_external": "Abrir en el navegador",
+    "empty": "Introduce una URL para previsualizar una página.",
+    "invalid_url": "Introduce una URL http(s) válida.",
+    "tray_full": "Esta pestaña ya tiene 20 notas.",
+    "tray_title_one": "{{count}} nota",
+    "tray_title_other": "{{count}} notas",
+    "remove": "Eliminar nota",
+    "no_screenshot": "Sin imagen",
+    "sending": "Enviando…",
+    "sent_comment": "Añadido al issue",
+    "send_failed": "No se pudieron enviar las notas.",
+    "close_confirm": "Esta pestaña tiene notas sin enviar. ¿Cerrarla y descartarlas?",
+    "screenshot_uploading": "Subiendo captura…",
+    "screenshot_retry": "Error al subir · Reintentar",
+    "note_label": "Nota del elemento",
+    "note_save": "Guardar",
+    "note_cancel": "Cancelar"
   }
 }

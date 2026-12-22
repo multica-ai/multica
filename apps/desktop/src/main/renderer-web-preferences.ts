@@ -17,6 +17,7 @@ export function createRendererWebPreferences(
   preloadPath: string,
   systemLocale: string,
   additionalArguments: string[] = [],
+  extras: WebPreferences = {},
 ): WebPreferences {
   return {
     preload: preloadPath,
@@ -60,5 +61,6 @@ export function createRendererWebPreferences(
       `--multica-locale=${systemLocale}`,
       ...additionalArguments,
     ],
+    ...extras,
   };
 }

@@ -1228,6 +1228,7 @@
     "updated_ago": "更新于 {{time}}"
   },
   "actions": {
+    "open_browser": "打开内置浏览器",
     "rename_issue": "重命名任务",
     "status": "状态",
     "priority": "优先级",

@@ -8,10 +8,11 @@ describe("spaceForPath", () => {
   const ws = paths.workspace("acme");
 
   it("groups every workspace nav page into a space", () => {
+    const OUTSIDE_SPACES: WorkspacePageKey[] = [];
     const unassigned = (Object.keys(WORKSPACE_PAGES) as WorkspacePageKey[]).filter(
       (key) => spaceForPath(`/acme/${WORKSPACE_PAGES[key].segment}`) === null,
     );
-    expect(unassigned).toEqual([]);
+    expect(unassigned).toEqual(OUTSIDE_SPACES);
   });
 
   it.each([

@@ -25,6 +25,7 @@ import { setupLocalDirectory } from "./local-directory";
 import { setupGithubStar } from "./github-star";
 import { setupThemeFolder } from "./theme-folder";
 import { setupVoiceInput } from "./voice";
+import { configurePreviewGuest, openPreviewGuestWindow, setupPreview } from "./preview-capture";
 import { configureLinuxFileDialogs } from "./linux-file-dialog";
 import { openExternalSafely, downloadURLSafely } from "./external-url";
 import { installContextMenu } from "./context-menu";
@@ -640,6 +641,9 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
       join(__dirname, "../preload/index.js"),
       systemLocale,
       workspaceSlug ? [encodeWorkspaceWindowArgument(workspaceSlug)] : [],
+      // The page-preview route embeds a <webview>; nothing else in the window
+      // uses one, and the tag stays inert until that route mounts it.
+      { webviewTag: true },
     ),
   });
   mainWindows.add(window, workspaceSlug);
@@ -694,6 +698,16 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
   window.webContents.setWindowOpenHandler((details) => {
     openExternalSafely(details.url);
     return { action: "deny" };
+  });
+
+  // The page preview renders third-party content in a <webview>. Lock the guest
+  // down before it loads, and send anything it tries to open to the system
+  // browser instead of spawning another window inside the app.
+  window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    configurePreviewGuest(event, webPreferences, params);
+  });
+  window.webContents.on("did-attach-webview", (_event, guest) => {
+    guest.setWindowOpenHandler((details) => openPreviewGuestWindow(details.url));
   });
 
   // Calling preventDefault in the shared shortcut handler prevents both the
@@ -816,6 +830,12 @@ function createIssueWindow(context: IssueWindowContext): void {
   window.webContents.setWindowOpenHandler((details) => {
     void openExternalSafely(details.url);
     return { action: "deny" };
+  });
+  window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    configurePreviewGuest(event, webPreferences, params);
+  });
+  window.webContents.on("did-attach-webview", (_event, guest) => {
+    guest.setWindowOpenHandler((details) => openPreviewGuestWindow(details.url));
   });
   installWindowShortcutHandler(window);
 
@@ -1529,6 +1549,7 @@ if (!gotTheLock) {
     setupGithubStar();
     setupThemeFolder();
     setupVoiceInput();
+    setupPreview();
 
     // Registered after the updater and daemon gates, so a quit they hold
     // (busy daemon, pending install) leaves the session writable; only the

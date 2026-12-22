@@ -44,6 +44,11 @@ import type { AppMenuCommand } from "../shared/app-menu";
 import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
 import type { ThemeMode } from "../shared/window-chrome";
 import type {
+  PreviewCaptureFailure,
+  PreviewCaptureRequest,
+  PreviewCaptureResult,
+} from "../shared/element-grab/preview-channels";
+import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
   VoiceHistorySaveRequest,
@@ -103,6 +108,10 @@ interface DesktopAPI {
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
+  /** Crop a rectangle out of the preview webview named by `webContentsId`. */
+  capturePreviewElement: (
+    request: PreviewCaptureRequest,
+  ) => Promise<PreviewCaptureResult | PreviewCaptureFailure>;
   /** Hide macOS traffic lights for full-screen modals; restore when false. */
   setImmersiveMode: (immersive: boolean) => Promise<void>;
   /** Show a native OS notification for an inbox item or chat reply. */

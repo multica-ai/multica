@@ -55,6 +55,17 @@ export interface TabMemento {
   view: Record<string, string>;
 }
 
+/**
+ * Asked before a tab closes. Return false to keep it. Registered by the page
+ * preview so a tab with unsent annotations asks first; absent, closing behaves
+ * exactly as before.
+ */
+let tabCloseGuard: ((tabId: string) => boolean) | null = null;
+
+export function setTabCloseGuard(guard: ((tabId: string) => boolean) | null): void {
+  tabCloseGuard = guard;
+}
+
 export function emptyMemento(): TabMemento {
   return { scroll: {}, view: {} };
 }
@@ -1090,6 +1101,7 @@ export const useTabStore = create<TabStore>()(
       },
 
       closeTab(tabId) {
+        if (tabCloseGuard && !tabCloseGuard(tabId)) return;
         const { byWorkspace, closedTabs } = get();
         const hit = findTabLocation(byWorkspace, tabId);
         if (!hit) return;

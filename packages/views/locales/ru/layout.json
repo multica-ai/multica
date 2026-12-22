@@ -32,7 +32,8 @@
     "my_agents": "Работа моих агентов",
     "unknown": "Неизвестная страница",
     "doc": "Документ",
-    "docFolder": "Папка"
+    "docFolder": "Папка",
+    "preview": "Просмотр страницы"
   },
   "help": {
     "trigger": "Помощь",
@@ -322,5 +323,34 @@
     "copy_table": "Копировать таблицу",
     "copied": "Скопировано",
     "copy_failed": "Не удалось скопировать"
+  },
+  "preview": {
+    "close_browser": "Закрыть браузер",
+    "comment_current_issue": "Комментировать текущую задачу",
+    "hide_confirm": "Закрыть браузер? Неотправленные заметки сохранятся.",
+    "address_placeholder": "Введите URL",
+    "back": "Назад",
+    "forward": "Вперёд",
+    "reload": "Обновить",
+    "annotate": "Заметка",
+    "open_external": "Открыть в браузере",
+    "empty": "Введите URL, чтобы открыть страницу.",
+    "invalid_url": "Введите корректный http(s) URL.",
+    "tray_full": "В этой вкладке уже 20 заметок.",
+    "tray_title_one": "{{count}} заметка",
+    "tray_title_few": "{{count}} заметки",
+    "tray_title_many": "{{count}} заметок",
+    "remove": "Удалить заметку",
+    "no_screenshot": "Нет изображения",
+    "sending": "Отправка…",
+    "sent_comment": "Добавлено в issue",
+    "send_failed": "Не удалось отправить заметки.",
+    "close_confirm": "В этой вкладке есть несохранённые заметки. Закрыть и удалить их?",
+    "tray_title_other": "{{count}} заметок",
+    "screenshot_uploading": "Загрузка снимка…",
+    "screenshot_retry": "Ошибка загрузки · Повторить",
+    "note_label": "Заметка об элементе",
+    "note_save": "Сохранить",
+    "note_cancel": "Отмена"
   }
 }

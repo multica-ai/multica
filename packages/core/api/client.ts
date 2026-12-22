@@ -4997,6 +4997,10 @@ export class ApiClient {
   }
 
   // File Upload & Attachments
+  async deleteAttachment(id: string, workspace?: WorkspaceScope): Promise<void> {
+    await this.fetch(`/api/attachments/${encodeURIComponent(id)}`, { method: "DELETE", headers: workspaceHeader(workspace) });
+  }
+
   async uploadFile(
     file: File,
     opts?: { issueId?: string; commentId?: string; chatSessionId?: string },

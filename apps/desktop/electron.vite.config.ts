@@ -28,6 +28,7 @@ export default defineConfig({
     resolve: {
       alias: {
         "@": resolve("src/renderer/src"),
+        "@shared": resolve("src/shared"),
       },
       dedupe: ["react", "react-dom", "@tanstack/react-query"],
     },

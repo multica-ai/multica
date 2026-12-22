@@ -32,7 +32,8 @@
     "my_agents": "マイエージェントの作業",
     "unknown": "不明なページ",
     "doc": "ドキュメント",
-    "docFolder": "フォルダー"
+    "docFolder": "フォルダー",
+    "preview": "ページプレビュー"
   },
   "help": {
     "trigger": "ヘルプ",
@@ -289,5 +290,31 @@
     "copy_table": "表をコピー",
     "copied": "コピーしました",
     "copy_failed": "コピーできませんでした"
+  },
+  "preview": {
+    "close_browser": "ブラウザーを閉じる",
+    "comment_current_issue": "現在の課題にコメント",
+    "hide_confirm": "ブラウザーを閉じますか？未送信のメモは保持されます。",
+    "address_placeholder": "URL を入力",
+    "back": "戻る",
+    "forward": "進む",
+    "reload": "再読み込み",
+    "annotate": "注釈",
+    "open_external": "ブラウザで開く",
+    "empty": "URL を入力してページをプレビューします。",
+    "invalid_url": "有効な http(s) URL を入力してください。",
+    "tray_full": "このタブには既に 20 件のメモがあります。",
+    "tray_title_other": "{{count}} 件のメモ",
+    "remove": "メモを削除",
+    "no_screenshot": "画像なし",
+    "sending": "送信中…",
+    "sent_comment": "Issue に追加しました",
+    "send_failed": "メモを送信できませんでした。",
+    "close_confirm": "このタブには未送信のメモがあります。閉じて破棄しますか？",
+    "screenshot_uploading": "スクリーンショットを送信中…",
+    "screenshot_retry": "送信に失敗 · 再試行",
+    "note_label": "要素のメモ",
+    "note_save": "保存",
+    "note_cancel": "キャンセル"
   }
 }

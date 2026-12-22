@@ -17,6 +17,7 @@ interface IssueDetailRouteProps {
    */
   routeId: string;
   onDelete?: () => void;
+  onOpenBrowser?: () => void;
   /**
    * The decoded file name of a `/{ws}/issues/{segment}/deliverables/{name}`
    * link: open the newest version of that deliverable.
@@ -86,7 +87,7 @@ function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: 
  *    the route and only the route — the inbox renders `IssueDetail` in a side
  *    panel, where replacing the URL would navigate the user out of the inbox.
  */
-export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetailRouteProps) {
+export function IssueDetailRoute({ routeId, onDelete, deliverable, onOpenBrowser }: IssueDetailRouteProps) {
   const wsId = useWorkspaceId();
   const {
     canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
@@ -140,6 +141,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     >
       <IssueDetail
         issueId={canonicalId}
+        onOpenBrowser={onOpenBrowser}
         skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         highlightCommentId={landsHere ? highlight.commentId : undefined}

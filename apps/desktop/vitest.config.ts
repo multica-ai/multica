@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: "@", replacement: resolve(__dirname, "src/renderer/src") },
+      { find: "@shared", replacement: resolve(__dirname, "src/shared") },
       { find: /^electron$/, replacement: resolve(__dirname, "test/electron-guard.ts") },
     ],
   },

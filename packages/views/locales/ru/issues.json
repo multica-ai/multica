@@ -1440,6 +1440,7 @@
     "updated_ago": "Обновлено {{time}}"
   },
   "actions": {
+    "open_browser": "Открыть встроенный браузер",
     "rename_issue": "Переименовать задачу",
     "status": "Статус",
     "priority": "Приоритет",

@@ -42,7 +42,8 @@ export type RouteIconName =
   | "FileArchive"
   | "FileAudio"
   | "FileVideo"
-  | "FileQuestion";
+  | "FileQuestion"
+  | "Globe";
 
 /** i18n label key (under the `layout.nav` namespace) for a page. */
 export type NavLabelKey =

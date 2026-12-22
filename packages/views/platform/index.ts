@@ -57,3 +57,4 @@ export {
   type ScrollRestorationAdapter,
   type ScrollRestorationEntry,
 } from "./scroll-restoration";
+export { PageAnnotationsProvider, usePageAnnotations, type PageAnnotations } from "./page-annotations";

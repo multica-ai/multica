@@ -32,7 +32,8 @@
     "my_agents": "我的 AI 代理在做",
     "unknown": "未知頁面",
     "doc": "文件",
-    "docFolder": "資料夾"
+    "docFolder": "資料夾",
+    "preview": "頁面預覽"
   },
   "help": {
     "trigger": "幫助",
@@ -289,5 +290,31 @@
     "copy_table": "複製表格",
     "copied": "已複製",
     "copy_failed": "複製失敗"
+  },
+  "preview": {
+    "close_browser": "關閉瀏覽器",
+    "comment_current_issue": "評論目前任務",
+    "hide_confirm": "關閉瀏覽器？未傳送的批註會保留。",
+    "address_placeholder": "輸入網址",
+    "back": "後退",
+    "forward": "前進",
+    "reload": "重新整理",
+    "annotate": "批註",
+    "open_external": "在瀏覽器中開啟",
+    "empty": "輸入網址以預覽頁面。",
+    "invalid_url": "請輸入有效的 http(s) 網址。",
+    "tray_full": "這個分頁已有 20 則批註。",
+    "tray_title_other": "{{count}} 則批註",
+    "remove": "刪除批註",
+    "no_screenshot": "無截圖",
+    "sending": "傳送中…",
+    "sent_comment": "已附加到該 issue",
+    "send_failed": "批註傳送失敗。",
+    "close_confirm": "這個分頁有未傳送的批註。關閉並捨棄它們？",
+    "screenshot_uploading": "截圖上傳中…",
+    "screenshot_retry": "截圖上傳失敗 · 重試",
+    "note_label": "元素備註",
+    "note_save": "儲存",
+    "note_cancel": "取消"
   }
 }
