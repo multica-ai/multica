@@ -178,8 +178,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()

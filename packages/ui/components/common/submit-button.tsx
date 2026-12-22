@@ -15,6 +15,10 @@ interface SubmitButtonProps {
   onClick: () => void;
   disabled?: boolean;
   loading?: boolean;
+  /** Replaces the default ArrowUp glyph while in send state (e.g. ListEnd when queuing). */
+  sendIcon?: ReactNode;
+  /** Optional action text beside the icon, collapsed for Stop and loading. */
+  sendLabel?: string;
   /**
    * Blocked on background work the user started (an attachment still
    * uploading) rather than on a missing precondition. Disables the button and
@@ -58,6 +62,8 @@ function SubmitButton({
   onClick,
   disabled,
   loading,
+  sendIcon,
+  sendLabel,
   busy,
   running,
   onStop,
@@ -80,6 +86,7 @@ function SubmitButton({
       className={cn(
         // eslint-disable-next-line no-restricted-syntax -- composer send button, the one round button
         "rounded-full",
+        sendLabel && "w-auto",
         showReason && "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed",
         !running && className,
       )}
@@ -92,7 +99,20 @@ function SubmitButton({
       onClick={running ? onStop : onClick}
       aria-label={running ? stopAriaLabel : ariaLabel}
     >
-      <span className="grid place-items-center" aria-hidden="true">
+      {sendLabel && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "grid transition-[grid-template-columns,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
+            mode === "send" ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0",
+          )}
+        >
+          <span className="overflow-hidden text-caption font-medium">
+            <span className="pl-2.5 pr-0.5">{sendLabel}</span>
+          </span>
+        </span>
+      )}
+      <span className={cn("grid place-items-center", sendLabel && "w-[calc(var(--button-height-sm)-2px)]")} aria-hidden="true">
         <span
           className={cn(
             iconLayerClass,
@@ -124,7 +144,7 @@ function SubmitButton({
             mode === "send" ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0",
           )}
         >
-          <ArrowUp />
+          {sendIcon ?? <ArrowUp />}
         </span>
       </span>
     </Button>

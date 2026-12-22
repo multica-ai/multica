@@ -83,7 +83,9 @@ Ao criar ou editar uma skill, cada arquivo, incluindo `SKILL.md`, pode ter no m�
 
 ## Anexando a um agente
 
-Depois de criar ou importar uma skill, você ainda precisa adicioná-la a agentes específicos: escolha **Adicionar a um agente** na página da skill ou abra a aba **Skills** do agente e clique em **Adicionar skill**. O agente decide quando carregar uma skill com base na descrição dela.
+Depois de criar ou importar uma skill, adicione-a a agentes específicos para que eles possam carregá-la automaticamente: escolha **Adicionar a um agente** na página da skill ou abra a aba **Skills** do agente e clique em **Adicionar skill**. O agente decide quando carregar uma skill vinculada com base na descrição dela. Você também pode digitar `$` em uma mensagem de chat ou comentário de tarefa para escolher qualquer skill do espaço de trabalho que você possa visualizar e montá-la apenas para aquela execução, sem vínculo permanente (sujeito às suas permissões e às permissões da execução).
+
+Escolha a skill no menu `$` para inserir o link na mensagem. Digitar apenas o nome não adiciona a skill à execução. Na descrição de uma tarefa, em documentos e no Runbook de uma automação, o link serve apenas de referência.
 
 <SkillDemo />
 
@@ -106,7 +108,7 @@ No Oh-My-Pi, a lista herdada e as cópias do runtime seguem o perfil selecionado
 
 ### Verificar entrega de skills e chamadas de ferramentas [#skill-execution]
 
-No registro de execução da tarefa, abra a execução e selecione o ícone **Contexto recebido**. O recibo lista as skills do espaço de trabalho usadas naquela execução. Uma skill marcada como **Não verificada** com um caminho de arquivo significa que o Multica gravou o pacote completo da skill naquele local. Ainda não está verificado se o runtime leu ou executou a skill. **Não entregue** significa que a entrega falhou.
+No registro de execução da tarefa, abra a execução e selecione **Registro de contexto** para ver as skills do espaço de trabalho. O status **Gravado em disco** indica que o Multica gravou o pacote completo da skill no caminho exibido. Como o registro é gerado antes da inicialização, ele não confirma se o runtime leu ou usou a skill. **Não entregue** indica falha na entrega.
 
 As linhas de ferramentas mostram as chamadas relatadas pelo runtime. Se o OpenCode executar um script de skill diretamente, o registro pode mostrar apenas o comando de shell. Verifique a saída da ferramenta para ver o que foi executado.
 

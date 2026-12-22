@@ -253,6 +253,42 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
   return out;
 }
 
+export interface RunTimeBounds {
+  startMs: number;
+  endMs: number;
+  totalMs: number;
+}
+
+/**
+ * Shared wall-clock bounds for a run. Both the model/tool summary (`buildLanes`)
+ * and the waterfall axis (`buildWaterfallWindow`) read from this so the summary
+ * totals and every row's bar always share the exact same window.
+ *
+ * Returns `null` when the events carry no usable timestamps or collapse to
+ * zero duration.
+ */
+export function resolveRunTimeBounds(
+  steps: readonly TraceStep[],
+  runStart: string | undefined,
+  runEnd: string | undefined,
+  nowMs?: number,
+): RunTimeBounds | null {
+  const stamps = steps
+    .flatMap((step) => [timeMs(step.startedAt), timeMs(step.kind === "call" ? step.endedAt : undefined)])
+    .filter((ms): ms is number => ms !== undefined);
+  if (stamps.length === 0) return null;
+
+  const startMs = Math.min(timeMs(runStart) ?? Infinity, ...stamps);
+  const endCandidates = [timeMs(runEnd), nowMs, ...stamps].filter(
+    (ms): ms is number => ms !== undefined,
+  );
+  const endMs = Math.max(...endCandidates);
+  const totalMs = endMs - startMs;
+  if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
+
+  return { startMs, endMs, totalMs };
+}
+
 /**
  * Two lanes: what the tools were doing, and what the model was doing.
  *
@@ -262,29 +298,30 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
  * gaps between tool calls ARE the model's time, which is what makes the
  * "28 minutes went where" question answerable at all.
  *
+ * When `nowMs` is supplied (a live run), unfinished tool calls (`!step.result`)
+ * extend to the shared window end before interval merging so overlapping live
+ * calls are still deduplicated.
+ *
  * Returns null when the events carry no usable timestamps; callers drop the
  * timeline entirely rather than draw an axis that means nothing.
  */
 export function buildLanes(
-  steps: TraceStep[],
+  steps: readonly TraceStep[],
   runStart: string | undefined,
   runEnd: string | undefined,
+  nowMs?: number,
 ): TraceLanes | null {
-  const stamps = steps
-    .flatMap((step) => [timeMs(step.startedAt), timeMs(step.kind === "call" ? step.endedAt : undefined)])
-    .filter((ms): ms is number => ms !== undefined);
-  if (stamps.length === 0) return null;
-
-  const startMs = Math.min(timeMs(runStart) ?? Infinity, ...stamps);
-  const endMs = Math.max(timeMs(runEnd) ?? -Infinity, ...stamps);
-  const totalMs = endMs - startMs;
-  if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
+  const bounds = resolveRunTimeBounds(steps, runStart, runEnd, nowMs);
+  if (!bounds) return null;
+  const { startMs, endMs, totalMs } = bounds;
 
   const calls: Interval[] = [];
   for (const step of steps) {
     if (step.kind !== "call") continue;
     const start = timeMs(step.startedAt);
-    const end = timeMs(step.endedAt);
+    const end =
+      timeMs(step.endedAt) ??
+      (!step.result && nowMs !== undefined ? endMs : undefined);
     if (start === undefined || end === undefined || end <= start) continue;
     calls.push({
       start: Math.max(startMs, start),
@@ -327,7 +364,7 @@ export function buildLanes(
  * therefore carries state (fine / delivered / failed), never taxonomy — the
  * token set has no categorical ramp to spend on five event types.
  */
-function kindForGap(steps: TraceStep[], from: number, to: number): LaneSegmentKind {
+function kindForGap(steps: readonly TraceStep[], from: number, to: number): LaneSegmentKind {
   let kind: LaneSegmentKind = "think";
   for (const step of steps) {
     if (step.kind === "call") continue;
@@ -405,10 +442,16 @@ export interface ToolKindTotals {
   other: number;
 }
 
-export function toolKindTotals(steps: TraceStep[]): ToolKindTotals {
+export function toolKindTotals(steps: readonly TraceStep[], nowMs?: number): ToolKindTotals {
   const totals: ToolKindTotals = { command: 0, write: 0, read: 0, other: 0 };
   for (const step of steps) {
-    if (step.kind !== "call" || step.durationMs === undefined) continue;
+    if (step.kind !== "call") continue;
+    let durationMs = step.durationMs;
+    if (durationMs === undefined && !step.result && nowMs !== undefined) {
+      const start = timeMs(step.startedAt);
+      if (start !== undefined && nowMs > start) durationMs = nowMs - start;
+    }
+    if (durationMs === undefined) continue;
     const input = step.call?.input;
     const kind: keyof ToolKindTotals =
       typeof input?.command === "string"
@@ -423,7 +466,7 @@ export function toolKindTotals(steps: TraceStep[]): ToolKindTotals {
               typeof input?.query === "string"
             ? "read"
             : "other";
-    totals[kind] += step.durationMs;
+    totals[kind] += durationMs;
   }
   return totals;
 }

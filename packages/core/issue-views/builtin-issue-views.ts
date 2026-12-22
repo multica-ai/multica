@@ -18,6 +18,13 @@ const QUERIES: Record<FilteredBuiltinViewKey, Record<string, unknown>> = {
   no_project: { includeNoProject: true },
 };
 
+const DISPLAY: Partial<Record<FilteredBuiltinViewKey, Record<string, unknown>>> = {
+  // Show running work across every status (including Cancelled) on first open,
+  // matching the sidebar Working list while still letting users customize it.
+  working: { hiddenStatuses: [] },
+  no_project: { hiddenStatuses: [] },
+};
+
 function builtinView(key: FilteredBuiltinViewKey): IssueView {
   return {
     id: key,
@@ -30,7 +37,7 @@ function builtinView(key: FilteredBuiltinViewKey): IssueView {
     visibility: "private",
     definition_version: 1,
     query: QUERIES[key],
-    display: key === "no_project" ? { hiddenStatuses: [] } : {},
+    display: DISPLAY[key] ?? {},
     revision: 1,
     created_at: "",
     updated_at: "",

@@ -16,6 +16,7 @@ import {
 } from "@multica/ui/icons";
 import type { QoderConnection } from "@multica/core/runtimes/qoder";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { Badge as UIBadge } from "@multica/ui/components/ui/badge";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
@@ -128,17 +129,9 @@ function Badge({
   children: ReactNode;
 }) {
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-xs px-1.5 py-0.5 text-micro font-medium",
-        tone === "muted" && "bg-muted text-muted-foreground",
-        tone === "success" && "bg-success/10 text-success",
-        tone === "warning" && "bg-warning/10 text-warning",
-        tone === "destructive" && "bg-destructive/10 text-destructive",
-      )}
-    >
+    <UIBadge variant={tone === "muted" ? "neutral" : tone} size="sm">
       {children}
-    </span>
+    </UIBadge>
   );
 }
 

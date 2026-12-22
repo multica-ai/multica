@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -42,6 +43,7 @@ const (
 	environmentStartFailureWindow = 10 * time.Minute
 
 	maxEnvironmentLogBytes        = 256 * 1024
+	maxEnvironmentResultBodyBytes = 6*maxEnvironmentLogBytes + 64*1024 // JSON can encode one log byte as six (\u00XX)
 	maxEnvironmentCommandError    = 500
 	maxDeclaredEnvironments       = 50
 	maxDeclaredEnvironmentStart   = 500
@@ -149,7 +151,9 @@ func issueEnvironmentCommandToResponse(c db.IssueEnvironmentCommand, now time.Ti
 // environmentControlChecker reports, per runtime, whether the caller may stop,
 // restart or start environments on it: a human member who may use the
 // machine. Private machines stay their owner's, as for running agents on them.
-func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) func(pgtype.UUID) bool {
+// known holds runtimes the caller already read, keyed by id; others are read
+// on first use.
+func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue, known map[string]db.AgentRuntime) func(pgtype.UUID) bool {
 	if isMachineCredentialActor(r) {
 		return func(pgtype.UUID) bool { return false }
 	}
@@ -166,7 +170,11 @@ func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) fun
 		if allowed, ok := memo[key]; ok {
 			return allowed
 		}
-		rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
+		rt, ok := known[key]
+		var err error
+		if !ok {
+			rt, err = h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceIssue, runtimeID)
+		}
 		allowed := err == nil && rt.WorkspaceID == issue.WorkspaceID && h.canUseRuntimeForAgent(r, member, rt)
 		memo[key] = allowed
 		return allowed
@@ -463,7 +471,7 @@ func (h *Handler) ReportEnvironmentCommandResult(w http.ResponseWriter, r *http.
 		return
 	}
 	var req EnvironmentCommandResultRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEnvironmentLogBytes+64*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEnvironmentResultBodyBytes)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -484,7 +492,7 @@ func (h *Handler) ReportEnvironmentCommandResult(w http.ResponseWriter, r *http.
 		}
 	}
 	if req.OK && req.Output != nil {
-		output := redact.Text(strings.ToValidUTF8(*req.Output, "\uFFFD"))
+		output := redact.Text(util.SanitizeTextForPostgres(*req.Output))
 		if len(output) > maxEnvironmentLogBytes {
 			output = strings.ToValidUTF8(output[len(output)-maxEnvironmentLogBytes:], "")
 		}

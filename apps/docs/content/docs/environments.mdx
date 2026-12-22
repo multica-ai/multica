@@ -14,7 +14,7 @@ An environment gets there in one of two ways:
 |---|---|---|
 | Where it comes from | The daemon finds a server listening inside a run's directory | The repository describes it in `.multica/environments.toml`, and an agent starts it with `multica env start` |
 | Setup | None | Add the file to the repository |
-| After the run ends | Keeps running as long as the process does | Supervised by the daemon until it is stopped or its TTL runs out |
+| After the run ends | Stopped with the run's other processes | Supervised by the daemon until it is stopped or its TTL runs out |
 | From the sidebar | Open, copy the URL, stop | Open, copy the URL, start, stop, restart, view logs |
 
 Detection makes the section useful with no setup. Declaring is what makes an environment repeatable: every run starts it the same way, on its own ports, with a log you can read from the sidebar.
@@ -35,7 +35,7 @@ These are left out:
 
 A desktop app (for example an Electron app) is listed once as an app instead of as a list of ports. It has no URL; from Multica Desktop on the same machine, **Switch to window** brings it forward. Its remote-debugging ports are not offered as links.
 
-A detected server keeps showing after its run ends, for as long as it keeps listening. Members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, declare it.
+A detected server is stopped when its run ends, together with every other process the run started (see [Processes a run starts](/daemon-runtimes#run-processes)). Until then, members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, and to keep it running after the run, declare it.
 
 ## Declare environments [#declare]
 
@@ -222,7 +222,7 @@ Anyone with access to the issue can read an environment's logs. Multica redacts 
 | Running | Ready, or listening (for a detected server). |
 | Exited | Its processes ended on their own, for example after a crash. The exit code and last lines of output are shown. |
 | Stopped | Stopped by an agent, a member, or its TTL ("Stopped when it expired"). |
-| Not responding | The machine running it has not reported it for three minutes: the daemon stopped, or the machine is asleep or offline. It shows its real state again once the daemon reports in. |
+| Not responding | The machine running it is offline, as its runtime shows: the daemon stopped, or the machine is asleep or lost its connection. It shows its real state again once the runtime is back online. |
 
 While the daemon is down, it does not supervise anything; environments whose processes are still alive are picked up again when it restarts. A run directory with a running environment is not removed by the daemon's workspace cleanup until the environment stops.
 

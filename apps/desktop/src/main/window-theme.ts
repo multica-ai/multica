@@ -19,19 +19,19 @@ export const THEME_PREFERENCES_FILENAME = "theme-preferences.json";
  */
 export const WINDOW_BACKGROUND_COLORS = {
   main: {
-    light: "#f3f3f4",
-    dark: "#0c0c0e",
+    light: "#efeff0",
+    dark: "#08080a",
   },
   issue: {
-    light: "#fbfbfb",
-    dark: "#111114",
+    light: "#fcfcfc",
+    dark: "#0f0f11",
   },
 } as const;
 
 /** sRGB equivalents of `--foreground` for Windows titleBarOverlay glyphs. */
 export const WINDOW_OVERLAY_SYMBOL_COLORS = {
-  light: "#09090b",
-  dark: "#fafafa",
+  light: "#252528",
+  dark: "#ececef",
 } as const;
 
 export const WINDOW_TITLE_BAR_HEIGHTS = {

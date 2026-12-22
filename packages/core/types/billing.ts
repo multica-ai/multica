@@ -199,7 +199,7 @@ export type WorkspaceSubscriptionInterval = "month" | "year";
  * a workspace has without an active subscription. `entitlement.plan` stays an
  * open string because Cloud may report plans this client does not know.
  */
-export type WorkspaceSubscriptionPaidPlan = "pro" | "business";
+export type WorkspaceSubscriptionPaidPlan = "pro" | "business" | "scale";
 
 export type WorkspaceEntitlementLimit =
   | { mode: "limited"; limit: number }
@@ -235,6 +235,14 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
+  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  storageUpgrade?: {
+    seats: number;
+    proBytes: number;
+    businessBytes: number;
+    scaleBytes?: number | null;
+    trialBytes: number | null;
+  } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
   billingInterval: WorkspaceSubscriptionInterval | null;
   /** Authoritative current human-member count. Agents never take a seat. */
@@ -347,6 +355,11 @@ export interface WorkspaceSubscriptionPrices {
   pro: WorkspaceSubscriptionPlanPrices;
   business: WorkspaceSubscriptionPlanPrices;
   /**
+   * Flat-rate unlimited-seat Business tier. Null when Cloud has not configured
+   * Scale Stripe Prices yet or on an older Cloud.
+   */
+  scale?: WorkspaceSubscriptionPlanPrices | null;
+  /**
    * The one-time autopilot add-on pack. Null when Cloud does not sell one, or
    * on a cloud that predates add-ons.
    */
@@ -381,9 +394,20 @@ export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;
 export interface WorkspacePlanLimit {
   /** Calendar days the dashboard can read on this plan; null when unknown. */
   dashboardHistoryDays: number | null;
+  /** Fixed workspace-wide monthly autopilot runs (populated for flat-rate plans). */
+  autopilotRuns?: number | null;
+  /** Fixed workspace-wide monthly app calls (populated for flat-rate plans). */
+  appToolCalls?: number | null;
+  /** Fixed workspace-wide storage in bytes (populated for flat-rate plans). */
+  storageBytes?: number | null;
 }
 
-export type WorkspacePlanLimits = Record<WorkspacePlanLimitPlan, WorkspacePlanLimit>;
+export interface WorkspacePlanLimits {
+  free: WorkspacePlanLimit;
+  pro: WorkspacePlanLimit;
+  business: WorkspacePlanLimit;
+  scale?: WorkspacePlanLimit;
+}
 
 /** Autopilot runs bought this month, valid until the month ends. */
 export interface WorkspaceAutopilotAddonSummary {
@@ -437,6 +461,8 @@ export interface WorkspaceAutopilotAddonCheckout {
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutRequest {
+  /** Optional precondition only. The server still chooses the seat count. */
+  expectedStorageBytes?: number;
   plan: WorkspaceSubscriptionPaidPlan;
   interval: WorkspaceSubscriptionInterval;
   idempotencyKey: string;
@@ -565,7 +591,9 @@ export type PaidFeature =
   | "guests"
   | "agent_invocation_members"
   | "runtime_member_sharing"
-  | "team_app_accounts";
+  | "team_app_accounts"
+  | "skill_access_members"
+  | "secret_scanning";
 
 export type WorkspaceFeatureState = "available" | "locked";
 
@@ -603,6 +631,41 @@ export interface StorageUsage {
   limitBytes: number | null;
   /** Set only under enforce: observe never refuses an upload. */
   reached: boolean | null;
+}
+
+/**
+ * What a storage cleanup would delete (MUL-11338): attachments uploaded
+ * before `createdBefore` to issues that are done or closed. The cleanup is
+ * run against this same `createdBefore`, so it deletes what was previewed.
+ */
+/** What a cleanup of attachments older than `olderThanDays` would delete. */
+export interface StorageCleanupOption {
+  olderThanDays: number;
+  attachmentCount: number;
+  /** How many done or closed issues those attachments belong to. */
+  issueCount: number;
+  totalBytes: number;
+}
+
+/**
+ * A storage cleanup preview. The server pins the attachments it counted under
+ * `previewId`; a cleanup run against it deletes only those.
+ */
+export interface StorageCleanupPreview {
+  previewId: string;
+  options: StorageCleanupOption[];
+}
+
+/**
+ * One cleanup request. `hasMore` means call again for the rest;
+ * `remainingCount` is what the previewed set still holds once the server is
+ * done, rows it skipped because someone else was writing them.
+ */
+export interface StorageCleanupResult {
+  deletedCount: number;
+  freedBytes: number;
+  hasMore: boolean;
+  remainingCount: number;
 }
 
 /**

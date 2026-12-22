@@ -52,8 +52,10 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("instruction", "", "What to do when you wake up (required)")
 		f.String("instruction-file", "", "Read the instruction from a UTF-8 file")
 		f.String("until-issue", "", "Condition: issue ISSUE reaches --state (or --status)")
-		f.String("state", "", "With --until-issue: done (default), ended (done or cancelled), in_review or blocked")
-		f.String("status", "", "With --until-issue: one exact status key instead of --state")
+		f.String("until-issues", "", "Condition: comma-separated issues (IDs or identifiers, up to 50) all reach --state (or --status)")
+		f.Bool("wake-on-blocked", true, "With --until-issues: wake early if any watched issue enters blocked or awaiting_decision")
+		f.String("state", "", "With --until-issue / --until-issues: ready (in_review or a done/closed category), done, ended (done or cancelled), in_review or blocked. Default: done with --until-issue, ready with --until-issues")
+		f.String("status", "", "With --until-issue / --until-issues: one exact status key instead of --state")
 		f.String("until-children-done", "", "Condition: every sub-issue of ISSUE is closed (or those up to --stage)")
 		f.Int32("stage", 0, "With --until-children-done: this stage and earlier ones")
 		f.String("until-pr", "", "Condition: owner/repo#N[:merged|closed|checks] (GitHub; default merged)")
@@ -213,8 +215,10 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 	}
 	state, _ := cmd.Flags().GetString("state")
 	status, _ := cmd.Flags().GetString("status")
-	if v, _ := cmd.Flags().GetString("until-issue"); v != "" {
-		id, err := issueID(v)
+	untilIssue, _ := cmd.Flags().GetString("until-issue")
+	untilIssues, _ := cmd.Flags().GetString("until-issues")
+	if untilIssue != "" {
+		id, err := issueID(untilIssue)
 		if err != nil {
 			return nil, err
 		}
@@ -230,8 +234,44 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 			c["state"] = "done"
 		}
 		conditions = append(conditions, c)
-	} else if state != "" || status != "" {
-		return nil, fmt.Errorf("--state and --status require --until-issue")
+	}
+	if untilIssues != "" {
+		rawRefs := strings.Split(untilIssues, ",")
+		ids := make([]string, 0, len(rawRefs))
+		for _, raw := range rawRefs {
+			ref := strings.TrimSpace(raw)
+			if ref == "" {
+				continue
+			}
+			id, err := issueID(ref)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return nil, fmt.Errorf("--until-issues requires at least one issue identifier or UUID")
+		}
+		wakeOnBlocked, _ := cmd.Flags().GetBool("wake-on-blocked")
+		c := map[string]any{
+			"type":            "issues",
+			"issue_ids":       ids,
+			"wake_on_blocked": wakeOnBlocked,
+		}
+		switch {
+		case state != "" && status != "":
+			return nil, fmt.Errorf("use --state or --status, not both")
+		case status != "":
+			c["status"] = status
+		case state != "":
+			c["state"] = state
+		default:
+			c["state"] = "ready"
+		}
+		conditions = append(conditions, c)
+	}
+	if untilIssue == "" && untilIssues == "" && (state != "" || status != "") {
+		return nil, fmt.Errorf("--state and --status require --until-issue or --until-issues")
 	}
 	stage, _ := cmd.Flags().GetInt32("stage")
 	if v, _ := cmd.Flags().GetString("until-children-done"); v != "" {

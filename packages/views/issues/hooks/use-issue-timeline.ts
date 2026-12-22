@@ -43,7 +43,7 @@ import {
 } from "@multica/core/issues/comment-trigger-outcomes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
-import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import {
   mergeTimelineWithPendingComments,
   selectPendingComments,
@@ -190,7 +190,13 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         if (comment.issue_id !== issueId) return;
         // Reconcile any matching optimistic pending bubble before appending so
         // the server entry replaces it in place with zero duplicate flash.
-        usePendingCommentsStore.getState().matchIncomingComment(issueId, comment);
+        const matchedClientId = usePendingCommentsStore.getState().matchIncomingComment(issueId, comment);
+        if (matchedClientId) {
+          const foldStore = useCommentBodyFoldStore.getState();
+          if (foldStore.expandedIds.has(matchedClientId)) {
+            foldStore.expand(comment.id, { instant: true });
+          }
+        }
         appendTimelineEntry(qc, issueId, commentToTimelineEntry(comment));
       },
       [qc, issueId],
@@ -466,6 +472,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           suppressAgentIds: pending.suppressAgentIds,
           steerTaskIds: pending.steerTaskIds,
           clientId,
+          idempotencyKey: pending.idempotencyKey,
           authorId: userId,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);

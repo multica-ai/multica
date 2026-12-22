@@ -298,6 +298,7 @@ describe("ListRow fixed slots and inline quick editing", () => {
     expect(screen.getByTestId("blocked-marker")).toHaveClass("relative", "z-10");
     expect(screen.getByTestId("duplicate-marker")).toHaveClass("relative", "z-10");
     expect(screen.getByTestId("pr-chips")).toHaveClass("relative", "z-10");
+    expect(screen.getByTestId("pr-chips").closest("a")).toBeNull();
   });
 
   it("isolates its stacking context so internal z-10 controls cannot paint over sticky group headers", () => {

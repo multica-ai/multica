@@ -36,6 +36,8 @@ const h = vi.hoisted(() => {
     flag: true,
     /** The summary's start-trial action. */
     startTrial: false,
+    humanMembers: undefined as number | undefined,
+    prices: null as Record<string, unknown> | null,
     launchDiscount: null as WorkspaceLaunchDiscount | null,
     /** The member and storage limit actions; undefined means not answered. */
     limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
@@ -91,10 +93,19 @@ vi.mock("@tanstack/react-query", async () => {
         return { data: h.usage, isPending: false, dataUpdatedAt: h.dataUpdatedAt };
       }
       if (key[0] === "workspace-subscriptions" && key[2] === "summary") {
-        return { data: { availableActions: { startTrial: h.startTrial } }, isPending: false };
+        return {
+          data: {
+            availableActions: { startTrial: h.startTrial },
+            ...(h.humanMembers !== undefined ? { humanMembers: h.humanMembers } : {}),
+          },
+          isPending: false,
+        };
       }
       if (key[0] === "workspace-subscriptions" && key[2] === "prices") {
-        return { data: { launchDiscount: h.launchDiscount }, isPending: false };
+        return {
+          data: { launchDiscount: h.launchDiscount, ...(h.prices ?? {}) },
+          isPending: false,
+        };
       }
       return { data: undefined, isPending: true };
     },
@@ -147,6 +158,8 @@ beforeEach(() => {
   h.featuresRetrying = false;
   h.flag = true;
   h.startTrial = false;
+  h.humanMembers = undefined;
+  h.prices = null;
   h.launchDiscount = null;
   h.limitAction = "observe";
   h.startWorkspaceTrial.mockReset();
@@ -417,6 +430,57 @@ describe("WorkspaceTrialNotices", () => {
     h.dataUpdatedAt = Date.now();
     rerender(<WorkspaceTrialNotices />);
     expect(screen.getByRole("dialog")).toHaveTextContent("Pixel Forge is now on Free.");
+  });
+
+  it("recommends Scale in the trial-ended dialog when cheaper than Business and routes to Scale yearly checkout", () => {
+    h.trial = ended;
+    h.humanMembers = 10;
+    h.prices = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    };
+    renderWithI18n(<WorkspaceTrialNotices />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Recommended for 10 members: Scale · $120.00 / month, billed yearly");
+    expect(dialog).toHaveTextContent("$240.00 / month, billed yearly");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&upgrade=scale&interval=year");
+  });
+
+  it("shows team totals and keeps Business recommended when Business is cheaper than Scale", () => {
+    h.trial = ended;
+    h.humanMembers = 3;
+    h.prices = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    };
+    renderWithI18n(<WorkspaceTrialNotices />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("For 3 members: Business $72.00 / month, billed yearly · Pro $36.00 / month, billed yearly · Scale $120.00 / month, billed yearly");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+    expect(h.push).toHaveBeenCalledWith("/acme/settings?tab=billing&interval=year");
   });
 });
 

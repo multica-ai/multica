@@ -244,6 +244,26 @@ describe("ApiClient schema fallback", () => {
       expect(res[0]?.labels?.[0]?.resource_type).toBe("skill");
     });
 
+    it("defaults visibility to the whole workspace when an older server omits it", async () => {
+      stubFetchJson([baseSkill]);
+      const [skill] = await new ApiClient("https://api.example.test").listSkills();
+      expect(skill).toMatchObject({ visibility: "workspace", visible_to: [] });
+    });
+
+    it("keeps a member list and reads malformed visibility fields as the defaults", async () => {
+      stubFetchJson([
+        { ...baseSkill, visibility: "members", visible_to: ["user-2"] },
+        { ...baseSkill, id: "skill-2", visibility: "team-only", visible_to: "user-2" },
+        { ...baseSkill, id: "skill-3", visibility: null, visible_to: null },
+      ]);
+      const skills = await new ApiClient("https://api.example.test").listSkills();
+      expect(skills.map((s) => [s.id, s.visibility, s.visible_to])).toEqual([
+        ["skill-1", "members", ["user-2"]],
+        ["skill-2", "workspace", []],
+        ["skill-3", "workspace", []],
+      ]);
+    });
+
     it("catches malformed labels to [] without dropping the skill", async () => {
       stubFetchJson([{ ...baseSkill, labels: [{ nope: true }] }]);
       const client = new ApiClient("https://api.example.test");
@@ -251,6 +271,46 @@ describe("ApiClient schema fallback", () => {
       expect(res).toHaveLength(1);
       expect(res[0]?.id).toBe("skill-1");
       expect(res[0]?.labels).toEqual([]);
+    });
+  });
+
+  describe("getSkill / updateSkill", () => {
+    const skill = {
+      id: "skill-1",
+      workspace_id: "ws-1",
+      name: "review-helper",
+      content: "# Review",
+      files: [],
+    };
+
+    it("defaults the fields older servers omit", async () => {
+      stubFetchJson(skill);
+      await expect(new ApiClient("https://api.example.test").getSkill("skill-1")).resolves.toMatchObject({
+        id: "skill-1",
+        visibility: "workspace",
+        visible_to: [],
+      });
+    });
+
+    it("sends the access change and reads the saved member list back", async () => {
+      stubFetchJson({ ...skill, visibility: "members", visible_to: ["user-2"] });
+      const saved = await new ApiClient("https://api.example.test").updateSkill("skill-1", {
+        visibility: "members",
+        visible_to: ["user-2"],
+      });
+      expect(saved).toMatchObject({ visibility: "members", visible_to: ["user-2"] });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+        method: "PUT",
+        body: JSON.stringify({ visibility: "members", visible_to: ["user-2"] }),
+      });
+    });
+
+    it("fails instead of inventing an id-less skill from a malformed response", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.getSkill("skill-1")).rejects.toThrow("malformed skill");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.updateSkill("skill-1", { name: "x" })).rejects.toThrow("malformed skill");
     });
   });
 
@@ -1133,6 +1193,45 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("getIssueTree", () => {
+    it("parses valid tree payload with lenient optional node defaults", async () => {
+      stubFetchJson({
+        root_id: "root-1",
+        current_id: "cur-1",
+        nodes: [
+          {
+            id: "root-1",
+            workspace_id: "ws-1",
+            number: 1,
+            identifier: "TES-1",
+            title: "Root",
+            status: "in_progress",
+            future_field: "ignored",
+          },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.getIssueTree("cur-1");
+      expect(res).toMatchObject({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+      });
+      expect(res.nodes[0]).toMatchObject({
+        id: "root-1",
+        identifier: "TES-1",
+        parent_issue_id: null,
+        priority: "none",
+      });
+    });
+
+    it("throws on malformed tree response missing root_id or current_id", async () => {
+      stubFetchJson({ nodes: [] });
+      const client = new ApiClient("https://api.example.test");
+      await expect(client.getIssueTree("cur-1")).rejects.toThrow("malformed");
+    });
+  });
+
   describe("listIssueDuplicates", () => {
     it("falls back to an empty relation when the body is null", async () => {
       stubFetchJson(null);
@@ -1456,6 +1555,7 @@ describe("ApiClient schema fallback", () => {
           plan: "business",
           interval: "year",
           idempotencyKey: "checkout-intent-1",
+          expectedStorageBytes: 200_000_000_000,
         }),
       ).resolves.toEqual({
         requestId: "request-1",
@@ -1472,6 +1572,7 @@ describe("ApiClient schema fallback", () => {
         plan: "business",
         interval: "year",
         idempotency_key: "checkout-intent-1",
+        expected_storage_bytes: 200_000_000_000,
       });
     });
 
@@ -1706,6 +1807,24 @@ describe("workspace subscription contract", () => {
     expect(malformed?.autopilotAddon).toBeNull();
   });
 
+  it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const limits = { seats: 3, pro_bytes: 30, business_bytes: 300, trial_bytes: 200 };
+    stubFetchJson({ ...base, storage_upgrade: limits });
+    expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toEqual({
+      seats: 3, proBytes: 30, businessBytes: 300, trialBytes: 200,
+    });
+    for (const upgrade of [undefined, { ...limits, seats: 0 }, { ...limits, pro_bytes: "30" }]) {
+      stubFetchJson({ ...base, storage_upgrade: upgrade });
+      expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toBeNull();
+    }
+  });
+
   it("reads the start-trial action and starts the trial", async () => {
     const base = {
       entitlement,
@@ -1748,6 +1867,13 @@ describe("workspace subscription contract", () => {
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/trial",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: false } }, 201);
+    await client.startWorkspaceTrial("member_limit");
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial?trigger_source=member_limit",
       expect.objectContaining({ method: "POST" }),
     );
 
@@ -2506,5 +2632,96 @@ describe("dashboard history limit (MUL-9490)", () => {
         expect(String(fetchMock.mock.calls[0]?.[0])).toContain("days=371");
       }
     }
+  });
+});
+
+describe("Scale plan schema compatibility (MUL-11768)", () => {
+  const planPrices = (monthAmount: number, yearAmount: number) => ({
+    month: { currency: "usd", unit_amount: monthAmount, interval: "month", interval_count: 1 },
+    year: { currency: "usd", unit_amount: yearAmount, interval: "year", interval_count: 1 },
+  });
+
+  it("parses Scale prices and plan_limits.scale when present and stays compatible when absent", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = { pro: planPrices(1500, 14400), business: planPrices(3000, 28800) };
+
+    stubFetchJson({
+      ...base,
+      scale: planPrices(18000, 144000),
+      plan_limits: {
+        free: { dashboard_history_days: 30 },
+        pro: { dashboard_history_days: 90 },
+        business: { dashboard_history_days: 365 },
+        scale: {
+          dashboard_history_days: 365,
+          autopilot_runs: 10000,
+          app_tool_calls: 5000,
+          storage_bytes: 500000000000,
+        },
+      },
+    });
+    const withScale = await client.getWorkspaceSubscriptionPrices();
+    expect(withScale?.scale?.year.unitAmount).toBe(144000);
+    expect(withScale?.scale?.month.unitAmount).toBe(18000);
+    expect(withScale?.planLimits?.scale).toEqual({
+      dashboardHistoryDays: 365,
+      autopilotRuns: 10000,
+      appToolCalls: 5000,
+      storageBytes: 500000000000,
+    });
+
+    // Cloud before Scale Stripe prices are configured omits scale.
+    stubFetchJson(base);
+    const withoutScale = await client.getWorkspaceSubscriptionPrices();
+    expect(withoutScale?.scale).toBeNull();
+    expect(withoutScale?.pro.year.unitAmount).toBe(14400);
+  });
+
+  it("parses Scale summary with null seat_capacity and optional storage_upgrade.scale_bytes", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubFetchJson({
+      entitlement: {
+        workspace_id: "11111111-1111-1111-1111-111111111111",
+        plan: "scale",
+        status: "active",
+        seats: 1,
+        limits: {
+          autopilot_runs: { mode: "limited", limit: 10000 },
+          storage_bytes: { mode: "limited", limit: 500000000000 },
+          dashboard_history_days: { mode: "limited", limit: 365 },
+          app_tool_calls: { mode: "limited", limit: 5000 },
+        },
+        current_period_end: "2027-12-21T00:00:00Z",
+        snapshot_expires_at: "2026-12-22T00:00:00Z",
+        version: 4,
+      },
+      billing_interval: "year",
+      human_members: 10,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      storage_upgrade: {
+        seats: 10,
+        pro_bytes: 100000000000,
+        business_bytes: 1000000000000,
+        scale_bytes: 500000000000,
+        trial_bytes: null,
+      },
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: true,
+        purchase_autopilot_runs: true,
+      },
+    });
+    const summary = await client.getWorkspaceSubscriptionSummary();
+    expect(summary?.entitlement.plan).toBe("scale");
+    expect(summary?.seatCapacity).toBeNull();
+    expect(summary?.availableActions.purchaseSeats).toBe(false);
+    expect(summary?.availableActions.changePlan).toBe(true);
+    expect(summary?.availableActions.purchaseAutopilotRuns).toBe(true);
+    expect(summary?.storageUpgrade?.scaleBytes).toBe(500000000000);
   });
 });

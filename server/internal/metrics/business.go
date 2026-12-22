@@ -31,6 +31,7 @@ const (
 	RuntimeGCSkipEligibilityChanged = "eligibility_changed"
 	RuntimeGCSkipNonTerminalTask    = "non_terminal_task"
 	RuntimeGCSkipWorkspaceMismatch  = "workspace_mismatch"
+	RuntimeGCSkipDependencyBusy     = "dependency_busy"
 )
 
 type activeTaskLabels struct {
@@ -83,6 +84,7 @@ type BusinessMetrics struct {
 	storageQuotaSum                *prometheus.CounterVec
 	storageQuotaSumDuration        *prometheus.HistogramVec
 	storageQuotaDecision           *prometheus.CounterVec
+	apiRateLimitDecision           *prometheus.CounterVec
 
 	// agentRuntimeLookup counts logical agent_runtime lookups by product
 	// source — one increment per requested runtime id, whether that id was
@@ -336,6 +338,10 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "storage_quota", Name: "decision_total",
 			Help: "Total attachment storage limit outcomes.",
 		}, metricLabels("multica_storage_quota_decision_total")),
+		apiRateLimitDecision: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "api_rate_limit", Name: "decision_total",
+			Help: "Total API rate limit decisions by caller class and decision.",
+		}, metricLabels("multica_api_rate_limit_decision_total")),
 		agentRuntimeLookup: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica", Subsystem: "agent_runtime", Name: "lookup_total",
 			Help: "Total logical agent_runtime lookups by product source and outcome (one per requested id, not per SQL query).",
@@ -379,7 +385,7 @@ func NewBusinessMetrics() *BusinessMetrics {
 	}
 	m.prewarmFailureReasons()
 	m.prewarmClaimDecisions()
-	for _, reason := range []string{RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch} {
+	for _, reason := range []string{RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch, RuntimeGCSkipDependencyBusy} {
 		m.runtimeGCSkipped.WithLabelValues(reason).Add(0)
 	}
 	// Prewarm the full source x result grid (45 series) so a source that has
@@ -442,6 +448,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.storageQuotaSum,
 		m.storageQuotaSumDuration,
 		m.storageQuotaDecision,
+		m.apiRateLimitDecision,
 		m.agentRuntimeLookup,
 		m.issueMetadataMutation,
 		m.issueMetadataMutationDuration,
@@ -733,6 +740,25 @@ func (m *BusinessMetrics) RecordStorageQuotaDecision(action, source, result stri
 	m.storageQuotaDecision.WithLabelValues(action, normalizeStorageQuotaSource(source), result).Inc()
 }
 
+// RecordAPIRateLimitDecision records one API rate limit decision: allow,
+// would_reject (observe), reject, or fail_open, per caller class.
+func (m *BusinessMetrics) RecordAPIRateLimitDecision(class, decision string) {
+	if m == nil {
+		return
+	}
+	switch class {
+	case "pat", "session", "task", "unauthenticated":
+	default:
+		class = "other"
+	}
+	switch decision {
+	case "allow", "would_reject", "reject", "fail_open":
+	default:
+		decision = "other"
+	}
+	m.apiRateLimitDecision.WithLabelValues(class, decision).Inc()
+}
+
 func (m *BusinessMetrics) RecordRuntimeGCDeleted() {
 	if m == nil {
 		return
@@ -756,7 +782,7 @@ func (m *BusinessMetrics) RecordRuntimeGCSkipped(reason string) {
 
 func normalizeRuntimeGCSkipReason(reason string) string {
 	switch reason {
-	case RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch:
+	case RuntimeGCSkipEligibilityChanged, RuntimeGCSkipNonTerminalTask, RuntimeGCSkipWorkspaceMismatch, RuntimeGCSkipDependencyBusy:
 		return reason
 	default:
 		return "unknown"
