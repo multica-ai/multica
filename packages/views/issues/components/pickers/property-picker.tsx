@@ -238,10 +238,21 @@ export function PickerPanel({
       if (isImeComposing(e)) return;
       // Footer actions ("Mark as duplicate", "Manage…") own their own Enter.
       if ((e.target as HTMLElement | null)?.closest("[data-picker-footer]")) return;
+      const targetItem =
+        (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(ITEM_SELECTOR) ?? null;
       const items = getItems();
       if (items.length === 0) return;
 
-      const current = highlighted ? items.indexOf(highlighted) : -1;
+      // In non-searchable pickers, focus can move directly onto option buttons
+      // via Tab. Always let a focused option button handle its own native Enter
+      // activation rather than hijacking it to click a stale `highlighted` ref.
+      if (e.key === "Enter" && targetItem && listRef.current?.contains(targetItem)) {
+        return;
+      }
+
+      const activeItem =
+        targetItem && listRef.current?.contains(targetItem) ? targetItem : highlighted;
+      const current = activeItem ? items.indexOf(activeItem) : -1;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         highlightSourceRef.current = "keyboard";
@@ -249,13 +260,20 @@ export function PickerPanel({
           e.key === "ArrowDown"
             ? current < items.length - 1 ? current + 1 : 0
             : current > 0 ? current - 1 : items.length - 1;
-        items[next]?.scrollIntoView({ block: "nearest" });
-        setHighlighted(items[next] ?? null);
+        const nextItem = items[next] ?? null;
+        nextItem?.scrollIntoView({ block: "nearest" });
+        if (!searchable) {
+          // Keep DOM focus and visual highlight on the exact same option button
+          // so Tab continuation and native Enter activation never diverge.
+          nextItem?.focus({ preventScroll: true });
+        }
+        setHighlighted(nextItem);
       } else if (e.key === "Enter") {
-        e.preventDefault();
         if (current >= 0) {
+          e.preventDefault();
           items[current]?.click();
         } else if (items.length === 1 && !isEmptyItem(items[0])) {
+          e.preventDefault();
           // Auto-select when only one result. The empty row is excluded: a
           // query with no matches leaves it as the sole item, and Enter there
           // would clear the field the user was trying to search in.
@@ -263,7 +281,7 @@ export function PickerPanel({
         }
       }
     },
-    [getItems, highlighted],
+    [getItems, highlighted, searchable],
   );
 
   // Non-searchable pickers (Priority, small Status) focus the surrounding
@@ -307,6 +325,15 @@ export function PickerPanel({
     }
   }, []);
 
+  const handleListFocus = useCallback((e: React.FocusEvent<HTMLDivElement>) => {
+    const target =
+      (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(ITEM_SELECTOR) ?? null;
+    if (target && listRef.current?.contains(target)) {
+      highlightSourceRef.current = "keyboard";
+      setHighlighted((prev) => (prev === target ? prev : target));
+    }
+  }, []);
+
   return (
     <>
       {searchable && (
@@ -331,6 +358,7 @@ export function PickerPanel({
       {header && <div className="border-b">{header}</div>}
       <div
         ref={listRef}
+        onFocus={handleListFocus}
         onPointerMove={handleListPointerMove}
         onPointerLeave={handleListPointerLeave}
         className={`relative p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}

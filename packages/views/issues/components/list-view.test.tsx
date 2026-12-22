@@ -323,24 +323,43 @@ describe("ListView status header collapse", () => {
     expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
   });
 
-  it("animates large virtualized status groups with a viewport-bounded curtain height and bounded snapshot", () => {
-    const manyIssues = Array.from({ length: 50 }, (_, index) => ({
-      ...ISSUES[0]!,
-      id: `issue-virt-${index}`,
-      identifier: `MUL-${index + 100}`,
-      position: index,
-    }));
-    renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
-      todo: { ...emptyPage, total: 50 },
-    } as unknown as IssueStatusPagination);
-
-    const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
-    expect(panel).not.toBeNull();
-    expect(panel?.className).toContain("transition-[height,opacity]");
-    expect(panel?.className).toContain(
-      "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]",
+  it("animates large virtualized status groups with a viewport-sized curtain height so tall viewports never jump on settle", () => {
+    const origClientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
     );
-    expect(panel?.style.getPropertyValue("--accordion-panel-max-height")).toBe("720px");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return this.getAttribute?.("data-tab-scroll-root") === "list" ? 940 : 0;
+      },
+    });
+    try {
+      const manyIssues = Array.from({ length: 50 }, (_, index) => ({
+        ...ISSUES[0]!,
+        id: `issue-virt-${index}`,
+        identifier: `MUL-${index + 100}`,
+        position: index,
+      }));
+      renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
+        todo: { ...emptyPage, total: 50 },
+      } as unknown as IssueStatusPagination);
+
+      const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      expect(panel).not.toBeNull();
+      expect(panel?.className).toContain("transition-[height,opacity]");
+      expect(panel?.className).toContain(
+        "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]",
+      );
+      // 940px visible scroll container at 36px rows => ceil(940/36) + 1 = 28 rows = 1008px (> 940px).
+      expect(panel?.style.getPropertyValue("--accordion-panel-max-height")).toBe("1008px");
+    } finally {
+      if (origClientHeight) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+      } else {
+        delete (HTMLElement.prototype as { clientHeight?: unknown }).clientHeight;
+      }
+    }
   });
 
   it("keeps collapsed non-empty groups visible in compact mode even when their rows are unloaded (MUL-11612)", async () => {
