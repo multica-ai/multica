@@ -1,4 +1,11 @@
 /**
+ * How long `data-comment-highlighted="true"` stays active after landing on a
+ * jumped-to comment (includes the 150ms fade-in; followed by the 260ms
+ * fade-out for ~1.26s total visible time).
+ */
+export const COMMENT_HIGHLIGHT_DURATION_MS = 1000;
+
+/**
  * Flush left-border highlight for jumped-to comments (Inbox landing, deep
  * links, quote/rail jumps, and run targets). Directly illuminates the target
  * comment's own left edge with a crisp straight 2px vertical line (never
@@ -7,11 +14,13 @@
  * sticky headers stay clean.
  *
  * Motion: fast 150ms fade-in (`UI_MOTION_DURATION.fast`) when
- * `data-comment-highlighted="true"` turns on, gentle 500ms fade-out when it
- * clears, and instant under reduced motion.
+ * `data-comment-highlighted="true"` turns on, held for
+ * `COMMENT_HIGHLIGHT_DURATION_MS` (1000ms), then crisp 260ms fade-out
+ * (`UI_MOTION_DURATION.narrative`) when it clears, and instant under reduced
+ * motion.
  */
 const COMMENT_HIGHLIGHT_MOTION =
-  "relative before:pointer-events-none before:absolute before:z-11 before:opacity-0 before:transition-opacity before:duration-500 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
+  "relative before:pointer-events-none before:absolute before:z-11 before:opacity-0 before:transition-opacity before:duration-260 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
 
 /** Straight 2px brand-colored left-border line flush on the card's outer left edge. */
 const COMMENT_HIGHLIGHT_LEFT_BORDER =
