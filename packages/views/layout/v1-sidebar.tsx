@@ -521,13 +521,15 @@ function ProjectSidebarRow({
           isDragging && "pointer-events-none",
         )}
       >
-        <ProjectIcon
-          project={entry.project}
-          size="sm"
-          className={cn(
-            entry.active ? "text-foreground" : "text-muted-foreground",
-          )}
-        />
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ProjectIcon
+            project={entry.project}
+            size="sm"
+            className={cn(
+              entry.active ? "text-foreground" : "text-muted-foreground",
+            )}
+          />
+        </span>
         <span className="min-w-0 flex-1 truncate">{entry.project.title}</span>
       </AppLink>
       {rowMenu.menu.point ? (
@@ -578,13 +580,15 @@ function V1RuntimeAnomalyPill({
   return (
     <div
       data-slot="v1-runtime-anomaly"
-      className="flex h-8 items-center gap-1 rounded-lg bg-warning-soft pr-1 pl-2.5 text-caption font-medium text-warning"
+      className="flex h-8 items-center gap-1 rounded-lg bg-warning-soft pr-0.5 pl-2 text-caption font-medium text-warning"
     >
       <AppLink
         href={p.runtimes()}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 transition-opacity outline-none hover:opacity-85 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
       >
-        <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+        </span>
         <span className="min-w-0 flex-1 truncate">
           {t(($) => $.panels.team.stuck, { count: waitingTasks })}
         </span>
@@ -774,7 +778,7 @@ function V1WorkspaceSidebarContent({
   return (
     <div data-slot="v1-workspace-sidebar" className="flex min-h-0 flex-1 flex-col">
       {/* Workspace switcher + inline quick actions (Search & New issue share the header row) */}
-      <div className="px-2 pt-1 pb-2">
+      <div className="px-2.5 pt-1 pb-2">
         <div className="flex h-8 min-w-0 items-center gap-0.5">
           {/* Wrap DropdownMenu host so Base UI's focus-guard span never alters flex spacing */}
           <div className="flex min-w-0 flex-1 overflow-hidden">
@@ -820,10 +824,12 @@ function V1WorkspaceSidebarContent({
               : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
           )}
         >
-          <Inbox
-            aria-hidden="true"
-            className={cn("size-[15px] shrink-0", onInbox ? "text-foreground" : "text-muted-foreground")}
-          />
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <Inbox
+              aria-hidden="true"
+              className={cn("size-[15px] shrink-0", onInbox ? "text-foreground" : "text-muted-foreground")}
+            />
+          </span>
           <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
           {inboxUnread > 0 ? (
             <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand">
@@ -832,10 +838,12 @@ function V1WorkspaceSidebarContent({
           ) : null}
         </AppLink>
 
-        {/* Global Pinned section (issues & projects) — quiet & zero-footprint when empty */}
+        {/* Global Pinned section (issues & projects) — quiet & zero-footprint when empty.
+            Aligns PanelSection's heading, icon slot, and trailing action onto V1's
+            18px/26px/42px/right-22px pixel grid without altering legacy WorkPanel. */}
         {wsId && pins.visible.length > 0 ? (
           <IssueContextMenuProvider>
-            <div className="-mx-0.5 shrink-0">
+            <div className="shrink-0 [&_[data-pinned-section]>.group\/section]:mb-0.5 [&_[data-pinned-section]>.group\/section]:h-auto [&_[data-pinned-section]>.group\/section]:pr-0.5 [&_[data-pinned-section]>.group\/section]:pl-2 [&_[data-pinned-section]_h3]:text-micro [&_[data-pinned-section]_h3]:text-faint-foreground [&_[data-pinned-section]_[data-mc=nav-item]]:min-h-7 [&_[data-pinned-section]_[data-mc=nav-item]]:py-0 [&_[data-pinned-section]_[data-mc=nav-item]]:pl-2 [&_[data-pinned-section]_.group\/pin>button]:right-0.5">
               <PinnedSection pins={pins} wsId={wsId} />
             </div>
           </IssueContextMenuProvider>
@@ -844,7 +852,7 @@ function V1WorkspaceSidebarContent({
         {/* Primary Stage 1: Agents (Squads merged in) — members only */}
         {!guest && wsId ? (
           <section className="group/section mt-5 shrink-0" aria-label={t(($) => $.nav.agents)}>
-            <div className="mb-0.5 flex items-center justify-between px-2">
+            <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
               <button
                 type="button"
                 aria-expanded={!prefs.agentsCollapsed}
@@ -934,7 +942,9 @@ function V1WorkspaceSidebarContent({
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="flex size-4 shrink-0 items-center justify-center">
+                            <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                          </span>
                           <span className="truncate">{t(($) => $.v1.all_agents)}</span>
                         </span>
                         {totalAgentCount > 0 ? (
@@ -952,7 +962,7 @@ function V1WorkspaceSidebarContent({
         {/* Primary Stage 2: Projects */}
         {wsId ? (
           <section className="group/section mt-5 shrink-0" aria-label={t(($) => $.nav.projects)}>
-            <div className="mb-0.5 flex items-center justify-between px-2">
+            <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
               <button
                 type="button"
                 aria-expanded={!prefs.projectsCollapsed}
@@ -1034,7 +1044,9 @@ function V1WorkspaceSidebarContent({
                           )}
                         >
                           <span className="flex min-w-0 items-center gap-2">
-                            <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span className="flex size-4 shrink-0 items-center justify-center">
+                              <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                            </span>
                             <span className="truncate">{t(($) => $.v1.all_projects)}</span>
                           </span>
                           {totalProjectCount > 0 ? (
@@ -1056,7 +1068,7 @@ function V1WorkspaceSidebarContent({
           pushes Issues / Docs / Automation off-screen. */}
       {wsId ? (
         <section className="mt-5 shrink-0 px-2.5" aria-label={t(($) => $.v1.workbench)}>
-          <div className="mb-0.5 flex items-center justify-between px-2">
+          <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
             <button
               type="button"
               aria-expanded={!prefs.workbenchCollapsed}
@@ -1087,7 +1099,9 @@ function V1WorkspaceSidebarContent({
                       : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                   )}
                 >
-                  <Layers aria-hidden="true" className="size-[15px] shrink-0" />
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <Layers aria-hidden="true" className="size-[15px] shrink-0" />
+                  </span>
                   <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.issues)}</span>
                 </AppLink>
               </li>
@@ -1105,7 +1119,9 @@ function V1WorkspaceSidebarContent({
                           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                       )}
                     >
-                      <FileText aria-hidden="true" className="size-[15px] shrink-0" />
+                      <span className="flex size-4 shrink-0 items-center justify-center">
+                        <FileText aria-hidden="true" className="size-[15px] shrink-0" />
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.docs)}</span>
                     </AppLink>
                   </li>
@@ -1121,7 +1137,9 @@ function V1WorkspaceSidebarContent({
                           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                       )}
                     >
-                      <Zap aria-hidden="true" className="size-[15px] shrink-0" />
+                      <span className="flex size-4 shrink-0 items-center justify-center">
+                        <Zap aria-hidden="true" className="size-[15px] shrink-0" />
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.automation)}</span>
                     </AppLink>
                   </li>
@@ -1149,7 +1167,7 @@ function V1WorkspaceSidebarContent({
 
           <div
             data-slot="v1-bottom-dock"
-            className="flex items-center justify-between gap-1 px-0.5"
+            className="flex items-center justify-between gap-1 -mr-0.5 pl-0.5"
           >
             {userId ? (
               <div className="shrink-0">
@@ -1317,7 +1335,7 @@ function V1CollapsedRailContent({
       {/* Top header: on Web, workspace mark cross-fades to SidebarTrigger on hover;
           on Desktop (where the top bar already hosts SidebarTrigger), keep the
           workspace switcher tile directly interactive without duplicating the toggle. */}
-      <div className="flex flex-col items-center gap-2 pt-1 pb-2">
+      <div className="flex flex-col items-center pt-1 pb-1.5">
         {showCollapseButton ? (
           <div className="group/rail-head relative flex size-8 items-center justify-center">
             {workspace && !inSettingsMode ? (

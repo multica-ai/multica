@@ -281,14 +281,14 @@ export function V1SettingsSidebar({
           <AppLink
             href={backHref}
             data-slot="v1-settings-back"
-            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-nav-item px-2 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
           >
             <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
           </AppLink>
           {showCollapseButton ? (
             <SidebarTrigger
-              className="size-7 shrink-0 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
+              className="size-6 shrink-0 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
               shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
               onClick={
                 shell
@@ -303,10 +303,9 @@ export function V1SettingsSidebar({
         </div>
 
         <div className="relative">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint-foreground"
-          />
+          <span className="pointer-events-none absolute top-1/2 left-2 flex size-4 -translate-y-1/2 items-center justify-center text-faint-foreground">
+            <Search aria-hidden="true" className="size-3.5" />
+          </span>
           <input
             type="search"
             value={filter}
@@ -320,7 +319,7 @@ export function V1SettingsSidebar({
               type="button"
               onClick={() => setFilter("")}
               aria-label={tSettings(($) => $.page.search_clear)}
-              className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              className="absolute top-1/2 right-0.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -356,13 +355,15 @@ export function V1SettingsSidebar({
                           : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                       )}
                     >
-                      <Icon
-                        aria-hidden="true"
-                        className={cn(
-                          "size-[15px] shrink-0",
-                          item.active ? "text-foreground" : "text-muted-foreground",
-                        )}
-                      />
+                      <span className="flex size-4 shrink-0 items-center justify-center">
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            "size-[15px] shrink-0",
+                            item.active ? "text-foreground" : "text-muted-foreground",
+                          )}
+                        />
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
                       {isMember && item.adminOnly ? (
                         <Lock
