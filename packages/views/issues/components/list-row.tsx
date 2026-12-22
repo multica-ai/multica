@@ -552,32 +552,33 @@ function ListRowContent({
         <IssueAgentActivityIndicator issueId={issue.id} className="relative z-10" />
 
         {/* Stretched row link: covers row whitespace & identifier while sibling z-10 controls stay independently interactive. */}
-        <AppLink
-          href={p.issueDetail(issueRouteRef(issue))}
-          newTabTitle={issue.identifier}
-          className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
-          {...peekLinkProps}
-        >
-          <span className="truncate">{issue.title}</span>
-          {/* Keep custom names visible when this row appears outside a status section. */}
-          <CustomStatusChip status={issue.status} className="shrink-0" />
-          <IssueBlockedMarker issue={issue} className="relative z-10" />
-          <IssueParkedMarker issue={issue} className="relative z-10" />
-          <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
-          {showChildProgress && (
-            <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
-              <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-              <span>
-                {childProgress!.done}/{childProgress!.total}
-              </span>
-            </Badge>
-          )}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <AppLink
+            href={p.issueDetail(issueRouteRef(issue))}
+            newTabTitle={issue.identifier}
+            className={`flex min-w-0 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
+            {...peekLinkProps}
+          >
+            <span className="truncate">{issue.title}</span>
+            {/* Keep custom names visible when this row appears outside a status section. */}
+            <CustomStatusChip status={issue.status} className="shrink-0" />
+            <IssueBlockedMarker issue={issue} className="relative z-10" />
+            <IssueParkedMarker issue={issue} className="relative z-10" />
+            <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
+            {showChildProgress && (
+              <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
+                <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
+                <span>
+                  {childProgress!.done}/{childProgress!.total}
+                </span>
+              </Badge>
+            )}
+          </AppLink>
           {showPullRequests && (
             // Capped so a long PR set never squeezes the title away.
             <IssuePullRequestChips
               pullRequests={pullRequests}
               max={2}
-              insideLink
               className="relative z-10 max-w-[40%]"
             />
           )}
@@ -606,7 +607,7 @@ function ListRowContent({
               ))}
             </span>
           )}
-        </AppLink>
+        </div>
 
         {/* Fixed-width trailing property slots — empty cells stay quiet at rest and reveal inline pickers on row hover. */}
         {(showProjectSlot || showStartDateSlot || showDueDateSlot || showAssigneeSlot) && (

@@ -135,7 +135,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const priorityLabel = t(($) => $.priority[issue.priority]);
   const priorityIconNode = showPriority ? (
     canEdit ? (
-      <CardControl className="flex">
+      <CardControl className="relative z-10 flex">
         <PriorityPicker
           priority={issue.priority}
           onUpdate={handleUpdate}
@@ -187,7 +187,7 @@ export const BoardCardContent = memo(function BoardCardContent({
 
   const assigneeNode = showAssigneeSection ? (
     canEdit ? (
-      <CardControl className={assigneeContainerClass}>
+      <CardControl className={`relative z-10 ${assigneeContainerClass}`}>
         <AssigneePicker
           assigneeType={issue.assignee_type}
           assigneeId={issue.assignee_id}
@@ -215,11 +215,11 @@ export const BoardCardContent = memo(function BoardCardContent({
         <div className="flex items-center gap-1.5 min-w-0">
           {priorityIconNode}
           <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
-          <IssueBlockedMarker issue={issue} />
-          <IssueParkedMarker issue={issue} />
-            <IssueDuplicateOfMarker issue={issue} insideLink />
+          <IssueBlockedMarker className="relative z-10" issue={issue} />
+          <IssueParkedMarker className="relative z-10" issue={issue} />
+          <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
-        <IssueAgentActivityIndicator issueId={issue.id} />
+        <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
       </div>
 
       {/* Row 2: Title */}
@@ -258,7 +258,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             </span>
           )}
           {showPullRequests && (
-            <IssuePullRequestChips pullRequests={pullRequests} max={2} insideLink />
+            <IssuePullRequestChips pullRequests={pullRequests} max={2} className="relative z-10" />
           )}
           {cardCustomProperties.map((property) => (
             <span
@@ -284,7 +284,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {showStartDate && (
                 canEdit ? (
-                  <CardControl className="flex shrink-0">
+                  <CardControl className="relative z-10 flex shrink-0">
                     <StartDatePicker
                       startDate={issue.start_date}
                       onUpdate={handleUpdate}
@@ -306,7 +306,7 @@ export const BoardCardContent = memo(function BoardCardContent({
               )}
               {showDueDate && (
                 canEdit ? (
-                  <CardControl className="flex shrink-0">
+                  <CardControl className="relative z-10 flex shrink-0">
                     <DueDatePicker
                       dueDate={issue.due_date}
                       onUpdate={handleUpdate}
@@ -411,7 +411,7 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
         data-cursor={cursor ? "" : undefined}
         {...attributes}
         {...listeners}
-        className={`group/card transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${isDragging ? "opacity-30" : ""}`}
+        className={`group/card relative isolate transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${isDragging ? "opacity-30" : ""}`}
         onKeyDown={
           peek
             ? (e) => {
@@ -419,26 +419,29 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
                 // never a picker button inside it). The board registers no
                 // keyboard drag sensor, so Space is free here.
                 if (e.key !== " " || e.repeat) return;
-                if (e.target !== e.currentTarget && (e.target as HTMLElement).tagName !== "A") return;
+                const target = e.target;
+                if (target !== e.currentTarget &&
+                    !(target instanceof HTMLAnchorElement && target.parentElement === e.currentTarget)) return;
                 e.preventDefault();
                 peek.toggle(issue.id);
               }
             : undefined
         }
       >
+        {/* Stretch the issue link behind independent controls, as in list rows. */}
         <AppLink
           href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
-          className={`group block transition-colors ${isDragging ? "pointer-events-none" : ""}`}
+          aria-label={`${issue.identifier} ${issue.title}`}
+          className={`absolute inset-0 rounded-board-card ${isDragging ? "pointer-events-none" : ""}`}
           {...peekLinkProps}
-        >
-          <BoardCardContent
-            issue={issue}
-            editable
-            childProgress={childProgress}
-            project={project}
-          />
-        </AppLink>
+        />
+        <BoardCardContent
+          issue={issue}
+          editable
+          childProgress={childProgress}
+          project={project}
+        />
       </div>
     </IssueActionsContextMenu>
   );
