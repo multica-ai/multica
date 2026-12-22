@@ -1,8 +1,22 @@
 "use client";
 
-import type { ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { VirtuosoHandle } from "react-virtuoso";
 import { ChevronRight } from "@multica/ui/icons";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@multica/ui/components/ui/collapsible";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -10,7 +24,9 @@ import {
   DEFAULT_V1_SIDEBAR_PREFS,
   useV1SidebarStore,
 } from "@multica/core/navigation";
+import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
@@ -21,6 +37,10 @@ import { useT } from "../../i18n";
 import { InboxList } from "./inbox-list";
 import { InboxListItem, useTimeAgo } from "./inbox-list-item";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
+
+type SplitNavigationTarget =
+  | { kind: "needsMe"; key: string; index: number; item: InboxItem }
+  | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
 
 function V1WorkingIssueRow({
   wsId,
@@ -164,6 +184,163 @@ export function V1InboxSplitList({
   );
   const setInboxWorkingCollapsed = useV1SidebarStore((s) => s.setInboxWorkingCollapsed);
 
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const needsMeVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const workingScrollRef = useRef<HTMLDivElement>(null);
+  const workingRowRefs = useRef(new Map<string, HTMLDivElement>());
+
+  const selectionInWorking =
+    Boolean(selectedKey) &&
+    workingEntries.some((entry) => entry.key === selectedKey);
+
+  // Auto-expand the Working shelf when entering a Working selection (or
+  // enabling the running-only filter), then respect manual collapse clicks
+  // even while that row remains selected.
+  const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(
+    () => (selectionInWorking ? selectedKey : null),
+  );
+  const [autoExpandedForFilter, setAutoExpandedForFilter] = useState(
+    () => workingOnlyFilter,
+  );
+  const [prevSelection, setPrevSelection] = useState({
+    key: selectedKey,
+    inWorking: selectionInWorking,
+    workingOnlyFilter,
+  });
+  if (
+    selectedKey !== prevSelection.key ||
+    selectionInWorking !== prevSelection.inWorking ||
+    workingOnlyFilter !== prevSelection.workingOnlyFilter
+  ) {
+    const enteredWorkingSelection =
+      selectionInWorking &&
+      (!prevSelection.inWorking || selectedKey !== prevSelection.key);
+    const enteredWorkingFilter =
+      workingOnlyFilter && !prevSelection.workingOnlyFilter;
+    setPrevSelection({
+      key: selectedKey,
+      inWorking: selectionInWorking,
+      workingOnlyFilter,
+    });
+    if (enteredWorkingSelection) {
+      setAutoExpandedForKey(selectedKey);
+    } else if (!selectionInWorking && autoExpandedForKey !== null) {
+      setAutoExpandedForKey(null);
+    }
+    if (enteredWorkingFilter) {
+      setAutoExpandedForFilter(true);
+    } else if (!workingOnlyFilter && autoExpandedForFilter) {
+      setAutoExpandedForFilter(false);
+    }
+  }
+
+  const workingOpen =
+    !persistedCollapsed ||
+    (selectionInWorking && autoExpandedForKey === selectedKey) ||
+    (workingOnlyFilter && autoExpandedForFilter);
+
+  const handleWorkingOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setAutoExpandedForKey(null);
+      setAutoExpandedForFilter(false);
+      setInboxWorkingCollapsed(wsId, !nextOpen);
+    },
+    [wsId, setInboxWorkingCollapsed],
+  );
+
+  const focusSplitList = useCallback(() => {
+    splitContainerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const scrollWorkingRowIntoView = useCallback((key: string) => {
+    const scroller = workingScrollRef.current;
+    const row = workingRowRefs.current.get(key);
+    if (!scroller || !row) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
+    if (rowRect.top < scrollerRect.top) {
+      scroller.scrollTop += rowRect.top - scrollerRect.top;
+    } else if (rowRect.bottom > scrollerRect.bottom) {
+      scroller.scrollTop += rowRect.bottom - scrollerRect.bottom;
+    }
+  }, []);
+
+  // Keep the selected Working row in view when stepping with arrows or J/K,
+  // including right after the Working shelf auto-expands from collapsed.
+  useEffect(() => {
+    if (!workingOpen || !selectionInWorking || !selectedKey) return;
+    scrollWorkingRowIntoView(selectedKey);
+  }, [workingOpen, selectionInWorking, selectedKey, scrollWorkingRowIntoView]);
+
+  const hideNeedsMePane = workingOnlyFilter && needsMeItems.length === 0;
+
+  const navigationTargets = useMemo((): readonly SplitNavigationTarget[] => {
+    const needsMeTargets: SplitNavigationTarget[] = hideNeedsMePane
+      ? []
+      : needsMeItems.map((item, index) => ({
+          kind: "needsMe",
+          key: item.issue_id ?? item.id,
+          index,
+          item,
+        }));
+    const workingTargets: SplitNavigationTarget[] = workingEntries.map((entry) => ({
+      kind: "working",
+      key: entry.key,
+      entry,
+    }));
+    return [...needsMeTargets, ...workingTargets];
+  }, [hideNeedsMePane, needsMeItems, workingEntries]);
+
+  const selectWorkingEntry = useCallback(
+    (entry: V1InboxWorkingEntry) => {
+      focusSplitList();
+      if (entry.kind === "inbox") {
+        onSelect(entry.item);
+      } else {
+        onSelectIssue(entry.issueId);
+      }
+    },
+    [focusSplitList, onSelect, onSelectIssue],
+  );
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (isEditableShortcutTarget(event.target)) return;
+    if (navigationTargets.length === 0) return;
+
+    // Claim the key even at the ends of the list so native scroll does not
+    // move the viewport away from the selected row (matches InboxList).
+    event.preventDefault();
+    focusSplitList();
+
+    const current = navigationTargets.findIndex((target) => target.key === selectedKey);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex =
+      current < 0
+        ? step === 1
+          ? 0
+          : navigationTargets.length - 1
+        : Math.min(Math.max(current + step, 0), navigationTargets.length - 1);
+    if (nextIndex === current) return;
+    const target = navigationTargets[nextIndex];
+    if (!target) return;
+
+    if (target.kind === "needsMe") {
+      needsMeVirtuosoRef.current?.scrollIntoView({ index: target.index });
+      onSelect(target.item);
+    } else {
+      scrollWorkingRowIntoView(target.key);
+      if (target.entry.kind === "inbox") {
+        onSelect(target.entry.item);
+      } else {
+        onSelectIssue(target.entry.issueId);
+      }
+    }
+  };
+
   // When nothing is actively running or queued, delegate directly to the
   // standard list so empty states and virtualization behave identically to V0.
   if (workingEntries.length === 0) {
@@ -180,16 +357,13 @@ export function V1InboxSplitList({
     );
   }
 
-  const selectionInWorking =
-    Boolean(selectedKey) &&
-    workingEntries.some((entry) => entry.key === selectedKey);
-  const workingOpen = workingOnlyFilter || selectionInWorking || !persistedCollapsed;
-  const hideNeedsMePane = workingOnlyFilter && needsMeItems.length === 0;
-
   return (
     <div
+      ref={splitContainerRef}
       data-slot="v1-inbox-split-list"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
     >
       {!hideNeedsMePane && (
         <div
@@ -208,6 +382,8 @@ export function V1InboxSplitList({
               onAction={onAction}
               emptyLabel={emptyLabel}
               emptyAction={emptyAction}
+              disableArrowKeys
+              virtuosoRef={needsMeVirtuosoRef}
             />
           ) : (
             <div className="px-4 py-3 text-caption text-muted-foreground">
@@ -217,25 +393,22 @@ export function V1InboxSplitList({
         </div>
       )}
 
-      <section
+      <Collapsible
+        open={workingOpen}
+        onOpenChange={handleWorkingOpenChange}
+        render={<section aria-label={t(($) => $.list.working_title)} />}
         data-slot="v1-inbox-working"
-        aria-label={t(($) => $.list.working_title)}
         className={cn(
           "flex min-h-0 flex-col bg-sidebar",
           !hideNeedsMePane && "border-t border-border",
           hideNeedsMePane || needsMeItems.length === 0
             ? "flex-1"
-            : workingOpen
-              ? "max-h-[45%] shrink-0"
-              : "shrink-0",
+            : "max-h-[45%] shrink-0",
         )}
       >
-        <button
-          type="button"
+        <CollapsibleTrigger
           data-slot="v1-inbox-working-toggle"
-          aria-expanded={workingOpen}
-          onClick={() => setInboxWorkingCollapsed(wsId, workingOpen)}
-          className="flex h-8 shrink-0 items-center justify-between px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+          className="flex h-8 w-full shrink-0 items-center justify-between px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
         >
           <span className="inline-flex items-center gap-1.5">
             <span
@@ -250,37 +423,54 @@ export function V1InboxSplitList({
           <ChevronRight
             aria-hidden="true"
             className={cn(
-              "size-3 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              "size-3 text-faint-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
               workingOpen && "rotate-90",
             )}
           />
-        </button>
+        </CollapsibleTrigger>
 
-        {workingOpen && (
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-1.5">
-            {workingEntries.map((entry) =>
-              entry.kind === "inbox" ? (
-                <InboxListItem
-                  key={entry.item.id}
-                  item={entry.item}
-                  view="inbox"
-                  isSelected={entry.key === selectedKey}
-                  onClick={() => onSelect(entry.item)}
-                  onAction={() => onAction(entry.item.id)}
-                />
-              ) : (
-                <V1WorkingIssueRow
-                  key={entry.key}
-                  wsId={wsId}
-                  entry={entry}
-                  isSelected={entry.key === selectedKey}
-                  onSelect={() => onSelectIssue(entry.issueId)}
-                />
-              ),
+        <CollapsibleContent
+          data-slot="v1-inbox-working-content"
+          className="min-h-0 shrink"
+        >
+          <div
+            ref={workingScrollRef}
+            className={cn(
+              "overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-1.5",
+              hideNeedsMePane || needsMeItems.length === 0
+                ? "max-h-[calc(100dvh-7rem)]"
+                : "max-h-[calc(45dvh-2rem)]",
             )}
+          >
+            {workingEntries.map((entry) => (
+              <div
+                key={entry.kind === "inbox" ? entry.item.id : entry.key}
+                ref={(el) => {
+                  if (el) workingRowRefs.current.set(entry.key, el);
+                  else workingRowRefs.current.delete(entry.key);
+                }}
+              >
+                {entry.kind === "inbox" ? (
+                  <InboxListItem
+                    item={entry.item}
+                    view="inbox"
+                    isSelected={entry.key === selectedKey}
+                    onClick={() => selectWorkingEntry(entry)}
+                    onAction={() => onAction(entry.item.id)}
+                  />
+                ) : (
+                  <V1WorkingIssueRow
+                    wsId={wsId}
+                    entry={entry}
+                    isSelected={entry.key === selectedKey}
+                    onSelect={() => selectWorkingEntry(entry)}
+                  />
+                )}
+              </div>
+            ))}
           </div>
-        )}
-      </section>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }

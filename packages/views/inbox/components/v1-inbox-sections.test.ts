@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, InboxItem } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";

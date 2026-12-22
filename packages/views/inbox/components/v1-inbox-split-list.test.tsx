@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { VirtuosoHandle } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useV1SidebarStore } from "@multica/core/navigation";
 import type { InboxItem } from "@multica/core/types";
@@ -9,22 +10,33 @@ import { RESOURCES } from "../../locales";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
+const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
     onSelect,
+    virtuosoRef,
   }: {
     items: InboxItem[];
     onSelect: (item: InboxItem) => void;
-  }) => (
-    <div data-testid="mock-needs-me-list">
-      {items.map((item) => (
-        <button key={item.id} type="button" onClick={() => onSelect(item)}>
-          {item.title}
-        </button>
-      ))}
-    </div>
-  ),
+    virtuosoRef?: RefObject<VirtuosoHandle | null>;
+  }) => {
+    if (virtuosoRef) {
+      (virtuosoRef as { current: VirtuosoHandle | null }).current = {
+        scrollIntoView: virtuosoScrollIntoView,
+      } as unknown as VirtuosoHandle;
+    }
+    return (
+      <div data-testid="mock-needs-me-list">
+        {items.map((item) => (
+          <button key={item.id} type="button" onClick={() => onSelect(item)}>
+            {item.title}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 vi.mock("./inbox-list-item", () => ({
@@ -127,6 +139,7 @@ function wrap(ui: ReactNode) {
 describe("V1InboxSplitList", () => {
   beforeEach(() => {
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+    virtuosoScrollIntoView.mockClear();
   });
 
   it("renders Needs me items on top and both inbox + subscribed queued issues in collapsible Working shelf", () => {
@@ -177,7 +190,7 @@ describe("V1InboxSplitList", () => {
     expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.inboxWorkingCollapsed).toBe(true);
   });
 
-  it("auto-expands Working shelf when the selected issue lives in Working", () => {
+  it("auto-expands Working when entering a selected Working row, then allows manual collapse while selected", () => {
     useV1SidebarStore.getState().setInboxWorkingCollapsed("ws-1", true);
     const workingEntries: V1InboxWorkingEntry[] = [
       {
@@ -186,9 +199,19 @@ describe("V1InboxSplitList", () => {
         issueId: "iss-2",
         item: makeItem({ id: "wk-1", issue_id: "iss-2", title: "Agent running" }),
       },
+      {
+        kind: "issue",
+        key: "iss-queued",
+        issueId: "iss-queued",
+        agentId: "agent-1",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Queued task",
+        issueIdentifier: "DEV-5",
+      },
     ];
 
-    render(
+    const { rerender } = render(
       wrap(
         <V1InboxSplitList
           wsId="ws-1"
@@ -202,8 +225,117 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
+    const toggle = screen.getByRole("button", { name: /Working/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBeTruthy();
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
     expect(screen.getByTestId("working-row-wk-1").getAttribute("data-selected")).toBe("true");
+
+    // Clicking the header while a Working row is selected must collapse the shelf.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.inboxWorkingCollapsed).toBe(true);
+
+    // Navigating to another Working row re-expands the shelf automatically.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-queued"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Queued after auto-archive")).toBeTruthy();
+  });
+
+  it("navigates across Needs me and Working in display order with ArrowDown/ArrowUp without intercepting detail inputs", () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const needsMe = [
+      makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review 1" }),
+      makeItem({ id: "nm-2", issue_id: "iss-2", title: "Needs review 2" }),
+    ];
+    const workingItem = makeItem({ id: "wk-1", issue_id: "iss-3", title: "Agent running" });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      { kind: "inbox", key: "iss-3", issueId: "iss-3", item: workingItem },
+      {
+        kind: "issue",
+        key: "iss-4",
+        issueId: "iss-4",
+        agentId: "agent-1",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Queued task",
+        issueIdentifier: "DEV-5",
+      },
+    ];
+
+    const { container, rerender } = render(
+      wrap(
+        <div>
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={needsMe}
+            workingEntries={workingEntries}
+            selectedKey="iss-2"
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={vi.fn()}
+          />
+          <textarea data-testid="detail-input" />
+        </div>,
+      ),
+    );
+
+    const splitList = container.querySelector('[data-slot="v1-inbox-split-list"]') as HTMLElement;
+    expect(splitList).not.toBeNull();
+
+    // ArrowDown from the last Needs me row steps into the first Working row.
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenCalledWith(workingItem);
+
+    // Rerender with iss-3 selected, then ArrowDown into subscribed queued issue iss-4.
+    onSelect.mockClear();
+    rerender(
+      wrap(
+        <div>
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={needsMe}
+            workingEntries={workingEntries}
+            selectedKey="iss-3"
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={vi.fn()}
+          />
+          <textarea data-testid="detail-input" />
+        </div>,
+      ),
+    );
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelectIssue).toHaveBeenCalledWith("iss-4");
+
+    // ArrowUp from Working[0] steps back to Needs me[1] and scrolls Virtuoso to index 1.
+    onSelect.mockClear();
+    virtuosoScrollIntoView.mockClear();
+    fireEvent.keyDown(splitList, { key: "ArrowUp" });
+    expect(virtuosoScrollIntoView).toHaveBeenCalledWith({ index: 1 });
+    expect(onSelect).toHaveBeenCalledWith(needsMe[1]);
+
+    // Arrow keys inside the sibling detail textarea must not be intercepted.
+    onSelect.mockClear();
+    onSelectIssue.mockClear();
+    const detailInput = screen.getByTestId("detail-input");
+    fireEvent.keyDown(detailInput, { key: "ArrowDown" });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
   it("hides the Working shelf when there are no active working entries", () => {

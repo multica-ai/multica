@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIsGuest } from "@multica/core/permissions";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
@@ -236,14 +237,18 @@ export function InboxPage() {
     () => new Set(snoozed.rows.map((row) => row.issue_id)),
     [snoozed.rows],
   );
-  const { data: subscribedIssueList = [] } = useQuery({
+  const subscribedQuery = useQuery({
     ...subscribedIssueIdsOptions(wsId),
     enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
   });
   const subscribedIssueIds = useMemo(
-    () => new Set(subscribedIssueList),
-    [subscribedIssueList],
+    () => new Set(subscribedQuery.data ?? []),
+    [subscribedQuery.data],
   );
+  const agentTaskSnapshotQuery = useQuery({
+    ...agentTaskSnapshotOptions(wsId),
+    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+  });
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
   // empty pages.
@@ -456,12 +461,22 @@ export function InboxPage() {
   // the shell's progress bar covers the swap on both platforms.
   useReportNavigating(detailSwapping);
 
+  const selectedIsV1WorkingIssue = v1WorkingIssueKeySet.has(selectedKey);
+  const v1WorkingLoading =
+    v1Enabled &&
+    !isGuest &&
+    tab === "inbox" &&
+    includeSubscribedWorking &&
+    (subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
   // falls back to the issue page.
   useEffect(() => {
-    if (selected) useInboxSelectionStore.getState().rememberResolvedKey(wsId, selectedKey);
-  }, [wsId, selected, selectedKey]);
+    if (selected || selectedIsV1WorkingIssue) {
+      useInboxSelectionStore.getState().rememberResolvedKey(wsId, selectedKey);
+    }
+  }, [wsId, selected, selectedIsV1WorkingIssue, selectedKey]);
 
   // Both the tab and the selection live in the URL, so every write carries
   // the tab: a bare `?issue=` would silently drop the user out of it on the
@@ -528,10 +543,10 @@ export function InboxPage() {
   // too — clear the selection and stay on /inbox instead.
   useEffect(() => {
     if (isSnoozedView) return;
-    if (viewLoading || viewError || lookupLoading || lookupError) return;
+    if (viewLoading || viewError || lookupLoading || lookupError || v1WorkingLoading) return;
     if (!selectedKey) return;
     if (selected) return;
-    if (v1WorkingIssueKeySet.has(selectedKey)) return;
+    if (selectedIsV1WorkingIssue) return;
     if (selectionFilteredOut) return;
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
@@ -547,9 +562,10 @@ export function InboxPage() {
     viewError,
     lookupLoading,
     lookupError,
+    v1WorkingLoading,
     selectedKey,
     selected,
-    v1WorkingIssueKeySet,
+    selectedIsV1WorkingIssue,
     selectionFilteredOut,
     replace,
     wsPaths,
