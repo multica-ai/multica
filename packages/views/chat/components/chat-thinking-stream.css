@@ -167,7 +167,7 @@ button.chat-think__chip:hover {
 }
 
 .chat-think__check--live {
-  animation: chat-think-pop 200ms var(--ease-ui-out) both;
+  animation: chat-think-pop var(--duration-ui-narrative, 260ms) var(--ease-ui-spring) both;
 }
 
 .chat-think__check-path {
@@ -181,7 +181,7 @@ button.chat-think__chip:hover {
 .chat-think__check-path--live {
   stroke-dasharray: 10;
   stroke-dashoffset: 10;
-  animation: chat-think-draw 200ms var(--ease-ui-out) 60ms forwards;
+  animation: chat-think-draw var(--duration-ui-narrative, 260ms) var(--ease-ui-out) 60ms forwards;
 }
 
 /* Multi-line safe shimmer sweep for the currently active step label. */

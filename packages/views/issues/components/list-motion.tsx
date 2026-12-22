@@ -714,7 +714,7 @@ export function ListRowArrivalHighlight({
       ],
       {
         duration: LIST_ARRIVAL_HIGHLIGHT_DURATION_MS,
-        easing: "ease-out",
+        easing: UI_EASE_OUT_CSS,
         fill: "forwards",
       },
     );

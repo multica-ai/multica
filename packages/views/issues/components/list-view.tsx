@@ -764,10 +764,45 @@ function StatusAccordionItem({
     !page.isError &&
     !(page.total > 0 && (page.isLoading || page.isFetching));
 
+  // Snapshot the last expanded plain-DOM rows so Base UI's AccordionPanel can
+  // collapse smoothly over 150ms even though the controller stops feeding rows
+  // for a collapsed status on the very first frame of collapse (motion.md).
+  const closingSnapshotRef = useRef<{
+    usePlainRows: boolean;
+    issues: Issue[];
+    showEmptyStatus: boolean;
+  }>({ usePlainRows: false, issues: [], showEmptyStatus: false });
+  if (isExpanded) {
+    closingSnapshotRef.current = {
+      usePlainRows,
+      issues,
+      showEmptyStatus,
+    };
+  }
+  const canAnimatePanel =
+    !reducedMotion &&
+    (isExpanded ? usePlainRows : closingSnapshotRef.current.usePlainRows);
+
   // Keep `AnimatePresence` mounted across `1 ↔ 0` transitions in plain-DOM
   // groups so the last leaving row finishes its smooth exit collapse while the
   // empty placeholder enters (and vice versa on `0 → 1`), instead of snapping.
-  const panelContent = !isExpanded ? null : showErrorFooter ? (
+  // When collapsing an animated plain-DOM group, render the frozen snapshot so
+  // AccordionPanel eases from its true height to 0 instead of snapping empty;
+  // Base UI marks the closing panel `inert` and unmounts it once the exit ends.
+  const panelContent = !isExpanded ? (
+    canAnimatePanel ? (
+      <>
+        {closingSnapshotRef.current.issues.map((issue, index) => (
+          <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
+        ))}
+        {closingSnapshotRef.current.showEmptyStatus ? (
+          <p className="py-6 text-center text-caption text-muted-foreground">
+            {emptyStatusLabel}
+          </p>
+        ) : null}
+      </>
+    ) : null
+  ) : showErrorFooter ? (
     <ListLoadMoreFooter
       hasMore={page.hasMore}
       isLoading={page.isLoading || page.isFetching}
@@ -883,7 +918,7 @@ function StatusAccordionItem({
             />
           </div>
           <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
             <StatusHeading status={status} count={page.total} />
           </AccordionTrigger>
           {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
@@ -913,7 +948,7 @@ function StatusAccordionItem({
           )}
         </AccordionHeader>
       </div>
-      <AccordionPanel animated={false}>
+      <AccordionPanel animated={canAnimatePanel}>
         {dragEnabled ? (
           <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
             {panelContent}
