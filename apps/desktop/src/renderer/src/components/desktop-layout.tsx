@@ -5,6 +5,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
@@ -31,6 +32,8 @@ import {
   NavigationProgress,
   ShellRouteDataPrefetch,
   SpacePanel,
+  V1CompactNavSheet,
+  V1Sidebar,
   openCreateIssueForPath,
   useAppShell,
 } from "@multica/views/layout";
@@ -47,7 +50,7 @@ import {
   type LinkClickIntent,
 } from "@multica/views/navigation";
 import { getCurrentSlug, subscribeToCurrentSlug, systemNotificationPath } from "@multica/core/platform";
-import { useDesktopUnreadBadge } from "@multica/views/platform";
+import { WindowTitleBarProvider, useDesktopUnreadBadge } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
 import {
   DesktopNavigationProvider,
@@ -179,15 +182,18 @@ function MainCanvas({
   children,
   railMounted,
   showWorkspaceLoading,
+  v1 = false,
 }: {
   children: React.ReactNode;
   railMounted: boolean;
   showWorkspaceLoading: boolean;
+  v1?: boolean;
 }) {
-  const { isCompact } = useSidebar();
+  const { open, isCompact } = useSidebar();
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
+  const hugSidebar = v1 ? railMounted && open && !isCompact : railMounted && !isCompact;
 
   return (
     <div
@@ -195,13 +201,11 @@ function MainCanvas({
       data-mc="page"
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
-        railMounted && !isCompact ? "ml-0" : "ml-2",
-        // In a workspace the bottom bar takes the place of the bottom margin
-        // from `md` up.
-        railMounted ? "mb-2 md:mb-0" : "mb-2",
+        hugSidebar ? "ml-0" : "ml-2",
+        v1 ? "my-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
-      {railMounted && <SpacePanel />}
+      {railMounted && !v1 && <SpacePanel />}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {children}
       </div>
@@ -221,6 +225,52 @@ function MainCanvas({
         </AnimatePresence>
       )}
     </div>
+  );
+}
+
+/**
+ * Multica 1.0 Desktop shell (Option 1A merged-top frameless inset):
+ * no tab bar, no bottom bar, no floating quick chat. When the single V1
+ * sidebar is expanded, native window controls + Back/Forward + sidebar toggle
+ * live in its top row and the canvas PageHeader becomes a clean drag region;
+ * when collapsed or compact, WindowToolbar floats at top-left and PageHeader
+ * shifts past it via WindowTitleBarProvider.
+ */
+function DesktopV1ShellBody({ slug }: { slug: string }) {
+  const { open, isCompact } = useSidebar();
+  const { toolbarWidth, rendererOwnsTitleBar } = useWindowChrome();
+  const sidebarExpanded = open && !isCompact;
+  const titleBar = useMemo(
+    () =>
+      !rendererOwnsTitleBar
+        ? null
+        : sidebarExpanded
+          ? { leadingInset: null }
+          : { leadingInset: toolbarWidth },
+    [rendererOwnsTitleBar, sidebarExpanded, toolbarWidth],
+  );
+
+  return (
+    <>
+      {!sidebarExpanded && <WindowToolbar />}
+      <V1Sidebar
+        topBarSlot={<WindowToolbar inline />}
+        footerSlot={<UpdateRailEntry />}
+      />
+      <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
+      <div className="flex flex-1 min-w-0 flex-col">
+        <WindowTitleBarProvider value={titleBar}>
+          <MainCanvas railMounted showWorkspaceLoading={!slug} v1>
+            <NavigationProgress />
+            <WorkspaceTrialNotices />
+            <TabContent />
+            <UpdatePromptCornerCard />
+            <StarPrompt />
+            <WhatsNewDeck />
+          </MainCanvas>
+        </WindowTitleBarProvider>
+      </div>
+    </>
   );
 }
 
@@ -544,10 +594,11 @@ export function DesktopShell() {
   // the tab router can mount WorkspaceRouteLayout, which is what populates
   // the singleton in the first place.
   const { data: workspaces = [] } = useQuery(workspaceListOptions());
-  const slug =
-    currentSlug && workspaces.some((w) => w.slug === currentSlug)
-      ? currentSlug
-      : null;
+  const activeWorkspace = currentSlug
+    ? (workspaces.find((w) => w.slug === currentSlug) ?? null)
+    : null;
+  const slug = activeWorkspace ? activeWorkspace.slug : null;
+  const v1Enabled = activeWorkspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
 
   return (
@@ -582,7 +633,7 @@ export function DesktopShell() {
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
             <UpdatePromptProvider>
-              <AppShellProvider renderedPathname={renderedPathname}>
+              <AppShellProvider renderedPathname={renderedPathname} v1Enabled={v1Enabled}>
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
                   {slug && (
@@ -592,37 +643,43 @@ export function DesktopShell() {
                     />
                   )}
                   {slug && <DesktopTrayTasksBridge slug={slug} />}
-                  {slug && <WindowToolbar />}
-                  {slug && (
-                    <AppRail
-                      topSlot={<RailTopSpacer />}
-                      footerSlot={<UpdateRailEntry />}
-                      // The card starts right under the top bar; 10px centres
-                      // the 28px workspace tile on the card's 48px header band.
-                      className="hidden pt-[10px] md:flex"
-                    />
+                  {slug && v1Enabled ? (
+                    <DesktopV1ShellBody slug={slug} />
+                  ) : (
+                    <>
+                      {slug && <WindowToolbar />}
+                      {slug && (
+                        <AppRail
+                          topSlot={<RailTopSpacer />}
+                          footerSlot={<UpdateRailEntry />}
+                          // The card starts right under the top bar; 10px centres
+                          // the 28px workspace tile on the card's 48px header band.
+                          className="hidden pt-[10px] md:flex"
+                        />
+                      )}
+                      {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
+                      {/* Right side: header + content card */}
+                      <div className="flex flex-1 min-w-0 flex-col">
+                        <MainTopBar railMounted={Boolean(slug)} />
+                        <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
+                          {/* Same indicator, same anchor as web: DashboardLayout puts
+                              it at the top of the content column, and this is
+                              desktop's equivalent relative/overflow-hidden box.
+                              Desktop used to have no navigation feedback at all — a
+                              click just froze until the destination committed
+                              (MUL-6404). */}
+                          <NavigationProgress />
+                          {slug && <WorkspaceTrialNotices />}
+                          <TabContent />
+                          {slug && <FloatingChat />}
+                          {slug && <UpdatePromptCornerCard />}
+                          {slug && <StarPrompt />}
+                          {slug && <WhatsNewDeck />}
+                        </MainCanvas>
+                        {slug && <AppBottomBar />}
+                      </div>
+                    </>
                   )}
-                  {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
-                  {/* Right side: header + content card */}
-                  <div className="flex flex-1 min-w-0 flex-col">
-                    <MainTopBar railMounted={Boolean(slug)} />
-                    <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
-                      {/* Same indicator, same anchor as web: DashboardLayout puts
-                          it at the top of the content column, and this is
-                          desktop's equivalent relative/overflow-hidden box.
-                          Desktop used to have no navigation feedback at all — a
-                          click just froze until the destination committed
-                          (MUL-6404). */}
-                      <NavigationProgress />
-                      {slug && <WorkspaceTrialNotices />}
-                      <TabContent />
-                      {slug && <FloatingChat />}
-                      {slug && <UpdatePromptCornerCard />}
-                      {slug && <StarPrompt />}
-                      {slug && <WhatsNewDeck />}
-                    </MainCanvas>
-                    {slug && <AppBottomBar />}
-                  </div>
                 </ShellRouteDataPrefetch>
               </AppShellProvider>
             </UpdatePromptProvider>

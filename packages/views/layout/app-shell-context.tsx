@@ -20,6 +20,8 @@ const PEEK_CLOSE_DELAY_MS = 200;
 
 interface AppShellContextValue {
   space: AppSpaceId | null;
+  /** True when the active workspace runs the Multica 1.0 single-sidebar shell. */
+  v1Enabled: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
   hasPanel: boolean;
   /**
@@ -53,6 +55,7 @@ const AppShellContext = createContext<AppShellContextValue | null>(null);
 
 export function AppShellProvider({
   renderedPathname,
+  v1Enabled = false,
   children,
 }: {
   /**
@@ -62,6 +65,7 @@ export function AppShellProvider({
    * space's layout.
    */
   renderedPathname?: string | null;
+  v1Enabled?: boolean;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
@@ -143,19 +147,20 @@ export function AppShellProvider({
   // One toggle for the whole nav: whatever the current space shows decides
   // the direction, and the panel and every list column follow it together.
   const toggleNav = useCallback(() => {
-    if (isCompact || !setSidebarOpen) {
+    if (v1Enabled || isCompact || !setSidebarOpen) {
       toggleSidebar?.();
       return;
     }
     const collapse = usesListColumn ? !listCollapsed : sidebarOpen;
     setSidebarOpen(!collapse);
     setListCollapsed(collapse);
-  }, [isCompact, listCollapsed, setSidebarOpen, sidebarOpen, toggleSidebar, usesListColumn]);
-  const navCollapsed = !isCompact && (usesListColumn ? listCollapsed : !sidebarOpen);
+  }, [v1Enabled, isCompact, listCollapsed, setSidebarOpen, sidebarOpen, toggleSidebar, usesListColumn]);
+  const navCollapsed = !isCompact && (v1Enabled ? !sidebarOpen : usesListColumn ? listCollapsed : !sidebarOpen);
 
   const value = useMemo<AppShellContextValue>(
     () => ({
       space,
+      v1Enabled,
       hasPanel,
       listCollapsed,
       setListCollapsed,
@@ -170,6 +175,7 @@ export function AppShellProvider({
     }),
     [
       space,
+      v1Enabled,
       hasPanel,
       listCollapsed,
       toggleNav,

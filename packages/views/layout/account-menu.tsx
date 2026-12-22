@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
+  ChevronsUpDown,
   Download,
   History,
   Keyboard,
@@ -83,7 +84,13 @@ function ExternalItem({ href, icon, label }: { href: string; icon: React.ReactNo
 }
 
 /** The signed-in user's menu at the foot of the rail. */
-export function AccountMenu() {
+export function AccountMenu({
+  variant = "icon",
+  className,
+}: {
+  variant?: "icon" | "row";
+  className?: string;
+} = {}) {
   const { t, i18n } = useT("layout");
   const user = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
@@ -130,17 +137,33 @@ export function AccountMenu() {
         }
       }}
     >
-      <TooltipHint label={t(($) => $.account.trigger)} side="right">
+      {variant === "row" ? (
         <DropdownMenuTrigger
           aria-label={t(($) => $.account.trigger)}
-          className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full")}
+          className={cn(
+            "flex h-9 w-full min-w-0 cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+            className,
+          )}
         >
           {avatar("md")}
+          <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
+            {name}
+          </span>
+          <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
         </DropdownMenuTrigger>
-      </TooltipHint>
+      ) : (
+        <TooltipHint label={t(($) => $.account.trigger)} side="right">
+          <DropdownMenuTrigger
+            aria-label={t(($) => $.account.trigger)}
+            className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full", className)}
+          >
+            {avatar("md")}
+          </DropdownMenuTrigger>
+        </TooltipHint>
+      )}
       <DropdownMenuContent
-        side="right"
-        align="end"
+        side={variant === "row" ? "top" : "right"}
+        align={variant === "row" ? "start" : "end"}
         sideOffset={8}
         className={cn("w-64", arriving && "account-language-arrival")}
       >

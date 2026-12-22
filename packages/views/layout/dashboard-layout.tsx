@@ -1,7 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
+import { cn } from "@multica/ui/lib/utils";
 import { WorkspaceTrialNotices } from "../billing/trial-notices";
 import { AppearanceSync } from "../common/appearance-sync";
 import { ModalRegistry } from "../modals/registry";
@@ -14,6 +17,7 @@ import { DashboardGuard } from "./dashboard-guard";
 import { NavigationProgress } from "./navigation-progress";
 import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
+import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
@@ -35,12 +39,65 @@ interface DashboardLayoutProps {
  * the whole window. Desktop builds the same card in its own layout, under the
  * tab bar.
  */
-export function AppShellCard({ children }: { children: ReactNode }) {
+export function AppShellCard({
+  children,
+  v1 = false,
+}: {
+  children: ReactNode;
+  v1?: boolean;
+}) {
+  const { open, isCompact } = useSidebar();
   return (
-    <main data-mc="page" className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:pointer-coarse:mb-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border">
-      <SpacePanel />
+    <main
+      data-mc="page"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border",
+        v1 ? cn("md:mb-2", !open && !isCompact && "md:ml-2") : "md:pointer-coarse:mb-2",
+      )}
+    >
+      {!v1 && <SpacePanel />}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </main>
+  );
+}
+
+function DashboardShellBody({
+  children,
+  extra,
+}: {
+  children: ReactNode;
+  extra?: ReactNode;
+}) {
+  const v1Enabled = useCurrentWorkspace()?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  return (
+    <AppShellProvider v1Enabled={v1Enabled}>
+      <ShellRouteDataPrefetch>
+        <GlobalShortcuts />
+        <WorkspacePresencePrefetch />
+        {v1Enabled ? (
+          <>
+            <V1Sidebar />
+            <V1CompactNavSheet />
+          </>
+        ) : (
+          <>
+            <AppRail className="hidden md:flex" />
+            <CompactNavSheet />
+          </>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <AppShellCard v1={v1Enabled}>
+            <NavigationProgress />
+            <WorkspaceTrialNotices />
+            {children}
+            <ModalRegistry />
+            <SourceBackfillModal />
+            {extra}
+          </AppShellCard>
+          {!v1Enabled && <AppBottomBar />}
+        </div>
+      </ShellRouteDataPrefetch>
+    </AppShellProvider>
   );
 }
 
@@ -71,25 +128,7 @@ export function DashboardLayout({
           data-app-shell=""
           className="h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)] md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]"
         >
-          <AppShellProvider>
-            <ShellRouteDataPrefetch>
-              <GlobalShortcuts />
-              <WorkspacePresencePrefetch />
-              <AppRail className="hidden md:flex" />
-              <CompactNavSheet />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <AppShellCard>
-                  <NavigationProgress />
-                  <WorkspaceTrialNotices />
-                  {children}
-                  <ModalRegistry />
-                  <SourceBackfillModal />
-                  {extra}
-                </AppShellCard>
-                <AppBottomBar />
-              </div>
-            </ShellRouteDataPrefetch>
-          </AppShellProvider>
+          <DashboardShellBody extra={extra}>{children}</DashboardShellBody>
         </SidebarProvider>
       </DashboardGuard>
     </>

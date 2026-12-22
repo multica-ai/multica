@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { motion } from "motion/react";
 import { Lock, Search, X } from "@multica/ui/icons";
 import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
@@ -152,6 +153,7 @@ export function SettingsPage({
   const isGuest = role === "guest";
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
+  const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const listCollapsed = useListColumnCollapsed();
   const { groups, tabs, tabByValue } = useVisibleSettingsTabs({
     isGuest,
@@ -334,7 +336,9 @@ export function SettingsPage({
       <ListColumn
         collapsed={listCollapsed}
         // Below md the navigation stacks above the content as a select.
-        className="max-md:h-auto max-md:w-full"
+        // Under Multica 1.0 the single outer V1Sidebar transforms in place into
+        // the Settings sidebar on md+, so hide the inner ListColumn there.
+        className={cn("max-md:h-auto max-md:w-full", v1Enabled && "md:hidden")}
         innerClassName="border-surface-border max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b"
       >
         <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />} />
@@ -450,7 +454,7 @@ export function SettingsPage({
       >
         <PageHeader
           className="group/settings-header"
-          leading={listCollapsed ? <CollapsedNavTrigger /> : false}
+          leading={v1Enabled || listCollapsed ? <CollapsedNavTrigger /> : false}
         >
           <div className={SETTINGS_HEADER_RAIL}>
             <div className="flex min-w-0 flex-1 items-center gap-2">
