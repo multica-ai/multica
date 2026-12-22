@@ -127,20 +127,29 @@ describe("HandoffFoldGroup", () => {
   };
 
   function mockHeights(bodyHeight = 160, foldBarHeight = 55, collapseBarHeight = 33) {
+    const expandedHeight = collapseBarHeight + bodyHeight;
     return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
       let height = 0;
-      if (this.hasAttribute("data-handoff-fold-group") && this.getAttribute("data-handoff-phase") === "folded") {
+      if (this.hasAttribute("data-handoff-fold-group")) {
+        const inlineH = Number.parseFloat(this.style.height);
+        if (Number.isFinite(inlineH)) {
+          height = inlineH;
+        } else {
+          const phase = this.getAttribute("data-handoff-phase");
+          height = phase === "folded" ? foldBarHeight : expandedHeight;
+        }
+      } else if (
+        this.hasAttribute("data-handoff-fold-layer") ||
+        this.hasAttribute("data-handoff-fold-bar")
+      ) {
         height = foldBarHeight;
-      } else if (this.hasAttribute("data-handoff-fold-bar")) {
-        height = foldBarHeight;
-      } else if (this.querySelector?.("[data-handoff-collapse-bar]") && !this.hasAttribute("data-handoff-fold-group")) {
+      } else if (this.hasAttribute("data-handoff-expanded-layer")) {
+        height = expandedHeight;
+      } else if (this.hasAttribute("data-handoff-collapse-bar")) {
         height = collapseBarHeight;
       } else if (this.hasAttribute("data-handoff-fold-body")) {
-        const inlineH = Number.parseFloat(this.style.height);
-        height = Number.isFinite(inlineH) ? inlineH : bodyHeight;
-      } else if (this.parentElement?.hasAttribute("data-handoff-fold-body")) {
         height = bodyHeight;
       }
       return {
@@ -164,8 +173,8 @@ describe("HandoffFoldGroup", () => {
     useAppearanceStore.setState({ reduceMotion: false });
   });
 
-  it("mounts children lazily while folded and transitions expanding -> expanded on transitionend", () => {
-    mockHeights(180);
+  it("mounts children lazily while folded and crossfades expanding -> expanded on group height transitionend", () => {
+    mockHeights(180, 55, 33);
     const renderChildren = vi.fn(({ forceVisible }: { forceVisible: boolean }) => (
       <div data-testid="handoff-reply" data-force-visible={String(forceVisible)}>
         Reply body
@@ -200,9 +209,13 @@ describe("HandoffFoldGroup", () => {
     );
 
     const group = container.querySelector("[data-handoff-fold-group]") as HTMLElement;
-    const body = container.querySelector("[data-handoff-fold-body]") as HTMLElement;
+    const foldLayer = container.querySelector("[data-handoff-fold-layer]") as HTMLElement;
+    const expandedLayer = container.querySelector("[data-handoff-expanded-layer]") as HTMLElement;
     expect(group.getAttribute("data-handoff-phase")).toBe("expanding");
-    expect(body.style.height).toBe("180px");
+    expect(group.style.height).toBe("213px");
+    expect(foldLayer.hasAttribute("inert")).toBe(true);
+    expect(foldLayer.style.opacity).toBe("0");
+    expect(expandedLayer.style.opacity).toBe("1");
     expect(screen.getByTestId("handoff-reply").getAttribute("data-force-visible")).toBe("true");
 
     // Unrelated parent re-render mid-expand must NOT restart or lose target height
@@ -217,18 +230,27 @@ describe("HandoffFoldGroup", () => {
       </HandoffFoldGroup>,
     );
     expect(group.getAttribute("data-handoff-phase")).toBe("expanding");
-    expect(body.style.height).toBe("180px");
+    expect(group.style.height).toBe("213px");
 
-    // Settle on height transitionend
+    // Bubbled opacity transitionend from child layers must NOT prematurely settle
+    const childTe = new Event("transitionend", { bubbles: true });
+    Object.defineProperty(childTe, "propertyName", { value: "opacity" });
+    fireEvent(foldLayer, childTe);
+    expect(group.getAttribute("data-handoff-phase")).toBe("expanding");
+
+    // Settle on outer group's height transitionend
     const te = new Event("transitionend", { bubbles: true });
     Object.defineProperty(te, "propertyName", { value: "height" });
-    fireEvent(body, te);
+    fireEvent(group, te);
     expect(group.getAttribute("data-handoff-phase")).toBe("expanded");
-    expect(body.style.height).toBe("");
+    expect(group.style.height).toBe("");
+    expect(container.querySelector("[data-handoff-fold-layer]")).toBeNull();
   });
 
-  it("keeps replies mounted and inert during collapsing (zero blank void) until transitionend", () => {
-    mockHeights(180);
+  it("crossfades directly into the live-measured folded bar during collapsing (no post-collapse pop)", () => {
+    // Use a non-default foldBarHeight (62px) and start mounted expanded so
+    // collapse must measure the live HandoffFoldBar instead of a hardcoded constant.
+    mockHeights(180, 62, 33);
     const { container, rerender } = render(
       <HandoffFoldGroup
         expanded={true}
@@ -248,7 +270,8 @@ describe("HandoffFoldGroup", () => {
     expect(container.querySelector("[data-handoff-fold-group]")?.getAttribute("data-handoff-phase")).toBe("expanded");
     expect(screen.getByTestId("handoff-reply").getAttribute("data-force-visible")).toBe("false");
 
-    // Collapse: replies MUST remain mounted & inert while animating down to restOverlapH (55 - 33 = 22px)
+    // Collapse: both layers crossfade simultaneously while group height shrinks
+    // directly to the live-measured fold bar height (62px), keeping replies mounted & inert.
     rerender(
       <HandoffFoldGroup
         expanded={false}
@@ -261,14 +284,17 @@ describe("HandoffFoldGroup", () => {
     );
 
     const group = container.querySelector("[data-handoff-fold-group]") as HTMLElement;
-    const body = container.querySelector("[data-handoff-fold-body]") as HTMLElement;
+    const foldLayer = container.querySelector("[data-handoff-fold-layer]") as HTMLElement;
+    const expandedLayer = container.querySelector("[data-handoff-expanded-layer]") as HTMLElement;
     expect(group.getAttribute("data-handoff-phase")).toBe("collapsing");
     expect(screen.getByTestId("handoff-reply")).toBeTruthy();
-    expect(body.hasAttribute("inert")).toBe(true);
-    expect(body.style.height).toBe("22px");
-    expect(body.style.opacity).toBe("0");
+    expect(expandedLayer.hasAttribute("inert")).toBe(true);
+    expect(expandedLayer.style.opacity).toBe("0");
+    expect(foldLayer.hasAttribute("inert")).toBe(false);
+    expect(foldLayer.style.opacity).toBe("1");
+    expect(group.style.height).toBe("62px");
 
-    // Clicking the collapse bar mid-collapse interrupts and requests re-expand
+    // Clicking the live fold bar mid-collapse interrupts and requests re-expand
     const onExpand = vi.fn();
     rerender(
       <HandoffFoldGroup
@@ -280,17 +306,17 @@ describe("HandoffFoldGroup", () => {
         {() => <div data-testid="handoff-reply">Reply body</div>}
       </HandoffFoldGroup>,
     );
-    fireEvent.click(container.querySelector("[data-handoff-collapse-bar]") as HTMLElement);
+    fireEvent.click(container.querySelector("[data-handoff-fold-bar] button") as HTMLElement);
     expect(onExpand).toHaveBeenCalledTimes(1);
 
-    // Settle collapse on transitionend -> unmounts body and restores folded bar
-    // without clearing the collapsed inline clip prior to unmount (prevents 1-frame flash).
+    // Settle collapse on group height transitionend -> unmounts expanded layer and clears inline styles
     const te = new Event("transitionend", { bubbles: true });
     Object.defineProperty(te, "propertyName", { value: "height" });
-    fireEvent(body, te);
-    expect(body.style.height).toBe("22px");
-    expect(container.querySelector("[data-handoff-fold-group]")?.getAttribute("data-handoff-phase")).toBe("folded");
+    fireEvent(group, te);
+    expect(group.getAttribute("data-handoff-phase")).toBe("folded");
+    expect(group.style.height).toBe("");
     expect(screen.queryByTestId("handoff-reply")).toBeNull();
+    expect(container.querySelector("[data-handoff-fold-bar]")).toBeTruthy();
   });
 
   it("lands immediately with zero transition phases when reduced motion is enabled", () => {

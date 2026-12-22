@@ -193,6 +193,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 登录从这个智能体的下一次运行开始生效，那次运行开始前会从登录目录取回这份登录；当前这次运行用不上。如果想改用你自己的登录文件，在智能体的环境变量里把 `CURSOR_MCP_AUTH_SOURCE` 设为某个 `mcp-auth.json` 的绝对路径，或包含它的 Cursor 项目目录；它优先于按智能体保留的文件。同一个智能体的两次运行如果恰好同时刷新同一个 token，仍可能把对方挤下线，出现时重新登录即可。
 
+### Codex 的 MCP 登录 [#codex-mcp-login]
+
+Codex 把 MCP 的 OAuth 登录存在哪里，取决于运行时所在电脑：
+
+- **系统钥匙串**（macOS，以及有钥匙串服务的 Linux）：只要服务的名称和 URL 与你自己 Codex 里的一致，运行就会使用同一份登录。登录一次，这台电脑上的所有 Codex 智能体都能用。
+- **文件**（Windows、没有钥匙串服务的 Linux，或在 Codex 配置里设了 `mcp_oauth_credentials_store = "file"`）：Codex 把登录绑定在一个 Codex 主目录上，而每次运行都有自己的主目录。因此 daemon 会在工作区根目录的 `.codex-mcp-auth/<agent-id>/` 下为每个 Codex 智能体保留一份登录，由它的所有运行共用。你在自己 Codex 里完成的登录不会带过来。这个文件没有加密，能读取它的人都能使用这份登录；在 Windows 上，你自己 Codex 里的登录仍会加密。
+
+两种情况下，其他成员触发的运行也会使用这份登录。
+
+如果智能体配置里的某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令，例如：
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+登录从这个智能体的下一次运行开始生效，当前这次运行用不上。电脑上没有浏览器时，加上 `--no-browser`。要退出登录，把同一条命令里的 `login` 换成 `logout`。在 Windows 上，如果 Codex 配置里设了 `mcp_oauth_credentials_store = "keyring"`，运行无法共用登录，请删掉这项设置或改成 `"auto"`。
+
 ## 清理与保留 [#cleanup]
 
 守护进程启动约 30 秒后清理一次，之后每 2 小时一次。正在执行的运行用到的目录不会被清理。`multica daemon disk-usage` 可以按工作区或按运行查看占用。下文的时长都是默认值，对应的 `MULTICA_GC_*` 变量见[环境变量](/environment-variables#gc)。
@@ -254,6 +271,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 | Hermes 会话记录 | Multica 配置目录（默认 `~/.multica`，命名 profile 为 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用后删除 |
 | Hermes 记忆（每个智能体一份） | 同一目录下的 `hermes-state/` | 90 天未使用后删除 |
 | Cursor 的 MCP 登录（每个智能体一份） | 同一目录下的 `cursor-mcp-auth/` | 保留 |
+| Codex 的 MCP 登录（每个智能体一份） | 工作区根目录下的 `.codex-mcp-auth/` | 保留 |
 | 每次运行的私有临时目录（`TMPDIR`） | 系统临时目录下的 `multica-task-*` | 运行结束后删除，守护进程被强制结束时由之后的清理补删 |
 
 Hermes 在任务和聊天中的运行会将会话持久目录作为隔离的 `HERMES_HOME`，`state.db` 及其 SQLite 日志文件均为目录内的普通文件。这个布局同时支持旧版进程内 ACP 和新版由 Gateway 执行的 ACP。已有会话记录会直接复用，旧运行目录中的会话历史会在下次运行前迁移。
@@ -289,7 +307,7 @@ Multica 将守护进程用户的 `hooks.json`（最大 32 MiB）复制到任务�
 在机器页面的**运行时**列表中，每一行都会显示当前的可见范围，所有者可以直接点击行上的可见范围图标在**私有**、**公开**和**指定成员**之间切换，也可以在运行时详情页修改。只想开放给部分成员时，在列表或运行时详情中选择**指定成员**，勾选一位或多位工作区成员，然后**保存**。这些成员可以选择该运行时并在上面创建智能体。只有所有者能修改名单；在名单上不代表可以重命名、删除或管理这条运行时。
 
 <Callout type="info">
-**Multica Cloud**：共享给**指定成员**需要 Business 套餐。没有 Business 时，已有名单照常生效，也可以移除成员或把运行时改为**私有**或**公开**，但不能加人。见[套餐与计费](/billing#business-features)。
+**Multica Cloud**：共享给**指定成员**需要 Business 或 Scale 套餐。没有这两个套餐时，已有名单照常生效，也可以移除成员或把运行时改为**私有**或**公开**，但不能加人。见[套餐与计费](/billing#business-features)。
 </Callout>
 
 在顶层的**运行时**页面中，也可以打开机器行的 **⋯** 菜单（或右键点击该行），选择**在新标签页打开**，或在**运行时设置**分组下直接进入该机器任一运行时的设置页，无需先打开机器页（尚未生成设置页的待注册自定义运行时不会显示；已连接的 Qoder Cloud Agents 行仅提供**在新标签页打开**）。
@@ -433,6 +451,8 @@ Qoder Cloud Agents 通过远端会话执行分配的任务。Multica 服务端�
 ### 运行方式
 
 超出并发上限的任务会排队等待。同一任务的后续运行会在上一会话空闲时继续使用该 Qoder 会话。智能体可以设置默认仓库，在任务所属项目未绑定仓库时使用。智能体会被要求以任务标识命名分支，并在 PR 标题前加上任务标识，以便 PR 自动关联到任务。
+
+删除任务或聊天时，会归档其运行创建过的 Qoder 会话；服务端异步执行清理，并在出现临时故障时重试。
 
 首版支持任务运行、聊天、担任小队队长、通过智能体创建任务、进度同步、取消和基于持久化记录的恢复。模型、工具和 skill 在 Qoder 中配置。任务和聊天消息里的附件和图片会交给远端会话，包括 PDF 和 Office 文档，每个文件不超过 5 MB；更大的文件不会传过去，智能体只知道有这些文件。聊天中智能体用 DeliverArtifacts 交付的文件（每个不超过 10 MB）会作为附件随回复发出。暂不支持本地目录，也不支持从 Multica 创建远端 Qoder Cloud Agents 智能体。运行时页面分别展示远端运行时和电脑。
 

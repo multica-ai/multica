@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueListOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
 import type { Issue, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import common from "../../locales/en/common.json";
@@ -89,9 +89,11 @@ vi.mock("../../issues/components/issue-detail", () => ({
   IssueDetail: ({
     issueId,
     leadingAction,
+    trailingActions,
   }: {
     issueId: string;
     leadingAction?: ReactNode;
+    trailingActions?: ReactNode;
   }) => {
     useEffect(() => {
       detailMounts(issueId);
@@ -99,6 +101,7 @@ vi.mock("../../issues/components/issue-detail", () => ({
     return (
       <div data-testid="workbench-detail-body" data-issue-id={issueId}>
         {leadingAction}
+        {trailingActions}
         <CurrentIssueRenderContextProvider value={{ id: issueId, identifier: "DEV-26" }}>
           <IssuePeekAnchorScope scope="detail">
             <IssueMentionCard issueId={issueId} fallbackLabel="DEV-26" anchorKey="0" />
@@ -228,7 +231,7 @@ function renderWorkbench(options?: {
     </QueryClientProvider>
   );
   const rendered = render(ui());
-  return { ...rendered, rerenderWorkbench: () => rendered.rerender(ui()) };
+  return { ...rendered, qc, rerenderWorkbench: () => rendered.rerender(ui()) };
 }
 
 describe("ProjectWorkbench single-point mention highlight", () => {
@@ -401,5 +404,26 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     // Clicking Back-to-Chat switches back to Chat cleanly.
     fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
     expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("renders the Open full page link from the issue detail cache when the peeked issue is outside the list cache", () => {
+    const { qc } = renderWorkbench();
+    // Clear the list cache so issue-26 is only present in the detail cache.
+    act(() => {
+      qc.setQueryData(issueListOptions("ws-1").queryKey, { byStatus: {} });
+      qc.setQueryData(issueDetailOptions("ws-1", "issue-26").queryKey, {
+        id: "issue-26",
+        identifier: "DEV-26",
+        title: "Uncached peek issue",
+        project_id: "proj-1",
+      } as unknown as Issue);
+    });
+
+    const chatPane = screen.getByTestId("mock-chat-pane");
+    const [chip1] = Array.from(chatPane.querySelectorAll("a.issue-mention"));
+    fireEvent.click(chip1!);
+
+    const fullPageLink = screen.getByRole("link", { name: projects.workbench.open_full_page });
+    expect(fullPageLink).toHaveAttribute("href", "/dev/issues/DEV-26");
   });
 });

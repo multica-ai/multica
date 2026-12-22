@@ -192,6 +192,23 @@ Both commands run in a login folder kept next to the agent's login file, so they
 
 The login applies from the agent's next run, which collects it from the login folder before it starts; the current run does not pick it up. To use a login file of your own instead, set `CURSOR_MCP_AUTH_SOURCE` in the agent's environment variables to an absolute path to an `mcp-auth.json` or the Cursor project directory containing it; it takes priority over the per-agent file. Two runs of one agent that refresh the same token at the same moment can still sign each other out; log in again if that happens.
 
+### Codex MCP logins [#codex-mcp-login]
+
+Where Codex keeps an MCP OAuth login depends on the runtime's computer:
+
+- **System keychain** (macOS, and Linux with a keyring): runs use the same login as your own Codex when the server has the same name and URL in both. One login covers every Codex agent on that computer.
+- **File** (Windows, Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is not encrypted, so anyone who can read it can use the login; on Windows, your own Codex keeps encrypting its logins.
+
+Either way, runs that other members trigger use the login too.
+
+If a server in the agent's configuration still needs a login, the run's transcript says which one and gives the command to run on the runtime's computer, for example:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+The login applies from the agent's next run; the current run does not pick it up. Add `--no-browser` on a computer without a browser. To log out, run the same command with `logout` instead of `login`. On Windows, `mcp_oauth_credentials_store = "keyring"` in your Codex configuration prevents runs from sharing a login; remove it or set it to `"auto"`.
+
 ## Cleanup and retention [#cleanup]
 
 The daemon runs its first cleanup about 30 seconds after starting, then every 2 hours. Directories in use by a running run are never cleaned. `multica daemon disk-usage` shows usage per workspace or per run. The durations below are defaults; the matching `MULTICA_GC_*` variables are in [Environment variables](/environment-variables#gc).
@@ -253,6 +270,7 @@ On Linux and macOS, the daemon recognizes a run's processes by the runtime's pro
 | Hermes session records | `hermes-sessions/` in the Multica config directory (default `~/.multica`; `~/.multica/profiles/<name>` for a named profile) | Removed after 14 days unused |
 | Hermes memory (one per agent) | `hermes-state/` in the same directory | Removed after 90 days unused |
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |
+| Codex MCP logins (one per agent) | `.codex-mcp-auth/` in the workspaces root | Kept |
 | Each run's private temporary directory (`TMPDIR`) | `multica-task-*` in the system temp directory | Removed when the run ends; if the daemon was killed, a later cleanup removes it |
 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.
@@ -288,7 +306,7 @@ Only the owner can make it **public**. Workspace admins can rename or delete a r
 On a machine's page, every row in its **Runtimes** list shows its current visibility. The owner can switch between **Private**, **Public**, and **Specific members** directly from the visibility control on that row, or from the runtime's detail page. To share with selected people, choose **Specific members…** from the list (or **Members** on the detail page), pick one or more workspace members, and **Save**. Those members can select the runtime and create agents on it. Only the owner can change the list, and being on it does not let anyone rename, delete, or administer the runtime.
 
 <Callout type="info">
-**Multica Cloud**: sharing with **Specific members** requires the Business plan. Without Business, existing lists keep working and you can remove members or make the runtime **Private** or **Public**, but you can't add members. See [Plans and billing](/billing#business-features).
+**Multica Cloud**: sharing with **Specific members** requires the Business or Scale plan. Without either, existing lists keep working and you can remove members or make the runtime **Private** or **Public**, but you can't add members. See [Plans and billing](/billing#business-features).
 </Callout>
 
 From the **Runtimes** page itself, open a machine row's **⋯** menu (or right-click the row) to **Open in new tab** or jump straight to any runtime's settings page under **Runtime settings** without going through the machine page first (pending custom runtimes without a settings page yet are omitted; connected Qoder Cloud Agents rows offer only **Open in new tab**).
@@ -432,6 +450,8 @@ On the Qoder Cloud Agents page, administrators can edit the connection and repos
 ### How runs work
 
 Runs beyond the concurrency limit wait in the queue. A follow-up on the same issue continues the agent's previous Qoder session when it is idle. An agent can set a default repository, used when the issue's project has none. The agent is asked to push a branch named after the issue identifier and to prefix the pull request title with it, so the pull request is linked to the issue.
+
+Deleting an issue or chat archives the Qoder sessions its runs created; the server performs this cleanup asynchronously and retries transient failures.
 
 This first version supports issue runs, chat, squad leaders, creating issues with an agent, progress reporting, cancellation, and recovery from a persisted run journal. Configure models, tools, and skills in Qoder. Files and images attached to issues and chat messages reach the session, PDFs and Office documents included, up to 5 MB per file; larger files are not passed on, and the agent is told they exist. Local directories and creating agents in Qoder Cloud Agents from Multica are not supported. The Runtimes page separates remote runtimes from connected computers. In chat, files the agent delivers with DeliverArtifacts, up to 10 MB each, are attached to its reply.
 

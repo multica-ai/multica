@@ -56,7 +56,6 @@ const motionAllowlist = new Set([
   "packages/views/voice/voice-ui.tsx:duration-75",
   "packages/views/settings/components/voice-input-tab.tsx:duration-75",
   // One-shot scroll-to-target attention flash decay (500-700ms fade out).
-  "packages/views/issues/components/comment-highlight.ts:duration-500",
   "packages/views/agents/components/agent-detail-inspector.tsx:duration-500",
   "packages/views/settings/components/channels-tab.tsx:duration-700",
   "packages/views/settings/components/settings-layout.tsx:duration-700",

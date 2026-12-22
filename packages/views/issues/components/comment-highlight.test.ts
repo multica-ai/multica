@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  COMMENT_HIGHLIGHT_DURATION_MS,
   commentHighlightBlockClass,
   commentHighlightCardClass,
   commentHighlightClass,
@@ -9,7 +10,22 @@ import {
 } from "./comment-highlight";
 
 describe("comment-highlight", () => {
-  it("renders the card hairline border as an inset overlay so sticky headers never break corner arcs", () => {
+  it("uses a crisp 1000ms hold and on-ladder 150ms/260ms opacity transitions", () => {
+    expect(COMMENT_HIGHLIGHT_DURATION_MS).toBe(1000);
+    for (const cls of [
+      commentHighlightClass,
+      commentHighlightStandaloneClass,
+      commentHighlightQuietRowClass,
+    ]) {
+      expect(cls).toContain("data-[comment-highlighted=true]:before:duration-150");
+      expect(cls).toContain("before:duration-260");
+      expect(cls).not.toContain("before:duration-500");
+      expect(cls).toContain("motion-reduce:before:transition-none");
+    }
+  });
+
+  it("renders the card hairline border as an inset overlay inside an isolated stacking context", () => {
+    expect(commentHighlightCardClass).toContain("isolate");
     expect(commentHighlightCardClass).toContain("border-0");
     expect(commentHighlightCardClass).toContain("after:rounded-[inherit]");
     expect(commentHighlightCardClass).toContain("after:border-surface-border");
@@ -56,6 +72,7 @@ describe("comment-highlight", () => {
     expect(commentHighlightStandaloneClass).toContain("before:inset-y-[var(--radius-xl)]");
     expect(commentHighlightStandaloneClass).not.toContain("before:rounded-l-xl");
 
+    expect(commentHighlightQuietRowClass).toContain("isolate");
     expect(commentHighlightQuietRowClass).toContain("before:w-0.5");
     expect(commentHighlightQuietRowClass).toContain("before:rounded-full");
     expect(commentHighlightQuietRowClass).toContain("motion-reduce:before:transition-none");

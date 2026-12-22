@@ -15,6 +15,7 @@ import {
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -390,6 +391,55 @@ describe("IssueDetail (comment navigation)", () => {
           hasHighlightedComment(document.getElementById("comment-comment-2")),
         ).toBe(true);
       });
+    });
+
+    it("clears the landed comment highlight after COMMENT_HIGHLIGHT_DURATION_MS", async () => {
+      const client = createTestQueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={client}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.getElementById("comment-comment-2")).not.toBeNull();
+      });
+
+      vi.useFakeTimers();
+      try {
+        rerender(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={client}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+
+        await act(async () => {
+          vi.advanceTimersByTime(16);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(COMMENT_HIGHLIGHT_DURATION_MS - 1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("highlights only the target root comment, not the whole thread", async () => {

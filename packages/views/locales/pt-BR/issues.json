@@ -2372,6 +2372,7 @@
     "ended": "As tarefas aguardadas terminaram",
     "count_one": "Aguardando {{count}} tarefa",
     "count_other": "Aguardando {{count}} tarefas",
+    "marker_label": "Aguarda outras tarefas",
     "marker_title": "Bloqueada por {{count}} tarefas",
     "marker_title_one": "Bloqueada por {{count}} tarefa",
     "marker_title_other": "Bloqueada por {{count}} tarefas",

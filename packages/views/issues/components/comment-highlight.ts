@@ -1,4 +1,11 @@
 /**
+ * How long `data-comment-highlighted="true"` stays active after landing on a
+ * jumped-to comment (includes the 150ms fade-in; followed by the 260ms
+ * fade-out for ~1.26s total visible time).
+ */
+export const COMMENT_HIGHLIGHT_DURATION_MS = 1000;
+
+/**
  * Flush left-border highlight for jumped-to comments (Inbox landing, deep
  * links, quote/rail jumps, and run targets). Directly illuminates the target
  * comment's own left edge with a crisp straight 2px vertical line (never
@@ -7,11 +14,13 @@
  * sticky headers stay clean.
  *
  * Motion: fast 150ms fade-in (`UI_MOTION_DURATION.fast`) when
- * `data-comment-highlighted="true"` turns on, gentle 500ms fade-out when it
- * clears, and instant under reduced motion.
+ * `data-comment-highlighted="true"` turns on, held for
+ * `COMMENT_HIGHLIGHT_DURATION_MS` (1000ms), then crisp 260ms fade-out
+ * (`UI_MOTION_DURATION.narrative`) when it clears, and instant under reduced
+ * motion.
  */
 const COMMENT_HIGHLIGHT_MOTION =
-  "relative before:pointer-events-none before:absolute before:z-11 before:opacity-0 before:transition-opacity before:duration-500 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
+  "relative before:pointer-events-none before:absolute before:z-11 before:opacity-0 before:transition-opacity before:duration-260 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
 
 /** Straight 2px brand-colored left-border line flush on the card's outer left edge. */
 const COMMENT_HIGHLIGHT_LEFT_BORDER =
@@ -24,6 +33,11 @@ const COMMENT_HIGHLIGHT_LEFT_BORDER =
  * letting child rows' `before:left-0` sit directly on the card's outer left
  * edge with zero double-line seam.
  *
+ * `isolate` scopes the card's internal stacking ladder so its `::after`
+ * border (`z-20`), highlight (`z-11`), and sticky bars (`z-10`/`z-20`) never
+ * escape over outer scroll-container chrome such as the sticky composer
+ * (`z-10`) or composer dock, without affecting `position: sticky`.
+ *
  * Layering inside the card:
  *   - `StickyHeaderShell`: `z-10`
  *   - Highlight left border (`::before`): `z-11`
@@ -32,7 +46,7 @@ const COMMENT_HIGHLIGHT_LEFT_BORDER =
  *     all four outer border arcs stay continuous over sticky headers and bars)
  */
 export const commentHighlightCardClass =
-  "relative border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
+  "relative isolate border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
 
 export interface CommentHighlightEdgeOptions {
   /** Row sits at the card's top edge (no collapse bar above it). */
@@ -72,4 +86,4 @@ export const commentHighlightClass = commentHighlightBlockClass({ hasTopDivider:
 export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_LEFT_BORDER} before:inset-y-[var(--radius-xl)]`;
 
 /** Single-line quiet run row inside the timeline activity stream (no card border). */
-export const commentHighlightQuietRowClass = `${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;
+export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;

@@ -2267,6 +2267,7 @@
     "picker_hint": "选择一个必须先结束的任务。",
     "restricted": "{{count}} 个无权查看的前置任务",
     "ended": "等待的任务已结束",
+    "marker_label": "等待前置",
     "marker_title": "被 {{count}} 个任务阻塞",
     "marker_title_other": "被 {{count}} 个任务阻塞",
     "marker_ended": "已结束 {{finished}}/{{total}}",
