@@ -4244,8 +4244,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// agent rather than letting it assume continuity.
 					resp.PriorSessionResumeUnavailable = true
 				}
-				if !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String) &&
-					src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
+				sourceResumeSafe := !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String)
+				if sourceResumeSafe && src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
 					resp.PriorSessionID = src.SessionID.String
 					resumedRunStartedAt = src.StartedAt
 					// The deltas date from the run we actually resume, which on
@@ -4253,6 +4253,28 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// the newest run on the issue. nil unless that run proved it
 					// delivered its prompt to the provider (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
+				} else if sourceResumeSafe && !src.SessionID.Valid && !src.SessionRolloutMissing && task.IssueID.Valid {
+					// The source died before it recorded a session — for example
+					// the provider was unreachable before the agent emitted its
+					// first frame. Its conversation is still the one this run
+					// was continuing, so resume the last resumable session that
+					// predates the source instead of starting a new one and
+					// throwing the context away. The cutoff keeps a parallel or
+					// later run on this issue from hijacking the retry (MUL-4869);
+					// GetLastTaskSession already excludes poisoned and retired
+					// sessions.
+					if prior, perr := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+						AgentID:  task.AgentID,
+						IssueID:  task.IssueID,
+						BeforeAt: src.CreatedAt,
+					}); perr == nil && prior.SessionID.Valid && prior.RuntimeID == task.RuntimeID {
+						resp.PriorSessionID = prior.SessionID.String
+						resumedRunStartedAt = prior.StartedAt
+						resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
+						if !src.WorkDir.Valid && prior.WorkDir.Valid {
+							resp.PriorWorkDir = prior.WorkDir.String
+						}
+					}
 				}
 				// MUL-5305: if the source task withheld its Codex session because
 				// the rollout was missing, this rerun has nothing resumable from it
