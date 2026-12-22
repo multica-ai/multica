@@ -197,7 +197,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Codex が MCP の OAuth ログインを保存する場所は、ランタイムのコンピューターによって異なります。
 
 - **システムのキーチェーン**（macOS、およびキーリングのある Linux）：サーバーの名前と URL が自分の Codex と同じであれば、実行は同じログインを使います。一度ログインすれば、このコンピューター上のすべての Codex エージェントで使えます。
-- **ファイル**（Windows、キーリングのない Linux、または Codex の設定で `mcp_oauth_credentials_store = "file"` を指定した場合）：Codex はログインを 1 つの Codex ホームに結び付けますが、実行はそれぞれ別のホームを持ちます。そのため daemon はワークスペースルートの `.codex-mcp-auth/<agent-id>/` に Codex のエージェントごとのログインを 1 つ保持し、そのエージェントのすべての実行が共有します。自分の Codex で行ったログインは引き継がれません。このファイルは自分の OS ユーザーだけが読み取れますが、暗号化されません。Windows では、Codex 単体の既定は暗号化です。
+- **ファイル**（Windows、キーリングのない Linux、または Codex の設定で `mcp_oauth_credentials_store = "file"` を指定した場合）：Codex はログインを 1 つの Codex ホームに結び付けますが、実行はそれぞれ別のホームを持ちます。そのため daemon はワークスペースルートの `.codex-mcp-auth/<agent-id>/` に Codex のエージェントごとのログインを 1 つ保持し、そのエージェントのすべての実行が共有します。自分の Codex で行ったログインは引き継がれません。このファイルは暗号化されないため、読み取れる人は誰でもこのログインを使えます。Windows では、Codex 単体の既定は暗号化です。
 
 どちらの場合も、他のメンバーが起動した実行もこのログインを使います。
 

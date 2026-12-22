@@ -197,7 +197,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Codex가 MCP OAuth 로그인을 저장하는 위치는 런타임 컴퓨터에 따라 다릅니다.
 
 - **시스템 키체인**(macOS, 키링이 있는 Linux): 서버의 이름과 URL이 내 Codex와 같으면 실행도 같은 로그인을 씁니다. 한 번 로그인하면 이 컴퓨터의 모든 Codex 에이전트가 씁니다.
-- **파일**(Windows, 키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 내 OS 사용자만 읽을 수 있지만 암호화되지 않습니다. Windows에서 Codex 자체의 기본값은 암호화입니다.
+- **파일**(Windows, 키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 암호화되지 않으므로 읽을 수 있는 사람은 누구나 이 로그인을 쓸 수 있습니다. Windows에서 Codex 자체의 기본값은 암호화입니다.
 
 두 경우 모두 다른 멤버가 시작한 실행도 이 로그인을 씁니다.
 

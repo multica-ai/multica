@@ -197,7 +197,7 @@ La connexion s'applique à partir de l'exécution suivante de l'agent, qui la r�
 L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du runtime :
 
 - **Trousseau du système** (macOS, et Linux avec un trousseau) : les exécutions utilisent la même connexion que votre propre Codex si le serveur y a le même nom et la même URL. Une seule connexion suffit pour tous les agents Codex de cet ordinateur.
-- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Seul votre utilisateur système peut lire ce fichier, mais il n'est pas chiffré ; sous Windows, Codex seul le chiffrerait.
+- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion ; sous Windows, Codex seul le chiffrerait.
 
 Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
 

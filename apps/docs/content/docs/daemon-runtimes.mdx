@@ -197,7 +197,7 @@ The login applies from the agent's next run, which collects it from the login fo
 Where Codex keeps an MCP OAuth login depends on the runtime's computer:
 
 - **System keychain** (macOS, and Linux with a keyring): runs use the same login as your own Codex when the server has the same name and URL in both. One login covers every Codex agent on that computer.
-- **File** (Windows, Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is readable only by your OS user but is not encrypted; on Windows, Codex on its own would encrypt it.
+- **File** (Windows, Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is not encrypted, so anyone who can read it can use the login; on Windows, Codex on its own would encrypt it.
 
 Either way, runs that other members trigger use the login too.
 

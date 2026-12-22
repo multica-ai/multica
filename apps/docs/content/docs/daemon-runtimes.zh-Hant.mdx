@@ -198,7 +198,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Codex 把 MCP 的 OAuth 登入存在哪裡，取決於執行環境所在電腦：
 
 - **系統鑰匙圈**（macOS，以及有鑰匙圈服務的 Linux）：只要服務的名稱和 URL 與你自己 Codex 裡的一致，執行就會使用同一份登入。登入一次，這台電腦上的所有 Codex AI 代理都能使用。
-- **檔案**（Windows、沒有鑰匙圈服務的 Linux，或在 Codex 設定裡設了 `mcp_oauth_credentials_store = "file"`）：Codex 把登入綁定在一個 Codex 主目錄上，而每次執行都有自己的主目錄。因此 daemon 會在工作區根目錄的 `.codex-mcp-auth/<agent-id>/` 下為每個 Codex AI 代理保留一份登入，由它的所有執行共用。你在自己 Codex 裡完成的登入不會帶過來。這個檔案只有你的系統使用者能讀取，但沒有加密；在 Windows 上，Codex 自己預設會加密。
+- **檔案**（Windows、沒有鑰匙圈服務的 Linux，或在 Codex 設定裡設了 `mcp_oauth_credentials_store = "file"`）：Codex 把登入綁定在一個 Codex 主目錄上，而每次執行都有自己的主目錄。因此 daemon 會在工作區根目錄的 `.codex-mcp-auth/<agent-id>/` 下為每個 Codex AI 代理保留一份登入，由它的所有執行共用。你在自己 Codex 裡完成的登入不會帶過來。這個檔案沒有加密，能讀取它的人都能使用這份登入；在 Windows 上，Codex 自己預設會加密。
 
 兩種情況下，其他成員觸發的執行也會使用這份登入。
 

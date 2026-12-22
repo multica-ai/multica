@@ -197,7 +197,7 @@ O login passa a valer a partir da próxima execução do agente, que o coleta da
 O local onde o Codex guarda um login OAuth de MCP depende do computador do runtime:
 
 - **Chaveiro do sistema** (macOS, e Linux com um chaveiro): as execuções usam o mesmo login do seu próprio Codex quando o servidor tem o mesmo nome e a mesma URL nos dois. Um único login vale para todos os agentes Codex naquele computador.
-- **Arquivo** (Windows, Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. Só o seu usuário do sistema pode ler o arquivo, mas ele não é criptografado; no Windows, o Codex sozinho o criptografaria.
+- **Arquivo** (Windows, Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. O arquivo não é criptografado, então quem puder lê-lo pode usar o login; no Windows, o Codex sozinho o criptografaria.
 
 Nos dois casos, execuções disparadas por outros membros também usam o login.
 
