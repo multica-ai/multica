@@ -37,7 +37,8 @@ describe("comment-highlight", () => {
     expect(commentHighlightClass).toContain("before:-top-px");
     expect(commentHighlightClass).toContain("before:-bottom-px");
     expect(commentHighlightClass).toContain("before:border");
-    expect(commentHighlightClass).toContain("before:border-brand/85");
+    expect(commentHighlightClass).toContain("before:border-brand/45");
+    expect(commentHighlightClass).toContain("dark:before:border-brand/55");
     expect(commentHighlightClass).not.toContain("before:w-0.5");
     expect(commentHighlightClass).not.toContain("before:rounded-t-card");
     expect(commentHighlightClass).not.toContain("before:rounded-b-card");
@@ -76,7 +77,8 @@ describe("comment-highlight", () => {
     expect(commentHighlightStandaloneClass).toContain("before:inset-0");
     expect(commentHighlightStandaloneClass).toContain("before:rounded-[inherit]");
     expect(commentHighlightStandaloneClass).toContain("before:border");
-    expect(commentHighlightStandaloneClass).toContain("before:border-brand/85");
+    expect(commentHighlightStandaloneClass).toContain("before:border-brand/45");
+    expect(commentHighlightStandaloneClass).toContain("dark:before:border-brand/55");
     expect(commentHighlightStandaloneClass).not.toContain("before:w-0.5");
 
     expect(commentHighlightQuietRowClass).toContain("isolate");
@@ -84,7 +86,8 @@ describe("comment-highlight", () => {
     expect(commentHighlightQuietRowClass).toContain("before:-inset-y-1");
     expect(commentHighlightQuietRowClass).toContain("before:rounded-md");
     expect(commentHighlightQuietRowClass).toContain("before:border");
-    expect(commentHighlightQuietRowClass).toContain("before:border-brand/80");
+    expect(commentHighlightQuietRowClass).toContain("before:border-brand/40");
+    expect(commentHighlightQuietRowClass).toContain("dark:before:border-brand/50");
     expect(commentHighlightQuietRowClass).toContain("motion-reduce:before:transition-none");
   });
 });

@@ -21,9 +21,9 @@ export const COMMENT_HIGHLIGHT_DURATION_MS = 1000;
 const COMMENT_HIGHLIGHT_MOTION =
   "relative before:pointer-events-none before:absolute before:z-21 before:opacity-0 before:transition-opacity before:duration-260 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
 
-/** Crisp 1px brand-colored perimeter outline flush on card edges and dividers. */
+/** Crisp, restrained 1px brand-colored perimeter outline flush on card edges and dividers. */
 const COMMENT_HIGHLIGHT_OUTLINE =
-  `${COMMENT_HIGHLIGHT_MOTION} before:border before:border-brand/85 dark:before:border-brand/90`;
+  `${COMMENT_HIGHLIGHT_MOTION} before:border before:border-brand/45 dark:before:border-brand/55`;
 
 /**
  * Draws the comment card's 1px neutral border as an inset overlay (`::after`)
@@ -95,4 +95,4 @@ export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_OUTLINE} bef
  * border). Draws a compact 1px rounded outline around the row with 0px layout
  * shift.
  */
-export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-inset-x-2 before:-inset-y-1 before:rounded-md before:border before:border-brand/80 dark:before:border-brand/85`;
+export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-inset-x-2 before:-inset-y-1 before:rounded-md before:border before:border-brand/40 dark:before:border-brand/50`;
