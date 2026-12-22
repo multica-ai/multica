@@ -172,13 +172,14 @@
       "empty": "沒有匹配的時區"
     },
     "sticky_comment_bar": {
-      "title": "固定底部評論欄"
+      "title": "固定底部評論欄",
+      "short_hint": "評論輸入框固定於底部"
     },
     "running_agent_reply": {
       "title": "回覆正在執行的 AI 代理時",
       "steer": "插話到當前執行",
       "after_run": "本輪結束後開始",
-      "hint": "只決定預設選項，每條訊息傳送前仍可單獨修改。"
+      "hint": "傳送前仍可逐則切換。"
     },
     "comment_images": {
       "title": "留言中的圖片",
@@ -188,10 +189,11 @@
     },
     "auto_fold_comments": {
       "title": "自動折疊長留言",
-      "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。"
+      "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。",
+      "short_hint": "保持長討論時間軸緊湊"
     },
-    "comments_title": "評論與聊天",
-    "region_title": "語言與地區",
+    "comments_title": "評論與討論",
+    "region_title": "語言與時間",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {
       "field": "欄位",
@@ -201,8 +203,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "預設折疊小隊內部過程評論",
-      "hint": "預設折疊任務評論區中智能體之間的內部交接評論；討論首則、提及成員、決策提問、執行中或失敗紀錄以及最終結論保持展開。"
-    }
+      "hint": "預設折疊任務評論區中智能體之間的內部交接評論；討論首則、提及成員、決策提問、執行中或失敗紀錄以及最終結論保持展開。",
+      "short_hint": "隱藏智能體中間過程"
+    },
+    "chat_agents_title": "對話與智能體",
+    "issues_section_title": "任務",
+    "reset_fields": "恢復預設",
+    "issue_fields_short_hint": "其餘收納於 ⋯ 選單"
   },
   "appearance": {
     "reset": "恢復預設",
@@ -291,7 +298,7 @@
     },
     "own": {
       "title": "製作自己的主題",
-      "description": "在對話或任務裡請任意 AI 代理幫你做一個，從 .zip 或資料夾匯入主題，或從目前主題的副本開始。"
+      "description": "讓智能體產生、匯入 .zip/資料夾，或複製目前主題修改。"
     },
     "tools": {
       "duplicate": "複製「{{name}}」為新主題",
@@ -369,7 +376,7 @@
     },
     "content_width": {
       "title": "頁面寬度",
-      "description": "任務、文件、對話與詳細頁面的內容寬度；窄分欄下會自動收緊留白。",
+      "description": "詳細頁面的閱讀寬度；窄分欄下自動收緊。",
       "standard": "標準",
       "wide": "寬螢幕",
       "full": "鋪滿",
@@ -377,14 +384,14 @@
     },
     "density": {
       "title": "資訊密度",
-      "description": "清單、搜尋結果與側邊欄的行高，以及看板與詳細頁面的間距。",
+      "description": "清單、看板與詳細頁面的行高和間距。",
       "compact": "緊湊",
       "default": "標準",
       "comfortable": "寬鬆"
     },
     "reduce_motion": {
       "title": "減少動態效果",
-      "description": "關閉動畫和轉場。關閉時仍遵循系統設定。"
+      "description": "關閉介面動畫；關閉此項時遵循系統設定。"
     },
     "high_contrast": {
       "title": "提高對比",
@@ -393,7 +400,7 @@
   },
   "shortcuts": {
     "title": "快捷鍵",
-    "description": "點選快捷鍵後按下新組合鍵；僅儲存在本裝置。",
+    "description": "點選快捷鍵後按下新組合鍵。",
     "search_placeholder": "搜尋操作...",
     "reset_all": "恢復預設設定",
     "reset_confirm": {
@@ -721,19 +728,21 @@
       "properties": "屬性",
       "quick_actions": "快捷操作",
       "plugins": "外掛",
-      "mcp": "MCP 伺服器",
+      "mcp": "共享 MCP 工具",
       "billing": "帳單與套餐",
-      "code": "程式碼",
+      "code": "程式碼託管",
       "channels": "訊息渠道",
-      "workflows": "工作流",
+      "workflows": "工作流程與狀態",
       "voice_input": "語音輸入",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "開發者存取",
+      "taxonomy": "標籤與屬性"
     },
     "groups": {
       "personal": "個人",
       "workspace": "工作區",
-      "issues": "任務與工作流",
-      "connections": "連線與擴充套件",
+      "issues": "任務自訂",
+      "connections": "整合",
       "device": "本裝置"
     },
     "navigate": "前往設定頁面",
@@ -920,7 +929,7 @@
     },
     "usage_count": "已使用 {{count}} 次",
     "loading": "正在載入標籤...",
-    "empty": "暫無 {{scope}} 標籤",
+    "empty": "尚無標籤",
     "no_results": "沒有匹配的標籤",
     "save_failed": "無法儲存標籤",
     "actions": {
@@ -964,7 +973,7 @@
     "toast_profile_failed": "更新資料失敗",
     "delete": {
       "title": "刪除帳號",
-      "description": "永久刪除你的帳號和個人資料。",
+      "description": "永久刪除帳號與個人資料，無法復原。",
       "button": "刪除帳號",
       "toast_deleted": "帳號已刪除",
       "dialog": {
@@ -1017,7 +1026,7 @@
     },
     "git_identity": {
       "section_title": "Git 身分",
-      "section_description": "當智能體代你提交程式碼和建立 PR 時，用於將你標註為協作者並關聯 GitHub 帳號。",
+      "section_description": "用於智能體代你提交程式碼和 PR 時的作者歸屬。",
       "github_label": "GitHub",
       "status_connected": "已關聯",
       "status_not_connected": "未關聯",
@@ -1031,7 +1040,7 @@
       "customize": "自訂",
       "done_customizing": "完成",
       "manual_label": "手動設定提交署名",
-      "manual_hint": "使用 GitLab、自建 Git 或暫不授權 GitHub 時，可手動填寫提交名稱與信箱。",
+      "manual_hint": "未連結 GitHub 或使用其他 Git 平台時手動填寫。",
       "manual_action": "填寫",
       "git_name_label": "Git 提交名稱",
       "git_name_hint": "寫入 Co-authored-by 的顯示名稱。",
@@ -1046,7 +1055,8 @@
       "toast_disconnect_failed": "中斷 GitHub 身分失敗",
       "toast_not_configured": "目前部署未設定 GitHub 整合",
       "toast_save_failed": "儲存 Git 身分失敗"
-    }
+    },
+    "email_label": "電子郵件"
   },
   "notifications": {
     "title": "收件箱",
@@ -1059,7 +1069,7 @@
     },
     "others_issues": {
       "label": "別人的任務",
-      "description": "指派給他人或其 AI 代理、而你因建立、留言或被 @ 提及而追蹤的任務。關鍵更新包括 @ 提及、你參與討論串的回覆，以及（開啟「狀態變更」時）需要關注的狀態（審核中、已阻塞、已完成）。",
+      "description": "@你、參與討論的新回覆，以及審核中、已阻塞、已完成等關鍵狀態",
       "key_updates": "僅關鍵更新",
       "all": "全部動態"
     },
@@ -1095,7 +1105,7 @@
         "labels": "改標籤"
       },
       "archived_label": "已歸檔的通知",
-      "archived_description": "可以在這裡找回並取消歸檔",
+      "archived_description": "可以在這裡找回並取消歸檔。",
       "archived_action": "查看已歸檔"
     },
     "toast_failed": "更新通知設定失敗",
@@ -1226,7 +1236,7 @@
     "leave_confirm_description": "確認離開 {{name}}？再次加入需要重新被邀請。",
     "toast_leave_failed": "離開工作區失敗",
     "delete_title": "刪除工作區",
-    "delete_description": "永久刪除該工作區及其所有資料。",
+    "delete_description": "永久刪除此工作區及其所有資料，無法復原。",
     "delete_button": "刪除工作區",
     "deleting": "刪除中...",
     "toast_delete_failed": "刪除工作區失敗",
@@ -1283,7 +1293,7 @@
     "feature_co_author_description_suffix": "。",
     "feature_auto_link_label": "任務 ↔ PR 自動關聯",
     "toast_failed": "更新 GitHub 設定失敗",
-    "feature_auto_link_description": "當 Pull Request 的分支名稱或標題中出現任務編號，或描述中寫有「Closes {{example}}」時，自動關聯對應任務。",
+    "feature_auto_link_description": "PR 分支名或標題含任務編號，或描述含「Closes {{example}}」時自動關聯。",
     "status_paused": "已暫停",
     "pause": "暫停 GitHub 功能",
     "resume": "恢復 GitHub 功能",
@@ -1604,7 +1614,7 @@
       "title": "更新",
       "current_version": "當前版本",
       "automatic_updates_title": "後臺自動更新",
-      "automatic_updates_description": "開啟後，桌面端會在啟動後和每小時檢查更新，並在後臺下載可用版本。",
+      "automatic_updates_description": "定期在背景檢查並下載更新。",
       "automatic_updates_save_failed": "儲存自動更新設定失敗",
       "check_section_title": "檢查更新",
       "check_section_description": "下載完成後會提示重啟。",
@@ -1635,7 +1645,7 @@
       "external_description_before": "此裝置的守護程序在應用之外執行（例如 WSL2 中），因此應用無法啟動或停止它。請在相應環境中執行",
       "external_description_after": "。",
       "codex_hooks": "繼承 Codex 使用者層級 Hooks",
-      "codex_hooks_description": "此常駐程式上的所有 Codex 工作都可能觸發已授權的本機命令，包括其他成員發起的工作。指令碼必須在本機可用。",
+      "codex_hooks_description": "允許本機 Codex 任務執行已授權的本機指令碼（含他人發起的任務）。",
       "codex_hooks_pending": "已儲存，待常駐程式閒置後重新啟動即可套用。",
       "codex_hooks_override": "由環境變數管理",
       "codex_hooks_external": "請在常駐程式所在的主機上設定並重新啟動。",
@@ -1645,7 +1655,7 @@
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
       "show_tray_task_count_title": "在選單列顯示進行中任務數",
-      "show_tray_task_count_description": "開啟後，當本機有任務執行時，在選單列圖示旁顯示即時數量。",
+      "show_tray_task_count_description": "有本機任務執行時，在選單列圖示旁顯示數量。",
       "cli_status": "CLI 狀態",
       "cli_checking": "檢查中...",
       "cli_installed": "multica CLI 已安裝，並可透過 PATH 呼叫。",
@@ -1703,7 +1713,8 @@
       "waiting_logs": "正在等待日誌...",
       "reconnect_failed": "無法重新連線守護程序",
       "try_again_moment": "請稍後重試。",
-      "try_again": "請重試。"
+      "try_again": "請重試。",
+      "copy_diagnostics": "複製診斷資訊"
     },
     "errors": {
       "not_found_title": "此頁面不存在",
@@ -1937,7 +1948,7 @@
     "github_actions": "GitHub 操作",
     "agent_git_identity": {
       "section_title": "智能體 Git 身分",
-      "section_description": "控制智能體推送程式碼與建立 PR 時使用的身分。既有工作區升級後預設保留相容模式，可隨時一鍵切換。",
+      "section_description": "控制智能體推送程式碼和建立 PR 時的提交身分。",
       "bot_label": "託管 Bot 身分（multica[bot]）",
       "bot_badge": "推薦",
       "bot_description": "已連接儲存庫的日常程式碼、PR 與 CI 統一由 multica[bot] 執行並自動寫入 Co-authored-by；本人本機上的建倉、儲存庫設定與外部儲存庫操作自動回退本機 gh。",
@@ -1949,7 +1960,9 @@
       "upgrade_action": "一鍵切換",
       "toast_updated": "已更新智能體 Git 身分模式",
       "toast_failed": "更新智能體 Git 身分模式失敗"
-    }
+    },
+    "apps_pointer_text": "需要連接 Gmail、Linear、Notion 等外部應用？請前往應用連接頁面管理。",
+    "apps_pointer_action": "前往應用連接"
   },
   "channels": {
     "breadcrumb": "路徑",
@@ -2524,7 +2537,7 @@
   },
   "private_projects": {
     "title": "私有專案",
-    "description": "私有專案只有專案成員能開啟。身為工作區所有者，你可以看到每個私有專案裡有哪些成員，並在需要介入時把自己加進去。",
+    "description": "僅專案成員可見；工作區所有者可檢視成員並在需要時加入。",
     "empty": "這個工作區還沒有私有專案。",
     "load_failed": "無法載入私有專案。",
     "retry": "重試",
@@ -2584,7 +2597,7 @@
     "toast_connect_failed": "產生連線設定失敗",
     "toast_disconnected": "已中斷連線",
     "toast_disconnect_failed": "中斷連線失敗",
-    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "connect_description": "透過瀏覽器 OAuth 2.1 授權，無需靜態金鑰。",
     "oauth_badge": "OAuth 2.1 免金鑰",
     "oauth_hint": {
       "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
@@ -2670,5 +2683,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
     "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
     "quick_setup_title": "用戶端快速設定"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "外部用戶端 (MCP)",
+      "tokens": "API Token"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "任務標籤",
+      "skill_labels": "技能標籤",
+      "properties": "自訂屬性"
+    }
   }
 }
