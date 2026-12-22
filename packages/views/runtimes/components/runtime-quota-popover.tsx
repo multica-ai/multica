@@ -408,7 +408,7 @@ export function RuntimeQuotaStatus({
           aria-label={triggerLabel}
           className={
             variant === "v1-inline"
-              ? "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-nav-item text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-[15px]"
+              ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground [&_svg]:size-[15px]"
               : RAIL_ICON_BUTTON_CLASS
           }
         >

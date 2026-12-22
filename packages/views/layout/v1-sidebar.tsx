@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import {
+  BarChart3,
   ChevronRight,
   Eye,
   EyeOff,
@@ -11,6 +12,7 @@ import {
   Inbox,
   Layers,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -22,6 +24,7 @@ import {
   TriangleAlert,
   User,
   Users,
+  X,
   Zap,
 } from "@multica/ui/icons";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -57,8 +60,6 @@ import {
 } from "@multica/ui/components/ui/sheet";
 import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
-import { availabilityConfig } from "../agents/presence";
-import { TrialStatus } from "../billing/trial-status";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps, ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
@@ -68,7 +69,8 @@ import { ProjectIcon } from "../projects/components/project-icon";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
-import { NewIssueButton } from "./global-actions";
+import { NewIssueButton, SearchButton } from "./global-actions";
+import { TrialStatus } from "../billing/trial-status";
 import { PanelDisclosure, isPathWithin } from "./panel-nav";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { useTeamAgentStatus } from "./panels/team-status";
@@ -419,16 +421,6 @@ function AgentSidebarRow({
 
   const name = entry.kind === "squad" ? entry.squad.name : entry.agent.name;
   const avatarUrl = entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
-  const dotClass =
-    entry.kind === "squad"
-      ? entry.running
-        ? "bg-brand"
-        : null
-      : entry.stuck
-        ? "bg-warning"
-        : entry.presence
-          ? availabilityConfig[entry.presence.availability].dotClass
-          : null;
 
   return (
     <li className="group/row relative">
@@ -438,32 +430,20 @@ function AgentSidebarRow({
         aria-current={entry.active ? "page" : undefined}
         onContextMenu={rowMenu.openAtPointer}
         className={cn(
-          "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+          "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
             : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
         )}
       >
-        <span className="relative shrink-0">
-          <ActorAvatar
-            name={name}
-            initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
-            avatarUrl={resolvePublicFileUrl(avatarUrl)}
-            isAgent={entry.kind === "agent"}
-            isSquad={entry.kind === "squad"}
-            size="sm"
-          />
-          {dotClass ? (
-            <span
-              aria-hidden="true"
-              className={cn(
-                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-[1.5px]",
-                dotClass,
-                entry.active ? "ring-sidebar-accent" : "ring-app-shell",
-              )}
-            />
-          ) : null}
-        </span>
+        <ActorAvatar
+          name={name}
+          initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
+          avatarUrl={resolvePublicFileUrl(avatarUrl)}
+          isAgent={entry.kind === "agent"}
+          isSquad={entry.kind === "squad"}
+          size="xs"
+        />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {entry.kind === "squad" ? (
           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro font-medium text-muted-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/row:opacity-0 group-focus-within/row:opacity-0">
@@ -550,7 +530,7 @@ function ProjectSidebarRow({
         aria-current={entry.active ? "page" : undefined}
         onContextMenu={rowMenu.openAtPointer}
         className={cn(
-          "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+          "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
           entry.active
             ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
             : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -605,31 +585,60 @@ function ProjectSidebarRow({
 }
 
 /**
- * On-demand runtime anomaly pill in the V1 sidebar footer. Renders nothing
- * while all runtimes are healthy; surfaces a single calm warning row linking
- * straight to Settings -> Runtimes when queued tasks wait on an offline runtime.
+ * Dismissible on-demand runtime anomaly pill in the V1 sidebar footer. Renders
+ * nothing while all runtimes are healthy; surfaces a single calm warning row
+ * linking straight to Settings -> Runtimes when queued tasks wait on an offline
+ * runtime, and lets the user dismiss it for the current incident count.
  */
-function V1RuntimeAnomalyPill({ wsId }: { wsId: string }) {
+function V1RuntimeAnomalyPill({
+  wsId,
+  waitingTasks,
+}: {
+  wsId: string;
+  waitingTasks: number;
+}) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
-  const { stuck, byAgent } = useTeamAgentStatus(wsId);
-  const waitingTasks = stuck.reduce(
-    (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
-    0,
-  );
-  if (waitingTasks <= 0) return null;
+  const [dismissedCount, setDismissedCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (waitingTasks <= 0 && dismissedCount !== null) {
+      setDismissedCount(null);
+    }
+  }, [waitingTasks, dismissedCount]);
+
+  useEffect(() => {
+    setDismissedCount(null);
+  }, [wsId]);
+
+  if (waitingTasks <= 0 || (dismissedCount !== null && waitingTasks <= dismissedCount)) {
+    return null;
+  }
+
   return (
-    <AppLink
-      href={p.runtimes()}
+    <div
       data-slot="v1-runtime-anomaly"
-      className="flex h-8 items-center gap-2 rounded-lg bg-warning-soft px-2.5 text-caption font-medium text-warning transition-colors outline-none hover:brightness-95 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+      className="flex h-8 items-center gap-1 rounded-lg bg-warning-soft pr-1 pl-2.5 text-caption font-medium text-warning"
     >
-      <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">
-        {t(($) => $.panels.team.stuck, { count: waitingTasks })}
-      </span>
-      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-    </AppLink>
+      <AppLink
+        href={p.runtimes()}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1 transition-opacity outline-none hover:opacity-85 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+      >
+        <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          {t(($) => $.panels.team.stuck, { count: waitingTasks })}
+        </span>
+      </AppLink>
+      <button
+        type="button"
+        data-slot="v1-runtime-anomaly-dismiss"
+        aria-label={t(($) => $.star_prompt.close)}
+        onClick={() => setDismissedCount(waitingTasks)}
+        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-warning/80 transition-colors outline-none hover:bg-warning/15 hover:text-warning focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+      >
+        <X aria-hidden="true" className="size-3.5" />
+      </button>
+    </div>
   );
 }
 
@@ -649,7 +658,6 @@ function V1WorkspaceSidebarContent({
   const guest = useIsGuest(wsId || undefined);
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
-  const searchShortcut = useShortcut("openSearch");
 
   const inboxUnread = useInboxUnreadCount(wsId || undefined);
   useInboxSnoozeWake(wsId || undefined);
@@ -659,7 +667,11 @@ function V1WorkspaceSidebarContent({
   );
   const setSectionCollapsed = useV1SidebarStore((s) => s.setSectionCollapsed);
 
-  const { agents, byAgent } = useTeamAgentStatus(memberWsId);
+  const { agents, byAgent, stuck } = useTeamAgentStatus(memberWsId);
+  const waitingTasks = stuck.reduce(
+    (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
+    0,
+  );
   const { data: squads = EMPTY_SQUADS } = useQuery({
     ...squadListOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
@@ -720,23 +732,34 @@ function V1WorkspaceSidebarContent({
   const onIssues = isV1IssuesPath(pathname, p);
   const onDocs = isPathWithin(pathname, p.docs());
   const onAutomation = isPathWithin(pathname, p.autopilots());
+  const onRuntimes = isPathWithin(pathname, p.runtimes());
+  const onUsage = isPathWithin(pathname, p.usage());
+  const onSettings = isPathWithin(pathname, p.settings());
   const onAllAgents = pathname === p.agents() || pathname === p.squads();
   const onAllProjects = pathname === p.projects();
 
+  const headerActionBtnClass =
+    "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-3.5";
+  const dockIconClass = (active: boolean) =>
+    cn(
+      "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+      active
+        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+        : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+    );
+
   return (
     <div data-slot="v1-workspace-sidebar" className="flex min-h-0 flex-1 flex-col">
-      {/* Workspace switcher + quick actions */}
+      {/* Workspace switcher + inline quick actions (Search & New issue share the header row) */}
       <div className="px-2.5 pt-1 pb-2">
-        <div className="mb-2 flex h-8 items-center gap-1">
+        <div className="flex h-8 items-center gap-0.5">
           {/* Wrap DropdownMenu host so Base UI's focus-guard span never alters flex spacing */}
           <div className="flex min-w-0 flex-1">
             <RailWorkspaces variant="row" />
           </div>
+          <SearchButton className={headerActionBtnClass} tooltipSide="bottom" />
           {!guest ? (
-            <NewIssueButton
-              className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-3.5"
-              tooltipSide="bottom"
-            />
+            <NewIssueButton className={headerActionBtnClass} tooltipSide="bottom" />
           ) : null}
           {showCollapseButton ? (
             <SidebarTrigger
@@ -753,20 +776,6 @@ function V1WorkspaceSidebarContent({
             />
           ) : null}
         </div>
-
-        {/* Search trigger pill */}
-        <button
-          type="button"
-          data-action="search"
-          onClick={() => useSearchStore.getState().setOpen(true)}
-          className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg bg-surface px-2.5 text-left text-caption text-muted-foreground shadow-surface ring-1 ring-surface-border transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Search aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
-          <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.search_placeholder)}</span>
-          {searchShortcut ? (
-            <ShortcutKeycaps shortcut={searchShortcut} decorative className="text-micro" />
-          ) : null}
-        </button>
       </div>
 
       {/* Main scrollable navigation: Inbox -> Agents (with Squads) -> Projects.
@@ -782,7 +791,7 @@ function V1WorkspaceSidebarContent({
           data-mc="nav-item"
           aria-current={onInbox ? "page" : undefined}
           className={cn(
-            "flex h-8 shrink-0 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+            "flex h-7 shrink-0 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
             onInbox
               ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
               : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -802,8 +811,8 @@ function V1WorkspaceSidebarContent({
 
         {/* Primary Stage 1: Agents (Squads merged in) — members only */}
         {!guest && wsId ? (
-          <section className="mt-4 shrink-0" aria-label={t(($) => $.nav.agents)}>
-            <div className="mb-1 flex items-center justify-between px-2">
+          <section className="group/section mt-5 shrink-0" aria-label={t(($) => $.nav.agents)}>
+            <div className="mb-0.5 flex items-center justify-between px-2">
               <button
                 type="button"
                 aria-expanded={!prefs.agentsCollapsed}
@@ -819,7 +828,7 @@ function V1WorkspaceSidebarContent({
                   aria-hidden="true"
                 />
               </button>
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[data-popup-open]]:opacity-100">
                 <AgentCustomizePopover
                   wsId={wsId}
                   agents={agents}
@@ -841,7 +850,7 @@ function V1WorkspaceSidebarContent({
               </div>
             </div>
             <PanelDisclosure open={!prefs.agentsCollapsed}>
-              <ul className="space-y-0.5">
+              <ul className="space-y-px">
                 {visibleAgents.length === 0 ? (
                   <li className="px-2 py-1 text-caption text-faint-foreground">
                     {t(($) => $.v1.no_agents)}
@@ -876,7 +885,7 @@ function V1WorkspaceSidebarContent({
                     data-mc="nav-item"
                     aria-current={onAllAgents ? "page" : undefined}
                     className={cn(
-                      "flex h-7 items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                      "flex h-[26px] items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                       onAllAgents
                         ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                         : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -898,8 +907,8 @@ function V1WorkspaceSidebarContent({
 
         {/* Primary Stage 2: Projects */}
         {wsId ? (
-          <section className="mt-4 shrink-0" aria-label={t(($) => $.nav.projects)}>
-            <div className="mb-1 flex items-center justify-between px-2">
+          <section className="group/section mt-5 shrink-0" aria-label={t(($) => $.nav.projects)}>
+            <div className="mb-0.5 flex items-center justify-between px-2">
               <button
                 type="button"
                 aria-expanded={!prefs.projectsCollapsed}
@@ -917,7 +926,7 @@ function V1WorkspaceSidebarContent({
                   aria-hidden="true"
                 />
               </button>
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[data-popup-open]]:opacity-100">
                 {totalProjectCount > 0 ? (
                   <ProjectCustomizePopover
                     wsId={wsId}
@@ -942,7 +951,7 @@ function V1WorkspaceSidebarContent({
               </div>
             </div>
             <PanelDisclosure open={!prefs.projectsCollapsed}>
-              <ul className="space-y-0.5">
+              <ul className="space-y-px">
                 {visibleProjects.length === 0 ? (
                   <li className="px-2 py-1 text-caption text-faint-foreground">
                     {t(($) => $.v1.no_projects)}
@@ -964,7 +973,7 @@ function V1WorkspaceSidebarContent({
                       data-mc="nav-item"
                       aria-current={onAllProjects ? "page" : undefined}
                       className={cn(
-                        "flex h-7 items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        "flex h-[26px] items-center justify-between rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         onAllProjects
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -990,8 +999,8 @@ function V1WorkspaceSidebarContent({
           line and stays shrink-0 outside the scroll nav so heavy pinning never
           pushes Issues / Docs / Automation off-screen. */}
       {wsId ? (
-        <section className="mt-3 shrink-0 px-2.5" aria-label={t(($) => $.v1.workbench)}>
-          <div className="mb-1 flex items-center justify-between px-2">
+        <section className="mt-5 shrink-0 px-2.5" aria-label={t(($) => $.v1.workbench)}>
+          <div className="mb-0.5 flex items-center justify-between px-2">
             <button
               type="button"
               aria-expanded={!prefs.workbenchCollapsed}
@@ -1009,14 +1018,14 @@ function V1WorkspaceSidebarContent({
             </button>
           </div>
           <PanelDisclosure open={!prefs.workbenchCollapsed}>
-            <ul className="space-y-0.5">
+            <ul className="space-y-px">
               <li>
                 <AppLink
                   href={p.issues()}
                   data-mc="nav-item"
                   aria-current={onIssues ? "page" : undefined}
                   className={cn(
-                    "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                    "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                     onIssues
                       ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                       : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -1034,7 +1043,7 @@ function V1WorkspaceSidebarContent({
                       data-mc="nav-item"
                       aria-current={onDocs ? "page" : undefined}
                       className={cn(
-                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         onDocs
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -1050,7 +1059,7 @@ function V1WorkspaceSidebarContent({
                       data-mc="nav-item"
                       aria-current={onAutomation ? "page" : undefined}
                       className={cn(
-                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         onAutomation
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -1067,14 +1076,14 @@ function V1WorkspaceSidebarContent({
         </section>
       ) : null}
 
-      {/* Bottom utility anchor: on-demand anomaly pills + Settings + Account (borderless).
+      {/* Bottom utility anchor: dismissible anomaly pill + single-row user & quick utility dock.
           DropdownMenu / Popover triggers sit inside dedicated wrapper divs so
           Base UI focus-guard spans never trigger sibling spacing jumps on open. */}
       <div className="mt-auto shrink-0 px-2.5 pt-3 pb-2.5">
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           {!guest && wsId ? (
             <div className="flex flex-col gap-1 empty:hidden">
-              <V1RuntimeAnomalyPill wsId={wsId} />
+              <V1RuntimeAnomalyPill wsId={wsId} waitingTasks={waitingTasks} />
               <RealtimeConnectionStatus />
               <TrialStatus wsId={wsId} />
             </div>
@@ -1082,28 +1091,68 @@ function V1WorkspaceSidebarContent({
 
           {footerSlot}
 
-          <div className="flex items-center gap-0.5">
-            <AppLink
-              href={p.settings()}
-              data-mc="nav-item"
-              data-slot="v1-settings-entry"
-              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-            >
-              <Settings aria-hidden="true" className="size-[15px] shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.settings)}</span>
-            </AppLink>
-            {!guest && wsId ? (
+          <div
+            data-slot="v1-bottom-dock"
+            className="flex items-center justify-between gap-1 px-0.5"
+          >
+            {userId ? (
               <div className="shrink-0">
-                <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
+                <AccountMenu variant="dock" />
               </div>
-            ) : null}
-          </div>
+            ) : (
+              <span aria-hidden="true" />
+            )}
 
-          {userId ? (
-            <div>
-              <AccountMenu variant="row" />
+            <div className="flex items-center gap-0.5">
+              {!guest && wsId ? (
+                <>
+                  <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
+                    <AppLink
+                      href={p.runtimes()}
+                      aria-label={t(($) => $.nav.runtimes)}
+                      aria-current={onRuntimes ? "page" : undefined}
+                      data-slot="v1-runtimes-entry"
+                      className={dockIconClass(onRuntimes)}
+                    >
+                      <Monitor aria-hidden="true" className="size-[15px]" />
+                      {waitingTasks > 0 ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
+                        />
+                      ) : null}
+                    </AppLink>
+                  </TooltipHint>
+                  <TooltipHint label={t(($) => $.nav.usage)} side="top">
+                    <AppLink
+                      href={p.usage()}
+                      aria-label={t(($) => $.nav.usage)}
+                      aria-current={onUsage ? "page" : undefined}
+                      data-slot="v1-usage-entry"
+                      className={dockIconClass(onUsage)}
+                    >
+                      <BarChart3 aria-hidden="true" className="size-[15px]" />
+                    </AppLink>
+                  </TooltipHint>
+                  <div className="shrink-0">
+                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
+                  </div>
+                </>
+              ) : null}
+
+              <TooltipHint label={t(($) => $.nav.settings)} side="top">
+                <AppLink
+                  href={p.settings()}
+                  aria-label={t(($) => $.nav.settings)}
+                  aria-current={onSettings ? "page" : undefined}
+                  data-slot="v1-settings-entry"
+                  className={dockIconClass(onSettings)}
+                >
+                  <Settings aria-hidden="true" className="size-[15px]" />
+                </AppLink>
+              </TooltipHint>
             </div>
-          ) : null}
+          </div>
         </div>
       </div>
     </div>
@@ -1303,10 +1352,6 @@ function V1CollapsedRailContent({
                 entry.kind === "squad"
                   ? p.squadDetail(entry.squad.id)
                   : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
-              const presence =
-                entry.kind === "agent" && byAgent.get(entry.agent.id)?.availability
-                  ? availabilityConfig[byAgent.get(entry.agent.id)!.availability]
-                  : null;
               return (
                 <TooltipHint key={entry.key} label={name} side="right">
                   <AppLink
@@ -1315,25 +1360,14 @@ function V1CollapsedRailContent({
                     aria-current={entry.active ? "page" : undefined}
                     className={railItemClass(entry.active)}
                   >
-                    <span className="relative inline-flex shrink-0">
-                      <ActorAvatar
-                        name={name}
-                        initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
-                        avatarUrl={resolvePublicFileUrl(avatarUrl)}
-                        isAgent={entry.kind === "agent"}
-                        isSquad={entry.kind === "squad"}
-                        size="xs"
-                      />
-                      {presence ? (
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2 ring-app-shell",
-                            presence.dotClass,
-                          )}
-                        />
-                      ) : null}
-                    </span>
+                    <ActorAvatar
+                      name={name}
+                      initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
+                      avatarUrl={resolvePublicFileUrl(avatarUrl)}
+                      isAgent={entry.kind === "agent"}
+                      isSquad={entry.kind === "squad"}
+                      size="xs"
+                    />
                   </AppLink>
                 </TooltipHint>
               );
@@ -1412,45 +1446,65 @@ function V1CollapsedRailContent({
             (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
             0,
           );
-          if (guest || !wsId || waitingTasks <= 0) return null;
-          const alertLabel = t(($) => $.panels.team.stuck, { count: waitingTasks });
+          const onRuntimes = isPathWithin(pathname, p.runtimes());
+          const onUsage = isPathWithin(pathname, p.usage());
           return (
-            <TooltipHint label={alertLabel} side="right">
-              <AppLink
-                href={p.runtimes()}
-                aria-label={alertLabel}
-                className="flex size-8 items-center justify-center rounded-nav-item bg-warning-soft text-warning transition-colors outline-none hover:brightness-95 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-              >
-                <TriangleAlert aria-hidden="true" className="size-4" />
-              </AppLink>
-            </TooltipHint>
+            <>
+              {footerSlot}
+
+              {!guest && wsId ? (
+                <>
+                  <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
+                    <AppLink
+                      href={p.runtimes()}
+                      aria-label={t(($) => $.nav.runtimes)}
+                      aria-current={onRuntimes ? "page" : undefined}
+                      className={railItemClass(onRuntimes)}
+                    >
+                      <Monitor aria-hidden="true" className="size-[16px]" />
+                      {waitingTasks > 0 ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
+                        />
+                      ) : null}
+                    </AppLink>
+                  </TooltipHint>
+                  <TooltipHint label={t(($) => $.nav.usage)} side="right">
+                    <AppLink
+                      href={p.usage()}
+                      aria-label={t(($) => $.nav.usage)}
+                      aria-current={onUsage ? "page" : undefined}
+                      className={railItemClass(onUsage)}
+                    >
+                      <BarChart3 aria-hidden="true" className="size-[16px]" />
+                    </AppLink>
+                  </TooltipHint>
+                  <div>
+                    <RuntimeQuotaStatus wsId={wsId} variant="rail" />
+                  </div>
+                </>
+              ) : null}
+
+              <TooltipHint label={t(($) => $.nav.settings)} side="right">
+                <AppLink
+                  href={p.settings()}
+                  aria-label={t(($) => $.nav.settings)}
+                  aria-current={inSettingsMode ? "page" : undefined}
+                  className={railItemClass(inSettingsMode)}
+                >
+                  <Settings aria-hidden="true" className="size-[16px]" />
+                </AppLink>
+              </TooltipHint>
+
+              {userId ? (
+                <div>
+                  <AccountMenu variant="icon" />
+                </div>
+              ) : null}
+            </>
           );
         })()}
-
-        {footerSlot}
-
-        <TooltipHint label={t(($) => $.nav.settings)} side="right">
-          <AppLink
-            href={p.settings()}
-            aria-label={t(($) => $.nav.settings)}
-            aria-current={inSettingsMode ? "page" : undefined}
-            className={railItemClass(inSettingsMode)}
-          >
-            <Settings aria-hidden="true" className="size-[16px]" />
-          </AppLink>
-        </TooltipHint>
-
-        {!guest && wsId ? (
-          <div>
-            <RuntimeQuotaStatus wsId={wsId} variant="rail" />
-          </div>
-        ) : null}
-
-        {userId ? (
-          <div>
-            <AccountMenu variant="icon" />
-          </div>
-        ) : null}
       </div>
     </div>
   );

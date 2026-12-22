@@ -88,7 +88,7 @@ export function AccountMenu({
   variant = "icon",
   className,
 }: {
-  variant?: "icon" | "row";
+  variant?: "icon" | "row" | "dock";
   className?: string;
 } = {}) {
   const { t, i18n } = useT("layout");
@@ -156,6 +156,24 @@ export function AccountMenu({
           </span>
           <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
         </DropdownMenuTrigger>
+      ) : variant === "dock" ? (
+        <TooltipHint label={name || t(($) => $.account.trigger)} side="top">
+          <DropdownMenuTrigger
+            aria-label={t(($) => $.account.trigger)}
+            className={cn(
+              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md bg-sidebar-accent/70 text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              className,
+            )}
+          >
+            <ActorAvatar
+              name={name}
+              initials={(name || "U").charAt(0).toUpperCase()}
+              avatarUrl={resolvePublicFileUrl(user?.avatar_url)}
+              size="sm"
+              className="bg-transparent text-foreground"
+            />
+          </DropdownMenuTrigger>
+        </TooltipHint>
       ) : (
         <TooltipHint label={t(($) => $.account.trigger)} side="right">
           <DropdownMenuTrigger
@@ -167,8 +185,8 @@ export function AccountMenu({
         </TooltipHint>
       )}
       <DropdownMenuContent
-        side={variant === "row" ? "top" : "right"}
-        align={variant === "row" ? "start" : "end"}
+        side={variant === "icon" ? "right" : "top"}
+        align={variant === "icon" ? "end" : "start"}
         sideOffset={8}
         className={cn("w-64", arriving && "account-language-arrival")}
       >

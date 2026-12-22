@@ -228,6 +228,7 @@ vi.mock("./account-menu", () => ({
 
 vi.mock("./global-actions", () => ({
   NewIssueButton: () => <button type="button" data-testid="new-issue-btn">New</button>,
+  SearchButton: () => <button type="button" data-testid="search-btn" data-action="search">Search</button>,
 }));
 
 vi.mock("./realtime-status", () => ({
@@ -376,20 +377,38 @@ describe("V1Sidebar", () => {
     expect(leaderLink).not.toHaveAttribute("aria-current", "page");
   });
 
-  it("surfaces on-demand runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
+  it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
     navState.stuckCount = 2;
     const { container } = renderV1Sidebar();
 
     const pill = await screen.findByText(/2 runs waiting on an offline runtime/i);
     expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
+
+    // Clicking the dismiss button closes the runtime anomaly banner cleanly
+    const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;
+    expect(dismissBtn).not.toBeNull();
+    fireEvent.click(dismissBtn);
+    expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
   });
 
-  it("keeps quota strictly pull-on-demand with a single inline trigger and no proactive sidebar banner", async () => {
+  it("places Search beside New Issue in the header and consolidates Account + Runtimes + Usage + Quota + Settings in one bottom dock row", async () => {
     navState.quotaTone = "warning";
     const { container } = renderV1Sidebar();
     await screen.findByText("JSquad");
-    expect(container.querySelectorAll('[data-slot="v1-sidebar-content"] [data-slot="runtime-quota-trigger"]')).toHaveLength(1);
+
+    // Search sits inline beside New Issue in the workspace header
+    expect(screen.getByTestId("search-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("new-issue-btn")).toBeInTheDocument();
+
+    // Bottom dock holds Account + Runtimes + Usage + Quota + Settings in one row
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(dock).not.toBeNull();
+    expect(dock.querySelector('[data-testid="account-menu"]')).not.toBeNull();
+    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toHaveAttribute("href", "/acme/runtimes");
+    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toHaveAttribute("href", "/acme/usage");
+    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
+    expect(dock.querySelectorAll('[data-slot="runtime-quota-trigger"]')).toHaveLength(1);
     expect(container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
     expect(screen.queryByText("Runtime quota low")).toBeNull();
   });
@@ -405,6 +424,10 @@ describe("V1Sidebar", () => {
     expect(screen.queryByText("Automation")).toBeNull();
     expect(screen.queryByText("Docs")).toBeNull();
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toBeNull();
+    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toBeNull();
+    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
   });
 
   it("transforms in place into the Settings sidebar on consolidated infrastructure routes (3A)", async () => {
