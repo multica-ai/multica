@@ -1,0 +1,464 @@
+import type { ReactNode, RefObject } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import type { VirtuosoHandle } from "react-virtuoso";
+import { I18nProvider } from "@multica/core/i18n/react";
+import type { InboxItem } from "@multica/core/types";
+import { RESOURCES } from "../../locales";
+import { V1InboxSplitList } from "./v1-inbox-split-list";
+import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
+
+const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+const prefState = vi.hoisted(() => ({
+  userId: "u-1",
+  remoteByUserWs: new Map<string, Record<string, unknown>>(),
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (s: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: prefState.userId } }),
+}));
+
+vi.mock("@multica/core/issue-views/preferences", () => ({
+  issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
+    queryKey: ["issue-view-prefs", wsId, scope.scope_type, prefState.userId],
+    queryFn: async () => {
+      const saved = prefState.remoteByUserWs.get(`${prefState.userId}:${wsId}`);
+      return {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs: saved ?? { hidden: [], order: [] },
+        updated_at: saved ? "2026-12-23T00:00:00Z" : "",
+      };
+    },
+  }),
+  useUpdateIssueViewPreference: (wsId: string, scope: { scope_type: string }) => {
+    const qc = useQueryClient();
+    return (prefs: Record<string, unknown>) => {
+      prefState.remoteByUserWs.set(`${prefState.userId}:${wsId}`, prefs);
+      qc.setQueryData(["issue-view-prefs", wsId, scope.scope_type, prefState.userId], {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs,
+        updated_at: "2026-12-23T00:00:00Z",
+      });
+    };
+  },
+}));
+
+vi.mock("./inbox-list", () => ({
+  InboxList: ({
+    items,
+    onSelect,
+    virtuosoRef,
+  }: {
+    items: InboxItem[];
+    onSelect: (item: InboxItem) => void;
+    virtuosoRef?: RefObject<VirtuosoHandle | null>;
+  }) => {
+    if (virtuosoRef) {
+      (virtuosoRef as { current: VirtuosoHandle | null }).current = {
+        scrollIntoView: virtuosoScrollIntoView,
+      } as unknown as VirtuosoHandle;
+    }
+    return (
+      <div data-testid="mock-needs-me-list">
+        {items.map((item) => (
+          <button key={item.id} type="button" onClick={() => onSelect(item)}>
+            {item.title}
+          </button>
+        ))}
+      </div>
+    );
+  },
+}));
+
+vi.mock("./inbox-list-item", () => ({
+  useTimeAgo: () => () => "just now",
+  InboxListItem: ({
+    item,
+    isSelected,
+    onClick,
+  }: {
+    item: InboxItem;
+    isSelected: boolean;
+    onClick: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid={`working-row-${item.id}`}
+      data-selected={isSelected ? "true" : "false"}
+      onClick={onClick}
+    >
+      {item.title}
+    </button>
+  ),
+}));
+
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: (_wsId: string, issueId: string) => ({
+    queryKey: ["issue", issueId],
+    queryFn: async () => ({
+      id: issueId,
+      identifier: "DEV-5",
+      title: "Queued after auto-archive",
+      status: "in_progress",
+    }),
+    initialData: {
+      id: issueId,
+      identifier: "DEV-5",
+      title: "Queued after auto-archive",
+      status: "in_progress",
+    },
+  }),
+}));
+
+vi.mock("@multica/core/issue-statuses/hooks", () => ({
+  useIssueStatuses: () => ({
+    categoryOf: () => "in_progress",
+    colorOf: () => null,
+    iconOf: () => null,
+  }),
+}));
+
+vi.mock("../../issues/utils/status-label", () => ({
+  useStatusLabel: () => () => "In Progress",
+}));
+
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: () => <span data-testid="working-avatar" />,
+}));
+
+vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
+  IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
+}));
+
+vi.mock("../../issues/components/status-icon", () => ({
+  StatusIcon: () => <span data-testid="working-status-icon" />,
+}));
+
+function makeItem(overrides: Partial<InboxItem>): InboxItem {
+  return {
+    id: "inbox-1",
+    workspace_id: "ws-1",
+    recipient_type: "member",
+    recipient_id: "u-1",
+    actor_type: null,
+    actor_id: null,
+    type: "issue_assigned",
+    severity: "info",
+    issue_id: "issue-1",
+    title: "Issue title",
+    body: null,
+    issue_status: null,
+    read: false,
+    archived: false,
+    created_at: "2026-12-22T00:00:00Z",
+    details: null,
+    ...overrides,
+  };
+}
+
+function wrap(ui: ReactNode, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  return (
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={RESOURCES}>
+        {ui}
+      </I18nProvider>
+    </QueryClientProvider>
+  );
+}
+
+describe("V1InboxSplitList", () => {
+  beforeEach(() => {
+    prefState.userId = "u-1";
+    prefState.remoteByUserWs.clear();
+    virtuosoScrollIntoView.mockClear();
+  });
+
+  it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const needsMe = [makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" })];
+    const workingItem = makeItem({ id: "wk-1", issue_id: "iss-2", title: "Agent running" });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      { kind: "inbox", key: "iss-2", issueId: "iss-2", item: workingItem },
+      {
+        kind: "issue",
+        key: "iss-queued",
+        issueId: "iss-queued",
+        agentId: "agent-1",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+      },
+    ];
+
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+          onAction={vi.fn()}
+        />,
+        qc1,
+      ),
+    );
+
+    await waitFor(() =>
+      expect(qc1.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    expect(screen.getByText("Needs review")).toBeTruthy();
+    expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByText("Queued after auto-archive")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("working-row-wk-1"));
+    expect(onSelect).toHaveBeenCalledWith(workingItem);
+
+    fireEvent.click(screen.getByText("Queued after auto-archive"));
+    expect(onSelectIssue).toHaveBeenCalledWith("iss-queued");
+
+    // Manual collapse writes to u-1's personal preference doc
+    fireEvent.click(screen.getByRole("button", { name: /Working/ }));
+    await waitFor(() => expect(screen.queryByTestId("working-row-wk-1")).toBeNull());
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
+
+    // Full reload (unmount + fresh QueryClient) for u-1 restores the collapsed state
+    first.unmount();
+    const qcReload = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const reloaded = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+          onAction={vi.fn()}
+        />,
+        qcReload,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+        "false",
+      ),
+    );
+    expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+    reloaded.unmount();
+
+    // Switching to another account u-2 on the same workspace does NOT inherit u-1's collapse
+    prefState.userId = "u-2";
+    const qcOtherUser = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+          onAction={vi.fn()}
+        />,
+        qcOtherUser,
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        qcOtherUser.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-2"])?.status,
+      ).toBe("success"),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+  });
+
+  it("auto-expands Working when entering a selected Working row, then allows manual collapse while selected", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingCollapsed: true });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-2",
+        issueId: "iss-2",
+        item: makeItem({ id: "wk-1", issue_id: "iss-2", title: "Agent running" }),
+      },
+      {
+        kind: "issue",
+        key: "iss-queued",
+        issueId: "iss-queued",
+        agentId: "agent-1",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Queued task",
+        issueIdentifier: "DEV-5",
+      },
+    ];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-2"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    const toggle = screen.getByRole("button", { name: /Working/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBeTruthy();
+    expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
+    expect(screen.getByTestId("working-row-wk-1").getAttribute("data-selected")).toBe("true");
+
+    // Clicking the header while a Working row is selected must collapse the shelf and persist it.
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
+    expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
+
+    // Navigating to another Working row re-expands the shelf automatically.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-queued"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Queued after auto-archive")).toBeTruthy();
+  });
+
+  it("navigates across Needs me and Working in display order with ArrowDown/ArrowUp without intercepting detail inputs", () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const needsMe = [
+      makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review 1" }),
+      makeItem({ id: "nm-2", issue_id: "iss-2", title: "Needs review 2" }),
+    ];
+    const workingItem = makeItem({ id: "wk-1", issue_id: "iss-3", title: "Agent running" });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      { kind: "inbox", key: "iss-3", issueId: "iss-3", item: workingItem },
+      {
+        kind: "issue",
+        key: "iss-4",
+        issueId: "iss-4",
+        agentId: "agent-1",
+        status: "queued",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Queued task",
+        issueIdentifier: "DEV-5",
+      },
+    ];
+
+    const { container, rerender } = render(
+      wrap(
+        <div>
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={needsMe}
+            workingEntries={workingEntries}
+            selectedKey="iss-2"
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={vi.fn()}
+          />
+          <textarea data-testid="detail-input" />
+        </div>,
+      ),
+    );
+
+    const splitList = container.querySelector('[data-slot="v1-inbox-split-list"]') as HTMLElement;
+    expect(splitList).not.toBeNull();
+
+    // ArrowDown from the last Needs me row steps into the first Working row.
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenCalledWith(workingItem);
+
+    // Rerender with iss-3 selected, then ArrowDown into subscribed queued issue iss-4.
+    onSelect.mockClear();
+    rerender(
+      wrap(
+        <div>
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={needsMe}
+            workingEntries={workingEntries}
+            selectedKey="iss-3"
+            onSelect={onSelect}
+            onSelectIssue={onSelectIssue}
+            onAction={vi.fn()}
+          />
+          <textarea data-testid="detail-input" />
+        </div>,
+      ),
+    );
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelectIssue).toHaveBeenCalledWith("iss-4");
+
+    // ArrowUp from Working[0] steps back to Needs me[1] and scrolls Virtuoso to index 1.
+    onSelect.mockClear();
+    virtuosoScrollIntoView.mockClear();
+    fireEvent.keyDown(splitList, { key: "ArrowUp" });
+    expect(virtuosoScrollIntoView).toHaveBeenCalledWith({ index: 1 });
+    expect(onSelect).toHaveBeenCalledWith(needsMe[1]);
+
+    // Arrow keys inside the sibling detail textarea must not be intercepted.
+    onSelect.mockClear();
+    onSelectIssue.mockClear();
+    const detailInput = screen.getByTestId("detail-input");
+    fireEvent.keyDown(detailInput, { key: "ArrowDown" });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectIssue).not.toHaveBeenCalled();
+  });
+
+  it("hides the Working shelf when there are no active working entries", () => {
+    const needsMe = [makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" })];
+
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={[]}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(screen.getByText("Needs review")).toBeTruthy();
+    expect(screen.queryByText("Working")).toBeNull();
+  });
+});

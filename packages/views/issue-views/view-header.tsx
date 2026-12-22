@@ -75,9 +75,9 @@ import {
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/filter-tree";
 import type { Project } from "@multica/core/types";
+import { useAppShell } from "../layout/app-shell-context";
 import { PageHeader } from "../layout/page-header";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
-import { V1IssuesTabs } from "../layout/v1-section-tabs";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { IssueDisplayControls, IssueFilterMenu } from "../issues/components/issues-header";
@@ -145,6 +145,7 @@ export function IssueViewHeader({
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled === true;
   // A guest (MUL-9420) cannot create issues.
   const guest = useIsGuest(wsId);
   const paths = useWorkspacePaths();
@@ -213,13 +214,19 @@ export function IssueViewHeader({
   }, [activeView, editViewId, needsSetup, stopEdit]);
   const activeBuiltin = isFilteredBuiltinViewKey(activeView?.id) ? activeView.id : null;
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
-  const starId = activeBuiltin
-    ? builtinViewItemId(activeBuiltin)
-    : activeView
+  // Under Multica 1.0, built-in issue views are fixed by the Issues sidebar
+  // section (no individual star/unstar); only custom saved views toggle.
+  const starId = v1Enabled
+    ? activeView && !activeBuiltin
       ? savedViewItemId(activeView.id)
-      : builtinKey
-        ? builtinViewItemId(builtinKey)
-        : null;
+      : null
+    : activeBuiltin
+      ? builtinViewItemId(activeBuiltin)
+      : activeView
+        ? savedViewItemId(activeView.id)
+        : builtinKey
+          ? builtinViewItemId(builtinKey)
+          : null;
   const starred = starId ? actions.sidebar.isStarred(starId) : false;
   const renaming =
     !!activeView && renameTarget?.surface === "header" && renameTarget.viewId === activeView.id;
@@ -367,7 +374,6 @@ export function IssueViewHeader({
     <>
       <PageHeader className="@container/issue-header">
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
-          {base.kind !== "project" ? <V1IssuesTabs withDivider /> : null}
           {renaming && activeView ? (
             <span className="flex min-w-0 shrink-0 items-center gap-2">
               <Layers className="size-4 shrink-0 text-muted-foreground" />
