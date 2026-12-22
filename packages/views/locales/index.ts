@@ -8,6 +8,7 @@ import ru from "./ru";
 import fr from "./fr";
 import es from "./es";
 import ptBR from "./pt-BR";
+import id from "./id";
 
 // Shared <locale>.ts entries are the source of truth for namespace registrations.
 // Add namespaces to every language entry. When adding a language, update its
@@ -23,4 +24,5 @@ export const RESOURCES: Record<SupportedLocale, LocaleResources> = {
   fr,
   es,
   "pt-BR": ptBR,
+  id,
 };

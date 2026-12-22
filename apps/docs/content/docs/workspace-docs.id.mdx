@@ -1,0 +1,95 @@
+---
+title: Dokumen workspace
+description: Simpan catatan tim, keputusan, dan materi referensi di workspace, tulis bersama anggota dan agent, lalu pulihkan versi sebelumnya.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Klik **Dok** di app rail pada Web atau Desktop. Gunakan dokumen untuk materi yang akan sering dibuka kembali tim Anda, seperti daftar periksa onboarding, keputusan proyek, atau runbook. Agent juga dapat membaca dan mengeditnya.
+
+Dokumen diatur dalam dua bagian di setiap workspace: **Workspace** (dibagikan ke setiap anggota, yang dapat membuka dan mengedit setiap dokumen di sana; menautkan dokumen workspace dari proyek privat atau menamai folder dengan nama proyek tersebut tidak membatasi siapa yang dapat melihatnya) dan **Hanya saya** (privat untuk Anda — hanya Anda dan agent yang Anda jalankan yang dapat membuka, mengomentari, dan mengeditnya). Setiap folder dan dokumen di dalamnya memiliki visibilitas yang sama. Anda dapat menerbitkan dokumen atau folder privat ke **Workspace** dengan tetap mempertahankan tautan dan riwayat versi lengkapnya, atau memindahkan dokumen atau folder workspace kembali ke **Hanya saya** jika Anda yang membuatnya, memiliki agent pembuatnya, atau adalah `owner` atau `admin` workspace. Tamu tidak dapat membuka Dok.
+
+## Buat dan atur dokumen
+
+- Klik tombol **+** di samping judul bagian **Workspace** atau **Hanya saya** untuk membuat dokumen atau folder di bagian tersebut, atau gunakan tombol **+** pada baris folder untuk membuat dokumen di dalamnya. Dokumen baru langsung terbuka dengan kursor di judulnya.
+- Ketik `/` di isi dokumen untuk menyisipkan judul, daftar, daftar periksa, kutipan, callout (Note, Tip, Important, Warning, atau Caution), toggle (bagian yang dapat dilipat), blok kode, diagram Mermaid, tabel, pemisah, gambar, atau file. Gunakan handle di samping blok untuk menyeret dan menata ulang, mengubahnya menjadi blok lain, menduplikasi, atau menghapusnya, atau tekan `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) untuk memindahkan blok atau item daftar dari keyboard. Blok kode menyertakan pemilih bahasa yang dapat dicari (termasuk pratinjau `mermaid` dan `html`), gambar yang ditempel atau dijatuhkan dapat diubah ukurannya dari kedua sisi dengan keterangan sebaris, dan mengetik `#` mencari dan menautkan sebuah issue. Gambar dan file yang ditempel atau dijatuhkan diunggah sebagai lampiran.
+- Untuk menata ulang, seret dokumen atau folder di antara item sejajar untuk mengatur **Urutan tim (manual)** bersama, jatuhkan ke sebuah folder untuk menyarangkannya (mengarahkan ke folder yang tertutup akan membukanya otomatis), atau jatuhkan ke akar bagian **Workspace** atau **Hanya saya** (berpindah antarbagian meminta konfirmasi sebelum mengubah visibilitas). Pada dokumen privat, klik **Hanya saya** di bilah atas untuk memilih tujuan di workspace dan menerbitkan dalam satu langkah. Anda juga dapat memakai menu **...** (atau klik kanan) untuk **Pindahkan ke...**, **Terbitkan ke workspace**, **Jadikan privat**, **Ganti nama** (sebaris), **Salin tautan**, **Buka folder** (untuk folder), dan **Hapus**.
+- Gunakan tombol **Pengaturan tampilan** di header sidebar Dok untuk beralih antara **Urutan tim (manual)** dan pengurutan tampilan lokal (**Nama (A–Z)**, **Terakhir diperbarui**, **Tanggal dibuat**), mengaktifkan **Tampilkan jumlah dokumen**, atau **Ciutkan semua** / **Luaskan semua**. Status folder yang diciutkan diingat per workspace di perangkat Anda, dan `←` / `→` menciutkan atau meluaskan folder yang difokuskan.
+
+## Bagikan dan temukan dokumen
+
+- Pilih **Salin tautan** dari menu **...** di kanan atas dokumen. Menempel tautan itu di issue, komentar, atau chat menampilkannya sebagai chip dokumen.
+- Untuk menautkan dokumen workspace tanpa meninggalkan tulisan Anda, ketik `@` dan sebagian judulnya di issue, komentar, atau pesan chat. Chip selalu menampilkan judul dokumen yang terbaru. Dokumen privat (**Hanya saya**) dikecualikan dari saran `@` untuk menghindari tautan yang tidak disengaja. Menautkan dokumen tidak memberi notifikasi ke siapa pun dan tidak memulai agent.
+- Tekan `⌘K` untuk mencari: grup **Dokumen** mencocokkan judul dan isi di seluruh dokumen workspace dan dokumen privat Anda sendiri.
+
+## Edit bersama
+
+Cara perubahan sampai ke orang lain bergantung pada server Multica Anda.
+
+Dengan co-editing langsung, semua orang di dalam dokumen melihat perubahan dan kursor satu sama lain saat mengetik. Saat orang atau agent lain bergabung di dokumen, bilah atas menampilkan avatar mereka; jika tidak, bilah tetap tenang selama tersambung. Jika koneksi terputus, bilah menampilkan **Menyambung kembali...** dan menyusul setelah tersambung lagi. Server self-hosted memerlukan layanan collab opsional untuk ini; lihat [Live doc co-editing](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#live-doc-co-editing-optional).
+
+Tanpa itu, perubahan Anda disimpan setelah jeda singkat dan bilah atas menampilkan **Menyimpan...** lalu **Tersimpan**. Jika orang lain menyimpan dokumen saat Anda mengedit, Multica berhenti menyimpan, mempertahankan draf Anda, dan menampilkan siapa yang memperbaruinya. Klik **Muat versi terbaru** untuk memuat versi mereka. Teks Anda tetap tersedia di atas judul di bawah **Draf tersimpan Anda**; salin bagian yang ingin Anda pertahankan.
+
+Sebuah dokumen memuat paling banyak 65.536 karakter, dihitung dengan cara yang sama untuk semua bahasa. Dokumen lebih panjang yang disimpan sebelum batas ini masih dapat diedit dan diperpendek, tetapi tidak dapat diperpanjang, dan diedit tanpa co-editing langsung sampai panjangnya di bawah batas.
+
+Pada jendela lebar, dokumen dengan tiga judul atau lebih menampilkan kerangkanya di sebelah kanan. Klik sebuah judul untuk melompat ke sana.
+
+## Beri komentar pada dokumen
+
+Pilih teks lalu pilih **Komentar** di toolbar pemilihan untuk memulai diskusi pada bagian itu. Tombol komentar di kanan atas membuka panel dan menampilkan jumlah diskusi yang masih terbuka; panel membaginya menjadi **Terbuka** dan **Selesai**. Teks yang dikomentari disorot, dan mengkliknya membuka diskusinya. Jika bagian itu kemudian diedit hingga hilang, diskusi tetap ada dan ditandai **Teks berubah**.
+
+- @-mention anggota untuk memberi notifikasi di inbox mereka. Orang yang ikut dalam diskusi diberi tahu tentang balasan baru.
+- @-mention agent untuk menyerahkan pekerjaan pada dokumen kepadanya. Ini memulai run, membalas di diskusi, dan dapat mengedit dokumen. Seperti pada issue, balasan tanpa mention diteruskan ke agent yang Anda balas, atau ke agent yang terakhir ikut serta. Squad tidak dapat di-mention dalam diskusi dokumen.
+- **Tandai selesai** pada diskusi yang sudah tuntas; **Buka kembali** memunculkannya lagi. Anda dapat menghapus komentar Anda sendiri. Menghapus komentar pertama dalam diskusi menghapus seluruh diskusi.
+
+Agent dapat membalas dalam diskusi, tetapi hanya orang yang dapat memulai, menandai selesai, atau menghapusnya.
+
+## Buat issue dari dokumen
+
+Anda dapat mengubah item yang dapat ditindaklanjuti di dokumen menjadi issue yang dilacak tanpa meninggalkan halaman:
+
+- **Dari item daftar periksa**: arahkan kursor ke item daftar periksa (`- [ ]`) yang terbuka, tidak kosong, dan belum tertaut, lalu klik **Buat issue** di tepi kanan. Membuat issue menyisipkan chip awalan issue (hanya kunci) sebelum item sambil mempertahankan teks tugas asli Anda.
+- **Dari teks terpilih**: pilih sebuah bagian lalu klik **Buat issue** di toolbar pemilihan (di samping **Komentar**). Membuat issue mengganti pilihan dengan chip issue.
+
+Kedua titik masuk membuka popover sebaris dengan judul yang sudah terisi, tempat Anda dapat mengatur status (`todo` atau `backlog`) dan assignee, atau klik **Formulir lengkap** untuk membuka dialog pembuatan lengkap (untuk kolom tambahan atau mengutip pilihan yang panjang di deskripsi). Setiap issue yang dibuat menyertakan tautan balik ke dokumen asal di deskripsinya.
+
+## Riwayat dan pemulihan
+
+Pilih **Riwayat** dari menu **...** dokumen, atau klik waktu edit di bawah judul. Setiap versi menampilkan siapa yang menyimpannya dan kapan. Versi yang disimpan agent saat mengerjakan komentar dokumen juga menampilkan **Dari komentar:** dan teks yang dikomentari, yang tertaut kembali ke diskusi tersebut.
+
+Pilih sebuah versi untuk melihat pratinjaunya, lalu klik **Pulihkan versi ini** untuk menjadikannya versi saat ini. Memulihkan menyimpan versi baru, sehingga konten yang digantikan tetap ada di riwayat.
+
+Edit yang dibuat satu orang dalam sekitar 30 menit disimpan sebagai satu versi; saat orang mengedit bersama secara langsung, versi itu mencantumkan semua yang ikut serta. Perubahan yang disimpan dengan ringkasan (`--message` di CLI) selalu mendapat versinya sendiri.
+
+## Hapus dokumen dan folder
+
+Untuk dokumen dan folder **Workspace**, `owner` dan `admin` workspace dapat menghapus item apa pun, dan anggota lain dapat menghapus yang dibuat oleh mereka atau agent mereka. Dokumen dan folder privat (**Hanya saya**) hanya dapat dihapus oleh pemiliknya (admin tidak dapat melihat atau menghapusnya), dan dihapus otomatis jika Anda keluar dari workspace atau menghapus akun Anda. Hanya folder kosong yang dapat dihapus. Penghapusan dilakukan di aplikasi: agent dan CLI tidak dapat menghapus dokumen atau folder.
+
+<Callout type="warning">
+Menghapus dokumen juga menghapus seluruh riwayatnya dan tidak dapat dibatalkan.
+</Callout>
+
+## Bekerja dengan dokumen dari agent dan CLI
+
+Tautkan dokumen di issue atau komentar, lalu beri tahu agent apa yang perlu diubah dan apa yang dipertahankan. Agent memakai perintah `multica doc` dari [CLI](/cli), yang juga dapat Anda jalankan sendiri:
+
+```bash
+multica doc search "onboarding"
+multica doc get <doc-id> --output content
+multica doc edit <doc-id> --old "Owner: TBD" --new "Owner: Dana"
+multica doc update <doc-id> --base-revision <revision> --content-file ./doc.md
+multica doc move <doc-id> --folder root
+multica doc folder create --title "Runbooks"
+```
+
+- `doc edit` mengganti teks yang Anda kutip dan tidak memerlukan revisi, sehingga aman saat orang lain sedang mengedit. Utamakan untuk perubahan kecil.
+- `doc update` mengganti seluruh dokumen. Berikan revisi dari `doc get` sebagai `--base-revision`. Dengan co-editing langsung, edit yang disimpan sejak itu digabungkan kecuali mengubah paragraf yang sama; tanpa itu, penyimpanan yang lebih baru apa pun menolak pembaruan. Jika ditolak, jalankan `doc get` lagi dan ulangi perubahan Anda pada konten terbaru.
+- `doc list`, `doc search`, dan `doc folder list` menerima `--scope workspace|private|all`. Run agent secara default memakai `workspace` agar draf privat tidak terbawa ke tugas bersama kecuali diminta secara eksplisit.
+- `doc create` dan `doc folder create` menerima `--visibility workspace|private`. Jika folder maupun visibilitas tidak ditentukan, run agent di chat 1-on-1 dan diskusi dokumen privat secara default memakai `private`, sedangkan issue, dokumen workspace, dan panggilan manusia secara default memakai `workspace` (pemanggil manusia juga dapat mengubah visibilitas lewat `doc move` / `doc folder move --visibility`).
+- `doc history` dan `doc restore` membaca dan memulihkan versi. `doc comment list` dan `doc comment add` membaca diskusi dokumen dan membalas di dalamnya.
+
+## Langkah berikutnya
+
+- [Komentar](/comments) — diskusi dan @-mention pada issue.
+- [@-mention agent di komentar](/mentioning-agents) — bagaimana mention dan balasan memulai run agent.
+- [Gunakan CLI](/cli) — setiap perintah dan flag `multica doc`.

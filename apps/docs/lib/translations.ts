@@ -88,6 +88,20 @@ export const uiTranslations: Partial<Record<Lang, Partial<Translations>>> = {
     "Toggle Theme(theme switcher)(aria-label)": "Alternar tema",
     "Edit on GitHub(edit page)": "Editar no GitHub",
   },
+  id: {
+    "Search(search trigger)": "Cari",
+    "Search(search dialog)": "Cari",
+    "No results found(search dialog)": "Tidak ada hasil",
+    "On this page(table of contents)": "Di halaman ini",
+    "No Headings(table of contents)": "Tidak ada judul",
+    "Last updated on(page footer)": "Terakhir diperbarui",
+    "Choose a language(language switcher)": "Pilih bahasa",
+    "Choose a language(language switcher)(aria-label)": "Pilih bahasa",
+    "Next Page(pagination)": "Halaman berikutnya",
+    "Previous Page(pagination)": "Halaman sebelumnya",
+    "Toggle Theme(theme switcher)(aria-label)": "Ganti tema",
+    "Edit on GitHub(edit page)": "Edit di GitHub",
+  },
 };
 
 // Display name shown in the LanguageToggle dropdown.
@@ -99,6 +113,7 @@ export const localeLabels: Record<Lang, string> = {
   ja: "日本語",
   fr: "Français",
   "pt-BR": "Português (Brasil)",
+  id: "Bahasa Indonesia",
 };
 
 // Copy for the welcome page (Hero + Byline). Pages are translated as MDX;
@@ -146,6 +161,12 @@ export const homeCopy = {
     titleAccent: "no mesmo lugar.",
     byline: ["Primeiros passos", "Atualizado em julho de 2026", "2 min de leitura"],
   },
+  id: {
+    eyebrow: "Dokumentasi Multica",
+    titleLead: "Manusia dan agent,",
+    titleAccent: "dalam satu tempat.",
+    byline: ["Memulai", "Diperbarui Juli 2026", "2 menit membaca"],
+  },
 } as const satisfies Record<Lang, unknown>;
 
 // Chrome around the editorial demos embedded in docs pages. Each demo keeps
@@ -158,4 +179,5 @@ export const demoChromeCopy = {
   ja: { play: "再生", pause: "一時停止", replay: "もう一度", reset: "リセット" },
   fr: { play: "Lire", pause: "Pause", replay: "Rejouer", reset: "Réinitialiser" },
   "pt-BR": { play: "Reproduzir", pause: "Pausar", replay: "Repetir", reset: "Redefinir" },
+  id: { play: "Putar", pause: "Jeda", replay: "Ulangi", reset: "Atur ulang" },
 } as const satisfies Record<Lang, unknown>;
