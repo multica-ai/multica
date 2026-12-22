@@ -276,6 +276,10 @@ function BillingTabContent() {
     useState<WorkspaceSubscriptionInterval>("month");
   const [checkoutPlan, setCheckoutPlan] =
     useState<WorkspaceSubscriptionPaidPlan>("pro");
+  // Taken when the confirmation opens: the page's default interval can still
+  // move under an open dialog, and Checkout must bill the one it shows.
+  const [checkoutInterval, setCheckoutInterval] =
+    useState<WorkspaceSubscriptionInterval>("month");
   const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
   const [planChangeTarget, setPlanChangeTarget] =
     useState<WorkspaceSubscriptionPaidPlan | null>(null);
@@ -881,6 +885,7 @@ function BillingTabContent() {
       navigation.replace(`${navigation.pathname}?${params.toString()}`);
       if (requestedInterval) {
         setInterval(requestedInterval);
+        setCheckoutInterval(requestedInterval);
         checkoutIntentRef.current = null;
       }
       return;
@@ -899,6 +904,7 @@ function BillingTabContent() {
       setInterval(requestedInterval);
       checkoutIntentRef.current = null;
     }
+    const linkInterval = requestedInterval ?? interval;
     const canSwitchTo = (target: WorkspaceSubscriptionPaidPlan) =>
       summary.availableActions.changePlan === true &&
       isPaidPlan(summary.entitlement.plan) &&
@@ -914,7 +920,7 @@ function BillingTabContent() {
         if (!summary.availableActions.checkout) return;
         setHeldInvite(null);
         checkoutIntentRef.current = null;
-        openCheckoutConfirm(item.plan);
+        openCheckoutConfirm(item.plan, linkInterval);
       }
       storage.open(item);
       return;
@@ -926,17 +932,17 @@ function BillingTabContent() {
     storage.open(null);
     if (upgradeRequest === "pro" && summary.availableActions.checkout === true) {
       setHeldInvite(held);
-      openCheckoutConfirm("pro");
+      openCheckoutConfirm("pro", linkInterval);
     } else if (upgradeRequest === "business" && !held && canSwitchTo("business")) {
       // A full workspace's storage notice (MUL-9489): Pro moves up to Business.
       handlePlanChangeOpenChange(true, "business");
     } else if (upgradeRequest === "business" && !held && summary.availableActions.checkout === true) {
-      openCheckoutConfirm("business");
+      openCheckoutConfirm("business", linkInterval);
     } else if (upgradeRequest === "scale" && !held && canSwitchTo("scale")) {
       handlePlanChangeOpenChange(true, "scale");
     } else if (upgradeRequest === "scale" && summary.availableActions.checkout === true) {
       setHeldInvite(held);
-      openCheckoutConfirm("scale");
+      openCheckoutConfirm("scale", linkInterval);
     } else if (
       upgradeRequest === "seats" && !held && summary.entitlement.plan === "business" &&
       summary.availableActions.purchaseSeats && summary.seatCapacity
@@ -1032,13 +1038,13 @@ function BillingTabContent() {
     const intent =
       existing?.wsId === wsId &&
       existing.plan === checkoutPlan &&
-      existing.interval === interval &&
+      existing.interval === checkoutInterval &&
       existing.heldToken === heldToken
         ? existing
         : {
             wsId,
             plan: checkoutPlan,
-            interval,
+            interval: checkoutInterval,
             heldToken,
             key: createIdempotencyKey("workspace-checkout", wsId),
           };
@@ -1111,14 +1117,18 @@ function BillingTabContent() {
   const openPlainCheckoutConfirm = (plan: WorkspaceSubscriptionPaidPlan) => {
     setHeldInvite(null);
     storage.open(null);
-    openCheckoutConfirm(plan);
+    openCheckoutConfirm(plan, interval);
   };
 
-  const openCheckoutConfirm = (plan: WorkspaceSubscriptionPaidPlan) => {
+  const openCheckoutConfirm = (
+    plan: WorkspaceSubscriptionPaidPlan,
+    planInterval: WorkspaceSubscriptionInterval,
+  ) => {
     if (checkoutIntentRef.current?.plan !== plan) {
       checkoutIntentRef.current = null;
     }
     setCheckoutPlan(plan);
+    setCheckoutInterval(planInterval);
     setCheckoutConfirmOpen(true);
   };
 
@@ -1616,9 +1626,9 @@ function BillingTabContent() {
   ): string | null => {
     const prices = pricesQuery.data;
     if (!prices || (!isFlatRatePlan(plan) && seats <= 0)) return null;
-    const applyDiscount = interval === "year" && launchDiscount !== null;
-    const monthly = planMonthlyTotalMinorAmount(plan, prices, interval, Math.max(1, seats));
-    const amt = monthly ?? planTotalMinorAmount(plan, prices, interval, Math.max(1, seats));
+    const applyDiscount = checkoutInterval === "year" && launchDiscount !== null;
+    const monthly = planMonthlyTotalMinorAmount(plan, prices, checkoutInterval, Math.max(1, seats));
+    const amt = monthly ?? planTotalMinorAmount(plan, prices, checkoutInterval, Math.max(1, seats));
     if (!amt) return null;
     const effective =
       (applyDiscount && launchDiscount
@@ -1627,7 +1637,7 @@ function BillingTabContent() {
     const formatted = formatStripeMinorAmount(effective, amt.currency, locale);
     if (!formatted) return null;
     return monthly
-      ? interval === "year"
+      ? checkoutInterval === "year"
         ? t(($) => $.workspace.upgrade.flat_price_year_monthly, { price: formatted })
         : t(($) => $.workspace.upgrade.flat_price_month, { price: formatted })
       : t(($) => $.workspace.upgrade.flat_price_year, { price: formatted });
@@ -1638,7 +1648,7 @@ function BillingTabContent() {
     (checkoutPlan === "pro" || checkoutPlan === "business") &&
     confirmSeats > 0 &&
     pricesQuery.data?.scale &&
-    isScaleCheaperThan(checkoutPlan, pricesQuery.data, interval, confirmSeats)
+    isScaleCheaperThan(checkoutPlan, pricesQuery.data, checkoutInterval, confirmSeats)
       ? {
           scalePrice: formatCheckoutEstimate("scale", confirmSeats),
           planPrice: confirmEstimatedTotal,
@@ -2471,7 +2481,7 @@ function BillingTabContent() {
             <AlertDialogDescription>
               {storage.upload ? (
                 <>
-                  {workspace?.name} · {interval === "month" ? t(($) => $.workspace.upgrade.monthly) : t(($) => $.workspace.upgrade.yearly)}
+                  {workspace?.name} · {checkoutInterval === "month" ? t(($) => $.workspace.upgrade.monthly) : t(($) => $.workspace.upgrade.yearly)}
                   {isFlatRatePlan(checkoutPlan) ? (
                     <> · {t(($) => $.workspace.plan_change.unlimited_members)}</>
                   ) : (
@@ -2489,7 +2499,7 @@ function BillingTabContent() {
                 t(($) => $.workspace.confirm.description_scale, {
                   plan: planLabel(checkoutPlan),
                   interval:
-                    interval === "month"
+                    checkoutInterval === "month"
                       ? t(($) => $.workspace.upgrade.monthly)
                       : t(($) => $.workspace.upgrade.yearly),
                 })
@@ -2497,7 +2507,7 @@ function BillingTabContent() {
                 t(($) => $.workspace.confirm.description_members, {
                   plan: planLabel(checkoutPlan),
                   interval:
-                    interval === "month"
+                    checkoutInterval === "month"
                       ? t(($) => $.workspace.upgrade.monthly)
                       : t(($) => $.workspace.upgrade.yearly),
                   count: actualSeats,
@@ -2506,7 +2516,7 @@ function BillingTabContent() {
                 t(($) => $.workspace.confirm.description, {
                   plan: planLabel(checkoutPlan),
                   interval:
-                    interval === "month"
+                    checkoutInterval === "month"
                       ? t(($) => $.workspace.upgrade.monthly)
                       : t(($) => $.workspace.upgrade.yearly),
                   count: confirmSeats,
@@ -2559,7 +2569,7 @@ function BillingTabContent() {
                 size="sm"
                 variant="outline"
                 disabled={checkoutMutation.isPending}
-                onClick={() => openCheckoutConfirm("scale")}
+                onClick={() => openCheckoutConfirm("scale", checkoutInterval)}
               >
                 {t(($) => $.workspace.actions.switch_to, {
                   plan: planLabel("scale"),
