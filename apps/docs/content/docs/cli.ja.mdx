@@ -162,7 +162,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 `issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、タスク、親コメント、内容、`--steer` と `--steer-active` の指定、添付ファイルのパスと内容から冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
 
-人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--parent` は `issue comment add` と同じです。質問がそのスレッドへの返信になるため、エージェントはそこでターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
+人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--parent` は `issue comment add` と同じです。質問はそのスレッドへの返信にあたります。エージェントはこの実行で答える他のスレッドにも返信してからターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
