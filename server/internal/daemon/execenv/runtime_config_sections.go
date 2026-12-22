@@ -1482,8 +1482,8 @@ const (
 	// briefSegmentIdentity is the agent's identity: its role, permissions and
 	// limits, user-provided.
 	briefSegmentIdentity
-	// briefSegmentContext is the requesting user and the workspace, project
-	// and repository context.
+	// briefSegmentContext is the requesting user and the workspace, project,
+	// repository and skill context.
 	briefSegmentContext
 	// briefSegmentReference is the command catalogue, looked up on demand.
 	briefSegmentReference
@@ -1513,14 +1513,14 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	// emitting them into this file broke prompt-cache prefix stability on
 	// every resume; they now travel in the per-turn user message
 	// (daemon.BuildPrompt) instead. See MUL-5377.
+	//
+	// Sections are ordered by stability so the longest prefix stays shared
+	// across tasks: global platform rules first, then agent/workspace context,
+	// then project and skill context. Issue-level variants travel in the
+	// per-turn prompt instead.
 	writeHeader(&b)
 	if taskKind != kindQuickCreate {
 		writeBackgroundTaskSafetySlim(&b, provider)
-		mark(briefSegmentIdentity)
-		writeAgentIdentity(&b, ctx)
-		mark(briefSegmentContext)
-		writeRequestingUser(&b, ctx)
-		writeWorkspaceContext(&b, ctx)
 	}
 
 	// Quick-create's command catalogue is a single `multica issue create`
@@ -1539,16 +1539,6 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 
 	if taskKind == kindIssue {
 		writeCommentFormatting(&b)
-	}
-
-	if taskKind != kindQuickCreate {
-		mark(briefSegmentContext)
-		writeRepositories(&b, ctx)
-		writeProjectContext(&b, ctx)
-		mark(briefSegmentRules)
-	}
-
-	if taskKind == kindIssue {
 		writeInstructionPrecedence(&b)
 	}
 
@@ -1573,10 +1563,6 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeSubIssueCreation(&b, ctx)
 	}
 
-	if taskKind != kindQuickCreate {
-		writeSkills(&b, provider, ctx)
-	}
-
 	if taskKind == kindIssue || taskKind == kindDocComment {
 		writeMentions(&b, ctx.DocsEnabled, taskKind)
 	} else if taskKind == kindChat {
@@ -1588,6 +1574,17 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 
 	writeAlwaysUseCLI(&b)
 	writeOutput(&b, taskKind, ctx)
+
+	if taskKind != kindQuickCreate {
+		mark(briefSegmentIdentity)
+		writeAgentIdentity(&b, ctx)
+		mark(briefSegmentContext)
+		writeRequestingUser(&b, ctx)
+		writeWorkspaceContext(&b, ctx)
+		writeRepositories(&b, ctx)
+		writeProjectContext(&b, ctx)
+		writeSkills(&b, provider, ctx)
+	}
 	mark(briefSegmentRules)
 
 	return b.String(), segments

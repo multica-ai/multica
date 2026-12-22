@@ -834,12 +834,12 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 			if !strings.Contains(out, wsContext) {
 				t.Errorf("[%s] brief missing workspace context body %q", tc.name, wsContext)
 			}
-			// The block must precede Available Commands so it acts as
-			// background framing, not a footer hidden below CLI usage.
+			// The workspace-specific block follows the global platform rules so
+			// the shared rules remain a stable prompt-cache prefix.
 			ctxIdx := strings.Index(out, "## Workspace Context")
 			cmdsIdx := strings.Index(out, "## Available Commands")
-			if ctxIdx == -1 || cmdsIdx == -1 || ctxIdx > cmdsIdx {
-				t.Errorf("[%s] `## Workspace Context` must appear above `## Available Commands` (ctx=%d, cmds=%d)", tc.name, ctxIdx, cmdsIdx)
+			if ctxIdx == -1 || cmdsIdx == -1 || cmdsIdx > ctxIdx {
+				t.Errorf("[%s] `## Available Commands` must appear above `## Workspace Context` (cmds=%d, ctx=%d)", tc.name, cmdsIdx, ctxIdx)
 			}
 		})
 	}

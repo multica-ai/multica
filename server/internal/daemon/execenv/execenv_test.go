@@ -5797,13 +5797,14 @@ func TestBuildMetaSkillContentEmitsRequestingUser(t *testing.T) {
 		}
 	}
 
-	// Section must sit between agent identity and available commands so
-	// the agent reads "who am I" → "who is asking" → "what can I do".
+	// Global rules come first, then agent identity, then the requesting user.
+	// Stable sections must sit ahead of per-agent and per-workspace context so
+	// the prompt-cache prefix survives across agents and workspaces (MUL-5377).
+	commandsIdx := strings.Index(content, "## Available Commands")
 	identityIdx := strings.Index(content, "## Agent Identity")
 	requestingIdx := strings.Index(content, "## Requesting User")
-	commandsIdx := strings.Index(content, "## Available Commands")
-	if !(identityIdx >= 0 && identityIdx < requestingIdx && requestingIdx < commandsIdx) {
-		t.Errorf("section order wrong: identity=%d requesting=%d commands=%d", identityIdx, requestingIdx, commandsIdx)
+	if !(commandsIdx >= 0 && commandsIdx < identityIdx && identityIdx < requestingIdx) {
+		t.Errorf("section order wrong: commands=%d identity=%d requesting=%d", commandsIdx, identityIdx, requestingIdx)
 	}
 }
 

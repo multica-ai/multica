@@ -50,7 +50,7 @@ const (
 var antigravityRuleDescriptions = map[briefSegmentKind]string{
 	briefSegmentRules:     "Multica platform rules for this task: workflow, status, comment formatting, mentions and how to deliver results. Read in full before starting.",
 	briefSegmentIdentity:  "Your Agent Identity for this task: role, permissions and limits, which take priority over the Multica workflow. Read in full before starting.",
-	briefSegmentContext:   "Workspace, repository and project context for this task. Read before acting on the task.",
+	briefSegmentContext:   "Workspace, repository, project and skill context for this task. Read before acting on the task.",
 	briefSegmentReference: "Multica CLI command reference (the Available Commands section of the Multica runtime instructions). Read it before running a `multica` command whose flags the always-on Multica rules do not spell out.",
 }
 
