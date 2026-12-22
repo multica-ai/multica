@@ -46,7 +46,7 @@ func (b *arealBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}
 	path := b.cfg.ExecutablePath
 	if path == "" {
-		path = "areal"
+		path = "areal-harness"
 	}
 	// The daemon reuses the config root with the workdir, including on a
 	// later resume. AReaL takes an exclusive lease and refreshes credentials
@@ -79,7 +79,7 @@ func (b *arealBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		cancel()
 		kill()
 		_ = stdin.Close()
-		return nil, fmt.Errorf("start areal: %w", err)
+		return nil, fmt.Errorf("start areal-harness: %w", err)
 	}
 	messages := make(chan Message, 256)
 	results := make(chan Result, 1)
@@ -269,9 +269,12 @@ func (b *arealBackend) runTurn(ctx context.Context, c *hermesClient, streaming *
 }
 
 func discoverArealModels(ctx context.Context, runtimeCmd Command) (Catalog, error) {
+	if runtimeCmd.Path == "" {
+		runtimeCmd.Path = "areal-harness"
+	}
 	output, err := outputOwned(runtimeCmd.exec(ctx, "models", "--json"), runtimeCmd.logger)
 	if err != nil {
-		return Catalog{}, fmt.Errorf("areal models: %w", err)
+		return Catalog{}, fmt.Errorf("areal-harness models: %w", err)
 	}
 	var response struct {
 		DefaultModel string `json:"defaultModel"`
@@ -284,7 +287,7 @@ func discoverArealModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(output, &response); err != nil {
-		return Catalog{}, fmt.Errorf("areal models: %w", err)
+		return Catalog{}, fmt.Errorf("areal-harness models: %w", err)
 	}
 	catalog := Catalog{Models: []Model{}}
 	for _, entry := range response.Models {

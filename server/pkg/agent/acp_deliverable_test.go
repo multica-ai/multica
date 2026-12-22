@@ -171,7 +171,7 @@ var acpDeliverableCases = []acpDeliverableCase{
 	{backend: "zeroclaw", binary: "zeroclaw", notification: "session/update"},
 	{backend: "traecli", binary: "traecli", notification: "session/update"},
 	{backend: "grok", binary: "grok", notification: "session/update"},
-	{backend: "areal", binary: "areal", notification: "session/update"},
+	{backend: "areal", binary: "areal-harness", notification: "session/update"},
 	{backend: "mcode", binary: "mcode", notification: "session/update"},
 	{backend: "devin", binary: "devin", notification: "session/update"},
 	{backend: "kiro", binary: "kiro-cli", notification: "session/notification", camelUpdates: true},

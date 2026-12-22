@@ -223,7 +223,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | 华为云 CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal` |
+| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal-harness` |
 
 不支持 Gemini CLI，它已从内置工具中移除。
 

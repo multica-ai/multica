@@ -14,7 +14,7 @@ grok
 hermes
 kimi
 kiro-cli
-areal
+areal-harness
 mcode
 muse
 omp

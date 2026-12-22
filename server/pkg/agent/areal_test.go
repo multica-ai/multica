@@ -39,9 +39,10 @@ func TestArealRequiresTaskPaths(t *testing.T) {
 
 func TestArealEarlyExitUnblocksPendingRequest(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "areal")
+	t.Setenv("PATH", dir)
+	bin := filepath.Join(dir, "areal-harness")
 	writeArealScript(t, bin, "read -r request\nexit 1\n")
-	backend, err := New("areal", Config{ExecutablePath: bin, Env: map[string]string{
+	backend, err := New("areal", Config{Env: map[string]string{
 		"MULTICA_CLI_PATH": filepath.Join(dir, "multica"), "MULTICA_TASK_CONFIG_ROOT": dir,
 	}})
 	if err != nil {
@@ -57,12 +58,14 @@ func TestArealEarlyExitUnblocksPendingRequest(t *testing.T) {
 }
 
 func TestArealDiscovery(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "areal")
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	binary := filepath.Join(dir, "areal-harness")
 	writeArealScript(t, binary, `
 [ "$*" = "models --json" ] || exit 1
 echo '{"defaultModel":"alpha:pro","models":[{"id":"alpha:pro","providerId":"alpha","name":"pro","available":true,"reasoningEfforts":["default","high"]},{"id":"beta:pro","name":"pro","available":false}]}'
 `)
-	catalog, err := discoverArealModels(t.Context(), NewCommand(binary, nil))
+	catalog, err := discoverArealModels(t.Context(), Command{})
 	if err != nil || len(catalog.Models) != 1 || len(catalog.Unavailable) != 1 || catalog.Unavailable[0].ID != "beta:pro" {
 		t.Fatalf("catalog = %+v, err = %v", catalog, err)
 	}
@@ -89,7 +92,7 @@ func TestArealSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin, cli := filepath.Join(dir, "areal"), filepath.Join(dir, "task cli")
+			bin, cli := filepath.Join(dir, "areal-harness"), filepath.Join(dir, "task cli")
 			writeArealScript(t, bin, `
 printf '%s\n' "$@" > "$LOG/args"
 while IFS= read -r line; do
@@ -171,7 +174,7 @@ touch "$LOG/drained"
 
 func startArealTurn(t *testing.T, ctx context.Context, dir, script string, opts ExecOptions, logger *slog.Logger) *Session {
 	t.Helper()
-	binary := filepath.Join(dir, "areal")
+	binary := filepath.Join(dir, "areal-harness")
 	writeArealScript(t, binary, `
 receive() {
   read -r request || exit 1

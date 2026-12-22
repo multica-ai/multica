@@ -335,7 +335,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_DIM_PATH", "dim", "MULTICA_DIM_MODEL"); ok {
 		agents["dim"] = e
 	}
-	if e, ok := probe("MULTICA_AREAL_PATH", "areal", ""); ok {
+	if e, ok := probe("MULTICA_AREAL_PATH", "areal-harness", ""); ok {
 		agents["areal"] = e
 	}
 

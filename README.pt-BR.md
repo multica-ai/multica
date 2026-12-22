@@ -244,7 +244,7 @@ trabalho podem usar CLIs diferentes.
 | Huawei Cloud CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal` |
+| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal-harness` |
 
 A Gemini CLI não é suportada; ela foi removida das ferramentas integradas.
 

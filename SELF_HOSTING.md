@@ -155,7 +155,7 @@ You also need at least one AI agent CLI installed:
 - [Amp](https://ampcode.com/docs/cli) (`amp` on PATH on macOS, Linux or Windows through WSL; set an Amp access token in `AMP_API_KEY` on the daemon machine)
 - [Factory Droid](https://docs.factory.com/droid-exec/overview) (native `droid` 1.8.0+ on PATH; sign in or set `FACTORY_API_KEY` on the daemon machine; Linux requires glibc)
 - [QwenPaw](https://github.com/agentscope-ai/QwenPaw) (`qwenpaw` on PATH; pick its model in QwenPaw's own configuration)
-- [AReaL Harness](https://github.com/areal-project/AReaL-Harness/releases) (`areal` 0.1.30+ on PATH). Configure a provider with `areal acp --setup` as the daemon user. Check availability with `areal models --json`.
+- [AReaL Harness](https://github.com/areal-project/AReaL-Harness/releases) (`areal-harness` 0.1.30+ on PATH). Configure a provider with `areal-harness acp --setup` as the daemon user. Check availability with `areal-harness models --json`.
 - [MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) (`mcode` 0.1.2+ on PATH). Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`), run `npm install --global @minimax-ai/code@latest`, then `mcode login`.
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh` on PATH with the Multica runtime profile installed; set `DEEPSEEK_API_KEY`)
 - [Devin CLI](https://docs.devin.ai/cli/quickstart) (`devin` 3000.3.22+ on PATH; run `devin auth login` first)

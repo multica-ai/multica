@@ -238,7 +238,7 @@ detects every supported CLI on a machine, and different agents in one workspace 
 | Huawei Cloud CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal` |
+| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal-harness` |
 
 Gemini CLI is not supported; it was removed from the built-in tools.
 

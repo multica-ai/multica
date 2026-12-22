@@ -13,7 +13,10 @@ func TestProbeAgentCLIsDiscoversNativeAreal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeDaemonTestExecutable(t, filepath.Join(dir, "areal"), []byte("#!/bin/sh\nexit 0\n"))
 	orig := resolveAgentsViaLoginShell
 	t.Cleanup(func() { resolveAgentsViaLoginShell = orig })
@@ -22,8 +25,13 @@ func TestProbeAgentCLIsDiscoversNativeAreal(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("MULTICA_AREAL_PATH", "")
 
+	if entry, ok := probeAgentCLIs()["areal"]; ok {
+		t.Fatalf("unrelated areal CLI discovered as Harness: %+v", entry)
+	}
+	binary := filepath.Join(dir, "areal-harness")
+	writeDaemonTestExecutable(t, binary, []byte("#!/bin/sh\nexit 0\n"))
 	entry, ok := probeAgentCLIs()["areal"]
-	if !ok || entry.Command != "areal" {
+	if !ok || entry.Command != "areal-harness" || entry.Path != binary {
 		t.Fatalf("AReaL Harness not discovered as a native family: %+v ok=%v", entry, ok)
 	}
 	pinned := filepath.Join(dir, "pinned-areal")
@@ -42,13 +50,14 @@ func TestArealRegistrationUsesBinaryVersionGate(t *testing.T) {
 		version string
 		allowed bool
 	}{
+		{"areal 0.1.33", true}, {"areal-harness 0.1.33", true},
 		{"0.1.29", false}, {"0.1.30", true}, {"0.2.0", true}, {"0.0.0-dev", false},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			fx := newBatchFixture(t)
 			fx.probeVersion = tc.version
 			checkAgentMinVersion = agent.CheckMinVersion
-			fx.daemon.cfg.Agents = map[string]AgentEntry{"areal": {Path: "/fake/areal", Command: "areal"}}
+			fx.daemon.cfg.Agents = map[string]AgentEntry{"areal": {Path: "/fake/areal-harness", Command: "areal-harness"}}
 			runtimes, belowMin, _ := fx.daemon.detectBuiltinRuntimes(context.Background())
 			if (len(runtimes) == 1) != tc.allowed || (len(belowMin) == 0) != tc.allowed {
 				t.Fatalf("version %s: runtimes=%v belowMin=%v", tc.version, runtimes, belowMin)

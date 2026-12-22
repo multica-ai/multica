@@ -233,7 +233,7 @@ Multica はモデルを同梱していません。インストールと認証を
 | Huawei Cloud CodeArts | `codearts` | ZeroClaw | `zeroclaw` |
 | Muse Code | `muse` | Devin CLI | `devin` |
 | Amp | `amp` | Factory Droid | `droid` |
-| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal` |
+| ZCode | `zcode` / ZCode Desktop | AReaL Harness | `areal-harness` |
 
 Gemini CLI には対応していません。組み込みツールから削除されました。
 
