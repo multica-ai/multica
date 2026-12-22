@@ -36,7 +36,7 @@ function useEditorUpload(opts?: { inlineStorageNotice?: boolean }) {
   const onError = useCallback(
     (error: Error, file: File) => {
       if (inline) {
-        const refusal = storageLimitRefusal(error, file.name);
+        const refusal = storageLimitRefusal(error, file.name, file);
         if (refusal) {
           setStorageRefusal(refusal);
           return;

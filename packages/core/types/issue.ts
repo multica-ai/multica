@@ -199,11 +199,20 @@ export interface IssueAutopilotOrigin {
   webhook_event?: string;
 }
 
+export interface IssueRunOutcome {
+  target_type: "agent" | "squad" | (string & {});
+  target_id: string;
+  status: "queued" | "coalesced" | "deferred" | "blocked" | (string & {});
+  reason_code: string;
+}
+
 export interface Issue {
  blocked_by?: IssueBlocker[];
  blocked_count?: number;
  /** The issues waiting on this one. Only the detail read carries it. */
  blocking?: IssueBlocker[];
+ /** Caller-only run dispatch outcome on create/update responses. */
+ run_outcome?: IssueRunOutcome;
   id: string;
   workspace_id: string;
   number: number;
@@ -272,4 +281,30 @@ export interface Issue {
   source_context?: IssueSourceContext;
   /** Present only on issue detail responses for issues created by an autopilot. */
   autopilot_origin?: IssueAutopilotOrigin;
+}
+
+export interface IssueTreeNode {
+  id: string;
+  workspace_id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  status: IssueStatus;
+  status_category?: IssueStatusCategory;
+  status_name?: string;
+  priority: IssuePriority;
+  assignee_type: IssueAssigneeType | null;
+  assignee_id: string | null;
+  parent_issue_id: string | null;
+  project_id: string | null;
+  stage: number | null;
+}
+
+export interface IssueTreeResponse {
+  root_id: string;
+  current_id: string;
+  nodes: IssueTreeNode[];
+  truncated: boolean;
+  truncated_reason?: string;
+  max_depth?: number;
 }

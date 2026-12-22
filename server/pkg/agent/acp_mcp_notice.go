@@ -32,11 +32,21 @@ func droppedMcpServersNotice(before, after []any) string {
 			continue
 		}
 		if name, _ := entry["name"].(string); name != "" && !kept[name] {
-			dropped = append(dropped, "`"+strings.ReplaceAll(name, "`", "")+"`")
+			dropped = append(dropped, name)
 		}
 	}
-	if len(dropped) == 0 {
+	return mcpServersUnavailableNotice(dropped)
+}
+
+// mcpServersUnavailableNotice tells the agent which MCP servers this run could
+// not load, or returns "" when names is empty.
+func mcpServersUnavailableNotice(names []string) string {
+	if len(names) == 0 {
 		return ""
+	}
+	dropped := make([]string, 0, len(names))
+	for _, name := range names {
+		dropped = append(dropped, "`"+strings.ReplaceAll(name, "`", "")+"`")
 	}
 	sort.Strings(dropped)
 	return "\n\nThis runtime could not load these MCP servers in this run: " + strings.Join(dropped, ", ") +

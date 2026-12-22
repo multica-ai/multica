@@ -1,6 +1,12 @@
 -- name: CreateSquad :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete), then FOR KEY
+-- SHARE on the leader agent, the lock leader_id's foreign key used to take
+-- (MUL-11575): an agent delete holds it FOR UPDATE and refuses while a squad
+-- names it (CountSquadsLedByAgents), so the two cannot both commit.
 INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, avatar_url)
-VALUES ($1, $2, $3, $4, $5, $6)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $4 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetSquad :one
@@ -87,8 +93,13 @@ WHERE id = $1
 RETURNING *;
 
 -- name: AddSquadMember :one
+-- Takes FOR KEY SHARE on the squad, the lock the squad_id foreign key takes, so
+-- the write stays fenced against workspace teardown once that key is gone (see
+-- LockWorkspaceSquadsForDelete). A squad deleted meanwhile writes no row
+-- (pgx.ErrNoRows).
 INSERT INTO squad_member (squad_id, member_type, member_id, role)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM squad WHERE squad.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: RemoveSquadMember :execrows

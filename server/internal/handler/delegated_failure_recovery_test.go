@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestUpdateComment_RequeuesDelegatedFailureRecoverySurvivor(t *testing.T) {
@@ -31,7 +33,7 @@ func TestUpdateComment_RequeuesDelegatedFailureRecoverySurvivor(t *testing.T) {
 		RETURNING id`, testWorkspaceID, runtimeID, testUserID).Scan(&workerID); err != nil {
 		t.Fatalf("create worker agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, workerID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, workerID) })
 
 	var workerIssueID string
 	if err := testPool.QueryRow(ctx, `
@@ -144,7 +146,7 @@ func TestDelegatedFailureRecoveryClaimDynamicPromptAndListFiltering(t *testing.T
 		RETURNING id`, testWorkspaceID, runtimeID, testUserID).Scan(&workerID); err != nil {
 		t.Fatalf("create worker agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, workerID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, workerID) })
 
 	var rootCommentID string
 	if err := testPool.QueryRow(ctx, `

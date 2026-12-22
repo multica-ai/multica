@@ -112,7 +112,7 @@ function CodeBlockView(props: NodeViewProps) {
 
 /**
  * ```html and ```mermaid in the editor: the same dynamic block the read-only
- * renderers draw (MUL-9760) — title bar, content height, collapse past 480px —
+ * renderers draw (MUL-9760) — title bar, content height, disclosure —
  * with ProseMirror's editable `<pre>` as its source view and a title that
  * renames in place.
  */
@@ -199,6 +199,7 @@ function DynamicCodeBlockView({ node, editor, getPos, selected, updateAttributes
 }
 
 function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
+  const editable = useNodeViewEditable(editor);
   const { t } = useT("editor");
   const [copied, setCopied] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -268,7 +269,7 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
           (pickerOpen || copied) && "opacity-100",
         )}
       >
-        {editor.isEditable ? (
+        {editable ? (
           <Popover
             open={pickerOpen}
             onOpenChange={(nextOpen) => {

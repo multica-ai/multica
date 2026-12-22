@@ -47,6 +47,7 @@ type heartbeatProbe struct {
 // LivenessStore.Touch, and processHeartbeat consumes the probes in place of
 // calling each store's HasPending.
 type heartbeatRedisRound struct {
+	restart          *redis.Cmd
 	TouchErr         error
 	Update           heartbeatProbe
 	ModelList        heartbeatProbe
@@ -93,13 +94,16 @@ func (h *Handler) heartbeatRedisPipeline() redis.UniversalClient {
 // did, so a slow Redis is no more likely to push the liveness write onto the
 // DB fallback than before. The probes no longer need their own short timeout:
 // they ride the round trip the Touch was already paying for.
-func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendingID string) *heartbeatRedisRound {
+func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendingID string, beats ...restartBeat) *heartbeatRedisRound {
 	rdb := h.heartbeatRedisPipeline()
 	if rdb == nil {
 		return nil
 	}
 	pipe := rdb.Pipeline()
 	queued := h.queueHeartbeatRedisRound(ctx, pipe, livenessID, pendingID)
+	if len(beats) > 0 && beats[0].key != "" && h.Restarts != nil && h.Restarts.rdb == rdb {
+		queued.restart = beats[0].queue(ctx, pipe)
+	}
 	// Exec reports only the first failure; every command carries its own
 	// error, which is what each consumer acts on below.
 	_, _ = pipe.Exec(ctx)
@@ -112,7 +116,7 @@ func (h *Handler) runHeartbeatRedisRound(ctx context.Context, livenessID, pendin
 // The result is aligned with runtimeIDs, which are canonical, so each serves
 // as both the liveness and the pending ID. It returns nil when the stores
 // cannot share a pipeline.
-func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []string) []*heartbeatRedisRound {
+func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []string, beats ...restartBeat) []*heartbeatRedisRound {
 	rdb := h.heartbeatRedisPipeline()
 	if rdb == nil || len(runtimeIDs) == 0 {
 		return nil
@@ -121,6 +125,9 @@ func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []stri
 	queued := make([]queuedHeartbeatRedisRound, len(runtimeIDs))
 	for i, runtimeID := range runtimeIDs {
 		queued[i] = h.queueHeartbeatRedisRound(ctx, pipe, runtimeID, runtimeID)
+		if i < len(beats) && beats[i].key != "" && h.Restarts != nil && h.Restarts.rdb == rdb {
+			queued[i].restart = beats[i].queue(ctx, pipe)
+		}
 	}
 	_, _ = pipe.Exec(ctx)
 	rounds := make([]*heartbeatRedisRound, len(queued))
@@ -133,6 +140,7 @@ func (h *Handler) runHeartbeatRedisRounds(ctx context.Context, runtimeIDs []stri
 // queuedHeartbeatRedisRound holds one runtime's commands on a shared pipeline
 // until it has been executed.
 type queuedHeartbeatRedisRound struct {
+	restart          *redis.Cmd
 	touch            *redis.StatusCmd
 	update           *redis.IntCmd
 	modelList        *redis.IntCmd
@@ -155,6 +163,7 @@ func (h *Handler) queueHeartbeatRedisRound(ctx context.Context, pipe redis.Pipel
 // result reads the executed commands.
 func (q queuedHeartbeatRedisRound) result() *heartbeatRedisRound {
 	round := &heartbeatRedisRound{
+		restart:          q.restart,
 		Update:           pendingProbeResult(q.update),
 		ModelList:        pendingProbeResult(q.modelList),
 		LocalSkillList:   pendingProbeResult(q.localSkillList),

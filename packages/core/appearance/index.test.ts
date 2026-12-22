@@ -14,6 +14,7 @@ import {
   isSafeFontValue,
   isSafeThemeValue,
   localizedText,
+  nextContentWidth,
   sanitizeAppearance,
   sanitizeThemeCss,
   THEME_VARIABLE_NAMES,
@@ -24,8 +25,10 @@ import {
   type AppearancePreferences,
   type Theme,
 } from ".";
+import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 
-const pop = findBuiltInTheme("pop")!;
+const pop = LEGACY_BUILT_IN_THEMES.find((t) => t.id === "pop")!;
+const github = LEGACY_BUILT_IN_THEMES.find((t) => t.id === "github")!;
 const defaults = findBuiltInTheme("default")!;
 
 describe("appearance store", () => {
@@ -130,7 +133,7 @@ describe("appearanceRootVariables", () => {
     expect(vars["--issue-row-height"]).toBe("32px");
   });
 
-  it("spreads density over list rows, group headers, board cards and navigation rows", () => {
+  it("spreads density over list rows, group headers, board cards, navigation rows, and detail pages", () => {
     const names = [
       "--issue-row-height",
       "--issue-group-header-height",
@@ -138,6 +141,12 @@ describe("appearanceRootVariables", () => {
       "--board-card-gap",
       "--nav-item-height",
       "--nav-item-padding-y",
+      "--detail-page-padding-y",
+      "--detail-section-gap",
+      "--chat-message-padding-y",
+      "--comment-card-padding-x",
+      "--comment-card-padding-y",
+      "--comment-body-indent",
     ];
     const compact = appearanceRootVariables({ ...DEFAULT_APPEARANCE, density: "compact" });
     const comfortable = appearanceRootVariables({ ...DEFAULT_APPEARANCE, density: "comfortable" });
@@ -146,8 +155,47 @@ describe("appearanceRootVariables", () => {
       expect(standard[name]).toBeNull();
       expect(parseFloat(compact[name]!)).toBeLessThan(parseFloat(comfortable[name]!));
     }
-    expect(compact).toMatchObject({ "--nav-item-height": "1.75rem", "--board-card-gap": "0.375rem" });
-    expect(comfortable).toMatchObject({ "--nav-item-height": "2.25rem", "--board-card-padding-y": "1rem" });
+    expect(compact).toMatchObject({
+      "--nav-item-height": "1.5rem",
+      "--board-card-gap": "0.375rem",
+      "--detail-section-gap": "1.25rem",
+      "--chat-message-padding-y": "0.25rem",
+      "--comment-body-indent": "0px",
+    });
+    expect(comfortable).toMatchObject({
+      "--nav-item-height": "2rem",
+      "--board-card-padding-y": "1rem",
+      "--detail-page-padding-y": "2.5rem",
+      "--detail-section-gap": "2.5rem",
+      "--chat-message-padding-y": "0.75rem",
+    });
+  });
+
+  it("maps contentWidth onto reading column width and compact/desktop gutter variables", () => {
+    const standard = appearanceRootVariables(DEFAULT_APPEARANCE);
+    const wide = appearanceRootVariables({ ...DEFAULT_APPEARANCE, contentWidth: "wide" });
+    const full = appearanceRootVariables({ ...DEFAULT_APPEARANCE, contentWidth: "full" });
+
+    expect(standard["--content-max-width"]).toBeNull();
+    expect(standard["--object-page-max-width"]).toBeNull();
+    expect(standard["--reading-gutter-compact"]).toBeNull();
+    expect(standard["--reading-gutter-desktop"]).toBeNull();
+
+    expect(wide["--content-max-width"]).toBe("clamp(66rem, 86cqi, 84rem)");
+    expect(wide["--object-page-max-width"]).toBe("64rem");
+    expect(wide["--reading-gutter-compact"]).toBe("1.5rem");
+    expect(wide["--reading-gutter-desktop"]).toBe("2rem");
+
+    expect(full["--content-max-width"]).toBe("100%");
+    expect(full["--object-page-max-width"]).toBe("100%");
+    expect(full["--reading-gutter-compact"]).toBe("0.75rem");
+    expect(full["--reading-gutter-desktop"]).toBe("1rem");
+  });
+
+  it("cycles contentWidth in standard -> wide -> full -> standard order", () => {
+    expect(nextContentWidth("standard")).toBe("wide");
+    expect(nextContentWidth("wide")).toBe("full");
+    expect(nextContentWidth("full")).toBe("standard");
   });
 });
 
@@ -159,10 +207,12 @@ describe("appearanceStylesheet", () => {
 
   it("writes contrast with selectors that outrank the theme's", () => {
     const prefs = { ...DEFAULT_APPEARANCE, theme: "github", highContrast: true } as const;
+    useInstalledThemesStore.setState({ themes: [github] });
     const css = appearanceStylesheet(activeTheme(prefs), prefs);
     expect(css).not.toContain("--brand");
     expect(css).toMatch(/:root:not\(\.dark\), :root\.dark \{ --muted-foreground: color-mix/);
     expect(activeTheme(prefs).css).toMatch(/^\.theme-light \{/);
+    useInstalledThemesStore.setState({ themes: [] });
   });
 
   // Reduced motion lands the end state in the same frame. A short but non-zero
@@ -249,10 +299,21 @@ describe("appearanceStylesheet", () => {
   });
 });
 
-describe("built-in themes", () => {
+describe("built-in and legacy themes", () => {
+  const allThemes = [...BUILT_IN_THEMES, ...LEGACY_BUILT_IN_THEMES];
+
+  it("ships only Default as built-in", () => {
+    expect(BUILT_IN_THEMES.map((t) => t.id)).toEqual(["default"]);
+    expect(findBuiltInTheme("default")?.id).toBe("default");
+    expect(findBuiltInTheme("pop")).toBeUndefined();
+    expect(findBuiltInTheme("github")).toBeUndefined();
+    expect(findBuiltInTheme("blueprint")).toBeUndefined();
+    expect(findBuiltInTheme("notion")).toBeUndefined();
+  });
+
   it("set only public variables, and their CSS passes the same check as installed themes", () => {
-    expect(new Set(BUILT_IN_THEMES.map((t) => t.id)).size).toBe(BUILT_IN_THEMES.length);
-    for (const theme of BUILT_IN_THEMES) {
+    expect(new Set(allThemes.map((t) => t.id)).size).toBe(allThemes.length);
+    for (const theme of allThemes) {
       for (const tokens of [theme.tokens.light, theme.tokens.dark, theme.frame?.light, theme.frame?.dark]) {
         for (const [name, value] of Object.entries(tokens ?? {})) {
           expect(THEME_VARIABLE_NAMES.has(name), name).toBe(true);
@@ -266,7 +327,7 @@ describe("built-in themes", () => {
   it("leave Han to the CJK choice: Latin font stacks name no generic family", () => {
     const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-[a-z-]+)$/;
     const latin = ["font-ui", "font-content-latin"];
-    for (const theme of BUILT_IN_THEMES) {
+    for (const theme of allThemes) {
       const stacks = [theme.tokens.light, theme.tokens.dark].flatMap((tokens) =>
         latin.flatMap((name) => (tokens[name] ? [tokens[name]] : [])),
       );
@@ -283,7 +344,6 @@ describe("built-in themes", () => {
   });
 
   it("compile their token tables to mode rules a preview can read back", () => {
-    const github = findBuiltInTheme("github")!;
     expect(themeModeVariables(github.css).light).toEqual(github.tokens.light);
     expect(themeModeVariables(github.css).dark).toEqual(github.tokens.dark);
     expect(themeTokensCss({ tokens: { light: { surface: "oklch(1 0 0)" }, dark: {} } })).toBe(

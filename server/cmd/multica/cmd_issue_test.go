@@ -1090,7 +1090,7 @@ func TestRunIssueCommentUpdateWrapsAPIError(t *testing.T) {
 	chdirWithDaemonTaskMarker(t)
 	const commentID = "33333333-3333-4333-8333-333333333333"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "only comment author or admin can edit", http.StatusForbidden)
+		http.Error(w, "only the comment author can edit", http.StatusForbidden)
 	}))
 	defer srv.Close()
 	setCLITestServerEnv(t, srv.URL)
@@ -6446,6 +6446,7 @@ func TestRunIssueListUpdatedRange(t *testing.T) {
 				"workspace_id": {"ws-1"}, "project_id": {project},
 				"limit": {"100"}, "offset": {"200"}, "sort": {"created_at"}, "direction": {"asc"},
 				"status_category": {issueListDefaultStatusCategories},
+				"fields":          {"id,title"},
 			}
 			if filtered {
 				want.Set("date_field", "updated_at")

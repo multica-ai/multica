@@ -17,6 +17,7 @@
     "chats": "Chats",
     "skills": "Skills",
     "docs": "Documentos",
+    "settings": "Configurações",
     "cancelled": "Cancelada",
     "recent": "Recentes",
     "workspaces": "Espaços de trabalho",
@@ -42,6 +43,7 @@
     "new_autopilot": "Nova automação",
     "chat_with_agent": "Conversar com um agente",
     "change_theme": "Alterar tema...",
+    "cycle_page_width": "Alternar largura da página",
     "send_feedback": "Enviar feedback",
     "copy_issue_link": "Copiar link da tarefa",
     "copy_identifier": "Copiar identificador ({{identifier}})",
@@ -92,7 +94,8 @@
     "archive": "Arquivar",
     "mark_unread": "Marcar como não lida",
     "mark_all_read": "Marcar toda a caixa de entrada como lida",
-    "archive_all_read": "Arquivar todos os itens lidos da caixa de entrada"
+    "archive_all_read": "Arquivar todos os itens lidos da caixa de entrada",
+    "mark_done_archive": "Marcar como concluído e arquivar"
   },
   "chat": {
     "link_project": "Vincular ao projeto...",
@@ -116,7 +119,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Escuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar loja de temas..."
   },
   "toast": {
     "link_copied": "Link copiado",

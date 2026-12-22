@@ -220,4 +220,170 @@ describe("parseUnifiedDiff", () => {
     expect(parsed.totalDeletions).toBe(1);
     expect(parsed.files[0]?.lines.filter((l) => l.kind === "del")[0]?.content).toBe("- ");
   });
+
+  // `git diff` output for the same five changes under each path setting.
+  const gitDiff = (
+    path: (side: "old" | "new", name: string) => string,
+    bare: (name: string) => string,
+  ) =>
+    [
+      `diff --git ${path("old", "a.txt")} ${path("new", "a.txt")}`,
+      "index d00491f..1191247 100644",
+      `--- ${path("old", "a.txt")}`,
+      `+++ ${path("new", "a.txt")}`,
+      "@@ -1 +1,2 @@",
+      " 1",
+      "+2",
+      `diff --git ${path("old", "图.bin")} ${path("new", "图.bin")}`,
+      "new file mode 100644",
+      "index 0000000..d5d0b8b",
+      `Binary files /dev/null and ${path("new", "图.bin")} differ`,
+      `diff --git ${path("old", "旧 名.txt")} ${path("new", "新名字.txt")}`,
+      "similarity index 100%",
+      `rename from ${bare("旧 名.txt")}`,
+      `rename to ${bare("新名字.txt")}`,
+      `diff --git ${path("old", "说明.md")} ${path("new", "说明.md")}`,
+      "index d00491f..1191247 100644",
+      `--- ${path("old", "说明.md")}`,
+      `+++ ${path("new", "说明.md")}`,
+      "@@ -1 +1,2 @@",
+      " 1",
+      "+2",
+      `diff --git ${path("old", "b/new one.txt")} ${path("new", "b/new one.txt")}`,
+      "new file mode 100644",
+      "index 0000000..8ba3a16",
+      "--- /dev/null",
+      `+++ ${path("new", "b/new one.txt")}\t`,
+      "@@ -0,0 +1 @@",
+      "+n",
+      "",
+    ].join("\n");
+  const quote = (path: string) => {
+    const bytes = [...new TextEncoder().encode(path)];
+    if (bytes.every((b) => b < 0x80)) return path;
+    return `"${bytes.map((b) => (b < 0x80 ? String.fromCharCode(b) : `\\${b.toString(8)}`)).join("")}"`;
+  };
+
+  it.each([
+    [
+      "quoted non-ASCII paths (git's default)",
+      gitDiff((side, name) => quote(`${side === "old" ? "a" : "b"}/${name}`), quote),
+    ],
+    [
+      "core.quotePath=false",
+      gitDiff(
+        (side, name) => `${side === "old" ? "a" : "b"}/${name}`,
+        (name) => name,
+      ),
+    ],
+    [
+      "diff.mnemonicPrefix",
+      gitDiff(
+        (side, name) => `${side === "old" ? "i" : "w"}/${name}`,
+        (name) => name,
+      ),
+    ],
+    [
+      "diff.noprefix",
+      gitDiff(
+        (_, name) => name,
+        (name) => name,
+      ),
+    ],
+  ])("keeps every change under its own file with %s", (_, patch) => {
+    const parsed = parseUnifiedDiff(patch);
+    expect(
+      parsed.files.map((f) => [f.displayPath, f.status, f.binary, f.additions, f.deletions]),
+    ).toEqual([
+      ["a.txt", "modified", false, 1, 0],
+      ["图.bin", "added", true, 0, 0],
+      ["旧 名.txt → 新名字.txt", "renamed", false, 0, 0],
+      ["说明.md", "modified", false, 1, 0],
+      ["b/new one.txt", "added", false, 1, 0],
+    ]);
+  });
+
+  it("decodes the C escapes git uses for quotes and control characters", () => {
+    const parsed = parseUnifiedDiff(
+      [
+        String.raw`diff --git "a/say \"hi\"\tnow.txt" "b/say \"hi\"\tnow.txt"`,
+        String.raw`--- "a/say \"hi\"\tnow.txt"`,
+        String.raw`+++ "b/say \"hi\"\tnow.txt"`,
+        "@@ -1 +1 @@",
+        "-1",
+        "+2",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => f.displayPath)).toEqual(['say "hi"\tnow.txt']);
+  });
+
+  it("keeps the rename paths when a rename without prefixes also changes the file", () => {
+    // `git diff -M --no-prefix`: real folders named a/, c/ and w/, and a path
+    // with spaces, which git ends with a tab on the `---` / `+++` lines.
+    const parsed = parseUnifiedDiff(
+      [
+        "diff --git a/x.txt c/y.txt",
+        "similarity index 85%",
+        "rename from a/x.txt",
+        "rename to c/y.txt",
+        "index b414108..6ea1bb0 100644",
+        "--- a/x.txt",
+        "+++ c/y.txt",
+        "@@ -4,3 +4,4 @@",
+        " 4",
+        " 5",
+        " 6",
+        "+0",
+        "diff --git c/old name.txt w/new name.txt",
+        "similarity index 85%",
+        "rename from c/old name.txt",
+        "rename to w/new name.txt",
+        "index b414108..06e567b 100644",
+        "--- c/old name.txt\t",
+        "+++ w/new name.txt\t",
+        "@@ -4,3 +4,4 @@",
+        " 4",
+        " 5",
+        " 6",
+        "+7",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status, f.additions])).toEqual([
+      ["a/x.txt → c/y.txt", "renamed", 1],
+      ["c/old name.txt → w/new name.txt", "renamed", 1],
+    ]);
+  });
+
+  it("keeps an escaped tab in a quoted path that only the git header names", () => {
+    const parsed = parseUnifiedDiff(
+      [
+        String.raw`diff --git "a/one\ttwo.bin" "b/one\ttwo.bin"`,
+        "new file mode 100644",
+        "index 0000000..bdc955b",
+        String.raw`Binary files /dev/null and "b/one\ttwo.bin" differ`,
+        String.raw`diff --git "a/empty\tfile" "b/empty\tfile"`,
+        "new file mode 100644",
+        "index 0000000..e69de29",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status])).toEqual([
+      ["one\ttwo.bin", "added"],
+      ["empty\tfile", "added"],
+    ]);
+  });
+
+  it("drops the timestamp after a quoted path in a plain unified diff", () => {
+    const parsed = parseUnifiedDiff(
+      [
+        '--- "a/notes.txt"\t2024-01-01 00:00:00.000000000 +0000',
+        '+++ "b/notes.txt"\t2024-01-02 00:00:00.000000000 +0000',
+        "@@ -1 +1 @@",
+        "-1",
+        "+2",
+      ].join("\n"),
+    );
+    expect(parsed.files.map((f) => [f.displayPath, f.status])).toEqual([
+      ["notes.txt", "modified"],
+    ]);
+  });
 });

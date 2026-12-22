@@ -72,6 +72,10 @@ const DEFAULT_TEXT: Record<string, string> = {
   ...Object.fromEntries(PALETTE_SLOTS.map((slot) => [`palette-${slot}`, "the colour as picked"])),
   "label-chip-color": "dark or light, whichever reads on the picked colour",
   backdrop: "`none`",
+  "reading-gutter-compact":
+    "`2.25rem` on issues (`@xl`), `2rem` on docs (`@xl`) and chat (`@2xl`), `var(--space-lg, 1.5rem)` on narrow docs and object pages",
+  "reading-gutter-desktop":
+    "`max(3.5rem, var(--space-xl, 2rem))` on issues, `4rem` on docs, `3rem` on chat",
 };
 
 function section(name: ThemeVariableSection, entries: readonly Entry[]): ThemeVariable[] {
@@ -127,9 +131,15 @@ const COLORS: Entry[] = [
   ["button-primary-foreground", "Primary button text."],
   ["button-primary-border", "Primary button border."],
   ["destructive", "Errors and destructive actions."],
+  ["destructive-soft", "Soft tint fill behind error badges and notices."],
   ["success", "Success states."],
-  ["warning", "Warnings."],
+  ["success-soft", "Soft tint fill behind success badges and notices."],
+  ["warning", "Warnings. Must clear 4.5:1 on reading surfaces."],
+  ["warning-soft", "Soft tint fill behind warning badges and notices."],
   ["info", "Informational marks."],
+  ["info-soft", "Soft tint fill behind informational badges and notices."],
+  ["category", "Categorical badge accent (e.g. beta or experiment tags)."],
+  ["category-soft", "Soft tint fill behind categorical badges."],
   ["chart-1", "First chart series."],
   ["chart-2", "Second chart series."],
   ["chart-3", "Third chart series."],
@@ -179,7 +189,7 @@ const SHAPE: Entry[] = [
   ["tooltip", "Tooltip fill (dark in both modes)."],
   ["tooltip-foreground", "Tooltip text. Unset, it is the app's dark-mode `--foreground` in both modes, whatever the theme sets on `.theme-dark`.", "var(--foreground)"],
   ["tooltip-shadow", "Tooltip shadow."],
-  ["icon-stroke-width", "Stroke width of line icons.", "2"],
+  ["icon-stroke-width", "Stroke width of line icons.", "1.75"],
 ];
 
 const TYPOGRAPHY: Entry[] = [
@@ -250,15 +260,15 @@ const CONTROLS: Entry[] = [
 
 const NAVIGATION: Entry[] = [
   ["page-radius", "Corners of the page card inside the frame.", "calc(var(--radius) * 1.5)"],
-  ["page-border-color", "Hairline around the page card.", "var(--surface-border)"],
-  ["page-shadow", "Shadow of the page card.", "var(--surface-shadow)"],
-  ["rail-item-radius", "Space buttons in the rail.", "calc(var(--radius) * 1.5)"],
+  ["page-border-color", "Hairline around the page card.", "color-mix(in oklab, var(--surface-border), var(--foreground) 2%)"],
+  ["page-shadow", "Shadow of the page card.", "0 0 #0000"],
+  ["rail-item-radius", "Space buttons in the rail.", "var(--radius)"],
   ["rail-item-color", "Rail button icon and label.", "var(--muted-foreground)"],
   ["rail-item-hover-background", "Rail button hover.", "color-mix(in oklab, var(--sidebar-accent) 60%, transparent)"],
   ["rail-item-active-background", "The current space.", "var(--sidebar-accent)"],
   ["rail-item-active-color", "Icon and label of the current space.", "var(--sidebar-accent-foreground)"],
-  ["nav-item-height", "Minimum height of a row in the space panel.", "2rem"],
-  ["nav-item-padding-y", "Top and bottom padding of a row in the space panel; with the text, it sets the row's height when that is above the minimum.", "0.375rem"],
+  ["nav-item-height", "Minimum height of a row in the space panel.", "1.75rem"],
+  ["nav-item-padding-y", "Top and bottom padding of a row in the space panel; with the text, it sets the row's height when that is above the minimum.", "0.25rem"],
   ["nav-item-radius", "Rows in the space panel.", "var(--radius)"],
   ["nav-item-color", "Row text.", "var(--muted-foreground)"],
   ["nav-item-hover-background", "Row hover.", "var(--surface-hover)"],
@@ -284,8 +294,16 @@ const LAYOUT: Entry[] = [
   ["space-xl", "Spacing step: an object page's top padding, the issue page's padding.", "2rem"],
   ["page-padding-x", "Side padding of page headers, the toolbars under them and full-width lists.", "var(--space-md, 1rem)"],
   ["sidebar-panel-width", "Starting width of the navigation panel, kept between 200px and 320px. Once the person drags its edge, their width wins.", "280px"],
-  ["content-max-width", "Widest the reading column gets on an issue page and in chat.", "clamp(56rem, 70cqi, 70rem)"],
+  ["content-max-width", "Widest the reading column gets on an issue page, document, and in chat.", "clamp(56rem, 70cqi, 70rem)"],
   ["object-page-max-width", "Widest the body of a project, agent, squad, runtime or other object page gets.", "760px"],
+  ["reading-gutter-compact", "Side padding of reading columns on narrow/split panes (issue, document, chat, and object pages)."],
+  ["reading-gutter-desktop", "Side padding of reading columns on wide panes (`@4xl`: issue, document, and chat)."],
+  ["detail-page-padding-y", "Top and bottom padding of issue, document, and object detail pages.", "var(--space-xl, 2rem)"],
+  ["detail-section-gap", "Vertical gap between major sections on detail pages.", "2rem"],
+  ["chat-message-padding-y", "Top and bottom padding of each message row in chat.", "0.5rem"],
+  ["comment-card-padding-x", "Side padding inside comment cards.", "1rem"],
+  ["comment-card-padding-y", "Top and bottom padding inside comment cards.", "0.75rem"],
+  ["comment-body-indent", "Left indent of comment bodies under the author avatar on wide panes.", "2rem"],
 ];
 
 const ISSUES: Entry[] = [
@@ -352,7 +370,7 @@ const EDITOR: Entry[] = [
   ["link-underline-offset", "Gap between text and underline.", "2px"],
   ["mention-color", "@mentions.", "var(--primary)"],
   ["mention-weight", "Weight of @mentions.", "600"],
-  ["bold-weight", "Bold text.", "600"],
+  ["bold-weight", "Bold text.", "560"],
   ["bold-color", "Colour of bold text.", "currentColor"],
   ["italic-color", "Colour of italic text.", "currentColor"],
   ["strikethrough-color", "Colour of struck-through text.", "var(--muted-foreground)"],

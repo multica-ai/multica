@@ -98,6 +98,11 @@ import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
+import {
+  resolveInboxIssueStatus,
+  useInboxMarkDoneEligible,
+  useMarkDoneArchive,
+} from "./use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
@@ -143,6 +148,7 @@ export function InboxPage() {
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
+  const { t: tIssues } = useT("issues");
   const showAutopilotQuotaRecoveryPrompt = useLimitRecoveryPrompt(
     "autopilot_quota",
   );
@@ -694,8 +700,11 @@ export function InboxPage() {
   ) => {
     const open = listedItems.find((i) => inboxRowKey(i) === selectedKey);
     const takesOpen = !!open && archives(open);
+    const openHref = takesOpen && open ? inboxRowHref(wsPaths, open) : undefined;
     const takenIds = takesOpen ? collectBatchArchiveIds(queryClient, wsId, archives) : [];
-    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null);
+    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null, {
+      returnHref: openHref,
+    });
     if (!takesOpen) return;
     leaveRow(wsId, selectedKey);
     const next = nextInboxRow(listedItems, selectedKey, archives);
@@ -705,6 +714,7 @@ export function InboxPage() {
         count: takenIds.length,
         itemIds: takenIds,
         key: selectedKey,
+        href: openHref,
         clearedAt: Date.now(),
       });
     }
@@ -714,20 +724,23 @@ export function InboxPage() {
   // Toasts live in these shared handlers so every archive surface confirms alike.
   const handleArchive = (id: string) => {
     const target = listedItems.find((i) => i.id === id);
+    const key = target ? inboxRowKey(target) : id;
+    const href = target ? inboxRowHref(wsPaths, target) : undefined;
+    const wasSelected = !!target && key === selectedKey;
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
           itemId: target.id,
-          key: inboxRowKey(target),
+          key,
           label: clearedLabelForItem(target),
-          href: inboxRowHref(wsPaths, target),
+          href: href!,
           clearedAt: Date.now(),
         }
       : undefined;
     advanceSelectionPast(id, listedItems, cleared);
     // Archived already: moving on is all that is left.
     if (settledRow?.item.id === id) return;
-    archiveWithUndo(id, target ? inboxRowKey(target) : id);
+    archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
   const handleUnarchive = (id: string) => {
@@ -740,22 +753,58 @@ export function InboxPage() {
   const settledNotice = settledRow && !settledRow.item.issue_id ? settledRow : null;
   const { cause: settledCause } = useAutoArchiveCause(settledNotice);
 
+  const canMarkDone = useInboxMarkDoneEligible(wsId);
+  const markDoneArchive = useMarkDoneArchive();
+  const handleMarkDoneArchive = (id: string) => {
+    const item = listedItems.find((i) => i.id === id);
+    if (!item?.issue_id || !canMarkDone(item)) return;
+    const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
+    if (!prevStatus) return;
+    const label = clearedLabelForItem(item);
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      returnHref: wasSelected ? href : undefined,
+    });
+    advanceSelectionPast(id, listedItems, {
+      kind: "done_archived",
+      actionId,
+      itemId: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      key,
+      label,
+      href,
+      clearedAt: Date.now(),
+    });
+  };
+
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
     const item = listedItems.find((i) => i.id === id);
     if (!item?.issue_id) return;
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
     advanceSelectionPast(id, listedItems, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
-      key: inboxRowKey(item),
+      key,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(wsPaths, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
-    unsubscribeArchive({ id, issueId: item.issue_id }, scope);
+    unsubscribeArchive(
+      { id, issueId: item.issue_id, returnHref: wasSelected ? href : undefined },
+      scope,
+    );
   };
 
   // An open issue's E belongs to its bar (`IssueInboxBar`).
@@ -834,6 +883,7 @@ export function InboxPage() {
   // the selection and toasts exactly like the row actions do.
   const commandBarHandlersRef = useRef({
     handleArchive,
+    handleMarkDoneArchive,
     handleMarkUnread,
     handleMarkAllRead,
     handleArchiveAllRead,
@@ -841,23 +891,28 @@ export function InboxPage() {
   useEffect(() => {
     commandBarHandlersRef.current = {
       handleArchive,
+      handleMarkDoneArchive,
       handleMarkUnread,
       handleMarkAllRead,
       handleArchiveAllRead,
     };
   });
   const commandBarItem = isArchivedView ? null : selected;
+  const commandBarCanMarkDone = !!commandBarItem && !settledRow && canMarkDone(commandBarItem);
   useRegisterCommandBarContext(
     useMemo(
       () => ({
         kind: "inbox",
         item: commandBarItem,
         archive: (id: string) => commandBarHandlersRef.current.handleArchive(id),
+        markDone: commandBarCanMarkDone
+          ? (id: string) => commandBarHandlersRef.current.handleMarkDoneArchive(id)
+          : undefined,
         markUnread: (id: string) => commandBarHandlersRef.current.handleMarkUnread(id),
         markAllRead: () => commandBarHandlersRef.current.handleMarkAllRead(),
         archiveAllRead: () => commandBarHandlersRef.current.handleArchiveAllRead(),
       }),
-      [commandBarItem],
+      [commandBarItem, commandBarCanMarkDone],
     ),
   );
 
@@ -989,6 +1044,8 @@ export function InboxPage() {
         onMarkRead: handleMarkRead,
         onMarkUnread: handleMarkUnread,
         onAction: isArchivedView ? handleUnarchive : handleArchive,
+        onMarkDone: handleMarkDoneArchive,
+        canMarkDone,
         onDelete: (id) => setDeleteTarget(selectionItems.find((item) => item.id === id) ?? null),
         onUnsubscribeArchive: handleUnsubscribeArchive,
         canUnsubscribe: unsubscribable,
@@ -1148,8 +1205,12 @@ export function InboxPage() {
         </div>
       ) : undefined}
     >
-      {/* Shift+Click on an issue mention peeks it over the detail pane. */}
-      <IssuePeekHost key={detailIssueId}>
+      {/* Shift+Click on an issue mention docks it beside the detail pane. */}
+      <IssuePeekHost
+        key={detailIssueId}
+        scopeLabel={tIssues(($) => $.peek.issue_scope)}
+        highlightStepMention
+      >
         <IssueDetail
           key={detailIssueId}
           issueId={detailIssueId}

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
+import { ExternalLink, Link2, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -33,6 +33,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
 import { useT } from "../../i18n";
+import { openExternal } from "../../platform";
 import {
   SettingsCard,
   SettingsReadOnlyNotice,
@@ -82,7 +83,12 @@ export function CodeTab() {
   const flags = deriveGitHubSettings(workspace);
   const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
   const githubConnection = useConnectGitHub(wsId);
-  const { connecting, connect: handleConnect } = githubConnection;
+  const {
+    connecting,
+    connect: handleConnect,
+    connectExisting: handleConnectExisting,
+    connectNewInstall: handleConnectNewInstall,
+  } = githubConnection;
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   // Retain the last target while the dialog animates out.
   const [disconnectTarget, setDisconnectTarget] = useState<(typeof installations)[number] | null>(null);
@@ -119,6 +125,7 @@ export function CodeTab() {
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
+      await qc.invalidateQueries({ queryKey: ["github", wsId] });
       toast.success(t(($) => $.code.agent_git_identity.toast_updated));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.code.agent_git_identity.toast_failed));
@@ -216,66 +223,148 @@ export function CodeTab() {
                       ? t(($) => $.github.add_account)
                       : t(($) => $.github.connect_github)}
                 </Button>
-                {/* Resume stays reachable after a disconnect: the pause is a
-                    workspace setting, and Co-authored-by works without an App. */}
-                {connected || !flags.enabled ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <IconButton
-                          variant="ghost"
-                          size="icon-sm"
-                          label={t(($) => $.code.github_actions)}
-                        />
-                      }
+                {/* Always expose Pause/Resume GitHub features for workspace
+                    admins — even with zero installations or without an App
+                    configured — so local gh PR sync/polling can be paused too.
+                    When 0 installations are connected, the primary button
+                    already auto-detects existing installations (#6280), so the
+                    overflow menu offers a direct install path onto another
+                    account/organization; once connected, the menu offers
+                    binding another existing installation. */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        label={t(($) => $.code.github_actions)}
+                      />
+                    }
+                  >
+                    <MoreHorizontal />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto">
+                    {configured ? (
+                      connected ? (
+                        <DropdownMenuItem
+                          disabled={connecting}
+                          onClick={handleConnectExisting}
+                        >
+                          <Link2 />
+                          {t(($) => $.github.connect_existing)}
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          disabled={connecting}
+                          onClick={handleConnectNewInstall}
+                        >
+                          <ExternalLink />
+                          {t(($) => $.github.install_new)}
+                        </DropdownMenuItem>
+                      )
+                    ) : null}
+                    <DropdownMenuItem
+                      disabled={savingKey === "github_enabled"}
+                      onClick={() => persistSetting("github_enabled", !flags.enabled)}
                     >
-                      <MoreHorizontal />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-auto">
-                      <DropdownMenuItem
-                        disabled={savingKey === "github_enabled"}
-                        onClick={() => persistSetting("github_enabled", !flags.enabled)}
-                      >
-                        {flags.enabled ? <Pause /> : <Play />}
-                        {flags.enabled
-                          ? t(($) => $.github.pause)
-                          : t(($) => $.github.resume)}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
+                      {flags.enabled ? <Pause /> : <Play />}
+                      {flags.enabled
+                        ? t(($) => $.github.pause)
+                        : t(($) => $.github.resume)}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </span>
             ) : null}
           </SettingsRow>
-          {installations.map((installation) => (
-            <SettingsRow
-              key={installation.id}
-              className="pl-16"
-              label={
-                <span className="break-words">
-                  {t(($) => $.github.connected_to, { login: installation.account_login })}
-                </span>
-              }
-              description={installation.connected_by
+          {installations.map((installation) => {
+            const missingPermissions = Array.isArray(installation.missing_permissions)
+              ? installation.missing_permissions
+              : [];
+            const hasMissingPermissions = missingPermissions.length > 0;
+            const permissionDetail = hasMissingPermissions
+              ? missingPermissions.length === 1 && missingPermissions[0] === "workflows"
+                ? t(($) => $.github.permissions_missing_workflows)
+                : t(($) => $.github.permissions_missing_list, {
+                    permissions: missingPermissions
+                      .map((perm) => {
+                        switch (perm) {
+                          case "contents":
+                            return t(($) => $.github.permission_labels.contents);
+                          case "pull_requests":
+                            return t(($) => $.github.permission_labels.pull_requests);
+                          case "workflows":
+                            return t(($) => $.github.permission_labels.workflows);
+                          case "actions":
+                            return t(($) => $.github.permission_labels.actions);
+                          case "issues":
+                            return t(($) => $.github.permission_labels.issues);
+                          case "checks":
+                            return t(($) => $.github.permission_labels.checks);
+                          case "statuses":
+                            return t(($) => $.github.permission_labels.statuses);
+                          default:
+                            return perm;
+                        }
+                      })
+                      .join(", "),
+                  })
+              : null;
+            const descriptionParts = [
+              installation.connected_by
                 ? t(($) => $.github.connected_by, { name: installation.connected_by })
-                : undefined}
-            >
-              {canManageGitHub ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t(($) => $.github.disconnect_account, { login: installation.account_login })}
-                  onClick={() => {
-                    setDisconnectTarget(installation);
-                    setDisconnectOpen(true);
-                  }}
-                >
-                  <Unplug />
-                  {t(($) => $.github.disconnect)}
-                </Button>
-              ) : null}
-            </SettingsRow>
-          ))}
+                : null,
+              permissionDetail,
+            ].filter(Boolean);
+
+            return (
+              <SettingsRow
+                key={installation.id}
+                className="pl-16"
+                label={
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="break-words">
+                      {t(($) => $.github.connected_to, { login: installation.account_login })}
+                    </span>
+                    {hasMissingPermissions ? (
+                      <span className="inline-flex items-center gap-1.5 text-caption font-normal text-muted-foreground">
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+                        {t(($) => $.github.permissions_update_needed)}
+                      </span>
+                    ) : null}
+                  </span>
+                }
+                description={descriptionParts.length > 0 ? descriptionParts.join(" · ") : undefined}
+              >
+                {canManageGitHub ? (
+                  <span className="flex items-center gap-1.5">
+                    {hasMissingPermissions && installation.permissions_url ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openExternal(installation.permissions_url!)}
+                      >
+                        {t(($) => $.github.permissions_update_action)}
+                        <ExternalLink className="text-muted-foreground" />
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t(($) => $.github.disconnect_account, { login: installation.account_login })}
+                      onClick={() => {
+                        setDisconnectTarget(installation);
+                        setDisconnectOpen(true);
+                      }}
+                    >
+                      <Unplug />
+                      {t(($) => $.github.disconnect)}
+                    </Button>
+                  </span>
+                ) : null}
+              </SettingsRow>
+            );
+          })}
           {vcsAvailable ? <VCSConnectionRows /> : null}
         </SettingsCard>
       </SettingsSection>
@@ -425,17 +514,20 @@ export function CodeTab() {
             anchor="co-author"
             label={t(($) => $.github.feature_co_author_label)}
             description={
-              flags.agentGitIdentityMode === "bot" ? (
-                t(($) => $.github.feature_co_author_bot_description)
-              ) : (
-                <>
+              <>
+                <span className="block">
                   {t(($) => $.github.feature_co_author_description_prefix)}{" "}
                   <code className="rounded-xs bg-muted px-1 py-0.5 text-caption">
                     {"Co-authored-by: multica-agent <github@multica.ai>"}
                   </code>
                   {t(($) => $.github.feature_co_author_description_suffix)}
-                </>
-              )
+                </span>
+                {flags.agentGitIdentityMode === "bot" ? (
+                  <span className="mt-1 block">
+                    {t(($) => $.github.feature_co_author_bot_description)}
+                  </span>
+                ) : null}
+              </>
             }
           >
             <Switch

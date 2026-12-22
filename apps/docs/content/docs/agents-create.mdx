@@ -162,7 +162,7 @@ An agent's **MCP** tab lists the MCP servers it can use in three groups:
 | **From the workspace library** | Shared workspace servers assigned to this agent; see the next section. |
 | **Inherited from runtime** | The AI coding tool's own user configuration on the runtime's machine, read-only. It can be read only while a local runtime is online. |
 
-When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**.
+When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run fails before it starts; see [Local MCP configuration](/daemon-runtimes#local-mcp).
 
 ### Shared workspace MCP servers
 

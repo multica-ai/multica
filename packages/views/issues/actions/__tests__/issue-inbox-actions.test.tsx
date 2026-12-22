@@ -22,12 +22,15 @@ import {
 import { renderWithI18n } from "../../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../../navigation";
 import { takeInboxUndo } from "../../../inbox/components/inbox-undo-toast";
+import { InboxArchivedBar } from "../../../inbox/components/inbox-bar";
 import { IssueInboxBar, IssueInboxMoreMenuItems, IssueSnoozeBar } from "../issue-inbox-actions";
 
 const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
   unarchiveInbox: vi.fn(() => Promise.resolve()),
+  markDoneArchive: vi.fn(),
   unsubscribeArchive: vi.fn(),
+  isGuest: false,
   markRead: vi.fn(() => Promise.resolve()),
   markUnread: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
@@ -38,7 +41,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
-vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.isGuest }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "member-1" } }),
 }));
@@ -50,6 +53,8 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 // per-call callbacks when the next issue's page replaces the header.
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
+  useMarkDoneArchiveInbox: () => ({ mutate: state.markDoneArchive }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useMarkInboxRead: () => ({ mutateAsync: state.markRead }),
@@ -207,7 +212,7 @@ describe("IssueInboxBar", () => {
     state.snooze.mockRejectedValueOnce(new Error("snooze failed"));
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("snooze failed"));
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
@@ -221,7 +226,7 @@ describe("IssueInboxBar", () => {
   it("keeps the last row on a later side-effect archive after undoing snooze", async () => {
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
 
@@ -252,17 +257,25 @@ describe("IssueInboxBar", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
-  it("leads with Archive as its one filled action and keeps shortcuts in tooltips rather than button faces", async () => {
+  it("renders open triage actions as monochrome icon-only ghost buttons and keeps names and shortcuts in tooltips", async () => {
     setup();
     const bar = document.querySelector<HTMLElement>("[data-inbox-bar]")!;
-    expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(1);
+    expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(0);
+    expect(bar.querySelectorAll('[data-slot="button"][data-variant="outline"]')).toHaveLength(0);
     const archive = screen.getByRole("button", { name: "Archive" });
+    const markDone = screen.getByRole("button", { name: "Mark as done & archive" });
     const snooze = screen.getByRole("button", { name: "Snooze" });
-    expect(archive).toHaveAttribute("data-variant", "default");
+    for (const button of [snooze, markDone, archive]) {
+      expect(button).toHaveAttribute("data-variant", "ghost");
+      expect(button).toHaveAttribute("data-size", "icon-sm");
+      expect(button.textContent).toBe("");
+    }
+    expect(markDone.querySelector("svg")).not.toHaveClass("text-success");
     expect(within(archive).queryByText("E")).toBeNull();
+    expect(within(markDone).queryByText("D")).toBeNull();
     expect(within(snooze).queryByText("H")).toBeNull();
     // No separate More button inside the bar: notification items live in the unified header ⋯ menu.
-    expect(within(bar).getAllByRole("button")).toEqual([snooze, archive]);
+    expect(within(bar).getAllByRole("button")).toEqual([snooze, markDone, archive]);
 
     await act(async () => {
       fireEvent.pointerEnter(archive, { pointerType: "mouse" });
@@ -276,15 +289,24 @@ describe("IssueInboxBar", () => {
     });
   });
 
-  it("moves on with Next as the settled group's one filled action, without button-face keycaps", async () => {
+  it("moves on with Next as a quiet secondary action, without button-face keycaps", async () => {
     const nav = setup();
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     const next = await screen.findByRole("button", { name: "Next" });
-    expect(next).toHaveAttribute("data-variant", "default");
+    expect(next).toHaveAttribute("data-variant", "secondary");
     const undo = screen.getByRole("button", { name: "Undo archive" });
     expect(undo).toHaveAttribute("data-variant", "ghost");
     expect(within(next).queryByText("E")).toBeNull();
     expect(within(undo).queryByText("Z")).toBeNull();
+  });
+
+  it("renders Move back to Inbox in archived view as a quiet secondary action", () => {
+    const onRestore = vi.fn();
+    renderWithI18n(<InboxArchivedBar onRestore={onRestore} />);
+    const restore = screen.getByRole("button", { name: "Move back to Inbox" });
+    expect(restore).toHaveAttribute("data-variant", "secondary");
+    fireEvent.click(restore);
+    expect(onRestore).toHaveBeenCalledTimes(1);
   });
 
   describe("after an action from the header archives the notification", () => {
@@ -390,7 +412,7 @@ describe("IssueInboxBar", () => {
   it("snoozes and moves on to the next notification", async () => {
     const nav = setup();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n-1", until: expect.any(Date) });
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
   });
@@ -517,6 +539,7 @@ describe("IssueInboxBar", () => {
     const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } };
     await act(async () => undo.action.onClick());
     expect(state.unarchiveInbox).toHaveBeenCalledWith("n-1");
+    await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-1"));
   });
 
   it("still reports a failed archive after the next issue replaces this one", async () => {
@@ -601,7 +624,9 @@ describe("IssueInboxBar", () => {
   it("unsubscribes and moves on with Shift+E on someone else's issue", async () => {
     const nav = await setupTheirs();
     fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n-1", issueId: "issue-1", scope: "issue" }),
+    );
     await act(async () => {});
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
@@ -615,6 +640,13 @@ describe("IssueInboxBar", () => {
     expect(state.unsubscribeArchive).not.toHaveBeenCalled();
   });
 
+  it("opens the unified header menu directly on Unsubscribe & archive without flashing scope when no sub-issues exist (MUL-11438)", async () => {
+    await setupTheirs();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
+  });
+
   it("still only archives with E there", async () => {
     await setupTheirs();
     fireEvent.keyDown(document, { key: "e", code: "KeyE" });
@@ -625,7 +657,7 @@ describe("IssueInboxBar", () => {
   it("still only snoozes with H there", async () => {
     await setupTheirs();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^An hour from now/ })).toBeInTheDocument();
     expect(state.unsubscribeArchive).not.toHaveBeenCalled();
     expect(state.archiveInbox).not.toHaveBeenCalled();
   });
@@ -690,7 +722,7 @@ describe("IssueInboxBar", () => {
     });
     expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Back / }));
-    expect(await screen.findByText("Change time")).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Change time" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Bring back now/ }));
     expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" });
   });
@@ -724,7 +756,7 @@ describe("IssueInboxBar", () => {
     // Reschedule from the Snoozed inbox header -> uses issue-level endpoint so a
     // preceding cancel deleting n-1 cannot cause a 404.
     fireEvent.click(screen.getByRole("button", { name: /^Back / }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^3 hours/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 3 hours/ }));
     await waitFor(() =>
       expect(state.snoozeIssue).toHaveBeenCalledWith(
         expect.objectContaining({ issueId: "issue-1", issueIdentifier: "MUL-1" }),
@@ -760,6 +792,7 @@ describe("IssueInboxBar once an action is undone", () => {
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } };
     await act(async () => undo.action.onClick());
+    await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-1"));
     await screen.findByRole("button", { name: "Archive" });
     // The user continues reading the same issue; a later status change archives it.
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
@@ -823,6 +856,92 @@ describe("IssueInboxBar once an action is undone", () => {
 
     expect(await screen.findByText("Agent triggered · Returns to Inbox on new activity")).toBeInTheDocument();
     expect(nav.push).not.toHaveBeenCalled();
+  });
+  beforeEach(() => {
+    state.isGuest = false;
+  });
+
+  it("marks as done, archives, and advances to the next notification on button click and D shortcut", () => {
+    const nav = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done & archive" }));
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        returnHref: "/acme/inbox?issue=issue-1",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+
+    state.markDoneArchive.mockClear();
+    (nav.push as ReturnType<typeof vi.fn>).mockClear();
+    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
+    nav.arrive("issue-2");
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-2",
+        issueId: "issue-2",
+        prevStatus: "in_progress",
+        returnHref: "/acme/inbox?issue=issue-2",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
+      kind: "done_archived",
+      itemId: "n-2",
+      issueId: "issue-2",
+      prevStatus: "in_progress",
+    });
+  });
+
+  it.each(["done", "cancelled"] as const)(
+    "hides Mark as done and ignores D when the issue is already %s",
+    (terminalStatus) => {
+      setup({ rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: terminalStatus })] });
+      expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+      fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+      expect(state.markDoneArchive).not.toHaveBeenCalled();
+    },
+  );
+
+  it("hides Mark as done and ignores D for guests", () => {
+    state.isGuest = true;
+    setup();
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("hides Mark as done and ignores D for custom closed status even before status catalog loads", () => {
+    const nav = setup({
+      rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: "wont_fix" })],
+    });
+    act(() => {
+      nav.qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, {
+        id: "issue-1",
+        status: "wont_fix",
+        status_category: "closed",
+      } as Issue);
+    });
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("offers Mark as done & archive inside the unified header ⋯ menu when eligible", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const menuItem = await screen.findByRole("menuitem", { name: /Mark as done & archive/ });
+    fireEvent.click(menuItem);
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+      }),
+    );
   });
 });
 

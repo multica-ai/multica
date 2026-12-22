@@ -23,7 +23,7 @@ A mesma tarefa pode passar por diferentes agentes em sequência ou rodar novamen
 
 ## Origens de disparo
 
-Cada ação abaixo dispara uma execução:
+As ações e os eventos a seguir podem iniciar uma execução.
 
 - Atribuir uma tarefa a um agente ou a um squad.
 - Mencionar um agente em um comentário.
@@ -31,7 +31,9 @@ Cada ação abaixo dispara uma execução:
 - Uma Automação disparada por agendamento ou evento externo.
 - Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
 
-O agente recebe um contexto diferente conforme o ponto de entrada, mas a execução funciona da mesma maneira: o Multica cria uma execução, um runtime a assume e esse runtime invoca a ferramenta de código com IA configurada no agente.
+Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Guiar** adiciona instruções a essa execução. **Fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
+
+Cada nova execução recebe o contexto do gatilho. Um runtime assume a execução e chama a ferramenta de código com IA configurada para o agente.
 
 ## Ciclo de vida da execução
 

@@ -65,6 +65,11 @@ import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useInboxIssuePrefetch } from "../../inbox/components/use-inbox-issue-prefetch";
 import { useTimeAgo } from "../../inbox/components/inbox-list-item";
+import {
+  resolveInboxIssueStatus,
+  useInboxMarkDoneEligible,
+  useMarkDoneArchive,
+} from "../../inbox/components/use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import {
   clearedLabelForItem,
@@ -82,6 +87,7 @@ import {
   PanelLink,
   PanelList,
   PanelSection,
+  PanelStickyCollapse,
   panelRowAnchor,
   panelRowStateClass,
   usePanelScrollRef,
@@ -155,6 +161,7 @@ export function InboxSection({
   const setCollapsed = useSidebarTreeStore((s) => s.setInboxCollapsed);
   const showCount = useSidebarTreeStore((s) => s.inboxSettings.showCount);
   const compact = useSidebarTreeStore((s) => s.inboxSettings.compact);
+  const qc = useQueryClient();
   const unread = useInboxUnreadCount(wsId);
   const archive = useArchiveInboxWithUndo();
   const restoreInbox = useRestoreInbox();
@@ -163,6 +170,8 @@ export function InboxSection({
   const leave = useLeaveInboxRow();
   const leaveRow = useInboxSelectionStore((s) => s.leaveRow);
   const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
+  const canMarkDone = useInboxMarkDoneEligible(wsId);
+  const markDoneArchive = useMarkDoneArchive();
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const { snooze } = useInboxSnooze();
@@ -288,39 +297,75 @@ export function InboxSection({
     markUnread: (item: InboxItem) => markItemUnread(item),
     archive: (item: InboxItem) => {
       const key = inboxRowKey(item);
-      archive(item.id, key);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      archive(item.id, key, { returnHref: wasOpen ? href : undefined });
       leaveIfOpen(item, {
         kind: "archived",
         itemId: item.id,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
+        clearedAt: Date.now(),
+      });
+    },
+    markDone: (item: InboxItem) => {
+      if (!item.issue_id || !canMarkDone(item)) return;
+      const prevStatus = resolveInboxIssueStatus(qc, wsId, item);
+      if (!prevStatus) return;
+      const key = inboxRowKey(item);
+      const label = clearedLabelForItem(item);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      const actionId = markDoneArchive({
+        id: item.id,
+        issueId: item.issue_id,
+        prevStatus,
+        returnHref: wasOpen ? href : undefined,
+      });
+      leaveIfOpen(item, {
+        kind: "done_archived",
+        actionId,
+        itemId: item.id,
+        issueId: item.issue_id,
+        prevStatus,
+        key,
+        label,
+        href,
         clearedAt: Date.now(),
       });
     },
     unsubscribe: (item: InboxItem) => {
       const key = inboxRowKey(item);
-      unsubscribeArchive({ id: item.id, issueId: item.issue_id! });
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      unsubscribeArchive({
+        id: item.id,
+        issueId: item.issue_id!,
+        returnHref: wasOpen ? href : undefined,
+      });
       leaveIfOpen(item, {
         kind: "unsubscribed",
         itemId: item.id,
         issueId: item.issue_id!,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
         undoable: true,
         clearedAt: Date.now(),
       });
     },
     snooze: (item: InboxItem, until: Date) => {
       const key = inboxRowKey(item);
-      snooze(item, until);
+      const href = inboxRowHref(p, item);
+      const wasOpen = key === openRowKey;
+      snooze(item, until, { returnHref: wasOpen ? href : undefined });
       leaveIfOpen(item, {
         kind: "snoozed",
         itemId: item.id,
         key,
         label: clearedLabelForItem(item),
-        href: inboxRowHref(p, item),
+        href,
         until: until.toISOString(),
         wasRead: item.read === true,
         clearedAt: Date.now(),
@@ -353,6 +398,11 @@ export function InboxSection({
       const target = source.find((item) => item.id === id);
       if (target) setDeleteTarget({ item: target, view: contextView });
     },
+    contextMarkDone: (id: string) => {
+      const target = all.find((item) => item.id === id);
+      if (target) latestRef.current.markDone(target);
+    },
+    canMarkDone,
     contextUnsubscribeArchive: (id: string) => {
       const target = all.find((item) => item.id === id);
       if (target?.issue_id) latestRef.current.unsubscribe(target);
@@ -377,6 +427,8 @@ export function InboxSection({
     onMarkRead: (id) => latestRef.current.contextMarkRead(id),
     onMarkUnread: (id) => latestRef.current.contextMarkUnread(id),
     onAction: (id) => latestRef.current.contextAction(id),
+    onMarkDone: (id) => latestRef.current.contextMarkDone(id),
+    canMarkDone: (item) => latestRef.current.canMarkDone(item),
     onDelete: (id) => latestRef.current.contextDelete(id),
     onUnsubscribeArchive: (id) => latestRef.current.contextUnsubscribeArchive(id),
     canUnsubscribe: (item) => latestRef.current.canUnsubscribe(item),
@@ -555,16 +607,11 @@ export function InboxSection({
           />
         )}
         {tab === "inbox" && all.length > limit && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded
-              ? t(($) => $.sidebar.show_fewer_pins)
-              : t(($) => $.sidebar.show_more_pins, { count: all.length - limit })}
-          </button>
+          <SectionMoreButton
+            expanded={expanded}
+            hidden={all.length - limit}
+            onToggle={() => setExpanded(!expanded)}
+          />
         )}
         {/* The sidebar sits behind a drawer on a phone, so the full list keeps its page there. */}
         {isCompact && (
@@ -797,6 +844,7 @@ function InboxSectionActions({
   const { t } = useT("layout");
   const { t: tInbox } = useT("inbox");
   const { t: tIssues } = useT("issues");
+  const p = useWorkspacePaths();
   const qc = useQueryClient();
   const leave = useLeaveInboxRow();
   const archiveWithUndo = useArchiveInboxBatchWithUndo();
@@ -810,8 +858,11 @@ function InboxSectionActions({
   ) => {
     const open = openRowKey ? rows.find((item) => inboxRowKey(item) === openRowKey) : undefined;
     const takesOpen = !!open && archives(open);
+    const openHref = takesOpen && open ? inboxRowHref(p, open) : undefined;
     const takenIds = takesOpen ? collectBatchArchiveIds(qc, wsId, archives) : [];
-    void archiveWithUndo(archive, archives, failed, takesOpen ? openRowKey : null);
+    void archiveWithUndo(archive, archives, failed, takesOpen ? openRowKey : null, {
+      returnHref: openHref,
+    });
     if (takesOpen) {
       leave(
         openRowKey!,
@@ -822,6 +873,7 @@ function InboxSectionActions({
               count: takenIds.length,
               itemIds: takenIds,
               key: openRowKey,
+              href: openHref,
               clearedAt: Date.now(),
             }
           : undefined,
@@ -1321,14 +1373,16 @@ function useSectionLimit<T>(rows: readonly T[], limit: number, openIndex = -1) {
 function SectionMoreButton({ expanded, hidden, onToggle }: { expanded: boolean; hidden: number; onToggle: () => void }) {
   const { t } = useT("layout");
   return (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
-      onClick={onToggle}
-    >
-      {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
-    </button>
+    <PanelStickyCollapse active={expanded}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+        onClick={onToggle}
+      >
+        {expanded ? t(($) => $.sidebar.show_fewer_pins) : t(($) => $.sidebar.show_more_pins, { count: hidden })}
+      </button>
+    </PanelStickyCollapse>
   );
 }
 
@@ -1417,6 +1471,8 @@ function SnoozedSectionRow({
   const backAt = formatSnoozeTime(new Date(entry.snoozed_until), new Date(), locale);
   const title = issue?.title ?? entry.issue_title ?? entry.issue_identifier ?? "";
   const status = issue?.status ?? entry.issue_status;
+  const agents = useIssueAgentState(wsId, entry.issue_id);
+  const running = !!agents?.running;
   const unsnoozeLabel = t(($) => $.snooze.unsnooze);
   const isPresent = useIsPresent();
   const reduceMotion = useReducedMotion();
@@ -1435,7 +1491,10 @@ function SnoozedSectionRow({
       }}
       className={cn("group/inbox relative", !isPresent && "pointer-events-none")}
     >
-      <div {...panelRowAnchor(active)} className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative")}>
+      <div
+        {...panelRowAnchor(active)}
+        className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative", agents && "pr-2")}
+      >
         <span aria-hidden className="flex size-3.5 shrink-0">
           {status && (
             <StatusIcon
@@ -1455,12 +1514,17 @@ function SnoozedSectionRow({
           aria-current={active ? "page" : undefined}
           className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
-          <span className="min-w-0 flex-1 truncate">{title}</span>
-          <span
-            title={t(($) => $.snooze.back_at, { time: backAt })}
-            className="shrink-0 text-caption tabular-nums text-faint-foreground group-hover/inbox:invisible group-focus-within/inbox:invisible"
-          >
-            {backAt}
+          <ShimmerText active={running} className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS)}>
+            {title}
+          </ShimmerText>
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+            <span
+              title={t(($) => $.snooze.back_at, { time: backAt })}
+              className="text-caption tabular-nums text-faint-foreground"
+            >
+              {backAt}
+            </span>
+            {agents && <IssueAgentBadge agents={agents} />}
           </span>
         </AppLink>
       </div>
@@ -1592,6 +1656,8 @@ function ArchivedSectionRow({
   const Icon = INBOX_TYPE_ICONS[inboxTypeGroup(item.type)];
   const title = inboxRowTitle(item, typeLabels);
   const status = item.issue_status;
+  const agents = useIssueAgentState(item.workspace_id, item.issue_id ?? "");
+  const running = !!agents?.running;
   const restoreLabel = t(($) => $.detail.restore);
   const requestLanding = useInboxSelectionStore((s) => s.requestLanding);
   const openContextMenu = useInboxContextMenu();
@@ -1615,7 +1681,12 @@ function ArchivedSectionRow({
       <div
         {...panelRowAnchor(active)}
         onContextMenu={openContextMenu ? (event) => openContextMenu(item, event) : undefined}
-        className={cn(PANEL_ROW_CLASS, panelRowStateClass(active), "relative select-none data-[popup-open]:bg-surface-hover")}
+        className={cn(
+          PANEL_ROW_CLASS,
+          panelRowStateClass(active),
+          "relative select-none data-[popup-open]:bg-surface-hover",
+          agents && "pr-2",
+        )}
       >
         {status ? (
           <span aria-hidden className="flex shrink-0">
@@ -1643,9 +1714,21 @@ function ArchivedSectionRow({
           aria-current={active ? "page" : undefined}
           className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{title}</span>
-          <span className="shrink-0 text-caption tabular-nums text-faint-foreground group-hover/inbox:invisible group-focus-within/inbox:invisible">
-            {timeAgo(new Date(inboxRowTime(item)).toISOString())}
+          <ShimmerText
+            active={running}
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              SIDEBAR_SHIMMER_CLASS,
+              !running && "text-muted-foreground",
+            )}
+          >
+            {title}
+          </ShimmerText>
+          <span className="flex shrink-0 items-center gap-1.5 group-hover/inbox:invisible group-focus-within/inbox:invisible">
+            <span className="text-caption tabular-nums text-faint-foreground">
+              {timeAgo(new Date(inboxRowTime(item)).toISOString())}
+            </span>
+            {agents && <IssueAgentBadge agents={agents} />}
           </span>
         </AppLink>
       </div>

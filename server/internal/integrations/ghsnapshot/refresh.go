@@ -224,7 +224,7 @@ func (m *Manager) Start(ctx context.Context) {
 // one request per address is in flight, and at most one trailing request is
 // retained. Never blocks the caller.
 func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32) {
-	if !m.Enabled() {
+	if !m.Enabled() || installationID <= 0 {
 		return
 	}
 	addr := address{InstallationID: installationID, Owner: owner, Repo: repo, Number: number}
@@ -269,7 +269,7 @@ func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32
 // enqueued, so a database hiccup cannot release every unconsumed PR onto the
 // GitHub API; the sweeps re-arm consumed PRs on their next pass.
 func (m *Manager) EnqueueIfConsumed(ctx context.Context, installationID int64, owner, repo string, number int32) {
-	if !m.Enabled() || m.queries == nil {
+	if !m.Enabled() || m.queries == nil || installationID <= 0 {
 		return
 	}
 	consumed, err := m.queries.HasGitHubPRSnapshotConsumer(ctx, db.HasGitHubPRSnapshotConsumerParams{
@@ -293,7 +293,7 @@ func (m *Manager) EnqueueIfConsumed(ctx context.Context, installationID int64, o
 // is missing or older than the view TTL, so opening a card that already has
 // fresh data costs nothing. Reports whether it asked for a refresh.
 func (m *Manager) MaybeEnqueueOnView(installationID int64, owner, repo string, number int32, fetchedAt time.Time, hasFetched bool) bool {
-	if !m.Enabled() {
+	if !m.Enabled() || installationID <= 0 {
 		return false
 	}
 	if hasFetched && m.now().Sub(fetchedAt) < m.viewTTL {

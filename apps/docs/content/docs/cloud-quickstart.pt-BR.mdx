@@ -25,8 +25,8 @@ Entre pela web ([multica.ai](https://multica.ai)) ou pelo [Multica Desktop](http
 
 Os agentes executam o trabalho nos computadores que você conecta. Abra **Runtimes** em **Equipe** na barra lateral:
 
-- **Com o Desktop**: o Desktop registra automaticamente este computador como um runtime e detecta as ferramentas de código com IA instaladas. Para uma ferramenta que você acabou de instalar, clique em **Atualizar** para detectá-la novamente.
-- **Com a web, ou para adicionar outro computador**: clique em **Adicionar** no canto superior direito, escolha **Outra máquina ou servidor** e execute os dois comandos exibidos no diálogo em um terminal do computador de destino:
+- **Com o Desktop**: Ao entrar, o Desktop conecta este computador e registra um runtime para cada ferramenta compatível detectada.
+- **Com a web, ou para adicionar outro computador**: clique em **Adicionar runtime** no canto superior direito, escolha **Outra máquina ou servidor** e execute os dois comandos exibidos no diálogo em um terminal do computador de destino:
 
 <Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
 <Tab value="macOS / Linux">
@@ -51,7 +51,7 @@ O comando `multica setup` abre o navegador para concluir o login e deixa o daemo
 
 Se o computador não tiver navegador, use `multica setup --remote` como segundo comando. Abra a URL exibida em outro dispositivo, aprove o login e cole o código de uso único no terminal original.
 
-**Verificação de sucesso**: um computador online aparece na lista de runtimes.
+**Verificação de sucesso**: a ferramenta aparece online no computador conectado.
 
 ![Diálogo para adicionar computador: dois comandos e o aviso aguardando detecção](/images/docs/quickstart-add-computer.webp)
 
@@ -101,7 +101,7 @@ Após enviar, abra a tarefa: o log de execução mostra o status da execução, 
 
 | Sintoma | O que verificar primeiro |
 |---|---|
-| Nenhum runtime encontrado | Confirme se a ferramenta de código com IA está instalada e funciona no terminal. No Desktop, clique em **Atualizar**; no fluxo via CLI, execute `multica setup` novamente. |
+| Nenhum runtime encontrado | Confirme que a ferramenta funciona no terminal e que você fez login nela. [Verifique o daemon e o caminho da ferramenta](/install-agent-runtime#4-re-detect-and-confirm-the-runtime-is-online). |
 | Runtime aparece offline | Mantenha o Desktop aberto; no fluxo via CLI, execute `multica daemon status` e, se não estiver em execução, `multica daemon start`. |
 | Tarefa permanece na fila | Confirme se o runtime usado pelo agente está online. Quando um runtime atinge seu limite de concorrência, novas execuções ficam na fila. |
 

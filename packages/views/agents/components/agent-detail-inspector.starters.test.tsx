@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { configStore } from "@multica/core/config";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest, signOutForTest } from "../../test/session";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -62,10 +63,12 @@ function renderInspector({
 describe("AgentDetailInspector conversation starters", () => {
   beforeEach(() => {
     configStore.getState().setAgentConversationStartersSupported(true);
+    signInForTest();
   });
 
   afterEach(() => {
     cleanup();
+    signOutForTest();
     act(() => {
       configStore.getState().setAgentConversationStartersSupported(false);
     });
