@@ -42,7 +42,8 @@
     "unarchive": "Désarchiver",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
     "delete": "Supprimer",
-    "unsubscribe_archive": "Se désabonner et archiver"
+    "unsubscribe_archive": "Se désabonner et archiver",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "list": {
     "loading_selection": "Chargement de la notification…",
@@ -70,6 +71,10 @@
     "original_input": "Saisie d'origine",
     "retry_with_context": "Réessayer avec le contexte",
     "edit_advanced": "Ouvrir le formulaire complet",
+    "quick_create_failed_title": "Impossible de créer la tâche",
+    "quick_create_failed_body": "L'agent n'a pas créé la tâche cette fois-ci. Votre texte est conservé ci-dessous : vous pouvez le soumettre à nouveau.",
+    "technical_details": "Détails techniques",
+    "resubmit": "Soumettre à nouveau",
     "autopilot_quota_exceeded_body": "Cet espace de travail a atteint sa limite de {{limit}} exécutions d'autopilot pour la période en cours. Les exécutions suivantes ne démarreront pas avant la réinitialisation de l'allocation {{resetAt}}, ou avant que l'espace de travail change de forfait ou achète des exécutions.",
     "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé ses {{limit}} appels d'apps de ce mois. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
     "app_tool_calls_quota_action": "Gérer la facturation",
@@ -114,12 +119,14 @@
     "autopilot_quota_exceeded": "Limite d'exécutions d'automatisation atteinte",
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
+    "agent_question": "Attend votre réponse",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
-    "blockers_done": "Les tâches attendues sont terminées"
+    "blockers_done": "Les tâches attendues sont terminées",
+    "issue_snoozed": "Rappel reporté"
   },
   "labels": {
     "set_status_to": "Statut défini sur",
@@ -133,7 +140,6 @@
     "reacted_to_comment": "A réagi {{emoji}} à votre commentaire",
     "commented": "A commenté",
     "created_with_agent": "Créé avec un agent : {{identifier}}",
-    "failed_with_detail": "Échec : {{detail}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
     "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"
@@ -146,9 +152,9 @@
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",
-    "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
-    "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
-    "undo": "Annuler"
+    "unsubscribed_archived_subtree": "Désabonné avec sous-tâches",
+    "undo": "Annuler",
+    "done_archived": "Terminé et archivé"
   },
   "kept": {
     "archived": "Archivée",
@@ -182,7 +188,12 @@
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
-    "undo_unsubscribe_failed": "Échec de l'annulation"
+    "undo_unsubscribe_failed": "Échec de l'annulation",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez.",
+    "done_archive_failed": "Impossible de marquer comme terminé",
+    "undo_done_archive_failed": "Impossible d’annuler",
+    "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
+    "done_archived_partial": "Terminé, échec de l'archivage"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -211,14 +222,20 @@
     "menu_title": "Reporter jusqu'à…",
     "unsnooze": "Faire revenir maintenant",
     "change_time": "Changer l'heure",
-    "hours_1": "1 heure",
-    "hours_3": "3 heures",
-    "days_1": "1 jour",
-    "days_3": "3 jours",
-    "weeks_1": "1 semaine",
-    "pick_time": "Choisir une date et une heure…",
-    "picker_title": "Choisir une date et une heure",
-    "picker_back": "Retour",
+    "hours_1": "Dans 1 heure",
+    "hours_3": "Dans 3 heures",
+    "today": "Ce matin",
+    "evening": "Ce soir",
+    "tomorrow": "Demain",
+    "next_week": "Semaine prochaine",
+    "next_month": "Dans un mois",
+    "input_placeholder": "Essayez lundi, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Date non reconnue. Essayez lundi, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personnaliser...",
+    "picker_title": "Reporter la notification jusqu’au",
+    "previous_month_button": "Mois précédent",
+    "next_month_button": "Mois suivant",
+    "apply": "Appliquer",
     "picker_time": "Heure",
     "picker_hour": "Heure",
     "picker_minute": "Minute",
@@ -235,7 +252,13 @@
     "failed": "Impossible de reporter",
     "unsnooze_failed": "Impossible de faire revenir",
     "view_empty": "Rien de reporté",
-    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour."
+    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
+    "cancel": "Annuler le report",
+    "toast_cancelled": "Report annulé",
+    "input_past": "Cette date est passée. Indiquez une date future.",
+    "input_too_far": "Dépasse la limite d’un an. Indiquez une date dans l’année.",
+    "disambiguate_tomorrow_monday": "Demain (début de semaine prochaine)",
+    "disambiguate_following_monday": "Lundi suivant"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",
@@ -261,6 +284,7 @@
     "filtered_remaining_one": "{{count}} autre notification dans votre boîte de réception",
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
-    "undo_item": "Annuler {{label}}"
+    "undo_item": "Annuler {{label}}",
+    "just_done_archived": "Terminé et archivé : {{label}}"
   }
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // dashboardAgentPresence is the expected membership of the three agent ids that
@@ -59,7 +61,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 		t.Fatalf("create public agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, publicAgentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, publicAgentID)
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
@@ -417,7 +419,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 		t.Fatalf("create builder carrier: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, carrierID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, carrierID)
 	})
 
 	started := time.Now().UTC().Add(-30 * time.Minute)

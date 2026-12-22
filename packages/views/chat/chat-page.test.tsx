@@ -65,6 +65,10 @@ vi.mock("./components/chat-message-list", () => ({
 vi.mock("./components/chat-input", () => ({
   ChatInput: () => <div>chat-input</div>,
 }));
+const mockChatContextItems = vi.hoisted(() => vi.fn(() => []));
+vi.mock("./components/use-chat-context-items", () => ({
+  useChatContextItems: mockChatContextItems,
+}));
 vi.mock("./components/chat-thread-list", () => ({
   ChatThreadList: ({
     activeSessionId,
@@ -203,48 +207,146 @@ vi.mock("@multica/core/chat", () => ({
 vi.mock("./components/use-chat-controller", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
-    useChatController: () => ({
-      wsId: "ws-1",
-      user: { id: "user-1" },
-      agents: availableAgentsRef.current,
-      availableAgents: availableAgentsRef.current,
-      agentsSettled: agentsSettledRef.current,
-      sessions: [],
-      activeSessionId: useSyncExternalStore(
+    useChatController: () => {
+      const activeSessionId = useSyncExternalStore(
         subscribeToStore,
         () => storeRef.current,
-      ).activeSessionId,
-      selectedAgentId: null,
-      currentSession: mockCurrentSession.current,
-      isSessionArchived: false,
-      isAgentArchived: false,
-      isAgentRuntimeBound: true,
-      activeAgent: availableAgentsRef.current[0] ?? null,
-      noAgent: false,
-      availability: "online",
-      messages: [],
-      pendingTask: null,
-      pendingTaskId: null,
-      showSkeleton: false,
-      hasMessages: mockHasMessages.current,
-      firstItemIndex: 0,
-      hasOlderMessages: false,
-      isFetchingOlderMessages: false,
-      fetchOlderMessages: vi.fn(),
-      restoreDraftRequest: null,
-      handleRestoreDraftConsumed: vi.fn(),
-      focusInputRequest: 0,
-      handleSend: vi.fn(),
-      handleStop: vi.fn(),
-      handleUploadFile: vi.fn(),
-      handleNewChat: vi.fn(),
-      handleStartNewChat: mockStartNewChat,
-      handleSelectSession: mockSelectSession,
-      advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
-      archiveSession: mockArchiveSession,
-      setActiveSession: mockSetActiveSession,
-      setSelectedAgentId: vi.fn(),
-    }),
+      ).activeSessionId;
+      const activeAgent = availableAgentsRef.current[0] ?? null;
+      const handleSend = vi.fn();
+      const handleStop = vi.fn();
+      const handleRestoreDraftApplied = vi.fn();
+      const handleConversationStarterApplied = vi.fn();
+      const sendConversationStarter = vi.fn();
+      const handleDraftInsertApplied = vi.fn();
+      const insertIntoDraft = vi.fn();
+      const fetchOlderMessages = vi.fn();
+      const conversation = {
+        wsId: "ws-1",
+        user: { id: "user-1" },
+        sessionId: activeSessionId,
+        agent: activeAgent,
+        isActive: true,
+        isReadOnly: false,
+        noAgent: false,
+        isAgentArchived: false,
+        isAgentAccessRevoked: false,
+        isAgentRuntimeBound: true,
+        isAgentRuntimeRequired: false,
+        availability: "online" as const,
+        statusBannerKind: null,
+        slashSkills: [],
+        canSend: true,
+        inputDisabled: false,
+        inputNoAgent: false,
+        uploadEnabled: true,
+        messages: [],
+        visibleMessages: [],
+        pendingTask: null,
+        pendingTaskLoading: false,
+        pendingTaskId: null,
+        isRunning: false,
+        canStopInFlightSend: false,
+        allowSubmitWhileRunning: false,
+        canSteerWhileRunning: undefined,
+        hasOrderedFollowUps: false,
+        showSkeleton: false,
+        hasMessages: mockHasMessages.current,
+        firstItemIndex: 0,
+        hasOlderMessages: false,
+        isFetchingOlderMessages: false,
+        fetchOlderMessages,
+        wakeups: [],
+        inputRef: { current: null },
+        queuedTasks: [],
+        displayQueuedTasks: [],
+        isRestoringQueuedEdit: false,
+        restoreDraftRequest: null,
+        restoreDeferredMessage: undefined,
+        handleRestoreDraftApplied,
+        draftKeyOverride: undefined,
+        editorKeyOverride: undefined,
+        focusInputRequest: 0,
+        requestInputFocus: vi.fn(),
+        conversationStarterRequest: null,
+        handleConversationStarterApplied,
+        sendConversationStarter,
+        draftInsertRequest: null,
+        handleDraftInsertApplied,
+        insertIntoDraft,
+        handleSend,
+        handleStop,
+        cancelChatTask: vi.fn(),
+        handleSendQueuedTaskNow: vi.fn(),
+        handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
+        handleRemoveQueuedTask: vi.fn(),
+        handleClearQueuedTasks: vi.fn(),
+      };
+      return {
+        conversation,
+        wsId: "ws-1",
+        user: { id: "user-1" },
+        agents: availableAgentsRef.current,
+        availableAgents: availableAgentsRef.current,
+        agentsSettled: agentsSettledRef.current,
+        sessions: [],
+        projects: [],
+        activeSessionId,
+        selectedAgentId: null,
+        activeProjectId: null,
+        projectContextUnsupported: false,
+        isProjectUpdating: false,
+        currentSession: mockCurrentSession.current,
+        isSessionArchived: false,
+        isAgentArchived: false,
+        isAgentAccessRevoked: false,
+        isAgentRuntimeBound: true,
+        activeAgent,
+        slashSkills: [],
+        noAgent: false,
+        availability: "online",
+        messages: [],
+        pendingTask: null,
+        pendingTaskLoading: false,
+        pendingTaskId: null,
+        showSkeleton: false,
+        hasMessages: mockHasMessages.current,
+        firstItemIndex: 0,
+        hasOlderMessages: false,
+        isFetchingOlderMessages: false,
+        fetchOlderMessages,
+        wakeups: [],
+        restoreDraftRequest: null,
+        handleRestoreDraftApplied,
+        focusInputRequest: 0,
+        conversationStarterRequest: null,
+        handleConversationStarterApplied,
+        sendConversationStarter,
+        draftInsertRequest: null,
+        handleDraftInsertApplied,
+        insertIntoDraft,
+        handleSend,
+        handleStop,
+        handleSendQueuedTaskNow: vi.fn(),
+        handleEditQueuedTask: vi.fn(),
+        handleUpdateQueuedTask: vi.fn(async () => true),
+        handleMoveQueuedTask: vi.fn(),
+        handleRemoveQueuedTask: vi.fn(),
+        handleClearQueuedTasks: vi.fn(),
+        uploadEnabled: true,
+        handleNewChat: vi.fn(),
+        handleStartNewChat: mockStartNewChat,
+        handleSelectAgent: vi.fn(),
+        handleSelectSession: mockSelectSession,
+        handleProjectChange: vi.fn(),
+        advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
+        archiveSession: mockArchiveSession,
+        setActiveSession: mockSetActiveSession,
+        setSelectedAgentId: vi.fn(),
+      };
+    },
   };
 });
 
@@ -342,12 +444,14 @@ describe("ChatPage URL synchronization", () => {
     (pathname) => {
       const { replace, rerender } = renderPage("session=session-1");
       expect(storeRef.current.activeSessionId).toBe("session-1");
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", true);
       mockSetActiveSession.mockClear();
 
       // App Router can retain the outgoing page after the shared navigation
       // adapter has already published the destination URL.
       rerender({ pathname, search: "" });
 
+      expect(mockChatContextItems).toHaveBeenLastCalledWith("ws-1", false);
       expect(replace).not.toHaveBeenCalled();
       expect(mockSetActiveSession).not.toHaveBeenCalled();
     },
@@ -527,6 +631,18 @@ describe("ChatPage ?agent= deep link", () => {
 
 describe("ChatPage responsive layout", () => {
   const SELECT_PROMPT = "Pick a conversation, or start a new one with +";
+
+  it.each([DESKTOP, FOLD_INNER_PORTRAIT])(
+    "gives the new-chat welcome area the remaining space above the composer at %spx",
+    (width) => {
+      layout.width = width;
+      renderPage("agent=agent-1");
+
+      const welcome = screen.getByText("chat-empty-state").parentElement;
+      expect(welcome).toHaveClass("flex-1", "min-h-0");
+      expect(welcome).not.toContainElement(screen.getByText("chat-input"));
+    },
+  );
 
   it("folds to a single column on a foldable's inner screen held upright", () => {
     // Below the compact breakpoint, with nothing open, the page spends the

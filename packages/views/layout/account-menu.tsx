@@ -17,6 +17,8 @@ import {
 } from "@multica/ui/icons";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
+import { useConfigStore } from "@multica/core/config";
+import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
@@ -87,7 +89,10 @@ export function AccountMenu() {
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
   const setAppearance = useAppearanceStore((s) => s.set);
+  const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
+  const openModal = useModalStore((s) => s.open);
   const { themes: colorThemes, selected: selectedTheme } = useColorThemes();
+  const hasExtraThemes = colorThemes.length > 1;
   const themeLabel = useThemeLabel();
   const language = useLanguageSwitch();
   const modeValue = (mode ?? "system") as (typeof THEMES)[number]["value"];
@@ -153,22 +158,32 @@ export function AccountMenu() {
                   ))}
                 </DropdownMenuRadioGroup>
               </DropdownMenuGroup>
+              {hasExtraThemes ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>{t(($) => $.account.theme)}</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={selectedTheme.id}
+                      onValueChange={(next) => setAppearance({ theme: next as string })}
+                    >
+                      {colorThemes.map((manifest) => (
+                        <DropdownMenuRadioItem key={manifest.id} value={manifest.id} closeOnClick={false}>
+                          <ThemeSwatch theme={manifest} mode={appliedMode} />
+                          <span className="min-w-0 flex-1 truncate">{themeLabel(manifest)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                </>
+              ) : null}
               <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{t(($) => $.account.theme)}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={selectedTheme.id}
-                  onValueChange={(next) => setAppearance({ theme: next as string })}
-                >
-                  {colorThemes.map((manifest) => (
-                    <DropdownMenuRadioItem key={manifest.id} value={manifest.id} closeOnClick={false}>
-                      <ThemeSwatch theme={manifest} mode={appliedMode} />
-                      <span className="min-w-0 flex-1 truncate">{themeLabel(manifest)}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
+              {!hasExtraThemes && storeEnabled ? (
+                <DropdownMenuItem onClick={() => openModal("theme-store")}>
+                  <Palette />
+                  {t(($) => $.account.get_more_themes)}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=appearance`} />}>
                 <Settings2 />
                 {t(($) => $.account.appearance_settings)}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -228,4 +229,217 @@ func TestParseCronScheduleTimezonePrefix(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCronFiresOnHourOrHalfHour(t *testing.T) {
+	cases := map[string]bool{
+		"0 9 * * *":                    true,
+		"30 * * * *":                   true,
+		"*/30 * * * *":                 true,
+		"*/15 * * * *":                 true,
+		"* * * * *":                    true,
+		"5,30 8 * * 1-5":               true,
+		"CRON_TZ=Asia/Tokyo 0 9 * *":   false, // four fields: does not parse
+		"CRON_TZ=Asia/Tokyo 0 9 * * *": true,
+		"15 9 * * *":                   false,
+		"5,35 * * * *":                 false,
+		"*/7 1 * * *":                  true, // 0, 7, …, 56
+		"1-29 * * * *":                 false,
+		"not a cron":                   false,
+	}
+	for expr, want := range cases {
+		if got := CronFiresOnHourOrHalfHour(expr); got != want {
+			t.Errorf("CronFiresOnHourOrHalfHour(%q) = %v, want %v", expr, got, want)
+		}
+	}
+}
+
+// TestNextOccurrencesUTCAcrossDaylightSaving pins cron(8) semantics at DST
+// changes. A schedule with a fixed minute and hour names a wall time, so it
+// fires once when clocks go back over it and still fires (at the change)
+// when clocks jump past it. A "*" in the minute or hour field follows
+// elapsed time, so hourly schedules keep running every real hour.
+func TestNextOccurrencesUTCAcrossDaylightSaving(t *testing.T) {
+	utc := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	cases := []struct {
+		name, cron, tz, after, until string
+		want                         []string
+	}{
+		{
+			// New York falls back at 2026-11-01 02:00 EDT -> 01:00 EST.
+			name: "daily slot in the repeated hour fires once",
+			cron: "30 1 * * *", tz: "America/New_York",
+			after: "2026-10-31T12:00:00Z", until: "2026-11-02T12:00:00Z",
+			want: []string{"2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
+		},
+		{
+			// Berlin falls back at 2026-10-25 03:00 CEST -> 02:00 CET.
+			name: "repeated hour in Europe fires once",
+			cron: "0 2 * * *", tz: "Europe/Berlin",
+			after: "2026-10-24T12:00:00Z", until: "2026-10-26T12:00:00Z",
+			want: []string{"2026-10-25T00:00:00Z", "2026-10-26T01:00:00Z"},
+		},
+		{
+			// New York springs forward at 2027-03-14 02:00 EST -> 03:00 EDT.
+			name: "daily slot in the skipped hour fires at the change",
+			cron: "30 2 * * *", tz: "America/New_York",
+			after: "2027-03-13T12:00:00Z", until: "2027-03-15T12:00:00Z",
+			want: []string{"2027-03-14T07:00:00Z", "2027-03-15T06:30:00Z"},
+		},
+		{
+			// Berlin springs forward at 2027-03-28 02:00 CET -> 03:00 CEST.
+			name: "skipped hour in Europe fires at the change",
+			cron: "0 2 * * *", tz: "Europe/Berlin",
+			after: "2027-03-27T12:00:00Z", until: "2027-03-29T12:00:00Z",
+			want: []string{"2027-03-28T01:00:00Z", "2027-03-29T00:00:00Z"},
+		},
+		{
+			name: "slot after the skipped hour is not doubled",
+			cron: "0 2,3 * * *", tz: "America/New_York",
+			after: "2027-03-14T00:00:00Z", until: "2027-03-14T12:00:00Z",
+			want: []string{"2027-03-14T07:00:00Z"},
+		},
+		{
+			name: "hourly keeps every real hour when clocks go back",
+			cron: "0 * * * *", tz: "America/New_York",
+			after: "2026-11-01T03:30:00Z", until: "2026-11-01T07:30:00Z",
+			want: []string{"2026-11-01T04:00:00Z", "2026-11-01T05:00:00Z", "2026-11-01T06:00:00Z", "2026-11-01T07:00:00Z"},
+		},
+		{
+			name: "stepped minutes follow elapsed time in the repeated hour",
+			cron: "*/30 1 * * *", tz: "America/New_York",
+			after: "2026-11-01T04:30:00Z", until: "2026-11-01T07:00:00Z",
+			want: []string{"2026-11-01T05:00:00Z", "2026-11-01T05:30:00Z", "2026-11-01T06:00:00Z", "2026-11-01T06:30:00Z"},
+		},
+		{
+			// Chatham falls back at 2026-04-05 03:45 +1345 -> 02:45 +1245, so
+			// 03:45 happens once, at +1245. robfig alone returns the change
+			// instant again and again here.
+			name: "45-minute offset zone fires each wall time once",
+			cron: "45 3 * * *", tz: "Pacific/Chatham",
+			after: "2026-04-03T12:00:00Z", until: "2026-04-06T12:00:00Z",
+			want: []string{"2026-04-03T14:00:00Z", "2026-04-04T15:00:00Z", "2026-04-05T15:00:00Z"},
+		},
+		{
+			// The prefix zone, not the timezone argument, decides DST.
+			name: "prefix zone drives the DST handling",
+			cron: "CRON_TZ=America/New_York 30 1 * * *", tz: "Asia/Tokyo",
+			after: "2026-10-31T12:00:00Z", until: "2026-11-02T12:00:00Z",
+			want: []string{"2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
+		},
+		{
+			name: "UTC prefix ignores the column zone's DST",
+			cron: "TZ=UTC 30 6 * * *", tz: "America/New_York",
+			after: "2026-10-31T12:00:00Z", until: "2026-11-02T12:00:00Z",
+			want: []string{"2026-11-01T06:30:00Z", "2026-11-02T06:30:00Z"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NextOccurrencesUTC(tc.cron, tc.tz, utc(tc.after), utc(tc.until))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotS := make([]string, len(got))
+			for i, g := range got {
+				gotS[i] = g.Format(time.RFC3339)
+			}
+			if strings.Join(gotS, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("got %v, want %v", gotS, tc.want)
+			}
+		})
+	}
+}
+
+func TestFixedCronKeepsValidSlotOnTransitionDate(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"Lord Howe spring", "0 8 * * *", "Australia/Lord_Howe", "2027-10-02T13:30:00Z", "2027-10-02T21:00:00Z"},
+		{"Lord Howe autumn", "0 8 * * *", "Australia/Lord_Howe", "2027-04-03T13:00:00Z", "2027-04-03T21:30:00Z"},
+		{"Chatham first valid time", "45 3 * * *", "Pacific/Chatham", "2027-09-25T11:15:00Z", "2027-09-25T14:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+			if err != nil || !next.Equal(want) {
+				t.Errorf("next = %v, err = %v, want %v", next, err, want)
+			}
+			preview, err := NextOccurrencesAfterUTC(tc.expr, tc.tz, after, 1)
+			if err != nil || len(preview) != 1 || !preview[0].Equal(want) {
+				t.Errorf("preview = %v, err = %v, want [%v]", preview, err, want)
+			}
+			due, err := NextOccurrencesUTC(tc.expr, tc.tz, after, want)
+			if err != nil || len(due) != 1 || !due[0].Equal(want) {
+				t.Errorf("due = %v, err = %v, want [%v]", due, err, want)
+			}
+		})
+	}
+}
+
+func TestFixedCronSearchHorizonStartsAtNextSecond(t *testing.T) {
+	// 2100 is excluded by the leap year rule. The search starts in 2099,
+	// so robfig can still find February 29 in 2104.
+	after := time.Date(2098, 12, 31, 23, 59, 59, 0, time.UTC)
+	want := time.Date(2104, 2, 29, 0, 0, 0, 0, time.UTC)
+	got, err := NextOccurrenceAfterUTC("0 0 29 2 *", "UTC", after)
+	if err != nil || !got.Equal(want) {
+		t.Fatalf("next = %v, err = %v, want %v", got, err, want)
+	}
+}
+
+func TestFixedCronCrossesLeapYearZoneBoundsEnd(t *testing.T) {
+	// For years covered only by a zone's TZ rule string (always the case past
+	// 2037), Go's ZoneBounds reports December 31 00:00 UTC as the end of a
+	// leap year's last span, even for instants later that day. The search must
+	// still advance and keep a match on December 31.
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"December 31 match", "0 12 31 12 *", "Europe/London", "2040-12-01T00:00:00Z", "2040-12-31T12:00:00Z"},
+		{"next year match", "0 0 1 1 *", "Europe/London", "2040-12-01T00:00:00Z", "2041-01-01T00:00:00Z"},
+		{"offset zone", "0 8 1 1 *", "Australia/Lord_Howe", "2040-12-01T00:00:00Z", "2040-12-31T21:00:00Z"},
+		{"inside the day", "0 0 1 1 *", "America/New_York", "2040-12-31T06:00:00Z", "2041-01-01T05:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				next time.Time
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+				done <- result{next, err}
+			}()
+			select {
+			case r := <-done:
+				if r.err != nil || !r.next.Equal(want) {
+					t.Errorf("next = %v, err = %v, want %v", r.next, r.err, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("NextOccurrenceAfterUTC did not return")
+			}
+		})
+	}
 }

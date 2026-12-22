@@ -145,7 +145,7 @@ Devin runs locally through `devin acp`, not cloud Devin VMs. Run `devin auth log
 </Accordion>
 <Accordion title="MiniMax Code" id="minimax-code">
 
-Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`) and run `npm install --global @minimax-ai/code@latest`. A global npm install places `mcode` on npm's global binary path; if `command -v mcode` or `Get-Command mcode` cannot find it, add that path to `PATH`. Then run `mcode login`. MiniMax Code owns the model selection; Multica cannot override it through ACP.
+Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`) and run `npm install --global @minimax-ai/code@latest`. A global npm install places `mcode` on npm's global binary path; if `command -v mcode` or `Get-Command mcode` cannot find it, add that path to `PATH`. Then run `mcode login`. The model picker lists the models and thinking-effort levels your local MCode CLI reports, and Multica applies the pick to the session. The picker was verified on 0.7.4; a CLI that advertises neither leaves the list empty, and registering the runtime still only needs 0.1.2.
 
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
@@ -212,13 +212,13 @@ If the terminal finds the tool but Desktop or the background daemon does not, th
 <Tabs items={["CLI", "Desktop"]}>
 <Tab value="CLI">
 
-Start the daemon:
+On a new computer, [set up the CLI](/cli) to sign in and start the daemon. If you're already signed in and the daemon is stopped, run the following command.
 
 ```bash
 multica daemon start
 ```
 
-If the daemon is already running, restart it after installing a new tool:
+The running daemon checks for new tools every two minutes. To check immediately, restart the daemon.
 
 ```bash
 multica daemon restart
@@ -227,7 +227,7 @@ multica daemon restart
 </Tab>
 <Tab value="Desktop">
 
-Quit and reopen Multica Desktop.
+The running daemon checks for new tools every two minutes. To check immediately, quit and reopen Multica Desktop.
 
 </Tab>
 </Tabs>

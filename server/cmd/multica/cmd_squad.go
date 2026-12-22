@@ -3,13 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"mime"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"text/tabwriter"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/squadpack"
 )
 
 var squadCmd = &cobra.Command{
@@ -133,6 +138,35 @@ var squadCreateCmd = &cobra.Command{
 	RunE:  runSquadCreate,
 }
 
+// readInstructionsFlag resolves mutually exclusive --instructions and
+// --instructions-file flags, validating UTF-8 file input.
+func readInstructionsFlag(cmd *cobra.Command) (string, bool, error) {
+	hasInline := cmd.Flags().Changed("instructions")
+	hasFile := cmd.Flags().Changed("instructions-file")
+	if hasInline && hasFile {
+		return "", false, fmt.Errorf("--instructions and --instructions-file are mutually exclusive")
+	}
+	if hasFile {
+		filePath, _ := cmd.Flags().GetString("instructions-file")
+		if strings.TrimSpace(filePath) == "" {
+			return "", false, fmt.Errorf("--instructions-file path is required")
+		}
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return "", false, fmt.Errorf("read --instructions-file: %w", err)
+		}
+		if !utf8.Valid(data) {
+			return "", false, fmt.Errorf("--instructions-file must be valid UTF-8")
+		}
+		return string(data), true, nil
+	}
+	if hasInline {
+		v, _ := cmd.Flags().GetString("instructions")
+		return v, true, nil
+	}
+	return "", false, nil
+}
+
 func runSquadCreate(cmd *cobra.Command, _ []string) error {
 	name, _ := cmd.Flags().GetString("name")
 	if name == "" {
@@ -141,6 +175,30 @@ func runSquadCreate(cmd *cobra.Command, _ []string) error {
 	leader, _ := cmd.Flags().GetString("leader")
 	if leader == "" {
 		return fmt.Errorf("--leader is required (agent name or ID)")
+	}
+	instructions, hasInstructions, err := readInstructionsFlag(cmd)
+	if err != nil {
+		return err
+	}
+
+	body := map[string]any{
+		"name": name,
+	}
+	if cmd.Flags().Changed("handoff-mode") {
+		v, _ := cmd.Flags().GetString("handoff-mode")
+		if v != squadHandoffModeLeader && v != squadHandoffModeDirect {
+			return fmt.Errorf("--handoff-mode must be 'leader' or 'direct'")
+		}
+		body["handoff_mode"] = v
+	}
+	if v, _ := cmd.Flags().GetString("description"); v != "" {
+		body["description"] = v
+	}
+	if v, _ := cmd.Flags().GetString("avatar-url"); v != "" {
+		body["avatar_url"] = v
+	}
+	if hasInstructions {
+		body["instructions"] = instructions
 	}
 
 	client, err := newAPIClient(cmd)
@@ -154,14 +212,7 @@ func runSquadCreate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve leader: %w", err)
 	}
-
-	body := map[string]any{
-		"name":      name,
-		"leader_id": leaderID,
-	}
-	if v, _ := cmd.Flags().GetString("description"); v != "" {
-		body["description"] = v
-	}
+	body["leader_id"] = leaderID
 
 	var result map[string]any
 	if err := client.PostJSON(ctx, "/api/squads", body, &result); err != nil {
@@ -185,11 +236,12 @@ var squadUpdateCmd = &cobra.Command{
 
 --handoff-mode decides who picks the next step after a member finishes:
   leader  a member reply returns to the leader unless it @mentions an agent
-          or squad, which then runs instead (default)
+          or squad that can start, which then runs instead (default)
   direct  members hand off to each other by @mention; the leader assigns the
           first step and gets the issue back when a guard trips (3 rounds
           between two members, 20 member handoffs per issue per day, a failed
-          member run, or a reply that names no next owner)
+          member run, or a reply that names no person and no agent or squad
+          that can start)
 
 Changing the handoff mode requires permission to manage the squad.`,
 	Args: exactArgs(1),
@@ -221,9 +273,12 @@ func runSquadUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("description")
 		body["description"] = v
 	}
-	if cmd.Flags().Changed("instructions") {
-		v, _ := cmd.Flags().GetString("instructions")
-		body["instructions"] = v
+	instructions, hasInstructions, err := readInstructionsFlag(cmd)
+	if err != nil {
+		return err
+	}
+	if hasInstructions {
+		body["instructions"] = instructions
 	}
 	if cmd.Flags().Changed("leader") {
 		v, _ := cmd.Flags().GetString("leader")
@@ -239,7 +294,7 @@ func runSquadUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use flags like --name, --description, --instructions, --leader, --handoff-mode")
+		return fmt.Errorf("no fields to update; use flags like --name, --description, --instructions, --instructions-file, --leader, --handoff-mode")
 	}
 
 	var result map[string]any
@@ -610,6 +665,189 @@ func runSquadActivity(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// ── Export ──────────────────────────────────────────────────────────────────
+
+var squadExportCmd = &cobra.Command{
+	Use:   "export <squad-id-or-name>",
+	Short: "Export a squad as a portable SQUAD.md package (.squad archive or directory)",
+	Long: `Export a squad, its selected members, and their enabled skills as an
+open-standard SQUAD.md package.
+
+By default writes <slug>.squad (a standard ZIP archive) into the current
+directory. Pass --out <path> to choose the archive filename, or --dir <path>
+to unpack directly into a Git-ready directory.
+
+System-managed fields (environment variables, MCP configs, runtime bindings,
+OAuth tokens, member emails, and inaccessible agents/skills) are excluded
+automatically. Prompts, bundled skill files, and external skill URLs are
+exported as written — review them (or use --exclude-member / --exclude-skill)
+before sharing.`,
+	Args: exactArgs(1),
+	RunE: runSquadExport,
+}
+
+func filenameFromContentDisposition(header string) string {
+	if header == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(header)
+	if err != nil {
+		return ""
+	}
+	name := filepath.Base(strings.TrimSpace(params["filename"]))
+	if name == "." || name == "/" || name == "" {
+		return ""
+	}
+	return name
+}
+
+func runSquadExport(cmd *cobra.Command, args []string) error {
+	outPath, _ := cmd.Flags().GetString("out")
+	dirPath, _ := cmd.Flags().GetString("dir")
+	if outPath != "" && dirPath != "" {
+		return fmt.Errorf("--out and --dir are mutually exclusive")
+	}
+	excludeMembers, _ := cmd.Flags().GetStringSlice("exclude-member")
+	excludeSkills, _ := cmd.Flags().GetStringSlice("exclude-skill")
+
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	squadID, err := resolveSquad(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve squad: %w", err)
+	}
+
+	reqBody := map[string]any{}
+	if len(excludeMembers) > 0 || len(excludeSkills) > 0 {
+		var preview struct {
+			Members []struct {
+				Key        string `json:"key"`
+				MemberID   string `json:"member_id"`
+				Name       string `json:"name"`
+				Role       string `json:"role"`
+				IsLeader   bool   `json:"is_leader"`
+				IsArchived bool   `json:"is_archived"`
+				Accessible bool   `json:"accessible"`
+			} `json:"members"`
+			Skills []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"skills"`
+		}
+		if err := client.GetJSON(ctx, "/api/squads/"+squadID+"/export-preview", &preview); err != nil {
+			return fmt.Errorf("load squad export preview: %w", err)
+		}
+
+		if len(excludeMembers) > 0 {
+			excluded := func(memberID, name, role, key string) bool {
+				for _, needle := range excludeMembers {
+					n := strings.TrimSpace(needle)
+					if n == "" {
+						continue
+					}
+					if strings.EqualFold(n, memberID) || strings.EqualFold(n, name) || strings.EqualFold(n, role) || strings.EqualFold(n, key) {
+						return true
+					}
+				}
+				return false
+			}
+			var includeKeys []string
+			for _, m := range preview.Members {
+				if !m.Accessible || (m.IsArchived && !m.IsLeader) {
+					continue
+				}
+				if excluded(m.MemberID, m.Name, m.Role, m.Key) {
+					if m.IsLeader {
+						return fmt.Errorf("cannot exclude squad leader %q", m.Name)
+					}
+					continue
+				}
+				includeKeys = append(includeKeys, m.Key)
+			}
+			reqBody["include_member_keys"] = includeKeys
+		}
+
+		if len(excludeSkills) > 0 {
+			excluded := func(id, name string) bool {
+				for _, needle := range excludeSkills {
+					n := strings.TrimSpace(needle)
+					if n == "" {
+						continue
+					}
+					if strings.EqualFold(n, id) || strings.EqualFold(n, name) {
+						return true
+					}
+				}
+				return false
+			}
+			includeSkills := make([]string, 0, len(preview.Skills))
+			for _, s := range preview.Skills {
+				if excluded(s.ID, s.Name) {
+					continue
+				}
+				includeSkills = append(includeSkills, s.ID)
+			}
+			reqBody["include_skill_ids"] = includeSkills
+		}
+	}
+
+	zipBytes, headers, err := client.PostJSONRaw(ctx, "/api/squads/"+squadID+"/export", reqBody)
+	if err != nil {
+		return fmt.Errorf("export squad: %w", err)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+
+	const exportReviewNotice = "Note: Env vars, MCP configs, runtimes, and member emails are excluded automatically. Prompts, bundled skill files, and external skill URLs are exported as written — review before sharing or re-run with --exclude-member / --exclude-skill.\n"
+
+	if dirPath != "" {
+		if err := squadpack.UnpackZipToDir(zipBytes, dirPath); err != nil {
+			return fmt.Errorf("unpack squad directory: %w", err)
+		}
+		fmt.Fprint(os.Stderr, exportReviewNotice)
+		if output == "json" {
+			return cli.PrintJSON(os.Stdout, map[string]any{
+				"squad_id": squadID,
+				"dir":      dirPath,
+				"bytes":    len(zipBytes),
+			})
+		}
+		fmt.Printf("Squad exported to directory: %s\n", dirPath)
+		return nil
+	}
+
+	if outPath == "" {
+		outPath = filenameFromContentDisposition(headers.Get("Content-Disposition"))
+		if outPath == "" {
+			outPath = "squad.squad"
+		}
+	}
+	if parent := filepath.Dir(outPath); parent != "" && parent != "." {
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return fmt.Errorf("create output directory: %w", err)
+		}
+	}
+	if err := os.WriteFile(outPath, zipBytes, 0o644); err != nil {
+		return fmt.Errorf("write squad archive: %w", err)
+	}
+
+	fmt.Fprint(os.Stderr, exportReviewNotice)
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, map[string]any{
+			"squad_id": squadID,
+			"file":     outPath,
+			"bytes":    len(zipBytes),
+		})
+	}
+	fmt.Printf("Squad exported: %s (%d bytes)\n", outPath, len(zipBytes))
+	return nil
+}
+
 // ── Init ────────────────────────────────────────────────────────────────────
 
 func init() {
@@ -623,16 +861,28 @@ func init() {
 	squadCreateCmd.Flags().String("name", "", "Squad name (required)")
 	squadCreateCmd.Flags().String("description", "", "Squad description")
 	squadCreateCmd.Flags().String("leader", "", "Leader agent (name or ID) — required")
+	squadCreateCmd.Flags().String("instructions", "", "Squad coordination instructions")
+	squadCreateCmd.Flags().String("instructions-file", "", "Read squad instructions from a UTF-8 file (mutually exclusive with --instructions)")
+	squadCreateCmd.Flags().String("avatar-url", "", "Avatar URL (e.g. emoji:🚀)")
+	squadCreateCmd.Flags().String("handoff-mode", "", "How members hand off: leader or direct")
 	squadCreateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// update
 	squadUpdateCmd.Flags().String("name", "", "New name")
 	squadUpdateCmd.Flags().String("description", "", "New description")
 	squadUpdateCmd.Flags().String("instructions", "", "New instructions")
+	squadUpdateCmd.Flags().String("instructions-file", "", "Read new instructions from a UTF-8 file (mutually exclusive with --instructions)")
 	squadUpdateCmd.Flags().String("leader", "", "New leader agent (name or ID)")
 	squadUpdateCmd.Flags().String("avatar-url", "", "New avatar URL")
 	squadUpdateCmd.Flags().String("handoff-mode", "", "How members hand off: leader or direct")
 	squadUpdateCmd.Flags().String("output", "json", "Output format: table or json")
+
+	// export
+	squadExportCmd.Flags().StringP("out", "o", "", "Output .squad archive path (default: ./<slug>.squad; mutually exclusive with --dir)")
+	squadExportCmd.Flags().String("dir", "", "Unpack exported package into this directory (mutually exclusive with --out)")
+	squadExportCmd.Flags().StringSlice("exclude-member", nil, "Member ID, name, or role to exclude from export (repeatable)")
+	squadExportCmd.Flags().StringSlice("exclude-skill", nil, "Skill ID or name to exclude from export (repeatable)")
+	squadExportCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// briefs
 	squadBriefsCmd.Flags().String("agent", "", "Only this agent member (name or ID)")
@@ -675,6 +925,7 @@ func init() {
 	squadCmd.AddCommand(squadCreateCmd)
 	squadCmd.AddCommand(squadUpdateCmd)
 	squadCmd.AddCommand(squadBriefsCmd)
+	squadCmd.AddCommand(squadExportCmd)
 	squadCmd.AddCommand(squadDeleteCmd)
 	squadCmd.AddCommand(squadMemberCmd)
 	squadCmd.AddCommand(squadActivityCmd)

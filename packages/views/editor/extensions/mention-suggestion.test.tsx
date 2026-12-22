@@ -3,6 +3,8 @@ import { createRef, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { issueKeys, PAGINATED_CATEGORIES } from "@multica/core/issues/queries";
+import { useRecentIssuesStore } from "@multica/core/issues/stores";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { projectKeys } from "@multica/core/projects/queries";
 import { docKeys } from "@multica/core/docs";
 import { statusCategoryOfKey } from "@multica/core/issues";
@@ -69,6 +71,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 // Mock the API so we control search responses + observe calls.
 const searchIssuesMock = vi.fn();
 const searchProjectsMock = vi.fn();
+const localSearchReadyMock = vi.fn(() => false);
 vi.mock("@multica/core/api", () => ({
   api: {
     get searchIssues() {
@@ -79,6 +82,13 @@ vi.mock("@multica/core/api", () => ({
     },
   },
 }));
+vi.mock("@multica/core/search-index", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/search-index")>();
+  return {
+    ...actual,
+    isLocalSearchReady: () => localSearchReadyMock(),
+  };
+});
 
 // Mock the auth store: items() reads `useAuthStore.getState()` imperatively
 // to identify the current user when filtering personal agents.
@@ -95,10 +105,12 @@ vi.mock("../../common/actor-avatar", () => ({
 
 import {
   createMentionSuggestion,
+  matchDocMentions,
   MentionList,
   type MentionListRef,
   type MentionItem,
 } from "./mention-suggestion";
+import { recordMentionUsage } from "./mention-recency";
 
 function fakeQc(data: {
   members?: Array<{ user_id: string; name: string; role?: string }>;
@@ -214,6 +226,8 @@ describe("createMentionSuggestion", () => {
   beforeEach(() => {
     searchIssuesMock.mockReset();
     searchProjectsMock.mockReset();
+    localSearchReadyMock.mockReset();
+    localSearchReadyMock.mockReturnValue(false);
     searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
     Element.prototype.scrollIntoView = vi.fn();
   });
@@ -344,7 +358,9 @@ describe("createMentionSuggestion", () => {
     await waitFor(() => {
       expect(screen.getByText("MUL-1007")).toBeInTheDocument();
     });
-    expect(screen.getByText("多 Agent 协作探索")).toBeInTheDocument();
+    const row = screen.getByRole("button", { name: /MUL-1007/ });
+    expect(row.textContent).toContain("多 Agent 协作探索");
+    expect(row.querySelector("mark")?.textContent).toBe("协作");
     expect(searchIssuesMock).toHaveBeenCalledWith(
       expect.objectContaining({
         q: "协作",
@@ -376,13 +392,13 @@ describe("createMentionSuggestion", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
     });
     expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
     expect(searchProjectsMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
   });
 
-  it("offers server project matches in their own section outside chat", async () => {
+  it("merges server project and issue matches cleanly in a flat single-line list outside chat (Option A)", async () => {
     searchIssuesMock.mockResolvedValue({
       issues: [{ id: "i-1", identifier: "MUL-1", title: "Road test", status: "todo" }],
       total: 1,
@@ -395,12 +411,15 @@ describe("createMentionSuggestion", () => {
     render(<I18nWrapper><MentionList items={[]} query="road" command={vi.fn()} /></I18nWrapper>);
 
     await waitFor(() => {
-      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
     });
-    const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
+    // Option A removes top category tabs and section headers in standard mode.
+    expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-slot="mention-group-heading"]')).toHaveLength(0);
+    const labels = Array.from(document.querySelectorAll('[data-slot="mention-label"]')).map(
       (el) => el.textContent,
     );
-    expect(headings).toEqual(["Issues", "Projects"]);
+    expect(labels).toEqual(["Roadmap", "MUL-1"]);
     expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 20 }));
     expect(searchProjectsMock).toHaveBeenCalledWith(
       expect.objectContaining({ q: "road", limit: 8, include_archived: true }),
@@ -424,7 +443,7 @@ describe("createMentionSuggestion", () => {
     render(<I18nWrapper><MentionList items={items} query="road" command={vi.fn()} /></I18nWrapper>);
 
     await waitFor(() => {
-      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
     });
     expect(document.querySelectorAll("button")).toHaveLength(20);
   });
@@ -459,7 +478,7 @@ describe("createMentionSuggestion", () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
     });
     act(() => {
       ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
@@ -555,7 +574,7 @@ describe("createMentionSuggestion", () => {
     );
   });
 
-  it("shows docs in their own section", () => {
+  it("renders docs as single-line rows with a muted type label and match highlight", () => {
     render(
       <I18nWrapper>
         <MentionList
@@ -565,14 +584,13 @@ describe("createMentionSuggestion", () => {
         />
       </I18nWrapper>,
     );
-    const headings = Array.from(document.querySelectorAll<HTMLElement>("div.uppercase")).map(
-      (el) => el.textContent,
-    );
-    expect(headings).toEqual(["Docs"]);
-    expect(screen.getByText("Release runbook")).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-slot="mention-group-heading"]')).toHaveLength(0);
+    const row = screen.getByRole("button", { name: /Release runbook/ });
+    expect(row.textContent).toContain("Doc");
+    expect(row.querySelector("mark")?.textContent).toBe("run");
   });
 
-  it("shows a project's description with its mention links as their labels", () => {
+  it("renders projects as clean single-line rows without multi-line descriptions (Option A)", () => {
     render(
       <I18nWrapper>
         <MentionList
@@ -589,7 +607,9 @@ describe("createMentionSuggestion", () => {
         />
       </I18nWrapper>,
     );
-    expect(screen.getByText("Key docs: Baseline report")).toBeInTheDocument();
+    const row = screen.getByRole("button", { name: /AI Search/ });
+    expect(row.textContent).toContain("Project");
+    expect(row.textContent).not.toContain("Baseline report");
     expect(screen.queryByText(/mention:\/\//)).not.toBeInTheDocument();
   });
 
@@ -691,7 +711,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.dataset.selected === "true")?.textContent ?? "";
     };
     const press = (key: string) =>
       act(() => {
@@ -735,7 +755,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.dataset.selected === "true")?.textContent ?? "";
     };
     let handled: boolean | undefined;
     const press = (init: KeyboardEventInit) =>
@@ -782,7 +802,7 @@ describe("createMentionSuggestion", () => {
 
     const highlightedLabel = () => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      return buttons.find((b) => b.classList.contains("bg-accent"))?.textContent ?? "";
+      return buttons.find((b) => b.dataset.selected === "true")?.textContent ?? "";
     };
 
     for (const key of ["n", "j", "p", "k"]) {
@@ -1320,16 +1340,14 @@ describe("MentionList cancelled demotion", () => {
   // ranking alone left a cancelled project above a live issue, and cancelled
   // search rows were exempted from the client partition entirely.
   describe("mixed issue/project results", () => {
-    // Rendered order of every result row: issue rows put their identifier in
-    // the leading font-medium span, project rows their title.
     const rowLabels = () =>
       Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-        .map((b) => b.querySelector("span.font-medium")?.textContent ?? "")
+        .map((b) => b.querySelector('[data-slot="mention-label"]')?.textContent ?? "")
         .filter((label) => label !== "");
 
     const headings = () =>
       Array.from(
-        document.querySelectorAll<HTMLElement>("div.uppercase"),
+        document.querySelectorAll<HTMLElement>('[data-slot="mention-group-heading"]'),
       ).map((el) => el.textContent ?? "");
 
     it("keeps a cancelled project below a live issue in the search results", async () => {
@@ -1415,7 +1433,8 @@ describe("MentionList cancelled demotion", () => {
       );
 
       expect(rowLabels()).toEqual(["Current project", "MUL-51"]);
-      expect(headings()).toEqual(["Current page", "Issues"]);
+      expect(headings()[0]).toBe("Current page");
+      expect(headings()).not.toContain("Cancelled");
     });
 
     it("gives up slots to live rows across both types when the list overflows", async () => {
@@ -1457,15 +1476,15 @@ describe("MentionList cancelled demotion", () => {
   describe("direct hits", () => {
     const rowLabels = () =>
       Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-        .map((b) => b.querySelector("span.font-medium")?.textContent ?? "")
+        .map((b) => b.querySelector('[data-slot="mention-label"]')?.textContent ?? "")
         .filter((label) => label !== "");
 
     const headings = () =>
       Array.from(
-        document.querySelectorAll<HTMLElement>("div.uppercase"),
+        document.querySelectorAll<HTMLElement>('[data-slot="mention-group-heading"]'),
       ).map((el) => el.textContent ?? "");
 
-    it("keeps a cancelled issue matched by exact identifier out of the Cancelled group", async () => {
+    it("keeps a cancelled issue matched by exact identifier at the top of the flat list", async () => {
       searchIssuesMock.mockResolvedValue({
         issues: [
           { id: "i-hit", identifier: "MUL-77", title: "Abandoned plan", status: "cancelled" },
@@ -1477,7 +1496,7 @@ describe("MentionList cancelled demotion", () => {
       render(<I18nWrapper><MentionList items={[]} query="MUL-77" command={vi.fn()} /></I18nWrapper>);
 
       await waitFor(() => {
-        expect(screen.getByText("MUL-77")).toBeInTheDocument();
+        expect(rowLabels()).toContain("MUL-77");
       });
       // The target the user spelled out stays on top; no demotion, no section.
       expect(rowLabels()).toEqual(["MUL-77", "MUL-78"]);
@@ -1496,7 +1515,7 @@ describe("MentionList cancelled demotion", () => {
       render(<I18nWrapper><MentionList items={[]} query="77" command={vi.fn()} /></I18nWrapper>);
 
       await waitFor(() => {
-        expect(screen.getByText("MUL-77")).toBeInTheDocument();
+        expect(rowLabels()).toContain("MUL-77");
       });
       expect(rowLabels()).toEqual(["MUL-77", "MUL-800"]);
     });
@@ -1520,7 +1539,7 @@ describe("MentionList cancelled demotion", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("Search revamp")).toBeInTheDocument();
+        expect(rowLabels()).toContain("Search revamp");
       });
       expect(rowLabels()).toEqual(["Search revamp", "MUL-81"]);
       expect(headings()).not.toContain("Cancelled");
@@ -1531,9 +1550,6 @@ describe("MentionList cancelled demotion", () => {
       ["V2-99", "v2-99"],
       ["V2-99", "99"],
     ])("keeps cancelled %s visible behind a full window when searching %s", async (identifier, query) => {
-      // 20 non-cancelled cached candidates already fill every slot. Exempting
-      // the direct hit from the demotion would leave it at position 21 and the
-      // truncation would still delete it, so it has to be pinned to the front.
       searchIssuesMock.mockResolvedValue({
         issues: [
           { id: "i-hit", identifier, title: "Abandoned plan", status: "cancelled" },
@@ -1551,13 +1567,12 @@ describe("MentionList cancelled demotion", () => {
       render(<I18nWrapper><MentionList items={items} query={query} command={vi.fn()} /></I18nWrapper>);
 
       await waitFor(() => {
-        expect(screen.getByText(identifier)).toBeInTheDocument();
+        expect(rowLabels()).toContain(identifier);
       });
 
       const labels = rowLabels();
       expect(labels).toHaveLength(20);
       expect(labels[0]).toBe(identifier);
-      // A live candidate gave up the last slot, not the record the user typed.
       expect(labels).not.toContain("MUL-219");
     });
 
@@ -1577,7 +1592,1341 @@ describe("MentionList cancelled demotion", () => {
         expect(screen.getByText("MUL-92")).toBeInTheDocument();
       });
       expect(rowLabels()).toEqual(["MUL-92", "MUL-91"]);
-      expect(headings()).toContain("Cancelled");
+      const cancelledBtn = screen.getByText("MUL-91").closest("button")!;
+      expect(cancelledBtn.className).toContain("opacity-55");
+      expect(cancelledBtn.querySelector(".line-through")).not.toBeNull();
+    });
+  });
+
+  describe("doc prioritization and dynamic ranking (MUL-11002)", () => {
+    const headings = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-slot="mention-group-heading"]')).map(
+        (el) => el.textContent ?? "",
+      );
+
+    const rowLabels = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .map((b) => b.querySelector('[data-slot="mention-label"]')?.textContent ?? "")
+        .filter((label) => label !== "");
+
+    beforeEach(() => {
+      useRecentIssuesStore.setState({ byWorkspace: {} });
+      useRecentVisitsStore.setState({ byWorkspace: {} });
+    });
+
+    it("focuses empty @ on collaborators with a quiet object-search hint (Option A)", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Roadmap", type: "project" },
+        { id: "d-1", label: "Release Runbook", type: "doc" },
+        { id: "u-1", label: "Alice", type: "member" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["Alice"]);
+      expect(document.querySelector('[data-slot="mention-search-hint"]')?.textContent).toBe(
+        "Type to search issues, projects, or docs",
+      );
+    });
+
+    it("ranks Docs ahead of Projects and Issues on tied query scores in flat search", () => {
+      const items: MentionItem[] = [
+        { id: "i-1", label: "MUL-1", description: "Fix alpha bug", type: "issue", status: "todo" },
+        { id: "p-1", label: "Team alpha plan", type: "project" },
+        { id: "d-1", label: "Guide alpha spec", type: "doc" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alpha" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["Guide alpha spec", "Team alpha plan", "MUL-1"]);
+    });
+
+    it("hoists Issues above Docs when the query directly targets an issue identifier", () => {
+      const items: MentionItem[] = [
+        { id: "d-1", label: "Notes for MUL-42 rollout", type: "doc" },
+        { id: "i-42", label: "MUL-42", description: "Search ranking", type: "issue", status: "in_progress" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="MUL-42" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["MUL-42", "Notes for MUL-42 rollout"]);
+    });
+
+    it("lifts matched Docs into Search results ahead of non-direct server issues in chat context mode", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-10", title: "Fix arch bug", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const items: MentionItem[] = [
+        { id: "d-arch", label: "Architecture overview", type: "doc" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="arch" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-10");
+      });
+      expect(headings()).toEqual(["Search results"]);
+      expect(rowLabels()).toEqual(["Architecture overview", "MUL-10"]);
+    });
+
+    it("places ranked searchIssues results ahead of unranked cached list issues", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-fresh", identifier: "MUL-99", title: "Recent search fix", status: "in_progress" },
+        ],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const cachedItems: MentionItem[] = [
+        { id: "i-stale", label: "MUL-1", description: "Old cached search backlog", type: "issue", status: "backlog" },
+      ];
+
+      render(<I18nWrapper><MentionList items={cachedItems} query="search" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-99");
+      });
+      expect(rowLabels()).toEqual(["MUL-99", "MUL-1"]);
+    });
+
+    it("ranks docs by match quality, recent visit bonus, mention recency, and updatedAt", () => {
+      const docs = [
+        { id: "d-sub-old", title: "My release checklist", updatedAt: "2026-10-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-sub-visited", title: "Team release notes", updatedAt: "2026-10-02T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-prefix", title: "Release guide", updatedAt: "2026-09-01T00:00:00Z", visibility: "workspace" as const },
+        { id: "d-exact", title: "Release", updatedAt: "2026-08-01T00:00:00Z", visibility: "workspace" as const },
+      ];
+
+      const matched = matchDocMentions(docs, "release", {
+        recentDocIds: new Set(["d-sub-visited"]),
+      });
+      expect(matched.map((d) => d.id)).toEqual([
+        "d-exact",
+        "d-prefix",
+        "d-sub-visited",
+        "d-sub-old",
+      ]);
+    });
+
+    it("reserves 5 doc slots and pins exact doc titles above MAX_ITEMS truncation", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({
+          id: `i-${n}`,
+          label: `MUL-${n + 1}`,
+          description: `Guide ${n}`,
+          type: "issue" as const,
+          status: "todo" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `d-${n}`,
+          label: n === 5 ? "Guide" : `Guide doc ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Guide" command={vi.fn()} /></I18nWrapper>);
+
+      const labels = rowLabels();
+      expect(labels[0]).toBe("Guide");
+      const docCount = ["Guide", "Guide doc 0", "Guide doc 1", "Guide doc 2", "Guide doc 3"].filter(
+        (label) => labels.includes(label),
+      ).length;
+      expect(docCount).toBe(5);
+    });
+
+    it("boosts recently visited live issues within their match tier in MentionList", async () => {
+      useRecentIssuesStore.setState({
+        byWorkspace: { "ws-1": [{ id: "i-2", visitedAt: Date.now() }] },
+      });
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-1", identifier: "MUL-1", title: "Fix ranking bug", status: "todo", match_source: "title" },
+          { id: "i-2", identifier: "MUL-2", title: "Tune ranking weights", status: "todo", match_source: "title" },
+        ],
+        total: 2,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      render(<I18nWrapper><MentionList items={[]} query="ranking" command={vi.fn()} /></I18nWrapper>);
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-2");
+      });
+      expect(rowLabels()).toEqual(["MUL-2", "MUL-1"]);
+    });
+  });
+
+  describe("Option A minimalist collaborators, quotas, recency, and fast search (MUL-11155, MUL-11685)", () => {
+    const headings = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-slot="mention-group-heading"]')).map(
+        (el) => el.textContent ?? "",
+      );
+
+    const rowButtons = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+
+    const rowLabels = () =>
+      rowButtons()
+        .map((b) => b.querySelector('[data-slot="mention-label"]')?.textContent ?? "")
+        .filter((label) => label !== "");
+
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it("surfaces runnable agents and squads ahead of members with a hairline divider in a large workspace", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        ...Array.from({ length: 24 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+        {
+          id: "a-offline",
+          label: "Alpha Offline",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "s-1", label: "JSquad", type: "squad" },
+        { id: "a-1", label: "Lambda", type: "agent" },
+        { id: "a-2", label: "Mika", type: "agent" },
+        { id: "a-3", label: "Nova", type: "agent" },
+        { id: "a-4", label: "Xeon", type: "agent" },
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      // Zero section headers, zero tabs, hairline divider between AI actors and human members.
+      expect(headings()).toEqual([]);
+      expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
+      expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1);
+      // 4 runnable AI actors + 15 human members + All members = 20.
+      expect(rowButtons()).toHaveLength(20);
+      expect(rowLabels().slice(0, 6)).toEqual([
+        "JSquad",
+        "Lambda",
+        "Mika",
+        "Nova",
+        "Member 00",
+        "Member 01",
+      ]);
+      expect(rowLabels().at(-1)).toBe("All members");
+      // Unbound agent and 5th runnable agent do not exceed the empty-query quota of 4.
+      expect(screen.queryByText("Alpha Offline")).not.toBeInTheDocument();
+      expect(screen.queryByText("Xeon")).not.toBeInTheDocument();
+      // Docs and projects stay hidden until typing, guided by the quiet bottom hint.
+      expect(screen.queryByText("Doc 0")).not.toBeInTheDocument();
+      expect(screen.queryByText("Project 0")).not.toBeInTheDocument();
+      expect(document.querySelector('[data-slot="mention-search-hint"]')).toBeInTheDocument();
+    });
+
+    it("caps empty-query agents so a large agent roster never crowds out members", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        ...Array.from({ length: 12 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent ${String(n).padStart(2, "0")}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 8 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member ${n}`,
+          type: "member" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels().slice(0, 6)).toEqual([
+        "Agent 00",
+        "Agent 01",
+        "Agent 02",
+        "Agent 03",
+        "Member 0",
+        "Member 1",
+      ]);
+      expect(rowLabels().at(-1)).toBe("All members");
+      expect(screen.queryByText("Agent 04")).not.toBeInTheDocument();
+    });
+
+    it("sorts runnable agents before unbound agents and keeps unbound ones discoverable below quota", () => {
+      const items: MentionItem[] = [
+        {
+          id: "a-offline",
+          label: "Alpha Offline",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "a-live", label: "Zeta Live", type: "agent" },
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["Zeta Live", "Alpha Offline"]);
+    });
+
+    it("ranks recently mentioned collaborators to the top of their pools without duplicate sections", () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-15T01:00:00Z"));
+        recordMentionUsage("ws-1", { id: "s-jsquad", type: "squad" });
+        vi.setSystemTime(new Date("2026-12-15T02:00:00Z"));
+        recordMentionUsage("ws-1", { id: "m-5", type: "member" });
+        vi.setSystemTime(new Date("2026-12-15T03:00:00Z"));
+        recordMentionUsage("ws-1", { id: "a-xeon", type: "agent" });
+        vi.setSystemTime(new Date("2026-12-15T04:00:00Z"));
+        recordMentionUsage("ws-1", { id: "all", type: "all" });
+        vi.setSystemTime(new Date("2026-12-15T05:00:00Z"));
+        recordMentionUsage("ws-1", { id: "a-offline", type: "agent" });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        {
+          id: "a-offline",
+          label: "Offline Agent",
+          type: "agent",
+          disabledReason: "agent_runtime_required",
+        },
+        { id: "s-jsquad", label: "JSquad", type: "squad" },
+        { id: "a-lambda", label: "Lambda", type: "agent" },
+        { id: "a-mika", label: "Mika", type: "agent" },
+        { id: "a-nova", label: "Nova", type: "agent" },
+        { id: "a-ops", label: "Ops Bot", type: "agent" },
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        ...Array.from({ length: 12 }, (_, n) => ({
+          id: `m-${n}`,
+          label: n === 5 ? "Emily Zhou" : `Member ${String(n).padStart(2, "0")}`,
+          type: "member" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(headings()).toEqual([]);
+      // Cross-type recency tops empty `@` (Xeon -> Emily Zhou -> JSquad), followed
+      // by remaining AI quota (Lambda, Mika) and remaining members, with no headers.
+      expect(rowLabels().slice(0, 6)).toEqual([
+        "Xeon",
+        "Emily Zhou",
+        "JSquad",
+        "Lambda",
+        "Mika",
+        "Member 00",
+      ]);
+      // Deduplicated: each actor appears once; offline agent never steals a runnable quota slot.
+      expect(screen.getAllByText("Xeon")).toHaveLength(1);
+      expect(screen.getAllByText("Emily Zhou")).toHaveLength(1);
+      expect(screen.queryByText("Offline Agent")).not.toBeInTheDocument();
+
+      // Enter immediately commits the #1 recent actor (Xeon).
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", type: "agent" }));
+    });
+
+    it("uses quiet borderless trailing type labels for agents and squads without outline badges", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "s-jsquad", label: "JSquad", type: "squad" },
+        { id: "m-1", label: "林森", type: "member" },
+      ];
+
+      render(<ZhI18nWrapper><MentionList items={items} query="" command={vi.fn()} /></ZhI18nWrapper>);
+
+      expect(headings()).toEqual([]);
+      const xeonBtn = screen.getByRole("button", { name: /Xeon/ });
+      const squadBtn = screen.getByRole("button", { name: /JSquad/ });
+      const memberBtn = screen.getByRole("button", { name: /林森/ });
+
+      expect(xeonBtn.textContent).toContain("智能体");
+      expect(squadBtn.textContent).toContain("小队");
+      expect(memberBtn.textContent).toBe("林森");
+      // No heavy Badge components rendered.
+      expect(document.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
+    });
+
+    it("lifts the empty-query agent cap and ranks exact matches first in flat search", () => {
+      recordMentionUsage("ws-1", { id: "a-xeon", type: "agent" });
+
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon Alice Helper", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `a-extra-${n}`,
+          label: `Bot Alice ${n}`,
+          type: "agent" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alice" command={vi.fn()} /></I18nWrapper>);
+
+      // Exact match "Alice" ranks first; all 6 matching agents render because empty-query cap is lifted.
+      expect(headings()).toEqual([]);
+      expect(rowLabels()[0]).toBe("Alice");
+      expect(rowLabels()).toContain("Bot Alice 4");
+      expect(document.querySelector('[data-slot="mention-search-hint"]')).not.toBeInTheDocument();
+    });
+
+    it("protects both agents and members from starving each other during non-empty search truncation", () => {
+      const items: MentionItem[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Alpha Agent ${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 10 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Alpha Member ${n}`,
+          type: "member" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="alpha" command={vi.fn()} /></I18nWrapper>);
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(headings()).toEqual([]);
+      // At least 4 members survive even when 20 agents precede them.
+      expect(rowLabels()).toContain("Alpha Member 0");
+      expect(rowLabels()).toContain("Alpha Member 3");
+    });
+
+    it("orders runnable agents ahead of unbound ones in createMentionSuggestion on tied recency", () => {
+      const qc = fakeQc({
+        members: [{ user_id: "u1", name: "Alice", role: "member" }],
+        agents: [
+          {
+            id: "a-offline",
+            name: "Alpha Offline",
+            archived_at: null,
+            runtime_id: "",
+            runtime_bound: false,
+            visibility: "workspace",
+            owner_id: null,
+          },
+          {
+            id: "a-live",
+            name: "Zeta Live",
+            archived_at: null,
+            runtime_id: "rt-1",
+            runtime_bound: true,
+            visibility: "workspace",
+            owner_id: null,
+          },
+        ],
+      });
+
+      const items = createMentionSuggestion(qc).items!(itemArgs("")) as MentionItem[];
+      const agentIds = items.filter((i) => i.type === "agent").map((i) => i.id);
+      expect(agentIds).toEqual(["a-live", "a-offline"]);
+    });
+
+    it("pins exact member and agent name matches above truncation when async projects arrive", async () => {
+      searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Lineage ${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        ...["Link Bot", "Lia", "Lila", "Liam", "Lina", "Lio"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...["Alice", "Alicia", "Charlie", "Colin", "Li"].map((label, n) => ({
+          id: `m-${n}`,
+          label,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `List spec ${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="Li" command={command} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("Lineage 0");
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(rowLabels()[0]).toBe("Li");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "m-4", label: "Li" }));
+    });
+
+    it("preserves context rows and direct issue number hits under MAX_ITEMS in chat context search", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="1" command={vi.fn()} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("Phase 10");
+      });
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(rowLabels()).toContain("MUL-110");
+      expect(rowLabels()).toContain("MUL-111");
+      expect(rowLabels()).toContain("MUL-1");
+    });
+
+    it("pins an exact agent name match even behind 4 earlier agents and full reservations", () => {
+      const items: MentionItem[] = [
+        ...["Alpha 0", "Alpha 1", "Alpha 2", "Alpha 3", "Al"].map((label, n) => ({
+          id: `a-${n}`,
+          label,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 6 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Alex ${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Alerts ${n}`,
+          type: "doc" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          label: `Alpha Project ${n}`,
+          type: "project" as const,
+        })),
+      ];
+
+      render(<I18nWrapper><MentionList items={items} query="Al" command={vi.fn()} /></I18nWrapper>);
+
+      expect(rowButtons()).toHaveLength(20);
+      expect(headings()).toEqual([]);
+      expect(rowLabels()[0]).toBe("Al");
+    });
+
+    it("keeps rendered candidate order stable when navigating up and down after async search settles", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [{ id: "i-1", identifier: "MUL-1", title: "Root task", status: "todo" }],
+        total: 1,
+      });
+      searchProjectsMock.mockResolvedValue({
+        projects: Array.from({ length: 5 }, (_, n) => ({
+          id: `p-${n}`,
+          title: `Phase 1${n}`,
+          description: null,
+          icon: null,
+          status: "planned",
+        })),
+        total: 5,
+      });
+
+      const items: MentionItem[] = [
+        { id: "i-110", label: "MUL-110", description: "Current item", type: "issue", status: "in_progress", group: "current" },
+        { id: "i-111", label: "MUL-111", description: "Recent item", type: "issue", status: "todo", group: "recent" },
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `a-${n}`,
+          label: `Agent 1${n}`,
+          type: "agent" as const,
+        })),
+        ...Array.from({ length: 4 }, (_, n) => ({
+          id: `m-${n}`,
+          label: `Member 1${n}`,
+          type: "member" as const,
+        })),
+        ...Array.from({ length: 5 }, (_, n) => ({
+          id: `d-${n}`,
+          label: `Doc 1${n}`,
+          type: "doc" as const,
+        })),
+      ];
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="1" command={command} contextSearch />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("Phase 10");
+      });
+
+      const press = (key: string) =>
+        act(() => {
+          ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key }) });
+        });
+
+      const initialOrder = rowLabels();
+      expect(initialOrder).toHaveLength(20);
+      const phase10Idx = initialOrder.indexOf("Phase 10");
+      expect(phase10Idx).toBeGreaterThan(0);
+
+      for (let step = 0; step < phase10Idx; step++) {
+        press("ArrowDown");
+        expect(rowLabels()).toEqual(initialOrder);
+      }
+
+      press("ArrowUp");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("ArrowDown");
+      expect(rowLabels()).toEqual(initialOrder);
+      press("Enter");
+
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "p-0", label: "Phase 10" }));
+    });
+
+    it("queries with zero debounce when local search index is ready or for exact issue identifiers (MUL-11685)", async () => {
+      vi.useFakeTimers();
+      try {
+        searchIssuesMock.mockResolvedValue({ issues: [], total: 0 });
+        searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+        // 0. Local search NOT ready + free-text query -> waits for debounce timer.
+        localSearchReadyMock.mockReturnValue(false);
+        const first = render(
+          <I18nWrapper>
+            <MentionList items={[]} query="search" command={vi.fn()} />
+          </I18nWrapper>,
+        );
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(searchIssuesMock).not.toHaveBeenCalled();
+        first.unmount();
+
+        // 1. Local search ready -> 0ms delay for free-text query (no timer advance needed).
+        localSearchReadyMock.mockReturnValue(true);
+        const second = render(
+          <I18nWrapper>
+            <MentionList items={[]} query="search" command={vi.fn()} />
+          </I18nWrapper>,
+        );
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "search" }));
+        second.unmount();
+
+        // 2. Local search NOT ready, exact issue identifier -> still 0ms delay.
+        searchIssuesMock.mockClear();
+        localSearchReadyMock.mockReturnValue(false);
+        render(
+          <I18nWrapper>
+            <MentionList items={[]} query="MUL-11685" command={vi.fn()} />
+          </I18nWrapper>,
+        );
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "MUL-11685" }));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps matching remote results visible across consecutive keystrokes instead of collapsing to Searching (MUL-11685)", async () => {
+      searchIssuesMock.mockResolvedValueOnce({
+        issues: [
+          { id: "i-11685", identifier: "MUL-11685", title: "Search performance", status: "in_progress" },
+          { id: "i-10001", identifier: "MUL-10001", title: "Search layout", status: "todo" },
+        ],
+        total: 2,
+      });
+      // Keep the refined query in flight indefinitely.
+      searchIssuesMock.mockImplementationOnce(() => new Promise(() => {}));
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList items={[]} query="search" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-11685", "MUL-10001"]);
+      });
+
+      // Refining the query filters the previous remote results in place with zero flash.
+      rerender(
+        <I18nWrapper>
+          <MentionList items={[]} query="search perf" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      expect(screen.queryByText("Searching...")).not.toBeInTheDocument();
+      expect(rowLabels()).toEqual(["MUL-11685"]);
+    });
+
+    it("prioritizes specific collaborators over @all on prefix queries while keeping explicit @all first (MUL-11685)", () => {
+      const items: MentionItem[] = [
+        { id: "all", label: "All members", type: "all" },
+        { id: "a-atlas", label: "Atlas", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="a" command={command} />
+        </I18nWrapper>,
+      );
+
+      // @a must select Atlas (not broadcast @all).
+      expect(rowLabels()).toEqual(["Atlas", "Alice", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a-atlas", type: "agent" }));
+
+      // Explicit @all still pins All members to the top.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="all" command={command} />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()[0]).toBe("All members");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "all", type: "all" }));
+
+      // Substring ("Sally") and pinyin ("艾琳") specific collaborators must ALSO beat non-explicit @al.
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[
+              { id: "all", label: "All members", type: "all" },
+              { id: "m-sally", label: "Sally", type: "member" },
+            ]}
+            query="al"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["Sally", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m-sally", type: "member" }));
+
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[
+              { id: "all", label: "All members", type: "all" },
+              { id: "m-ailin", label: "艾琳", type: "member" },
+            ]}
+            query="al"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["艾琳", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "m-ailin", type: "member" }));
+    });
+
+    it("blocks Enter on a cached prefix row MUL-120 during exact MUL-12 refresh until resolved, then commits MUL-12 (MUL-11685)", async () => {
+      localSearchReadyMock.mockReturnValue(true);
+      let resolveMul12!: (val: { issues: unknown[]; total: number }) => void;
+      searchIssuesMock
+        .mockResolvedValueOnce({
+          issues: [{ id: "i-120", identifier: "MUL-120", title: "Cached prefix task", status: "todo" }],
+          total: 1,
+        })
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveMul12 = resolve;
+            }),
+        );
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const cachedPrefix: MentionItem[] = [
+        { id: "i-120", label: "MUL-120", description: "Cached prefix task", type: "issue", status: "todo" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={cachedPrefix} query="MUL-1" command={command} />
+        </I18nWrapper>,
+      );
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-120"]);
+      });
+
+      // Refine to exact MUL-12 while pending: cached MUL-120 stays visible but disabled so Enter won't submit it.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={cachedPrefix} query="MUL-12" command={command} />
+        </I18nWrapper>,
+      );
+      const pendingBtn = document.querySelector<HTMLButtonElement>("button")!;
+      expect(pendingBtn.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+
+      // Once MUL-12 arrives, it leads and Enter commits MUL-12.
+      await waitFor(() => {
+        expect(resolveMul12).toBeTypeOf("function");
+      });
+      await act(async () => {
+        resolveMul12({
+          issues: [{ id: "i-12", identifier: "MUL-12", title: "Exact target", status: "todo" }],
+          total: 1,
+        });
+      });
+      await waitFor(() => {
+        expect(rowLabels()[0]).toBe("MUL-12");
+      });
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-12", label: "MUL-12" }));
+    });
+
+    it("reuses object-bound pinyin across 5,000 Chinese docs on consecutive keystrokes without cache thrashing (MUL-11685)", async () => {
+      const { getPinyinComputeCountForTest } = await import("@multica/core/search/pinyin");
+      const docs = Array.from({ length: 5_000 }, (_, i) => ({
+        id: `doc-${i}`,
+        title: i === 4_999 ? `搜索性能设计文档 ${i}` : `工作区规范文档 ${i}`,
+        updatedAt: "2026-12-20T00:00:00Z",
+        visibility: "workspace" as const,
+      }));
+
+      const before = getPinyinComputeCountForTest();
+      // First keystroke builds WeakMap pinyin entries once per doc object.
+      const first = matchDocMentions(docs, "s");
+      expect(first.length).toBeGreaterThan(0);
+      const afterFirst = getPinyinComputeCountForTest();
+      expect(afterFirst - before).toBe(5_000);
+
+      // Consecutive keystrokes perform zero pinyin() recomputations across all 5,000 docs.
+      for (const q of ["ss", "ssx", "ssxn"]) {
+        const hits = matchDocMentions(docs, q);
+        expect(hits.map((d) => d.id)).toEqual(["doc-4999"]);
+      }
+      expect(getPinyinComputeCountForTest()).toBe(afterFirst);
+    });
+
+    it("pins recently mentioned human member ahead of agents on empty @ without section headers (MUL-11685)", () => {
+      localStorage.clear();
+      recordMentionUsage("ws-1", { id: "m-alice", type: "member" });
+      const items: MentionItem[] = [
+        { id: "a-atlas", label: "Atlas", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+        { id: "all", label: "All members", type: "all" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(headings()).toEqual([]);
+      expect(rowLabels()).toEqual(["Alice", "Atlas", "All members"]);
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "m-alice", type: "member" }));
+    });
+
+    it("ranks across entity types BEFORE MAX_ITEMS truncation and demotes done/cancelled behind active (MUL-11685)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+          { id: "i-todo", identifier: "MUL-21", title: "AI roadmap", status: "todo" },
+          { id: "i-cancel", identifier: "MUL-22", title: "AI dropped spike", status: "cancelled" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const twentyOpenAiAgents: MentionItem[] = Array.from({ length: 20 }, (_, i) => ({
+        id: `a-oai-${i}`,
+        label: `OpenAI Worker ${i}`,
+        type: "agent" as const,
+      }));
+
+      render(
+        <I18nWrapper>
+          <MentionList items={twentyOpenAiAgents} query="ai" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-21");
+      });
+      const labels = rowLabels();
+      // Active prefix-matched issue ("AI roadmap") beats all 20 substring-matched "OpenAI" agents.
+      expect(labels[0]).toBe("MUL-21");
+      // With 21 active matches (1 active issue + 20 active agents), done/cancelled stay behind active.
+      expect(labels).not.toContain("MUL-20");
+      expect(labels).not.toContain("MUL-22");
+    });
+
+    it("ranks active issues ahead of done and cancelled on equal match tier, while pinning direct hits (MUL-11685)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-cancel", identifier: "MUL-22", title: "AI dropped spike", status: "cancelled" },
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+          { id: "i-todo", identifier: "MUL-21", title: "AI roadmap", status: "todo" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList items={[]} query="ai" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-21", "MUL-20", "MUL-22"]);
+      });
+
+      // Exact direct hit on a done issue still pins to the top.
+      searchIssuesMock.mockResolvedValueOnce({
+        issues: [
+          { id: "i-todo", identifier: "MUL-200", title: "Active sibling", status: "todo" },
+          { id: "i-done", identifier: "MUL-20", title: "AI legacy cleanup", status: "done" },
+        ],
+        total: 2,
+      });
+      rerender(
+        <I18nWrapper>
+          <MentionList items={[]} query="MUL-20" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-20", "MUL-200"]);
+      });
+    });
+
+    it("re-ranks exact identifiers and disables invalidated stale rows during in-flight refresh (MUL-11685)", async () => {
+      localSearchReadyMock.mockReturnValue(true);
+      searchIssuesMock
+        .mockResolvedValueOnce({
+          issues: [
+            { id: "i-120", identifier: "MUL-120", title: "Search batching", status: "todo" },
+            { id: "i-12", identifier: "MUL-12", title: "Search cache", status: "todo" },
+          ],
+          total: 2,
+        })
+        // Refined MUL-12 query stays in flight
+        .mockImplementationOnce(() => new Promise(() => {}))
+        // Zero-intersection Search re query stays in flight
+        .mockImplementationOnce(() => new Promise(() => {}));
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="MUL-1" command={command} />
+        </I18nWrapper>,
+      );
+
+      await waitFor(() => {
+        expect(rowLabels()).toEqual(["MUL-120", "MUL-12"]);
+      });
+
+      // Narrowing to MUL-12 while pending re-ranks exact MUL-12 to row #1 and disables stale MUL-120.
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="MUL-12" command={command} />
+        </I18nWrapper>,
+      );
+      expect(rowLabels()).toEqual(["MUL-12", "MUL-120"]);
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+      expect(buttons[0]!.getAttribute("aria-disabled")).toBeNull();
+      expect(buttons[1]!.getAttribute("aria-disabled")).toBe("true");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-12", label: "MUL-12" }));
+
+      // Narrowing to a 0-intersection query while pending keeps prior rows visible (no "Searching..." flash)
+      // and disables all invalidated rows so Enter cannot submit a wrong target.
+      command.mockClear();
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={[]} query="Search re" command={command} />
+        </I18nWrapper>,
+      );
+      expect(screen.queryByText("Searching...")).not.toBeInTheDocument();
+      expect(rowLabels()).toEqual(["MUL-120", "MUL-12"]);
+      for (const btn of document.querySelectorAll<HTMLButtonElement>("button")) {
+        expect(btn.getAttribute("aria-disabled")).toBe("true");
+      }
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).not.toHaveBeenCalled();
+    });
+
+    it("does not prefetch workspace docs for a guest user", () => {
+      const qc = fakeQc({
+        members: [{ user_id: "u1", name: "Guest User", role: "guest" }],
+      });
+      const getQueryData = qc.getQueryData.bind(qc);
+      qc.getQueryData = ((key: readonly unknown[]) =>
+        JSON.stringify(key) === JSON.stringify(docKeys.tree("ws-1"))
+          ? undefined
+          : getQueryData(key)) as QueryClient["getQueryData"];
+
+      createMentionSuggestion(qc).items!(itemArgs(""));
+
+      expect(qc.prefetchQuery).not.toHaveBeenCalled();
+    });
+
+    it("resets selection to the first item when typing narrows the query and never lets async results resurrect an earlier pick (MUL-11660)", async () => {
+      searchIssuesMock.mockResolvedValue({
+        issues: [
+          { id: "i-101", identifier: "MUL-101", title: "Investigate sync retry", status: "in_progress" },
+          { id: "i-202", identifier: "MUL-202", title: "Refresh onboarding copy", status: "done" },
+          { id: "i-303", identifier: "MUL-303", title: "Update export layout", status: "done" },
+        ],
+        total: 3,
+      });
+      searchProjectsMock.mockResolvedValue({ projects: [], total: 0 });
+
+      const initialItems: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "a-lambda", label: "Lambda", type: "agent" },
+        { id: "m-alice", label: "Alice", type: "member" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={initialItems} query="" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Select Alice while the empty `@` list is open.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Alice");
+
+      // User types "xeo": sync matches Xeon; MUL-202 returns asynchronously from server search.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "a-xeon", label: "Xeon", type: "agent" }]}
+            query="xeo"
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      await waitFor(() => {
+        expect(rowLabels()).toContain("MUL-202");
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("does not resurrect a previous query selection when backspacing back to that query", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "Xeon task", type: "issue", status: "in_progress" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-101");
+
+      // Type "n" ("xeon"), then backspace back to "xeo".
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeon" command={command} />
+        </I18nWrapper>,
+      );
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("resets selection across trailing-space edits and backspace so a filtered-out actor never reclaims highlight", () => {
+      const bothActors: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "a-xeonic", label: "Xeonic", type: "agent" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      const { rerender } = render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) });
+      });
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeonic");
+
+      // Typing a trailing space narrows sync actor filtering so Xeonic leaves the list.
+      rerender(
+        <I18nWrapper>
+          <MentionList
+            ref={ref}
+            items={[{ id: "i-101", label: "MUL-101", description: "xeo follow-up", type: "issue", status: "todo" }]}
+            query="xeo "
+            command={command}
+          />
+        </I18nWrapper>,
+      );
+
+      // Backspacing to "xeo" brings Xeonic back, but selection MUST stay on the first item (Xeon).
+      rerender(
+        <I18nWrapper>
+          <MentionList ref={ref} items={bothActors} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("Xeon");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", label: "Xeon" }));
+    });
+
+    it("ignores synthetic mouseenter and stationary mousemove, selecting on hover only after real pointer movement (MUL-11660)", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      const selectedText = () =>
+        rowButtons().find((b) => b.dataset.selected === "true")?.textContent ?? "";
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+
+      expect(selectedText()).toContain("Xeon");
+
+      // Synthetic mouseenter (e.g. popup opens/expands under a stationary cursor) must NOT steal selection.
+      fireEvent.mouseEnter(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // First stationary mousemove (e.g. Blink's fake mousemove with zero displacement) establishes baseline only.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Repeated identical-coordinate mousemove (e.g. async popup growth) stays ignored.
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+      expect(selectedText()).toContain("Xeon");
+
+      // Genuine pointer movement selects the hovered row.
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-202");
+
+      // Keyboard navigation is not hijacked by a subsequent stationary mousemove under the cursor.
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowUp" }) });
+      });
+      expect(selectedText()).toContain("MUL-101");
+      fireEvent.mouseMove(row202, { clientX: 204, clientY: 300 });
+      expect(selectedText()).toContain("MUL-101");
+
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-101", label: "MUL-101" }));
+    });
+
+    it("selects immediately on the first mousemove into a row when the browser reports real pointer displacement", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-101", label: "MUL-101", description: "First issue", type: "issue", status: "in_progress" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+      const command = vi.fn<(item: MentionItem) => void>();
+      const ref = createRef<MentionListRef>();
+
+      render(
+        <I18nWrapper>
+          <MentionList ref={ref} items={items} query="xeo" command={command} />
+        </I18nWrapper>,
+      );
+
+      // Pointer started 1px outside the popup before open and moved 1px directly into row 3.
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      const moveEvent = new MouseEvent("mousemove", {
+        bubbles: true,
+        clientX: 200,
+        clientY: 300,
+      });
+      Object.defineProperty(moveEvent, "movementX", { value: 1 });
+      Object.defineProperty(moveEvent, "movementY", { value: 0 });
+      fireEvent(row202, moveEvent);
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+      act(() => {
+        ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+      });
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "i-202", label: "MUL-202" }));
+    });
+
+    it("selects on the first mousemove inside a row when the pointer moved from outside the popup", () => {
+      const items: MentionItem[] = [
+        { id: "a-xeon", label: "Xeon", type: "agent" },
+        { id: "i-202", label: "MUL-202", description: "Second issue", type: "issue", status: "done" },
+      ];
+
+      render(
+        <I18nWrapper>
+          <MentionList items={items} query="xeo" command={vi.fn()} />
+        </I18nWrapper>,
+      );
+
+      // Pointer moves outside the popup first, then enters row 202.
+      fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+      const row202 = screen.getByText("MUL-202").closest("button")!;
+      fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
+
+      expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
     });
   });
 });

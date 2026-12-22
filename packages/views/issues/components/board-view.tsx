@@ -1,7 +1,6 @@
 "use client";
 
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { cn } from "@multica/ui/lib/utils";
 
 import { useState, useCallback, useMemo, useEffect, useRef, memo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -540,27 +539,24 @@ function BoardViewImpl({
     }),
     [activeHandlerLabel, activeIssue?.status, activeProject, activeStatusWorkflow, activeWorkflow, scopeProject, t, workflows],
   );
-  // Shared drag/settle primitive: owns the local column mirror, the
-  // dragging/settling locks, the post-move animation-frame throttle, and the
-  // settle callback. Shared with list-view (and swimlane) so the surfaces
-  // can't drift apart. Local columns follow TQ between drags via the resync
-  // effect below; during a drag/settle they are frozen by the locks.
+  // Shared drag/settle primitive (see use-drag-settle) — derives columns
+  // synchronously from TQ between drags; during a drag/settle they stay
+  // frozen by the locks.
+  const derivedColumns = useMemo(
+    () => buildColumns(groupedIssues, groups, grouping, groupingOptionIds),
+    [groupedIssues, groups, grouping, groupingOptionIds],
+  );
   const {
     columns,
     setColumns,
+    clearColumns,
+    beginDrag,
     columnsRef,
     isDraggingRef,
     isSettlingRef,
     recentlyMovedRef,
-    settleVersion,
     beginSettle,
-  } = useDragSettle(() => buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-
-  useEffect(() => {
-    if (!isDraggingRef.current && !isSettlingRef.current) {
-      setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-    }
-  }, [groupedIssues, groups, grouping, groupingOptionIds, settleVersion, setColumns, isDraggingRef, isSettlingRef]);
+  } = useDragSettle(derivedColumns);
 
   // --- Issue map ---
   // Frozen during drag so BoardColumn/DraggableBoardCard props stay
@@ -606,11 +602,11 @@ function BoardViewImpl({
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
       skipDropAnimationRef.current = false;
-      isDraggingRef.current = true;
+      beginDrag();
       const issue = issueMapRef.current.get(event.active.id as string) ?? null;
       setActiveIssue(issue);
     },
-    [isDraggingRef],
+    [beginDrag],
   );
 
   const handleDragOver = useCallback(
@@ -658,7 +654,7 @@ function BoardViewImpl({
 
       const resetColumns = () => {
         skipDropAnimationRef.current = true;
-        setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
+        clearColumns();
       };
 
       if (!over) {
@@ -829,7 +825,7 @@ function BoardViewImpl({
       );
       applyPropertyGroupValue(finalGroup, activeId);
     },
-    [groupedIssues, groups, grouping, groupingOptionIds, onMoveIssue, groupIds, groupMap, sortBy, beginSettle, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
+    [onMoveIssue, groupIds, groupMap, sortBy, beginSettle, clearColumns, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
   );
 
   // An aborted drag (pointercancel, window resize, tab hide, Escape) fires
@@ -840,8 +836,8 @@ function BoardViewImpl({
     skipDropAnimationRef.current = true;
     isDraggingRef.current = false;
     setActiveIssue(null);
-    setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-  }, [groupedIssues, groups, grouping, groupingOptionIds, setColumns, isDraggingRef]);
+    clearColumns();
+  }, [clearColumns, isDraggingRef]);
 
   return (
     <BoardWorkflowContext.Provider value={boardWorkflow}>
@@ -862,12 +858,7 @@ function BoardViewImpl({
         onLostPointerCapture={pan.onLostPointerCapture}
         data-board-scroller=""
         data-tab-scroll-root="board"
-        className={cn(
-          "flex flex-1 min-h-0 gap-4 overflow-x-auto p-2",
-          // While a side peek is open, a trailing spacer as wide as the panel
-          // lets every column scroll clear of it (IssuePeekHost).
-          "group-data-[peek-open]/peek:after:w-(--issue-peek-width) group-data-[peek-open]/peek:after:shrink-0 group-data-[peek-open]/peek:after:content-['']",
-        )}
+        className="flex flex-1 min-h-0 gap-4 overflow-x-auto p-2"
       >
         {groups.length === 0 ? (
           groupBranches?.isError ? (
@@ -941,7 +932,11 @@ function BoardViewImpl({
 
       <DragOverlay dropAnimation={dropAnimation}>
         {activeIssue ? (
-          <div style={{ width: BOARD_CARD_WIDTH }} className={ISSUE_DRAG_OVERLAY_CLASS}>
+          <div
+            data-slot="issue-drag-overlay"
+            style={{ width: BOARD_CARD_WIDTH }}
+            className={ISSUE_DRAG_OVERLAY_CLASS}
+          >
             <BoardCardContent
               issue={activeIssue}
               childProgress={childProgressMap.get(activeIssue.id)}
@@ -1018,6 +1013,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
       childProgressMap={childProgressMap}
       projectMap={projectMap}
       totalCount={page?.total ?? group.totalCount}
+      isLoading={page?.isLoading}
       projectId={projectId}
       onCreateIssue={onCreateIssue}
       sortLabel={sortLabel}

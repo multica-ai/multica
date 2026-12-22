@@ -19,7 +19,7 @@ Multica 主题是一个文件夹，包含 `manifest.json`、`theme.css`，以及
 
 ### 从副本开始
 
-在 **设置 → 外观** 选一个最接近你想要的主题，然后选择 **制作自己的主题 → 导入主题 → 复制"…"为新主题**。副本有自己的 id（`pop-copy`、`pop-copy-2` …），带着原主题的选项，`theme.css` 每行一条声明。不做修改时，它和原主题一模一样。
+在 **设置 → 外观** 选一个最接近你想要的主题，然后选择 **制作自己的主题 → 导入主题 → 复制"…"为新主题**。副本有自己的 id（`default-copy`、`default-copy-2` …），带着原主题的选项，`theme.css` 每行一条声明。不做修改时，它和原主题一模一样。
 
 </Step>
 <Step>
@@ -72,7 +72,7 @@ paper/
 | 字段 | 规则 |
 |---|---|
 | `apiVersion` | 必须是 `1`。 |
-| `id` | 1–40 个字符，只能是 `a-z`、`0-9` 和 `-`。内置 id（`default`、`pop`、`github`、`blueprint`、`notion`）保留不可用。导入 id 已安装的主题会替换它。 |
+| `id` | 1–40 个字符，只能是 `a-z`、`0-9` 和 `-`。内置 id（`default`）保留不可用。导入 id 已安装的主题会替换它。 |
 | `name` | 必填，最多 40 个字符。 |
 | `author`、`version`、`description` | 可选，安装时显示。主题商店要求有 `version`。 |
 | `options` | 最多 24 个，见[选项](#选项)。 |
@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # zip，输出 JSON 供 CI 使用
 pnpm theme:preview path/to/paper --out preview   # preview/light.png 和 preview/dark.png
 ```
 
-`theme:check` 报告 manifest 错误、被拦截的 CSS、非公开变量、通用字体族和两种模式下的对比度，每条都带 `theme.css` 中的行号；有错误时以状态码 1 退出。警告（比如无法解析的颜色）不会导致失败。
+`theme:check` 报告 manifest 错误、被拦截的 CSS、非公开变量、通用字体族和两种模式下的对比度，每条都带 `theme.css` 中的行号；有错误时以状态码 1 退出。警告（比如无法解析的颜色，或 `--accent` 与 `--popover` 太接近、选择器里看不出选中的行）不会导致失败。
 
 `theme:preview` 渲染主题商店展示的截图：任务列表旁边打开一个任务，用应用自己的样式搭建，主题选项取默认值。
 

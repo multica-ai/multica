@@ -105,7 +105,7 @@ export function TimezonePicker({
           className={cn(
             "flex h-8 w-full items-center gap-1.5 rounded-lg border border-input bg-transparent px-2.5 text-body transition-colors outline-none",
             "hover:bg-accent/30",
-            "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+            "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
             "disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
             "dark:bg-input/30",
             className,

@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -797,7 +798,7 @@ func TestRerunIssueTargetsSourceTaskAgent(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, secondaryAgentID)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, secondaryAgentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, secondaryAgentID)
 	})
 
 	// Insert a failed past task on this issue under the secondary agent —

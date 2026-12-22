@@ -35,7 +35,7 @@ func createAgentWithAccessAs(t *testing.T, userID, runtimeID, name, mode string,
 	t.Cleanup(func() {
 		ctx := context.Background()
 		testPool.Exec(ctx, `DELETE FROM agent_invocation_target WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1 AND name = $2)`, testWorkspaceID, name)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 	return testutil.Call(t, testHandler.CreateAgent, newRequestAs(userID, http.MethodPost, "/api/agents?workspace_id="+testWorkspaceID, body))
 }

@@ -16,6 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // Local worktree mode gives every task on a local_directory resource its own
@@ -42,10 +45,11 @@ import (
 //     rather than recorded as delivered.
 
 const (
-	// localWorktreeDirName is the env-root-relative directory holding the
+	// LocalWorktreeDirName is the env-root-relative directory holding the
 	// worktree. Kept short: on Windows the worktree path plus the deepest
 	// repo path must stay under MAX_PATH for tools that predate long paths.
-	localWorktreeDirName = "worktree"
+	LocalWorktreeDirName = "worktree"
+	localWorktreeDirName = LocalWorktreeDirName
 
 	// gitTimeout bounds every git invocation this file makes. These are all
 	// local-only operations (no network), so a slow one means a wedged index
@@ -166,6 +170,10 @@ type LocalWorktree struct {
 	// WorkDir is the agent's cwd: Path, plus the offset of LocalPath inside
 	// the repo when the user pointed the resource at a subdirectory.
 	WorkDir string
+	// SourcePath is the canonicalized local_directory path this worktree was
+	// prepared from. Recorded in ManagedEnvProvenance so a follow-up run only
+	// reuses this env root when the project still targets the same directory.
+	SourcePath string `json:"source_path,omitempty"`
 	// RuntimeConfigSkipWorktree is the tracked instruction file hidden from
 	// agent commits in this worktree's private index. Exported so it survives
 	// environment serialization and can always be restored during teardown.
@@ -343,10 +351,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// the configured path routinely isn't (on macOS every /tmp and /var path is
 	// a symlink into /private). Comparing the two forms directly reads a repo
 	// root as "outside itself".
-	localPath := params.LocalPath
-	if resolved, evalErr := filepath.EvalSymlinks(localPath); evalErr == nil {
-		localPath = resolved
-	}
+	localPath := canonicalRepoPath(params.LocalPath)
 	rel, err := filepath.Rel(gitRoot, localPath)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: locate %q inside repo %q: %w", localPath, gitRoot, err)
@@ -423,6 +428,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		GitRoot:       gitRoot,
 		Path:          worktreePath,
 		WorkDir:       filepath.Join(worktreePath, rel),
+		SourcePath:    localPath,
 		Branch:        actualBranch,
 		BaseCommit:    plan.base,
 		Continued:     plan.continues,
@@ -526,6 +532,25 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// over the worktree before Finalize, so the sidecars are simply gone by the
 	// time the daemon commits. ProtectRuntimeConfig separately hides tracked
 	// instruction files from commits the agent makes while the brief is present.
+
+	// Materialize configured gitignored dependencies/caches (`.multica/worktree.toml`
+	// or `.worktreeinclude`) from the user's gitRoot using CoW or controlled
+	// shared links. Runs after the baseline commit so only gitignored paths are
+	// populated and git status stays clean.
+	if matRes, matErr := worktreemat.Materialize(context.Background(), worktreemat.MaterializeOptions{
+		WorktreeDir:     worktreePath,
+		CowSourceDir:    gitRoot,
+		SharedSourceDir: gitRoot,
+		Logger:          logger,
+	}); matErr == nil && logger != nil && (len(matRes.Cloned) > 0 || len(matRes.Copied) > 0 || len(matRes.Linked) > 0 || len(matRes.BudgetExceeded) > 0) {
+		logger.Info("execenv: materialized worktree paths",
+			"path", worktreePath,
+			"cloned", len(matRes.Cloned),
+			"copied", len(matRes.Copied),
+			"linked", len(matRes.Linked),
+			"budget_exceeded", len(matRes.BudgetExceeded),
+		)
+	}
 
 	if logger != nil {
 		logger.Info("execenv: local worktree ready",
@@ -1102,6 +1127,11 @@ func removeLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) e
 const worktreeRemoveMaxAttempts = 5
 
 func removeLocalWorktreeDirOnce(gitRoot, worktreePath string, logger *slog.Logger) error {
+	// Safely unlink any materialized shared symlinks/junctions before git
+	// worktree remove or os.RemoveAll so link targets in gitRoot are never touched.
+	if _, unlinkErr := worktreemat.UnlinkMaterializedLinks(worktreePath); unlinkErr != nil && logger != nil {
+		logger.Warn("execenv: unlink materialized worktree links failed", "path", worktreePath, "error", unlinkErr)
+	}
 	out, gitErr := runGit(gitRoot, "worktree", "remove", "--force", worktreePath)
 	if gitErr == nil {
 		// Git for Windows can unregister a worktree and exit successfully
@@ -1168,13 +1198,24 @@ func resolveGitRoot(dir string) (string, error) {
 			"but its project resource is set to execution_mode=worktree; "+
 			"initialise a repository there or switch the resource back to in_place", dir)
 	}
-	// EvalSymlinks so the root matches the path git reports from inside the
+	// Canonical so the root matches the path git reports from inside the
 	// worktree later — on macOS /tmp vs /private/tmp otherwise produce two
 	// different lock keys for one repo.
-	if resolved, evalErr := filepath.EvalSymlinks(root); evalErr == nil {
-		root = resolved
+	return canonicalRepoPath(filepath.FromSlash(root)), nil
+}
+
+// canonicalRepoPath is the one spelling repository paths are compared in. Git
+// for Windows reports a repository reached through a directory junction at the
+// junction's target, and filepath.EvalSymlinks does not follow junctions, so
+// the configured path and git's answer have to be resolved the same way.
+func canonicalRepoPath(path string) string {
+	if resolved, err := util.ResolveSymlinks(path); err == nil {
+		return resolved
 	}
-	return filepath.Clean(root), nil
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // captureUserSnapshot records the user's working directory as one commit: their

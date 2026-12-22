@@ -35,16 +35,19 @@ const data = vi.hoisted(() => ({
   summary: null as Record<string, unknown> | null,
   memberLimit: null as Record<string, unknown> | null,
   guestLimit: null as Record<string, unknown> | null,
+  features: null as Record<string, unknown> | null,
   projects: [] as Array<Record<string, unknown>>,
   invitationsLoaded: true,
 }));
 const mockInvalidateQueries = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockStartTrial = vi.hoisted(() => vi.fn());
 
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(opts: T) => opts,
   useQuery: (opts: { queryKey: unknown[] }) => {
     const key = JSON.stringify(opts.queryKey);
     if (key.includes('"guest-limit"')) return { data: data.guestLimit };
+    if (key.includes("workspace-features")) return { data: data.features ?? data.summary };
     if (key.includes('"limit"')) return { data: data.memberLimit };
     if (key.includes("invitations")) {
       return data.invitationsLoaded
@@ -65,6 +68,7 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/billing")>()),
   usePreviewWorkspaceSeatPurchase: () => ({ mutateAsync: vi.fn() }),
   usePurchaseWorkspaceSeats: () => ({ mutateAsync: vi.fn() }),
+  useStartWorkspaceTrial: () => ({ mutateAsync: mockStartTrial, isPending: false }),
   workspaceSubscriptionSummaryOptions: (wsId: string) => ({
     queryKey: ["billing", wsId, "summary"],
   }),
@@ -107,7 +111,7 @@ vi.mock("../../navigation", () => ({
     };
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 
 import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
@@ -132,6 +136,7 @@ beforeEach(() => {
   mockCreateMember.mockReset();
   mockRevokeInvitation.mockReset();
   mockUpdateMember.mockReset();
+  mockStartTrial.mockReset();
   url.set("tab=members");
   data.members = [
     member("user-1", "Ada Lovelace", "owner"),
@@ -156,6 +161,7 @@ beforeEach(() => {
   data.summary = null;
   data.memberLimit = null;
   data.guestLimit = null;
+  data.features = null;
   data.projects = [];
   data.invitationsLoaded = true;
   localStorage.clear();
@@ -278,6 +284,25 @@ describe("MembersTab", () => {
     );
   });
 
+  it("tells a manager a removed member's paid seat stops being billed at the renewal", async () => {
+    configStore
+      .getState()
+      .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    data.summary = {
+      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      seatCapacity: { used: 3, reserved: 1, purchased: 5 },
+    };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+
+    await user.click(screen.getByRole("button", { name: "Actions for Alan Turing" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
+    );
+  });
+
   describe("member limit", () => {
     const LIMIT_KEY = ["workspaces", "ws-1", "members", "limit"];
     const enableBilling = () =>
@@ -363,6 +388,32 @@ describe("MembersTab", () => {
       expect(within(dialog).getByRole("button", { name: "Invite" })).toBeDisabled();
     });
 
+    it("tells a workspace over its limit how many slots are taken, not to remove one member", async () => {
+      enableBilling();
+      data.memberLimit = { action: "enforce", limit: 2, members: 5, pendingInvitations: 1 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openInvite(user);
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).toHaveTextContent("6 of 2 member slots are taken, pending invitations included.");
+      expect(alert).toHaveTextContent("until fewer than 2 are taken");
+      expect(alert).not.toHaveTextContent("remove a member first");
+      expect(within(dialog).getByRole("button", { name: "Upgrade and invite" })).toBeEnabled();
+    });
+
+    it("tells a workspace over its limit how many slots to free when Billing is off", async () => {
+      data.memberLimit = { action: "enforce", limit: 2, members: 4, pendingInvitations: 0 };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const dialog = await openInvite(user);
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "4 of 2 member slots are taken, pending invitations included. Remove members or revoke invitations until fewer than 2 are taken.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Upgrade and invite" })).toBeNull();
+    });
+
     it("stays out of the way while the limit is only observed", async () => {
       enableBilling();
       data.memberLimit = { action: "observe", limit: 5, members: 6, pendingInvitations: 0 };
@@ -374,6 +425,94 @@ describe("MembersTab", () => {
       expect(within(dialog).queryByText(/members$/)).toBeNull();
       await user.click(within(dialog).getByRole("button", { name: "Invite" }));
       await waitFor(() => expect(mockCreateMember).toHaveBeenCalled());
+    });
+
+    describe("when the workspace may still start its Business trial", () => {
+      const offerTrial = () => {
+        enableBilling();
+        data.memberLimit = { action: "enforce", limit: 2, members: 2, pendingInvitations: 0 };
+        data.summary = { availableActions: { checkout: true, startTrial: true } };
+      };
+
+      it("offers the trial first and keeps Pro one click away", async () => {
+        offerTrial();
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        const alert = within(dialog).getByRole("alert");
+        expect(alert).toHaveTextContent("This plan allows up to 2 members. The workspace is full.");
+        expect(alert).toHaveTextContent("Try Business free for 14 days and keep inviting, with no card.");
+        expect(within(dialog).queryByRole("button", { name: "Upgrade and invite" })).toBeNull();
+
+        await user.click(within(alert).getByRole("button", { name: "Upgrade to Pro instead" }));
+        expect(mockStartTrial).not.toHaveBeenCalled();
+        const params = new URLSearchParams(url.get());
+        expect(params.get("tab")).toBe("billing");
+        expect(params.get("upgrade")).toBe("pro");
+      });
+
+      it("starts the trial, then sends the invitation", async () => {
+        offerTrial();
+        mockStartTrial.mockResolvedValue({});
+        mockCreateMember.mockResolvedValue({});
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() =>
+          expect(mockCreateMember).toHaveBeenCalledWith("ws-1", { email: "sarah@acme.dev", role: "member" }),
+        );
+        expect(mockStartTrial).toHaveBeenCalledWith("member_limit");
+        expect(mockStartTrial.mock.invocationCallOrder[0]).toBeLessThan(
+          mockCreateMember.mock.invocationCallOrder[0]!,
+        );
+        expect(new URLSearchParams(url.get()).get("tab")).toBe("members");
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: "Invite member" })).toBeNull());
+      });
+
+      it("starts no trial for an invitation that could not be sent", async () => {
+        offerTrial();
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user, "ada@acme.dev");
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        expect(toast.error).toHaveBeenCalledWith("ada@acme.dev is already a member of this workspace.");
+        expect(mockStartTrial).not.toHaveBeenCalled();
+        expect(mockCreateMember).not.toHaveBeenCalled();
+      });
+
+      it("does not send an invitation on a stale trial offer", async () => {
+        offerTrial();
+        mockStartTrial.mockRejectedValue(new ApiError("conflict", 409, "Conflict", { code: "trial_unavailable" }));
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() => expect(toast).toHaveBeenCalledWith("This workspace can't start a trial", expect.anything()));
+        expect(mockCreateMember).not.toHaveBeenCalled();
+        expect(within(dialog).getByDisplayValue("sarah@acme.dev")).toBeInTheDocument();
+      });
+
+      it("keeps the invitation when the trial does not start", async () => {
+        offerTrial();
+        mockStartTrial.mockRejectedValue(new Error("network"));
+        const user = userEvent.setup();
+        renderWithI18n(<MembersTab />);
+
+        const dialog = await openInvite(user);
+        await user.click(within(dialog).getByRole("button", { name: "Start trial and invite" }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't start the trial. Try again."));
+        expect(mockCreateMember).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog", { name: "Invite member" })).toBeInTheDocument();
+      });
     });
 
     it("sends the held invitation Billing hands back and consumes only that one", async () => {
@@ -506,7 +645,21 @@ describe("MembersTab", () => {
       data.projects = [{ id: "p-1", title: "Launch", icon: null, archived_at: null }];
     });
 
-    it("refuses a guest invitation once an enforced limit is full and points to Billing", async () => {
+    it("marks guests as a paid option instead of a free one when the plan has none", async () => {
+      enableGuests();
+      data.features = { features: { guests: "locked" }, limits: { dashboardHistoryDays: null } };
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Invite member" }));
+      const dialog = await screen.findByRole("dialog", { name: "Invite member" });
+      const guest = within(dialog).getByRole("radio", { name: /^Guest/ });
+      expect(guest).toHaveAccessibleName(expect.stringContaining("Business"));
+      expect(guest).not.toHaveAccessibleName(expect.stringContaining("Pro"));
+      expect(within(dialog).queryByText("Free · no seat")).toBeNull();
+    });
+
+    it("refuses a guest invitation once an enforced limit is full and explains how to free a slot", async () => {
       enableGuests();
       data.guestLimit = { action: "enforce", limit: 10, guests: 8, pendingInvitations: 2 };
       const user = userEvent.setup();
@@ -519,8 +672,9 @@ describe("MembersTab", () => {
       expect(within(dialog).getByText("10 / 10 guests")).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Invite guest" })).toBeDisabled();
 
-      await user.click(within(alert).getByRole("button", { name: "Open Billing" }));
-      expect(new URLSearchParams(url.get()).get("tab")).toBe("billing");
+      // Billing has nothing that raises the guest limit, so no button points there.
+      expect(alert).toHaveTextContent("Revoke a pending guest invitation or remove a guest to free a slot.");
+      expect(within(alert).queryByRole("button", { name: "Open Billing" })).toBeNull();
       expect(mockCreateMember).not.toHaveBeenCalled();
     });
 
@@ -604,7 +758,7 @@ describe("MembersTab", () => {
 
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith(
-          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+          "This workspace has reached its guest limit. Revoke a pending guest invitation or remove a guest first.",
         ),
       );
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });
@@ -634,7 +788,7 @@ describe("MembersTab", () => {
       );
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith(
-          "This workspace has reached its guest limit. Add seats or upgrade to add more guests.",
+          "This workspace has reached its guest limit. Revoke a pending guest invitation or remove a guest first.",
         ),
       );
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: GUEST_LIMIT_KEY });

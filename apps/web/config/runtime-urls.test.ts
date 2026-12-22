@@ -319,6 +319,46 @@ describe("runtimeRewriteDestination", () => {
       }),
     ).toBe("http://backend:8080/collab");
   });
+
+  it("maps public MCP paths to the runtime API origin", () => {
+    expect(
+      runtimeRewriteDestination("/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBe("http://backend:8080/mcp");
+    expect(
+      runtimeRewriteDestination("/w/acme/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBe("http://backend:8080/w/acme/mcp");
+    expect(
+      runtimeRewriteDestination("/w/acme/other", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBeUndefined();
+    expect(
+      runtimeRewriteDestination("/w/acme/sub/mcp", {
+        REMOTE_API_URL: "http://backend:8080",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("proxies MCP OAuth discovery and token endpoints while keeping /oauth/authorize in Next.js", () => {
+    const env = { REMOTE_API_URL: "http://backend:8080" };
+    for (const p of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-protected-resource/w/acme/mcp",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+      "/oauth/register",
+      "/oauth/token",
+      "/oauth/revoke",
+    ]) {
+      expect(runtimeRewriteDestination(p, env)).toBe(`http://backend:8080${p}`);
+    }
+    expect(runtimeRewriteDestination("/oauth/authorize", env)).toBeUndefined();
+  });
 });
 
 describe("dev-only fallbacks", () => {

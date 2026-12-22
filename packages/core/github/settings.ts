@@ -1,14 +1,27 @@
 import type { Workspace } from "../types";
 
+export type AgentGitIdentityMode = "bot" | "host";
+
 export interface GitHubSettings {
   /** Master switch. When false, every UI affordance and side-effect is gated off. */
   enabled: boolean;
   /** Issue-detail PR sidebar visibility. Implies `enabled`. */
   prSidebar: boolean;
-  /** Co-authored-by trailer in agent commits. Implies `enabled`. */
+  /**
+   * Append `Co-authored-by: multica-agent <github@multica.ai>` in non-managed
+   * checkouts (host mode, unconnected repos, self-hosted Git). Implies
+   * `enabled`. Managed Bot triggerer attribution is controlled independently by
+   * each member's personal Git identity in Settings -> Profile (MUL-11664).
+   */
   coAuthor: boolean;
   /** Auto-link issues ↔ PRs from webhook payloads. Implies `enabled`. */
   autoLinkPRs: boolean;
+  /**
+   * Workspace agent Git execution identity mode (MUL-10855).
+   * Defaults to `"host"` when absent so existing workspaces upgrade without
+   * changing commit/PR behavior until opted in.
+   */
+  agentGitIdentityMode: AgentGitIdentityMode;
 }
 
 /**
@@ -20,11 +33,14 @@ export function deriveGitHubSettings(
 ): GitHubSettings {
   const s = (workspace?.settings ?? {}) as Record<string, unknown>;
   const enabled = s.github_enabled !== false;
+  const agentGitIdentityMode: AgentGitIdentityMode =
+    s.agent_git_identity_mode === "bot" ? "bot" : "host";
   return {
     enabled,
     prSidebar: enabled && s.github_pr_sidebar_enabled !== false,
     coAuthor: enabled && s.co_authored_by_enabled !== false,
     autoLinkPRs: enabled && s.github_auto_link_prs_enabled !== false,
+    agentGitIdentityMode,
   };
 }
 

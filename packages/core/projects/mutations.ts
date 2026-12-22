@@ -8,7 +8,7 @@ import { refreshFeaturesOnLockedError } from "../billing/paid-features";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store";
 import { issueScopeKey } from "../issues/surface/scope";
-import type { Project, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
+import type { Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
 
 export function useCreateProject() {
   const qc = useQueryClient();
@@ -25,6 +25,27 @@ export function useCreateProject() {
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+    },
+  });
+}
+
+export function useRunProjectCheckin(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: () => api.runProjectCheckin(id),
+    // An error belongs to the run visible when this request started.
+    onMutate: () => ({ previousRunAt: qc.getQueryData<ProjectCheckinStatus>(queryKey)?.at }),
+    // A run is an explicit request for now. Never replay it on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: async (run) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData(queryKey, run);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
     },
   });
 }

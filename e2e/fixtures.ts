@@ -231,7 +231,7 @@ export class TestApiClient {
   async getDoc(id: string, { flush = false } = {}) {
     const res = await this.authedFetch(`/api/docs/${id}${flush ? "?flush=true" : ""}`);
     if (!res.ok) throw new Error(`get doc: ${res.status}`);
-    return await res.json() as {id: string; revision: number; title: string; content: string; folder_id: string | null; version_count: number};
+    return await res.json() as {id: string; revision: number; title: string; content: string; folder_id: string | null; visibility: "workspace" | "private"; owner_id: string | null; version_count: number};
   }
   async updateDoc(id: string, base: number, content: string) {
     const res = await this.authedFetch(`/api/docs/${id}`, {method: "PATCH", body: JSON.stringify({base_revision: base, content})});

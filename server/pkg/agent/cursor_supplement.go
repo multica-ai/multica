@@ -25,6 +25,9 @@ import (
 // run's loopback endpoint and prints the hook output Cursor expects.
 const CursorHookHelperArg = "__multica_cursor_hook"
 
+// CursorHooksFile is the managed hooks file, relative to the run's cwd.
+const CursorHooksFile = ".cursor/hooks.json"
+
 const (
 	cursorHookURLEnv   = "MULTICA_CURSOR_HOOK_URL"
 	cursorHookTokenEnv = "MULTICA_CURSOR_HOOK_TOKEN"
@@ -116,7 +119,7 @@ func startCursorSupplementSession(ctx context.Context, cwd string, hookCommand [
 		logger:    logger,
 		nonce:     nonce,
 		token:     token,
-		hooksPath: filepath.Join(cwd, ".cursor", "hooks.json"),
+		hooksPath: filepath.Join(cwd, filepath.FromSlash(CursorHooksFile)),
 		hooksData: hooksData,
 	}
 	if err := s.writeHooksFile(); err != nil {

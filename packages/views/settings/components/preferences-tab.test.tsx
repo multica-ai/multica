@@ -105,11 +105,9 @@ import { PreferencesTab } from "./preferences-tab";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import {
-  DEFAULT_MANUAL_CREATE_FIELDS,
-  DEFAULT_QUICK_CREATE_FIELDS,
+  DEFAULT_ISSUE_CREATE_FIELDS,
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-
 
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
@@ -321,7 +319,11 @@ describe("PreferencesTab — Comments & chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    useCommentComposerStore.setState({ runningAgentReply: "steer", sticky: true });
+    useCommentComposerStore.setState({
+      runningAgentReply: "steer",
+      sticky: true,
+      autoFoldLongComments: false,
+    });
     chatState.floatingChatEnabled = true;
   });
 
@@ -344,7 +346,7 @@ describe("PreferencesTab — Comments & chat", () => {
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
-  it("toggles the sticky comment bar and the floating chat silently", async () => {
+  it("toggles the sticky comment bar, auto-fold long comments, and floating chat silently", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
@@ -352,6 +354,11 @@ describe("PreferencesTab — Comments & chat", () => {
     expect(sticky).toHaveAttribute("aria-checked", "true");
     await user.click(sticky);
     expect(useCommentComposerStore.getState().sticky).toBe(false);
+
+    const autoFold = screen.getByRole("switch", { name: "Auto-fold long comments" });
+    expect(autoFold).toHaveAttribute("aria-checked", "false");
+    await user.click(autoFold);
+    expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(true);
 
     await user.click(screen.getByRole("switch", { name: enSettings.chat.floating_label }));
     expect(chatState.setFloatingChatEnabled).toHaveBeenCalledWith(false);
@@ -362,8 +369,7 @@ describe("PreferencesTab — Comments & chat", () => {
 describe("PreferencesTab — Create-issue fields", () => {
   function resetStore() {
     useIssueCreateSettingsStore.setState({
-      quickCreateFields: DEFAULT_QUICK_CREATE_FIELDS,
-      manualCreateFields: DEFAULT_MANUAL_CREATE_FIELDS,
+      issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS,
     });
   }
   beforeEach(resetStore);
@@ -372,39 +378,27 @@ describe("PreferencesTab — Create-issue fields", () => {
     resetStore();
   });
 
-  it("shows one row per field with a column per create dialog", () => {
+  it("shows one toggle row per unified toolbar field", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
-    const table = screen.getByRole("table");
-    // 7 fields; quick create supports 3 of them, manual create all 7.
-    expect(within(table).getAllByRole("checkbox")).toHaveLength(10);
-    expect(
-      within(table).getByRole("checkbox", { name: "Project · Create with agent" }),
-    ).toBeChecked();
-    expect(
-      within(table).getByRole("checkbox", { name: "Due date · Manual create" }),
-    ).not.toBeChecked();
-    // Unsupported cells explain themselves instead of rendering a dead box.
-    expect(
-      within(table).getAllByLabelText(enSettings.preferences.issue_fields.unsupported),
-    ).toHaveLength(4);
+    expect(screen.getByRole("switch", { name: "Status" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Due date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Start date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("switch", { name: "Assignee" })).not.toBeInTheDocument();
   });
 
-  it("persists each dialog's fields independently", async () => {
+  it("persists toolbar field visibility toggles", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await user.click(screen.getByRole("checkbox", { name: "Priority · Create with agent" }));
-    await user.click(screen.getByRole("checkbox", { name: "Labels · Manual create" }));
+    await user.click(screen.getByRole("switch", { name: "Labels" }));
+    await user.click(screen.getByRole("switch", { name: "Due date" }));
 
-    expect(useIssueCreateSettingsStore.getState().quickCreateFields).toEqual([
-      "project",
-      "priority",
-    ]);
-    expect(useIssueCreateSettingsStore.getState().manualCreateFields).toEqual([
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual([
       "status",
       "priority",
-      "assignee",
       "project",
+      "due_date",
     ]);
   });
 });

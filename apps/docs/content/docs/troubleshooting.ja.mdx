@@ -71,14 +71,14 @@ multica config show
 macOS でデーモンログに `connect: no route to host` が出る一方、同じ Mac のターミナルで `curl -fsS <server-url>/health` が成功する場合は、同じ時間帯の両方の結果を記録してください。デーモンの起動方法（Desktop、ログインサービス、ターミナル）と、macOS とデーモンのバージョンも添えてください。ターミナルでの成功は、そのシェルプロセスから接続できたことだけを示します。
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> がサーバーに到達できないと報告する</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> がサーバーに到達できないと報告する</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-CLI の到達確認は `<server-url>/health` に GET を送り、200 を要求します。backend はこのパスを提供します。現在の web リリースは `/health` を backend へ転送しますが、古いリリースは転送しません。すべてのトラフィックを古い frontend へ転送するリバースプロキシでは 404 が返り、CLI は稼働中のサーバーを到達不能と判断します。
+`multica setup self-host` は `<server-url>/health` にアクセスし、リダイレクトを含めて 2 秒でタイムアウトします。最終応答は HTTP 200 で、本文は `"status":"ok"` を含む 4 KiB 以下の JSON である必要があります。ゲートウェイのログイン画面が返った場合は、200 でも確認に失敗します。
 
-プロキシで `/health` を backend（ポート 8080）へ明示的に転送すれば、すべてのリリースで動作します。[セルフホストクイックスタート](/self-host-quickstart#remote-access)の 2 つの Caddy 例に含まれています。確認方法:
+CLI を実行するコンピュータから応答を確認します。HTML または 404 が返る場合は、[セルフホストクイックスタート](/self-host-quickstart#remote-access)の例のように、プロキシが `/health` をバックエンドのポート 8080 に転送しているか確認してください。
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>
@@ -108,7 +108,16 @@ multica --debug login
 </Tab>
 </Tabs>
 
-これで成功する場合は、CLI とデーモンを実行するユーザーに対して `GODEBUG=tlsmlkem=0` を恒久的に設定し（Windows では `[Environment]::SetEnvironmentVariable('GODEBUG', 'tlsmlkem=0', 'User')` を実行して新しいターミナルを開く）、デーモンまたはデスクトップアプリを再起動してください。`MULTICA_HTTP_TIMEOUT` を大きくしても効果はありません。ハンドシェイクはこの設定の対象外です。根本的な解決はネットワーク側で行います。分割された TLS ハンドシェイクを破棄する機器やソフトウェアを更新または再設定してください。
+これで成功する場合は、`multica config set disable_tls_mlkem true` を実行し、デーモンまたはデスクトップアプリを再起動してください。以降、すべての CLI コマンドとデーモン（ログイン時に自動起動するデーモンを含む）はポスト量子鍵共有を送らなくなり、デーモンが開始する実行も `GODEBUG=tlsmlkem=0` を引き継ぎます。この設定はプロファイルごとです。名前付きプロファイルには `--profile <name>` を、デスクトップアプリ内蔵のデーモンには `~/.multica/profiles/` 配下のフォルダー名に合わせて `--profile desktop-<host>` を付けてください。以降、これらのプロセスが行うすべての TLS 接続（Multica サーバーへの接続に限りません）は従来の鍵交換のみを使います。`GODEBUG` ですでに `tlsmlkem` を設定している場合はそちらが優先されます。`MULTICA_HTTP_TIMEOUT` を大きくしても効果はありません。ハンドシェイクはこの設定の対象外です。根本的な解決はネットワーク側で行います。分割された TLS ハンドシェイクを破棄する機器やソフトウェアを更新または再設定してください。
+
+</Accordion>
+<Accordion title={<>CLI が <code>x509: certificate signed by unknown authority</code> で失敗する</>} id="x509-certificate-signed-by-unknown-authority" value="x509-certificate-signed-by-unknown-authority">
+
+エージェントが実行するものを含め、`multica` コマンドが `tls: failed to verify certificate: x509: certificate signed by unknown authority` で失敗し、同じコンピューターの curl、git、ブラウザは問題なく接続できます。コンピューターと Multica API の間にあるプロキシ（社内プロキシや、一部の AI コーディングツールが自身のコマンドの前に置くローカルプロキシなど）が独自の認証局（CA）で HTTPS 通信を再署名しており、Multica CLI がその CA を信頼していない状態です。
+
+Windows と macOS では、CLI とデーモンは `SSL_CERT_FILE` が指す CA ファイルも信頼するため、プロキシの CA をそこに公開するツール（Antigravity CLI など）は追加設定なしで動作します。それ以外の場合は、CLI とデーモンを実行するユーザーに対して `MULTICA_CA_BUNDLE` に CA の PEM ファイルのパスを恒久的に設定し（Windows では `[Environment]::SetEnvironmentVariable('MULTICA_CA_BUNDLE', 'C:\path\to\proxy-ca.pem', 'User')` を実行して新しいターミナルを開く）、デーモンまたはデスクトップアプリを再起動してください。
+
+このファイルはシステムの証明書ストアに加えて信頼され、証明書の検証は有効なままです。デーモンは `MULTICA_CA_BUNDLE` を実行に引き継ぐため、エージェントが呼び出す CLI も同じ CA を信頼します。ファイルが存在しない、または PEM 証明書を含まない場合、CLI は警告を表示してシステムの証明書ストアだけを使います。
 
 </Accordion>
 </Accordions>
@@ -264,26 +273,36 @@ Docker Compose では、デフォルトの `backend_uploads` volume がローカ
 </Accordion>
 <Accordion title="使用量（Usage）が 0 のまま" id="usage-shows-zero" value="usage-shows-zero">
 
-Usage ページは 1 時間ごとのロールアップを読み取り、各実行の生の使用量を直接読みません。まず生データとロールアップテーブルを確認します。
+ダッシュボードは時間単位の集計を使います。元データと集計データの有無を確認し、スケジューラーの記録とキューを調べます。
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-`task_usage` にデータがあり、ロールアップテーブルが空で、スケジューラーの記録が失敗を示している場合は、まず migration がすべて適用されていることを確認してください。migration 103 に拒否されてアップグレードできない場合は、[Migration 103 がアップグレードを妨げる](#migration-103-blocks-an-upgrade)を参照してください。SQL の問題とスケジューリングの問題を切り分けるため、手動でロールアップを 1 回実行することもできます。
+1 トランザクションで再集計するのは最大 6 個の時間枠です。`SUCCESS` でも未処理分が残ることがあります。`pending_before_watermark` が真なら、その後数回の記録を比較します。ウォーターマークは読み取り済みの時点を、`drain_batches` は最初のバッチに続く追加バッチの数を示します。
+
+失敗が続く場合はエラーを調べ、マイグレーションが完了したか確認します。[Migration 103 がアップグレードを妨げる](#migration-103-blocks-an-upgrade)も参照してください。SQL を単独で試すには、次の関数を手動で呼び出します。集計データを最大 1 バッチ**書き込みます**。
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-手動実行後に数値が正しければ、ロールアップ関数は動作しており、問題は backend の定期スケジューリング側にあります。手動 SQL は 1 回分のロールアップを補うだけで、スケジューリングを復旧させません。1 時間ごとのロールアップは backend 内蔵のスケジューラーが実行するため、pg_cron を自分で設定する必要はありません。
+別の処理がロックを保持している場合も 0 が返ります。1 回の呼び出しだけではスケジューラーの状態を判定したり、大量の未処理分を解消したりできません。バックエンドが 5 分ごとに実行するため、`pg_cron` の設定は不要です。
 
 </Accordion>
 <Accordion title="Migration 103 がアップグレードを妨げる" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

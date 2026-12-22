@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListSkills_OmitsContent guards the fix for GH multica-ai/multica#2174:
@@ -175,7 +176,7 @@ func TestSetAgentRuntimeSkillEnabledPersistsScopedOverride(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	setEnabled := func(enabled bool) *httptest.ResponseRecorder {
@@ -227,7 +228,7 @@ func TestSetAgentRuntimeSkillEnabledPersistsScopedOverride(t *testing.T) {
 }
 
 // TestGetSkill_MalformedUUIDReturns400 guards the handler UUID parsing
-// convention (CLAUDE.md → "Backend Handler UUID Parsing Convention"): raw
+// convention: raw
 // `id` URL params on the request boundary must be validated with
 // parseUUIDOrBadRequest, not the panic-prone parseUUID. Before the fix
 // the malformed input panicked in MustParseUUID and was rescued by the
@@ -257,7 +258,7 @@ func insertHandlerTestSkill(t *testing.T, namePrefix, content string) string {
 		t.Fatalf("insert skill: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, id)
 	})
 	return id
 }

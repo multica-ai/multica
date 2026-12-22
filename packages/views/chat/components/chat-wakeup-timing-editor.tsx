@@ -26,9 +26,13 @@ import {
 
 const HOUR_MS = 3_600_000;
 
-function intervalLabel(locale: string, seconds: number): string {
+export function wakeupIntervalLabel(locale: string, seconds: number): string {
   const [value, unit] = seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [Math.round(seconds / 60), "minute"];
-  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).format(value);
+  const format = new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" });
+  if (locale.startsWith("zh")) {
+    return format.formatToParts(value).map((part) => part.value).join(" ");
+  }
+  return format.format(value);
 }
 
 function inLabel(locale: string, ms: number): string {
@@ -158,7 +162,7 @@ export function WakeupTimingEditor({
               selected={effectiveInterval === seconds}
               onClick={() => setIntervalChoice(seconds === wakeup.interval_seconds ? null : seconds)}
             >
-              {intervalLabel(locale, seconds)}
+              {wakeupIntervalLabel(locale, seconds)}
             </Choice>
           ))}
         </Line>

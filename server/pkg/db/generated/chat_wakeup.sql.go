@@ -18,18 +18,25 @@ SET last_check_note = $1,
     last_checked_at = now(),
     last_checkin_task_id = $2,
     updated_at = now()
-WHERE id = $3 AND kind = 'check'
+WHERE id = $3 AND kind = 'check' AND status = 'active'
+  AND last_task_id = $4
 RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
 `
 
 type CheckInChatWakeupParams struct {
-	Note   pgtype.Text `json:"note"`
-	TaskID pgtype.UUID `json:"task_id"`
-	ID     pgtype.UUID `json:"id"`
+	Note               pgtype.Text `json:"note"`
+	TaskID             pgtype.UUID `json:"task_id"`
+	ID                 pgtype.UUID `json:"id"`
+	ExpectedLastTaskID pgtype.UUID `json:"expected_last_task_id"`
 }
 
 func (q *Queries) CheckInChatWakeup(ctx context.Context, arg CheckInChatWakeupParams) (ChatWakeup, error) {
-	row := q.db.QueryRow(ctx, checkInChatWakeup, arg.Note, arg.TaskID, arg.ID)
+	row := q.db.QueryRow(ctx, checkInChatWakeup,
+		arg.Note,
+		arg.TaskID,
+		arg.ID,
+		arg.ExpectedLastTaskID,
+	)
 	var i ChatWakeup
 	err := row.Scan(
 		&i.ID,
@@ -181,17 +188,23 @@ UPDATE chat_wakeup
 SET next_eval_at = $1,
     last_error = $2,
     updated_at = now()
-WHERE id = $3 AND status = 'active'
+WHERE id = $3 AND status = 'active' AND updated_at = $4
 `
 
 type DeferChatWakeupParams struct {
-	NextEvalAt pgtype.Timestamptz `json:"next_eval_at"`
-	LastError  pgtype.Text        `json:"last_error"`
-	ID         pgtype.UUID        `json:"id"`
+	NextEvalAt        pgtype.Timestamptz `json:"next_eval_at"`
+	LastError         pgtype.Text        `json:"last_error"`
+	ID                pgtype.UUID        `json:"id"`
+	ExpectedUpdatedAt pgtype.Timestamptz `json:"expected_updated_at"`
 }
 
 func (q *Queries) DeferChatWakeup(ctx context.Context, arg DeferChatWakeupParams) error {
-	_, err := q.db.Exec(ctx, deferChatWakeup, arg.NextEvalAt, arg.LastError, arg.ID)
+	_, err := q.db.Exec(ctx, deferChatWakeup,
+		arg.NextEvalAt,
+		arg.LastError,
+		arg.ID,
+		arg.ExpectedUpdatedAt,
+	)
 	return err
 }
 
@@ -207,7 +220,7 @@ func (q *Queries) DeleteChatWakeup(ctx context.Context, id pgtype.UUID) error {
 
 const deleteChatWakeupInput = `-- name: DeleteChatWakeupInput :exec
 DELETE FROM chat_message
-WHERE id = $1 AND message_kind = 'wakeup'
+WHERE id = $1 AND message_kind IN ('wakeup', 'project_checkin')
 `
 
 func (q *Queries) DeleteChatWakeupInput(ctx context.Context, id pgtype.UUID) error {
@@ -238,6 +251,18 @@ WHERE chat_session_id IN (
 // their wakeups go first, while the join can still find them.
 func (q *Queries) DeleteChatWakeupsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteChatWakeupsBySystemRuntimeAgents, runtimeID)
+	return err
+}
+
+const deleteHiddenSystemChatInputsForTask = `-- name: DeleteHiddenSystemChatInputsForTask :exec
+DELETE FROM chat_message
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff')
+`
+
+func (q *Queries) DeleteHiddenSystemChatInputsForTask(ctx context.Context, taskID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteHiddenSystemChatInputsForTask, taskID)
 	return err
 }
 
@@ -388,6 +413,67 @@ func (q *Queries) EndChatWakeup(ctx context.Context, arg EndChatWakeupParams) (C
 	return i, err
 }
 
+const failChatWakeup = `-- name: FailChatWakeup :one
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = $1,
+    ended_at = now(),
+    last_error = $2,
+    updated_at = now()
+WHERE id = $3 AND status = 'active' AND updated_at = $4
+RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
+`
+
+type FailChatWakeupParams struct {
+	EndReason pgtype.Text        `json:"end_reason"`
+	LastError pgtype.Text        `json:"last_error"`
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// A decision can fail after the row lock is released. Only end the version
+// that was evaluated, even if a newer version is still active.
+func (q *Queries) FailChatWakeup(ctx context.Context, arg FailChatWakeupParams) (ChatWakeup, error) {
+	row := q.db.QueryRow(ctx, failChatWakeup,
+		arg.EndReason,
+		arg.LastError,
+		arg.ID,
+		arg.UpdatedAt,
+	)
+	var i ChatWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RequesterID,
+		&i.SourceTaskID,
+		&i.SourceMessageID,
+		&i.Title,
+		&i.Instruction,
+		&i.Kind,
+		&i.Condition,
+		&i.ConditionState,
+		&i.IntervalSeconds,
+		&i.FireAt,
+		&i.NextEvalAt,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.EndReason,
+		&i.EndedAt,
+		&i.CheckCount,
+		&i.LastCheckNote,
+		&i.LastCheckedAt,
+		&i.LastCheckinTaskID,
+		&i.LastTaskID,
+		&i.LastFiredAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getChatWakeup = `-- name: GetChatWakeup :one
 SELECT id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at FROM chat_wakeup WHERE id = $1
 `
@@ -476,12 +562,13 @@ func (q *Queries) GetChatWakeupInSession(ctx context.Context, arg GetChatWakeupI
 
 const getChatWakeupInputForTask = `-- name: GetChatWakeupInputForTask :one
 SELECT id, chat_session_id, role, content, task_id, created_at, failure_reason, elapsed_ms, message_kind, channel_media_pending_until, channel_ingested, quick_actions, channel_context_revision, channel_outbound_type, channel_outbound_installation_id, channel_outbound_chat_id, channel_outbound_message_ids, channel_typing_settled, wakeup_id FROM chat_message
-WHERE task_id = $1 AND role = 'user' AND message_kind = 'wakeup'
+WHERE task_id = $1 AND role = 'user' AND message_kind IN ('wakeup', 'project_checkin')
 LIMIT 1
 `
 
-// The hidden wakeup row a turn was started for, if any. $1 is the task's input
-// owner (chat_input_task_id), so an auto-retry finds its root's row.
+// The hidden wakeup or project check-in row a turn was started for, if any.
+// $1 is the task's input owner (chat_input_task_id), so an auto-retry finds
+// its root's row.
 func (q *Queries) GetChatWakeupInputForTask(ctx context.Context, taskID pgtype.UUID) (ChatMessage, error) {
 	row := q.db.QueryRow(ctx, getChatWakeupInputForTask, taskID)
 	var i ChatMessage
@@ -748,26 +835,87 @@ func (q *Queries) ListChatWakeupsForSessionOwner(ctx context.Context, arg ListCh
 	return items, nil
 }
 
-const listDueChatWakeupIDs = `-- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+const listDueChatWakeups = `-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT $1
 `
 
-func (q *Queries) ListDueChatWakeupIDs(ctx context.Context, rowLimit int32) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listDueChatWakeupIDs, rowLimit)
+type ListDueChatWakeupsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListDueChatWakeups(ctx context.Context, rowLimit int32) ([]ListDueChatWakeupsRow, error) {
+	rows, err := q.db.Query(ctx, listDueChatWakeups, rowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListDueChatWakeupsRow{}
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListDueChatWakeupsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveChatWakeupsForSession = `-- name: LockActiveChatWakeupsForSession :many
+SELECT id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at FROM chat_wakeup
+WHERE chat_session_id = $1 AND status = 'active'
+ORDER BY id
+FOR UPDATE
+`
+
+func (q *Queries) LockActiveChatWakeupsForSession(ctx context.Context, chatSessionID pgtype.UUID) ([]ChatWakeup, error) {
+	rows, err := q.db.Query(ctx, lockActiveChatWakeupsForSession, chatSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatWakeup{}
+	for rows.Next() {
+		var i ChatWakeup
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChatSessionID,
+			&i.AgentID,
+			&i.RequesterID,
+			&i.SourceTaskID,
+			&i.SourceMessageID,
+			&i.Title,
+			&i.Instruction,
+			&i.Kind,
+			&i.Condition,
+			&i.ConditionState,
+			&i.IntervalSeconds,
+			&i.FireAt,
+			&i.NextEvalAt,
+			&i.ExpiresAt,
+			&i.Status,
+			&i.EndReason,
+			&i.EndedAt,
+			&i.CheckCount,
+			&i.LastCheckNote,
+			&i.LastCheckedAt,
+			&i.LastCheckinTaskID,
+			&i.LastTaskID,
+			&i.LastFiredAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -830,6 +978,55 @@ type LockChatWakeupInSessionParams struct {
 
 func (q *Queries) LockChatWakeupInSession(ctx context.Context, arg LockChatWakeupInSessionParams) (ChatWakeup, error) {
 	row := q.db.QueryRow(ctx, lockChatWakeupInSession, arg.ID, arg.ChatSessionID)
+	var i ChatWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RequesterID,
+		&i.SourceTaskID,
+		&i.SourceMessageID,
+		&i.Title,
+		&i.Instruction,
+		&i.Kind,
+		&i.Condition,
+		&i.ConditionState,
+		&i.IntervalSeconds,
+		&i.FireAt,
+		&i.NextEvalAt,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.EndReason,
+		&i.EndedAt,
+		&i.CheckCount,
+		&i.LastCheckNote,
+		&i.LastCheckedAt,
+		&i.LastCheckinTaskID,
+		&i.LastTaskID,
+		&i.LastFiredAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const reassignChatWakeupAgent = `-- name: ReassignChatWakeupAgent :one
+UPDATE chat_wakeup
+SET agent_id = $1,
+    updated_at = now()
+WHERE id = $2 AND status = 'active'
+RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
+`
+
+type ReassignChatWakeupAgentParams struct {
+	AgentID pgtype.UUID `json:"agent_id"`
+	ID      pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) ReassignChatWakeupAgent(ctx context.Context, arg ReassignChatWakeupAgentParams) (ChatWakeup, error) {
+	row := q.db.QueryRow(ctx, reassignChatWakeupAgent, arg.AgentID, arg.ID)
 	var i ChatWakeup
 	err := row.Scan(
 		&i.ID,

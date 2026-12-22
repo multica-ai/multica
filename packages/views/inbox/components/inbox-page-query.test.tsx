@@ -1,18 +1,21 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { EMPTY_INBOX_FILTERS, filterInboxItems, useInboxFilterStore, type InboxFilters } from "@multica/core/inbox/filter-store";
-import { archivedInboxLookupOptions, inboxKeys } from "@multica/core/inbox/queries";
+import { archivedInboxLookupOptions, inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
-import { onInboxIssueDeleted, patchInboxIssueProjection } from "@multica/core/inbox/ws-updaters";
+import { onInboxIssueDeleted, onInboxListsInvalidate, patchInboxIssueProjection } from "@multica/core/inbox/ws-updaters";
 import type { ArchivedInboxPage } from "@multica/core/types/inbox";
 import type { InboxItem } from "@multica/core/types";
+import { dismissInboxUndo } from "./inbox-undo-toast";
+import { useArchiveInboxWithUndo, useLeaveInboxRow } from "./use-leave-inbox-row";
 import { InboxPage } from "./inbox-page";
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 let workspaceId = "workspace-1";
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => workspaceId }));
 vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
@@ -37,15 +40,37 @@ vi.mock("../../issues/components/issue-detail", () => ({
 const replace = vi.fn();
 const push = vi.fn();
 let searchParams = new URLSearchParams();
+let onNavigate: ((path: string) => void) | null = null;
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ searchParams, replace, push }),
+  useNavigation: () => ({
+    searchParams,
+    replace: (path: string) => {
+      replace(path);
+      onNavigate?.(path);
+    },
+    push: (path: string) => {
+      push(path);
+      onNavigate?.(path);
+    },
+  }),
   useReportNavigating: () => {},
 }));
 vi.mock("@multica/ui/hooks/use-mobile", () => ({ useIsCompact: () => true }));
 vi.mock("./inbox-list", () => ({
-  InboxList: ({ items, onSelect }: { items: InboxItem[]; onSelect: (item: InboxItem) => void }) => (
+  InboxList: ({
+    items,
+    onSelect,
+    onAction,
+  }: {
+    items: InboxItem[];
+    onSelect: (item: InboxItem) => void;
+    onAction: (id: string) => void;
+  }) => (
     <div>{items.map((row) => (
-      <button key={row.id} data-read={row.read} onClick={() => onSelect(row)}>{row.id}</button>
+      <div key={row.id}>
+        <button data-read={row.read} onClick={() => onSelect(row)}>{row.id}</button>
+        <button onClick={() => onAction(row.id)}>archive:{row.id}</button>
+      </div>
     ))}</div>
   ),
 }));
@@ -86,14 +111,17 @@ beforeEach(() => {
     mutations: { retry: false },
   } });
   searchParams = new URLSearchParams();
+  onNavigate = null;
   replace.mockClear();
   push.mockClear();
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
   detailUnmounted.mockClear();
   filterMenuUnmounted.mockClear();
   useInboxFilterStore.setState({ filtersByWorkspace: {} });
   useInboxFilterStore.getState().toggleUnreadOnly("workspace-1");
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { dismissInboxUndo(); onNavigate = null; cleanup(); qc.clear(); });
 
 function renderPage() {
   return render(<QueryClientProvider client={qc}><InboxPage /></QueryClientProvider>);
@@ -417,5 +445,213 @@ it("lets the open notification go once its issue is deleted, rather than keep it
   await act(async () => { await onInboxIssueDeleted(qc, "workspace-1", "issue-a"); });
   await waitFor(() => expect(screen.queryByTestId("detail")).not.toBeInTheDocument());
   expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+});
+
+function DisabledInboxObserver() {
+  useQuery({ ...inboxListOptions("workspace-1"), enabled: false });
+  return null;
+}
+
+function renderRoutedInboxPage(
+  initialUrl: string,
+  {
+    withDisabledObserver = false,
+    archiveTarget,
+  }: {
+    withDisabledObserver?: boolean;
+    archiveTarget?: { item: InboxItem; next: InboxItem | null };
+  } = {},
+) {
+  let setRoute!: (url: string) => void;
+  let currentUrl = initialUrl;
+
+  function ArchiveControls() {
+    const archiveWithUndo = useArchiveInboxWithUndo();
+    const leave = useLeaveInboxRow();
+    if (!archiveTarget) return null;
+    const key = archiveTarget.item.issue_id ?? archiveTarget.item.id;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          void archiveWithUndo(archiveTarget.item.id, key, {
+            returnHref: `/acme/inbox?issue=${key}`,
+          });
+          leave(key, archiveTarget.next);
+        }}
+      >
+        Archive open item
+      </button>
+    );
+  }
+
+  function Harness() {
+    const [url, setUrl] = useState(initialUrl);
+    setRoute = setUrl;
+    currentUrl = url;
+    const [pathname, search = ""] = url.split("?");
+    searchParams = new URLSearchParams(search);
+    onNavigate = (nextUrl: string) => setUrl(nextUrl);
+    return (
+      <QueryClientProvider client={qc}>
+        {withDisabledObserver && <DisabledInboxObserver />}
+        {pathname === "/acme/inbox" ? (
+          <>
+            <ArchiveControls />
+            <InboxPage />
+          </>
+        ) : (
+          <div data-testid="other-page">{pathname}</div>
+        )}
+      </QueryClientProvider>
+    );
+  }
+  const view = render(<Harness />);
+  return {
+    ...view,
+    navigate: (url: string) => act(() => setRoute(url)),
+    currentUrl: () => currentUrl,
+  };
+}
+
+it("stays in Inbox and selects A on Undo even when onInboxListsInvalidate replaces an in-flight list refresh", async () => {
+  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {}, lastResolvedKeyByWorkspace: {} });
+  const itemA = item({ id: "inbox-a", issue_id: "issue-a", read: true, created_at: "2026-06-15T09:00:00Z" });
+  const itemB = item({ id: "inbox-b", issue_id: "issue-b", read: true, created_at: "2026-06-15T08:00:00Z" });
+  let serverRows = [itemA, itemB];
+  const pendingFetches: Array<ReturnType<typeof deferred<InboxItem[]>>> = [];
+  let holdListFetches = false;
+
+  const listInbox = vi.fn(() => {
+    if (holdListFetches) {
+      const next = deferred<InboxItem[]>();
+      pendingFetches.push(next);
+      return next.promise;
+    }
+    return Promise.resolve([...serverRows]);
+  });
+  setApiInstance({
+    listInbox,
+    archiveInbox: vi.fn(async () => {
+      serverRows = [itemB];
+      return { ...itemA, archived: true };
+    }),
+    unarchiveInbox: vi.fn(async () => {
+      serverRows = [itemA, itemB];
+      return { ...itemA, archived: false };
+    }),
+    markInboxRead: vi.fn(async (id: string) => (id === "inbox-a" ? itemA : itemB)),
+    getInboxUnreadSummary: vi.fn(async () => []),
+  } as unknown as ApiClient);
+
+  const view = renderRoutedInboxPage("/acme/inbox?issue=issue-a", {
+    archiveTarget: { item: itemA, next: itemB },
+  });
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-a");
+
+  // Archive A -> advances to B and settles list to [B].
+  fireEvent.click(screen.getByRole("button", { name: "Archive open item" }));
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-b");
+  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("workspace-1"))).toEqual([itemB]));
+
+  // Hold subsequent list fetches so Undo's refresh stays in flight when WS invalidates.
+  holdListFetches = true;
+  push.mockClear();
+  replace.mockClear();
+
+  const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as {
+    action: { onClick: () => void };
+  };
+  act(() => undo.action.onClick());
+
+  // Wait until Undo's refresh fetch #1 is on the wire (after unarchive succeeds).
+  await waitFor(() => expect(pendingFetches.length).toBeGreaterThanOrEqual(1));
+  expect(push).not.toHaveBeenCalled();
+
+  // Trigger WS `inbox:unarchived` -> cancels fetch #1 and starts replacement fetch #2.
+  const countBeforeWs = pendingFetches.length;
+  act(() => {
+    void onInboxListsInvalidate(qc, "workspace-1");
+  });
+  await waitFor(() => expect(pendingFetches.length).toBeGreaterThan(countBeforeWs));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Must NOT navigate back while the replacement fetch is still pending.
+  expect(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-a");
+  expect(view.currentUrl()).toBe("/acme/inbox?issue=issue-b");
+
+  // Complete the replacement fetch with A restored -> now returns to A and stays in Inbox.
+  await act(async () => {
+    pendingFetches.at(-1)!.resolve([itemA, itemB]);
+  });
+
+  await waitFor(() => expect(view.currentUrl()).toBe("/acme/inbox?issue=issue-a"));
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-a");
+  expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-a");
+});
+
+it("stays in Inbox and selects A on Undo after leaving Inbox while a disabled observer remains mounted", async () => {
+  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {}, lastResolvedKeyByWorkspace: {} });
+  const itemA = item({ id: "inbox-a", issue_id: "issue-a", read: true, created_at: "2026-06-15T09:00:00Z" });
+  const itemB = item({ id: "inbox-b", issue_id: "issue-b", read: true, created_at: "2026-06-15T08:00:00Z" });
+  let serverRows = [itemA, itemB];
+
+  const listInbox = vi.fn(async () => [...serverRows]);
+  setApiInstance({
+    listInbox,
+    archiveInbox: vi.fn(async () => {
+      serverRows = [itemB];
+      return { ...itemA, archived: true };
+    }),
+    unarchiveInbox: vi.fn(async () => {
+      serverRows = [itemA, itemB];
+      return { ...itemA, archived: false };
+    }),
+    markInboxRead: vi.fn(async (id: string) => (id === "inbox-a" ? itemA : itemB)),
+    getInboxUnreadSummary: vi.fn(async () => []),
+  } as unknown as ApiClient);
+
+  const view = renderRoutedInboxPage("/acme/inbox?issue=issue-a", {
+    withDisabledObserver: true,
+    archiveTarget: { item: itemA, next: itemB },
+  });
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-a");
+
+  // Archive A -> advances to B and settles list to [B].
+  fireEvent.click(screen.getByRole("button", { name: "Archive open item" }));
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-b");
+  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("workspace-1"))).toEqual([itemB]));
+
+  // Navigate away from Inbox, unmounting InboxPage while DisabledInboxObserver stays mounted.
+  view.navigate("/acme/projects");
+  expect(await screen.findByTestId("other-page")).toHaveTextContent("/acme/projects");
+
+  const query = qc.getQueryCache().find({ queryKey: inboxKeys.list("workspace-1"), exact: true });
+  expect(query?.getObserversCount()).toBeGreaterThan(0);
+  expect(query?.isActive()).toBe(false);
+
+  listInbox.mockClear();
+  push.mockClear();
+  replace.mockClear();
+
+  const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as {
+    action: { onClick: () => void };
+  };
+  await act(async () => undo.action.onClick());
+
+  await waitFor(() => expect(view.currentUrl()).toBe("/acme/inbox?issue=issue-a"));
+  const pushOrder = push.mock.invocationCallOrder[0]!;
+  const fetchesBeforePush = listInbox.mock.invocationCallOrder.filter((order) => order < pushOrder);
+  expect(fetchesBeforePush).toHaveLength(1);
+  expect(await screen.findByTestId("detail")).toHaveTextContent("issue-a");
+  expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-a");
 });
 

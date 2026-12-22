@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Cloud, Loader2, Lock, Search } from "@multica/ui/icons";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -131,7 +132,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("mine")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "mine"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -143,7 +144,7 @@ export function RuntimePicker({
               onClick={() => handleFilterChange("all")}
               className={`rounded-xs px-2 py-0.5 text-caption font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                 filter === "all"
-                  ? "bg-background text-foreground shadow-sm"
+                  ? "bg-background text-foreground shadow-surface"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -165,7 +166,7 @@ export function RuntimePicker({
           className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 mt-1.5 text-left text-body transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
         >
           {runtimesLoading ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
           ) : selectedRuntime ? (
             <ProviderLogo
               provider={selectedRuntime.provider}
@@ -186,9 +187,9 @@ export function RuntimePicker({
                       : t(($) => $.create_dialog.runtime_none)}
               </span>
               {selectedRuntime?.runtime_mode === "cloud" && (
-                <span className="shrink-0 rounded-xs bg-info/10 px-1.5 py-0.5 text-caption font-medium text-info">
+                <Badge variant="info" size="sm">
                   {t(($) => $.create_dialog.runtime_cloud_badge)}
-                </span>
+                </Badge>
               )}
             </div>
             {selectedRuntime && (
@@ -279,15 +280,15 @@ export function RuntimePicker({
                                 {runtimeRowLabel(device, machine.title)}
                               </span>
                               {device.runtime_mode === "cloud" && (
-                                <span className="shrink-0 rounded-xs bg-info/10 px-1.5 py-0.5 text-caption font-medium text-info">
+                                <Badge variant="info" size="sm">
                                   {t(($) => $.create_dialog.runtime_cloud_badge)}
-                                </span>
+                                </Badge>
                               )}
                               {disabled && (
-                                <span className="shrink-0 inline-flex items-center gap-1 rounded-xs bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
+                                <Badge variant="neutral" size="sm">
                                   <Lock className="h-3 w-3" />
                                   {t(($) => $.create_dialog.runtime_private_badge)}
-                                </span>
+                                </Badge>
                               )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-1 text-caption text-muted-foreground">
