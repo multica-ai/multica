@@ -17,6 +17,8 @@ const navState = vi.hoisted(() => ({
   stuckCount: 0,
   inboxUnread: 0,
   quotaTone: "none" as "none" | "healthy" | "warning",
+  globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
+  isActivePinnedRoute: false,
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -211,6 +213,31 @@ vi.mock("../docs/components/doc-tree", () => ({
   DocTree: () => <div data-testid="compact-doc-tree">DocTree</div>,
 }));
 
+vi.mock("../issues/actions", () => ({
+  IssueContextMenuProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("./panels/pinned-section", () => ({
+  usePanelPins: () => ({
+    visible: navState.globalPins,
+    displayed: navState.globalPins,
+    expanded: false,
+    limit: 5,
+    isActivePinnedRoute: navState.isActivePinnedRoute,
+    isPinActive: () => navState.isActivePinnedRoute,
+    setExpanded: vi.fn(),
+    setLocalPinned: vi.fn(),
+    isDraggingRef: { current: false },
+    viewPins: [],
+  }),
+  PinnedSection: ({ pins }: { pins: { visible: Array<{ id: string }> } }) =>
+    pins.visible.length > 0 ? (
+      <section data-pinned-section="" aria-label="Pinned">
+        Pinned items ({pins.visible.length})
+      </section>
+    ) : null,
+}));
+
 vi.mock("../navigation", () => ({
   useNavigation: () => ({
     pathname: navState.pathname,
@@ -235,6 +262,7 @@ vi.mock("./account-menu", () => ({
 
 vi.mock("./global-actions", () => ({
   NewIssueButton: () => <button type="button" data-testid="new-issue-btn">New</button>,
+  SearchButton: () => <button type="button" data-testid="search-btn" data-action="search">Search</button>,
 }));
 
 vi.mock("./realtime-status", () => ({
@@ -321,7 +349,52 @@ describe("V1Sidebar", () => {
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
     navState.quotaTone = "none";
+    navState.globalPins = [];
+    navState.isActivePinnedRoute = false;
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+  });
+
+  it("does not duplicate active highlight in Projects or Workbench when the active route is already lit in Pinned", async () => {
+    navState.pathname = "/acme/projects/p-1";
+    navState.globalPins = [{ id: "pin-p1", item_type: "project", item_id: "p-1" }];
+    navState.isActivePinnedRoute = true;
+    const { unmount } = renderV1Sidebar();
+    const projectLink = (await screen.findByText("Multica 1.0")).closest("a");
+    expect(projectLink).not.toHaveAttribute("aria-current", "page");
+    unmount();
+
+    navState.pathname = "/acme/issues/ACM-1";
+    navState.globalPins = [{ id: "pin-i1", item_type: "issue", item_id: "iss-1" }];
+    navState.isActivePinnedRoute = true;
+    renderV1Sidebar();
+    await screen.findByText("JSquad");
+    const issuesLink = screen.getByText("Issues").closest("a");
+    expect(issuesLink).not.toHaveAttribute("aria-current", "page");
+  });
+
+  it("renders global Pinned section above Agents when pins exist and hides it when empty", async () => {
+    const emptyRender = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(emptyRender.container.querySelector("[data-pinned-section]")).toBeNull();
+    emptyRender.unmount();
+
+    navState.globalPins = [{ id: "pin-1", item_type: "issue", item_id: "iss-1" }];
+    const { container } = renderV1Sidebar();
+    await screen.findByText("JSquad");
+
+    const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
+      el.getAttribute("aria-label"),
+    );
+    expect(scrollSections).toEqual(["Pinned", "Agents", "Projects"]);
+  });
+
+  it("supports drag-to-reorder on Agents and Projects without redundant per-group pin buttons", async () => {
+    const { container } = renderV1Sidebar();
+    const jsquadRow = (await screen.findByText("JSquad")).closest("li");
+    const projectRow = screen.getByText("Multica 1.0").closest("li");
+    expect(jsquadRow).toHaveAttribute("aria-roledescription", "sortable");
+    expect(projectRow).toHaveAttribute("aria-roledescription", "sortable");
+    expect(container.querySelector('button[aria-label*="Pin to sidebar"]')).toBeNull();
   });
 
   it("renders Agents (with Squads merged) above Projects in scroll nav and pins Workbench outside scroll nav (2B)", async () => {
@@ -370,6 +443,18 @@ describe("V1Sidebar", () => {
     expect(opsSquadLink).not.toHaveAttribute("aria-current", "page");
   });
 
+  it.each(["side", "main"])("keeps the same agent selected in both sidebar modes on a %s link", async (intent) => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams(`${intent}=ag-1`);
+    const { container } = renderV1Sidebar();
+    const expanded = (await screen.findByText("Lambda")).closest("a");
+    const rail = container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Lambda"]');
+    for (const link of [expanded, rail]) {
+      expect(link).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+      expect(link).toHaveAttribute("aria-current", "page");
+    }
+  });
+
   it("highlights only the active squad when viewing a squad route", async () => {
     navState.pathname = "/acme/squads/sq-2";
     renderV1Sidebar();
@@ -383,27 +468,40 @@ describe("V1Sidebar", () => {
     expect(leaderLink).not.toHaveAttribute("aria-current", "page");
   });
 
-  it("surfaces on-demand runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
+  it("surfaces a dismissible runtime anomaly pill linking to Runtimes only when tasks are stuck", async () => {
     navState.stuckCount = 2;
     const { container } = renderV1Sidebar();
 
     const pill = await screen.findByText(/2 runs waiting on an offline runtime/i);
     expect(pill.closest("a")).toHaveAttribute("href", "/acme/runtimes");
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
+
+    // Clicking the dismiss button closes the runtime anomaly banner cleanly
+    const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;
+    expect(dismissBtn).not.toBeNull();
+    fireEvent.click(dismissBtn);
+    expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
   });
 
-  it("exposes pull-on-demand quota trigger when healthy and surfaces anomaly pill when quota is limited", async () => {
-    navState.quotaTone = "healthy";
-    const healthy = renderV1Sidebar();
-    await screen.findByText("JSquad");
-    expect(healthy.container.querySelector('[data-slot="runtime-quota-trigger"]')).not.toBeNull();
-    expect(healthy.container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
-    healthy.unmount();
-
+  it("places Search beside New Issue in the header and consolidates Account + Runtimes + Usage + Quota + Settings in one bottom dock row", async () => {
     navState.quotaTone = "warning";
-    const limited = renderV1Sidebar();
-    expect(await screen.findByText("Runtime quota low")).toBeInTheDocument();
-    expect(limited.container.querySelector('[data-slot="v1-quota-anomaly"]')).not.toBeNull();
+    const { container } = renderV1Sidebar();
+    await screen.findByText("JSquad");
+
+    // Search sits inline beside New Issue in the workspace header
+    expect(screen.getByTestId("search-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("new-issue-btn")).toBeInTheDocument();
+
+    // Bottom dock holds Account + Runtimes + Usage + Quota + Settings in one row
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(dock).not.toBeNull();
+    expect(dock.querySelector('[data-testid="account-menu"]')).not.toBeNull();
+    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toHaveAttribute("href", "/acme/runtimes");
+    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toHaveAttribute("href", "/acme/usage");
+    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
+    expect(dock.querySelectorAll('[data-slot="runtime-quota-trigger"]')).toHaveLength(1);
+    expect(container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
+    expect(screen.queryByText("Runtime quota low")).toBeNull();
   });
 
   it("restricts guests to Inbox, Shared Projects, Issues, and Personal Settings", async () => {
@@ -417,6 +515,10 @@ describe("V1Sidebar", () => {
     expect(screen.queryByText("Automation")).toBeNull();
     expect(screen.queryByText("Docs")).toBeNull();
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
+    const dock = container.querySelector('[data-slot="v1-bottom-dock"]')!;
+    expect(dock.querySelector('[data-slot="v1-runtimes-entry"]')).toBeNull();
+    expect(dock.querySelector('[data-slot="v1-usage-entry"]')).toBeNull();
+    expect(dock.querySelector('[data-slot="v1-settings-entry"]')).toHaveAttribute("href", "/acme/settings");
   });
 
   it("transforms in place into the Settings sidebar on consolidated infrastructure routes (3A)", async () => {

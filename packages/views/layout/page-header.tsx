@@ -65,19 +65,16 @@ export function CollapsedNavTrigger() {
   const shell = useAppShell();
   const v1Enabled = shell?.v1Enabled ?? false;
   if (!sidebar || sidebar.hasExternalTrigger) return null;
-  // Under Multica 1.0 the single outer V1Sidebar owns navigation for every
-  // route, so the trigger appears whenever that sidebar is collapsed.
-  const collapsed = v1Enabled
-    ? sidebar.state === "collapsed"
-    : shell
-      ? shell.hasPanel
-        ? sidebar.state === "collapsed"
-        : shell.listCollapsed
-      : false;
+  // Under Multica 1.0 the single outer V1Sidebar collapses into a compact icon
+  // rail (>= 901px) that keeps its own SidebarTrigger on screen, so page
+  // headers only need a fallback trigger below the compact breakpoint.
+  const collapsed = shell
+    ? shell.hasPanel
+      ? sidebar.state === "collapsed"
+      : shell.listCollapsed
+    : false;
   const className = v1Enabled
-    ? collapsed
-      ? undefined
-      : "min-[901px]:hidden"
+    ? "min-[901px]:hidden"
     : shell
       ? collapsed
         ? undefined

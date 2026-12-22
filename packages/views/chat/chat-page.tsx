@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, PanelLeft, Plus } from "@multica/ui/icons";
+import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -360,7 +360,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
       className="text-muted-foreground"
       onClick={() => setV1HistoryOpen((open) => !open)}
     >
-      <PanelLeft className="h-4 w-4" />
+      <History className="h-4 w-4" />
     </IconButton>
   ) : null;
 
@@ -539,7 +539,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     <div className="flex min-h-0 flex-1">
       <ListColumn
         collapsed={effectiveListCollapsed}
-        width="list"
+        width="chat"
         onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
       >
         {listHeader}

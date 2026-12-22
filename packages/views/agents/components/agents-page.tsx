@@ -36,11 +36,8 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import {
   agentListOptions,
   memberListOptions,
-  squadListOptions,
 } from "@multica/core/workspace/queries";
-import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
-import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -49,11 +46,9 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import { AppLink, useNavigation } from "../../navigation";
+import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
-import { useAppShell } from "../../layout/app-shell-context";
-import { PAGE_GUTTER } from "../../layout/page-header";
 import {
   CollectionCreateButton,
   CollectionNoMatches,
@@ -393,92 +388,12 @@ function LastActiveCell({ row }: { row: AgentListRow }) {
 
 // Page
 
-function V1MergedSquadsStrip({
-  wsId,
-  search,
-}: {
-  wsId: string;
-  search: string;
-}) {
-  const { t: tLayout } = useT("layout");
-  const paths = useWorkspacePaths();
-  const { data: squads = [] } = useQuery(squadListOptions(wsId));
-
-  const matchingSquads = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return squads.filter((squad) => {
-      if (squad.archived_at) return false;
-      if (!q) return true;
-      return (
-        squad.name.toLowerCase().includes(q) ||
-        matchesPinyin(squad.name, q) ||
-        (!!squad.description &&
-          (squad.description.toLowerCase().includes(q) ||
-            matchesPinyin(squad.description, q)))
-      );
-    });
-  }, [squads, search]);
-
-  if (matchingSquads.length === 0) return null;
-
-  return (
-    <section
-      aria-label={tLayout(($) => $.nav.squads)}
-      data-slot="v1-merged-squads"
-      className={`shrink-0 border-b border-border/60 py-2.5 ${PAGE_GUTTER}`}
-    >
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-micro font-medium text-muted-foreground">
-          {tLayout(($) => $.nav.squads)}
-        </span>
-        <AppLink
-          href={paths.squads()}
-          className="text-micro text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {matchingSquads.length}
-        </AppLink>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {matchingSquads.map((squad) => {
-          const initials = squad.name
-            .split(" ")
-            .map((w) => w[0])
-            .join("")
-            .toUpperCase()
-            .slice(0, 2);
-          return (
-            <AppLink
-              key={squad.id}
-              href={paths.squadDetail(squad.id)}
-              className="inline-flex h-8 max-w-64 items-center gap-2 rounded-lg bg-surface px-2.5 text-label text-foreground ring-1 ring-surface-border transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-            >
-              <ActorAvatarBase
-                name={squad.name}
-                initials={initials}
-                avatarUrl={resolvePublicFileUrl(squad.avatar_url)}
-                isSquad
-                size="xs"
-                className="shrink-0"
-              />
-              <span className="min-w-0 truncate font-medium">{squad.name}</span>
-              <span className="shrink-0 rounded-sm bg-muted px-1.5 py-[1px] text-micro text-muted-foreground">
-                {tLayout(($) => $.v1.squad_badge)}
-              </span>
-            </AppLink>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const currentUser = useAuthStore((s) => s.user);
 
   const {
@@ -753,10 +668,6 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     onDirectionChange: setSortDirection,
   };
 
-  const showMergedSquads =
-    v1Enabled &&
-    navigation.searchParams.get("tab") !== "agents" &&
-    scope !== "archived";
   const showEmpty = !listError && !isLoading && agents.length === 0;
   const hasNarrowing =
     countActiveFilterDimensions(filters) > 0 || search.trim() !== "";
@@ -858,38 +769,35 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           }
         />
       ) : (
-        <>
-          {showMergedSquads ? <V1MergedSquadsStrip wsId={wsId} search={search} /> : null}
-          <CollectionList
-            label={scopeTitles[scope]}
-            columns={columns}
-            hiddenColumns={hiddenColumns}
-            rows={rows}
-            loading={isLoading || !listReady}
-            getRowId={(row) => row.agent.id}
-            getRowHref={(row) => paths.agentDetail(row.agent.id)}
-            getRowTitle={(row) => row.agent.name}
-            rowMenu={(row) => (
-              <AgentRowActions
-                agent={row.agent}
-                presence={row.presence}
-                canManage={row.canManage}
-                duplicateHref={duplicateHref(row.agent)}
-              />
-            )}
-            sort={sort}
-            selection={{ selectedIds, onChange: setSelectedIds }}
-            empty={
-              <CollectionNoMatches
-                title={t(($) => $.no_matches.title)}
-                description={noMatchText}
-                onReset={resetNarrowing}
-                hasFilters={countActiveFilterDimensions(filters) > 0}
-                hasSearch={search.trim() !== ""}
-              />
-            }
-          />
-        </>
+        <CollectionList
+          label={scopeTitles[scope]}
+          columns={columns}
+          hiddenColumns={hiddenColumns}
+          rows={rows}
+          loading={isLoading || !listReady}
+          getRowId={(row) => row.agent.id}
+          getRowHref={(row) => paths.agentDetail(row.agent.id)}
+          getRowTitle={(row) => row.agent.name}
+          rowMenu={(row) => (
+            <AgentRowActions
+              agent={row.agent}
+              presence={row.presence}
+              canManage={row.canManage}
+              duplicateHref={duplicateHref(row.agent)}
+            />
+          )}
+          sort={sort}
+          selection={{ selectedIds, onChange: setSelectedIds }}
+          empty={
+            <CollectionNoMatches
+              title={t(($) => $.no_matches.title)}
+              description={noMatchText}
+              onReset={resetNarrowing}
+              hasFilters={countActiveFilterDimensions(filters) > 0}
+              hasSearch={search.trim() !== ""}
+            />
+          }
+        />
       )}
 
       <AgentBatchToolbar

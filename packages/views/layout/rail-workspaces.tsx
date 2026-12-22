@@ -176,9 +176,10 @@ export function RailWorkspaces({
         {variant === "row" ? (
           <DropdownMenuTrigger
             aria-label={label}
+            title={current.name}
             onContextMenu={tileMenu.openAtPointer}
             className={cn(
-              "relative flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-nav-item px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-nav-item px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
               className,
             )}
           >
@@ -194,10 +195,10 @@ export function RailWorkspaces({
                 <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
               )}
             </span>
-            <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
+            <span className="min-w-0 truncate text-body font-medium text-foreground">
               {current.name}
             </span>
-            <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
           </DropdownMenuTrigger>
         ) : (
           <TooltipHint label={current.name} side="right">

@@ -333,13 +333,10 @@ export function RuntimeQuotaStatus({
   /**
    * - `rail`: monochrome icon button in the legacy AppRail.
    * - `v1-inline`: quiet monochrome icon button beside Settings in V1Sidebar.
-   * - `v1-anomaly`: on-demand warning/critical pill rendered only when an online
-   *   runtime window is approaching or at its rate limit.
    */
-  variant?: "rail" | "v1-inline" | "v1-anomaly";
+  variant?: "rail" | "v1-inline";
 }) {
   const { t } = useT("runtimes");
-  const { t: tLayout } = useT("layout");
   const timeAgo = useTimeAgo();
   const wsPaths = useWorkspacePaths();
   const { push } = useNavigation();
@@ -375,17 +372,6 @@ export function RuntimeQuotaStatus({
   const totalCount = partitioned.myOnline.length + othersCount;
   if (totalCount === 0) return null;
 
-  const onlineEntries = [...partitioned.myOnline, ...partitioned.shared.filter((e) => e.online)];
-  const urgentEntry = onlineEntries.find(
-    (entry) =>
-      entry.tightest &&
-      !entry.tightest.hasReset &&
-      (entry.tightest.limited ||
-        entry.tightest.tone === "critical" ||
-        entry.tightest.tone === "warning"),
-  );
-  if (variant === "v1-anomaly" && !urgentEntry) return null;
-
   const showTabs = partitioned.myOnline.length > 0 && othersCount > 0;
   const activeTab: QuotaTab = !showTabs
     ? partitioned.myOnline.length > 0
@@ -407,8 +393,6 @@ export function RuntimeQuotaStatus({
   };
 
   const triggerLabel = t(($) => $.rate_limits.rail_trigger);
-  const isCritical =
-    urgentEntry?.tightest?.limited || urgentEntry?.tightest?.tone === "critical";
 
   return (
     <Popover
@@ -418,38 +402,19 @@ export function RuntimeQuotaStatus({
         if (!isOpen) setSelectedTab(null);
       }}
     >
-      {variant === "v1-anomaly" ? (
+      <TooltipHint label={triggerLabel} side={variant === "v1-inline" ? "top" : "right"} delay={tooltipDelay}>
         <PopoverTrigger
-          data-slot="v1-quota-anomaly"
+          data-slot="runtime-quota-trigger"
           aria-label={triggerLabel}
-          className={cn(
-            "flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-caption font-medium transition-colors outline-none hover:brightness-95 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-            isCritical
-              ? "bg-destructive/10 text-destructive"
-              : "bg-warning-soft text-warning",
-          )}
+          className={
+            variant === "v1-inline"
+              ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground [&_svg]:size-[15px]"
+              : RAIL_ICON_BUTTON_CLASS
+          }
         >
-          <Gauge aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">
-            {tLayout(($) => $.v1.quota_attention)}
-          </span>
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          <Gauge aria-hidden="true" />
         </PopoverTrigger>
-      ) : (
-        <TooltipHint label={triggerLabel} side={variant === "v1-inline" ? "top" : "right"} delay={tooltipDelay}>
-          <PopoverTrigger
-            data-slot="runtime-quota-trigger"
-            aria-label={triggerLabel}
-            className={
-              variant === "v1-inline"
-                ? "inline-flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-nav-item text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-[15px]"
-                : RAIL_ICON_BUTTON_CLASS
-            }
-          >
-            <Gauge aria-hidden="true" />
-          </PopoverTrigger>
-        </TooltipHint>
-      )}
+      </TooltipHint>
 
       <PopoverContent
         side="right"

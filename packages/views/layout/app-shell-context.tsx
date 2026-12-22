@@ -1,7 +1,21 @@
 "use client";
 
-import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { spaceForPath, type AppSpaceId } from "@multica/core/paths";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  spaceForPath,
+  useCurrentWorkspace,
+  type AppSpaceId,
+} from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { useNavigation } from "../navigation";
 
@@ -52,6 +66,24 @@ interface AppShellContextValue {
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
+const V1DocsTreeVisibleContext = createContext(false);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function V1DocsTreeGuestProbe({
+  onVisibleChange,
+}: {
+  onVisibleChange: (visible: boolean) => void;
+}) {
+  const workspace = useCurrentWorkspace();
+  const guest = useIsGuest(workspace?.id);
+  const visible = Boolean(workspace) && !guest;
+  useIsomorphicLayoutEffect(() => {
+    onVisibleChange(visible);
+  }, [onVisibleChange, visible]);
+  return null;
+}
 
 export function AppShellProvider({
   renderedPathname,
@@ -189,12 +221,36 @@ export function AppShellProvider({
     ],
   );
 
-  return <AppShellContext.Provider value={value}>{children}</AppShellContext.Provider>;
+  const docsTreeCandidate =
+    v1Enabled && space === "docs" && !isCompact && Boolean(workspaceSlug);
+  const [docsTreeAllowed, setDocsTreeAllowed] = useState(false);
+  const docsTreeVisible = docsTreeCandidate && docsTreeAllowed;
+
+  return (
+    <AppShellContext.Provider value={value}>
+      {docsTreeCandidate && (
+        <V1DocsTreeGuestProbe onVisibleChange={setDocsTreeAllowed} />
+      )}
+      <V1DocsTreeVisibleContext.Provider value={docsTreeVisible}>
+        {children}
+      </V1DocsTreeVisibleContext.Provider>
+    </AppShellContext.Provider>
+  );
 }
 
 /** Null outside the dashboard shell (standalone pages, isolated tests). */
 export function useAppShell(): AppShellContextValue | null {
   return use(AppShellContext);
+}
+
+/**
+ * True when the Multica 1.0 shell is showing the docked Docs tree column
+ * beside the current Docs page (`> 900px`, non-guest, on `/docs*`).
+ * Returns false outside a `v1Enabled` AppShellProvider without touching
+ * sidebar or auth contexts so standalone Docs views/tests stay decoupled.
+ */
+export function useV1DocsTreeVisible(): boolean {
+  return use(V1DocsTreeVisibleContext);
 }
 
 /**

@@ -1,29 +1,11 @@
 "use client";
 
-import { paths, useCurrentWorkspace, useWorkspaceSlug } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
-import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { DocTree } from "../docs/components/doc-tree";
-import { useNavigation } from "../navigation";
-import { useAppShell } from "./app-shell-context";
+import { useV1DocsTreeVisible } from "./app-shell-context";
 import { ListColumn } from "./list-column";
-import { isPathWithin } from "./panel-nav";
+import { CollapsedNavTrigger } from "./page-header";
 
-/**
- * True when the Multica 1.0 shell is showing the docked Docs tree column
- * beside the current Docs page (`> 900px`, non-guest, on `/docs*`).
- * Reads the nullable workspace slug so it never throws while a desktop
- * window boots or after the last workspace is deleted.
- */
-export function useV1DocsTreeVisible(): boolean {
-  const shell = useAppShell();
-  const { isCompact } = useSidebar();
-  const slug = useWorkspaceSlug();
-  const { pathname } = useNavigation();
-  const guest = useIsGuest(useCurrentWorkspace()?.id);
-  if (!shell?.v1Enabled || guest || isCompact || !slug) return false;
-  return isPathWithin(pathname, paths.workspace(slug).docs());
-}
+export { useV1DocsTreeVisible };
 
 /**
  * Restores the existing `DocTree` (drag-and-drop reordering, folder CRUD,
@@ -35,11 +17,11 @@ export function V1DocsTreeColumn() {
   if (!visible) return null;
   return (
     <ListColumn
-      width="nav"
+      width="docs"
       onToggle={null}
       className="hidden min-[901px]:flex"
     >
-      <DocTree />
+      <DocTree leading={<CollapsedNavTrigger />} />
     </ListColumn>
   );
 }

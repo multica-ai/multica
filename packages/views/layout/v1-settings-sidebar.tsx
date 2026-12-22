@@ -12,6 +12,7 @@ import {
   Search,
   X,
 } from "@multica/ui/icons";
+import { SidebarTrigger } from "@multica/ui/components/ui/sidebar";
 import { useAuthStore } from "@multica/core/auth";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -20,7 +21,9 @@ import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { memberListOptions, skillListOptions } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { buildAppDirectory } from "../apps/lib/directory";
+import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useComposioAvailable } from "../common/use-composio-available";
+import { useAppShell } from "./app-shell-context";
 import { useViewerAppsOverview } from "../common/use-viewer-apps-overview";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -53,9 +56,14 @@ interface SettingsNavGroup {
  * the user opens Settings or any consolidated infrastructure/admin page
  * (Runtimes, Skills, Apps, Usage/Analytics). Eliminates nested double sidebars.
  */
-export function V1SettingsSidebar() {
+export function V1SettingsSidebar({
+  showCollapseButton = true,
+}: {
+  showCollapseButton?: boolean;
+} = {}) {
   const { t } = useT("layout");
   const { t: tSettings } = useT("settings");
+  const shell = useAppShell();
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const workspace = useCurrentWorkspace();
@@ -268,21 +276,36 @@ export function V1SettingsSidebar() {
 
   return (
     <div data-slot="v1-settings-sidebar" className="flex min-h-0 flex-1 flex-col">
-      <div className="px-2.5 pt-0.5 pb-2">
-        <AppLink
-          href={backHref}
-          data-slot="v1-settings-back"
-          className="mb-2 flex h-8 items-center gap-1.5 rounded-nav-item px-1.5 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-        >
-          <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
-        </AppLink>
+      <div className="px-2.5 pt-1 pb-2">
+        <div className="mb-2 flex h-8 items-center gap-1">
+          <AppLink
+            href={backHref}
+            data-slot="v1-settings-back"
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-nav-item px-2 text-body font-medium text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+          >
+            <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
+          </AppLink>
+          {showCollapseButton ? (
+            <SidebarTrigger
+              className="size-6 shrink-0 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
+              shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+              onClick={
+                shell
+                  ? (event) => {
+                      event.preventDefault();
+                      shell.toggleNav();
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+        </div>
 
         <div className="relative">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint-foreground"
-          />
+          <span className="pointer-events-none absolute top-1/2 left-2 flex size-4 -translate-y-1/2 items-center justify-center text-faint-foreground">
+            <Search aria-hidden="true" className="size-3.5" />
+          </span>
           <input
             type="search"
             value={filter}
@@ -296,7 +319,7 @@ export function V1SettingsSidebar() {
               type="button"
               onClick={() => setFilter("")}
               aria-label={tSettings(($) => $.page.search_clear)}
-              className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              className="absolute top-1/2 right-0.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -326,19 +349,21 @@ export function V1SettingsSidebar() {
                       data-mc="nav-item"
                       aria-current={item.active ? "page" : undefined}
                       className={cn(
-                        "flex h-[30px] items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                        "flex h-8 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         item.active
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                       )}
                     >
-                      <Icon
-                        aria-hidden="true"
-                        className={cn(
-                          "size-[15px] shrink-0",
-                          item.active ? "text-foreground" : "text-muted-foreground",
-                        )}
-                      />
+                      <span className="flex size-4 shrink-0 items-center justify-center">
+                        <Icon
+                          aria-hidden="true"
+                          className={cn(
+                            "size-[15px] shrink-0",
+                            item.active ? "text-foreground" : "text-muted-foreground",
+                          )}
+                        />
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
                       {isMember && item.adminOnly ? (
                         <Lock

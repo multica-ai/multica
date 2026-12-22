@@ -19,12 +19,6 @@ import {
   otherWindowWorkspaces,
 } from "./workspace-windows";
 import { parseIssueWindowPath } from "../../../shared/issue-window";
-import {
-  isDesktopV1SingleTabMode,
-  setDesktopV1SingleTabMode,
-} from "./v1-navigation-mode";
-
-export { isDesktopV1SingleTabMode, setDesktopV1SingleTabMode };
 
 function requireRuntimeAppUrl(scope: string): string {
   const runtimeConfig = window.desktopAPI.runtimeConfig;
@@ -127,10 +121,10 @@ export function routeContentLinkPath(
     if (!handOffToWorkspaceWindow(slug, path)) store.switchWorkspace(slug, path);
     return;
   }
-  if (disposition === "push" || isDesktopV1SingleTabMode()) {
+  if (disposition === "push") {
     const active = getActiveTab(store);
     if (active && active.url === path) return;
-    if (!isDesktopV1SingleTabMode() && tryRouteToPinnedNewTab(path)) return;
+    if (tryRouteToPinnedNewTab(path)) return;
     store.navigateActiveSession(path);
     return;
   }
@@ -150,7 +144,7 @@ export function routeIssueDeepLinkPath(path: string): void {
   if (slug !== store.activeWorkspaceSlug) {
     if (handOffToWorkspaceWindow(slug, path, { navigate: true })) return;
     store.switchWorkspace(slug, path);
-  } else if (!isDesktopV1SingleTabMode()) {
+  } else {
     store.openTab(path, "", { activate: true });
   }
   // Ordinary opens restore a reused tab's view. A deep link must also apply
@@ -172,7 +166,6 @@ export function routeIssueDeepLinkPath(path: string): void {
  * explicit user action, not a background cmd+click, so the focus follows.
  */
 function tryRouteToPinnedNewTab(path: string): boolean {
-  if (isDesktopV1SingleTabMode()) return false;
   const store = useTabStore.getState();
   const active = getActiveTab(store);
   if (!active?.pinned) return false;
@@ -271,13 +264,6 @@ export function DesktopNavigationProvider({
         if (slug && slug !== store.activeWorkspaceSlug) {
           if (!handOffToWorkspaceWindow(slug, path)) {
             store.switchWorkspace(slug, path);
-          }
-          return;
-        }
-        if (isDesktopV1SingleTabMode()) {
-          const active = getActiveTab(store);
-          if (!active || active.url !== path) {
-            store.navigateActiveSession(path);
           }
           return;
         }

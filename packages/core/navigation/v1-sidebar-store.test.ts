@@ -80,7 +80,7 @@ describe("v1-sidebar-store route helpers", () => {
 });
 
 describe("resolveV1SidebarAgents", () => {
-  it("merges squads into agents, caps large workspaces to the configured limit, and prioritizes pinned/running/recent", () => {
+  it("merges squads into agents, caps large workspaces to the configured limit, and honors custom drag order before running/recent", () => {
     const agents = Array.from({ length: 12 }, (_, idx) =>
       makeAgent(`a-${idx}`, `Agent ${String(idx).padStart(2, "0")}`, `2026-01-${String(idx + 1).padStart(2, "0")}T00:00:00Z`),
     );
@@ -99,7 +99,7 @@ describe("resolveV1SidebarAgents", () => {
       activeKey: null,
       prefs: {
         ...DEFAULT_V1_SIDEBAR_PREFS,
-        pinnedAgentKeys: [squadEntryKey("s-1"), agentEntryKey("a-0")],
+        agentOrder: [squadEntryKey("s-1"), agentEntryKey("a-0")],
         hiddenAgentKeys: [agentEntryKey("a-11")],
         agentLimit: 5,
       },
@@ -136,7 +136,7 @@ describe("resolveV1SidebarAgents", () => {
 });
 
 describe("resolveV1SidebarProjects", () => {
-  it("orders pinned projects first, respects limit and hidden list, and keeps open project visible", () => {
+  it("honors custom dragged project order, respects limit and hidden list, and keeps open project visible", () => {
     const projects = [
       makeProject("p-1", "Alpha", "2026-01-01T00:00:00Z"),
       makeProject("p-2", "Beta", "2026-03-01T00:00:00Z"),
@@ -150,7 +150,7 @@ describe("resolveV1SidebarProjects", () => {
       activeProjectId: "p-3",
       prefs: {
         ...DEFAULT_V1_SIDEBAR_PREFS,
-        pinnedProjectIds: ["p-1"],
+        projectOrder: ["p-1"],
         hiddenProjectIds: ["p-4"],
         projectLimit: 2,
       },
@@ -167,20 +167,29 @@ describe("useV1SidebarStore", () => {
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
   });
 
-  it("toggles pin/hide mutually exclusively and resets cleanly", () => {
+  it("persists custom drag order, removes hidden entries from custom order, and resets cleanly", () => {
     const store = useV1SidebarStore.getState();
-    store.togglePinAgent("ws-1", "agent:a-1");
-    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.pinnedAgentKeys).toEqual(["agent:a-1"]);
+    store.reorderAgents("ws-1", ["agent:a-2", "agent:a-1"]);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.agentOrder).toEqual([
+      "agent:a-2",
+      "agent:a-1",
+    ]);
 
     store.toggleHideAgent("ws-1", "agent:a-1");
-    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.pinnedAgentKeys).toEqual([]);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.agentOrder).toEqual(["agent:a-2"]);
     expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.hiddenAgentKeys).toEqual(["agent:a-1"]);
 
     store.setAgentLimit("ws-1", 8);
     expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.agentLimit).toBe(8);
 
     store.resetAgents("ws-1");
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.agentOrder).toEqual([]);
     expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.hiddenAgentKeys).toEqual([]);
     expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.agentLimit).toBe(6);
+
+    store.reorderProjects("ws-1", ["p-2", "p-1"]);
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.projectOrder).toEqual(["p-2", "p-1"]);
+    store.resetProjects("ws-1");
+    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.projectOrder).toEqual([]);
   });
 });

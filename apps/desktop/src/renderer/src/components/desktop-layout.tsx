@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-tab-history";
 import {
   SidebarProvider,
+  SidebarTrigger,
   useSidebar,
 } from "@multica/ui/components/ui/sidebar";
 import { ModalRegistry } from "@multica/views/modals/registry";
@@ -38,7 +39,6 @@ import {
   V1Sidebar,
   openCreateIssueForPath,
   useAppShell,
-  useV1DocsTreeVisible,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
@@ -53,13 +53,13 @@ import {
   type LinkClickIntent,
 } from "@multica/views/navigation";
 import { getCurrentSlug, subscribeToCurrentSlug, systemNotificationPath } from "@multica/core/platform";
-import { WindowTitleBarProvider, useDesktopUnreadBadge } from "@multica/views/platform";
+import { useDesktopUnreadBadge } from "@multica/views/platform";
 import { useT } from "@multica/views/i18n";
+import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
 } from "@/platform/navigation";
-import { setDesktopV1SingleTabMode } from "@/platform/v1-navigation-mode";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
@@ -75,7 +75,7 @@ import {
   UpdatePromptProvider,
   UpdateRailEntry,
 } from "./update-notification";
-import { WindowToolbar } from "./window-toolbar";
+import { WindowHistoryButtons, WindowToolbar } from "./window-toolbar";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
@@ -187,23 +187,19 @@ function MainCanvas({
   railMounted,
   showWorkspaceLoading,
   v1 = false,
-  v1TitleBarOverlay = false,
   leadingSlot,
-  rightPaneTitleBar,
 }: {
   children: React.ReactNode;
   railMounted: boolean;
   showWorkspaceLoading: boolean;
   v1?: boolean;
-  v1TitleBarOverlay?: boolean;
   leadingSlot?: React.ReactNode;
-  rightPaneTitleBar?: { leadingInset?: number | null } | null;
 }) {
-  const { open, isCompact } = useSidebar();
+  const { isCompact } = useSidebar();
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
-  const hugSidebar = v1 ? railMounted && open && !isCompact : railMounted && !isCompact;
+  const hugSidebar = railMounted && !isCompact;
 
   const content = (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -215,23 +211,15 @@ function MainCanvas({
     <div
       data-slot="main-canvas"
       data-mc="page"
-      data-v1-titlebar-overlay={v1 && v1TitleBarOverlay ? "true" : undefined}
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
-        v1 && "transition-[margin-left] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none",
         hugSidebar ? "ml-0" : "ml-2",
-        v1 ? "my-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
+        v1 ? "mb-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
       {leadingSlot}
-      {rightPaneTitleBar !== undefined ? (
-        <WindowTitleBarProvider value={rightPaneTitleBar}>
-          {content}
-        </WindowTitleBarProvider>
-      ) : (
-        content
-      )}
+      {content}
       {reduceMotion ? (
         showWorkspaceLoading && (
           <WorkspaceLoadingCurtain label={loadingLabel} reduceMotion />
@@ -252,52 +240,105 @@ function MainCanvas({
 }
 
 /**
- * Multica 1.0 Desktop shell (Option 1A merged-top frameless inset):
- * no tab bar, no bottom bar, no floating quick chat. Only mounted once a
- * workspace slug is resolved and `multica_v1` is enabled, so zero-workspace
- * startup and V0 workspaces never invoke V1 workspace-scoped hooks.
+ * Desktop top bar for Multica 1.0:
+ * - Left zone (`desktop-v1-top-left`) matches `--sidebar-width` when expanded
+ *   (and tracks drag-resize via `--sidebar-live-width`), placing macOS traffic
+ *   lights on the far left and `[SidebarTrigger] [Back] [Forward]` flush right
+ *   against the sidebar edge so the Tab Bar begins pixel-aligned with `MainCanvas`.
+ * - When collapsed to the 52px compact rail (or narrow <=900px drawer), the left
+ *   zone glides smoothly to the compact controls width right beside traffic lights,
+ *   keeping `[SidebarTrigger]` permanently accessible in one stable place.
  */
-function DesktopV1ShellBody({ slug }: { slug: string }) {
+const V1_TOP_CONTROLS_WIDTH = 100;
+
+function DesktopV1TopBar() {
   const { open, isCompact } = useSidebar();
-  const docsTreeVisible = useV1DocsTreeVisible();
-  const { toolbarWidth, rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
-  const sidebarExpanded = open && !isCompact;
-  const titleBar = useMemo(
-    () =>
-      !sidebarExpanded
-        ? { leadingInset: toolbarWidth }
-        : rendererOwnsTitleBar
-          ? { leadingInset: null }
-          : null,
-    [rendererOwnsTitleBar, sidebarExpanded, toolbarWidth],
-  );
-  const rightPaneTitleBar = useMemo(
-    () => (rendererOwnsTitleBar ? { leadingInset: null } : null),
-    [rendererOwnsTitleBar],
-  );
+  const shell = useAppShell();
+  const { toolbarLeadingInset, hasTitleBarOverlay } = useWindowChrome();
+  const compactControlsWidth = toolbarLeadingInset + V1_TOP_CONTROLS_WIDTH;
+  const alignToSidebar = open && !isCompact;
 
   return (
-    <>
-      {!sidebarExpanded && <WindowToolbar />}
-      <V1Sidebar
-        topBarSlot={<WindowToolbar inline />}
-        footerSlot={<UpdateRailEntry />}
-      />
-      <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
-      <div className="flex flex-1 min-w-0 flex-col">
-        <WindowTitleBarProvider value={titleBar}>
+    <header
+      data-slot="main-top-bar"
+      data-mc="tab-bar"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
+      className={cn(
+        "relative flex w-full shrink-0 items-center",
+        TOP_BAR_HEIGHT_CLASS,
+      )}
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+    >
+      <div
+        data-slot="desktop-v1-top-left"
+        data-sidebar-resize-consumer=""
+        className="flex h-full shrink-0 items-center justify-end pr-2 transition-[width,padding-left] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none"
+        style={{
+          paddingLeft: toolbarLeadingInset,
+          minWidth: compactControlsWidth,
+          width: alignToSidebar
+            ? "var(--sidebar-live-width, var(--sidebar-width))"
+            : `${compactControlsWidth}px`,
+        }}
+      >
+        <div
+          className="relative z-10 flex shrink-0 items-center gap-1"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+        >
+          <SidebarTrigger
+            className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          />
+          <WindowHistoryButtons gapClassName="gap-1" />
+        </div>
+      </div>
+      <div
+        data-slot="main-top-bar-content"
+        className="relative z-10 flex h-full min-w-0 max-w-full items-center"
+      >
+        <TabBar v1 />
+      </div>
+    </header>
+  );
+}
+
+/**
+ * Multica 1.0 Desktop shell: restores the full native top Tab Bar (traffic
+ * lights, SidebarTrigger, Back/Forward, multi-tab management) while keeping no
+ * bottom bar and no floating quick chat. Beneath the 40px top bar, `V1Sidebar`
+ * (expanded <-> 52px compact icon rail) and `V1CompactNavSheet` match Web 100%.
+ */
+function DesktopV1ShellBody({ slug }: { slug: string }) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <DesktopV1TopBar />
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <V1Sidebar
+          flushTop
+          showCollapseButton={false}
+          footerSlot={<UpdateRailEntry />}
+        />
+        <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
+        <div className="flex min-w-0 flex-1 flex-col">
           <MainCanvas
             railMounted
             showWorkspaceLoading={!slug}
             v1
-            v1TitleBarOverlay={hasTitleBarOverlay}
             leadingSlot={
               <>
                 <KeptRowsRelease />
                 <V1DocsTreeColumn />
               </>
             }
-            rightPaneTitleBar={docsTreeVisible ? rightPaneTitleBar : undefined}
           >
             <NavigationProgress />
             <WorkspaceTrialNotices />
@@ -306,9 +347,9 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
             <StarPrompt />
             <WhatsNewDeck />
           </MainCanvas>
-        </WindowTitleBarProvider>
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -421,7 +462,6 @@ function DesktopAppMenuBridge({
         );
       switch (command) {
         case "new-tab": {
-          if (isV1) return;
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;
           if (!activeSlug) return;
           const tabId = useTabStore
@@ -431,7 +471,6 @@ function DesktopAppMenuBridge({
           return;
         }
         case "reopen-closed-tab":
-          if (isV1) return;
           useTabStore.getState().reopenClosedTab();
           return;
         case "new-issue":
@@ -660,11 +699,6 @@ export function DesktopShell() {
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
   const v1Enabled = activeWorkspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
-  setDesktopV1SingleTabMode(v1Enabled);
-  useEffect(() => {
-    setDesktopV1SingleTabMode(v1Enabled);
-    return () => setDesktopV1SingleTabMode(false);
-  }, [v1Enabled]);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
 
   return (
