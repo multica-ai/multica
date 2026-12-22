@@ -22,6 +22,14 @@ const navState = vi.hoisted(() => ({
   role: "admin" as "owner" | "admin" | "member" | "guest",
   stuckCount: 0,
   inboxUnread: 0,
+  inboxItems: [] as Array<{
+    id: string;
+    issue_id: string | null;
+    read: boolean;
+    archived: boolean;
+  }>,
+  activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
+  subscribedIssueIds: [] as string[],
   quotaTone: "none" as "none" | "healthy" | "warning",
   globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
   isActivePinnedRoute: false,
@@ -149,6 +157,26 @@ vi.mock("@multica/core/permissions", () => ({
 
 vi.mock("@multica/core/inbox/queries", () => ({
   useInboxUnreadCount: () => navState.inboxUnread,
+  inboxListOptions: () => ({
+    queryKey: ["inbox-list"],
+    queryFn: async () => navState.inboxItems,
+    initialData: navState.inboxItems,
+  }),
+  snoozedInboxOptions: () => ({
+    queryKey: ["inbox-snoozed"],
+    queryFn: async () => [],
+    initialData: [],
+  }),
+  deduplicateInboxItems: <T extends { archived?: boolean }>(items: readonly T[]) =>
+    items.filter((item) => !item.archived),
+}));
+
+vi.mock("@multica/core/issues/subscribed", () => ({
+  subscribedIssueIdsOptions: () => ({
+    queryKey: ["issue-subscribed"],
+    queryFn: async () => navState.subscribedIssueIds,
+    initialData: navState.subscribedIssueIds,
+  }),
 }));
 
 vi.mock("@multica/core/inbox/use-snooze-wake", () => ({
@@ -259,6 +287,11 @@ vi.mock("@multica/core/agents", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/agents")>();
   return {
     ...actual,
+    agentTaskSnapshotOptions: () => ({
+      queryKey: ["agent-task-snapshot"],
+      queryFn: async () => navState.activeTasks,
+      initialData: navState.activeTasks,
+    }),
     workspaceWorkingAgentsOptions: () => ({
       queryKey: ["working-agents", navState.workingIssueIds],
       queryFn: async () =>
@@ -560,6 +593,9 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.role = "admin";
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
+    navState.inboxItems = [];
+    navState.activeTasks = [];
+    navState.subscribedIssueIds = [];
     navState.quotaTone = "none";
     navState.globalPins = [];
     navState.isActivePinnedRoute = false;
@@ -1067,5 +1103,29 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.getByTestId("workspace-switcher")).toBeInTheDocument();
 
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+  });
+
+  it("shows working inbox issue count beside the Needs me unread badge and hides it for guests", async () => {
+    navState.inboxItems = [
+      { id: "n-1", issue_id: "iss-running", read: false, archived: false },
+      { id: "n-2", issue_id: "iss-idle", read: false, archived: false },
+      { id: "n-3", issue_id: null, read: false, archived: false },
+    ];
+    navState.activeTasks = [{ id: "t-1", issue_id: "iss-running", status: "running" }];
+    navState.inboxUnread = 3;
+
+    const { unmount } = renderV1Sidebar();
+    await screen.findByText("JSquad");
+
+    const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
+    expect(workingBadge).not.toBeNull();
+    expect(workingBadge?.textContent).toBe("1");
+    const inboxLink = workingBadge?.closest("a");
+    expect(inboxLink?.textContent).toContain("2");
+
+    unmount();
+    navState.isGuest = true;
+    renderV1Sidebar();
+    expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
   });
 });

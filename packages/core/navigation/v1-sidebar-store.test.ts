@@ -24,6 +24,7 @@ import {
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
+  useV1SidebarStore,
   v1SidebarPrefsFromDoc,
   v1SidebarPrefsToDoc,
 } from "./v1-sidebar-store";
@@ -136,6 +137,14 @@ describe("v1-sidebar-store route helpers", () => {
     expect(isV1IssuesPath("/acme/my-issues", p)).toBe(true);
     expect(isV1IssuesPath("/acme/views", p)).toBe(true);
     expect(isV1IssuesPath("/acme/projects", p)).toBe(false);
+  });
+
+  it("tracks per-workspace collapse toggle for the inbox working shelf", () => {
+    const store = useV1SidebarStore.getState();
+    store.setInboxWorkingCollapsed("ws-toggle", true);
+    expect(useV1SidebarStore.getState().inboxWorkingCollapsed["ws-toggle"]).toBe(true);
+    store.setInboxWorkingCollapsed("ws-toggle", false);
+    expect(useV1SidebarStore.getState().inboxWorkingCollapsed["ws-toggle"]).toBe(false);
   });
 });
 

@@ -402,11 +402,15 @@ export function computeResetSidebarLayout(
 interface V1SidebarState {
   /** Session-only return target for "Back to workspace" from Settings. */
   lastWorkspacePath: Record<string, string>;
+  /** Per-workspace collapse toggle for the Multica 1.0 Inbox Working shelf. */
+  inboxWorkingCollapsed: Record<string, boolean>;
   rememberWorkspacePath: (wsId: string, path: string) => void;
+  setInboxWorkingCollapsed: (wsId: string, collapsed: boolean) => void;
 }
 
 export const useV1SidebarStore = create<V1SidebarState>()((set) => ({
   lastWorkspacePath: {},
+  inboxWorkingCollapsed: {},
   rememberWorkspacePath: (wsId, path) =>
     set((state) => {
       if (state.lastWorkspacePath[wsId] === path) return state;
@@ -414,6 +418,16 @@ export const useV1SidebarStore = create<V1SidebarState>()((set) => ({
         lastWorkspacePath: {
           ...state.lastWorkspacePath,
           [wsId]: path,
+        },
+      };
+    }),
+  setInboxWorkingCollapsed: (wsId, collapsed) =>
+    set((state) => {
+      if ((state.inboxWorkingCollapsed[wsId] ?? false) === collapsed) return state;
+      return {
+        inboxWorkingCollapsed: {
+          ...state.inboxWorkingCollapsed,
+          [wsId]: collapsed,
         },
       };
     }),
