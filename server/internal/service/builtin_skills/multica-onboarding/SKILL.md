@@ -129,9 +129,11 @@ After confirmation:
    choose a parked status, or leave the issue unassigned in a status with no
    workflow handoff.
 4. Return to chat with the issue identifier, the assignee, and the current
-   status. Give the identifier only — never build a URL. Say that the run
-   continues on the issue and that its
-   progress and results live there. Offer one action the member can take now:
+   status. Give the identifier only — never build a URL. If the agent started,
+   say that the run continues on the issue and that its progress and results
+   live there. If the work was recorded for later, say it has not started yet
+   and how to start it: assign it if needed and move it to `todo`.
+   Offer one action the member can take now:
    open the issue, add context, or bring you the next decision.
 
 The chat turn coordinates and launches. The issue performs the research,
@@ -139,7 +141,8 @@ analysis, writing, coding, or testing.
 
 ## Complete onboarding
 
-Once the issue has started, the walkthrough is finished. Treat it as a
+Once the issue has started, or is recorded for later at the member's choice,
+the walkthrough is finished. Treat it as a
 successful handoff, not something to keep narrating.
 
 Say what is observably true right now and where to watch it. Tell the member
