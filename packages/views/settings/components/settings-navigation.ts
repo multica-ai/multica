@@ -29,7 +29,7 @@ const APPEARANCE_SECTIONS: Record<string, string | null> = {
 
 export interface SettingsLocation {
   tab: string;
-  /** In-page anchor to scroll to (see `SettingsSection`/`SettingsRow`). */
+  /** In-page anchor or sub-view to focus (see `SettingsSection`/`SettingsRow`). */
   section: string | null;
   /** Reserved for settings locations outside messaging. */
   integration: string | null;
@@ -51,10 +51,10 @@ function isPersonalComposioCallback(params: URLSearchParams) {
  * `?tab=apps&connected=…[&scope=team]` (once `?tab=integrations&connected=…`)
  * — so these mappings are part of the URL contract, not bookmarks we can drop.
  *
- * The workspace's apps and accounts left settings for the Apps page: `apps`
- * here means "redirect to it", and section `accounts` its Accounts tab, where
- * a personal connection returns. `accounts` and `connected-accounts` were
- * settings tabs before.
+ * Merged tabs keep every historical entry working seamlessly:
+ * - `tokens` / `multica-mcp` -> `access` (sub-view `tokens` / `mcp`)
+ * - `labels` (with optional `scope=skill`) / `properties` -> `taxonomy`
+ *   (sub-view `issue` / `skill` / `properties`)
  */
 export function resolveSettingsLocation(
   params: URLSearchParams,
@@ -63,6 +63,18 @@ export function resolveSettingsLocation(
   const section = params.get("section");
   const integration = params.get("integration");
   switch (tab) {
+    case "tokens":
+      return { tab: "access", section: section ?? "tokens", integration: null };
+    case "multica-mcp":
+      return { tab: "access", section: section ?? "mcp", integration: null };
+    case "labels":
+      return {
+        tab: "taxonomy",
+        section: section ?? (params.get("scope") === "skill" ? "skill" : "issue"),
+        integration: null,
+      };
+    case "properties":
+      return { tab: "taxonomy", section: section ?? "properties", integration: null };
     case "issue-statuses":
       return { tab: "workflows", section: null, integration: null };
     case "issue":
@@ -121,7 +133,7 @@ export function settingsHref(
   pathname: string,
   searchParams: URLSearchParams,
   tab: string,
-  detail: { section?: string; integration?: string } = {},
+  detail: { section?: string; integration?: string; view?: string } = {},
 ) {
   const params = new URLSearchParams(searchParams);
   params.set("tab", tab);
@@ -132,6 +144,7 @@ export function settingsHref(
   params.delete("comment");
   if (detail.section) params.set("section", detail.section);
   if (detail.integration) params.set("integration", detail.integration);
+  if (detail.view) params.set("view", detail.view);
   return `${pathname}?${params.toString()}`;
 }
 

@@ -111,7 +111,7 @@ function typeHasOptions(type: string): boolean {
   return type === "select" || type === "multi_select";
 }
 
-export function PropertiesTab() {
+export function PropertiesTab({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const wsId = useWorkspaceId();
@@ -141,11 +141,8 @@ export function PropertiesTab() {
       .filter((p) => !normalized || p.name.toLowerCase().includes(normalized));
   }, [properties, query, showArchived]);
 
-  return (
-    <SettingsTab
-      title={t(($) => $.properties.title)}
-      scope="workspace"
-    >
+  const body = (
+    <div className="space-y-5">
       {currentMember && !canManage ? <SettingsReadOnlyNotice wsId={wsId} /> : null}
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -313,6 +310,17 @@ export function PropertiesTab() {
         property={pendingArchive}
         onClose={() => setPendingArchive(null)}
       />
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <SettingsTab
+      title={t(($) => $.properties.title)}
+      scope="workspace"
+    >
+      {body}
     </SettingsTab>
   );
 }

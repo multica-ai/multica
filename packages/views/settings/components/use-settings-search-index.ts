@@ -250,9 +250,6 @@ export function useSettingsSearchIndex(
         title: t(($) => $.issue.opening.click),
         description: t(($) => $.issue.opening.hint),
       },
-      // Same row, found by its section title or its options: someone looking
-      // for "side preview" searches for the choice, not the row's label. Only
-      // consulted when the entry above did not match (results dedupe by anchor).
       {
         tab: "preferences",
         anchor: "issue-opening",
@@ -271,7 +268,6 @@ export function useSettingsSearchIndex(
         title: t(($) => $.notifications.groups[group].label),
         description: t(($) => $.notifications.groups[group].description),
       })),
-      // The row is hidden while comments are off; Comments is the closest spot.
       {
         tab: "notifications",
         anchor: commentsOn ? "squad_handoffs" : "comments",
@@ -306,7 +302,6 @@ export function useSettingsSearchIndex(
         anchor: "system",
         title: t(($) => $.notifications.system.label),
       },
-      // Web-only row: absent on desktop and without the Notification API.
       ...(browserNotificationSettingAvailable()
         ? [
             {
@@ -317,15 +312,126 @@ export function useSettingsSearchIndex(
           ]
         : []),
       {
-        tab: "tokens",
-        title: t(($) => $.page.tabs.tokens),
-        description: t(($) => $.tokens.purpose),
-      },
-      {
         tab: "shortcuts",
         title: t(($) => $.page.tabs.shortcuts),
         description: t(($) => $.shortcuts.description),
       },
+      {
+        tab: "access",
+        anchor: "mcp",
+        title: t(($) => $.page.tabs.multica_mcp),
+        description: t(($) => $.multica_mcp.description),
+      },
+      {
+        tab: "access",
+        anchor: "tokens",
+        title: t(($) => $.page.tabs.tokens),
+        description: t(($) => $.tokens.purpose),
+      },
+      // Workspace
+      { tab: "workspace", anchor: "name", title: t(($) => $.workspace.name_label) },
+      { tab: "workspace", anchor: "description", title: t(($) => $.workspace.description_label) },
+      {
+        tab: "workspace",
+        anchor: "context",
+        title: t(($) => $.workspace.context_label),
+        description: t(($) => $.workspace.context_hint),
+      },
+      { tab: "workspace", anchor: "slug", title: t(($) => $.workspace.slug_label) },
+      {
+        tab: "workspace",
+        anchor: "issue-prefix",
+        title: t(($) => $.workspace.issue_prefix_label),
+      },
+      ...(isOwner
+        ? [
+            {
+              tab: "workspace",
+              anchor: "private-projects",
+              title: t(($) => $.private_projects.title),
+            },
+          ]
+        : []),
+      { tab: "workspace", anchor: "leave", title: t(($) => $.workspace.leave_title) },
+      ...(isOwner
+        ? [{ tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) }]
+        : []),
+      { tab: "members", anchor: "invitations", title: t(($) => $.members.pending_label) },
+      ...(canManageWorkspace
+        ? [{ tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) }]
+        : []),
+      {
+        tab: "taxonomy",
+        anchor: "issue",
+        title: t(($) => $.page.tabs.labels),
+        description: t(($) => $.labels.description),
+      },
+      {
+        tab: "taxonomy",
+        anchor: "properties",
+        title: t(($) => $.page.tabs.properties),
+        description: t(($) => $.properties.description),
+      },
+      {
+        tab: "quick-actions",
+        title: t(($) => $.page.tabs.quick_actions),
+        description: t(($) => $.quick_actions.description),
+      },
+      { tab: "code", anchor: "code-hosting", title: t(($) => $.code.hosting_title) },
+      { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
+      ...(vcsAvailable
+        ? [{ tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) }]
+        : []),
+      {
+        tab: "code",
+        anchor: "agent-git-identity",
+        title: t(($) => $.code.agent_git_identity.section_title),
+        description: t(($) => $.code.agent_git_identity.section_description),
+      },
+      {
+        tab: "code",
+        anchor: "repositories",
+        title: t(($) => $.repositories.section_title),
+        description: t(($) => $.repositories.description),
+      },
+      { tab: "code", anchor: "pr-linking", title: t(($) => $.code.pr_linking_title) },
+      {
+        tab: "code",
+        anchor: "pr-sidebar",
+        title: t(($) => $.github.feature_pr_sidebar_label),
+        description: t(($) => $.github.feature_pr_sidebar_description),
+      },
+      {
+        tab: "code",
+        anchor: "auto-link",
+        title: t(($) => $.github.feature_auto_link_label),
+        description: t(($) => $.github.feature_auto_link_description, {
+          example: "MUL-123",
+        }),
+      },
+      {
+        tab: "code",
+        anchor: "co-author",
+        title: t(($) => $.github.feature_co_author_label),
+      },
+      {
+        tab: "code",
+        anchor: "pr-merge-status",
+        title: t(($) => $.pr_merge_status.label),
+        description: t(($) => $.pr_merge_status.description),
+      },
+      ...visibleChannels.map((channel) => ({
+        tab: "channels",
+        anchor: channel,
+        title: t(($) => $[channel].section_title),
+        description: t(($) => $[channel].page_description),
+      })),
+      {
+        tab: "mcp",
+        title: t(($) => $.page.tabs.mcp),
+        description: t(($) => $.mcp.description),
+      },
+      // Device (desktop only; dropped on web when not in `pages`)
       {
         tab: "voice-input",
         title: t(($) => $.page.tabs.voice_input),
@@ -395,121 +501,12 @@ export function useSettingsSearchIndex(
             },
           ]
         : []),
-      // Workspace
-      { tab: "workspace", anchor: "name", title: t(($) => $.workspace.name_label) },
-      { tab: "workspace", anchor: "description", title: t(($) => $.workspace.description_label) },
-      {
-        tab: "workspace",
-        anchor: "context",
-        title: t(($) => $.workspace.context_label),
-        description: t(($) => $.workspace.context_hint),
-      },
-      { tab: "workspace", anchor: "slug", title: t(($) => $.workspace.slug_label) },
-      {
-        tab: "workspace",
-        anchor: "issue-prefix",
-        title: t(($) => $.workspace.issue_prefix_label),
-      },
-      ...(isOwner
-        ? [
-            {
-              tab: "workspace",
-              anchor: "private-projects",
-              title: t(($) => $.private_projects.title),
-            },
-          ]
-        : []),
-      { tab: "workspace", anchor: "leave", title: t(($) => $.workspace.leave_title) },
-      ...(isOwner
-        ? [{ tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) }]
-        : []),
-      { tab: "members", anchor: "invitations", title: t(($) => $.members.pending_label) },
-      ...(canManageWorkspace
-        ? [{ tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) }]
-        : []),
-      {
-        tab: "labels",
-        title: t(($) => $.page.tabs.labels),
-        description: t(($) => $.labels.description),
-      },
-      {
-        tab: "properties",
-        title: t(($) => $.page.tabs.properties),
-        description: t(($) => $.properties.description),
-      },
-      {
-        tab: "quick-actions",
-        title: t(($) => $.page.tabs.quick_actions),
-        description: t(($) => $.quick_actions.description),
-      },
-      { tab: "code", anchor: "code-hosting", title: t(($) => $.code.hosting_title) },
-      { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
-      ...(vcsAvailable
-        ? [{ tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) }]
-        : []),
-      {
-        tab: "code",
-        anchor: "agent-git-identity",
-        title: t(($) => $.code.agent_git_identity.section_title),
-        description: t(($) => $.code.agent_git_identity.section_description),
-      },
-      {
-        tab: "code",
-        anchor: "repositories",
-        title: t(($) => $.repositories.section_title),
-        description: t(($) => $.repositories.description),
-      },
-      { tab: "code", anchor: "pr-linking", title: t(($) => $.code.pr_linking_title) },
-      {
-        tab: "code",
-        anchor: "pr-sidebar",
-        title: t(($) => $.github.feature_pr_sidebar_label),
-        description: t(($) => $.github.feature_pr_sidebar_description),
-      },
-      {
-        tab: "code",
-        anchor: "auto-link",
-        title: t(($) => $.github.feature_auto_link_label),
-        description: t(($) => $.github.feature_auto_link_description, {
-          example: "MUL-123",
-        }),
-      },
-      {
-        tab: "code",
-        anchor: "co-author",
-        title: t(($) => $.github.feature_co_author_label),
-      },
-      {
-        tab: "code",
-        anchor: "pr-merge-status",
-        title: t(($) => $.pr_merge_status.label),
-        description: t(($) => $.pr_merge_status.description),
-      },
-      ...visibleChannels.map((channel) => ({
-        tab: "channels",
-        anchor: channel,
-        title: t(($) => $[channel].section_title),
-        description: t(($) => $[channel].page_description),
-      })),
-      {
-        tab: "mcp",
-        title: t(($) => $.page.tabs.mcp),
-        description: t(($) => $.mcp.description),
-      },
-      {
-        tab: "multica-mcp",
-        title: t(($) => $.page.tabs.multica_mcp),
-        description: t(($) => $.multica_mcp.description),
-      },
-      // Device (desktop only; dropped on web when not in `pages`)
       {
         tab: "storage",
         title: t(($) => $.desktop.storage.title),
         description: t(($) => $.desktop.storage.description),
       },
     ];
-    // Rows without an anchor describe a whole page: fold their copy into the
-    // page entry so each page is indexed once, with its description.
     const pageDescriptions = new Map(
       rows
         .filter((row) => !row.anchor && !row.integration)

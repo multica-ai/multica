@@ -220,7 +220,11 @@ function toUnifiedConnections(
   });
 }
 
-export function MulticaMcpTab() {
+export function MulticaMcpTab({
+  embeddedView,
+}: {
+  embeddedView?: McpSettingsView;
+} = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const workspace = useCurrentWorkspace();
@@ -234,7 +238,8 @@ export function MulticaMcpTab() {
   const [localFocusedComment, setLocalFocusedComment] = useState<string | null>(
     urlFocusedComment,
   );
-  const activeView: McpSettingsView = navigation ? urlView : localView;
+  const activeView: McpSettingsView =
+    embeddedView ?? (navigation ? urlView : localView);
   const focusedCommentId: string | null = navigation
     ? urlFocusedComment
     : localFocusedComment;
@@ -449,13 +454,9 @@ export function MulticaMcpTab() {
     : null;
   const isMultilineOAuth = client === "json" || client === "codex" || client === "cursor";
 
-  return (
-    <SettingsTab
-      title={t(($) => $.page.tabs.multica_mcp)}
-      description={t(($) => $.multica_mcp.description)}
-      scope={workspace ? "workspace-only" : "account"}
-    >
-      {workspace ? (
+  const body = (
+    <div className="space-y-7">
+      {workspace && !embeddedView ? (
         <SettingsViewTabs
           label={t(($) => $.page.tabs.multica_mcp)}
           items={[
@@ -857,6 +858,18 @@ export function MulticaMcpTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+
+  if (embeddedView) return body;
+
+  return (
+    <SettingsTab
+      title={t(($) => $.page.tabs.multica_mcp)}
+      description={t(($) => $.multica_mcp.description)}
+      scope={workspace ? "workspace-only" : "account"}
+    >
+      {body}
     </SettingsTab>
   );
 }

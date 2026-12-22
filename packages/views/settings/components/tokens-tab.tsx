@@ -42,7 +42,13 @@ import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
 import { PanelDisclosure } from "../../layout/panel-nav";
-import { SettingsSection, SettingsTab } from "./settings-layout";
+import {
+  SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
+  SettingsTab,
+} from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
@@ -312,7 +318,7 @@ function TokenRow({
   );
 }
 
-export function TokensTab() {
+export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const reduceMotion = useReducedMotion();
@@ -448,9 +454,9 @@ export function TokensTab() {
     }
   };
 
-  return (
-    <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
-      <SettingsSection description={t(($) => $.tokens.security_note)}>
+  const content = (
+    <div className="space-y-6">
+      <SettingsSection description={t(($) => $.tokens.security_note)} anchor="tokens">
         <Collapsible>
           <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1.5 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <ChevronRight
@@ -510,19 +516,16 @@ export function TokensTab() {
         </Card>
 
         {tokensLoading ? (
-          <div className="space-y-2">
+          <SettingsSkeleton label={t(($) => $.tokens.title)}>
             {Array.from({ length: 2 }).map((_, i) => (
-              <Card key={i}>
-                <CardContent className="flex items-center gap-3">
-                  <div className="flex-1 space-y-1.5">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="h-3 w-48" />
-                  </div>
-                  <Skeleton className="h-8 w-8 rounded-xs" />
-                </CardContent>
-              </Card>
+              <SettingsSkeletonRow
+                key={i}
+                title={<Skeleton className="h-3.5 w-32 rounded-full" />}
+                description={<Skeleton className="h-2.5 w-48 rounded-full" />}
+                control={<SettingsSkeletonControl kind="button" className="w-16" />}
+              />
             ))}
-          </div>
+          </SettingsSkeleton>
         ) : tokens.length === 0 ? (
           <Card>
             <CardContent>
@@ -584,6 +587,14 @@ export function TokensTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
+      {content}
     </SettingsTab>
   );
 }
