@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		return doc.ID
 	}
 	bobDoc := createDoc(bob, "Bob private doc")
-	createDoc(alice, "Alice private doc")
+	aliceDoc := createDoc(alice, "Alice private doc")
 
 	alicePAT := mintScopedPATDirect(t, alice, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, fx.WorkspaceID)
 	latest := func(user, scope string) handler.MCPCallLogResponse {
@@ -155,9 +156,25 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		t.Errorf("own log after losing access and deletion: %+v", l)
 	}
 
-	// Some errors name objects the caller did not type: the projects a name
-	// matches, or the issue a new one duplicates. No target covers them, so the
-	// log keeps what was typed and the failed status, not the error.
+	// An error can name objects the caller did not type: the projects a name
+	// matches, the issue a new one duplicates, the caller's workspaces. Without
+	// a target the caller can open, the log keeps what was typed and the failed
+	// status, not the error.
+	otherSlug := "mcp-logvis-b-" + uuid.NewString()[:8]
+	otherWorkspace := fx.Workspace(t, "Second workspace", otherSlug)
+	fx.Member(t, otherWorkspace, alice, "member")
+	unboundPAT := mintScopedPATDirect(t, alice, []string{auth.PATScopeMCPRead}, "")
+	missingURI := "multica://w/no-such-workspace/projects/merger"
+	readMissingWorkspace := func() handler.MCPCallLogResponse {
+		t.Helper()
+		rec := serve(http.MethodPost, "/mcp", unboundPAT, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": map[string]any{"uri": missingURI},
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("read missing workspace: %d %s", rec.Code, rec.Body)
+		}
+		return latest(alice, "me")
+	}
 	var merger string
 	for _, title := range []string{"Merger north", "Merger south"} {
 		merger = fx.Project(t, title, dbfx.Cols{"visibility": "private"})
@@ -174,9 +191,18 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		{call("get_project_context", map[string]any{"project": "merger"}), "merger", "Merger north"},
 		{rpc("resources/read", map[string]any{"uri": mergerURI}), mergerURI, "Merger north"},
 		{call("create_issue", map[string]any{"title": "merger budget", "project_id": merger}), "merger budget", "Merger budget"},
+		{readMissingWorkspace(), missingURI, otherSlug},
+		{call("list_docs", map[string]any{"scope": "private", "offset": 99, "idempotency_key": "k-2"}), "scope=private", "1 docs"},
+	}
+	if l := latest(alice, "me"); l.IdempotencyKey != "k-2" {
+		t.Errorf("own list_docs log: %+v", l)
+	}
+	if l := latest(fx.UserID, "workspace"); l.ToolName != "list_docs" || l.Status != "error" || l.ErrorMessage != "" || l.IdempotencyKey != "" {
+		t.Errorf("owner view of a member's list_docs error: %+v", l)
 	}
 	fx.Exec(t, `DELETE FROM project_member WHERE workspace_id = $1 AND user_id = $2`, fx.WorkspaceID, alice)
-	rec := serve(http.MethodGet, "/api/mcp/logs?limit=3", bearer(alice), nil)
+	fx.Exec(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, otherWorkspace, alice)
+	rec := serve(http.MethodGet, "/api/mcp/logs?limit="+strconv.Itoa(len(named)), bearer(alice), nil)
 	var after handler.ListMCPCallLogsResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &after) != nil || len(after.Logs) != len(named) {
 		t.Fatalf("read logs: %d %s", rec.Code, rec.Body)
@@ -188,24 +214,20 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		}
 		for when, l := range map[string]handler.MCPCallLogResponse{"before": tc.log, "after": after.Logs[len(named)-1-i]} {
 			if l.ID != tc.log.ID || l.Status != "error" || l.Summary != tc.summary || l.ErrorMessage != "" {
-				t.Errorf("own %s log %s leaving the project: %+v", tc.log.ToolName, when, l)
+				t.Errorf("own %s log %s losing access: %+v", tc.log.ToolName, when, l)
 			}
 		}
 	}
-	if l := call("get_project_context", map[string]any{"project": "nowhere"}); !strings.Contains(l.ErrorMessage, "not found") {
-		t.Errorf("own log of an unknown project name: %+v", l)
+	// An error about a target the caller can open stays.
+	failedEdit := call("edit_doc", map[string]any{
+		"doc_id": aliceDoc, "edits": []map[string]any{{"old_text": "not there", "new_text": "x"}},
+	})
+	if failedEdit.Status != "error" || failedEdit.TargetID != aliceDoc || failedEdit.ErrorMessage == "" {
+		t.Errorf("own log of a failed edit: %+v", failedEdit)
 	}
 
-	// A call without a target keeps its error for the caller. Others see the
-	// failed call but not the text, which counts the caller's private docs.
-	own := call("list_docs", map[string]any{"scope": "private", "offset": 99, "idempotency_key": "k-2"})
-	if own.Status != "error" || !strings.Contains(own.ErrorMessage, "1 docs") || own.IdempotencyKey != "k-2" {
-		t.Errorf("own list_docs log: %+v", own)
-	}
-	if l := latest(fx.UserID, "workspace"); l.ID != own.ID || l.Status != "error" || l.ErrorMessage != "" || l.IdempotencyKey != "" {
-		t.Errorf("owner view of a member's list_docs error: %+v", l)
-	}
-	own = call("search", map[string]any{"query": "pricing"})
+	// Others see what a call without a target searched for.
+	own := call("search", map[string]any{"query": "pricing"})
 	if own.Summary != "pricing" {
 		t.Errorf("own search log: %+v", own)
 	}

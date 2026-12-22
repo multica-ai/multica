@@ -2,13 +2,10 @@ package handler
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/issueguard"
-	"github.com/multica-ai/multica/server/internal/publicmcp"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -22,8 +19,9 @@ import (
 //
 // A call that recorded no target ID to check (it failed or was denied first,
 // or its target is a resource URI) holds what its caller typed, so its details
-// stay on the reader's own logs only. The call itself (tool, status, client,
-// time) always stays, as a restricted run does in an agent's history.
+// stay on the reader's own logs only. Its error text is shown to nobody: it is
+// kept only with a target the reader can open. The call itself (tool, status,
+// client, time) always stays, as a restricted run does in an agent's history.
 //
 // Logs are written once with the metadata the caller could see then, and the
 // workspace view reads them by workspace, so visibility is decided here at
@@ -123,53 +121,50 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 
 	for i, row := range rows {
 		own := viewerID != "" && uuidToString(row.UserID) == viewerID
-		if mcpErrorNamesOtherObjects(row.ErrorMessage) {
-			logs[i].ErrorMessage = ""
-		}
-		// The visible* maps hold only targets found in this workspace, so a
-		// missing one reads as not visible.
-		show := true
+		// checked: the log recorded a target to look up. open: the reader can
+		// access it now. The visible* maps hold only targets found in this
+		// workspace, so a missing one is not open.
+		var checked, open bool
+		var id pgtype.UUID
 		switch row.TargetType {
 		case "doc":
-			if id, ok := parse(row.TargetID); ok {
-				show = visibleDocs[id]
-			} else {
-				show = own
-			}
+			id, checked = parse(row.TargetID)
+			open = visibleDocs[id]
 		case "project":
-			if id, ok := parse(row.TargetID); ok {
-				show = visibleProjects[id]
-			} else {
-				show = own
-			}
-		case "issue":
-			// A resolved issue is checked through IssueID below.
-			show = row.IssueID.Valid || own
+			id, checked = parse(row.TargetID)
+			open = visibleProjects[id]
 		case "comment":
-			if id, ok := parse(row.TargetID); ok {
-				show = visibleIssues[commentIssue[id]]
-			} else {
-				// No comment was created: the summary is what the caller
-				// wrote, whatever its issue.
-				show = own
-			}
-		case "":
+			id, checked = parse(row.TargetID)
+			open = visibleIssues[commentIssue[id]]
+		}
+		if row.IssueID.Valid {
+			open = visibleIssues[row.IssueID] && (open || !checked)
+		}
+
+		show := open
+		switch {
+		case checked:
+		case row.TargetType == "comment" && row.IssueID.Valid:
+			// No comment was created: the summary is what the caller wrote,
+			// whatever its issue.
+			show = open && own
+		case row.IssueID.Valid:
+		case row.TargetType == "" && row.IssueIdentifier == "":
 			// No target: the summary describes the request (a search query,
-			// list filters, counts). The error text can count or name what
-			// only the caller can see, and the idempotency key is free text.
+			// list filters, counts). The idempotency key is free text.
+			show = true
 			if !own {
-				logs[i].ErrorMessage = ""
 				logs[i].IdempotencyKey = ""
 			}
 		default:
-			// Kinds not resolved here (a resource URI) cannot be checked.
+			// Nothing to look up: the details are what the caller typed.
 			show = own
 		}
-		if show && row.IssueID.Valid {
-			show = visibleIssues[row.IssueID]
-		}
-		if show && !row.IssueID.Valid && row.IssueIdentifier != "" {
-			show = own
+		if !open {
+			// Error text can name objects the caller did not type (projects a
+			// name matches, a duplicated issue, the caller's workspaces), so it
+			// needs a target the reader can open.
+			logs[i].ErrorMessage = ""
 		}
 		if !show {
 			logs[i].TargetID = ""
@@ -179,20 +174,10 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 			// The idempotency key is caller-chosen text and can name the
 			// target as well.
 			logs[i].IdempotencyKey = ""
-			// Error text can name the target (a not-found selector).
 			logs[i].ErrorMessage = ""
 		}
 	}
 	return true
-}
-
-// mcpErrorNamesOtherObjects reports whether an error names objects that the
-// caller did not type and the log has no target for, so that nothing shows
-// whether the reader can still access them. Whichever call or resource read
-// failed, such an error is not shown.
-func mcpErrorNamesOtherObjects(msg string) bool {
-	return strings.Contains(msg, publicmcp.AmbiguousProjectError) ||
-		strings.Contains(msg, issueguard.DuplicateMessagePrefix)
 }
 
 // mcpCallLogCommentVisible reports whether the reader may look up logs by
