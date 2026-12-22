@@ -20,6 +20,11 @@ import { useSessionPromptStore } from "@multica/core/session-prompt";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Button } from "@multica/ui/components/ui/button";
 import {
+  CORNER_NOTICE_WIDTH_CLASS,
+  CornerNoticeCard,
+  useCornerCardClearance,
+} from "@multica/ui/components/ui/corner-notice";
+import {
   Popover,
   PopoverContent,
   PopoverDescription,
@@ -321,9 +326,12 @@ function CornerUpdateCardSurface({
   onLater: () => void;
   onInstall: () => void;
 }) {
+  const { t } = useT("settings");
   const isPresent = useIsPresent();
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
+
+  useCornerCardClearance(cardRef, isPresent);
 
   useEffect(() => {
     if (!isPresent) return;
@@ -387,19 +395,47 @@ function CornerUpdateCardSurface({
         },
       }}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(20rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-3.5 text-popover-foreground shadow-floating ring-1 ring-floating-border",
+        "absolute right-[var(--chat-launcher-inset)] z-50",
+        CORNER_NOTICE_WIDTH_CLASS,
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
         !isPresent && "pointer-events-none",
       )}
     >
-      <UpdatePromptCardBody
-        version={version}
-        label={label}
+      <CornerNoticeCard
+        badge={t(($) => $.desktop.updates.title)}
+        badgeTone="success"
+        pattern="orbit"
         titleId={titleId}
-        inPopover={false}
+        title={label}
+        body={t(($) => $.desktop.updates.banner_body, { version })}
+        closeLabel={t(($) => $.desktop.updates.banner_dismiss)}
         onClose={onClose}
-        onLater={onLater}
-        onInstall={onInstall}
+        footerLeading={
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto px-0 text-caption font-normal text-muted-foreground hover:text-foreground"
+            onClick={() => window.desktopAPI.openExternal(changelogUrl(version))}
+          >
+            {t(($) => $.desktop.updates.banner_changelog)}
+            <ArrowUpRight aria-hidden="true" className="size-3" />
+          </Button>
+        }
+        footerActions={
+          <>
+            <Button variant="ghost" size="sm" onClick={onLater}>
+              {t(($) => $.desktop.updates.banner_later)}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mc-toast-btn border-0 text-caption"
+              onClick={onInstall}
+            >
+              {t(($) => $.desktop.updates.banner_restart)}
+            </Button>
+          </>
+        }
       />
     </motion.section>
   );
