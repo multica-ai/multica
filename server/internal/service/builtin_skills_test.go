@@ -360,18 +360,19 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 		"references/batch-changes.md": "batch",
 		// Asking for a decision happens inside issue work, and the brief that
 		// offers `issue question ask` already points at the command.
-		"references/questions.md":    "issue",
-		"references/mentions.md":     "mention",
-		"references/agents.md":       "agent",
-		"references/squads.md":       "squad",
-		"references/autopilots.md":   "autopilot",
-		"references/projects.md":     "project",
-		"references/runtimes.md":     "runtime",
-		"references/environments.md": "local environment",
-		"references/skill-import.md": "skill import",
-		"references/themes.md":       "theme",
-		"references/inbox.md":        "inbox",
-		"references/docs.md":         "docs",
+		"references/questions.md":      "issue",
+		"references/mentions.md":       "mention",
+		"references/agents.md":         "agent",
+		"references/squads.md":         "squad",
+		"references/autopilots.md":     "autopilot",
+		"references/projects.md":       "project",
+		"references/runtimes.md":       "runtime",
+		"references/connected-apps.md": "connected apps",
+		"references/environments.md":   "local environment",
+		"references/skill-import.md":   "skill import",
+		"references/themes.md":         "theme",
+		"references/inbox.md":          "inbox",
+		"references/docs.md":           "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)
@@ -444,6 +445,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"references/autopilots.md",
 				"references/projects.md",
 				"references/runtimes.md",
+				"references/connected-apps.md",
 				"references/environments.md",
 				"references/skill-import.md",
 				"references/themes.md",
@@ -565,11 +567,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-5442: the brief's Sub-issue Creation section is a
 				// one-line map pointing here. These anchors are the demoted
 				// playbook — if they leave, the brief pointer dangles.
-				"todo starts once unblocked, backlog parks it",
+				"auto-start statuses start once unblocked, parked or unassigned waits",
 				"--status backlog",
 				"`--stage <N>`",
 				"wakes the parent assignee when a stage",
-				"multica issue status <child-id> todo",
+				"multica issue status <parked-child-id> todo",
+				"multica issue assign <unassigned-child-id> --to <agent>",
 				// MUL-8441: the brief's split rule is the short form of this
 				// section; the child-side half depends on the [Parent issue]
 				// block the daemon renders.
@@ -719,12 +722,29 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// the router's bounded-reads rule.
 				"--roots-only --summary --compact --output json",
 				"--thread <thread-id> --tail 30 --compact --output json",
+				// MUL-11799: a squad import keeps new agents private unless
+				// wider access was chosen, writes only inside its own
+				// directory, and defers the final status to the brief.
+				"New agents are private (owner only) by default",
+				"Remove `<import-dir>` and nothing else",
+				"the status its map gives for finished work",
+				// Review follow-up: check ownership before creating, respect
+				// the four-question card limit, and keep leader vs member
+				// access distinct.
+				"Check who will own the result",
+				"A card holds at most four questions",
+				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{
 				// MUL-5696: no unbounded comment pull. Both shapes contradict
 				// the brief's "two bounded reads, never one bulk pull".
 				"multica issue comment list <issue-id> --output json",
 				"--recent 10",
+				// MUL-11799: no default workspace-wide access, and no
+				// workdir-wide cleanup glob.
+				"--public-to-workspace --output json",
+				"`./agent-*.md`",
+				"put all open choices into ONE `multica issue question ask` card",
 			},
 		},
 		{
@@ -887,10 +907,14 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
 				"revision_conflict",
 				"Do not drop `--base-revision` to force the write through",
+				// MUL-11799: --dir is the third import source.
+				"multica skill import --dir <path-to-skill-dir> --output json",
+				"Pass exactly one of `--url`, `--file`, or `--dir`",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",
 				"merge the new skill id with the existing ids",
+				"`--url` and `--file` are mutually exclusive",
 			},
 		},
 	}

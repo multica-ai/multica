@@ -333,7 +333,7 @@ func createSystemFixtureAgent(t *testing.T, ctx context.Context, runtimeID, name
 		t.Fatalf("insert system fixture agent (%s): %v", systemKey, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -721,7 +721,7 @@ func TestDeleteRuntimeProfile_OtherMembersBuilderDraftDoesNotBlock(t *testing.T)
 	dbfx.Exec(t, `INSERT INTO agent_builder_draft (chat_session_id, workspace_id, draft) VALUES ($1, $2, '{"name":"Saved draft"}'::jsonb)`, session.SessionID, testWorkspaceID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, session.SessionID)
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, session.BuilderAgentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, session.BuilderAgentID)
 	})
 
 	// The admin really cannot reach it, which is why it must not block them.
@@ -825,7 +825,7 @@ func TestDeleteRuntimeProfile_DeletesLeftoverBuilderCarriers(t *testing.T) {
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, s.SessionID)
 			testPool.Exec(context.Background(), `DELETE FROM chat_draft_restore WHERE chat_session_id=$1`, s.SessionID)
-			testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, s.BuilderAgentID)
+			testPool.Exec(context.Background(), testutil.DeleteAgentByID, s.BuilderAgentID)
 		})
 		return s
 	}

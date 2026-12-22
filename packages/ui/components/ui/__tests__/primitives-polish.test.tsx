@@ -31,6 +31,7 @@ import {
 } from "../dropdown-menu";
 import { HoverCard, HoverCardContent } from "../hover-card";
 import { Input } from "../input";
+import { Kbd } from "../kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../select";
 import { Sheet, SheetContent, SheetTitle } from "../sheet";
 import { Textarea } from "../textarea";
@@ -242,5 +243,15 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
       expect(cls).toContain("rounded-b-dialog");
       expect(cls).not.toContain("rounded-b-xl");
     }
+  });
+
+  it("keeps Kbd tooltip and default-button overrides layered without !important so themes can style keycaps", () => {
+    render(<Kbd>K</Kbd>);
+    const cls = slotClasses("kbd");
+    expect(cls.some((token) => token.endsWith("!"))).toBe(false);
+    expect(cls).toContain("in-data-[slot=tooltip-content]:bg-white/10");
+    expect(cls).toContain("dark:in-data-[slot=tooltip-content]:shadow-none");
+    expect(cls).toContain("in-[[data-slot=button][data-variant=default]]:text-current");
+    expect(cls).toContain("dark:in-[[data-slot=button][data-variant=default]]:shadow-none");
   });
 });

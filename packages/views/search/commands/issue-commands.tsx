@@ -36,7 +36,7 @@ import {
 } from "@multica/core/issues/queries";
 import { useRetryIssueRun, useToggleIssueSubscriber } from "@multica/core/issues/mutations";
 import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
-import { useCommentCollapseStore, useResolvedExpandStore } from "@multica/core/issues/stores";
+import { useCommentCollapseStore, useHandoffExpandStore, useResolvedExpandStore } from "@multica/core/issues/stores";
 import { useIsGuest } from "@multica/core/permissions";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { useShortcut } from "@multica/core/shortcuts";
@@ -352,6 +352,7 @@ export function useIssueCommandGroup(
               .then((entries) => {
                 useCommentCollapseStore.getState().collapseAll(single.id, rootCommentIds(entries));
                 useResolvedExpandStore.getState().collapseAll(single.id);
+                useHandoffExpandStore.getState().collapseAll(single.id);
               })
               .catch(() => {});
           },
@@ -369,6 +370,10 @@ export function useIssueCommandGroup(
                 useResolvedExpandStore
                   .getState()
                   .expandAll(single.id, resolvedThreadRootIds(entries));
+                useHandoffExpandStore.getState().expandAll(
+                  single.id,
+                  entries.filter((e) => e.type === "comment" && e.actor_type === "agent").map((e) => e.id),
+                );
               })
               .catch(() => {});
           },

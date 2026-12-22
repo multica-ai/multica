@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Resource-label junction tables (agent_to_label / skill_to_label) deliberately
@@ -202,7 +204,7 @@ func TestDeleteAgentRuntime_CleansSystemAgentLabelAssignments(t *testing.T) {
 
 func seedWorkspaceResourceLabelFixture(t *testing.T, ctx context.Context, slug string) (string, string, string) {
 	t.Helper()
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
@@ -213,7 +215,7 @@ func seedWorkspaceResourceLabelFixture(t *testing.T, ctx context.Context, slug s
 		t.Fatalf("create workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
@@ -258,7 +260,7 @@ func seedWorkspaceResourceLabelFixture(t *testing.T, ctx context.Context, slug s
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_to_label WHERE agent_id = $1`, agentID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill_to_label WHERE skill_id = $1`, skillID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 
 	return wsID, agentID, skillID

@@ -78,7 +78,7 @@ func TestTypingInputLifecycleDB(t *testing.T) {
 			case "deleted input":
 				f.Exec(t, "DELETE FROM chat_message WHERE id=$1", f.messageID)
 			case "deleted session":
-				f.Exec(t, "DELETE FROM chat_session WHERE id=$1", f.sessionID)
+				f.Exec(t, dbfx.DeleteChatSessionByID, f.sessionID)
 			case "archived session":
 				f.Exec(t, "UPDATE chat_session SET status='archived' WHERE id=$1", f.sessionID)
 			case "revoked installation":

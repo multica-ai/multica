@@ -506,6 +506,7 @@
     "open": "Pré-visualizar",
     "click_key": "Clique",
     "conversation_scope": "Neste chat",
+    "issue_scope": "Nesta tarefa",
     "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
@@ -617,6 +618,10 @@
     "agents_group": "Agentes",
     "archive_tooltip": "Arquivar",
     "quick_jump_label": "Navegação rápida",
+    "scroll_to_top": "Voltar ao topo",
+    "scroll_to_bottom": "Ir para o final",
+    "already_at_top": "Já está no topo",
+    "already_at_bottom": "Já está no final",
     "description_nav_label": "Descrição da tarefa",
     "sub_issues_nav_progress": "{{done}}/{{total}} concluídas",
     "thread_nav_label": "Ir para a thread de comentários",
@@ -671,7 +676,36 @@
       "created_for": "Criada por {{creator}} para {{requester}} · {{date}}",
       "created_at": "Criada {{time}}",
       "updated_at": "Atualizada {{time}}"
-    }
+    },
+    "task_tree_view": "Ver árvore de tarefas",
+    "task_tree_title": "Árvore de tarefas",
+    "task_tree_close": "Fechar",
+    "task_tree_current_badge": "Atual",
+    "task_tree_loading": "Carregando árvore de tarefas...",
+    "task_tree_loading_short": "Carregando...",
+    "task_tree_empty_hint": "Apenas esta tarefa está na árvore",
+    "task_tree_error_title": "Falha ao carregar árvore de tarefas",
+    "task_tree_error_body": "Não foi possível carregar as tarefas pai e filhas. Verifique sua conexão e tente novamente.",
+    "task_tree_retry": "Tentar novamente",
+    "task_tree_failed_short": "Falha ao carregar",
+    "task_tree_truncated_nodes": "Árvore grande: exibindo as primeiras {{count}} tarefas incluindo o caminho atual",
+    "task_tree_truncated_depth": "A árvore excede {{levels}} níveis: exibindo a janela do caminho atual",
+    "task_tree_dismiss_notice": "Dispensar aviso",
+    "task_tree_zoom_out": "Reduzir zoom",
+    "task_tree_zoom_in": "Aumentar zoom",
+    "task_tree_zoom_reset": "Redefinir zoom para 100%",
+    "task_tree_fit_view": "Ajustar à tela",
+    "task_tree_node_count_one": "{{count}} tarefa",
+    "task_tree_node_count_other": "{{count}} tarefas",
+    "task_tree_level_count_one": "{{count}} nível",
+    "task_tree_level_count_other": "{{count}} níveis",
+    "task_tree_summary": "{{nodes}} · {{levels}}",
+    "task_tree_loaded_announcement_one": "Árvore de tarefas carregada, {{count}} tarefa",
+    "task_tree_loaded_announcement_other": "Árvore de tarefas carregada, {{count}} tarefas",
+    "task_tree_collapse_one": "Recolher {{identifier}} ({{count}} subtarefa)",
+    "task_tree_collapse_other": "Recolher {{identifier}} ({{count}} subtarefas)",
+    "task_tree_expand_one": "Expandir {{identifier}} ({{count}} subtarefa)",
+    "task_tree_expand_other": "Expandir {{identifier}} ({{count}} subtarefas)"
   },
   "timeline": {
     "loading": "Carregando...",
@@ -759,6 +793,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} verificação silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} verificações silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "Retomada de {{name}}",
+    "wakeup_chip_manual": "{{name}} despertou agora · {{condition}}",
     "wakeup_chip_system": "Regra do sistema",
     "environment_stopped": "parou o ambiente {{name}}",
     "environment_restarted": "reiniciou o ambiente {{name}}",
@@ -830,7 +865,16 @@
       "answered_by": "Respondida por {{name}}",
       "answered_question_of": "Respondeu à pergunta de {{name}}",
       "list_separator": ", ",
-      "header_chip": "Aguardando resposta · {{count}}"
+      "dock_single": "{{name}} tem uma pergunta sem resposta",
+      "dock_count_one": "{{count}} pergunta sem resposta",
+      "dock_count_other": "{{count}} perguntas sem resposta",
+      "dock_action": "Ver",
+      "dismiss": "Dispensar pergunta",
+      "dismiss_hint": "Dispensar pergunta · {{name}} não será iniciado",
+      "dismissed": "Dispensada",
+      "dismiss_failed": "Não foi possível dispensar a pergunta. Tente novamente.",
+      "dismiss_not_allowed": "Você não pode iniciar {{name}}, então não pode dispensar esta pergunta. Peça a alguém que possa.",
+      "already_dismissed": "Alguém já dispensou esta pergunta."
     },
     "add_reaction": "Adicionar reação",
     "collapse_thread": "Recolher thread",
@@ -958,6 +1002,26 @@
       "tooltip_title": "Publicado via MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver log MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 repasse interno · {{from}} atribuiu a {{to}}",
+      "single_leader": "1 repasse interno · {{from}} devolveu a {{to}}",
+      "single_to": "1 repasse interno · {{from}} passou para {{to}}",
+      "single_generic": "1 repasse interno · {{from}}",
+      "group_rounds_one": "{{count}} repasse interno · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_rounds_other": "{{count}} repasses internos · {{first}} ⇄ {{second}} ({{rounds}} rodadas)",
+      "group_pair_one": "{{count}} repasse interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} repasses internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} repasse interno",
+      "group_generic_other": "{{count}} repasses internos",
+      "collapse_bar": "Recolher · {{summary}}",
+      "show_all_one": "Mostrar processo ({{count}})",
+      "show_all_other": "Mostrar processo ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Recolher processo",
+      "minimap_folded_one": "{{count}} repasse interno (recolhido)",
+      "minimap_folded_other": "{{count}} repasses internos (recolhidos)"
     }
   },
   "reply": {
@@ -1031,6 +1095,10 @@
     "is_working": "{{name}} está trabalhando",
     "is_working_round": "{{label}} · rodada {{round}}",
     "is_queued": "{{name}} está na fila",
+    "is_finished": "{{name}} concluiu",
+    "round_badge": "Rodada {{round}}",
+    "running_and_queued": "{{running}} em execução · {{queued}} na fila",
+    "full_log_short": "Log completo",
     "fallback_name": "Agente",
     "stop_tooltip": "Parar agente",
     "cancel_failed": "Falha ao parar a execução"
@@ -1618,7 +1686,7 @@
       "progress": "{{done}}/{{total}} concluídas",
       "waiting_on": "aguardando {{ids}}",
       "skip_title": "Ignorada quando",
-      "skip": "A tarefa está no backlog; ela é retomada assim que sair do backlog",
+      "skip": "A tarefa está em um status estacionado; ela é retomada assim que sair dele",
       "source": "Regra do sistema · ativa para tarefas com subtarefas",
       "enable": "Ativada para esta tarefa",
       "toggle": "Acionar o responsável quando as subtarefas terminarem",
@@ -1636,7 +1704,7 @@
       "chip_notify": "Notifica {{name}} quando todas terminarem",
       "chip_assignee": "Aciona o responsável quando todas terminarem",
       "chip_off": "Retomada de subtarefas desativada",
-      "blocked_backlog": "A tarefa está no backlog; sem retomada por enquanto",
+      "blocked_backlog": "A tarefa está em {{status}}; sem retomada por enquanto",
       "blocked_none": "Nenhum agente responsável; ninguém é acionado"
     },
     "cond": {
@@ -1670,6 +1738,7 @@
       "property": "Aguardando {{property}} = {{value}}",
       "children_all": "Aguardando subtarefas",
       "children_stage": "Aguardando etapa {{stage}}",
+      "blockers_done": "Aguardando bloqueios",
       "pr_checks": "Aguardando CI",
       "pr_merged": "Aguardando o merge do PR",
       "pr_conflicts": "Monitorando conflitos de merge",
@@ -1719,7 +1788,9 @@
       "hourly": "A cada hora",
       "every_hours": "A cada {{hours}} horas",
       "every_seconds": "A cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Tente monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Escolher no calendário"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1742,7 +1813,7 @@
     "source_auto": "Vinculado automaticamente",
     "unlink": "Remover da tarefa",
     "unlinked": "{{pr}} removido",
-    "unlinked_moved": "{{pr}} removido. Todos os PRs restantes foram mesclados, então a tarefa passou para {{status}}.",
+    "unlinked_moved": "{{pr}} removido · movido para {{status}}",
     "unlink_failed": "Não foi possível remover o pull request.",
     "undo": "Desfazer",
     "disable": "Manter status quando os PRs forem mesclados",
@@ -2295,7 +2366,7 @@
     "remove": "Remover {{identifier}}",
     "count": "Aguardando {{count}} tarefas",
     "hint": "Depois que estas tarefas terminarem, o responsável inicia automaticamente ou recebe uma notificação.",
-    "hint_backlog": "Não inicia automaticamente enquanto estiver no Backlog.",
+    "hint_backlog": "Não inicia automaticamente enquanto estiver em {{status}}.",
     "picker_hint": "Selecione uma tarefa que deve terminar antes que esta possa começar.",
     "restricted": "{{count}} pré-requisitos restritos",
     "ended": "As tarefas aguardadas terminaram",
@@ -2322,5 +2393,16 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sem início auto",
+    "heading_tooltip": "Status pausado: agentes atribuídos ficam aguardando até a tarefa ir para um status ativo.",
+    "paused_badge": "Pausado",
+    "paused_tooltip": "{{name}} está pausado em {{status}} — mova para A fazer para iniciar",
+    "banner_agent": "{{name}} está pausado · Tarefas em {{status}} não iniciam automaticamente",
+    "banner_blocked": "{{name}} está pausado · Remova bloqueios e saia de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está pausado em {{status}} (runtime indisponível)",
+    "banner_move_and_start": "Mover para A fazer e iniciar",
+    "banner_move_to_todo": "Mover para A fazer"
   }
 }

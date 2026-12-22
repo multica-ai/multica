@@ -146,6 +146,36 @@ describe("TooltipHint", () => {
     const button = screen.getByRole("button", { name: "Save" });
     expect(button).not.toHaveAttribute("data-trigger");
   });
+
+  it("overrides the provider open delay when delay is passed", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <TooltipProvider delay={TOOLTIP_OPEN_DELAY}>
+          <TooltipHint label="Instant" delay={0}>
+            <button type="button">Instant</button>
+          </TooltipHint>
+          <TooltipHint label="Default">
+            <button type="button">Default</button>
+          </TooltipHint>
+        </TooltipProvider>,
+      );
+
+      await hover(screen.getByRole("button", { name: "Default" }));
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(document.querySelector("[data-slot='tooltip-content']")).toBeNull();
+
+      await hover(screen.getByRole("button", { name: "Instant" }));
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Instant");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("DeferredTooltip", () => {

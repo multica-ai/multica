@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工审核。会结束自动化运行。",
       "blocked": "被外部依赖阻塞。",
       "done": "已完成。",
-      "cancelled": "决定不做。"
+      "cancelled": "决定不做。",
+      "backlog_auto_start": "未开始。指派智能体或小队后会立即开始处理。"
     },
     "pr_auto_complete_badge": "PR 合并后自动进入",
     "built_in_locked": "内置状态驱动系统行为，不能编辑或归档，但可以调整顺序。",
     "builtin_badge": "内置",
     "workflow_usage_other": "{{count}} 个工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自动触发",
+    "auto_start_label": "自动触发智能体",
+    "auto_start_on_hint": "指派智能体或小队后会立即开始处理。",
+    "auto_start_off_hint": "暂存状态。指派智能体或小队不会自动开始。",
+    "auto_start_safety_note": "仅对后续指派与状态流转生效，不会批量触发已有任务。",
+    "auto_start_locked_todo": "工作流默认入口状态，始终自动触发。",
+    "auto_start_locked_builtin": "内置状态保持默认执行规则。",
+    "auto_start_locked_terminal": "终态永不触发智能体。",
+    "auto_start_toggle_aria": "为 {{name}} 开启智能体自动触发",
+    "auto_start_update_failed": "更新自动触发设置失败"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -187,6 +198,10 @@
       "quick": "智能体创建",
       "manual": "手动创建",
       "unsupported": "智能体创建时不支持此字段"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "默认折叠小队内部过程评论",
+      "hint": "默认折叠任务评论区中智能体之间的中间交接评论；讨论首条、提及成员、决策提问、运行中或失败记录以及最终结论保持展开。"
     }
   },
   "appearance": {
@@ -204,7 +219,6 @@
       "title": "主题",
       "description": "全局的颜色、边框、阴影和圆角。",
       "default": "默认",
-      "pop": "波普",
       "built_in": "内置",
       "installed": "已安装",
       "remove": "移除 {{name}}",
@@ -236,8 +250,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主题商店",
+      "browse": "浏览主题商店...",
       "title": "主题",
-      "description": "你安装的主题，以及社区制作的主题。",
+      "description": "你安装的主题，以及官方和社区制作的主题。",
       "description_local": "你安装的主题。",
       "search": "搜索主题",
       "installed_only": "只看已安装",
@@ -263,7 +279,7 @@
       "installed_toast": "已安装\"{{name}}\"。",
       "updated": "已将\"{{name}}\"更新到 {{version}}。",
       "install_failed": "无法安装\"{{name}}\"",
-      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题会经过自动检查，但均由社区制作。"
+      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题上架前都会经过自动检查。"
     },
     "updates": {
       "title": "商店主题",
@@ -351,9 +367,17 @@
     "layout": {
       "title": "布局与辅助功能"
     },
+    "content_width": {
+      "title": "页面宽度",
+      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "standard": "标准",
+      "wide": "宽屏",
+      "full": "铺满",
+      "switched_toast": "页面宽度：{{width}}"
+    },
     "density": {
       "title": "信息密度",
-      "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
+      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
       "compact": "紧凑",
       "default": "标准",
       "comfortable": "宽松"
@@ -419,6 +443,10 @@
         "label": "显示或隐藏右侧边栏",
         "description": "仅在有右侧边栏的页面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切换页面宽度",
+        "description": "在标准、宽屏和铺满之间循环切换阅读页面宽度。"
+      },
       "toggleChat": {
         "label": "显示或隐藏聊天窗",
         "description": "打开或关闭悬浮聊天窗，打开时自动聚焦输入框。"
@@ -434,6 +462,10 @@
       "archiveInboxItem": {
         "label": "归档通知",
         "description": "归档当前打开的收件箱通知；在归档列表中则取消归档。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "标为完成并归档",
+        "description": "将当前打开通知对应的任务设为已完成，并归档进入下一条。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消订阅并归档",
@@ -626,10 +658,10 @@
       "title": "打开任务",
       "click": "点击卡片或行时打开",
       "page": "详情页",
-      "peek": "悬浮预览",
+      "peek": "侧边栏预览",
       "hint": "按住 Shift 点击会打开另一种。"
     },
-    "description": "选择各创建方式的工具栏中常驻显示的字段。隐藏的字段仍可从 ⋯ 菜单使用，有值时会自动显示。",
+    "description": "选择新建任务工具栏中常驻显示的字段。隐藏的字段仍可从 ⋯ 菜单使用，有值时会自动显示。",
     "fields": {
       "status": "状态",
       "priority": "优先级",
@@ -1266,7 +1298,22 @@
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
       "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
     },
-    "feature_co_author_bot_description": "托管 Bot 模式下智能体作为 commit 主作者，自动追加触发者的 Co-authored-by 署名（未绑定身份或无人值守任务时自动省略）。"
+    "feature_co_author_bot_description": "托管 Bot 模式下，此开关仅作用于非托管仓库（未连接 GitHub App 或自托管 Git）；已连接 GitHub 仓库独立使用成员在设置 → 个人资料中配置的触发者身份。",
+    "permissions_update_needed": "待更新权限",
+    "permissions_update_action": "前往授权",
+    "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",
+    "permissions_missing_list": "暂缺权限：{{permissions}}",
+    "permission_labels": {
+      "contents": "代码读写",
+      "pull_requests": "Pull Request 读写",
+      "workflows": "CI 工作流读写",
+      "actions": "Actions 读写",
+      "issues": "Issues 读写",
+      "checks": "Checks 只读",
+      "statuses": "Commit statuses 只读"
+    },
+    "connect_existing": "绑定已有安装",
+    "install_new": "安装到其他账号或组织"
   },
   "vcs": {
     "section_title": "自托管 Git",
@@ -1626,6 +1673,7 @@
       "restarting": "正在重启守护进程",
       "restarting_description": "运行时将在几秒后恢复在线。",
       "view_logs": "查看日志",
+      "start_local": "启动本地守护进程",
       "managed_externally": "由应用外部管理",
       "restart": "重启",
       "stop": "停止",
@@ -1809,6 +1857,9 @@
     "member_limit_full_description_pending": "待接受的邀请也占名额（现有 {{pending}} 个）。升级到 Pro 后成员不限（每位成员占一个付费席位，这次升级会为这份邀请多买一个），也可以先撤回邀请或移除成员。",
     "member_limit_usage": "{{used}} / {{limit}} 位成员",
     "upgrade_and_invite": "升级并邀请",
+    "member_limit_trial_description_other": "免费试用 Business {{count}} 天，期间可以继续邀请成员，不需要绑卡。试用结束后回到 Free，已加入的成员不受影响。",
+    "trial_and_invite": "免费试用并邀请",
+    "upgrade_instead": "改为升级到 Pro",
     "toast_member_limit_reached": "工作区成员已满，升级后才能邀请更多成员。",
     "member_limit_full_description_no_upgrade": "撤回待接受的邀请或移除成员后，才能邀请新成员。",
     "toast_invalid_email": "请输入有效的邮箱地址。",
@@ -1889,7 +1940,7 @@
       "section_description": "控制智能体推送代码与创建 PR 时使用的身份。存量工作区升级后默认保留兼容模式，可按需一键切换。",
       "bot_label": "托管 Bot 身份（multica[bot]）",
       "bot_badge": "推荐",
-      "bot_description": "已接入 GitHub App 的仓库在本机与云端统一由 multica[bot] 推代码并创建 PR；Commit 由智能体作为主作者，触发者自动写入 Co-authored-by 协作者。",
+      "bot_description": "已接入仓库的日常代码、PR 与 CI 统一由 multica[bot] 执行并自动写入 Co-authored-by；本人本机上的建仓、仓库设置与外部仓操作自动回退本地 gh。",
       "host_label": "沿用运行节点本机身份",
       "host_badge": "兼容模式",
       "host_description": "保持现有行为不变，使用运行该任务的本机 Git 配置与凭证。适合暂未调整仓库 CLA 或审批规则的存量工作区平滑过渡。",

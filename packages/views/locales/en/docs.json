@@ -85,7 +85,8 @@
     "current": "Current",
     "restore": "Restore this version",
     "loading": "Loading...",
-    "from_discussion": "From comment: {{quote}}"
+    "from_discussion": "From comment: {{quote}}",
+    "from_doc_discussion": "From doc comment"
   },
   "not_found": {
     "title": "Doc not found",
@@ -105,6 +106,9 @@
     "quote_changed": "Text changed",
     "reply_placeholder": "Reply, or @ someone...",
     "new_placeholder": "Add a comment, or @ someone...",
+    "doc_placeholder": "Comment on this doc, or @ someone...",
+    "clear_quote": "Remove quote",
+    "doc_comment_label": "Document comment",
     "submit": "Comment",
     "reply": "Reply",
     "cancel": "Cancel",
@@ -114,7 +118,7 @@
     "resolved_by": "Resolved by {{name}}",
     "replies_one": "{{count}} reply",
     "replies_other": "{{count}} replies",
-    "empty_open": "No open comments. Select text and choose Comment to start one.",
+    "empty_open": "No open comments yet. Comment on this doc below, or select text in the doc to comment on a passage.",
     "empty_resolved": "No resolved comments.",
     "errors": {
       "save": "Could not post the comment",
@@ -148,7 +152,7 @@
       },
       "agents": {
         "title": "@ an agent to keep writing",
-        "description": "Comment on a passage and @ an agent. It replies in the discussion and can edit the doc."
+        "description": "Comment on the doc or a passage and @ an agent. It replies in the discussion and can edit the doc."
       },
       "history": {
         "title": "Every change can be restored",

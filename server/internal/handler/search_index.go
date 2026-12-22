@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -781,8 +780,10 @@ func writeSearchIndexTimedOut(w http.ResponseWriter) {
 // ListSearchIndexChanges returns the entities written after the cursor's
 // snapshot: live rows as upserts, missing rows (and comment tombstones) as
 // deletions. Returns 410 when retention pruning may have dropped a change the
-// cursor has not seen, or when the copy predates the current access rules and
-// the caller cannot see every project; the client must then rebuild its copy.
+// cursor has not seen, when the cursor is ahead of this database (issued
+// before a restore or failover), or when the copy predates the current access
+// rules and the caller cannot see every project; the client must then rebuild
+// its copy.
 func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	ctx := r.Context()
@@ -822,8 +823,12 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 
 	// Agents and other non-user callers have no per-user marker to check.
 	viewer, _ := util.ParseUUID(requestUserID(r))
+	newest := cur.Since
+	if cur.Target != "" {
+		newest = cur.Target
+	}
 	var (
-		pruned           bool
+		expired          bool
 		accessChanged    bool
 		hasMore          bool
 		releaseOversized = func() {}
@@ -836,7 +841,9 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	defer func() { releaseOversized() }()
 	err = h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
-		if pruned, err = q.SearchIndexSinceIsPruned(ctx, cur.Since); err != nil || pruned {
+		if expired, err = q.SearchIndexCursorExpired(ctx, db.SearchIndexCursorExpiredParams{
+			NewestSnapshot: newest, SinceSnapshot: cur.Since,
+		}); err != nil || expired {
 			return err
 		}
 		if viewer.Valid {
@@ -926,7 +933,7 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		h.writeSearchIndexError(w, r, "changes", err)
 		return
 	}
-	if pruned {
+	if expired {
 		writeError(w, http.StatusGone, "search index cursor expired; rebuild the local index")
 		return
 	}
@@ -955,23 +962,27 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	if !hidden.Empty() {
 		issues = filterVisibleIssues(hidden, issues)
 		projects = visibleProjects(hidden, projects)
-		visibleComments := comments[:0:0]
-		issueProjects := map[pgtype.UUID]pgtype.UUID{}
+		issueProjects := make(map[pgtype.UUID]pgtype.UUID)
+		var ids []pgtype.UUID
 		for _, c := range comments {
-			projectID, seen := issueProjects[c.IssueID]
-			if !seen {
-				projectID, err = h.Queries.GetIssueProjectID(ctx, c.IssueID)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					h.writeSearchIndexError(w, r, "changes", err)
-					return
-				}
-				issueProjects[c.IssueID] = projectID
-			}
-			if hidden.CanSeeProject(projectID) {
-				visibleComments = append(visibleComments, c)
+			if _, seen := issueProjects[c.IssueID]; !seen {
+				ids = append(ids, c.IssueID)
+				issueProjects[c.IssueID] = pgtype.UUID{}
 			}
 		}
-		comments = visibleComments
+		if len(ids) > 0 {
+			rows, err := h.Queries.ListIssueProjectIDs(ctx, ids)
+			if err != nil {
+				h.writeSearchIndexError(w, r, "changes", err)
+				return
+			}
+			for _, row := range rows {
+				issueProjects[row.ID] = row.ProjectID
+			}
+			comments = slices.DeleteFunc(comments, func(c db.ListSearchIndexCommentsByIDsRow) bool {
+				return !hidden.CanSeeProject(issueProjects[c.IssueID])
+			})
+		}
 	}
 
 	resp := SearchIndexChangesResponse{

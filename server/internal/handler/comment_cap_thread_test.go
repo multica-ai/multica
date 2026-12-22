@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // The comment-list endpoint shares ListCommentsForIssue with the timeline, so the
@@ -497,7 +499,7 @@ func TestListComments_CrossWorkspaceParentNeverCrossesBoundary(t *testing.T) {
 			// Deleting the foreign parent cascades to the anomalous reply below.
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,
@@ -562,7 +564,7 @@ func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T)
 		if foreignChildID != "" {
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignChildID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,

@@ -443,6 +443,21 @@ func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
 			t.Fatal("the accepted comment must be retriggered for the leader only")
 		}
 	})
+
+	t.Run("durable obligation replay", func(t *testing.T) {
+		f, _, commentID, _ := setup(t)
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE comment_id = $1`, commentID)
+		if dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id = $1 AND agent_id = $2`, commentID, f.leaderID) != 1 {
+			t.Fatal("the fallback hand-off was not retained for the leader")
+		}
+		dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at = '-infinity', lease_until = '-infinity' WHERE comment_id = $1`, commentID)
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the retained hand-off must be replayed to the leader only")
+		}
+	})
 }
 
 // Suppressing the only runnable mention is the author's choice: no outcome,
@@ -509,5 +524,67 @@ func TestPreviewShowsLeaderForRefusedMentions(t *testing.T) {
 	testutil.Call(t, testHandler.PreviewCommentTriggers, req).Want(http.StatusOK).JSON(&preview)
 	if len(preview.Agents) != 1 || preview.Agents[0].ID != f.leaderID || len(preview.Blocked) != 1 {
 		t.Fatalf("preview = %+v, want the leader and one blocked mention", preview)
+	}
+}
+
+// An accepted direct hand-off at the round or daily limit waits behind the
+// target's old-head run, then the drainer replays it. The replay must not count
+// the hand-off's own record against the limit and hand it to the leader.
+func TestDirectSquadHandoffReplayAtLimit(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for name, tc := range map[string]struct {
+		pr   int
+		seed func(squadHandoffFixture)
+	}{
+		"round limit": {9995601, func(f squadHandoffFixture) {
+			for i := 0; i < service.SquadHandoffRoundLimit-1; i++ {
+				f.seedMemberHandoff(t, f.memberA, f.memberB)
+				f.seedMemberHandoff(t, f.memberB, f.memberA)
+			}
+		}},
+		"daily limit": {9995602, func(f squadHandoffFixture) {
+			for i := 0; i < service.SquadHandoffDailyLimit-1; i++ {
+				f.seedMemberHandoff(t, f.memberB, f.leaderID)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			tc.seed(f)
+			seedDupRacePR(t, f.issueID, tc.pr)
+			rootID := dbfx.Comment(t, f.issueID, "Old-head review request")
+			blocker := dbfx.Task(t, f.memberB, testutil.Cols{
+				"runtime_id": f.runtimeB, "issue_id": f.issueID, "trigger_comment_id": rootID,
+				"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
+			})
+			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id = $1`, f.issueID)
+			before := len(f.handoffs(t))
+			// Same thread as the old-head run, so the hand-off cannot get its own slot.
+			req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+				"content": handoffMention("agent", "Reviewer", f.memberB) + " last pass please", "parent_id": rootID,
+			}), "id", f.issueID)
+			req.Header.Set("X-Agent-ID", f.memberA)
+			req.Header.Set("X-Task-ID", f.memberATask)
+			testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated)
+			if got := f.handoffs(t); len(got) != before+1 || got[0]["kind"] != "member" || got[0]["to_id"] != f.memberB {
+				t.Fatalf("the hand-off at the limit was not accepted: %+v", got[0])
+			}
+			if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("the hand-off must wait behind the old-head run")
+			}
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, blocker)
+			dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at = '-infinity', lease_until = '-infinity' WHERE issue_id = $1`, f.issueID)
+			if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("the replayed hand-off must start the named member, not the leader")
+			}
+			if got := f.handoffs(t); len(got) != before+1 {
+				t.Fatalf("the replay recorded the hand-off again: %+v", got[0])
+			}
+		})
 	}
 }

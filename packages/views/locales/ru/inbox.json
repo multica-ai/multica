@@ -46,7 +46,8 @@
     "unarchive": "Восстановить из архива",
     "open_in_new_tab": "Открыть в новой вкладке",
     "delete": "Удалить",
-    "unsubscribe_archive": "Отписаться и архивировать"
+    "unsubscribe_archive": "Отписаться и архивировать",
+    "mark_done_archive": "Отметить выполненной и архивировать"
   },
   "list": {
     "loading_selection": "Загрузка уведомления…",
@@ -156,10 +157,10 @@
     "archived_many_other": "{{count}} уведомления архивированы",
     "unarchived": "Уведомление восстановлено",
     "deleted": "Уведомление удалено",
-    "unsubscribed_archived": "Вы отписались, уведомление в архиве",
-    "unsubscribed_archived_subtree": "Вы отписались от задачи и её подзадач",
-    "unsubscribed_hint": "Обновления не попадут во входящие. @упоминания по-прежнему придут.",
-    "undo": "Отменить"
+    "unsubscribed_archived": "Отписка · уведомление в архиве",
+    "unsubscribed_archived_subtree": "Отписка с подзадачами",
+    "undo": "Отменить",
+    "done_archived": "Выполнено и в архиве"
   },
   "kept": {
     "archived": "В архиве",
@@ -194,7 +195,11 @@
     "delete_failed": "Не удалось удалить уведомление. Попробуйте снова.",
     "unsubscribe_archive_failed": "Не удалось отписаться",
     "undo_unsubscribe_failed": "Не удалось отменить",
-    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз."
+    "quick_create_recovery_failed": "Не удалось восстановить исходные вложения. Попробуйте ещё раз.",
+    "done_archive_failed": "Не удалось отметить как выполненную",
+    "undo_done_archive_failed": "Не удалось отменить",
+    "undo_done_conflict": "Задача изменилась в другом месте — загружено актуальное состояние",
+    "done_archived_partial": "Выполнено, но не архивировано"
   },
   "delete_dialog": {
     "title": "Удалить уведомление?",
@@ -227,14 +232,20 @@
     "menu_title": "Отложить до…",
     "unsnooze": "Вернуть сейчас",
     "change_time": "Изменить время",
-    "hours_1": "1 час",
-    "hours_3": "3 часа",
-    "days_1": "1 день",
-    "days_3": "3 дня",
-    "weeks_1": "1 неделя",
-    "pick_time": "Выбрать дату и время…",
-    "picker_title": "Выбрать дату и время",
-    "picker_back": "Назад",
+    "hours_1": "Через 1 час",
+    "hours_3": "Через 3 часа",
+    "today": "Сегодня утром",
+    "evening": "Сегодня вечером",
+    "tomorrow": "Завтра",
+    "next_week": "Следующая неделя",
+    "next_month": "Через месяц",
+    "input_placeholder": "Например, monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Время не распознано. Попробуйте monday, fri 3pm, 2d или dec 25.",
+    "pick_time": "Другая дата...",
+    "picker_title": "Отложить уведомление до",
+    "previous_month_button": "Предыдущий месяц",
+    "next_month_button": "Следующий месяц",
+    "apply": "Применить",
     "picker_time": "Время",
     "picker_hour": "Часы",
     "picker_minute": "Минуты",
@@ -255,7 +266,11 @@
     "view_empty": "Ничего не отложено",
     "view_empty_description": "Отложите issue во входящих — оно подождёт здесь, пока не придёт время вернуться.",
     "cancel": "Отменить откладывание",
-    "toast_cancelled": "Откладывание отменено"
+    "toast_cancelled": "Откладывание отменено",
+    "input_past": "Это время уже прошло. Укажите время в будущем.",
+    "input_too_far": "Превышен лимит в 1 год. Укажите время в пределах года.",
+    "disambiguate_tomorrow_monday": "Завтра (начало следующей недели)",
+    "disambiguate_following_monday": "Следующий понедельник"
   },
   "auto_archive_prompt": {
     "title": "Архивируйте уведомления, когда задача обработана",
@@ -287,6 +302,7 @@
     "filtered_remaining_many": "Во входящих осталось ещё {{count}} уведомлений",
     "filtered_remaining_other": "Во входящих осталось ещё {{count}} уведомлений",
     "clear_and_continue": "Сбросить фильтры и продолжить",
-    "undo_item": "Отменить {{label}}"
+    "undo_item": "Отменить {{label}}",
+    "just_done_archived": "Выполнено и в архиве: {{label}}"
   }
 }

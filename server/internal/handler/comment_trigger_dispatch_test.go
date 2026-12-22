@@ -2,12 +2,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -403,40 +403,131 @@ func TestCompleteTask_SynthesizedCommentMemberOrAllMentionOnlyDoesNotWakeLeader(
 	}
 }
 
-// TestTriggerTasksForCommentMode_AllRefusedReportsFallbackEnqueue pins the
-// fallback enqueue count surfaced to the synthesized dispatch summary, so an
-// all-refused mention whose fallback queues the squad leader is not logged as
-// zero enqueues.
-func TestTriggerTasksForCommentMode_AllRefusedReportsFallbackEnqueue(t *testing.T) {
+// TestCompleteTask_SynthesizedSelfMentionDoesNotWakeAssignedLeader covers final
+// outputs whose only mention is the author itself. The run is already finished
+// when they are routed, so the mention is refused, but it is not a hand-off that
+// failed: neither the assigned squad's leader nor, for a guest squad's leader,
+// an unrelated squad's leader may be woken by it.
+func TestCompleteTask_SynthesizedSelfMentionDoesNotWakeAssignedLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ghost := " " + mention("00000000-0000-4000-8000-000000000001")
+
+	for _, tc := range []struct {
+		name, extra string
+		wantLeader  int
+	}{
+		{"worker mentions itself", "", 0},
+		{"worker mentions itself and an unknown agent", ghost, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx, taskID := newSynthesizedSquadWorkerFixture(t)
+			issueID := uuidToString(fx.Issue.ID)
+			completeSynthesizedRun(t, taskID, issueID, fx.OtherID, "summary by "+mention(fx.OtherID)+tc.extra)
+			if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != tc.wantLeader {
+				t.Fatalf("assigned leader has %d queued tasks, want %d", n, tc.wantLeader)
+			}
+			if n := pendingTaskCountForAgentIssue(t, issueID, fx.OtherID); n != 0 {
+				t.Fatalf("author has %d pending tasks, want 0", n)
+			}
+		})
+	}
+
+	for _, target := range []string{"squad", "agent"} {
+		t.Run("guest leader mentions its own "+target, func(t *testing.T) {
+			fx := newGuestSquadFixture(t)
+			taskID := dbfx.Task(t, fx.guestLeaderID, testutil.Cols{
+				"runtime_id": testRuntimeID, "issue_id": fx.issueID, "status": "running",
+				"is_leader_task": true, "squad_id": fx.guestSquadID,
+				"started_at":         testutil.Raw("now() - interval '1 minute'"),
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
+			})
+			targetID := fx.guestSquadID
+			if target == "agent" {
+				targetID = fx.guestLeaderID
+			}
+			completeSynthesizedRun(t, taskID, fx.issueID, fx.guestLeaderID, "summary by [@Guest](mention://"+target+"/"+targetID+")")
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND status = 'queued'`, fx.issueID); n != 0 {
+				t.Fatalf("self-mention queued %d tasks, want 0", n)
+			}
+		})
+	}
+}
+
+// TestDispatchSynthesizedComment_ParentLoadFailureWakesNobody: the parent
+// comment is what routes a guest worker's refused hand-off to the guest squad's
+// leader. When it cannot be read, the hand-off must not go to the leader of the
+// squad the issue is assigned to.
+func TestDispatchSynthesizedComment_ParentLoadFailureWakesNobody(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	ctx := context.Background()
-	fx := newSquadCommentTriggerFixture(t)
-	issueID := uuidToString(fx.Issue.ID)
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	fx := newGuestSquadFixture(t)
+	leaderTaskID := dbfx.Task(t, fx.guestLeaderID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": fx.issueID, "status": "completed",
+		"is_leader_task": true, "squad_id": fx.guestSquadID,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
 	})
-	commentID := dbfx.Comment(t, issueID,
-		"done. [@Ghost](mention://agent/00000000-0000-0000-0000-000000000001) please check",
-		testutil.Cols{"author_type": "agent", "author_id": fx.OtherID})
-	comment, err := testHandler.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
-		ID:          util.MustParseUUID(commentID),
-		WorkspaceID: fx.Issue.WorkspaceID,
+	delegationID := dbfx.Comment(t, fx.issueID, "please take this", testutil.Cols{
+		"author_type": "agent", "author_id": fx.guestLeaderID, "source_task_id": leaderTaskID,
 	})
+	workerTaskID := dbfx.Task(t, fx.workerID, testutil.Cols{
+		"runtime_id": testRuntimeID, "issue_id": fx.issueID, "status": "completed",
+		"trigger_comment_id": delegationID, "squad_id": fx.guestSquadID,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	commentID := dbfx.Comment(t, fx.issueID, "done "+mention("00000000-0000-4000-8000-000000000001"), testutil.Cols{
+		"author_type": "agent", "author_id": fx.workerID, "parent_id": delegationID, "source_task_id": workerTaskID,
+	})
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(fx.issueID))
 	if err != nil {
-		t.Fatalf("load comment: %v", err)
+		t.Fatal(err)
+	}
+	comment, err := testHandler.Queries.GetComment(ctx, parseUUID(commentID))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	outcomes, _, fallbackEnqueued := testHandler.triggerTasksForCommentMode(ctx, fx.Issue, comment, nil, "agent", fx.OtherID, testUserID, nil, commentSteerRequest{}, true)
-	if len(outcomes) != 1 || outcomes[0].Status != DispatchBlocked {
-		t.Fatalf("explicit mention outcomes = %+v, want one blocked target", outcomes)
+	broken := *testHandler
+	broken.Queries = db.New(failQueryDBTX{DBTX: testPool, failOn: "-- name: GetCommentInWorkspace :one", err: errors.New("database unavailable")})
+	broken.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND status = 'queued'`, fx.issueID); n != 0 {
+		t.Fatalf("dispatch without a readable parent queued %d tasks, want 0", n)
 	}
-	if fallbackEnqueued != 1 {
-		t.Fatalf("fallback enqueued = %d, want 1", fallbackEnqueued)
+
+	testHandler.DispatchSynthesizedCommentTriggers(ctx, issue, comment)
+	if n := countQueuedLeaderTasksForIssue(t, fx.issueID, fx.guestLeaderID); n != 1 {
+		t.Fatalf("guest leader has %d queued tasks once the parent is readable, want 1", n)
 	}
-	if n := countQueuedLeaderTasksForIssue(t, issueID, fx.LeaderID); n != 1 {
-		t.Fatalf("all-refused fallback queued %d leader tasks, want 1", n)
+}
+
+// guestSquadFixture is an issue assigned to one squad with a second, guest squad
+// working on it.
+type guestSquadFixture struct {
+	issueID, guestSquadID, guestLeaderID, workerID string
+}
+
+func newGuestSquadFixture(t *testing.T) guestSquadFixture {
+	t.Helper()
+	assigned := newSquadCommentTriggerFixture(t)
+	issueID := uuidToString(assigned.Issue.ID)
+	guestLeaderID := createHandlerTestAgent(t, "Guest Squad Leader", nil)
+	guestSquadID := dbfx.Squad(t, "Guest squad", guestLeaderID)
+	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	return guestSquadFixture{issueID: issueID, guestSquadID: guestSquadID, guestLeaderID: guestLeaderID, workerID: assigned.OtherID}
+}
+
+// completeSynthesizedRun completes a run that posted no comment and checks its
+// output was saved as one, so an "enqueued nothing" assertion is not vacuous.
+func completeSynthesizedRun(t *testing.T, taskID, issueID, authorID, output string) {
+	t.Helper()
+	if w := completeTaskViaHandler(t, taskID, output); w.Code != http.StatusOK {
+		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND author_id = $2 AND type = 'comment'`, issueID, authorID); n != 1 {
+		t.Fatalf("synthesized comments = %d, want 1", n)
 	}
 }

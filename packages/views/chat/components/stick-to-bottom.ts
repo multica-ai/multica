@@ -86,11 +86,11 @@ export function isShowingLiveEndRow(scrollEl: HTMLElement): boolean {
  * A list that names its conversation pays it only on that conversation's first
  * reveal in a page session (see `revealedLists`).
  */
-const LIVE_END_SETTLE_MS = 120;
+const LIVE_END_SETTLE_MS = 32;
 
 // A list whose content never stops moving must not stay hidden. Past this,
 // reveal whatever Virtuoso has: a shift beats a blank chat.
-const REVEAL_DEADLINE_MS = 1000;
+const REVEAL_DEADLINE_MS = 280;
 
 /**
  * Conversations whose list has already been revealed in this page session.
@@ -132,6 +132,8 @@ export interface StickToBottom {
   onContentHeightChanged(): void;
   /** Release the follow before scrolling to an older row on the reader's behalf. */
   disengage(): void;
+  /** Re-engage live-end following (e.g. when a user sends a new turn or clicks jump). */
+  engage(): void;
   /**
    * False until the newest message has actually arrived at the bottom of the
    * viewport. Keep the list hidden until then: Virtuoso opens it by scrolling
@@ -169,10 +171,21 @@ export function useStickToBottom(
   pinToLiveEnd: () => void,
   active = true,
   revealKey: string | null = null,
+  options?: {
+    /** Skip waiting for the live-end row when restoring a saved non-bottom offset. */
+    initialRestored?: boolean;
+    /** Suppress automatic bottom-pinning while a newly sent turn is top-anchored. */
+    suppressed?: boolean;
+  },
 ): StickToBottom {
+  const initialRestored = options?.initialRestored ?? false;
+  const suppressed = options?.suppressed ?? false;
+  const suppressedRef = useRef(suppressed);
+  suppressedRef.current = suppressed;
   const followRef = useRef<LiveEndFollow | null>(null);
   if (followRef.current === null) {
     followRef.current = createLiveEndFollow();
+    if (initialRestored) followRef.current.disengage();
   }
   const follow = followRef.current;
   // followOutput reads this latch in the same render, so an effect would update
@@ -184,7 +197,7 @@ export function useStickToBottom(
   const pinRef = useRef(pinToLiveEnd);
   pinRef.current = pinToLiveEnd;
   const pin = useCallback(() => {
-    if (activeRef.current) pinRef.current();
+    if (activeRef.current && !suppressedRef.current) pinRef.current();
   }, []);
 
   // Polled rather than driven off Virtuoso's callbacks: `atBottomStateChange`
@@ -192,7 +205,7 @@ export function useStickToBottom(
   // rows that a measuring pass is about to unmount again, and neither fires
   // on the frame the correcting scroll lands. A frame loop that stops as soon
   // as the list holds still costs a handful of rect reads at open.
-  const [hasReachedLiveEnd, setHasReachedLiveEnd] = useState(false);
+  const [hasReachedLiveEnd, setHasReachedLiveEnd] = useState(initialRestored);
   // Read once at mount: the registry is bookkeeping, not render state.
   const [settleMs] = useState(() =>
     revealKey !== null && revealedLists.has(revealKey) ? 0 : LIVE_END_SETTLE_MS,
@@ -309,12 +322,16 @@ export function useStickToBottom(
     const onScroll = () => {
       if (!activeRef.current) return;
       const nowAtEdge = isAtLiveEnd(scrollEl);
+      // The list itself moved: this is what promotes staged input. Judge it
+      // before the edge handler runs: re-engaging follow clears the staged
+      // budget, so a reader's own step into the edge zone would otherwise be
+      // pinned straight to the bottom.
+      const shouldPin = follow.onScroll(distanceFromBottom(scrollEl));
       if (nowAtEdge !== atEdge) {
         atEdge = nowAtEdge;
         follow.onAtEdgeChange(nowAtEdge);
       }
-      // The list itself moved: this is what promotes staged input.
-      if (follow.onScroll(distanceFromBottom(scrollEl))) pin();
+      if (shouldPin) pin();
     };
 
     // The composer growing (or banners appearing) shrinks the container's box
@@ -354,9 +371,10 @@ export function useStickToBottom(
 
   return useMemo(
     () => ({
-      isFollowing: () => follow.isFollowing(),
+      isFollowing: () => !suppressedRef.current && follow.isFollowing(),
       onContentHeightChanged: onResize,
       disengage: () => follow.disengage(),
+      engage: () => follow.reset(),
       hasReachedLiveEnd,
     }),
     [follow, onResize, hasReachedLiveEnd],

@@ -42,7 +42,8 @@
     "unarchive": "Désarchiver",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
     "delete": "Supprimer",
-    "unsubscribe_archive": "Se désabonner et archiver"
+    "unsubscribe_archive": "Se désabonner et archiver",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "list": {
     "loading_selection": "Chargement de la notification…",
@@ -151,9 +152,9 @@
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",
-    "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
-    "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
-    "undo": "Annuler"
+    "unsubscribed_archived_subtree": "Désabonné avec sous-tâches",
+    "undo": "Annuler",
+    "done_archived": "Terminé et archivé"
   },
   "kept": {
     "archived": "Archivée",
@@ -188,7 +189,11 @@
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
     "undo_unsubscribe_failed": "Échec de l'annulation",
-    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez."
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez.",
+    "done_archive_failed": "Impossible de marquer comme terminé",
+    "undo_done_archive_failed": "Impossible d’annuler",
+    "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
+    "done_archived_partial": "Terminé, échec de l'archivage"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -217,14 +222,20 @@
     "menu_title": "Reporter jusqu'à…",
     "unsnooze": "Faire revenir maintenant",
     "change_time": "Changer l'heure",
-    "hours_1": "1 heure",
-    "hours_3": "3 heures",
-    "days_1": "1 jour",
-    "days_3": "3 jours",
-    "weeks_1": "1 semaine",
-    "pick_time": "Choisir une date et une heure…",
-    "picker_title": "Choisir une date et une heure",
-    "picker_back": "Retour",
+    "hours_1": "Dans 1 heure",
+    "hours_3": "Dans 3 heures",
+    "today": "Ce matin",
+    "evening": "Ce soir",
+    "tomorrow": "Demain",
+    "next_week": "Semaine prochaine",
+    "next_month": "Dans un mois",
+    "input_placeholder": "Essayez lundi, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Date non reconnue. Essayez lundi, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personnaliser...",
+    "picker_title": "Reporter la notification jusqu’au",
+    "previous_month_button": "Mois précédent",
+    "next_month_button": "Mois suivant",
+    "apply": "Appliquer",
     "picker_time": "Heure",
     "picker_hour": "Heure",
     "picker_minute": "Minute",
@@ -243,7 +254,11 @@
     "view_empty": "Rien de reporté",
     "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
     "cancel": "Annuler le report",
-    "toast_cancelled": "Report annulé"
+    "toast_cancelled": "Report annulé",
+    "input_past": "Cette date est passée. Indiquez une date future.",
+    "input_too_far": "Dépasse la limite d’un an. Indiquez une date dans l’année.",
+    "disambiguate_tomorrow_monday": "Demain (début de semaine prochaine)",
+    "disambiguate_following_monday": "Lundi suivant"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",
@@ -269,6 +284,7 @@
     "filtered_remaining_one": "{{count}} autre notification dans votre boîte de réception",
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
-    "undo_item": "Annuler {{label}}"
+    "undo_item": "Annuler {{label}}",
+    "just_done_archived": "Terminé et archivé : {{label}}"
   }
 }

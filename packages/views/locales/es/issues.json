@@ -615,6 +615,10 @@
     "metadata_description": "Datos de clave-valor que registran los agentes y las integraciones para coordinar el flujo de trabajo.",
     "section_load_failed_retry": "No se ha podido cargar. Reintentar",
     "quick_jump_label": "Navegación rápida",
+    "scroll_to_top": "Volver arriba",
+    "scroll_to_bottom": "Ir al final",
+    "already_at_top": "Ya estás arriba",
+    "already_at_bottom": "Ya estás al final",
     "description_nav_label": "Descripción de la tarea",
     "sub_issues_nav_progress": "{{done}}/{{total}} completadas",
     "thread_nav_show_replies_one": "Mostrar {{count}} respuesta",
@@ -650,7 +654,36 @@
       "created_for": "Creada por {{creator}} en nombre de {{requester}} · {{date}}",
       "created_at": "Creada: {{time}}",
       "updated_at": "Actualizada: {{time}}"
-    }
+    },
+    "task_tree_view": "Ver árbol de tareas",
+    "task_tree_title": "Árbol de tareas",
+    "task_tree_close": "Cerrar",
+    "task_tree_current_badge": "Actual",
+    "task_tree_loading": "Cargando árbol de tareas...",
+    "task_tree_loading_short": "Cargando...",
+    "task_tree_empty_hint": "Solo esta tarea está en el árbol",
+    "task_tree_error_title": "Error al cargar el árbol de tareas",
+    "task_tree_error_body": "No se pudieron cargar las tareas padre e hijas. Comprueba tu conexión e inténtalo de nuevo.",
+    "task_tree_retry": "Reintentar",
+    "task_tree_failed_short": "Error al cargar",
+    "task_tree_truncated_nodes": "El árbol es grande: mostrando las primeras {{count}} tareas incluida la ruta actual",
+    "task_tree_truncated_depth": "El árbol supera {{levels}} niveles: mostrando la ventana de la ruta actual",
+    "task_tree_dismiss_notice": "Ocultar aviso",
+    "task_tree_zoom_out": "Alejar",
+    "task_tree_zoom_in": "Acercar",
+    "task_tree_zoom_reset": "Restablecer zoom al 100 %",
+    "task_tree_fit_view": "Ajustar vista",
+    "task_tree_node_count_one": "{{count}} tarea",
+    "task_tree_node_count_other": "{{count}} tareas",
+    "task_tree_level_count_one": "{{count}} nivel",
+    "task_tree_level_count_other": "{{count}} niveles",
+    "task_tree_summary": "{{nodes}} · {{levels}}",
+    "task_tree_loaded_announcement_one": "Árbol de tareas cargado, {{count}} tarea",
+    "task_tree_loaded_announcement_other": "Árbol de tareas cargado, {{count}} tareas",
+    "task_tree_collapse_one": "Contraer {{identifier}} ({{count}} subtarea)",
+    "task_tree_collapse_other": "Contraer {{identifier}} ({{count}} subtareas)",
+    "task_tree_expand_one": "Expandir {{identifier}} ({{count}} subtarea)",
+    "task_tree_expand_other": "Expandir {{identifier}} ({{count}} subtareas)"
   },
   "timeline": {
     "loading": "Cargando...",
@@ -737,6 +770,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} comprobación silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} comprobaciones silenciosas · última: {{note}}",
     "wakeup_chip_created_by": "activación de {{name}}",
+    "wakeup_chip_manual": "{{name}} activó ahora · {{condition}}",
     "wakeup_chip_system": "Regla del sistema",
     "wakeup_created_scheduled": "añadió una activación para {{agent}}: {{condition}}",
     "environment_stopped": "detuvo el entorno {{name}}",
@@ -809,7 +843,16 @@
       "answered_by": "Respondida por {{name}}",
       "answered_question_of": "Respondió la pregunta de {{name}}",
       "list_separator": ", ",
-      "header_chip": "Esperando respuesta · {{count}}"
+      "dock_single": "{{name}} tiene una pregunta sin responder",
+      "dock_count_one": "{{count}} pregunta sin responder",
+      "dock_count_other": "{{count}} preguntas sin responder",
+      "dock_action": "Ver",
+      "dismiss": "Descartar pregunta",
+      "dismiss_hint": "Descartar pregunta · {{name}} no se iniciará",
+      "dismissed": "Descartada",
+      "dismiss_failed": "No se pudo descartar la pregunta. Inténtalo de nuevo.",
+      "dismiss_not_allowed": "No puedes iniciar a {{name}}, así que no puedes descartar esta pregunta. Pídeselo a alguien que pueda.",
+      "already_dismissed": "Alguien ya descartó esta pregunta."
     },
     "add_reaction": "Añadir reacción",
     "collapse_thread": "Plegar conversación",
@@ -937,6 +980,26 @@
       "tooltip_title": "Publicado mediante MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver registro MCP"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 pase interno · {{from}} asignó a {{to}}",
+      "single_leader": "1 pase interno · {{from}} devolvió a {{to}}",
+      "single_to": "1 pase interno · {{from}} pasó a {{to}}",
+      "single_generic": "1 pase interno · {{from}}",
+      "group_rounds_one": "{{count}} pase interno · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_rounds_other": "{{count}} pases internos · {{first}} ⇄ {{second}} ({{rounds}} rondas)",
+      "group_pair_one": "{{count}} pase interno · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} pases internos · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} pase interno",
+      "group_generic_other": "{{count}} pases internos",
+      "collapse_bar": "Contraer · {{summary}}",
+      "show_all_one": "Mostrar proceso ({{count}})",
+      "show_all_other": "Mostrar proceso ({{count}})",
+      "show_remaining_one": "Mostrar restantes ({{count}})",
+      "show_remaining_other": "Mostrar restantes ({{count}})",
+      "hide_all": "Contraer proceso",
+      "minimap_folded_one": "{{count}} pase interno (contraído)",
+      "minimap_folded_other": "{{count}} pases internos (contraídos)"
     }
   },
   "reply": {
@@ -1010,6 +1073,10 @@
     "is_working": "{{name}} está trabajando",
     "is_working_round": "{{label}} · ronda {{round}}",
     "is_queued": "{{name}} está en cola",
+    "is_finished": "{{name}} finalizó",
+    "round_badge": "Ronda {{round}}",
+    "running_and_queued": "{{running}} en curso · {{queued}} en cola",
+    "full_log_short": "Registro",
     "fallback_name": "Agente",
     "stop_tooltip": "Detener agente",
     "cancel_failed": "No se pudo detener la ejecución"
@@ -1529,7 +1596,7 @@
       "progress": "{{done}}/{{total}} terminadas",
       "waiting_on": "esperando a {{ids}}",
       "skip_title": "Omitida cuando",
-      "skip": "La tarea está en backlog; se pone al día al salir de backlog",
+      "skip": "La tarea está en un estado en pausa; se pone al día al salir de él",
       "source": "Regla del sistema · activa en tareas con subtareas",
       "enable": "Activada para esta tarea",
       "toggle": "Activar al asignado cuando terminen las subtareas",
@@ -1547,7 +1614,7 @@
       "chip_notify": "Avisa a {{name}} al terminar",
       "chip_assignee": "Activa al responsable al terminar",
       "chip_off": "Activación al terminar desactivada",
-      "blocked_backlog": "La tarea está en backlog; sin activación por ahora",
+      "blocked_backlog": "La tarea está en {{status}}; sin activación por ahora",
       "blocked_none": "No hay agente asignado; nadie se activa"
     },
     "cond": {
@@ -1581,6 +1648,7 @@
       "property": "Esperando {{property}} = {{value}}",
       "children_all": "Esperando las subtareas",
       "children_stage": "Esperando la etapa {{stage}}",
+      "blockers_done": "Esperando los bloqueos",
       "pr_checks": "Esperando la CI",
       "pr_merged": "Esperando a que se fusione el PR",
       "other_done": "Esperando a {{issue}}",
@@ -1630,7 +1698,9 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Elegir en el calendario"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1663,7 +1733,7 @@
     "not_merged_action": "Quitar",
     "issue_disabled": "El auto-completado está desactivado para esta tarea",
     "issue_disabled_action": "Activar",
-    "unlinked_moved": "{{pr}} eliminado. Todos los PR restantes están fusionados, así que la tarea pasó a {{status}}.",
+    "unlinked_moved": "{{pr}} eliminado · pasó a {{status}}",
     "waiting_to_one": "Pasa a {{status}} cuando {{prs}} se fusione",
     "waiting_to_other": "Pasa a {{status}} cuando {{prs}} se fusionen",
     "all_merged_to": "Todos los PR fusionados. El próximo PR fusionado mueve esta tarea a {{status}}.",
@@ -1681,6 +1751,7 @@
     "open": "Vista previa",
     "click_key": "Clic",
     "conversation_scope": "En este chat",
+    "issue_scope": "En esta incidencia",
     "resize": "Cambiar el ancho de la vista previa"
   },
   "runs_timeline": {
@@ -2297,7 +2368,7 @@
     "count_one": "Esperando {{count}} tarea",
     "count_other": "Esperando {{count}} tareas",
     "hint": "Al terminar estas tareas, el responsable comienza automáticamente o recibe una notificación.",
-    "hint_backlog": "No comenzará automáticamente mientras esté en Backlog.",
+    "hint_backlog": "No comenzará automáticamente mientras esté en {{status}}.",
     "picker_hint": "Selecciona una tarea que deba terminar antes que esta.",
     "restricted": "{{count}} requisitos restringidos",
     "ended": "Las tareas en espera terminaron",
@@ -2322,5 +2393,16 @@
     "project_updated": "Proyecto actualizado",
     "issue_moved": "Tarea movida",
     "issue_updated": "Tarea actualizada"
+  },
+  "parked_status": {
+    "picker_hint": "Sin inicio auto",
+    "heading_tooltip": "Estado en pausa: los agentes asignados esperan aquí hasta mover la tarea a un estado activo.",
+    "paused_badge": "En pausa",
+    "paused_tooltip": "{{name}} está en pausa en {{status}} — mueve a Por hacer para iniciar",
+    "banner_agent": "{{name}} está en pausa · Las tareas en {{status}} no inician automáticamente",
+    "banner_blocked": "{{name}} está en pausa · Desbloquea las dependencias y sal de {{status}} para iniciar",
+    "banner_unavailable": "{{name}} está en pausa en {{status}} (entorno no disponible)",
+    "banner_move_and_start": "Mover a Por hacer e iniciar",
+    "banner_move_to_todo": "Mover a Por hacer"
   }
 }

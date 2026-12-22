@@ -49,7 +49,7 @@ Les réponses restent attribuées à l'agent ciblé même lorsque son runtime es
 
 ## Réorienter un agent en cours d'exécution
 
-Quand un agent part dans la mauvaise direction en plein travail, inutile de l'arrêter pour tout recommencer. Écrivez la correction dans la zone de commentaire et envoyez-la : le message rejoint son exécution en cours, l'agent le lit dès la fin de l'étape en cours et poursuit la tâche d'origine dans la nouvelle direction.
+Pour corriger la trajectoire d'un agent en cours d'exécution, rédigez un commentaire et choisissez **Ajouter à l'exécution en cours** sous la zone de saisie avant de l'envoyer. L'agent lit la correction à la fin de l'étape en cours et poursuit la même tâche.
 
 <SteerDemo />
 
@@ -69,11 +69,15 @@ Ouvrez le journal complet pour voir chaque message remis avec son texte intégra
 - Les messages sans lien de skill peuvent rejoindre une exécution en cours, pièces jointes comprises. Un message avec des liens de skill est traité après la fin de l'exécution.
 - La réorientation doit être prise en charge par l'outil de codage IA de l'agent. Sinon, « Ajouter à l'exécution en cours » n'est pas proposé.
 - Le choix par défaut se règle dans **Paramètres → Préférences**, sous **En répondant à un agent en cours d'exécution**. Vous pouvez toujours le modifier pour chaque message avant l'envoi.
-- Dans un Chat compatible, envoyer un message sans lien de skill pendant une réponse l’ajoute à cette réponse sans l’arrêter — pièces jointes comprises. Les messages avec liens de skill, envoyés avant le début de la réponse ou à un runtime incompatible sont automatiquement mis en file ; voir [Chat](/chat#envoyer-des-messages-pendant-une-réponse).
+- Dans un Chat compatible, un message sans lien de skill (pièces jointes comprises) envoyé pendant une réponse suit votre préférence par défaut **En répondant à un agent en cours d'exécution** (enregistrée par appareil ; à régler séparément sur mobile). Pour envoyer un seul message dans l'autre mode, maintenez `Option` / `Alt` avec le raccourci d'envoi ou faites un clic droit sur **Envoyer** (appui long sur mobile). Les messages avec liens de skill, envoyés avant le début de la réponse ou à un runtime incompatible sont automatiquement mis en file ; voir [Chat](/chat#envoyer-des-messages-pendant-une-réponse). Sur le Web et dans Desktop, si un message doit attendre au démarrage, les suivants restent en file jusqu’au retrait de ces messages ou au prochain tour.
 
 ## Regroupement des commentaires consécutifs
 
-Lorsque le même agent a déjà une exécution en attente sur la tâche, les nouveaux commentaires sont fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
+Lorsque le même agent a déjà une exécution en attente sur la tâche, les nouveaux commentaires sont généralement fusionnés dans cette exécution et traités ensemble à son démarrage. Si l'agent est déjà en cours d'exécution, chaque commentaire est traité selon le choix fait dans la zone de commentaire (voir la section précédente). Vous pouvez continuer à ajouter des informations sans attendre la réponse de l'agent.
+
+Les commentaires acceptés pour une exécution suivante sont conservés après un redémarrage du serveur. Si le commit à examiner d'une pull request liée change, l'exécution suivante utilise le commit à examiner actuel au lieu de rejoindre une exécution en attente pour un ancien commit.
+
+Une entrée en attente est abandonnée si son auteur perd l'autorisation ou si son routage ne cible plus cet agent ; rétablir l'accès ou l'assignation ne la rejoue pas. Après un arrêt système, le rejeu automatique est limité à deux nouvelles tentatives d'exécution par version acceptée du commentaire. Reconstruire un lot après la modification ou la suppression d’un autre commentaire ne consomme pas ce budget. Modifier le texte du commentaire ouvre un nouveau budget.
 
 Lorsqu'un commentaire @mentionne plusieurs agents différents, chaque agent obtient sa propre exécution ; plusieurs mentions qui désignent le même agent n'en produisent qu'une seule.
 

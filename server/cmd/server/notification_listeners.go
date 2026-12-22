@@ -435,8 +435,34 @@ func notifySubscribers(
 	body string,
 	details []byte,
 ) {
+	notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+		exclude, notifType, severity, title, body, details, nil, nil)
+}
+
+// notifySubscribersWithDetailsOverride behaves like notifySubscribers, except
+// recipients present in overrideRecipients receive overrideDetails instead of
+// details (used when a specifically @mentioned member muted mentions so they
+// still receive new_comment without dropping squad_handoff tagging for other
+// quiet-mode subscribers, MUL-11687).
+func notifySubscribersWithDetailsOverride(
+	ctx context.Context,
+	queries *db.Queries,
+	bus *events.Bus,
+	issueID string,
+	issueStatus string,
+	workspaceID string,
+	e events.Event,
+	exclude map[string]bool,
+	notifType string,
+	severity string,
+	title string,
+	body string,
+	details []byte,
+	overrideRecipients map[string]bool,
+	overrideDetails []byte,
+) {
 	notified := notifyIssueAndParentSubscribers(ctx, queries, bus, issueID, issueStatus,
-		workspaceID, e, exclude, notifType, severity, title, body, details)
+		workspaceID, e, exclude, notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 
 	// Project watchers hear about every issue in the project, after the
 	// issue-level fanout so nobody receives the same event twice.
@@ -447,8 +473,8 @@ func notifySubscribers(
 	for id := range notified {
 		projectExclude[id] = true
 	}
-	notifyProjectSubscribers(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
-		projectExclude, notifType, severity, title, body, details)
+	notifyProjectSubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+		projectExclude, notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 }
 
 // notifyIssueAndParentSubscribers is the issue-level half of notifySubscribers:
@@ -468,10 +494,12 @@ func notifyIssueAndParentSubscribers(
 	title string,
 	body string,
 	details []byte,
+	overrideRecipients map[string]bool,
+	overrideDetails []byte,
 ) map[string]bool {
 	notified, tierSuppressed := notifyIssueSubscribers(ctx, queries, bus,
 		issueID, issueID, issueStatus, workspaceID, e, exclude,
-		notifType, severity, title, body, details)
+		notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 
 	// Only a small allowlist of event types bubbles to parent subscribers.
 	if !parentBubbleNotifTypes[notifType] {
@@ -513,7 +541,7 @@ func notifyIssueAndParentSubscribers(
 	parentID := util.UUIDToString(issue.ParentIssueID)
 	parentNotified, _ := notifyIssueSubscribers(ctx, queries, bus,
 		parentID, issueID, issueStatus, workspaceID, e, parentExclude,
-		notifType, severity, title, body, details)
+		notifType, severity, title, body, details, overrideRecipients, overrideDetails)
 	for id := range parentNotified {
 		notified[id] = true
 	}
@@ -540,6 +568,27 @@ func notifyProjectSubscribers(
 	body string,
 	details []byte,
 ) {
+	notifyProjectSubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, workspaceID, e,
+		exclude, notifType, severity, title, body, details, nil, nil)
+}
+
+func notifyProjectSubscribersWithDetailsOverride(
+	ctx context.Context,
+	queries *db.Queries,
+	bus *events.Bus,
+	issueID string,
+	issueStatus string,
+	workspaceID string,
+	e events.Event,
+	exclude map[string]bool,
+	notifType string,
+	severity string,
+	title string,
+	body string,
+	details []byte,
+	overrideRecipients map[string]bool,
+	overrideDetails []byte,
+) {
 	subscribers, err := queries.ListProjectSubscribersForIssue(ctx, parseUUID(issueID))
 	if err != nil {
 		slog.Error("failed to list project subscribers for notification",
@@ -561,8 +610,12 @@ func notifyProjectSubscribers(
 	userPrefs := loadUserPrefs(ctx, queries, workspaceID, recipients)
 
 	for _, subID := range recipients {
+		rowDetails := details
+		if overrideRecipients[subID] && len(overrideDetails) > 0 {
+			rowDetails = overrideDetails
+		}
 		createMemberInboxItem(ctx, queries, bus, subID, workspaceID, e, issueID, issueStatus,
-			notifType, severity, title, body, details, userPrefs)
+			notifType, severity, title, body, rowDetails, userPrefs)
 	}
 }
 
@@ -618,6 +671,8 @@ func notifyIssueSubscribers(
 	title string,
 	body string,
 	details []byte,
+	overrideRecipients map[string]bool,
+	overrideDetails []byte,
 ) (map[string]bool, map[string]bool) {
 	notified := map[string]bool{}
 	tierSuppressed := map[string]bool{}
@@ -702,8 +757,12 @@ func notifyIssueSubscribers(
 			}
 		}
 
+		rowDetails := details
+		if overrideRecipients[subID] && len(overrideDetails) > 0 {
+			rowDetails = overrideDetails
+		}
 		if createMemberInboxItem(ctx, queries, bus, subID, workspaceID, e, targetIssueID, issueStatus,
-			notifType, severity, title, body, details, userPrefs) {
+			notifType, severity, title, body, rowDetails, userPrefs) {
 			notified[subID] = true
 		}
 	}
@@ -894,9 +953,14 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if !ok {
 			return
 		}
-		issue, ok := payload["issue"].(handler.IssueResponse)
+		// Issues created via handler use IssueResponse; autopilot-created issues
+		// use map[string]any (see service/autopilot.go → IssueToMap).
+		issue, ok := extractIssueFields(payload["issue"])
 		if !ok {
 			return
+		}
+		if issue.WorkspaceID == "" {
+			issue.WorkspaceID = e.WorkspaceID
 		}
 
 		// Track who already got notified to avoid duplicates
@@ -1158,7 +1222,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType, commentType, sourceTaskID string
+		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
 		switch c := payload["comment"].(type) {
@@ -1167,6 +1231,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID = c.ID
 			commentContent = c.Content
 			authorType = c.AuthorType
+			authorID = c.AuthorID
 			commentType = c.Type
 			if c.SourceTaskID != nil {
 				sourceTaskID = *c.SourceTaskID
@@ -1185,6 +1250,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			commentID, _ = c["id"].(string)
 			commentContent, _ = c["content"].(string)
 			authorType, _ = c["author_type"].(string)
+			authorID, _ = c["author_id"].(string)
 			commentType, _ = c["type"].(string)
 			switch st := c["source_task_id"].(type) {
 			case string:
@@ -1242,10 +1308,16 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 
 		// An agent question (MUL-7067) goes to the one person it is for as an
 		// action item, like a mention: that person gets agent_question instead
-		// of new_comment. An answer retires that item.
+		// of new_comment. Keeping recipient identification separate from
+		// delivery success ensures a departed/ineligible recipient does not
+		// spill new_comment to quiet bystanders (MUL-11687). An answer retires
+		// that item.
+		var questionRecipient string
 		if isQuestion && authorType == "agent" {
-			if recipient := deliverAgentQuestion(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
-				commentContent, commentDetails, parentID, sourceTaskID); recipient != "" {
+			recipient, delivered := deliverAgentQuestion(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, commentDetails, parentID, sourceTaskID)
+			questionRecipient = recipient
+			if delivered {
 				mentioned[recipient] = true
 			}
 		}
@@ -1253,25 +1325,55 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
 
-		// Turn-Boundary delivery (MUL-10815):
-		//   - Agent comments with @member/@all cross the human boundary
-		//     immediately; mark the cursor settled so task completion does not
-		//     re-deliver the same comment.
+		// Turn-Boundary delivery (MUL-10815, MUL-11687):
 		//   - Agent comments outside any task (source_task_id IS NULL) deliver
 		//     immediately because no task completion will ever settle them.
-		//   - Task-authored agent comments without a human mention are marked
-		//     as intermediate handoffs (quiet by default; delivered live only
-		//     to members who explicitly opted into squad_handoffs="all") and
-		//     held on issue_notify_cursor for one-shot settlement when the
-		//     issue's autonomous work finishes.
+		//   - Task-authored agent comments with @all cross the human boundary
+		//     globally.
+		//   - Task-authored agent comments with directed @member or an
+		//     addressed agent_question cross the human boundary ONLY for the
+		//     named recipient(s); other quiet-mode subscribers stay silent
+		//     (verbose squad_handoffs="all" subscribers still see them live).
+		//     Explicitly @mentioned members who muted mentions still receive
+		//     new_comment via bypassHandoff.
+		//   - Task-authored explicit @agent/@squad handoffs are never human
+		//     final deliverables; they stay tagged squad_handoff and clear any
+		//     superseded pending comment in the same turn.
+		//   - Task-authored agent reports without explicit mentions stay tagged
+		//     squad_handoff live and are held on issue_notify_cursor for
+		//     one-shot settlement when autonomous work finishes cleanly.
 		newCommentDetails := commentDetails
+		var bypassHandoff map[string]bool
 		if authorType == "agent" {
+			allMention := hasAllMention(mentions)
+			targeted := targetedMemberIDs(mentions, e.ActorID)
+			agentHandoff := hasAgentMention(mentions)
+			directedQuestion := isQuestion && questionRecipient != ""
+
 			switch {
-			case hasHumanMention(mentions) || isQuestion:
-				if commentID != "" {
-					markIssueCommentSettled(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
+			case sourceTaskID == "":
+				if allMention || len(targeted) > 0 || isQuestion {
+					updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, "", allMention, !agentHandoff)
 				}
-			case sourceTaskID != "":
+			case allMention:
+				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, true, !agentHandoff)
+			case len(targeted) > 0 || directedQuestion:
+				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
+				for id := range targeted {
+					if !mentioned[id] {
+						if bypassHandoff == nil {
+							bypassHandoff = map[string]bool{}
+						}
+						bypassHandoff[id] = true
+					}
+				}
+				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, !agentHandoff)
+			case isQuestion:
+				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, !agentHandoff)
+			case agentHandoff:
+				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
+				updateCursorForBoundaryComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID, sourceTaskID, false, false)
+			default:
 				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
 				if commentID != "" {
 					recordPendingAgentComment(ctx, pool, queries, e.WorkspaceID, issueID, commentID)
@@ -1279,10 +1381,19 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			}
 		}
 
-		notifySubscribers(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
+		notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
 			mentioned, "new_comment", "info",
 			issueTitle, commentContent,
-			newCommentDetails)
+			newCommentDetails, bypassHandoff, commentDetails)
+
+		// Auto-subscribe @mentioned members AFTER dispatching notifications for
+		// this comment so existing subscriptions (issue, delegated, project)
+		// receive this comment's new_comment normally while newly mentioned
+		// members who muted mentions start following from subsequent comments.
+		if authorID == "" {
+			authorID = e.ActorID
+		}
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, mentions)
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.
@@ -1406,14 +1517,25 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The task id lets opening the notification land on the failed run
 		// in the issue's timeline.
 		details := emptyDetails
+		hasRecovery := false
 		if taskID != "" {
 			detailsMap := map[string]string{"task_id": taskID}
 			if taskUUID, parseErr := util.ParseUUID(taskID); parseErr == nil {
-				if hasRecovery, recErr := queries.TaskHasActiveDelegatedRecovery(ctx, taskUUID); recErr == nil && hasRecovery {
+				if rec, recErr := queries.TaskHasActiveDelegatedRecovery(ctx, taskUUID); recErr == nil && rec {
+					hasRecovery = true
 					detailsMap[inbox.SquadHandoffDetail] = "true"
 				}
 			}
 			details, _ = json.Marshal(detailsMap)
+		}
+
+		// An unrecovered terminal failure alerts subscribers via task_failed;
+		// reconcile the pending cursor for this task's lineage before
+		// delivering the alert (in addition to trySettleIssueTurn's
+		// lock-internal lineage check) so a concurrent sweep or unrelated
+		// parallel completion cannot emit a stale squad_result (MUL-11687).
+		if !hasRecovery {
+			handleAbortedTaskTurn(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID, false)
 		}
 
 		notifySubscribers(ctx, queries, bus, issueID, issue.Status, e.WorkspaceID,
@@ -1426,6 +1548,22 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			exclude, "task_failed", "action_required",
 			issue.Title, "",
 			details)
+	})
+
+	// task:cancelled — clear a pending comment if this task belonged to its
+	// lineage; preserve (and settle if idle) an unrelated parallel track's
+	// pending deliverable (MUL-11687).
+	bus.Subscribe(protocol.EventTaskCancelled, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		issueID, _ := payload["issue_id"].(string)
+		if issueID == "" {
+			return
+		}
+		taskID, _ := payload["task_id"].(string)
+		handleAbortedTaskTurn(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID, true)
 	})
 }
 

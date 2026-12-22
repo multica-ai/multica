@@ -1,7 +1,9 @@
-export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssigneeType, IssueMetadata, IssueMetadataValue, IssueReaction, SourceContextAttachment, SourceContextAuthor, SourceContextIssueSnapshot, SourceContextCommentSnapshot, SourceContextSnapshot, SourceContextLimitUsage, SourceContextPreview, SourceContextAuthorState, IssueSourceContext, AutopilotTriggerSource, IssueAutopilotOrigin,
+export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssigneeType, IssueMetadata, IssueMetadataValue, IssueReaction, IssueRunOutcome, SourceContextAttachment, SourceContextAuthor, SourceContextIssueSnapshot, SourceContextCommentSnapshot, SourceContextSnapshot, SourceContextLimitUsage, SourceContextPreview, SourceContextAuthorState, IssueSourceContext, AutopilotTriggerSource, IssueAutopilotOrigin,
   IssueDuplicateOf,
   IssueBlocker,
   IssueUnread,
+  IssueTreeNode,
+  IssueTreeResponse,
 } from "./issue";
 export type {
   IssueStatusCategory,
@@ -80,6 +82,7 @@ export type {
   BatchUpdateAgentEnvResponse,
   Skill,
   SkillSummary,
+  SkillVisibility,
   AgentSkillSummary,
   DisabledRuntimeSkill,
   SetAgentRuntimeSkillEnabledRequest,
@@ -97,6 +100,7 @@ export type {
   RuntimeRateLimitWindow,
   RuntimeRateLimits,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   RuntimeUsageByAgent,
   DashboardUsageDaily,
   DashboardUsageByAgent,
@@ -207,7 +211,9 @@ export type {
   ChatMessagesPage,
   ChatPendingTask,
   ChatQueuedTask,
+  ChatSendOptions,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTaskItem,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
@@ -232,6 +238,8 @@ export type {
   ProjectProgressAssignee,
   ProjectProgressPoint,
   ProjectProgressForecast,
+  CheckinQuietHours,
+  ProjectCheckinStatus,
   ProjectProgressDetail,
   ProjectProgressLabel,
   ProjectActivityEntry,
@@ -242,6 +250,7 @@ export type {
   ProjectPriority,
   CreateProjectRequest,
   UpdateProjectRequest,
+  EditProjectDescriptionRequest,
   ListProjectsResponse,
   ArchiveProjectResponse,
   ProjectResource,
@@ -423,6 +432,12 @@ export type {
   SquadHandoffMode,
   SquadBrief,
   SquadBriefsResponse,
+  SquadExportSummary,
+  SquadExportMember,
+  SquadExportSkill,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
 } from "./squad";
 export { SQUAD_HANDOFF_ROUND_LIMIT, SQUAD_HANDOFF_DAILY_LIMIT } from "./squad";
 export type {
@@ -484,11 +499,14 @@ export type {
   WorkspaceFeatureLimits,
   MemberLimit,
   GuestLimit,
+  StorageCleanupOption,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   AppCallMemberUsage,
 } from "./billing";
-export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
+export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
 
 export type { WorkspaceWakeup, WorkspaceWakeupPage, WorkspaceWakeupFilters, WakeupScope } from "./issue-wakeup";
 

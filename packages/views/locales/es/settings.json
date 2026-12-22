@@ -75,14 +75,25 @@
       "in_review": "Entregada, a la espera de revisión humana. Finaliza la ejecución de la automatización.",
       "blocked": "Detenido por una dependencia externa.",
       "done": "Completado.",
-      "cancelled": "Se decidió no hacerlo."
+      "cancelled": "Se decidió no hacerlo.",
+      "backlog_auto_start": "Sin iniciar. Asignar un agente o escuadrón inicia el trabajo de inmediato."
     },
     "pr_auto_complete_badge": "Se establece al fusionar los PR",
     "built_in_locked": "Los estados integrados controlan el comportamiento del sistema, así que no se pueden editar ni archivar. Sí puedes reordenarlos.",
     "builtin_badge": "Integrado",
     "workflow_usage_one": "{{count}} flujo de trabajo lo usa",
     "workflow_usage_other": "{{count}} flujos de trabajo lo usan",
-    "workflow_usage_none": "En ningún flujo de trabajo"
+    "workflow_usage_none": "En ningún flujo de trabajo",
+    "auto_start_column": "Inicio auto",
+    "auto_start_label": "Iniciar agentes automáticamente",
+    "auto_start_on_hint": "Asignar un agente o escuadrón inicia una ejecución de inmediato.",
+    "auto_start_off_hint": "En pausa. Asignar un agente o escuadrón aquí no inicia automáticamente.",
+    "auto_start_safety_note": "Solo afecta a futuras asignaciones y cambios de estado. No activa tareas existentes.",
+    "auto_start_locked_todo": "Estado inicial predeterminado; siempre inicia automáticamente.",
+    "auto_start_locked_builtin": "Los estados integrados mantienen su comportamiento predeterminado.",
+    "auto_start_locked_terminal": "Los estados finales nunca inician ejecuciones.",
+    "auto_start_toggle_aria": "Inicio automático de agentes para {{name}}",
+    "auto_start_update_failed": "No se pudo actualizar el inicio automático"
   },
   "quick_actions": {
     "title": "Acciones rápidas",
@@ -188,7 +199,11 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
-    "region_title": "Idioma y región"
+    "region_title": "Idioma y región",
+    "auto_fold_agent_handoffs": {
+      "title": "Contraer pases internos del equipo",
+      "hint": "Contrae los pases intermedios entre agentes en la cronología. El primer comentario, las menciones a personas, preguntas, ejecuciones activas o fallidas y la respuesta final permanecen desplegados."
+    }
   },
   "appearance": {
     "reset": "Restablecer valores predeterminados",
@@ -205,7 +220,6 @@
       "title": "Tema",
       "description": "Colores, bordes, sombras y esquinas de toda la app.",
       "default": "Predeterminado",
-      "pop": "Pop",
       "built_in": "Integrados",
       "installed": "Instalados",
       "remove": "Quitar {{name}}",
@@ -239,8 +253,10 @@
     },
     "store": {
       "manage": "Gestionar",
+      "open": "Tienda de temas",
+      "browse": "Explorar tienda de temas...",
       "title": "Temas",
-      "description": "Los temas que has instalado y temas creados por la comunidad.",
+      "description": "Los temas que instalaste, además de temas oficiales y de la comunidad.",
       "description_local": "Los temas que has instalado.",
       "search": "Buscar temas",
       "installed_only": "Mostrar solo instalados",
@@ -268,7 +284,7 @@
       "installed_toast": "Se instaló «{{name}}».",
       "updated": "«{{name}}» se actualizó a {{version}}.",
       "install_failed": "No se pudo instalar «{{name}}»",
-      "warning": "Un tema puede cambiar el estilo de todas las páginas, incluidos los diálogos y las advertencias. Los temas de la tienda se revisan automáticamente, pero los crea la comunidad."
+      "warning": "Los temas pueden cambiar el estilo de cualquier página, incluidos los cuadros de diálogo y avisos. Los temas de la tienda se comprueban automáticamente antes de publicarse."
     },
     "updates": {
       "title": "Temas de la tienda",
@@ -357,9 +373,17 @@
     "layout": {
       "title": "Diseño y accesibilidad"
     },
+    "content_width": {
+      "title": "Ancho de página",
+      "description": "Ancho de lectura en tareas, documentos, chat y páginas de detalle. Se ajusta automáticamente en paneles estrechos.",
+      "standard": "Estándar",
+      "wide": "Ancho",
+      "full": "Completo",
+      "switched_toast": "Ancho de página: {{width}}"
+    },
     "density": {
       "title": "Densidad",
-      "description": "Altura de las filas en listas de incidencias, búsqueda y la barra lateral, y espaciado en el tablero.",
+      "description": "Altura de filas en listas, búsqueda y barra lateral, además del espaciado en tableros y páginas de detalle.",
       "compact": "Compacta",
       "default": "Predeterminada",
       "comfortable": "Amplia"
@@ -425,6 +449,10 @@
         "label": "Mostrar u ocultar la barra lateral derecha",
         "description": "Disponible en páginas con barra lateral derecha."
       },
+      "cyclePageWidth": {
+        "label": "Cambiar ancho de página",
+        "description": "Alterna el ancho de lectura entre Estándar, Ancho y Completo."
+      },
       "toggleChat": {
         "label": "Mostrar u ocultar la ventana de chat",
         "description": "Abre o cierra la ventana de chat flotante. Al abrirla, el foco va al campo de mensaje."
@@ -440,6 +468,10 @@
       "archiveInboxItem": {
         "label": "Archivar notificación",
         "description": "Archiva la notificación de la bandeja abierta, o restaúrala mientras lees el archivo."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como completado y archivar",
+        "description": "Marca el asunto de la notificación abierta como completado y la archiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Darse de baja y archivar",
@@ -628,7 +660,7 @@
     "ask_agent_last_used": "El último usado"
   },
   "issue": {
-    "description": "Elige qué campos mantiene cada diálogo de creación en su barra de herramientas. Los campos ocultos siguen disponibles en el menú ⋯ y reaparecen mientras tengan un valor.",
+    "description": "Elige qué campos mantiene el diálogo de creación en su barra de herramientas. Los campos ocultos siguen disponibles en el menú ⋯ y reaparecen mientras tengan un valor.",
     "fields": {
       "status": "Estado",
       "priority": "Prioridad",
@@ -1276,7 +1308,22 @@
       "verification_failed": "No se pudo verificar tu acceso a la instalación de GitHub. Reintenta; si se repite, pide a tu operador de Multica que revise la configuración de la GitHub App.",
       "persist_failed": "No se pudo guardar la conexión de GitHub. Reintenta desde Configuración → Código; si se repite, contacta con tu operador de Multica."
     },
-    "feature_co_author_bot_description": "En modo Bot gestionado, el agente es el autor principal del commit y añade al solicitante en Co-authored-by (se omite si no está vinculado o en tareas autónomas)."
+    "feature_co_author_bot_description": "En modo Bot gestionado, esto solo aplica a repositorios no gestionados (no conectados o Git autoalojado). Los repositorios de GitHub conectados atribuyen al solicitante desde Ajustes → Perfil de forma independiente.",
+    "permissions_update_needed": "Se requiere actualizar permisos",
+    "permissions_update_action": "Actualizar permisos",
+    "permissions_missing_workflows": "Falta el permiso de Workflows; apruébalo en GitHub para actualizar la configuración de CI",
+    "permissions_missing_list": "Permisos faltantes: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Conectar una instalación existente",
+    "install_new": "Instalar en otra cuenta u organización"
   },
   "vcs": {
     "section_title": "Proveedores de Git (self-hosted)",
@@ -1638,6 +1685,7 @@
       "restarting": "Reiniciando el daemon",
       "restarting_description": "Los runtimes volverán a estar en línea en unos segundos.",
       "view_logs": "Ver logs",
+      "start_local": "Iniciar daemon local",
       "managed_externally": "Gestionado fuera de la app",
       "restart": "Reiniciar",
       "stop": "Detener",
@@ -1825,6 +1873,10 @@
     "member_limit_full_description_pending": "Las invitaciones pendientes también ocupan un lugar ({{pending}} ahora). Pasa a Pro para tener miembros ilimitados (cada miembro ocupa un puesto de pago, y la mejora incluye uno para esta invitación), o revoca antes una invitación o elimina a un miembro.",
     "member_limit_usage": "{{used}} / {{limit}} miembros",
     "upgrade_and_invite": "Mejorar e invitar",
+    "member_limit_trial_description_one": "Prueba Business gratis durante {{count}} día y sigue invitando, sin tarjeta. Cuando termine la prueba, el espacio de trabajo vuelve a Free y los miembros que se unieron se quedan.",
+    "member_limit_trial_description_other": "Prueba Business gratis durante {{count}} días y sigue invitando, sin tarjeta. Cuando termine la prueba, el espacio de trabajo vuelve a Free y los miembros que se unieron se quedan.",
+    "trial_and_invite": "Probar e invitar",
+    "upgrade_instead": "Mejorar a Pro en su lugar",
     "toast_member_limit_reached": "El espacio de trabajo está lleno. Mejora el plan para invitar a más miembros.",
     "member_limit_full_description_no_upgrade": "Revoca una invitación pendiente o elimina a un miembro para liberar un lugar.",
     "toast_invalid_email": "Introduce una dirección de correo válida.",
@@ -1919,7 +1971,7 @@
       "section_description": "Elige qué identidad usan los agentes al hacer push y abrir PR. Los espacios existentes conservan el modo de compatibilidad hasta que lo cambies.",
       "bot_label": "Identidad Bot gestionada (multica[bot])",
       "bot_badge": "Recomendado",
-      "bot_description": "Los repositorios conectados usan multica[bot] en local y nube. El agente figura como autor del commit y añade al solicitante mediante Co-authored-by.",
+      "bot_description": "Los repositorios conectados usan multica[bot] para código, PR y CI en local y nube; en tu equipo local, crear repos, cambiar ajustes y usar repos externos recurre automáticamente a gh local.",
       "host_label": "Identidad Git del equipo anfitrión",
       "host_badge": "Compatibilidad",
       "host_description": "Mantiene el comportamiento anterior usando la configuración y credenciales Git locales. Útil mientras actualizas reglas de CLA o revisión.",

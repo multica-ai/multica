@@ -85,7 +85,8 @@
     "current": "当前",
     "restore": "恢复此版本",
     "loading": "加载中...",
-    "from_discussion": "来自评论：{{quote}}"
+    "from_discussion": "来自评论：{{quote}}",
+    "from_doc_discussion": "来自文档评论"
   },
   "not_found": {
     "title": "未找到该文档",
@@ -105,6 +106,9 @@
     "quote_changed": "原文已修改",
     "reply_placeholder": "回复，或 @ 某人...",
     "new_placeholder": "写下评论，@ 提及某人...",
+    "doc_placeholder": "评论这篇文档，或 @ 某人...",
+    "clear_quote": "取消引用",
+    "doc_comment_label": "文档评论",
     "submit": "评论",
     "reply": "回复",
     "cancel": "取消",
@@ -113,7 +117,7 @@
     "delete": "删除评论",
     "resolved_by": "{{name}} 已解决",
     "replies_other": "{{count}} 条回复",
-    "empty_open": "没有未解决的评论。选中文字后点\"评论\"即可发起。",
+    "empty_open": "还没有未解决的评论。可在下方直接评论整篇文档，或在正文中选中文字添加划线评论。",
     "empty_resolved": "没有已解决的评论。",
     "errors": {
       "save": "评论发送失败",
@@ -147,7 +151,7 @@
       },
       "agents": {
         "title": "@智能体，让它接着写",
-        "description": "选中一段文字发起评论并 @智能体，它会在讨论里回复，也能直接修改文档。"
+        "description": "对文档或选中文字发起评论并 @智能体，它会在讨论里回复，也能直接修改文档。"
       },
       "history": {
         "title": "每次修改都能找回",

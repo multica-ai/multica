@@ -27,7 +27,7 @@ func TestChatSessionTaskTokenOwnerAccess(t *testing.T) {
 	})
 	dbfx.Cleanup(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
 	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
-	dbfx.Cleanup(t, `DELETE FROM chat_session WHERE workspace_id = $1 AND agent_id = $2`, testWorkspaceID, chatAgentID)
+	dbfx.Cleanup(t, testutil.DeleteChatSessionsWhere("workspace_id = $1 AND agent_id = $2"), testWorkspaceID, chatAgentID)
 	chatTaskID := dbfx.Task(t, chatAgentID, testutil.Cols{
 		"runtime_id": chatRuntimeID, "chat_session_id": sessionID, "status": "queued",
 		"originator_user_id": testUserID, "accountable_user_id": testUserID,

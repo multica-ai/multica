@@ -47,9 +47,9 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `LOG_LEVEL` | padrão da aplicação | Nível de log |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (desativado) | Se o campo de minutos do cron incluir 0 ou 30, aplica a cada ocorrência um atraso fixo calculado a partir do ID do gatilho. O atraso é maior ou igual a zero e menor que a duração configurada no formato Go (por exemplo, `4m`). Os demais agendamentos não são afetados. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho. Uma tarefa cujos comentários somam mais de 16 MiB é indexada sem eles, então a busca local não encontra o texto desses comentários. Defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
-| `FF_AGENT_QUESTIONS` | `on` | Permite que agentes publiquem cartões de pergunta com `multica issue question ask`; defina como `off` para tirar essa orientação das novas instruções de agente (perguntas já publicadas continuam respondíveis) |
 
 Ao configurar uma espera de desligamento no Kubernetes, `terminationGracePeriodSeconds` deve exceder o tempo de espera somado ao tempo que o desligamento real precisa.
 
@@ -141,7 +141,9 @@ Quando `S3_BUCKET` não está definida, o Multica usa o disco local.
 
 | Variável | Padrão | Descrição |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Tamanho máximo do corpo para pré-visualizações online de texto/HTML, até `16MiB`. O limite é verificado no arquivo armazenado; arquivos UTF-16 são convertidos para UTF-8 na pré-visualização, então a resposta pode chegar a cerca de 1,5 vez esse tamanho. Aceita inteiros positivos em bytes ou `KB`/`KiB`, `MB`/`MiB` (unidades binárias). Valores válidos acima de `16MiB` são limitados a `16MiB`; valores inválidos usam o padrão. Limites maiores podem deixar as pré-visualizações no navegador mais lentas, especialmente destaque de sintaxe e renderização de Markdown. Reinicie a API após alterar. Os limites de upload e download não mudam. |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Tamanho máximo do corpo para pré-visualizações online de texto/HTML, até `16MiB`. O limite é verificado no arquivo armazenado; arquivos UTF-16 com marca de ordem de bytes (BOM) são convertidos para UTF-8 na pré-visualização, então a resposta pode chegar a cerca de 1,5 vez esse tamanho. Aceita inteiros positivos em bytes ou `KB`/`KiB`, `MB`/`MiB` (unidades binárias). Valores válidos acima de `16MiB` são limitados a `16MiB`; valores inválidos usam o padrão. Limites maiores podem deixar as pré-visualizações no navegador mais lentas, especialmente destaque de sintaxe e renderização de Markdown. Reinicie a API após alterar. Os limites de upload e download não mudam. |
+
+A pré-visualização de documentos do Word (`.docx`), planilhas do Excel (`.xlsx`, `.xls`) e arquivos compactados (`.zip`, `.tar`, `.tar.gz`, `.tgz`) tem limite próprio de `16MiB`. Esse limite só diminui para o valor de `MULTICA_MAX_PREVIEW_SIZE` quando ele é inferior a `2MiB`.
 
 ### S3 ou armazenamento compatível
 
@@ -176,7 +178,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `CLOUDFRONT_PRIVATE_KEY` | Chave privada completa |
 | `CLOUDFRONT_PRIVATE_KEY_SECRET` | Use ao ler a chave privada do Secrets Manager |
 
-## Redis e limitação de taxa
+## Redis e limitação de taxa [#redis-and-rate-limiting]
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -200,6 +202,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 Implantações atrás de um proxy reverso devem listar seus intervalos reais de proxy. Não confie indistintamente em todas as origens, pois clientes podem falsificar IPs encaminhados.
 
 Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador limitado em memória por IP (nó único, com IPv6 agregado por `/64`), e os limites de convite também rodam na memória local do processo. Com `REDIS_URL` configurada, ambos passam a ser compartilhados entre réplicas; se o Redis configurado ficar indisponível, tanto as rotas de autenticação quanto a criação de convites falham fechadas (fail closed) com um `503` passível de retentativa em vez de permitir requisições sem limitação.
+
+Os limites de requisições por hora da API (`RATE_LIMIT_API_*`) só se aplicam quando `REDIS_URL` está definida. Se a consulta ao Redis falhar ou exceder o tempo limite, o limitador deixa a requisição passar sem contabilizá-la.
 
 ## Coedição em tempo real de documentos [#live-doc-co-editing]
 
@@ -234,6 +238,7 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | GitHub | `GITHUB_APP_CLIENT_ID` | Client ID do App. Necessário para verificar se o usuário que conecta tem acesso à instalação |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client Secret pareado ao Client ID; obrigatório para novas conexões |
 | GitHub | `GITHUB_APP_ID` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | ID numérico do usuário bot do GitHub App para atribuição de commits (opcional). O Multica prioriza o ID do bot verificado no GitHub. Preencha apenas se precisar de um valor de reserva. Não use o ID do aplicativo. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Obrigatório para novas conexões para verificar controle da instalação; também usado por cartões de PR e navegação em repositórios |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Chave de criptografia de credenciais de 32 bytes codificada em Base64 |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | Opcional. URL de um proxy HTTP CONNECT fixo usada apenas no handshake WebSocket do bot. Se não for definida, o handshake segue as variáveis padrão `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que as demais requisições HTTP do Lark sempre usam |
@@ -244,9 +249,9 @@ Execute exatamente uma instância do collab: cada documento aberto vive na memó
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 para credenciais de bot e estado de QR do WeChat |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Etapas de ferramentas exibidas na resposta em streaming: `auto` (padrão: detalhes em chats privados, tipo de trabalho em grupos), `off`, `summary` ou `detail` (agentes com **Restringir detalhes de ferramentas** ativado continuam omitindo os argumentos das ferramentas) |
 | Git self-hosted | `MULTICA_VCS_INTEGRATION_ENABLED` | Chave da integração Forgejo/Gitea/GitLab; habilitada por padrão no compose |
-| Git self-hosted | `MULTICA_VCS_SECRET_KEY` | Chave de criptografia de 32 bytes codificada em Base64 (`openssl rand -base64 32`); o recurso fica totalmente indisponível sem ela |
+| Git self-hosted | `MULTICA_VCS_SECRET_KEY` | Chave de 32 bytes codificada em Base64 (`openssl rand -base64 32`) para [conexões Git](/vcs-integration) e webhooks. Sem uma chave válida, a integração pode aparecer com o botão **Conectar** desativado. |
 | Rotação de chaves | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Chave anterior opcional de 32 bytes codificada em Base64 para rotação sem indisponibilidade de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Os servidores criptografam com a chave atual e abrem valores criptografados com qualquer uma das duas |
-| Loja de temas | `MULTICA_THEME_REGISTRY_URL` | `index.json` de outro registro, como um fork do oficial; veja [Temas e aparência](/themes#self-hosting) |
+| Loja de temas | `MULTICA_THEME_REGISTRY_URL` | URL absoluta HTTP ou HTTPS do `index.json` do registro. Deixe em branco para usar o registro oficial. Uma URL malformada desativa a loja. Veja [Temas e aparência](/themes#self-hosting) |
 
 Para rotacionar uma chave de integração sem quebrar conexões salvas, implante a nova chave em `MULTICA_<NAME>_SECRET_KEY` com a chave antiga em `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, recriptografe as linhas armazenadas com `server/cmd/rekey_secrets` (veja `server/cmd/rekey_secrets/README.md`) e remova `*_PREVIOUS` depois que a execução de verificação sair com código 0.
 
@@ -256,7 +261,7 @@ Para etapas de configuração, veja [Integração com GitHub](/github-integratio
 
 ## LLM no servidor
 
-Este grupo configura geração assistiva no servidor, como títulos de conversa; não são as credenciais da ferramenta de código com IA que os agentes usam para executar tarefas.
+Este grupo configura geração assistiva no servidor, como títulos de conversa, perguntas de acompanhamento e títulos automáticos de tarefas; não são as credenciais da ferramenta de código com IA que os agentes usam para executar tarefas.
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -268,16 +273,17 @@ Este grupo configura geração assistiva no servidor, como títulos de conversa;
 
 `MULTICA_LLM_MAX_RETRIES` é a fonte única da política de retentativas. Deixe sem valor para o padrão de 2, defina `0` para enviar exatamente uma requisição por chamada, ou defina de 1 a 5 para limitar as retentativas a esse número. É um teto, não uma cota: apenas falhas elegíveis para retentativa o consomem, e um sucesso ou o próprio prazo do chamador pode encerrar a chamada antes. Qualquer outro valor — negativo, não numérico ou acima de 5 — falha na inicialização em vez de ser corrigido silenciosamente. O teto é um orçamento de latência: o backoff começa em 0,5s e dobra até um limite de 8s, de modo que um orçamento maior ultrapassaria os prazos dos chamadores e transformaria uma falha recuperável em timeout. As retentativas cobrem falhas de conexão e HTTP 408, 409, 429 e 5xx; todas as outras respostas 4xx são retornadas como vieram. O servidor registra a política efetiva na inicialização como `llm retry policy`, sem credenciais na linha.
 
-`MULTICA_LLM_DISABLE_THINKING` serve para gateways cujos modelos executam uma etapa de raciocínio ("thinking") que domina o orçamento de latência das chamadas assistivas. Quando definida como `true` (ou `1`), o servidor adiciona `chat_template_kwargs: {"enable_thinking": false}` ao corpo de cada requisição; gateways que encaminham o campo — implantações no estilo vLLM/sglang e algumas rotas LiteLLM no estilo GLM/Qwen — pulam então a etapa de raciocínio. Endpoints padrão da OpenAI rejeitam campos desconhecidos no corpo, portanto habilite isso apenas quando seu upstream aceitar o campo. Modelos da família GPT-5.6 e o GPT-6 Luna já recebem `reasoning_effort: none` na requisição de perguntas de acompanhamento. A titulação automática de chat não envia campo de raciocínio; esta chave só a afeta quando o upstream configurado aceita `chat_template_kwargs`. Os valores aceitos são `true`/`false` e `1`/`0` (sem distinção entre maiúsculas e minúsculas); qualquer outro valor falha na inicialização. O log de inicialização reporta o estado efetivo junto com a política de retentativas.
+`MULTICA_LLM_DISABLE_THINKING` serve para gateways cujos modelos executam uma etapa de raciocínio ("thinking") que domina o orçamento de latência das chamadas assistivas. Quando definida como `true` (ou `1`), o servidor adiciona `chat_template_kwargs: {"enable_thinking": false}` ao corpo de cada requisição; gateways que encaminham o campo — implantações no estilo vLLM/sglang e algumas rotas LiteLLM no estilo GLM/Qwen — pulam então a etapa de raciocínio. Endpoints padrão da OpenAI rejeitam campos desconhecidos no corpo, portanto habilite isso apenas quando seu upstream aceitar o campo. Modelos da família GPT-5.6 e o GPT-6 Luna já recebem `reasoning_effort: none` nas requisições assistivas em JSON (perguntas de acompanhamento e titulação automática de tarefas). A titulação automática de chat não envia campo de raciocínio; esta chave só a afeta quando o upstream configurado aceita `chat_template_kwargs`. Os valores aceitos são `true`/`false` e `1`/`0` (sem distinção entre maiúsculas e minúsculas); qualquer outro valor falha na inicialização. O log de inicialização reporta o estado efetivo junto com a política de retentativas.
 
 A API oficial da DeepSeek não precisa de configuração extra. Os modelos da DeepSeek usam o modo de raciocínio por padrão, então, quando `MULTICA_LLM_BASE_URL` aponta para `api.deepseek.com` (por exemplo, `https://api.deepseek.com`), o servidor adiciona `thinking: {"type": "disabled"}` a cada requisição automaticamente. Nenhum outro upstream — incluindo a OpenAI — recebe esse campo. Um gateway ou intermediário na frente da DeepSeek não é detectado e mantém o formato atual da requisição.
 
-Dois recursos usam essa camada, e cada um envia conteúdo do chat para o endpoint configurado:
+Três recursos usam essa camada, e cada um envia conteúdo correspondente para o endpoint configurado:
 
-- **Titulação automática de chat** — a primeira mensagem do usuário em uma nova sessão de chat, enviada literalmente. Anexos nunca são incluídos.
+- **Titulação automática de chat** — a primeira mensagem do usuário em uma nova sessão de chat; mensagens com mais de 2000 caracteres (runes) enviam os primeiros 1000 e os últimos 1000. Anexos nunca são incluídos.
 - **Perguntas de acompanhamento** (os botões de sugestão abaixo de uma resposta do agente) — o trecho final da conversa: até 6 mensagens, com a resposta sendo respondida limitada a 3000 caracteres e cada mensagem anterior a 800.
+- **Titulação automática de tarefas** — apenas quando uma tarefa é criada sem título e com descrição preenchida (texto simples curto de uma única linha com até 60 caracteres vira diretamente o título sem chamar o modelo). Envia a descrição higienizada da tarefa (limitada aos primeiros 1000 e últimos 1000 caracteres quando ultrapassa 2000); ao criar uma subtarefa a partir de um comentário, inclui também até 800 caracteres de contexto somente leitura do título higienizado da tarefa de origem e do comentário selecionado. URLs de anexos, URLs assinadas de download e UUIDs internos de menções são removidos antes do envio, e arquivos anexados nunca são incluídos.
 
-Quando tanto a chave de API quanto a URL base estão vazias, essa camada fica desativada e não faz nenhuma requisição externa — nenhum dos dois recursos acima envia nada. Essa é a configuração suportada quando sua política não permite que essa camada envie conteúdo de chat para fora da implantação: sessões de chat mantêm o título que o cliente deriva da primeira mensagem, os botões de perguntas de acompanhamento não aparecem e todo o restante não é afetado.
+Quando tanto a chave de API quanto a URL base estão vazias, essa camada fica desativada e não faz nenhuma requisição externa — nenhum dos três recursos acima envia nada. Essa é a configuração suportada quando sua política não permite que essa camada envie conteúdo de chat, tarefas ou comentários para fora da implantação: sessões de chat mantêm o título derivado localmente pelo cliente, os botões de perguntas de acompanhamento não aparecem, tarefas sem título extraem localmente a primeira frase da descrição e todo o restante não é afetado.
 
 <Callout type="info">
 Isto cobre apenas a camada assistiva. Executar um agente é um fluxo de dados separado: quando um agente responde a um chat, o seu daemon executa a ferramenta de código com IA desse agente usando as próprias credenciais da ferramenta e não repassa as configurações `MULTICA_LLM_*` acima para ela. (As variáveis de conexão com o Multica com escopo de execução de que o agente precisa são injetadas separadamente pelo daemon.) Esvaziar as variáveis acima não afeta esse fluxo — controle-o pela configuração do runtime do agente.
@@ -297,15 +303,15 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado. Quando o Claude Code informa o estado da sessão, a execução permanece aberta mesmo sem saída enquanto uma tarefa em segundo plano que ela iniciou e que o Claude Code não marcou como `ambient` (`run_in_background`, um agente em segundo plano ou Monitor) ainda estiver rodando ou seu resultado ainda não tiver sido processado. Essa espera conta como tempo de silêncio. Sem o estado da sessão, a execução termina no primeiro resultado e falha se uma dessas tarefas ainda estiver rodando |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | igual a `MULTICA_AGENT_IDLE_WATCHDOG` | Limite de silêncio para uma única chamada de ferramenta; defina apenas para dar mais margem às ferramentas do que ao modelo, e `0` nunca força a parada de uma chamada de ferramenta. Shells em segundo plano do Cursor permanecem em andamento até que seus processos próprios terminem; nesse limite, o daemon encerra esses processos e dá ao Cursor um novo orçamento de watchdog para produzir o resultado final. Se não for possível confirmar a posse ou a limpeza dos processos, aplica-se a política comum de cancelamento de execução |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | Limite de silêncio específico do OpenCode |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | maior entre os orçamentos idle e tool, ou `10m` quando o watchdog do daemon está desligado | Limite de silêncio semântico do Codex. O temporizador do Codex não consegue ver se uma ferramenta está rodando. Quando `MULTICA_AGENT_IDLE_WATCHDOG` é `0`, o Codex mantém seu padrão próprio de `10m`, a menos que esta variável seja definida. Durante um `clock.sleep` do Codex (no máximo `12h`), espera até o fim anunciado mais no máximo `1m`, e pelo menos este limite desde o início do sleep. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Substituição explícita do limite de falta de progresso no primeiro turno do Codex; `0` mantém o padrão. A espera efetiva do primeiro turno continua limitada por `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` e pelo timeout geral da execução — defina `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` estritamente acima deste valor (com alguma margem), ou a espera será truncada a ele e a retentativa de inicialização do catálogo de modelos será pulada. Valores iguais não bastam: o temporizador semântico é armado primeiro, então com durações iguais a retentativa ainda pode ser perdida |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
 | `MULTICA_CODEX_MEMORY` | desligado | Defina como `1`, `true`, `yes` ou `on` para manter a memória nativa do Codex em execuções gerenciadas pelo daemon; ela vem desligada por execução por padrão. Veja [Memória nativa e subagentes do Codex](/daemon-runtimes#codex-memory) |
-| `MULTICA_CODEX_INHERIT_USER_HOOKS` | desligado | Defina como `1` no ambiente do daemon para [herdar os hooks do usuário](/daemon-runtimes#codex-hooks). |
 | `MULTICA_CODEX_MULTI_AGENT` | desligado | Mesmos valores; mantém os subagentes nativos do Codex. A execução conta como concluída quando a thread pai termina, portanto resultados que os subagentes ainda não devolveram são perdidos |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | desligado | Use `1`, `true`, `yes` ou `on` para [herdar os hooks de usuário do Codex](/daemon-runtimes#codex-hooks). O valor `0` desativa a herança mesmo com `codex_inherit_user_hooks` ativado no perfil. Reinicie o daemon após a mudança. `daemon start` não tem uma opção correspondente. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Período de carência após o cancelamento para o app-server do Codex confirmar `turn/interrupt` e emitir `turn/completed`, preservando o uso final de tokens antes do encerramento forçado do processo. Em hosts excepcionalmente lentos, ajuste a partir da latência de interrupção registrada nos logs do daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Define se o daemon verifica e aplica atualizações da CLI automaticamente |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalo de verificação de atualizações |

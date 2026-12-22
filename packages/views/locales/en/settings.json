@@ -75,14 +75,25 @@
       "in_review": "Delivered, waiting on human review. Finalizes the autopilot run.",
       "blocked": "Stalled on an external dependency.",
       "done": "Completed.",
-      "cancelled": "Decided not to do."
+      "cancelled": "Decided not to do.",
+      "backlog_auto_start": "Unstarted. Assigning an agent or squad here starts work right away."
     },
     "pr_auto_complete_badge": "Set when PRs merge",
     "built_in_locked": "Built-in statuses drive system behavior, so they can't be edited or archived. You can still reorder them.",
     "builtin_badge": "Built-in",
     "workflow_usage_one": "{{count}} workflow uses it",
     "workflow_usage_other": "{{count}} workflows use it",
-    "workflow_usage_none": "In no workflow"
+    "workflow_usage_none": "In no workflow",
+    "auto_start_column": "Auto-start",
+    "auto_start_label": "Auto-start agents",
+    "auto_start_on_hint": "Assigning an agent or squad starts a run right away.",
+    "auto_start_off_hint": "Parked. Assigning an agent or squad here will not auto-start a run.",
+    "auto_start_safety_note": "Changes apply only to future assignments and status moves. Existing issues are never triggered.",
+    "auto_start_locked_todo": "Default workflow start status; always auto-starts.",
+    "auto_start_locked_builtin": "Built-in status keeps default execution behavior.",
+    "auto_start_locked_terminal": "Terminal statuses never start agent runs.",
+    "auto_start_toggle_aria": "Auto-start agents for {{name}}",
+    "auto_start_update_failed": "Failed to update auto-start setting"
   },
   "quick_actions": {
     "title": "Quick actions",
@@ -188,6 +199,10 @@
       "quick": "Create with agent",
       "manual": "Manual create",
       "unsupported": "Not available when creating with an agent"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Fold internal squad handoffs",
+      "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines. The opening comment, @mentions of people, questions, active or failed runs, and final replies stay expanded."
     }
   },
   "appearance": {
@@ -205,7 +220,6 @@
       "title": "Theme",
       "description": "Colors, borders, shadows and corners across the app.",
       "default": "Default",
-      "pop": "Pop",
       "built_in": "Built in",
       "installed": "Installed",
       "remove": "Remove {{name}}",
@@ -239,8 +253,10 @@
     },
     "store": {
       "manage": "Manage",
+      "open": "Theme store",
+      "browse": "Browse theme store...",
       "title": "Themes",
-      "description": "The themes you installed, and themes made by the community.",
+      "description": "The themes you installed, plus official and community themes.",
       "description_local": "The themes you installed.",
       "search": "Search themes",
       "installed_only": "Show installed only",
@@ -268,7 +284,7 @@
       "installed_toast": "Installed “{{name}}”.",
       "updated": "Updated “{{name}}” to {{version}}.",
       "install_failed": "Couldn't install “{{name}}”",
-      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically, but they are made by the community."
+      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically before listing."
     },
     "updates": {
       "title": "Store themes",
@@ -357,9 +373,17 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "content_width": {
+      "title": "Page width",
+      "description": "Reading width on issues, docs, chat, and detail pages. Narrow panes tighten automatically.",
+      "standard": "Standard",
+      "wide": "Wide",
+      "full": "Full",
+      "switched_toast": "Page width: {{width}}"
+    },
     "density": {
       "title": "Density",
-      "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
+      "description": "Row height in lists, search, and sidebar, plus board and detail-page spacing.",
       "compact": "Compact",
       "default": "Default",
       "comfortable": "Comfortable"
@@ -425,6 +449,10 @@
         "label": "Toggle right sidebar",
         "description": "Available on pages with a right sidebar."
       },
+      "cyclePageWidth": {
+        "label": "Cycle page width",
+        "description": "Switch reading width between Standard, Wide, and Full across detail pages."
+      },
       "toggleChat": {
         "label": "Toggle chat window",
         "description": "Open or close the floating chat window. Opening it focuses the message input."
@@ -440,6 +468,10 @@
       "archiveInboxItem": {
         "label": "Archive notification",
         "description": "Archive the open inbox notification, or restore it while reading the archive."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Mark as done & archive",
+        "description": "Mark the open inbox notification’s issue as Done and archive it."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Unsubscribe & archive",
@@ -635,7 +667,7 @@
       "peek": "Side preview",
       "hint": "Shift+Click opens the other one."
     },
-    "description": "Choose which fields each create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
+    "description": "Choose which fields the create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
     "fields": {
       "status": "Status",
       "priority": "Priority",
@@ -1276,7 +1308,22 @@
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
     },
-    "feature_co_author_bot_description": "In Managed Bot mode, agents author commits and append the human triggerer as Co-authored-by (omitted when unlinked or on unattended runs)."
+    "feature_co_author_bot_description": "In Managed Bot mode, this applies only to non-managed repositories (unconnected repos or self-hosted Git). Connected GitHub repos attribute the human triggerer from Settings → Profile independently.",
+    "permissions_update_needed": "Permissions update needed",
+    "permissions_update_action": "Update permissions",
+    "permissions_missing_workflows": "Missing CI workflow permission; approve on GitHub so agents can update CI config",
+    "permissions_missing_list": "Missing permissions: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Connect existing installation",
+    "install_new": "Install on another account or organization"
   },
   "vcs": {
     "section_title": "Self-hosted Git",
@@ -1638,6 +1685,7 @@
       "restarting": "Restarting daemon",
       "restarting_description": "Runtimes will be back online in a few seconds.",
       "view_logs": "View logs",
+      "start_local": "Start local daemon",
       "managed_externally": "Managed outside the app",
       "restart": "Restart",
       "stop": "Stop",
@@ -1825,6 +1873,10 @@
     "member_limit_full_description_pending": "Pending invitations take a slot too ({{pending}} now). Upgrade to Pro for unlimited members (each member is a paid seat, and the upgrade includes one for this invitation), or revoke an invitation or remove a member first.",
     "member_limit_usage": "{{used}} / {{limit}} members",
     "upgrade_and_invite": "Upgrade and invite",
+    "member_limit_trial_description_one": "Try Business free for {{count}} day and keep inviting, with no card. When the trial ends, the workspace moves back to Free and members who joined stay.",
+    "member_limit_trial_description_other": "Try Business free for {{count}} days and keep inviting, with no card. When the trial ends, the workspace moves back to Free and members who joined stay.",
+    "trial_and_invite": "Start trial and invite",
+    "upgrade_instead": "Upgrade to Pro instead",
     "toast_member_limit_reached": "The workspace is full. Upgrade to invite more members.",
     "member_limit_full_description_no_upgrade": "Revoke a pending invitation or remove a member to free a slot.",
     "toast_invalid_email": "Enter a valid email address.",
@@ -1905,7 +1957,7 @@
       "section_description": "Choose which identity agents use when pushing code and opening pull requests. Existing workspaces keep host compatibility mode until switched.",
       "bot_label": "Managed Bot identity (multica[bot])",
       "bot_badge": "Recommended",
-      "bot_description": "Connected repositories use multica[bot] across local and cloud runtimes. Agents author commits and add the human triggerer via Co-authored-by.",
+      "bot_description": "Connected repositories use multica[bot] for code, PRs, and CI across local and cloud runtimes; on your own local machine, repo creation, repo settings, and external repos automatically fall back to local gh.",
       "host_label": "Runtime host Git identity",
       "host_badge": "Compatibility",
       "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",

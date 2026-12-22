@@ -12,9 +12,12 @@ import enAgents from "../../locales/en/agents.json";
 import enBilling from "../../locales/en/billing.json";
 import { ApiError } from "@multica/core/api";
 import { workspaceFeatureKeys } from "@multica/core/billing";
+import { useModalStore } from "@multica/core/modals";
+import { useProjectDraftStore } from "@multica/core/projects";
 
 const mockCreateAgent = vi.hoisted(() => vi.fn());
 const mockReplace = vi.hoisted(() => vi.fn());
+const mockSearchParams = vi.hoisted(() => ({ current: new URLSearchParams() }));
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
@@ -25,11 +28,15 @@ vi.mock("@multica/core/paths", () => ({
     agentDetail: (agentId: string) => `/acme/agents/${agentId}`,
     squadDetail: (squadId: string) => `/acme/squads/${squadId}`,
     newAgentDone: (agentId: string) => `/acme/agents/new/done/${agentId}`,
+    projects: () => "/acme/projects",
   }),
 }));
 
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ replace: mockReplace }),
+  useNavigation: () => ({
+    replace: mockReplace,
+    searchParams: mockSearchParams.current,
+  }),
 }));
 
 vi.mock("@multica/core/api", () => {
@@ -96,6 +103,9 @@ function wrapper(queryClient: QueryClient) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockSearchParams.current = new URLSearchParams();
+  useModalStore.getState().close();
+  useProjectDraftStore.getState().clearDraft();
   mockCreateAgent.mockResolvedValue(CREATED_AGENT);
 });
 
@@ -177,5 +187,51 @@ describe("useCreateAgentSubmit plan refusal", () => {
     expect(result.current.nameError).toBeNull();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceFeatureKeys.all("ws-1") });
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+});
+
+describe("useCreateAgentSubmit create-project return flow", () => {
+  it("returns to the saved path, preserves draft with the new lead agent, and reopens create-project modal", async () => {
+    mockSearchParams.current = new URLSearchParams(
+      "from=create-project&return_to=%2Facme%2Fprojects",
+    );
+    useProjectDraftStore.getState().setDraft({
+      title: "Launch Q3",
+      description: "Ship workbench",
+      workflowId: "wf-custom",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData<Agent[]>(workspaceKeys.agents("ws-1"), []);
+
+    const { result } = renderHook(
+      () =>
+        useCreateAgentSubmit({
+          draft: {
+            ...EMPTY_AGENT_DRAFT,
+            name: CREATED_AGENT.name,
+            runtimeId: CREATED_AGENT.runtime_id,
+          },
+          runtimeId: CREATED_AGENT.runtime_id,
+          squadId: null,
+        }),
+      { wrapper: wrapper(queryClient) },
+    );
+
+    await act(async () => {
+      await result.current.create();
+    });
+
+    expect(mockReplace).toHaveBeenCalledWith("/acme/projects");
+    expect(useProjectDraftStore.getState().draft).toMatchObject({
+      title: "Launch Q3",
+      description: "Ship workbench",
+      workflowId: "wf-custom",
+      leadAgentId: CREATED_AGENT.id,
+    });
+    expect(useModalStore.getState().modal).toBe("create-project");
+    expect(useModalStore.getState().data).toEqual({ leadAgentId: CREATED_AGENT.id });
   });
 });

@@ -506,6 +506,7 @@
     "open": "Preview",
     "click_key": "Click",
     "conversation_scope": "In this chat",
+    "issue_scope": "In this issue",
     "resize": "Resize preview"
   },
   "detail": {
@@ -617,6 +618,10 @@
     "agents_group": "Agents",
     "archive_tooltip": "Archive",
     "quick_jump_label": "Quick navigation",
+    "scroll_to_top": "Back to top",
+    "scroll_to_bottom": "Jump to bottom",
+    "already_at_top": "Already at top",
+    "already_at_bottom": "Already at bottom",
     "description_nav_label": "Issue description",
     "sub_issues_nav_progress": "{{done}}/{{total}} completed",
     "thread_nav_label": "Jump to comment thread",
@@ -671,7 +676,36 @@
       "created_for": "Created by {{creator}} for {{requester}} · {{date}}",
       "created_at": "Created {{time}}",
       "updated_at": "Updated {{time}}"
-    }
+    },
+    "task_tree_view": "View issue tree",
+    "task_tree_title": "Issue tree",
+    "task_tree_close": "Close",
+    "task_tree_current_badge": "Current",
+    "task_tree_loading": "Loading issue tree...",
+    "task_tree_loading_short": "Loading...",
+    "task_tree_empty_hint": "Only this issue is in the tree",
+    "task_tree_error_title": "Failed to load issue tree",
+    "task_tree_error_body": "Unable to load parent-child issues. Please check your connection and try again.",
+    "task_tree_retry": "Retry",
+    "task_tree_failed_short": "Load failed",
+    "task_tree_truncated_nodes": "Tree is large - showing the first {{count}} issues including the current path",
+    "task_tree_truncated_depth": "Tree exceeds {{levels}} levels - showing the current path window",
+    "task_tree_dismiss_notice": "Dismiss notice",
+    "task_tree_zoom_out": "Zoom out",
+    "task_tree_zoom_in": "Zoom in",
+    "task_tree_zoom_reset": "Reset zoom to 100%",
+    "task_tree_fit_view": "Fit view",
+    "task_tree_node_count_one": "{{count}} issue",
+    "task_tree_node_count_other": "{{count}} issues",
+    "task_tree_level_count_one": "{{count}} level",
+    "task_tree_level_count_other": "{{count}} levels",
+    "task_tree_summary": "{{nodes}} · {{levels}}",
+    "task_tree_loaded_announcement_one": "Issue tree loaded, {{count}} issue",
+    "task_tree_loaded_announcement_other": "Issue tree loaded, {{count}} issues",
+    "task_tree_collapse_one": "Collapse {{identifier}} ({{count}} sub-issue)",
+    "task_tree_collapse_other": "Collapse {{identifier}} ({{count}} sub-issues)",
+    "task_tree_expand_one": "Expand {{identifier}} ({{count}} sub-issue)",
+    "task_tree_expand_other": "Expand {{identifier}} ({{count}} sub-issues)"
   },
   "timeline": {
     "loading": "Loading...",
@@ -759,6 +793,7 @@
     "wakeup_checkin_coalesced_one": "{{count}} silent check · latest: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} silent checks · latest: {{note}}",
     "wakeup_chip_created_by": "{{name}}'s wakeup",
+    "wakeup_chip_manual": "{{name}} woke now · {{condition}}",
     "wakeup_chip_system": "System rule",
     "environment_stopped": "stopped the environment {{name}}",
     "environment_restarted": "restarted the environment {{name}}",
@@ -830,7 +865,16 @@
       "answered_by": "Answered by {{name}}",
       "answered_question_of": "Answered {{name}}'s question",
       "list_separator": ", ",
-      "header_chip": "Waiting for answer · {{count}}"
+      "dock_single": "{{name}} has an unanswered question",
+      "dock_count_one": "{{count}} unanswered question",
+      "dock_count_other": "{{count}} unanswered questions",
+      "dock_action": "View",
+      "dismiss": "Dismiss question",
+      "dismiss_hint": "Dismiss question · {{name}} won't be started",
+      "dismissed": "Dismissed",
+      "dismiss_failed": "Couldn't dismiss the question. Try again.",
+      "dismiss_not_allowed": "You can't start {{name}}, so you can't dismiss this question. Ask someone who can.",
+      "already_dismissed": "This question was already dismissed."
     },
     "add_reaction": "Add reaction",
     "collapse_thread": "Collapse thread",
@@ -958,6 +1002,26 @@
       "tooltip_title": "Posted via external MCP",
       "tooltip_client": "Client: {{client}}",
       "tooltip_view_log": "View MCP log"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 internal handoff · {{from}} dispatched to {{to}}",
+      "single_leader": "1 internal handoff · {{from}} handed back to {{to}}",
+      "single_to": "1 internal handoff · {{from}} handed off to {{to}}",
+      "single_generic": "1 internal handoff · {{from}}",
+      "group_rounds_one": "{{count}} internal handoff · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_rounds_other": "{{count}} internal handoffs · {{first}} ⇄ {{second}} ({{rounds}} rounds)",
+      "group_pair_one": "{{count}} internal handoff · {{first}}, {{second}}",
+      "group_pair_other": "{{count}} internal handoffs · {{first}}, {{second}}",
+      "group_generic_one": "{{count}} internal handoff",
+      "group_generic_other": "{{count}} internal handoffs",
+      "collapse_bar": "Collapse · {{summary}}",
+      "show_all_one": "Show process ({{count}})",
+      "show_all_other": "Show process ({{count}})",
+      "show_remaining_one": "Show remaining ({{count}})",
+      "show_remaining_other": "Show remaining ({{count}})",
+      "hide_all": "Fold process",
+      "minimap_folded_one": "{{count}} internal handoff (folded)",
+      "minimap_folded_other": "{{count}} internal handoffs (folded)"
     }
   },
   "reply": {
@@ -1031,6 +1095,10 @@
     "is_working": "{{name}} is working",
     "is_working_round": "{{label}} · round {{round}}",
     "is_queued": "{{name}} is queued",
+    "is_finished": "{{name}} finished",
+    "round_badge": "Round {{round}}",
+    "running_and_queued": "{{running}} running · {{queued}} queued",
+    "full_log_short": "Full log",
     "fallback_name": "Agent",
     "stop_tooltip": "Stop agent",
     "cancel_failed": "Failed to stop run"
@@ -1618,7 +1686,7 @@
       "progress": "{{done}}/{{total}} finished",
       "waiting_on": "waiting on {{ids}}",
       "skip_title": "Skipped when",
-      "skip": "The issue is in backlog; it catches up once the issue leaves backlog",
+      "skip": "The issue is in a parked status; it catches up once the issue leaves it",
       "source": "System rule · on for issues with sub-issues",
       "enable": "On for this issue",
       "toggle": "Wake the assignee when sub-issues finish",
@@ -1636,7 +1704,7 @@
       "chip_notify": "Notifies {{name}} when all finish",
       "chip_assignee": "Wakes the assignee when all finish",
       "chip_off": "Sub-issue wakeup off",
-      "blocked_backlog": "Issue is in backlog; no wakeup for now",
+      "blocked_backlog": "Issue is in {{status}}; no wakeup for now",
       "blocked_none": "No agent assignee; nobody is woken"
     },
     "cond": {
@@ -1670,6 +1738,7 @@
       "property": "Waiting for {{property}} = {{value}}",
       "children_all": "Waiting for sub-issues",
       "children_stage": "Waiting for stage {{stage}}",
+      "blockers_done": "Waiting for blockers",
       "pr_checks": "Waiting for CI",
       "pr_merged": "Waiting for the PR to merge",
       "pr_conflicts": "Watching for merge conflicts",
@@ -1719,7 +1788,9 @@
       "hourly": "Every hour",
       "every_hours": "Every {{hours}} hours",
       "every_seconds": "Every {{seconds}} seconds"
-    }
+    },
+    "custom_time_placeholder": "Try monday 9am, fri 3pm, in 2 hours...",
+    "pick_date_time": "Pick from calendar"
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",
@@ -1742,7 +1813,7 @@
     "source_auto": "Linked automatically",
     "unlink": "Remove from issue",
     "unlinked": "Removed {{pr}}",
-    "unlinked_moved": "Removed {{pr}}. Every remaining PR is merged, so the issue moved to {{status}}.",
+    "unlinked_moved": "Removed {{pr}} · moved to {{status}}",
     "unlink_failed": "Couldn’t remove the pull request.",
     "undo": "Undo",
     "disable": "Keep status when PRs merge",
@@ -2295,7 +2366,7 @@
     "remove": "Remove {{identifier}}",
     "count": "Waiting for {{count}} tasks",
     "hint": "After these tasks end, the assignee starts automatically or receives a notification.",
-    "hint_backlog": "Won't auto-start while in Backlog.",
+    "hint_backlog": "Won't auto-start while in {{status}}.",
     "picker_hint": "Select a task that must end before this one can start.",
     "restricted": "{{count}} restricted prerequisites",
     "ended": "Waiting tasks ended",
@@ -2322,5 +2393,16 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "parked_status": {
+    "picker_hint": "No auto-run",
+    "heading_tooltip": "Parked status: assigned agents stay paused here until moved to an active status.",
+    "paused_badge": "Paused",
+    "paused_tooltip": "{{name}} is paused in {{status}} — move to Todo to start",
+    "banner_agent": "{{name}} is paused · Issues in {{status}} do not auto-start",
+    "banner_blocked": "{{name}} is paused · Unblock dependencies and leave {{status}} to start",
+    "banner_unavailable": "{{name}} is paused in {{status}} (runtime unavailable)",
+    "banner_move_and_start": "Move to Todo & start",
+    "banner_move_to_todo": "Move to Todo"
   }
 }

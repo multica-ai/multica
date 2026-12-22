@@ -75,14 +75,25 @@
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",
-      "cancelled": "Decidido não fazer."
+      "cancelled": "Decidido não fazer.",
+      "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
     "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
-    "workflow_usage_none": "Em nenhum fluxo de trabalho"
+    "workflow_usage_none": "Em nenhum fluxo de trabalho",
+    "auto_start_column": "Início auto",
+    "auto_start_label": "Iniciar agentes automaticamente",
+    "auto_start_on_hint": "Atribuir um agente ou squad inicia uma execução imediatamente.",
+    "auto_start_off_hint": "Pausado. Atribuir um agente ou squad aqui não inicia automaticamente.",
+    "auto_start_safety_note": "Aplica-se apenas a atribuições e mudanças de status futuras. Tarefas existentes não são disparadas.",
+    "auto_start_locked_todo": "Status inicial padrão do fluxo; sempre inicia automaticamente.",
+    "auto_start_locked_builtin": "Status integrados mantêm o comportamento padrão.",
+    "auto_start_locked_terminal": "Status finais nunca iniciam execuções.",
+    "auto_start_toggle_aria": "Início automático de agentes para {{name}}",
+    "auto_start_update_failed": "Falha ao atualizar o início automático"
   },
   "quick_actions": {
     "title": "Ações rápidas",
@@ -188,6 +199,10 @@
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Recolher repasses internos da equipe",
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos."
     }
   },
   "appearance": {
@@ -205,7 +220,6 @@
       "title": "Tema",
       "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
       "default": "Padrão",
-      "pop": "Pop",
       "built_in": "Integrado",
       "installed": "Instalado",
       "remove": "Remover {{name}}",
@@ -239,8 +253,10 @@
     },
     "store": {
       "manage": "Gerenciar",
+      "open": "Loja de temas",
+      "browse": "Explorar loja de temas...",
       "title": "Temas",
-      "description": "Os temas que você instalou e os temas criados pela comunidade.",
+      "description": "Os temas que você instalou, além de temas oficiais e da comunidade.",
       "description_local": "Os temas que você instalou.",
       "search": "Buscar temas",
       "installed_only": "Mostrar apenas instalados",
@@ -268,7 +284,7 @@
       "installed_toast": "“{{name}}” instalado.",
       "updated": "“{{name}}” atualizado para {{version}}.",
       "install_failed": "Não foi possível instalar “{{name}}”",
-      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
+      "warning": "Temas podem alterar o estilo de qualquer página, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente antes de serem listados."
     },
     "updates": {
       "title": "Temas da loja",
@@ -357,9 +373,17 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
@@ -425,6 +449,10 @@
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
       },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
+      },
       "toggleChat": {
         "label": "Alternar janela de chat",
         "description": "Abrir ou fechar a janela de chat flutuante. Ao abrir, o foco vai para o campo de mensagem."
@@ -440,6 +468,10 @@
       "archiveInboxItem": {
         "label": "Arquivar notificação",
         "description": "Arquivar a notificação aberta na Caixa de entrada ou restaurá-la ao visualizar os arquivados."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como concluído e arquivar",
+        "description": "Marca o item da notificação aberta como concluído e o arquiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Cancelar inscrição e arquivar",
@@ -635,7 +667,7 @@
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."
     },
-    "description": "Escolha quais campos cada caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
+    "description": "Escolha quais campos a caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
     "fields": {
       "status": "Status",
       "priority": "Prioridade",
@@ -1276,7 +1308,22 @@
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
       "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
     },
-    "feature_co_author_bot_description": "No modo Bot gerenciado, o agente é o autor principal do commit e adiciona quem acionou em Co-authored-by (omitido sem vínculo ou em execuções autônomas)."
+    "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "permissions_update_needed": "Atualização de permissões necessária",
+    "permissions_update_action": "Atualizar permissões",
+    "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",
+    "permissions_missing_list": "Permissões ausentes: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Conectar instalação existente",
+    "install_new": "Instalar em outra conta ou organização"
   },
   "vcs": {
     "section_title": "Git auto-hospedado",
@@ -1671,7 +1718,8 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -1825,6 +1873,10 @@
     "member_limit_full_description_pending": "Convites pendentes também ocupam uma vaga ({{pending}} agora). Faça upgrade para o Pro para ter membros ilimitados (cada membro é um assento pago, e o upgrade inclui um para este convite), ou revogue um convite ou remova um membro primeiro.",
     "member_limit_usage": "{{used}} / {{limit}} membros",
     "upgrade_and_invite": "Fazer upgrade e convidar",
+    "member_limit_trial_description_one": "Teste o Business grátis por {{count}} dia e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "member_limit_trial_description_other": "Teste o Business grátis por {{count}} dias e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "trial_and_invite": "Testar e convidar",
+    "upgrade_instead": "Fazer upgrade para o Pro",
     "toast_member_limit_reached": "O espaço de trabalho está cheio. Faça upgrade para convidar mais membros.",
     "member_limit_full_description_no_upgrade": "Revogue um convite pendente ou remova um membro para liberar uma vaga.",
     "toast_invalid_email": "Informe um endereço de e-mail válido.",
@@ -1905,7 +1957,7 @@
       "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir PRs. Workspaces existentes mantêm o modo de compatibilidade até a troca.",
       "bot_label": "Identidade Bot gerenciada (multica[bot])",
       "bot_badge": "Recomendado",
-      "bot_description": "Repositórios conectados usam multica[bot] no ambiente local e na nuvem. O agente assina como autor do commit e adiciona quem acionou via Co-authored-by.",
+      "bot_description": "Repositórios conectados usam multica[bot] para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
       "host_label": "Identidade Git da máquina local",
       "host_badge": "Compatibilidade",
       "host_description": "Mantém o comportamento anterior usando a configuração e credenciais Git locais. Útil enquanto ajusta regras de CLA ou revisão.",

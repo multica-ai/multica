@@ -42,7 +42,8 @@
     "unarchive": "Desarchivar",
     "open_in_new_tab": "Abrir en una pestaña nueva",
     "delete": "Eliminar",
-    "unsubscribe_archive": "Darse de baja y archivar"
+    "unsubscribe_archive": "Darse de baja y archivar",
+    "mark_done_archive": "Marcar como completado y archivar"
   },
   "list": {
     "loading_selection": "Cargando notificación…",
@@ -151,9 +152,9 @@
     "unarchived": "Notificación restaurada",
     "deleted": "Notificación eliminada",
     "unsubscribed_archived": "Baja y archivo hechos",
-    "unsubscribed_archived_subtree": "Te diste de baja de esta tarea y sus subtareas",
-    "unsubscribed_hint": "Sus actualizaciones no llegarán a tu bandeja. Las @menciones sí.",
-    "undo": "Deshacer"
+    "unsubscribed_archived_subtree": "Baja con subtareas",
+    "undo": "Deshacer",
+    "done_archived": "Completado y archivado"
   },
   "kept": {
     "archived": "Archivado",
@@ -188,7 +189,11 @@
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
     "undo_unsubscribe_failed": "No se pudo deshacer",
-    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo."
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo.",
+    "done_archive_failed": "No se pudo marcar como completado",
+    "undo_done_archive_failed": "No se pudo deshacer",
+    "undo_done_conflict": "Este asunto cambió en otro lugar; se actualizó al estado más reciente",
+    "done_archived_partial": "Completado, pero falló el archivo"
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",
@@ -217,14 +222,20 @@
     "menu_title": "Posponer hasta…",
     "unsnooze": "Recuperar ahora",
     "change_time": "Cambiar hora",
-    "hours_1": "1 hora",
-    "hours_3": "3 horas",
-    "days_1": "1 día",
-    "days_3": "3 días",
-    "weeks_1": "1 semana",
-    "pick_time": "Elegir fecha y hora…",
-    "picker_title": "Elegir fecha y hora",
-    "picker_back": "Volver",
+    "hours_1": "En 1 hora",
+    "hours_3": "En 3 horas",
+    "today": "Esta mañana",
+    "evening": "Esta tarde",
+    "tomorrow": "Mañana",
+    "next_week": "Próxima semana",
+    "next_month": "En un mes",
+    "input_placeholder": "Prueba lunes, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Hora no reconocida. Prueba lunes, fri 3pm, 2d o dec 25.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Posponer notificación hasta",
+    "previous_month_button": "Mes anterior",
+    "next_month_button": "Mes siguiente",
+    "apply": "Aplicar",
     "picker_time": "Hora",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -243,7 +254,11 @@
     "view_empty": "Nada pospuesto",
     "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
     "cancel": "Cancelar aplazamiento",
-    "toast_cancelled": "Aplazamiento cancelado"
+    "toast_cancelled": "Aplazamiento cancelado",
+    "input_past": "La hora ya pasó. Introduce una hora futura.",
+    "input_too_far": "Supera el límite de un año. Introduce una fecha dentro de un año.",
+    "disambiguate_tomorrow_monday": "Mañana (inicio de la próxima semana)",
+    "disambiguate_following_monday": "El lunes siguiente"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",
@@ -269,6 +284,7 @@
     "filtered_remaining_one": "Hay {{count}} otra notificación en tu bandeja",
     "filtered_remaining_other": "Hay {{count}} otras notificaciones en tu bandeja",
     "clear_and_continue": "Limpiar filtros y continuar",
-    "undo_item": "Deshacer {{label}}"
+    "undo_item": "Deshacer {{label}}",
+    "just_done_archived": "Completado y archivado: {{label}}"
   }
 }

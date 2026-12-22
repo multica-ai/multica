@@ -63,6 +63,7 @@ import { PickerEmpty, PickerItem, PickerSection, PropertyPicker } from "./picker
 import { IssuePickerModal } from "../../modals/issue-picker-modal";
 import { useStatusLabel } from "../utils/status-label";
 import { useWakeupText } from "./wakeup-presentation";
+import { WakeupCustomTimeInput } from "./wakeup-custom-time-input";
 import { useReopenOnReveal } from "./use-sidebar-reveal-motion";
 import {
   WAKEUP_EVENT_TYPES,
@@ -81,7 +82,7 @@ import {
 } from "./wakeup-draft";
 
 const pillClass =
-  "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-surface-border bg-surface px-2 text-label outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-accent [&_svg]:shrink-0";
+  "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-surface-border bg-surface px-2 text-label outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent [&_svg]:shrink-0";
 
 /**
  * Lets a member add a wakeup from the issue sidebar. It creates the same rule
@@ -269,12 +270,11 @@ export function WakeupCreateForm({
         </p>
       )}
       {draft.condition === "at" && draft.atPreset === "custom" && (
-        <Input
-          type="datetime-local"
-          aria-label={t(($) => $.wakeups.local_time, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
+        <WakeupCustomTimeInput
+          ariaLabel={t(($) => $.wakeups.local_time, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
           className="mt-2.5"
           value={draft.atCustom}
-          onChange={(event) => update({ atCustom: event.target.value })}
+          onChange={(atCustom) => update({ atCustom })}
         />
       )}
       <label htmlFor={`${id}-instruction`} className="mt-4 mb-1.5 block text-caption font-medium">
@@ -637,7 +637,7 @@ function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              "relative h-6 rounded-md px-2.5 text-caption transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              "relative h-6 rounded-md px-2.5 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
               active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >

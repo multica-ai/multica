@@ -42,7 +42,8 @@
     "unarchive": "Desarquivar",
     "open_in_new_tab": "Abrir em nova aba",
     "delete": "Excluir",
-    "unsubscribe_archive": "Cancelar inscrição e arquivar"
+    "unsubscribe_archive": "Cancelar inscrição e arquivar",
+    "mark_done_archive": "Marcar como concluído e arquivar"
   },
   "list": {
     "loading_selection": "Carregando notificação...",
@@ -151,9 +152,9 @@
     "unarchived": "Notificação restaurada",
     "deleted": "Notificação excluída",
     "unsubscribed_archived": "Inscrição cancelada e arquivada",
-    "unsubscribed_archived_subtree": "Inscrição cancelada nesta tarefa e em suas subtarefas",
-    "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
-    "undo": "Desfazer"
+    "unsubscribed_archived_subtree": "Inscrição cancelada com subtarefas",
+    "undo": "Desfazer",
+    "done_archived": "Concluído e arquivado"
   },
   "kept": {
     "archived": "Arquivada",
@@ -188,7 +189,11 @@
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
     "undo_unsubscribe_failed": "Falha ao desfazer",
-    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente."
+    "quick_create_recovery_failed": "Não foi possível recuperar os anexos originais. Tente novamente.",
+    "done_archive_failed": "Falha ao marcar como concluído",
+    "undo_done_archive_failed": "Falha ao desfazer",
+    "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
+    "done_archived_partial": "Concluído, falha ao arquivar"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",
@@ -217,14 +222,20 @@
     "menu_title": "Adiar até...",
     "unsnooze": "Trazer de volta agora",
     "change_time": "Alterar horário",
-    "hours_1": "1 hora",
-    "hours_3": "3 horas",
-    "days_1": "1 dia",
-    "days_3": "3 dias",
-    "weeks_1": "1 semana",
-    "pick_time": "Escolher data e hora...",
-    "picker_title": "Escolher data e hora",
-    "picker_back": "Voltar",
+    "hours_1": "Em 1 hora",
+    "hours_3": "Em 3 horas",
+    "today": "Hoje de manhã",
+    "evening": "Hoje à noite",
+    "tomorrow": "Amanhã",
+    "next_week": "Próxima semana",
+    "next_month": "Em um mês",
+    "input_placeholder": "Experimente monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Horário não reconhecido. Tente monday, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Adiar notificação até",
+    "previous_month_button": "Mês anterior",
+    "next_month_button": "Próximo mês",
+    "apply": "Aplicar",
     "picker_time": "Horário",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -243,7 +254,11 @@
     "view_empty": "Nada adiado",
     "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar.",
     "cancel": "Cancelar adiamento",
-    "toast_cancelled": "Adiamento cancelado"
+    "toast_cancelled": "Adiamento cancelado",
+    "input_past": "Este horário já passou. Informe um horário futuro.",
+    "input_too_far": "Excede o limite de 1 ano. Informe uma data dentro de um ano.",
+    "disambiguate_tomorrow_monday": "Amanhã (início da próxima semana)",
+    "disambiguate_following_monday": "Segunda-feira seguinte"
   },
   "auto_archive_prompt": {
     "title": "Arquive notificações assim que cuidar delas",
@@ -269,6 +284,7 @@
     "filtered_remaining_one": "Mais {{count}} notificação na sua caixa de entrada",
     "filtered_remaining_other": "Mais {{count}} notificações na sua caixa de entrada",
     "clear_and_continue": "Limpar filtros e continuar",
-    "undo_item": "Desfazer {{label}}"
+    "undo_item": "Desfazer {{label}}",
+    "just_done_archived": "Concluído e arquivado: {{label}}"
   }
 }

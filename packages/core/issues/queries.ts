@@ -142,6 +142,11 @@ export const issueKeys = {
     [...issueKeys.all(wsId), "children"] as const,
   children: (wsId: string, id: string) =>
     [...issueKeys.childrenAll(wsId), id] as const,
+  /** Prefix for every per-issue full-tree query in a workspace. */
+  treeAll: (wsId: string) =>
+    [...issueKeys.all(wsId), "tree"] as const,
+  tree: (wsId: string, id: string) =>
+    [...issueKeys.treeAll(wsId), id] as const,
   /** Prefix for invalidating all batched-children queries in a workspace. */
   childrenByParentsAll: (wsId: string) =>
     [...issueKeys.all(wsId), "children-by-parents"] as const,
@@ -487,7 +492,8 @@ export function sidebarIssuesOptions(
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
-    queryFn: () => api.getIssue(id),
+    // Bind every attempt to the key's workspace rather than the ambient one.
+    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
   });
 }
 
@@ -568,11 +574,33 @@ export function childIssuesOptions(wsId: string, id: string) {
     // desktop tab is showing another workspace). The global Infinity
     // staleTime would otherwise reuse an incomplete children snapshot when
     // the parent is opened again, with no later event guaranteed to heal it.
-    refetchOnMount: "always",
+    // Force a refetch on the first active observer, and fall back to `true`
+    // (refetch only when invalidated/errored) when a secondary surface such as
+    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
+    // redundant refetch and `isFetching` flash on fresh data while still
+    // recovering after a failed refresh or outdated mark (MUL-11438).
+    refetchOnMount: (query) => {
+      const activeObservers = query.observers.filter((observer) => {
+        const enabled = observer.options.enabled;
+        return typeof enabled === "function"
+          ? enabled(query) !== false
+          : enabled !== false;
+      }).length;
+      return activeObservers <= 1 ? "always" : true;
+    },
     // Pinned rather than inherited: readers take `isStale` to mean a realtime
     // event marked the list outdated (see outdated-child-lists.ts), which
     // holds only while nothing goes stale by age.
     staleTime: Infinity,
+  });
+}
+
+export function issueTreeOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: issueKeys.tree(wsId, id),
+    queryFn: ({ signal }) => api.getIssueTree(id, { signal }),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

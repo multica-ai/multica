@@ -498,6 +498,7 @@
     "open": "預覽",
     "click_key": "點選",
     "conversation_scope": "本對話的任務",
+    "issue_scope": "本單提及",
     "resize": "調整預覽寬度"
   },
   "detail": {
@@ -605,6 +606,10 @@
     "agents_group": "AI 代理",
     "archive_tooltip": "歸檔",
     "quick_jump_label": "快捷跳轉",
+    "scroll_to_top": "回到頂部",
+    "scroll_to_bottom": "跳到底部",
+    "already_at_top": "已在頂部",
+    "already_at_bottom": "已在底部",
     "description_nav_label": "任務描述",
     "sub_issues_nav_progress": "已完成 {{done}}/{{total}}",
     "thread_nav_label": "快速跳轉到討論",
@@ -660,7 +665,31 @@
       "created_for": "{{creator}} 代表 {{requester}} 建立於 {{date}}",
       "created_at": "建立於 {{time}}",
       "updated_at": "更新於 {{time}}"
-    }
+    },
+    "task_tree_view": "檢視任務樹",
+    "task_tree_title": "任務樹",
+    "task_tree_close": "關閉",
+    "task_tree_current_badge": "目前",
+    "task_tree_loading": "正在載入任務樹...",
+    "task_tree_loading_short": "載入中...",
+    "task_tree_empty_hint": "這棵樹裡只有目前任務",
+    "task_tree_error_title": "任務樹載入失敗",
+    "task_tree_error_body": "無法讀取父子任務，可能是網路或服務異常。",
+    "task_tree_retry": "重試",
+    "task_tree_failed_short": "載入失敗",
+    "task_tree_truncated_nodes": "任務樹較大，僅顯示含目前路徑在內的前 {{count}} 個任務",
+    "task_tree_truncated_depth": "任務樹超過 {{levels}} 層，僅顯示目前路徑上下文",
+    "task_tree_dismiss_notice": "關閉提示",
+    "task_tree_zoom_out": "縮小",
+    "task_tree_zoom_in": "放大",
+    "task_tree_zoom_reset": "重設縮放為 100%",
+    "task_tree_fit_view": "適配檢視",
+    "task_tree_node_count_other": "{{count}} 個任務",
+    "task_tree_level_count_other": "{{count}} 層",
+    "task_tree_summary": "共 {{nodes}} · {{levels}}",
+    "task_tree_loaded_announcement_other": "任務樹已載入，共 {{count}} 個任務",
+    "task_tree_collapse_other": "收合 {{identifier}} 的 {{count}} 個子任務",
+    "task_tree_expand_other": "展開 {{identifier}} 的 {{count}} 個子任務"
   },
   "timeline": {
     "loading": "載入中…",
@@ -737,6 +766,7 @@
     "wakeup_checkin": "靜默檢查：{{note}}",
     "wakeup_checkin_coalesced_other": "靜默檢查 {{count}} 次 · 最近一次：{{note}}",
     "wakeup_chip_created_by": "{{name}} 建立",
+    "wakeup_chip_manual": "{{name}} 立即喚醒 · {{condition}}",
     "wakeup_chip_system": "系統規則",
     "environment_stopped": "停止了環境 {{name}}",
     "environment_restarted": "重新啟動了環境 {{name}}",
@@ -808,7 +838,15 @@
       "answered_by": "已由 {{name}} 回答",
       "answered_question_of": "回答了 {{name}} 的提問",
       "list_separator": "、",
-      "header_chip": "待回答 {{count}}"
+      "dock_single": "{{name}} 有 1 個待回答問題",
+      "dock_count_other": "{{count}} 個待回答問題",
+      "dock_action": "前往查看",
+      "dismiss": "忽略問題",
+      "dismiss_hint": "忽略此問題 · 不會啟動 {{name}}",
+      "dismissed": "已忽略",
+      "dismiss_failed": "沒能忽略這個問題，請重試。",
+      "dismiss_not_allowed": "你沒有啟動 {{name}} 的權限，所以不能忽略這個問題。請讓有權限的人來處理。",
+      "already_dismissed": "這個問題已經被忽略了。"
     },
     "add_reaction": "新增表情回應",
     "collapse_thread": "收起討論",
@@ -930,6 +968,20 @@
       "tooltip_title": "透過外部 MCP 寫入",
       "tooltip_client": "用戶端：{{client}}",
       "tooltip_view_log": "檢視對應 MCP 日誌"
+    },
+    "handoff_fold": {
+      "single_dispatch": "1 則內部交接 · {{from}} 指派給 {{to}}",
+      "single_leader": "1 則內部交接 · {{from}} 交回 {{to}}",
+      "single_to": "1 則內部交接 · {{from}} 交給 {{to}}",
+      "single_generic": "1 則內部交接 · {{from}}",
+      "group_rounds_other": "{{count}} 則內部交接 · {{first}} ⇄ {{second}}（{{rounds}} 輪互審）",
+      "group_pair_other": "{{count}} 則內部交接 · {{first}}、{{second}}",
+      "group_generic_other": "{{count}} 則小隊內部交接",
+      "collapse_bar": "收合 · {{summary}}",
+      "show_all_other": "展開全部過程 ({{count}})",
+      "show_remaining_other": "展開剩餘過程 ({{count}})",
+      "hide_all": "折疊過程",
+      "minimap_folded_other": "{{count}} 則內部交接（已折疊）"
     }
   },
   "reply": {
@@ -994,6 +1046,10 @@
     "is_working": "{{name}} 在工作",
     "is_working_round": "{{label}} · 第 {{round}} 輪",
     "is_queued": "{{name}} 排隊中",
+    "is_finished": "{{name}} 已完成",
+    "round_badge": "第 {{round}} 輪",
+    "running_and_queued": "{{running}} 個執行中 · {{queued}} 個排隊",
+    "full_log_short": "完整日誌",
     "fallback_name": "AI 代理",
     "stop_tooltip": "停止 AI 代理",
     "cancel_failed": "停止執行失敗"
@@ -1556,7 +1612,7 @@
       "progress": "{{done}}/{{total}} 已結束",
       "waiting_on": "還差 {{ids}}",
       "skip_title": "不會觸發",
-      "skip": "任務在待規劃中；移出後會補一次",
+      "skip": "任務處於暫存狀態時跳過，移出後補一次",
       "source": "系統規則 · 有子任務時自動生效",
       "enable": "在此任務上啟用",
       "toggle": "子任務結束時喚醒負責人",
@@ -1574,7 +1630,7 @@
       "chip_notify": "結束後通知 {{name}}",
       "chip_assignee": "結束後喚醒負責人",
       "chip_off": "結束後喚醒已關閉",
-      "blocked_backlog": "任務在待規劃中，暫不喚醒",
+      "blocked_backlog": "任務在{{status}}中，暫不喚醒",
       "blocked_none": "沒有 AI 代理負責人，不會喚醒"
     },
     "cond": {
@@ -1608,6 +1664,7 @@
       "property": "等 {{property}} 變為 {{value}}",
       "children_all": "等子任務完成",
       "children_stage": "等第 {{stage}} 階段完成",
+      "blockers_done": "等阻塞任務完成",
       "pr_checks": "等 CI 結束",
       "pr_merged": "等 PR 合併",
       "pr_conflicts": "監視合併衝突",
@@ -1655,7 +1712,9 @@
       "hourly": "每小時",
       "every_hours": "每 {{hours}} 小時",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "custom_time_placeholder": "試試 monday 9am、下週三下午3點、2小時後...",
+    "pick_date_time": "從日曆選擇"
   },
   "duplicates": {
     "banner_prefix": "重複於",
@@ -1678,7 +1737,7 @@
     "source_auto": "自動關聯",
     "unlink": "移除關聯",
     "unlinked": "已移除 {{pr}}",
-    "unlinked_moved": "已移除 {{pr}}。其餘 PR 均已合併，任務已改為 {{status}}。",
+    "unlinked_moved": "已移除 {{pr}}，已改為 {{status}}",
     "unlink_failed": "移除關聯失敗。",
     "undo": "撤銷",
     "disable": "此任務合併後不改狀態",
@@ -2204,7 +2263,7 @@
     "count": "等待 {{count}} 個任務",
     "count_other": "等待 {{count}} 個任務",
     "hint": "全部結束後，負責人將自動開始或收到通知。",
-    "hint_backlog": "在待規劃中，不會自動開始。",
+    "hint_backlog": "在{{status}}中，不會自動開始。",
     "picker_hint": "選擇一個必須先結束的任務。",
     "restricted": "{{count}} 個無權查看的前置任務",
     "ended": "等待的任務已結束",
@@ -2227,5 +2286,16 @@
     "project_updated": "專案已更新",
     "issue_moved": "任務已移動",
     "issue_updated": "任務已更新"
+  },
+  "parked_status": {
+    "picker_hint": "不自動執行",
+    "heading_tooltip": "暫存狀態：指派的智能體在此保持待命，移至活躍狀態後開始。",
+    "paused_badge": "待命",
+    "paused_tooltip": "{{name}} 處於待命狀態（「{{status}}」不會自動開始，移至待辦後啟動）",
+    "banner_agent": "{{name}} 處於待命狀態 · 「{{status}}」中的任務不會自動開始",
+    "banner_blocked": "{{name}} 處於待命狀態 · 需先解除前置阻塞並移出「{{status}}」後開始",
+    "banner_unavailable": "{{name}} 在 {{status}} 中處於待命狀態（目前無可用執行環境）",
+    "banner_move_and_start": "移至待辦並開始",
+    "banner_move_to_todo": "移至待辦"
   }
 }

@@ -41,6 +41,8 @@ import { baselineFromQuery } from "@multica/core/issue-views/baseline";
 import { IssueSurfaceWithStore } from "../../issues/surface/issue-surface";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import {
+  canConfigureStatusParking,
+  isIssueStatusEntryParked,
   issueStatusColor,
   compareIssueStatusEntries,
   issueStatusListOptions,
@@ -136,6 +138,7 @@ interface StatusDraft {
   category: IssueStatusCategory;
   color: string;
   icon: IssueStatusIcon | "";
+  parksAgent: boolean;
 }
 
 /** Built-ins whose note says what moving an issue there does; the rest only restate the name. */
@@ -147,6 +150,7 @@ const EMPTY_DRAFT: StatusDraft = {
   category: "unstarted",
   color: COLOR_PICKER_PRESETS[6]!,
   icon: "",
+  parksAgent: false,
 };
 
 /**
@@ -237,11 +241,12 @@ export function IssueStatusesTab({
           // workflow, and separate borders made them read as unrelated
           // settings.
           <div className="overflow-hidden rounded-lg border border-surface-border bg-card">
-            {groups.map((group) => (
+            {groups.map((group, groupIndex) => (
               <CategorySection
                 key={`${wsId}:${group.category}`}
                 category={group.category}
                 entries={group.entries}
+                showAutoStartHeader={groupIndex === 0}
                 canManage={isAdmin}
                 workflowUsage={workflowUsage}
                 mergeTarget={mergeTarget}
@@ -255,6 +260,11 @@ export function IssueStatusesTab({
               />
             ))}
           </div>
+        )}
+        {!isLoading && (
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.issue_statuses.auto_start_safety_note)}
+          </p>
         )}
       </div>
 
@@ -300,6 +310,7 @@ export function IssueStatusesTab({
 function CategorySection({
   category,
   entries,
+  showAutoStartHeader,
   canManage,
   workflowUsage,
   mergeTarget,
@@ -311,6 +322,7 @@ function CategorySection({
 }: {
   category: IssueStatusCategory;
   entries: IssueStatusEntry[];
+  showAutoStartHeader: boolean;
   canManage: boolean;
   /** Badge the built-in Done row: PR auto-complete writes that status. */
   workflowUsage?: (statusKey: string) => number;
@@ -380,13 +392,18 @@ function CategorySection({
       {/* Label plus the one action the header owns. The category glyph is the
           same glyph the built-in row renders directly below it, so it said
           nothing the eye had not already read. */}
-      <div className="flex items-center justify-between gap-2 bg-muted/20 px-4 py-1.5">
+      <div className="flex items-center gap-2 bg-muted/20 px-4 py-1.5">
         <h3
           id={`issue-status-category-${category}`}
           className="text-caption font-medium text-muted-foreground"
         >
           {t(($) => $.issue_statuses.category_labels[category])}
         </h3>
+        {showAutoStartHeader && (
+          <span className="ml-auto text-micro font-medium text-muted-foreground">
+            {t(($) => $.issue_statuses.auto_start_column)}
+          </span>
+        )}
         {canManage && (
           <Tooltip>
             <TooltipTrigger
@@ -394,7 +411,7 @@ function CategorySection({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="shrink-0 [@media(pointer:coarse)]:size-11"
+                  className={`shrink-0 [@media(pointer:coarse)]:size-11 ${showAutoStartHeader ? "" : "ml-auto"}`}
                   aria-label={`${t(($) => $.issue_statuses.add)}: ${t(($) => $.issue_statuses.category_labels[category])}`}
                   onClick={onCreate}
                 >
@@ -423,7 +440,9 @@ function CategorySection({
                     ? entry.description
                     : workflowUsage && !BEHAVIOR_STATUSES.has(entry.key)
                       ? ""
-                      : t(($) => $.issue_statuses.built_in_descriptions[entry.key as BuiltInIssueStatus])}
+                      : entry.key === "backlog" && !isIssueStatusEntryParked(entry.key, entry)
+                        ? t(($) => $.issue_statuses.built_in_descriptions.backlog_auto_start)
+                        : t(($) => $.issue_statuses.built_in_descriptions[entry.key as BuiltInIssueStatus])}
                   canManage={canManage}
                   workflowUsage={entry.is_system ? undefined : workflowUsage?.(entry.key)}
                   showKey={Boolean(workflowUsage)}
@@ -482,12 +501,45 @@ function StatusRow({
   onMoveDown?: () => void;
 }) {
   const { t } = useT("settings");
+  const updateStatus = useUpdateIssueStatus();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id,
     disabled: !canReorder || isReordering,
   });
 
   const archived = Boolean(entry.archived_at);
+  const category = normalizeIssueStatusCategory(entry.category) ?? "unstarted";
+  const isTerminal = category === "done" || category === "closed";
+  const parked = isIssueStatusEntryParked(entry.key, entry);
+  const autoStartEnabled = !isTerminal && !parked;
+  const configurable = canConfigureStatusParking(entry);
+  const canToggleAutoStart = configurable && canManage && !archived;
+
+  const autoStartTooltip = isTerminal
+    ? t(($) => $.issue_statuses.auto_start_locked_terminal)
+    : !configurable
+      ? entry.key === "todo"
+        ? t(($) => $.issue_statuses.auto_start_locked_todo)
+        : t(($) => $.issue_statuses.auto_start_locked_builtin)
+      : autoStartEnabled
+        ? t(($) => $.issue_statuses.auto_start_on_hint)
+        : t(($) => $.issue_statuses.auto_start_off_hint);
+
+  const handleToggleAutoStart = (checked: boolean) => {
+    if (!canToggleAutoStart || updateStatus.isPending) return;
+    updateStatus.mutate(
+      { id: entry.id, parks_agent: !checked },
+      {
+        onError: (error) => {
+          toast.error(
+            error instanceof Error && error.message
+              ? error.message
+              : t(($) => $.issue_statuses.auto_start_update_failed),
+          );
+        },
+      },
+    );
+  };
 
   return (
     <div
@@ -562,6 +614,27 @@ function StatusRow({
             ? t(($) => $.issue_statuses.workflow_usage, { count: workflowUsage })
             : t(($) => $.issue_statuses.workflow_usage_none)}
         </span>
+      )}
+      {!archived && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!configurable && (
+                  <Lock className="size-3 text-faint-foreground" aria-hidden="true" />
+                )}
+                <Switch
+                  size="sm"
+                  checked={autoStartEnabled}
+                  disabled={!canToggleAutoStart || updateStatus.isPending}
+                  onCheckedChange={handleToggleAutoStart}
+                  aria-label={t(($) => $.issue_statuses.auto_start_toggle_aria, { name: label })}
+                />
+              </div>
+            }
+          />
+          <TooltipContent className="max-w-64">{autoStartTooltip}</TooltipContent>
+        </Tooltip>
       )}
       {archived && <StatusIssuesButton variant="outline" onClick={onViewIssues} />}
       {canManage && !archived && (
@@ -646,10 +719,13 @@ function StatusEditorDialog({
             color: status.color,
             icon: ISSUE_STATUS_ICONS.includes(status.icon as IssueStatusIcon)
               ? status.icon as IssueStatusIcon : "",
+            parksAgent: isIssueStatusEntryParked(status.key, status),
           }
         : { ...EMPTY_DRAFT, category: category ?? "unstarted" },
     );
   }, [status, category, open]);
+
+  const isTerminalDraft = draft.category === "done" || draft.category === "closed";
 
   const submit = () => {
     const name = draft.name.trim();
@@ -666,6 +742,7 @@ function StatusEditorDialog({
           name,
           description: draft.description.trim(),
           color: draft.color,
+          ...(!isTerminalDraft ? { parks_agent: draft.parksAgent } : {}),
           // Preserve an unknown future icon when only other fields are edited.
           ...(iconChanged ? { icon: draft.icon } : {}),
         },
@@ -680,6 +757,7 @@ function StatusEditorDialog({
         category: draft.category,
         color: draft.color,
         icon: draft.icon,
+        parks_agent: isTerminalDraft ? false : draft.parksAgent,
       },
       {
         onSuccess: (created) => {
@@ -776,6 +854,27 @@ function StatusEditorDialog({
                   : t(($) => $.issue_statuses.categories[draft.category])}
               </p>
             </div>
+            {!isTerminalDraft && (
+              <div className="flex items-start justify-between gap-4 rounded-md border border-surface-border px-3 py-2.5">
+                <div className="space-y-0.5">
+                  <FieldLabel htmlFor="status-auto-start">
+                    {t(($) => $.issue_statuses.auto_start_label)}
+                  </FieldLabel>
+                  <p className="text-caption text-muted-foreground">
+                    {draft.parksAgent
+                      ? t(($) => $.issue_statuses.auto_start_off_hint)
+                      : t(($) => $.issue_statuses.auto_start_on_hint)}
+                  </p>
+                </div>
+                <Switch
+                  id="status-auto-start"
+                  checked={!draft.parksAgent}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, parksAgent: !checked }))
+                  }
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <FieldLabel htmlFor="status-description">
                 {t(($) => $.issue_statuses.editor.description)}

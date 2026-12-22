@@ -222,7 +222,7 @@ Toute personne ayant accès à la tâche peut lire les journaux d'un environneme
 | En cours | Prêt, ou à l'écoute (pour un serveur détecté). |
 | Terminé | Ses processus se sont arrêtés d'eux-mêmes, par exemple après un plantage. Le code de sortie et les dernières lignes de sortie sont affichés. |
 | Arrêté | Arrêté par un agent, un membre ou son TTL (« Arrêté à l'expiration »). |
-| Sans réponse | L'appareil qui le fait tourner ne l'a pas signalé depuis trois minutes : le daemon s'est arrêté, ou l'appareil est en veille ou hors ligne. Il retrouve son état réel dès que le daemon se manifeste. |
+| Sans réponse | L'appareil qui le fait tourner est hors ligne, comme son runtime l'indique : le daemon s'est arrêté, ou l'appareil est en veille ou a perdu sa connexion. Il retrouve son état réel dès que le runtime est de nouveau en ligne. |
 
 Pendant que le daemon est arrêté, rien n'est supervisé ; au redémarrage, il reprend les environnements dont les processus tournent encore. Un répertoire d'exécution où tourne un environnement n'est pas supprimé par le nettoyage des espaces de travail du daemon tant que l'environnement n'est pas arrêté.
 

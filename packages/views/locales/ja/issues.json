@@ -498,6 +498,7 @@
     "open": "プレビュー",
     "click_key": "クリック",
     "conversation_scope": "このチャットのタスク",
+    "issue_scope": "このタスク内",
     "resize": "プレビューの幅を変更"
   },
   "detail": {
@@ -607,6 +608,10 @@
     "agents_group": "エージェント",
     "archive_tooltip": "アーカイブ",
     "quick_jump_label": "クイックナビゲーション",
+    "scroll_to_top": "先頭に戻る",
+    "scroll_to_bottom": "末尾に移動",
+    "already_at_top": "先頭にいます",
+    "already_at_bottom": "末尾にいます",
     "description_nav_label": "タスクの説明",
     "sub_issues_nav_progress": "{{done}}/{{total}} 完了",
     "thread_nav_label": "スレッドへ移動",
@@ -660,7 +665,31 @@
       "created_for": "{{creator}} が {{requester}} の代理で {{date}} に作成",
       "created_at": "作成: {{time}}",
       "updated_at": "更新: {{time}}"
-    }
+    },
+    "task_tree_view": "タスクツリーを表示",
+    "task_tree_title": "タスクツリー",
+    "task_tree_close": "閉じる",
+    "task_tree_current_badge": "現在",
+    "task_tree_loading": "タスクツリーを読み込み中...",
+    "task_tree_loading_short": "読み込み中...",
+    "task_tree_empty_hint": "このツリーには現在のタスクのみが含まれています",
+    "task_tree_error_title": "タスクツリーの読み込みに失敗しました",
+    "task_tree_error_body": "親子タスクを読み込めませんでした。接続を確認して再試行してください。",
+    "task_tree_retry": "再試行",
+    "task_tree_failed_short": "読み込み失敗",
+    "task_tree_truncated_nodes": "ツリーが大きいため、現在のパスを含む最初の {{count}} 件のタスクを表示しています",
+    "task_tree_truncated_depth": "ツリーが {{levels}} 階層を超えているため、現在のパス周辺のみを表示しています",
+    "task_tree_dismiss_notice": "通知を閉じる",
+    "task_tree_zoom_out": "縮小",
+    "task_tree_zoom_in": "拡大",
+    "task_tree_zoom_reset": "ズームを 100% にリセット",
+    "task_tree_fit_view": "全体を表示",
+    "task_tree_node_count_other": "{{count}} 件のタスク",
+    "task_tree_level_count_other": "{{count}} 階層",
+    "task_tree_summary": "{{nodes}} · {{levels}}",
+    "task_tree_loaded_announcement_other": "タスクツリーを読み込みました（{{count}} 件）",
+    "task_tree_collapse_other": "{{identifier}} の {{count}} 件のサブタスクを折りたたむ",
+    "task_tree_expand_other": "{{identifier}} の {{count}} 件のサブタスクを展開する"
   },
   "timeline": {
     "loading": "読み込み中...",
@@ -737,6 +766,7 @@
     "wakeup_checkin": "サイレントチェック：{{note}}",
     "wakeup_checkin_coalesced_other": "サイレントチェック {{count}} 回 · 最新：{{note}}",
     "wakeup_chip_created_by": "{{name}} が作成",
+    "wakeup_chip_manual": "{{name}} が今すぐ起動 · {{condition}}",
     "wakeup_chip_system": "システムルール",
     "environment_stopped": "環境 {{name}} を停止しました",
     "environment_restarted": "環境 {{name}} を再起動しました",
@@ -808,7 +838,15 @@
       "answered_by": "{{name}} が回答",
       "answered_question_of": "{{name}} の質問に回答",
       "list_separator": "、",
-      "header_chip": "回答待ち {{count}}"
+      "dock_single": "{{name}} からの未回答の質問",
+      "dock_count_other": "未回答の質問 {{count}} 件",
+      "dock_action": "表示",
+      "dismiss": "質問を閉じる",
+      "dismiss_hint": "回答せずに閉じる · {{name}} は起動しません",
+      "dismissed": "回答せずに閉じました",
+      "dismiss_failed": "質問を閉じられませんでした。もう一度お試しください。",
+      "dismiss_not_allowed": "{{name}} を起動する権限がないため、この質問は閉じられません。権限のある人に依頼してください。",
+      "already_dismissed": "この質問はすでに閉じられています。"
     },
     "add_reaction": "リアクションを追加",
     "collapse_thread": "スレッドを折りたたむ",
@@ -930,6 +968,20 @@
       "tooltip_title": "外部 MCP 経由で投稿",
       "tooltip_client": "クライアント: {{client}}",
       "tooltip_view_log": "MCP ログを表示"
+    },
+    "handoff_fold": {
+      "single_dispatch": "内部引き継ぎ 1 件 · {{from}} が {{to}} に割り当て",
+      "single_leader": "内部引き継ぎ 1 件 · {{from}} が {{to}} に返却",
+      "single_to": "内部引き継ぎ 1 件 · {{from}} が {{to}} に引き継ぎ",
+      "single_generic": "内部引き継ぎ 1 件 · {{from}}",
+      "group_rounds_other": "内部引き継ぎ {{count}} 件 · {{first}} ⇄ {{second}}（{{rounds}} ラウンド）",
+      "group_pair_other": "内部引き継ぎ {{count}} 件 · {{first}}、{{second}}",
+      "group_generic_other": "内部引き継ぎ {{count}} 件",
+      "collapse_bar": "折りたたむ · {{summary}}",
+      "show_all_other": "経過を表示 ({{count}})",
+      "show_remaining_other": "残りの経過を表示 ({{count}})",
+      "hide_all": "経過を折りたたむ",
+      "minimap_folded_other": "内部引き継ぎ {{count}} 件（折りたたみ中）"
     }
   },
   "reply": {
@@ -994,6 +1046,10 @@
     "is_working": "{{name}} が作業中",
     "is_working_round": "{{label}} · {{round}} 往復目",
     "is_queued": "{{name}} が待機中",
+    "is_finished": "{{name}} が完了",
+    "round_badge": "{{round}} 往復目",
+    "running_and_queued": "{{running}} 件実行中 · {{queued}} 件待機",
+    "full_log_short": "完全なログ",
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",
     "cancel_failed": "実行の停止に失敗しました"
@@ -1556,7 +1612,7 @@
       "progress": "{{done}}/{{total}} 完了",
       "waiting_on": "残り {{ids}}",
       "skip_title": "発火しない場合",
-      "skip": "タスクがバックログ中。外れたときに一度だけ補います",
+      "skip": "タスクが保留ステータスの間はスキップし、解除されたときに一度だけ補います",
       "source": "システムルール · サブタスクがあると有効",
       "enable": "このタスクで有効",
       "toggle": "サブタスク完了時に担当者を起こす",
@@ -1574,7 +1630,7 @@
       "chip_notify": "完了後に {{name}} に通知",
       "chip_assignee": "完了後に担当者を起動",
       "chip_off": "完了後の起動はオフ",
-      "blocked_backlog": "バックログ中のため起こしません",
+      "blocked_backlog": "{{status}}中のため起こしません",
       "blocked_none": "エージェントの担当者がいないため起こしません"
     },
     "cond": {
@@ -1608,6 +1664,7 @@
       "property": "{{property}} = {{value}} 待ち",
       "children_all": "サブタスク待ち",
       "children_stage": "ステージ {{stage}} 待ち",
+      "blockers_done": "ブロッカー待ち",
       "pr_checks": "CI 待ち",
       "pr_merged": "PR のマージ待ち",
       "pr_conflicts": "マージコンフリクトを監視中",
@@ -1655,7 +1712,9 @@
       "hourly": "毎時",
       "every_hours": "{{hours}} 時間ごと",
       "every_seconds": "{{seconds}} 秒ごと"
-    }
+    },
+    "custom_time_placeholder": "例: monday 9am、fri 3pm、in 2 hours...",
+    "pick_date_time": "カレンダーから選択"
   },
   "duplicates": {
     "banner_prefix": "重複元:",
@@ -1678,7 +1737,7 @@
     "source_auto": "自動で関連付け",
     "unlink": "タスクから外す",
     "unlinked": "{{pr}} を外しました",
-    "unlinked_moved": "{{pr}} を外しました。残りの PR はすべてマージ済みのため、タスクを {{status}} に変更しました。",
+    "unlinked_moved": "{{pr}} を外し、{{status}} に変更しました",
     "unlink_failed": "PR を外せませんでした。",
     "undo": "元に戻す",
     "disable": "PR マージ後もステータスを変えない",
@@ -2204,7 +2263,7 @@
     "count": "{{count}} 件のタスクを待機中",
     "count_other": "{{count}} 件のタスクを待機中",
     "hint": "すべて終了すると、担当者が自動的に開始するか通知を受け取ります。",
-    "hint_backlog": "バックログにあるため、自動では開始しません。",
+    "hint_backlog": "{{status}}にあるため、自動では開始しません。",
     "picker_hint": "このタスクの前に終了する必要があるタスクを選択してください。",
     "restricted": "閲覧できない先行タスク {{count}} 件",
     "ended": "待機中のタスクが終了しました",
@@ -2227,5 +2286,16 @@
     "project_updated": "プロジェクトを更新しました",
     "issue_moved": "イシューを移動しました",
     "issue_updated": "イシューを更新しました"
+  },
+  "parked_status": {
+    "picker_hint": "自動開始なし",
+    "heading_tooltip": "保留ステータス：割り当てられたエージェントはアクティブなステータスへ移動するまで待機します。",
+    "paused_badge": "待機中",
+    "paused_tooltip": "{{name}} は「{{status}}」で待機中 — Todoに移動すると開始します",
+    "banner_agent": "{{name}} は待機中です · 「{{status}}」のタスクは自動開始しません",
+    "banner_blocked": "{{name}} は待機中です · ブロッカーを解除して「{{status}}」から移動すると開始します",
+    "banner_unavailable": "{{name}} は「{{status}}」で待機中です（ランタイム利用不可）",
+    "banner_move_and_start": "Todoに移動して開始",
+    "banner_move_to_todo": "Todoに移動"
   }
 }
