@@ -225,31 +225,29 @@ type TaskContextForEnv struct {
 	// regardless of issue / chat / autopilot / quick-create.
 	WorkspaceContext string
 	// IssueStatuses is the workspace's active CUSTOM status catalog from the
-	// claim payload (MUL-6460), in catalog order. Rendered into the brief's
-	// status-command line so agents can see and use statuses beyond the seven
-	// built-ins. Like WorkspaceContext, this is durable workspace configuration,
-	// not per-turn state: it may legitimately change brief bytes when an admin
-	// edits the catalog between runs of a resumed session, exactly as a
-	// Workspace Context edit does. Empty — including on old servers that never
-	// send the field — renders the built-in-only line byte-identical to before.
+	// claim payload (MUL-6460), in catalog order. Rendered into the per-turn
+	// `## Issue Status` block (BuildIssueStatusContextBlock) so agents can see
+	// and use statuses beyond the seven built-ins without splitting the cached
+	// brief across workspaces (MUL-5377).
 	IssueStatuses []IssueStatusForEnv
 	// IssueStatusesOmitted is the count of active custom statuses the server's
-	// cap dropped from IssueStatuses, so the brief can disclose truncation
-	// instead of presenting a partial catalog as complete.
+	// cap dropped from IssueStatuses, so the per-turn status block can disclose
+	// truncation instead of presenting a partial catalog as complete.
 	IssueStatusesOmitted int
 	// ParkedStatusKeys is the workspace's active statuses with parks_agent=true
 	// (MUL-11419). Nil means an older server (fall back to legacy backlog
-	// parking); non-nil empty slice means no status parks agents.
+	// parking); non-nil empty slice means no status parks agents. Rendered in
+	// the per-turn status block's parking line.
 	ParkedStatusKeys *[]string
 	// HasProjectWorkflow is true when the claim carried a project workflow
-	// brief for this issue (MUL-7420). The brief then swaps its built-in
-	// in_progress / in_review rules for a pointer at that per-turn block, whose
-	// statuses and commands are the issue's real contract (MUL-8145). Servers
-	// that send no workflow leave it false and the brief unchanged.
+	// brief for this issue (MUL-7420). The per-turn `## Issue Status` block then
+	// states the workflow rules and explicitly replaces the cached brief's
+	// built-in in_progress / in_review rules (MUL-8145, MUL-5377).
 	HasProjectWorkflow bool
 	// ProjectWorkflowStatusMap is true when that block is a status map
-	// rather than per-step commands (MUL-9913): the brief then states the
-	// rules for choosing from the map. Only meaningful with HasProjectWorkflow.
+	// rather than per-step commands (MUL-9913): the per-turn status block then
+	// states the rules for choosing from the map. Only meaningful with
+	// HasProjectWorkflow.
 	ProjectWorkflowStatusMap bool
 	// ConnectedApps lists per-run external app capabilities mounted through
 	// MCP overlays. Rendered briefly so the agent can map app names such as

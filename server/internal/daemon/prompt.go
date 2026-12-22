@@ -364,8 +364,9 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 
 // WithPriorContextSnapshot supplies the per-turn dynamic context snapshot that
 // was already delivered to a resumed provider session so unchanged On Behalf Of,
-// Managed Git Identity, and Connected Apps blocks are omitted on follow-up turns
-// (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
+// Managed Git Identity, Connected Apps, issue status and squad blocks are
+// omitted on follow-up turns (MUL-11662, MUL-5377). Ignored automatically on
+// fresh or resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
 }

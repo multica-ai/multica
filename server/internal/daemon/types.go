@@ -106,9 +106,9 @@ type Task struct {
 	WorkspaceContext string `json:"workspace_context,omitempty"`
 	// IssueStatuses mirrors the claim payload's active CUSTOM status catalog
 	// (MUL-6460): key/name/category/description per status, already in catalog
-	// order. Rendered into the brief's status-command line; empty (including on
-	// old servers that never send the field) keeps the brief byte-identical to
-	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
+	// order. Rendered into the per-turn `## Issue Status` block; empty
+	// (including on old servers that never send the field) falls back to the
+	// built-in status list. IssueStatusesOmitted is the cap overflow count.
 	IssueStatuses                 []IssueStatusData      `json:"issue_statuses,omitempty"`
 	IssueStatusesOmitted          int                    `json:"issue_statuses_omitted,omitempty"`
 	ParkedStatusKeys              *[]string              `json:"parked_status_keys,omitempty"`
