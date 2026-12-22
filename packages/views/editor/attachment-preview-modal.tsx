@@ -654,6 +654,25 @@ export function AttachmentPreviewModal({
     return () => document.removeEventListener("keydown", handleKey);
   }, [open, hidden, handleKey]);
 
+  // Focus can also fall back to the body (a click on non-focusable content,
+  // a control that disables itself). That Escape never passes the panel, and
+  // the dialog's `document` listener runs before ours, so the top fullscreen
+  // viewer claims it in the capture phase. Keys aimed at a real element are
+  // left alone so inner controls still handle them first.
+  useEffect(() => {
+    if (!open || hidden || inline) return;
+    const claimBodyEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (e.target !== document.body && e.target !== document.documentElement) return;
+      const layers = document.querySelectorAll('[data-preview-fullscreen]:not([aria-hidden="true"])');
+      if (layers[layers.length - 1] !== panelRef.current) return;
+      handleKey(e);
+      if (e.defaultPrevented) e.stopPropagation();
+    };
+    document.addEventListener("keydown", claimBodyEscape, true);
+    return () => document.removeEventListener("keydown", claimBodyEscape, true);
+  }, [open, hidden, inline, handleKey]);
+
   // The viewer is the top layer, so an Escape it handles must end here. It is
   // often opened from inside a dialog (an attachment in the create-issue
   // editor): that dialog dismisses on Escape both from its React `onKeyDown`
