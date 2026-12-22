@@ -1,3 +1,5 @@
+import type { MemberRole } from "@multica/core/types";
+
 /** Messaging integrations that live under the Channels page. */
 export const CHANNEL_INTEGRATIONS = [
   "lark",
@@ -158,4 +160,61 @@ export function movedAppsHref(appsPath: string, searchParams: URLSearchParams, s
   }
   const search = params.toString();
   return search ? `${appsPath}?${search}` : appsPath;
+}
+
+export type DeveloperAccessView = "mcp" | "logs" | "tokens";
+export type TaxonomyView = "issue" | "skill" | "properties";
+
+/**
+ * Workspace MCP authorization and audit logs are blocked on the server for
+ * guests (`mcpoauth/service.go`, `middleware/guest.go`). Fail closed before
+ * the workspace role resolves as well as in guest mode so segmented views,
+ * search results, and legacy links all share one visibility contract.
+ */
+export function canAccessWorkspaceMcp(
+  role: MemberRole | null | undefined,
+  hasWorkspace: boolean,
+): boolean {
+  return (
+    hasWorkspace &&
+    (role === "owner" || role === "admin" || role === "member")
+  );
+}
+
+export function visibleDeveloperAccessViews(
+  role: MemberRole | null | undefined,
+  hasWorkspace: boolean,
+): readonly DeveloperAccessView[] {
+  return canAccessWorkspaceMcp(role, hasWorkspace)
+    ? (["mcp", "logs", "tokens"] as const)
+    : (["tokens"] as const);
+}
+
+export function resolveDeveloperAccessView(
+  searchParams: URLSearchParams,
+  options: { role: MemberRole | null | undefined; hasWorkspace: boolean },
+): DeveloperAccessView {
+  const allowed = visibleDeveloperAccessViews(options.role, options.hasWorkspace);
+  const explicit = searchParams.get("view");
+  if (explicit === "tokens") return "tokens";
+  if (explicit === "logs" && allowed.includes("logs")) return "logs";
+  if (explicit === "mcp" && allowed.includes("mcp")) return "mcp";
+  const location = resolveSettingsLocation(searchParams);
+  if (location.section === "tokens") return "tokens";
+  if (location.section === "logs" && allowed.includes("logs")) return "logs";
+  if (location.section === "mcp" && allowed.includes("mcp")) return "mcp";
+  return allowed[0]!;
+}
+
+export function resolveTaxonomyView(searchParams: URLSearchParams): TaxonomyView {
+  const explicit = searchParams.get("view");
+  if (explicit === "issue" || explicit === "skill" || explicit === "properties") {
+    return explicit;
+  }
+  const scope = searchParams.get("scope");
+  if (scope === "skill") return "skill";
+  const location = resolveSettingsLocation(searchParams);
+  if (location.section === "properties") return "properties";
+  if (location.section === "skill") return "skill";
+  return "issue";
 }

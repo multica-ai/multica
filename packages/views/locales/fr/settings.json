@@ -1303,7 +1303,7 @@
     "feature_co_author_description_suffix": "aux commits rédigés par des agents.",
     "feature_auto_link_label": "Lier automatiquement tâches et PR",
     "toast_failed": "Échec de la mise à jour des paramètres GitHub",
-    "feature_auto_link_description": "Associe les PR mentionnant un ID de tâche (ex. {{example}}) dans la branche, le titre ou la description.",
+    "feature_auto_link_description": "Associe les PR ayant un ID de tâche dans la branche ou le titre, ou « Closes {{example}} » dans la description.",
     "status_paused": "En pause",
     "pause": "Mettre en pause les fonctionnalités GitHub",
     "resume": "Reprendre les fonctionnalités GitHub",

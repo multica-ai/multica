@@ -1303,7 +1303,7 @@
     "feature_co_author_description_suffix": "to commits authored by agents.",
     "feature_auto_link_label": "Auto-link issues and PRs",
     "toast_failed": "Failed to update GitHub settings",
-    "feature_auto_link_description": "Link PRs mentioning an issue ID (e.g. {{example}}) in the branch, title, or description.",
+    "feature_auto_link_description": "Link PRs with an issue ID in the branch or title, or \"Closes {{example}}\" in the description.",
     "status_paused": "Paused",
     "pause": "Pause GitHub features",
     "resume": "Resume GitHub features",

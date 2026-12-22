@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import type { MemberRole } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
 const navState = vi.hoisted(() => ({
@@ -9,9 +10,15 @@ const navState = vi.hoisted(() => ({
 const workspaceRef = vi.hoisted(() => ({
   current: { id: "ws-1", name: "Acme" } as { id: string; name: string } | null,
 }));
+const memberRef = vi.hoisted(() => ({
+  role: "member" as MemberRole | null,
+}));
 
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => workspaceRef.current,
+}));
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: memberRef.role, isLoading: memberRef.role === null }),
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({
@@ -38,6 +45,7 @@ beforeEach(() => {
   navState.search = "tab=access";
   navState.replace.mockClear();
   workspaceRef.current = { id: "ws-1", name: "Acme" };
+  memberRef.role = "member";
 });
 
 describe("DeveloperAccessTab", () => {
@@ -65,15 +73,42 @@ describe("DeveloperAccessTab", () => {
     expect(screen.getByTestId("tokens-panel")).toHaveTextContent("true");
   });
 
-  it("opens Logs when ?view=logs is set and omits it without a workspace", () => {
+  it("opens Logs when ?view=logs or ?section=logs is set and falls back to tokens without a workspace", () => {
     navState.search = "tab=access&view=logs";
     const first = renderWithI18n(<DeveloperAccessTab />);
     expect(screen.getByTestId("mcp-panel")).toHaveTextContent("logs");
     first.unmount();
 
+    navState.search = "tab=access&section=logs";
+    const second = renderWithI18n(<DeveloperAccessTab />);
+    expect(screen.getByTestId("mcp-panel")).toHaveTextContent("logs");
+    second.unmount();
+
     workspaceRef.current = null;
     renderWithI18n(<DeveloperAccessTab />);
-    expect(screen.queryByRole("tab", { name: "Logs" })).toBeNull();
-    expect(screen.getByTestId("mcp-panel")).toHaveTextContent("connect");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByTestId("mcp-panel")).toBeNull();
+    expect(screen.getByTestId("tokens-panel")).toHaveTextContent("true");
   });
+
+  it.each(["guest", null] as const)(
+    "exposes only personal API tokens for role=%s even on legacy MCP/logs URLs",
+    (role) => {
+      memberRef.role = role;
+      for (const search of [
+        "tab=access",
+        "tab=access&view=logs",
+        "tab=access&section=logs",
+        "tab=multica-mcp",
+        "tab=multica-mcp&view=logs",
+      ]) {
+        navState.search = search;
+        const { unmount } = renderWithI18n(<DeveloperAccessTab />);
+        expect(screen.queryByRole("tablist")).toBeNull();
+        expect(screen.queryByTestId("mcp-panel")).toBeNull();
+        expect(screen.getByTestId("tokens-panel")).toHaveTextContent("true");
+        unmount();
+      }
+    },
+  );
 });

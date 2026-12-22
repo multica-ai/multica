@@ -171,20 +171,46 @@ export function NotificationsTab() {
       >
         {isLoading ? (
           <SettingsSkeleton label={t(($) => $.notifications.title)}>
-            {INBOX_CATEGORIES.flatMap((category) =>
-              category.groups.map((key) => (
-                <SettingsSkeletonRow
-                  key={key}
-                  title={t(($) => $.notifications.groups[key].label)}
-                  description={
-                    OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
-                      ? undefined
-                      : t(($) => $.notifications.groups[key].description)
-                  }
-                  control={<SettingsSkeletonControl kind="switch" />}
-                />
-              )),
-            )}
+            {INBOX_CATEGORIES.map((category, index) => (
+              <Fragment key={category.key}>
+                <div
+                  className={cn(
+                    "border-b-0 px-4 pb-1 text-caption font-medium text-muted-foreground",
+                    index === 0 ? "pt-3" : "pt-4",
+                  )}
+                >
+                  {t(($) => $.notifications.categories[category.key])}
+                </div>
+                {category.key === "issues" && (
+                  <SettingsSkeletonRow
+                    title={t(($) => $.notifications.others_issues.label)}
+                    description={t(($) => $.notifications.others_issues.description)}
+                    control={<SettingsSkeletonControl kind="select" className="w-40" />}
+                  />
+                )}
+                {category.groups.map((key) => (
+                  <Fragment key={key}>
+                    <SettingsSkeletonRow
+                      title={t(($) => $.notifications.groups[key].label)}
+                      description={
+                        OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
+                          ? undefined
+                          : t(($) => $.notifications.groups[key].description)
+                      }
+                      control={<SettingsSkeletonControl kind="switch" />}
+                    />
+                    {key === "comments" && (
+                      <SettingsSkeletonRow
+                        className="pl-8"
+                        title={t(($) => $.notifications.groups.squad_handoffs.label)}
+                        description={t(($) => $.notifications.groups.squad_handoffs.description)}
+                        control={<SettingsSkeletonControl kind="switch" />}
+                      />
+                    )}
+                  </Fragment>
+                ))}
+              </Fragment>
+            ))}
           </SettingsSkeleton>
         ) : (
         <SettingsCard>

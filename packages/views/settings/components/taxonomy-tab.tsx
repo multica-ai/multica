@@ -9,22 +9,9 @@ import { LabelManager } from "../../labels/label-manager";
 import { useNavigation } from "../../navigation";
 import { PropertiesTab } from "./properties-tab";
 import { SettingsTab, SettingsViewTabs } from "./settings-layout";
-import { resolveSettingsLocation } from "./settings-navigation";
+import { resolveTaxonomyView, type TaxonomyView } from "./settings-navigation";
 
-export type TaxonomyView = "issue" | "skill" | "properties";
-
-function resolveTaxonomyView(searchParams: URLSearchParams): TaxonomyView {
-  const explicit = searchParams.get("view");
-  if (explicit === "issue" || explicit === "skill" || explicit === "properties") {
-    return explicit;
-  }
-  const scope = searchParams.get("scope");
-  if (scope === "skill") return "skill";
-  const location = resolveSettingsLocation(searchParams);
-  if (location.section === "properties") return "properties";
-  if (location.section === "skill") return "skill";
-  return "issue";
-}
+export type { TaxonomyView };
 
 /**
  * Flat 3-segment workspace catalog combining Issue labels, Skill labels, and

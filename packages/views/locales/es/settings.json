@@ -1303,7 +1303,7 @@
     "feature_co_author_description_suffix": "a los commits creados por agentes.",
     "feature_auto_link_label": "Vincular tareas y PR automáticamente",
     "toast_failed": "Error al actualizar la configuración de GitHub",
-    "feature_auto_link_description": "Vincula PR que mencionen un ID de tarea (p. ej., {{example}}) en la rama, el título o la descripción.",
+    "feature_auto_link_description": "Vincula PR con un ID de tarea en la rama o el título, o \"Closes {{example}}\" en la descripción.",
     "pause": "Pausar funciones de GitHub",
     "resume": "Reanudar funciones de GitHub",
     "status_paused": "En pausa",

@@ -1293,7 +1293,7 @@
     "feature_co_author_description_suffix": "을(를) 추가합니다.",
     "feature_auto_link_label": "태스크와 PR 자동 연결",
     "toast_failed": "GitHub 설정을 업데이트하지 못했습니다",
-    "feature_auto_link_description": "브랜치, 제목 또는 설명에 태스크 ID(예: {{example}})가 포함된 PR을 자동으로 연결합니다.",
+    "feature_auto_link_description": "브랜치나 제목에 태스크 ID가 있거나 설명에 \"Closes {{example}}\"가 포함된 PR을 자동으로 연결합니다.",
     "status_paused": "일시 중지됨",
     "pause": "GitHub 기능 일시 중지",
     "resume": "GitHub 기능 재개",

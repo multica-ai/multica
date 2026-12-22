@@ -383,7 +383,7 @@ export function SettingsPage({
             placeholder={t(($) => $.page.search)}
             aria-label={t(($) => $.page.search)}
             aria-controls={query ? "settings-search-results" : undefined}
-            className="h-8 w-full rounded-lg border border-transparent bg-muted/65 pl-8 pr-7 text-label outline-none transition-[background-color,border-color] duration-150 ease-ui-out placeholder:text-muted-foreground/80 hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-transparent bg-muted/65 pl-8 pr-7 text-label outline-none transition-[background-color,border-color] duration-150 ease-ui-out placeholder:text-muted-foreground hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <TooltipHint label={t(($) => $.page.search_clear)}>

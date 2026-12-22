@@ -1323,7 +1323,7 @@
     "feature_co_author_description_suffix": "к коммитам, созданным агентами.",
     "feature_auto_link_label": "Автосвязывание задач и PR",
     "toast_failed": "Не удалось обновить настройки GitHub",
-    "feature_auto_link_description": "Связывает PR с упоминанием ID задачи (например, {{example}}) в ветке, заголовке или описании.",
+    "feature_auto_link_description": "Связывает PR с ID задачи в ветке или заголовке либо «Closes {{example}}» в описании.",
     "status_paused": "Приостановлено",
     "pause": "Приостановить функции GitHub",
     "resume": "Возобновить функции GitHub",

@@ -1293,7 +1293,7 @@
     "feature_co_author_description_suffix": "。",
     "feature_auto_link_label": "任務 ↔ PR 自動關聯",
     "toast_failed": "更新 GitHub 設定失敗",
-    "feature_auto_link_description": "PR 分支名、標題或內容包含任務編號（如 {{example}}）時自動關聯。",
+    "feature_auto_link_description": "PR 分支名或標題含任務編號，或描述含「Closes {{example}}」時自動關聯。",
     "status_paused": "已暫停",
     "pause": "暫停 GitHub 功能",
     "resume": "恢復 GitHub 功能",

@@ -1303,7 +1303,7 @@
     "feature_co_author_description_suffix": "aos commits de autoria de agentes.",
     "feature_auto_link_label": "Vincular tarefas e PRs automaticamente",
     "toast_failed": "Falha ao atualizar as configurações do GitHub",
-    "feature_auto_link_description": "Vincula PRs que mencionem um ID de tarefa (ex.: {{example}}) na branch, no título ou na descrição.",
+    "feature_auto_link_description": "Vincula PRs com um ID de tarefa na branch ou no título, ou \"Closes {{example}}\" na descrição.",
     "status_paused": "Pausado",
     "pause": "Pausar recursos do GitHub",
     "resume": "Retomar recursos do GitHub",

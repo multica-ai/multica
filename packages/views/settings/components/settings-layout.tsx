@@ -337,7 +337,7 @@ export function SettingsInfoNote({
 
 /** Recessed search input styling shared across settings pages so search fields read as inputs, not raised buttons. */
 export const SETTINGS_SEARCH_INPUT_CLASS =
-  "border-transparent bg-muted/65 shadow-none placeholder:text-muted-foreground/80 hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring";
+  "border-transparent bg-muted/65 shadow-none placeholder:text-muted-foreground hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring";
 
 /**
  * Width tiers for the control column. Within a card, every text-entry
@@ -462,10 +462,10 @@ export function SettingsSkeletonRow({
         className,
       )}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 flex-1">
         <div className="text-label font-medium leading-5 text-foreground">{title}</div>
         {description ? (
-          <div className="text-caption leading-4 text-muted-foreground">{description}</div>
+          <div className="mt-0.5 text-caption leading-4 text-muted-foreground">{description}</div>
         ) : null}
       </div>
       {control ? <div className="shrink-0">{control}</div> : null}

@@ -1293,7 +1293,7 @@
     "feature_co_author_description_suffix": "を追加します。",
     "feature_auto_link_label": "タスクと PR を自動リンク",
     "toast_failed": "GitHub 設定を更新できませんでした",
-    "feature_auto_link_description": "ブランチ名・タイトル・説明にタスク ID（例: {{example}}）を含む PR を自動関連付けします。",
+    "feature_auto_link_description": "ブランチ名・タイトルにタスク ID、または説明に「Closes {{example}}」を含む PR を自動関連付けします。",
     "status_paused": "一時停止中",
     "pause": "GitHub 機能を一時停止",
     "resume": "GitHub 機能を再開",

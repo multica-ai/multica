@@ -6,6 +6,7 @@ import { useConfigStore } from "@multica/core/config";
 import { dingtalkInstallationsOptions } from "@multica/core/dingtalk";
 import { larkInstallationsOptions } from "@multica/core/lark";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
 import { slackInstallationsOptions } from "@multica/core/slack";
@@ -18,7 +19,11 @@ import { useT } from "../../i18n";
 import enSettings from "../../locales/en/settings.json";
 import { localVoiceAPI } from "../../platform/local-voice";
 import type { SettingsSearchEntry } from "./settings-search";
-import { CHANNEL_INTEGRATIONS, type ChannelIntegration } from "./settings-navigation";
+import {
+  CHANNEL_INTEGRATIONS,
+  canAccessWorkspaceMcp,
+  type ChannelIntegration,
+} from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 type SettingsTranslator = ReturnType<typeof useT<"settings">>["t"];
@@ -132,12 +137,19 @@ export function useSettingsSearchIndex(
   const role: MemberRole | null = options?.role ?? null;
   const isOwner = role === "owner";
   const canManageWorkspace = role === "owner" || role === "admin";
+  const workspaceMcpAllowed = canAccessWorkspaceMcp(role, Boolean(workspace));
 
-  // Reads what the Notifications and Channels tabs loaded; never fetches on its own.
+  // Reads what the Notifications, Private projects, and Channels tabs loaded; never fetches on its own.
   const { data: notificationPreferences } = useQuery({
     ...notificationPreferenceOptions(wsId),
     enabled: false,
   });
+  const privateProjectsCached = useQuery({
+    ...privateProjectOverviewOptions(wsId),
+    enabled: false,
+  }).data;
+  const showPrivateProjects =
+    isOwner && (privateProjectsCached === undefined || privateProjectsCached.length > 0);
   const larkCached = useQuery({ ...larkInstallationsOptions(wsId), enabled: false }).data;
   const slackCached = useQuery({ ...slackInstallationsOptions(wsId), enabled: false }).data;
   const dingtalkCached = useQuery({ ...dingtalkInstallationsOptions(wsId), enabled: false }).data;
@@ -383,17 +395,32 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.page.tabs.shortcuts),
         description: tr(($) => $.shortcuts.description),
       },
-      {
-        tab: "access",
-        anchor: "mcp",
-        title: tr(($) => $.page.tabs.multica_mcp),
-        description: tr(($) => $.multica_mcp.description),
-      },
+      ...(workspaceMcpAllowed
+        ? [
+            {
+              tab: "access",
+              anchor: "mcp",
+              title: tr(($) => $.access.tabs.mcp),
+              description: tr(($) => $.multica_mcp.description),
+              keywords: [
+                enSettings.access.tabs.mcp,
+                enSettings.page.tabs.multica_mcp,
+              ],
+            },
+            {
+              tab: "access",
+              anchor: "logs",
+              title: tr(($) => $.multica_mcp.views.logs),
+              keywords: [enSettings.multica_mcp.views.logs],
+            },
+          ]
+        : []),
       {
         tab: "access",
         anchor: "tokens",
-        title: tr(($) => $.page.tabs.tokens),
+        title: tr(($) => $.access.tabs.tokens),
         description: tr(($) => $.tokens.purpose),
+        keywords: [enSettings.access.tabs.tokens, "personal access tokens"],
       },
       // Workspace
       { tab: "workspace", anchor: "name", title: tr(($) => $.workspace.name_label) },
@@ -410,7 +437,7 @@ export function useSettingsSearchIndex(
         anchor: "issue-prefix",
         title: tr(($) => $.workspace.issue_prefix_label),
       },
-      ...(isOwner
+      ...(showPrivateProjects
         ? [
             {
               tab: "workspace",
@@ -430,14 +457,28 @@ export function useSettingsSearchIndex(
       {
         tab: "taxonomy",
         anchor: "issue",
-        title: tr(($) => $.page.tabs.labels),
+        title: tr(($) => $.taxonomy.tabs.issue_labels),
         description: tr(($) => $.labels.description),
+        keywords: [
+          enSettings.taxonomy.tabs.issue_labels,
+          enSettings.page.tabs.labels,
+        ],
+      },
+      {
+        tab: "taxonomy",
+        anchor: "skill",
+        title: tr(($) => $.taxonomy.tabs.skill_labels),
+        keywords: [enSettings.taxonomy.tabs.skill_labels],
       },
       {
         tab: "taxonomy",
         anchor: "properties",
-        title: tr(($) => $.page.tabs.properties),
+        title: tr(($) => $.taxonomy.tabs.properties),
         description: tr(($) => $.properties.description),
+        keywords: [
+          enSettings.taxonomy.tabs.properties,
+          enSettings.page.tabs.properties,
+        ],
       },
       {
         tab: "quick-actions",
@@ -579,7 +620,10 @@ export function useSettingsSearchIndex(
     const englishRows = buildRows(enT);
     const rows: SettingsSearchIndexEntry[] = localizedRows.map((row, idx) => {
       const enRow = englishRows[idx];
-      const keywords = mergeKeywords(row.title, [enRow?.title]);
+      const keywords = mergeKeywords(row.title, [
+        ...(row.keywords ?? []),
+        enRow?.title,
+      ]);
       return keywords ? { ...row, keywords } : row;
     });
 
@@ -606,10 +650,12 @@ export function useSettingsSearchIndex(
     commentsOn,
     isOwner,
     pages,
+    showPrivateProjects,
     t,
     vcsAvailable,
     visibleChannelsKey,
     voiceHistoryAvailable,
     voiceInputEnabled,
+    workspaceMcpAllowed,
   ]);
 }

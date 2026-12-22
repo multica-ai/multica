@@ -24,8 +24,7 @@ import type { PrivateProjectOverview } from "@multica/core/types";
 import { AppLink } from "../../navigation";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
-import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { SettingsCard, SettingsRow, SettingsSection, SettingsSkeletonControl, SettingsSkeletonRow } from "./settings-layout";
+import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
 
 const SHOWN_MEMBERS = 8;
 
@@ -73,6 +72,13 @@ export function PrivateProjectsSection() {
     return names.join(", ");
   };
 
+  // Hide the entire section when there are no private projects (and while
+  // initially loading, so workspaces without private projects never flash a
+  // ghost card). Keep error state visible so owners can retry a failed read.
+  if (!isError && (!projects || projects.length === 0)) {
+    return null;
+  }
+
   return (
     <SettingsSection
       anchor="private-projects"
@@ -86,18 +92,8 @@ export function PrivateProjectsSection() {
               {t(($) => $.private_projects.retry)}
             </Button>
           </SettingsRow>
-        ) : !projects ? (
-          <SettingsSkeletonRow
-            title={<Skeleton className="h-3.5 w-36 rounded-full" />}
-            description={<Skeleton className="h-2.5 w-48 rounded-full" />}
-            control={<SettingsSkeletonControl kind="button" />}
-          />
-        ) : projects.length === 0 ? (
-          <p className="px-4 py-5 text-body text-muted-foreground">
-            {t(($) => $.private_projects.empty)}
-          </p>
         ) : (
-          projects.map((project) => (
+          (projects ?? []).map((project) => (
             <SettingsRow
               key={project.id}
               label={
