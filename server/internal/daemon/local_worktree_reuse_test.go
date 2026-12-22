@@ -777,3 +777,58 @@ func TestLockReusablePriorLocalWorktreeRootRejectsRetargetAndRespectsCancel(t *t
 		t.Fatalf("cancelled wait = (ok=%v, err=%v), want (false, context.Canceled)", ok, err)
 	}
 }
+
+// The worktree is deleted after the task has released the repository lock. When
+// that fails, or the daemon exits partway through it, the env root is no place
+// for the rest: GC keeps a local_directory env root for good. It has to be where
+// the next daemon start sweeps it.
+func TestRunTask_LocalWorktreeLeftoverIsReclaimedByTheTrashSweep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script agent fixture is POSIX-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the read-only directory this test fails the deletion with")
+	}
+	fakeBin := filepath.Join(t.TempDir(), "claude")
+	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
+IFS= read -r _
+mkdir pinned && echo output > pinned/file.txt && chmod 555 pinned
+printf '%s\n' '{"type":"system","session_id":"session-wt-trash"}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-wt-trash","result":"done"}'
+`))
+	repo := createDaemonTestRepo(t)
+	d, logs := newLocalWorktreeReuseTestDaemon(t, "claude", fakeBin)
+	d.trash = newTrashManager(d.cfg.WorkspacesRoot, d.logger)
+
+	result, err := d.runTask(context.Background(), makeLocalWorktreeTask(d.cfg.DaemonID, repo, "task-trash-111111111111", "issue-trash", "MUL-60", "agent-1", nil), "claude", 0, d.logger)
+
+	pinned, globErr := filepath.Glob(filepath.Join(d.trash.trashDir(), gcTrashEntryPrefix+"*", "pinned"))
+	if globErr != nil {
+		t.Fatal(globErr)
+	}
+	for _, dir := range pinned {
+		if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
+	}
+	if err != nil || result.Status != "completed" || result.BranchName == "" {
+		t.Fatalf("a leftover worktree changed the task's result: %+v, %v", result, err)
+	}
+	if len(pinned) != 1 {
+		t.Fatalf("%d leftover worktrees in the trash directory, want 1; logs:\n%s", len(pinned), logs.String())
+	}
+	entries, err := os.ReadDir(result.EnvRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), execenv.LocalWorktreeDirName) {
+			t.Errorf("the env root still holds %s", entry.Name())
+		}
+	}
+
+	restarted := newTrashManager(d.cfg.WorkspacesRoot, d.logger)
+	if removed, failed := restarted.DrainOnce(context.Background()); removed != 1 || failed != 0 {
+		t.Errorf("sweep after a restart = (%d removed, %d failed), want (1, 0)", removed, failed)
+	}
+}

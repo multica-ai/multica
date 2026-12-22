@@ -954,3 +954,40 @@ func TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry(t *testing.T) {
 		t.Errorf("unrelated reported reason changed to %q", got)
 	}
 }
+
+// Claude Code's subscription windows carry no HTTP status. Classify and
+// NormalizeDaemonReason must agree on them: a daemon predating the hourly form
+// reports a catchall, while a more specific reason stays as reported.
+func TestClaudeSubscriptionLimits(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"You've hit your 5-hour limit · resets 2pm (UTC)",
+		"You\u2019ve hit your 24-hour limit",
+		"You've hit your session limit · resets 2pm (UTC)",
+		"You've hit your weekly limit",
+		"claude exited with error: exit status 1\nYou've hit your 5-hour limit",
+	} {
+		if got := Classify(raw); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("Classify(%q) = %q, want %q", raw, got, ReasonAgentProviderQuotaLimit)
+		}
+		for _, reason := range []string{string(ReasonAgentUnknown), string(ReasonAgentProcessFailure), "agent_error"} {
+			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderQuotaLimit {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderQuotaLimit)
+			}
+		}
+	}
+	for raw, want := range map[string]Reason{
+		"prompt is too long: You've hit your 5-hour limit": ReasonAgentContextOverflow,
+		"API Error: 403 You've hit your 5-hour limit":      ReasonAgentProviderAuthOrAccess,
+		"hit your 5-hour token limit":                      ReasonAgentContextOverflow,
+		"hit your 5-hour limitation":                       ReasonAgentUnknown,
+	} {
+		if got := Classify(raw); got != want {
+			t.Errorf("Classify(%q) = %q, want %q", raw, got, want)
+		}
+		if got := NormalizeDaemonReason(want.String(), raw); got != want {
+			t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want unchanged", want, raw, got)
+		}
+	}
+}
