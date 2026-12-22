@@ -625,9 +625,18 @@ describe("# issue quick mention", () => {
       }
     });
 
-    it("sends the typed text when nothing matches", async () => {
+    it("sends the typed text once the search comes back empty", async () => {
+      let finishSearch!: (value: { issues: Issue[] }) => void;
+      vi.mocked(isLocalSearchReady).mockReturnValue(true);
+      vi.mocked(searchIssuesLite)
+        .mockReset()
+        .mockReturnValue(new Promise((resolve) => { finishSearch = resolve; }) as never);
       const { sent, press, cleanup } = await mountWith("see #12345");
       try {
+        await vi.waitFor(() =>
+          expect(searchIssuesLite).toHaveBeenCalledWith(expect.objectContaining({ q: "12345" })),
+        );
+        await act(async () => finishSearch({ issues: [] }));
         expect(document.querySelector('[role="option"]')).toBeNull();
         await press(modEnter);
         expect(sent).toEqual(["see #12345"]);

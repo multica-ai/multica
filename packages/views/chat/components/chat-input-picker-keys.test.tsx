@@ -35,7 +35,7 @@ const alternateSend = { ...send, altKey: true };
 
 type ChatInputOnSend = ComponentProps<typeof ChatInput>["onSend"];
 
-beforeEach(() => {
+beforeEach(async () => {
   const values = new Map<string, string>();
   const storage: StorageAdapter = {
     getItem: (key) => values.get(key) ?? null,
@@ -48,9 +48,12 @@ beforeEach(() => {
   setApiInstance(client);
   registerAuthStore(createAuthStore({ api: client, storage, cookieAuth: true }));
   registerChatStore(createChatStore({ storage }));
+  // Selecting a workspace reloads the chat store in a microtask; choose the
+  // session only after that, or the reload clears it.
+  setCurrentWorkspace("chat-picker", WS);
+  await Promise.resolve();
   useChatStore.setState({ activeSessionId: "session", selectedAgentId: "agent" });
   useCommentComposerStore.setState({ runningAgentReply: "steer" });
-  setCurrentWorkspace("chat-picker", WS);
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -121,15 +124,21 @@ describe("ChatInput alternate send with a suggestion picker open", () => {
   it("accepts the highlighted skill first, after which only the normal send works and it queues", async () => {
     const { input, onSend, press, view } = await mountRunningChat();
     await typeWithPicker(input, "$");
+    // Let the typed text reach the draft first, as it does at normal typing speed.
+    await waitFor(() => expect(useChatStore.getState().inputDrafts.session).toBe("check $"));
 
     await press(alternateSend);
     expect(onSend).not.toHaveBeenCalled();
     expect(JSON.stringify(input.editor.getJSON())).toContain("slashCommand");
 
-    // The draft now carries a skill, which locks the message to Queue.
+    // Holding Option/Alt already previews Queue on the button, so release it and
+    // wait for the debounced draft itself to carry the skill: that is what locks
+    // the message to Queue.
+    fireEvent.keyUp(input, { key: "Alt" });
     await waitFor(() =>
-      expect(view.getByRole("button", { name: "Queue message" })).toBeInTheDocument(),
+      expect(useChatStore.getState().inputDrafts.session).toContain("slash://skill/"),
     );
+    expect(view.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
     await press(alternateSend);
     expect(onSend).not.toHaveBeenCalled();
 
