@@ -5,14 +5,13 @@ import { motionTokenViolations } from "./check-ui-motion-tokens.mjs";
 
 const sampleFile = resolve(import.meta.dirname, "..", "packages/views/example.tsx");
 
-test("accepts Multica's 4-tier duration ladder and shared easing curves", () => {
+test("accepts Multica's 4-tier numeric duration ladder and shared easing curves", () => {
   const source = `
     export function Demo() {
       return (
         <div className="transition-[opacity,scale] duration-150 ease-ui-out data-ending-style:duration-100 data-ending-style:ease-ui-in">
           <span className="transition-[height,opacity] duration-200 ease-ui-out" />
           <span className="transition-transform duration-260 ease-ui-spring" />
-          <span className="transition-opacity duration-ui-micro duration-ui-fast duration-ui-standard duration-ui-narrative" />
           <span className="transition-none duration-0 ease-linear" />
         </div>
       );
@@ -21,11 +20,11 @@ test("accepts Multica's 4-tier duration ladder and shared easing curves", () => 
   assert.deepEqual(motionTokenViolations(source, sampleFile), []);
 });
 
-test("flags off-ladder numeric and arbitrary durations", () => {
+test("flags off-ladder numeric, arbitrary, and uncompiled duration-ui-* utilities", () => {
   const source = `
     export function Demo() {
       return (
-        <div className="transition-opacity duration-300 data-open:duration-[180ms] hover:duration-120" />
+        <div className="transition-opacity duration-300 data-open:duration-[180ms] hover:duration-120 duration-ui-fast" />
       );
     }
   `;
@@ -36,15 +35,16 @@ test("flags off-ladder numeric and arbitrary durations", () => {
       ["off-ladder-duration", "duration-300"],
       ["off-ladder-duration", "data-open:duration-[180ms]"],
       ["off-ladder-duration", "hover:duration-120"],
+      ["off-ladder-duration", "duration-ui-fast"],
     ],
   );
 });
 
-test("flags raw CSS easing keywords and arbitrary transition timing", () => {
+test("flags raw CSS easings, arbitrary cubic-bezier easings, and shorthand transition/animation escapes", () => {
   const source = `
     export function Demo() {
       return (
-        <div className="transition-transform duration-150 ease-out hover:ease-in-out [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)]" />
+        <div className="transition-transform duration-150 ease-out hover:ease-in-out ease-[cubic-bezier(0.1,0.3,0.2,1)] [transition:opacity_333ms_ease-out] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] [animation:fade_300ms_ease]" />
       );
     }
   `;
@@ -54,8 +54,11 @@ test("flags raw CSS easing keywords and arbitrary transition timing", () => {
     [
       ["raw-easing", "ease-out"],
       ["raw-easing", "hover:ease-in-out"],
+      ["arbitrary-easing", "ease-[cubic-bezier(0.1,0.3,0.2,1)]"],
+      ["arbitrary-transition-timing", "[transition:opacity_333ms_ease-out]"],
       ["arbitrary-transition-timing", "[transition-duration:200ms]"],
       ["arbitrary-transition-timing", "[transition-timing-function:cubic-bezier(0.23,1,0.32,1)]"],
+      ["arbitrary-transition-timing", "[animation:fade_300ms_ease]"],
     ],
   );
 });

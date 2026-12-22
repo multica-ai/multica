@@ -80,6 +80,13 @@ const LIST_ROW_HEIGHT = "var(--issue-row-height)";
 // while typical groups reserve their exact row height without jumping on load.
 const LIST_BRANCH_SKELETON_MAX = 10;
 
+// Cap viewport-bounded collapse/expand curtain for large/paginated virtualized
+// groups (~20 rows at 36px = 720px, covering a full desktop viewport so the
+// next group pushes cleanly offscreen before `height: auto` settles) without
+// holding full virtualized row arrays in memory or flying thousands of pixels.
+const VIRTUAL_GROUP_PREVIEW_ROWS = 20;
+const VIRTUAL_GROUP_TRANSITION_MAX_HEIGHT = "720px";
+
 const EMPTY_PROGRESS_MAP = new Map<string, ChildProgress>();
 const EMPTY_IDS: string[] = [];
 const EMPTY_STATUS_PAGE: IssueStatusPageState = {
@@ -764,31 +771,41 @@ function StatusAccordionItem({
     !page.isError &&
     !(page.total > 0 && (page.isLoading || page.isFetching));
 
-  // Snapshot the last expanded plain-DOM rows so Base UI's AccordionPanel can
-  // collapse smoothly over 150ms even though the controller stops feeding rows
-  // for a collapsed status on the very first frame of collapse (motion.md).
+  // Snapshot bounded rows when collapsing so Base UI's AccordionPanel can ease
+  // smoothly from its visible height to 0 even though the controller drops rows
+  // for a collapsed status on frame 0. Plain-DOM groups keep their bounded rows
+  // (<= 40); large/paginated virtualized groups keep only the first screenful
+  // (`VIRTUAL_GROUP_PREVIEW_ROWS`) and never retain full virtualized arrays.
+  // Clear the snapshot on collapse settle via `onTransitionEnd` / unmount.
   const closingSnapshotRef = useRef<{
-    usePlainRows: boolean;
     issues: Issue[];
     showEmptyStatus: boolean;
-  }>({ usePlainRows: false, issues: [], showEmptyStatus: false });
-  if (isExpanded) {
+    wasVirtualized: boolean;
+  }>({ issues: [], showEmptyStatus: false, wasVirtualized: false });
+  const canAnimatePanel = !reducedMotion;
+  if (isExpanded && canAnimatePanel) {
     closingSnapshotRef.current = {
-      usePlainRows,
-      issues,
+      issues: usePlainRows ? issues : issues.slice(0, VIRTUAL_GROUP_PREVIEW_ROWS),
       showEmptyStatus,
+      wasVirtualized: !usePlainRows,
+    };
+  } else if (!canAnimatePanel) {
+    closingSnapshotRef.current = {
+      issues: [],
+      showEmptyStatus: false,
+      wasVirtualized: false,
     };
   }
-  const canAnimatePanel =
-    !reducedMotion &&
-    (isExpanded ? usePlainRows : closingSnapshotRef.current.usePlainRows);
+  const isVirtualizedPanel = isExpanded
+    ? !usePlainRows
+    : closingSnapshotRef.current.wasVirtualized;
 
   // Keep `AnimatePresence` mounted across `1 ↔ 0` transitions in plain-DOM
   // groups so the last leaving row finishes its smooth exit collapse while the
   // empty placeholder enters (and vice versa on `0 → 1`), instead of snapping.
-  // When collapsing an animated plain-DOM group, render the frozen snapshot so
-  // AccordionPanel eases from its true height to 0 instead of snapping empty;
-  // Base UI marks the closing panel `inert` and unmounts it once the exit ends.
+  // When collapsing, render the bounded closing snapshot so AccordionPanel eases
+  // smoothly to 0; Base UI marks the closing panel `inert` and unmounts it once
+  // the exit ends.
   const panelContent = !isExpanded ? (
     canAnimatePanel ? (
       <>
@@ -948,7 +965,19 @@ function StatusAccordionItem({
           )}
         </AccordionHeader>
       </div>
-      <AccordionPanel animated={canAnimatePanel}>
+      <AccordionPanel
+        animated={canAnimatePanel}
+        maxTransitionHeight={isVirtualizedPanel ? VIRTUAL_GROUP_TRANSITION_MAX_HEIGHT : undefined}
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
+            closingSnapshotRef.current = {
+              issues: [],
+              showEmptyStatus: false,
+              wasVirtualized: false,
+            };
+          }
+        }}
+      >
         {dragEnabled ? (
           <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
             {panelContent}

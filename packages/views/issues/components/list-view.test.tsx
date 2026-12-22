@@ -323,7 +323,7 @@ describe("ListView status header collapse", () => {
     expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
   });
 
-  it("disables AccordionPanel height animation for large virtualized status groups", () => {
+  it("animates large virtualized status groups with a viewport-bounded curtain height and bounded snapshot", () => {
     const manyIssues = Array.from({ length: 50 }, (_, index) => ({
       ...ISSUES[0]!,
       id: `issue-virt-${index}`,
@@ -334,9 +334,13 @@ describe("ListView status header collapse", () => {
       todo: { ...emptyPage, total: 50 },
     } as unknown as IssueStatusPagination);
 
-    const panel = document.querySelector("[data-slot='accordion-panel']");
+    const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
     expect(panel).not.toBeNull();
-    expect(panel?.className).not.toContain("transition-[height,opacity]");
+    expect(panel?.className).toContain("transition-[height,opacity]");
+    expect(panel?.className).toContain(
+      "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]",
+    );
+    expect(panel?.style.getPropertyValue("--accordion-panel-max-height")).toBe("720px");
   });
 
   it("keeps collapsed non-empty groups visible in compact mode even when their rows are unloaded (MUL-11612)", async () => {

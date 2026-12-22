@@ -1,22 +1,25 @@
 #!/usr/bin/env node
 /**
- * Keeps product UI transitions on Multica's shared motion ladder and easing
- * tokens instead of ad-hoc durations or raw CSS easing keywords.
+ * Keeps product UI transitions on Multica's 4-tier motion ladder and shared
+ * easing curves instead of ad-hoc durations or raw CSS easing/transition escapes.
  *
- * Allowed durations (`packages/ui/styles/tokens.css`, `packages/ui/docs/motion.md`):
- *   - `duration-0`                              instant / reduced motion
- *   - `duration-100` / `duration-ui-micro`      exits, hover & press feedback
- *   - `duration-150` / `duration-ui-fast`       entries, row add/remove, icon swaps
- *   - `duration-200` / `duration-ui-standard`   expand/collapse, panels, indicators
- *   - `duration-260` / `duration-ui-narrative`  AI agent narrative & settlement morphs
- *
- * Allowed easings:
- *   - `ease-ui-out`, `ease-ui-in`, `ease-ui-spring`, `ease-linear`
- *
- * Marketing pages (`apps/web/app/(landing)`, `apps/web/features/landing`) and
- * tests are excluded. Intentional non-UI timing (audio level meters, 1Hz text
- * caret blink, scroll-to-anchor flash decay, native tab-bar hover grace) is
- * allowlisted by exact `file:utility` so exceptions cannot spread silently.
+ * Scope & enforcement boundary:
+ *   - Scans TSX/TS class expressions in product UI (`packages/ui`, `packages/views`,
+ *     `apps/desktop/src`, `apps/web` excluding landing pages and tests).
+ *   - Enforces numeric Tailwind v4 duration utilities matching `tokens.css`:
+ *       `duration-0`   instant / reduced motion
+ *       `duration-100` exits, hover & press feedback (`--duration-ui-micro`)
+ *       `duration-150` entries, row add/remove, icon swaps (`--duration-ui-fast`)
+ *       `duration-200` expand/collapse, panels, indicators (`--duration-ui-standard`)
+ *       `duration-260` AI agent narrative & settlement morphs (`--duration-ui-narrative`)
+ *   - Enforces shared easing utilities (`ease-ui-out`, `ease-ui-in`,
+ *     `ease-ui-spring`, `ease-linear`), rejecting raw `ease-out` / `ease-in` /
+ *     `ease-in-out` and arbitrary `ease-[...]`.
+ *   - Rejects arbitrary `[transition:...]`, `[transition-duration:...]`,
+ *     `[transition-timing-function:...]`, and `[animation:...]` escapes.
+ *   - CSS stylesheets (`*.css`) are audited separately by
+ *     `packages/ui/styles/reduced-motion.test.ts` and read `--duration-ui-*` /
+ *     `--ease-ui-*` custom properties; JS motion reads `@multica/ui/lib/motion`.
  *
  * Run: node scripts/check-ui-motion-tokens.mjs
  */
@@ -33,16 +36,14 @@ const ALLOWED_DURATIONS = new Set([
   "duration-150",
   "duration-200",
   "duration-260",
-  "duration-ui-micro",
-  "duration-ui-fast",
-  "duration-ui-standard",
-  "duration-ui-narrative",
 ]);
 
 const RAW_EASINGS = new Set(["ease-out", "ease-in", "ease-in-out"]);
 
 const durationUtilityRe = /^duration-(?:\d+|\[[^\]]+\]|ui-[a-z-]+)$/;
-const arbitraryTransitionTimingRe = /^\[transition-(?:duration|timing-function):[^\]]+\]$/;
+const arbitraryEasingRe = /^ease-\[[^\]]+\]$/;
+const arbitraryTransitionTimingRe =
+  /^\[(?:transition|transition-duration|transition-timing-function|animation):[^\]]+\]$/;
 
 /**
  * Exact `relativePath:utility` allowlist for intentional non-transition-ladder
@@ -88,6 +89,9 @@ function classify(token, relativePath) {
   if (RAW_EASINGS.has(utility)) {
     return "raw-easing";
   }
+  if (arbitraryEasingRe.test(utility)) {
+    return "arbitrary-easing";
+  }
   if (arbitraryTransitionTimingRe.test(utility)) {
     return "arbitrary-transition-timing";
   }
@@ -130,7 +134,7 @@ function main() {
       );
     }
     console.error(
-      "\nUse Multica's shared motion ladder (`duration-100` / `duration-150` / `duration-200` / `duration-260` or `duration-ui-*`) and curves (`ease-ui-out` / `ease-ui-in` / `ease-ui-spring`). See packages/ui/docs/motion.md.",
+      "\nUse Multica's shared motion ladder (`duration-100` / `duration-150` / `duration-200` / `duration-260`) and curves (`ease-ui-out` / `ease-ui-in` / `ease-ui-spring`). See packages/ui/docs/motion.md.",
     );
     process.exit(1);
   }
