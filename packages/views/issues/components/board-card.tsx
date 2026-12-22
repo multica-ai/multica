@@ -40,6 +40,7 @@ import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-requ
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
 import {
   PEEK_TARGET_ATTR,
+  isIssueRowLink,
   useIsIssuePeeked,
   useIssuePeekActions,
   useIssuePeekLinkProps,
@@ -164,8 +165,8 @@ export const BoardCardContent = memo(function BoardCardContent({
   // The parent row gives this container the leftover space; min-w-0 and
   // max-w-full make the nested picker trigger respect that limit.
   const assigneeContainerClass = assigneeName
-    ? "flex min-w-0 max-w-full items-center"
-    : "inline-flex items-center";
+    ? "relative z-10 flex min-w-0 max-w-full items-center"
+    : "relative z-10 inline-flex items-center";
 
   const assigneeInner = hasAssignee ? (
     <span className="flex min-w-0 max-w-full items-center gap-1.5">
@@ -187,7 +188,7 @@ export const BoardCardContent = memo(function BoardCardContent({
 
   const assigneeNode = showAssigneeSection ? (
     canEdit ? (
-      <CardControl className={`relative z-10 ${assigneeContainerClass}`}>
+      <CardControl className={assigneeContainerClass}>
         <AssigneePicker
           assigneeType={issue.assignee_type}
           assigneeId={issue.assignee_id}
@@ -419,9 +420,7 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
                 // never a picker button inside it). The board registers no
                 // keyboard drag sensor, so Space is free here.
                 if (e.key !== " " || e.repeat) return;
-                const target = e.target;
-                if (target !== e.currentTarget &&
-                    !(target instanceof HTMLAnchorElement && target.parentElement === e.currentTarget)) return;
+                if (e.target !== e.currentTarget && !isIssueRowLink(e.target)) return;
                 e.preventDefault();
                 peek.toggle(issue.id);
               }

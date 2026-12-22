@@ -573,6 +573,18 @@ function ListRowContent({
                 </span>
               </Badge>
             )}
+            {showLabels && (
+              <span className="relative z-10 ml-1.5 hidden min-w-0 md:inline-flex items-center gap-1 max-w-[260px] overflow-hidden">
+                {labels.slice(0, 3).map((label) => (
+                  <LabelChip key={label.id} label={label} />
+                ))}
+                {labels.length > 3 && (
+                  <span className="text-micro text-muted-foreground">
+                    +{labels.length - 3}
+                  </span>
+                )}
+              </span>
+            )}
           </AppLink>
           {showPullRequests && (
             // Capped so a long PR set never squeezes the title away.
@@ -581,18 +593,6 @@ function ListRowContent({
               max={2}
               className="relative z-10 max-w-[40%]"
             />
-          )}
-          {showLabels && (
-            <span className="relative z-10 ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
-              {labels.slice(0, 3).map((label) => (
-                <LabelChip key={label.id} label={label} />
-              ))}
-              {labels.length > 3 && (
-                <span className="text-micro text-muted-foreground">
-                  +{labels.length - 3}
-                </span>
-              )}
-            </span>
           )}
           {cardCustomProperties.length > 0 && (
             <span className="ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
