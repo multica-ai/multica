@@ -439,7 +439,9 @@ function SortableTabItem({
         onAnimationComplete={() => setIsEntering(false)}
       >
         {/* V1 lifts the active tab into a crisp canvas-matched surface pill flush
-            with MainCanvas; legacy shell keeps the borderless tonal pill. */}
+            with MainCanvas and gives inactive tabs a soft tinted surface so each
+            tab reads clearly against the top bar; legacy shell keeps the borderless
+            tonal pill. */}
         <span
           aria-hidden
           className={cn(
@@ -448,7 +450,9 @@ function SortableTabItem({
               ? v1
                 ? "bg-page-canvas shadow-surface ring-hairline ring-page-border"
                 : "bg-sidebar-accent"
-              : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
+              : v1
+                ? "bg-page-canvas/55 group-hover/tab:bg-page-canvas/85"
+                : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
             isDragging && "opacity-60",
           )}
         />

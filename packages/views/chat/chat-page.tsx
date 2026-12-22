@@ -539,7 +539,7 @@ function ChatPageContent({ v1Enabled }: { v1Enabled: boolean }) {
     <div className="flex min-h-0 flex-1">
       <ListColumn
         collapsed={effectiveListCollapsed}
-        width="chat"
+        width={v1Enabled ? "chat" : "list"}
         onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
       >
         {listHeader}

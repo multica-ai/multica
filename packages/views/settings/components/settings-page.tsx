@@ -9,6 +9,7 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
@@ -154,6 +155,8 @@ export function SettingsPage({
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
   const v1Enabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const sidebar = useSidebarSafe();
+  const hideInnerListColumn = v1Enabled && !sidebar?.isCompact;
   const listCollapsed = useListColumnCollapsed();
   const { groups, tabs, tabByValue } = useVisibleSettingsTabs({
     isGuest,
@@ -333,14 +336,17 @@ export function SettingsPage({
 
   return (
     <div data-mc="settings-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row">
-      <ListColumn
-        collapsed={listCollapsed}
-        // Below md the navigation stacks above the content as a select.
-        // Under Multica 1.0 the single outer V1Sidebar transforms in place into
-        // the Settings sidebar on md+, so hide the inner ListColumn there.
-        className={cn("max-md:h-auto max-md:w-full", v1Enabled && "md:hidden")}
-        innerClassName="border-surface-border max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b"
-      >
+      {!hideInnerListColumn && (
+        <ListColumn
+          collapsed={listCollapsed}
+          // Below md the navigation stacks above the content as a select.
+          // Under Multica 1.0 the single outer V1Sidebar transforms in place into
+          // the Settings sidebar on wide screens (>= 901px), so unmount this
+          // inner ListColumn and its resize handle there; keep the compact
+          // mobile select available below md.
+          className={cn("max-md:h-auto max-md:w-full", v1Enabled && "md:hidden")}
+          innerClassName="border-surface-border max-md:h-auto max-md:w-full max-md:border-r-0 max-md:border-b"
+        >
         <PanelHeader as="h1" title={t(($) => $.page.title)} leading={<CollapsedNavTrigger />} />
         <div className="px-4 pb-4 md:hidden">
           <label className="sr-only" htmlFor="settings-navigation">
@@ -447,7 +453,8 @@ export function SettingsPage({
             )
           )}
         </nav>
-      </ListColumn>
+        </ListColumn>
+      )}
       <div
         className="flex min-h-0 min-w-0 flex-1 flex-col"
         style={{ "--settings-column": active.wide ? "64rem" : "56rem" } as React.CSSProperties}

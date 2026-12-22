@@ -161,17 +161,11 @@ export function AccountMenu({
           <DropdownMenuTrigger
             aria-label={t(($) => $.account.trigger)}
             className={cn(
-              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md bg-sidebar-accent/70 text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
               className,
             )}
           >
-            <ActorAvatar
-              name={name}
-              initials={(name || "U").charAt(0).toUpperCase()}
-              avatarUrl={resolvePublicFileUrl(user?.avatar_url)}
-              size="sm"
-              className="bg-transparent text-foreground"
-            />
+            {avatar("md")}
           </DropdownMenuTrigger>
         </TooltipHint>
       ) : (
