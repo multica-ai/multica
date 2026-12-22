@@ -48,6 +48,15 @@ describe("searchSettings", () => {
     );
     expect(results.map((r) => r.title)).toEqual(["Profile"]);
   });
+
+  it("matches English keywords while returning the localized entry", () => {
+    const zhEntries: SettingsSearchEntry[] = [
+      { tab: "appearance", title: "外观", keywords: ["Appearance", "theme", "dark mode"] },
+      { tab: "shortcuts", title: "快捷键", keywords: ["Shortcuts", "hotkeys"] },
+    ];
+    expect(searchSettings(zhEntries, "theme").map((r) => r.title)).toEqual(["外观"]);
+    expect(searchSettings(zhEntries, "shortcut").map((r) => r.title)).toEqual(["快捷键"]);
+  });
 });
 
 describe("descriptionSnippet", () => {
