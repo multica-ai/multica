@@ -38,6 +38,7 @@ import { derivePRMergeStatus } from "@multica/core/github";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { issueStatusArchiveConflictCount, createIssueStatusListStore } from "@multica/core/issue-statuses";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
+import { isAdminWrittenStatusDescription } from "../../issues/utils/status-description";
 import { IssueSurfaceWithStore } from "../../issues/surface/issue-surface";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import {
@@ -436,7 +437,7 @@ function CategorySection({
                   entry={entry}
                   mergeBadgeHref={entry.key === mergeTarget && !entry.archived_at ? mergeSettingsHref : null}
                   label={entry.is_system ? labelOf(entry.key) : entry.name}
-                  description={!entry.is_system
+                  description={!entry.is_system || isAdminWrittenStatusDescription(entry)
                     ? entry.description
                     : workflowUsage && !BEHAVIOR_STATUSES.has(entry.key)
                       ? ""
@@ -661,10 +662,10 @@ function StatusRow({
               {t(($) => $.issue_statuses.actions.move_down)}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            {/* Built-ins drive system behavior, so their definition is locked.
-                Say so where the actions are instead of offering them and
-                refusing afterwards. */}
-            <DropdownMenuItem disabled={entry.is_system} onClick={onEdit}>
+            {/* Built-ins drive system behavior, so their definition is locked
+                apart from the description. Say so where the actions are
+                instead of offering them and refusing afterwards. */}
+            <DropdownMenuItem onClick={onEdit}>
               <Pencil className="size-4" />
               {t(($) => $.issue_statuses.actions.edit)}
             </DropdownMenuItem>
@@ -726,6 +727,8 @@ function StatusEditorDialog({
   }, [status, category, open]);
 
   const isTerminalDraft = draft.category === "done" || draft.category === "closed";
+  // Built-ins other than backlog cannot be parked, so their editor hides the switch.
+  const showAutoStart = status ? canConfigureStatusParking(status) : !isTerminalDraft;
 
   const submit = () => {
     const name = draft.name.trim();
@@ -735,6 +738,17 @@ function StatusEditorDialog({
         error instanceof Error ? error.message : t(($) => $.issue_statuses.editor.save_failed),
       );
 
+    if (status?.is_system) {
+      update.mutate(
+        {
+          id: status.id,
+          description: draft.description.trim(),
+          ...(showAutoStart ? { parks_agent: draft.parksAgent } : {}),
+        },
+        { onSuccess: () => onOpenChange(false), onError },
+      );
+      return;
+    }
     if (status) {
       update.mutate(
         {
@@ -805,7 +819,8 @@ function StatusEditorDialog({
                 type="text"
                 autoComplete="off"
                 data-1p-ignore
-                autoFocus
+                autoFocus={!status?.is_system}
+                disabled={status?.is_system}
                 maxLength={64}
                 value={draft.name}
                 onChange={(event) =>
@@ -854,7 +869,7 @@ function StatusEditorDialog({
                   : t(($) => $.issue_statuses.categories[draft.category])}
               </p>
             </div>
-            {!isTerminalDraft && (
+            {showAutoStart && (
               <div className="flex items-start justify-between gap-4 rounded-md border border-surface-border px-3 py-2.5">
                 <div className="space-y-0.5">
                   <FieldLabel htmlFor="status-auto-start">
@@ -881,6 +896,7 @@ function StatusEditorDialog({
               </FieldLabel>
               <Textarea
                 id="status-description"
+                autoFocus={status?.is_system}
                 rows={3}
                 maxLength={256}
                 value={draft.description}
@@ -904,8 +920,9 @@ function StatusEditorDialog({
                 trigger={
                   <button
                     type="button"
+                    disabled={status?.is_system}
                     aria-label={t(($) => $.issue_statuses.editor.color)}
-                    className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
+                    className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50"
                   >
                     <StatusIcon
                       status={status?.key ?? ""}
@@ -935,6 +952,7 @@ function StatusEditorDialog({
                       className={`${icon ? "size-11" : "h-11"} aria-pressed:ring-2 aria-pressed:ring-ring`}
                       aria-label={t(($) => $.issue_statuses.editor.icon_shapes[icon || "default"])}
                       aria-pressed={draft.icon === icon}
+                      disabled={status?.is_system}
                       onClick={() => {
                         setIconChanged(true);
                         setDraft((current) => ({ ...current, icon }));

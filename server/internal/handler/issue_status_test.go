@@ -304,7 +304,8 @@ func TestIssueWriteAcceptsCustomStatusAndRejectsUnknown(t *testing.T) {
 
 // TestBuiltInStatusesAreImmutable pins the product decision that built-in
 // statuses cannot be renamed, recolored, or archived, so the default workspace
-// is identical for every user who never opens the settings page.
+// is identical for every user who never opens the settings page. Only the
+// description of a built-in may change.
 func TestBuiltInStatusesAreImmutable(t *testing.T) {
 	ctx := context.Background()
 	seedTestCatalog(t)
@@ -316,14 +317,52 @@ func TestBuiltInStatusesAreImmutable(t *testing.T) {
 		t.Fatalf("load built-in: %v", err)
 	}
 
-	t.Run("rename is refused at the API", func(t *testing.T) {
+	patch := func(body map[string]any) *httptest.ResponseRecorder {
 		req := withURLParam(
-			newRequest(http.MethodPatch, "/api/issue-statuses/"+uuidToString(builtIn.ID), map[string]any{"name": "Renamed"}),
+			newRequest(http.MethodPatch, "/api/issue-statuses/"+uuidToString(builtIn.ID), body),
 			"id", uuidToString(builtIn.ID))
 		rec := httptest.NewRecorder()
 		testHandler.UpdateIssueStatus(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 renaming a built-in, got %d: %s", rec.Code, rec.Body.String())
+		return rec
+	}
+
+	for name, body := range map[string]map[string]any{
+		"name":               {"name": "Renamed"},
+		"category":           {"category": "done"},
+		"color":              {"color": "#ff0000"},
+		"icon":               {"icon": "check"},
+		"position":           {"position": 99.0},
+		"description + name": {"description": "Exit: reviewed.", "name": "Renamed"},
+	} {
+		t.Run(name+" is refused at the API", func(t *testing.T) {
+			if rec := patch(body); rec.Code != http.StatusForbidden {
+				t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("description is accepted and persists", func(t *testing.T) {
+		t.Cleanup(func() {
+			_, _ = testPool.Exec(ctx, `UPDATE issue_status SET description = $1 WHERE id = $2`, builtIn.Description, builtIn.ID)
+		})
+		if rec := patch(map[string]any{"description": "Exit: a reviewer approved."}); rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		got, err := testHandler.Queries.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{
+			WorkspaceID: parseUUID(testWorkspaceID),
+			Key:         "in_review",
+		})
+		if err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		if got.Description != "Exit: a reviewer approved." || got.Name != builtIn.Name || got.Color != builtIn.Color || got.Icon != builtIn.Icon || got.Position != builtIn.Position {
+			t.Fatalf("unexpected row after description edit: %+v", got)
+		}
+	})
+
+	t.Run("257-character description is rejected", func(t *testing.T) {
+		if rec := patch(map[string]any{"description": strings.Repeat("a", 257)}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
 

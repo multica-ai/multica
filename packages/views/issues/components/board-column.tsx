@@ -3,7 +3,7 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Virtuoso } from "react-virtuoso";
-import { Ban, EyeOff, FolderMinus, MoreHorizontal, Plus, UserMinus } from "@multica/ui/icons";
+import { Ban, EyeOff, FolderMinus, Info, MoreHorizontal, Plus, UserMinus } from "@multica/ui/icons";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type {
@@ -21,13 +21,16 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
+import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import { useViewBaseline } from "../surface/view-baseline-context";
 import { StatusHeading } from "./status-heading";
+import { useStatusLabel } from "../utils/status-label";
+import { isAdminWrittenStatusDescription } from "../utils/status-description";
 import { DraggableBoardCard } from "./board-card";
 import type { ChildProgress } from "./list-row";
 import { useT } from "../../i18n";
@@ -133,6 +136,10 @@ export const BoardColumn = memo(function BoardColumn({
   const wsId = useWorkspaceId();
   const { entryOf } = useIssueStatuses(wsId);
   const archived = !!status && !!entryOf(status)?.archived_at;
+  const showColumnDescriptions = useViewStore((s) => s.showColumnDescriptions);
+  const statusEntry = showColumnDescriptions && status ? entryOf(status) : undefined;
+  const description =
+    statusEntry && isAdminWrittenStatusDescription(statusEntry) ? statusEntry.description : undefined;
   const { setNodeRef, isOver: droppableIsOver } = useDroppable({ id: group.id });
   // A dragged card whose project workflow does not list this status cannot
   // land here; the column dims and says why. (MUL-7420)
@@ -250,7 +257,12 @@ export const BoardColumn = memo(function BoardColumn({
         )}
       </AnimatePresence>
       <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
-        <BoardGroupHeading group={group} count={totalCount ?? issueIds.length} />
+        <div className="flex min-w-0 items-center gap-1">
+          <BoardGroupHeading group={group} count={totalCount ?? issueIds.length} />
+          {status && description ? (
+            <ColumnDescriptionInfo status={status} description={description} />
+          ) : null}
+        </div>
 
         {/* Right: step handler + add + menu */}
         <div className="flex min-w-0 items-center gap-1">
@@ -480,6 +492,31 @@ export const BoardColumn = memo(function BoardColumn({
     </div>
   );
 });
+
+/** The status description, shown from an info icon beside the column name. */
+function ColumnDescriptionInfo({ status, description }: { status: IssueStatus; description: string }) {
+  const wsId = useWorkspaceId();
+  const labelOf = useStatusLabel(wsId);
+  const { t } = useT("issues");
+  const label = t(($) => $.board.column_description, { name: labelOf(status) });
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={150}
+        closeDelay={200}
+        render={
+          <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={label} />
+        }
+      >
+        <Info className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label={label} className="w-72 max-w-[calc(100vw-2rem)] p-3">
+        <p className="whitespace-pre-wrap break-words text-caption">{description}</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** On a project board, the column's handoff for that project. (MUL-7420) */
 function WorkflowStepHandlerBadge({ status }: { status: string }) {

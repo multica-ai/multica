@@ -365,6 +365,7 @@
     "card_child_progress": "Avancement des sous-tâches",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "Afficher les sous-tâches",
+    "show_column_descriptions": "Afficher les descriptions des colonnes",
     "layout_options": "Options de la vue {{layout}}"
   },
   "view": {
@@ -495,6 +496,7 @@
     "empty_grouping": "Aucune tâche correspondante",
     "no_value": "Aucune valeur",
     "ordered_by": "Tableau trié par {{field}}",
+    "column_description": "Description de {{name}}",
     "manual_reorder_hint": "Passez au tri Manuel pour réorganiser les tâches dans une colonne."
   },
   "peek": {

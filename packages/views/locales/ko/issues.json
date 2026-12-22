@@ -358,6 +358,7 @@
     "card_child_progress": "하위 태스크 진행률",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "하위 태스크 표시",
+    "show_column_descriptions": "열 설명 표시",
     "layout_options": "{{layout}} 옵션"
   },
   "view": {
@@ -487,6 +488,7 @@
     "empty_grouping": "일치하는 태스크가 없습니다",
     "no_value": "값 없음",
     "ordered_by": "{{field}} 기준으로 정렬된 보드",
+    "column_description": "{{name}} 설명",
     "manual_reorder_hint": "열 안의 순서를 바꾸려면 정렬을 '수동'으로 전환하세요."
   },
   "peek": {

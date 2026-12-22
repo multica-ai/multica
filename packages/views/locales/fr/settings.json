@@ -79,7 +79,7 @@
       "backlog_auto_start": "Non démarré. Assigner un agent ou une équipe lance le travail immédiatement."
     },
     "pr_auto_complete_badge": "Définie à la fusion des PR",
-    "built_in_locked": "Les états intégrés pilotent le comportement du système : ils ne peuvent être ni modifiés ni archivés, mais vous pouvez les réordonner.",
+    "built_in_locked": "Les états intégrés pilotent le comportement du système : seule leur description peut être modifiée et ils ne peuvent pas être archivés, mais vous pouvez les réordonner.",
     "builtin_badge": "Intégré",
     "workflow_usage_one": "{{count}} workflow l’utilise",
     "workflow_usage_other": "{{count}} workflows l’utilisent",

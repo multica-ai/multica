@@ -365,6 +365,7 @@
     "card_child_progress": "Progresso das subtarefas",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "Mostrar subtarefas",
+    "show_column_descriptions": "Mostrar descrições das colunas",
     "layout_options": "Opções de {{layout}}"
   },
   "view": {
@@ -495,6 +496,7 @@
     "empty_grouping": "Nenhuma tarefa correspondente",
     "no_value": "Sem valor",
     "ordered_by": "Quadro ordenado por {{field}}",
+    "column_description": "Descrição de {{name}}",
     "manual_reorder_hint": "Mude para a ordenação Manual para reorganizar tarefas dentro de uma coluna."
   },
   "peek": {

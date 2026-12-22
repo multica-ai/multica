@@ -101,6 +101,18 @@ describe("Display columns", () => {
     expect(screen.getByText("Clear the status filter to show or hide columns.")).toBeInTheDocument();
   });
 
+  it("toggles column descriptions on a status board only", async () => {
+    const store = renderDisplay(["todo", "done"], (s) => s.getState().setViewMode("board"));
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Show column descriptions" }));
+    expect(store.getState().showColumnDescriptions).toBe(true);
+
+    cleanup();
+    renderDisplay(["todo", "done"], (s) => s.getState().setViewMode("list"));
+    await screen.findByText("Ordering");
+    expect(screen.queryByText("Show column descriptions")).toBeNull();
+  });
+
   it("is absent where columns are not statuses", async () => {
     renderDisplay(["todo", "done"], (store) => {
       store.getState().setViewMode("board");

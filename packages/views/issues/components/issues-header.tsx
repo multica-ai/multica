@@ -1985,6 +1985,7 @@ export function IssueDisplayControls({
   const tableHierarchy = useViewStore((s) => s.tableHierarchy ?? true);
   const tableColumnCount = useViewStore((s) => s.tableColumns.length);
   const showSubIssues = useViewStore((s) => s.showSubIssues);
+  const showColumnDescriptions = useViewStore((s) => s.showColumnDescriptions);
   const hiddenStatuses = useViewStore((s) => s.hiddenStatuses);
   const act = useViewStoreApi().getState();
   const headerWsId = useWorkspaceId();
@@ -1998,6 +1999,7 @@ export function IssueDisplayControls({
   const showColumnToggles =
     columnOptions.length > 0 &&
     (viewMode === "list" || viewMode === "swimlane" || (viewMode === "board" && grouping === "status"));
+  const showColumnDescriptionToggle = viewMode === "board" && grouping === "status";
   // Active custom-property catalog: drives the filter sections, dynamic
   // sort/grouping options, and the card-property toggles below.
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(headerWsId));
@@ -2126,7 +2128,10 @@ export function IssueDisplayControls({
     ? SlidersHorizontal
     : LAYOUTS.find(({ mode }) => mode === layout)!.Icon;
   const hasLayoutOptions =
-    showColumnToggles || viewMode === "table" || availableCardPropertyOptions.length > 0;
+    showColumnToggles ||
+    showColumnDescriptionToggle ||
+    viewMode === "table" ||
+    availableCardPropertyOptions.length > 0;
   const controlButtonClass = "h-8 w-8 gap-1 px-0 text-muted-foreground md:h-7 md:w-auto md:px-2.5";
   const controlLabelClass = "hidden md:inline @max-3xl/issue-header:hidden";
 
@@ -2445,6 +2450,18 @@ export function IssueDisplayControls({
                     </p>
                   )}
                 </div>
+              )}
+              {showColumnDescriptionToggle && (
+                <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.show_column_descriptions)}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={showColumnDescriptions}
+                    onCheckedChange={() => act.toggleShowColumnDescriptions()}
+                  />
+                </label>
               )}
               {viewMode === "table" && (
                 <label className="flex cursor-pointer items-center justify-between gap-3">

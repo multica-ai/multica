@@ -79,7 +79,7 @@
       "backlog_auto_start": "Sin iniciar. Asignar un agente o escuadrón inicia el trabajo de inmediato."
     },
     "pr_auto_complete_badge": "Se establece al fusionar los PR",
-    "built_in_locked": "Los estados integrados controlan el comportamiento del sistema, así que no se pueden editar ni archivar. Sí puedes reordenarlos.",
+    "built_in_locked": "Los estados integrados controlan el comportamiento del sistema: solo se puede editar su descripción y no se pueden archivar. Sí puedes reordenarlos.",
     "builtin_badge": "Integrado",
     "workflow_usage_one": "{{count}} flujo de trabajo lo usa",
     "workflow_usage_other": "{{count}} flujos de trabajo lo usan",

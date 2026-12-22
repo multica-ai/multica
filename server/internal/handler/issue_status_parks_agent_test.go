@@ -94,6 +94,38 @@ func TestUpdateIssueStatusParksAgentAndWorkflowMutualExclusion(t *testing.T) {
 		t.Fatalf("todo parks_agent=true should fail 403, got %d (%s)", w.Code, w.Body.String())
 	}
 
+	// A description may ride along with backlog's parks_agent in one request.
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(ctx, `UPDATE issue_status SET description = $1 WHERE id = $2`, byKey["backlog"].Description, byKey["backlog"].ID)
+	})
+	req = withURLParam(newRequest(http.MethodPatch, "/api/issue-statuses/"+backlogID, map[string]any{
+		"description": "Exit: triaged.",
+		"parks_agent": true,
+	}), "id", backlogID)
+	w = httptest.NewRecorder()
+	testHandler.UpdateIssueStatus(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("backlog description + parks_agent=true: got %d (%s)", w.Code, w.Body.String())
+	}
+	backlog, err := testHandler.Queries.GetIssueStatusEntryByKey(ctx, db.GetIssueStatusEntryByKeyParams{WorkspaceID: wsID, Key: "backlog"})
+	if err != nil {
+		t.Fatalf("reload backlog: %v", err)
+	}
+	if backlog.Description != "Exit: triaged." || !issuestatus.IsParked(ctx, testHandler.Queries, wsID, "backlog") {
+		t.Fatalf("expected backlog description and parking both saved, got %+v", backlog)
+	}
+
+	// On any other built-in, parks_agent still refuses the whole request.
+	req = withURLParam(newRequest(http.MethodPatch, "/api/issue-statuses/"+todoID, map[string]any{
+		"description": "Exit: picked up.",
+		"parks_agent": true,
+	}), "id", todoID)
+	w = httptest.NewRecorder()
+	testHandler.UpdateIssueStatus(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("todo description + parks_agent should fail 403, got %d (%s)", w.Code, w.Body.String())
+	}
+
 	// Custom non-terminal status can be created parked and blocks workflow handoffs.
 	customName := fmt.Sprintf("Icebox %d", time.Now().UnixNano())
 	req = newRequest(http.MethodPost, "/api/issue-statuses", map[string]any{

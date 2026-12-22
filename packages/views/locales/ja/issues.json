@@ -358,6 +358,7 @@
     "card_child_progress": "サブタスクの進捗",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "サブタスクを表示",
+    "show_column_descriptions": "列の説明を表示",
     "layout_options": "{{layout}}のオプション"
   },
   "view": {
@@ -487,6 +488,7 @@
     "empty_grouping": "一致するタスクがありません",
     "no_value": "値なし",
     "ordered_by": "{{field}} 順に並べたボード",
+    "column_description": "{{name}}の説明",
     "manual_reorder_hint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。"
   },
   "peek": {

@@ -358,6 +358,7 @@
     "card_child_progress": "子任務進度",
     "card_pull_requests": "Pull Request",
     "show_sub_issues": "顯示子任務",
+    "show_column_descriptions": "顯示列說明",
     "layout_options": "{{layout}}選項"
   },
   "view": {
@@ -487,6 +488,7 @@
     "empty_grouping": "沒有匹配的任務",
     "no_value": "未設定",
     "ordered_by": "按{{field}}排序",
+    "column_description": "{{name}}說明",
     "manual_reorder_hint": "切換到“手動”排序後，才能調整同一列內的順序。"
   },
   "peek": {

@@ -352,6 +352,7 @@
     "card_child_progress": "Progreso de subtareas",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "Mostrar subtareas",
+    "show_column_descriptions": "Mostrar descripciones de columnas",
     "columns_section": "Columnas",
     "columns_locked_by_filter": "Quita el filtro de estado para mostrar u ocultar columnas.",
     "columns_shown": "{{count}} visibles",
@@ -485,6 +486,7 @@
     "empty_grouping": "Ninguna tarea coincide",
     "no_value": "Sin valor",
     "ordered_by": "Tablero ordenado por {{field}}",
+    "column_description": "Descripción de {{name}}",
     "manual_reorder_hint": "Cambia a la ordenación Manual para reorganizar las tareas dentro de una columna."
   },
   "detail": {

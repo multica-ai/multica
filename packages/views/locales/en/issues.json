@@ -365,6 +365,7 @@
     "card_child_progress": "Sub-issue progress",
     "card_pull_requests": "Pull requests",
     "show_sub_issues": "Show sub-issues",
+    "show_column_descriptions": "Show column descriptions",
     "layout_options": "{{layout}} options"
   },
   "view": {
@@ -495,6 +496,7 @@
     "empty_grouping": "No matching issues",
     "no_value": "No value",
     "ordered_by": "Board ordered by {{field}}",
+    "column_description": "{{name}} description",
     "manual_reorder_hint": "Switch to Manual ordering to rearrange issues within a column."
   },
   "peek": {

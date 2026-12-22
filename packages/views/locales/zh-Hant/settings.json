@@ -79,7 +79,7 @@
       "backlog_auto_start": "未開始。指派智能體或小隊後會立即開始處理。"
     },
     "pr_auto_complete_badge": "PR 合併後自動進入",
-    "built_in_locked": "內建狀態驅動系統行為，不能編輯或歸檔，但可以調整順序。",
+    "built_in_locked": "內建狀態驅動系統行為，只能編輯描述，不能歸檔，但可以調整順序。",
     "builtin_badge": "內建",
     "workflow_usage_other": "{{count}} 個工作流在用",
     "workflow_usage_none": "未被工作流使用",
