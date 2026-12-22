@@ -24,8 +24,6 @@ import { IssueStandbyBanner } from "./issue-standby-banner";
 import {
   AlertTriangle,
   CalendarClock,
-  Eye,
-  EyeOff,
   FolderKanban,
   CalendarDays,
   ChevronDown,
@@ -48,6 +46,7 @@ import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
@@ -5608,25 +5607,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       }}
                       className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
-                      {handoffFoldIndex.foldedNowCount === 0 ? (
-                        <>
-                          <EyeOff className="size-3.5" aria-hidden />
-                          <span>{t(($) => $.comment.handoff_fold.hide_all)}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="size-3.5" aria-hidden />
-                          <span>
-                            {handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
-                              ? t(($) => $.comment.handoff_fold.show_remaining, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })
-                              : t(($) => $.comment.handoff_fold.show_all, {
-                                  count: handoffFoldIndex.foldedNowCount,
-                                })}
-                          </span>
-                        </>
-                      )}
+                      <VisibilityToggleIcon visible={handoffFoldIndex.foldedNowCount === 0} className="size-3.5" />
+                      <span>
+                        {handoffFoldIndex.foldedNowCount === 0
+                          ? t(($) => $.comment.handoff_fold.hide_all)
+                          : handoffFoldIndex.foldedNowCount < handoffFoldIndex.allFoldableIds.length
+                            ? t(($) => $.comment.handoff_fold.show_remaining, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })
+                            : t(($) => $.comment.handoff_fold.show_all, {
+                                count: handoffFoldIndex.foldedNowCount,
+                              })}
+                      </span>
                     </Button>
                   )}
                 {/* A delegated subscription is one the user never opted into
