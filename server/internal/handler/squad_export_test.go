@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -127,7 +128,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, localSkill.ID)
 		testPool.Exec(context.Background(), `DELETE FROM skill_file WHERE skill_id = $1`, localSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, localSkill.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, localSkill.ID)
 	})
 	if _, err := testHandler.Queries.UpsertSkillFile(ctx, db.UpsertSkillFileParams{
 		SkillID: localSkill.ID,
@@ -168,7 +169,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, extSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, extSkill.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, extSkill.ID)
 	})
 
 	restrictedSkill, err := testHandler.Queries.CreateSkill(ctx, db.CreateSkillParams{
@@ -186,7 +187,7 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_skill WHERE skill_id = $1`, restrictedSkill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, restrictedSkill.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, restrictedSkill.ID)
 	})
 
 	for _, sk := range []db.Skill{localSkill, extSkill, restrictedSkill} {

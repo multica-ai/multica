@@ -260,12 +260,14 @@ export function SettingsPage({
     <li key={item.value}>
       <AppLink
         href={href(item.value)}
+        data-mc="nav-item"
+        data-active={active.value === item.value ? "true" : "false"}
         aria-current={active.value === item.value ? "page" : undefined}
         className={cn(
-          "flex min-h-8 items-center gap-2.5 rounded-lg px-3 py-1.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+          "flex min-h-8 items-center gap-2.5 rounded-nav-item px-3 py-1.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-ring",
           active.value === item.value
-            ? "bg-surface-selected text-surface-selected-foreground hover:bg-surface-selected"
-            : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+            ? "bg-nav-item-active text-nav-item-active-foreground hover:bg-nav-item-active"
+            : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
         )}
       >
         <item.icon className="size-4 shrink-0" aria-hidden="true" />
@@ -397,7 +399,7 @@ export function SettingsPage({
             placeholder={t(($) => $.page.search)}
             aria-label={t(($) => $.page.search)}
             aria-controls={query ? "settings-search-results" : undefined}
-            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <TooltipHint label={t(($) => $.page.search_clear)}>

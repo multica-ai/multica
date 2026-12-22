@@ -23,7 +23,7 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 | **Activité et journal d'exécution** | Commentaires, changements de statut, exécutions et résultats renvoyés par les agents. |
 | **Livrables** | Fichiers envoyés dans les commentaires ; un même fichier renvoyé devient une nouvelle version. |
 
-La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création manuelle.
+La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création.
 
 Sur le Web et dans Desktop, ouvrez la date de début, l'échéance ou une propriété personnalisée de type date. Saisissez `vendredi` au-dessus du calendrier, vérifiez la date proposée et appuyez sur `Entrée`. La commande **Définir l'échéance** accepte la même saisie. Ces champs enregistrent uniquement le jour. Pour réveiller un agent à une heure précise, utilisez un [réveil de tâche](/issue-wakeups#create).
 
@@ -31,22 +31,20 @@ Sur le Web et dans Desktop, ouvrez la date de début, l'échéance ou une propri
 
 ## Créer une tâche
 
-Créez-en une depuis la page **Tâches** ou à l'intérieur d'un projet. **Nouvelle tâche** dans la barre latérale, ou `C`, ouvre la fenêtre de création dans le mode utilisé la dernière fois : avec **Créer manuellement**, vous remplissez vous-même le titre et les propriétés (un titre suffit, le reste peut attendre) ; avec **Créer avec un agent**, il suffit de décrire la demande. Le mode se change en bas de la fenêtre, sans perdre ce qui est déjà saisi.
+Créez-en une depuis la page **Tâches** ou à l'intérieur d'un projet en cliquant sur **Nouvelle tâche** dans la barre latérale ou en appuyant sur `C`. Une seule fenêtre unifiée couvre aussi bien la saisie rapide que la création détaillée, sans mode à basculer.
 
 Chaque tâche porte un numéro, par exemple `MUL-123`. Les chiffres s'incrémentent au sein de l'espace de travail ; après qu'un administrateur a modifié le préfixe des tâches de l'espace de travail, les numéros s'affichent avec le nouveau préfixe. Voir [Espaces de travail](/workspaces#créer-un-espace-de-travail).
 
-### Créer avec un agent
+### Assignation rapide et titre automatique
 
-Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cliquez sur **Créer**. La fenêtre se ferme aussitôt : l'agent travaille en arrière-plan, met la demande en forme de titre et de description, puis crée la tâche. Succès ou échec, une notification arrive dans votre boîte de réception. Celle d'un échec propose **Modifier en mode avancé**, qui reporte votre demande d'origine dans le formulaire manuel. Elle propose aussi **Soumettre à nouveau**, qui rouvre cette fenêtre avec votre demande et l'agent déjà remplis ; rien n'est envoyé avant que vous cliquiez sur **Créer**. Si les pièces jointes d'origine ne peuvent pas être chargées à cause d'une erreur temporaire, aucun des deux formulaires ne s'ouvre ; réessayez dans un instant. Les pièces jointes supprimées ou devenues inaccessibles sont omises. Une raison courte, sur une ligne, s'affiche dans la notification ; une sortie plus longue de l'agent se trouve sous **Détails techniques**, replié par défaut.
+Choisissez un assigné dans **Assigner à** en haut — un **membre**, un **agent** ou un **squad** (ou effacez-le pour laisser non assigné) — et saisissez directement la description. Le champ de titre au-dessus est facultatif : renseignez-le quand vous voulez un titre précis, ou laissez-le vide pour que Multica le génère de façon synchrone lors de la création :
 
 <IssueDraftDemo />
 
-- L'agent conserve par défaut le texte original de votre demande, sans consulter de liens externes ni ajouter d'exigence ou de critère d'acceptation que vous n'avez pas formulés.
-- Si la demande nomme un assigné (« confie-la à Lei Li »), l'agent l'assigne. Sinon, l'assigné est ce que vous avez choisi dans **Créé par** : l'agent lui-même, ou le squad. Les nouvelles tâches démarrent en `todo` ; quand l'assigné est un agent, il commence donc à la traiter dès qu'elle existe.
-- Le projet, la priorité et la date d'échéance choisis dans la fenêtre sont repris tels quels ; l'agent n'en déduit pas d'autres du texte. Le projet est visible par défaut, la priorité et l'échéance sont dans le menu **⋯**. Les champs toujours affichés se règlent dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
-- Avec **En créer un autre** activé, la fenêtre reste ouverte après chaque envoi pour enchaîner la demande suivante.
-- Jusqu’à trois agents ou squads apparaissent en raccourcis à côté de **Créé par**, classés selon la fréquence à laquelle vous créez des tâches avec eux ; cliquez dessus ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer rapidement.
-- **Créé par** ne liste que les agents et squads que vous avez le droit d'assigner. Si la CLI multica du runtime de l'agent est trop ancienne, la fenêtre propose de mettre à jour le daemon ou de passer en création manuelle.
+- **Génération automatique du titre** : si le titre est vide, un texte court sur une seule ligne (60 caractères maximum, sans liens, mentions, pièces jointes ni contexte de commentaire) devient directement le titre. Les descriptions plus longues ou structurées sont conservées telles quelles tandis que le [LLM côté serveur](/environment-variables#llm-côté-serveur) résume un titre concis, avec repli silencieux sur la première phrase si le modèle n'est pas configuré ou expire.
+- **Barre de sélection rapide mixte** : jusqu'à trois membres, agents et squads fréquemment assignés s'affichent à côté de **Assigner à** ; cliquez ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer, cliquez sur **×** pour revenir à Non assigné, ou ouvrez le chevron pour rechercher toutes les cibles autorisées.
+- **Toutes les propriétés sur place** : statut, projet, priorité, étiquettes, dates de début et d'échéance, tâches parentes/sous-tâches, propriétés personnalisées, pièces jointes, dictée vocale et **En créer un autre** sont accessibles sans changer de mode. Choisissez les champs toujours visibles dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
+- **Récupération des anciennes notifications** : les notifications d'échec issues d'anciens clients utilisant la création rapide en arrière-plan conservent **Modifier dans le formulaire** et **Soumettre à nouveau** pour rouvrir cette fenêtre dans un brouillon isolé avec le texte d'origine, l'assigné et les pièces jointes encore accessibles.
 
 ## Choisir l'assigné
 
@@ -150,6 +148,8 @@ Une tâche appartient à un [projet](/projects) au plus ; le projet fournit des 
 Un travail plus important peut être découpé en sous-tâches : la tâche parente conserve l'objectif global tandis que les sous-tâches avancent indépendamment. Les statuts de la tâche parente et des sous-tâches ne s'influencent pas.
 
 Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous sa description, avec une progression qui compte toutes les sous-tâches. Ouvrez-en une depuis cette liste.
+
+Lorsqu'une tâche possède une tâche parente ou des sous-tâches, l'en-tête **Tâche parente** de la barre latérale et l'en-tête de la liste **Sous-tâches** sous la description proposent un bouton **Voir l'arborescence** pour afficher la hiérarchie complète de la racine aux feuilles, mettre en évidence la tâche actuelle, replier des branches et accéder à n'importe quelle tâche.
 
 Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées dans un statut en attente ou non assignées (dans un statut sans transfert de workflow) restent en pause et réveillent l'assigné du parent pour les vérifier puis les promouvoir ou les assigner. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
 

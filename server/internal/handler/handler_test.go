@@ -293,7 +293,7 @@ func createHandlerTestAgent(t *testing.T, name string, mcpConfig []byte) string 
 	`, agentID, testWorkspaceID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	return agentID
@@ -2266,7 +2266,7 @@ func TestCreateAgentMcpConfigNullStoresSQLNull(t *testing.T) {
 	var created AgentResponse
 	w.JSON(&created)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, created.ID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, created.ID)
 	})
 
 	assertJSONEqual(t, created.McpConfig, `null`)

@@ -354,6 +354,7 @@ export function resetBillingTabTestState(): void {
     version: 0,
   });
   Object.assign(mocks.summary, {
+    storageUpgrade: null,
     entitlement: mocks.entitlements,
     billingInterval: null,
     humanMembers: 3,

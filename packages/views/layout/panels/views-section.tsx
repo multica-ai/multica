@@ -356,8 +356,7 @@ function BuiltinViewRow({
     select: workingIssueIds,
   });
   const dependency = filterDependencyState(true, [
-    statusCatalogSource(statusCatalog),
-    ...(builtin === "working" ? [working] : []),
+    ...(builtin === "working" ? [working] : [statusCatalogSource(statusCatalog)]),
   ]);
   const request = dependency.unresolved
     ? undefined

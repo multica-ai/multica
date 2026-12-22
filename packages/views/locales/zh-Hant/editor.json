@@ -178,6 +178,7 @@
     "view": "檢視",
     "copy_source": "複製原始碼",
     "show_all": "展開全部",
+    "show_less": "收起",
     "rendering": "正在渲染...",
     "generating_html": "正在產生 HTML 預覽...",
     "generating_mermaid": "正在繪製 Mermaid 圖表...",

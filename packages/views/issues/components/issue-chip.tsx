@@ -52,7 +52,7 @@ export interface IssueChipProps {
 }
 
 const BASE_CLASS =
-  "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1.5 rounded-md border mx-0.5 px-2 py-0.5 text-caption";
+  "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
 
 /** The issue a chip shows, from the issue list cache or, past its first page,
  *  the issue's own query. Undefined until it loads, or when it is gone. */

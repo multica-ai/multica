@@ -33,15 +33,19 @@ import {
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   CreateFeedbackResponseSchema,
   DuplicateIssueErrorBodySchema,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   EMPTY_INBOX_ITEMS,
   EMPTY_INBOX_UNREAD_SUMMARY,
@@ -1111,6 +1115,60 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
   });
 });
 
+describe("ReorderQueuedChatTasksResponseSchema & ChatQueuedTaskSchema", () => {
+  it("parses reordered queued tasks and falls back on malformed payload", () => {
+    expect(
+      ReorderQueuedChatTasksResponseSchema.parse({
+        queued_tasks: [
+          { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+          { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+        ],
+      }),
+    ).toEqual({
+      queued_tasks: [
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    });
+    expect(
+      parseWithFallback(
+        { queued_tasks: "bad" },
+        ReorderQueuedChatTasksResponseSchema,
+        EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+        { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+      ),
+    ).toBe(EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE);
+  });
+
+  it("parses an updated queued task and falls back on malformed payload", () => {
+    expect(
+      ChatQueuedTaskSchema.parse({
+        task_id: "q1",
+        status: "queued",
+        message_id: "m1",
+        message_kind: "message",
+        content: "Revised",
+        created_at: "2026-07-01T00:00:01Z",
+      }),
+    ).toEqual({
+      task_id: "q1",
+      status: "queued",
+      message_id: "m1",
+      message_kind: "message",
+      content: "Revised",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    expect(
+      parseWithFallback(
+        { task_id: 99 },
+        ChatQueuedTaskSchema,
+        EMPTY_CHAT_QUEUED_TASK,
+        { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+      ),
+    ).toBe(EMPTY_CHAT_QUEUED_TASK);
+  });
+});
+
 describe("CreateFeedbackResponseSchema", () => {
   const ENDPOINT = { endpoint: "POST /api/feedback" };
 
@@ -1598,6 +1656,30 @@ describe("AppConfigSchema issue_create_properties_supported drift", () => {
       AppConfigSchema.parse({ issue_create_properties_supported: true })
         .issue_create_properties_supported,
     ).toBe(true);
+  });
+});
+
+describe("AppConfigSchema issue_auto_title flags drift", () => {
+  it("defaults both flags to false when omitted", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.issue_auto_title_supported).toBe(false);
+    expect(parsed.issue_auto_title_llm_enabled).toBe(false);
+  });
+
+  it("coerces malformed values to false and preserves booleans", () => {
+    const bad = AppConfigSchema.parse({
+      issue_auto_title_supported: "yes",
+      issue_auto_title_llm_enabled: 1,
+    });
+    expect(bad.issue_auto_title_supported).toBe(false);
+    expect(bad.issue_auto_title_llm_enabled).toBe(false);
+
+    const good = AppConfigSchema.parse({
+      issue_auto_title_supported: true,
+      issue_auto_title_llm_enabled: true,
+    });
+    expect(good.issue_auto_title_supported).toBe(true);
+    expect(good.issue_auto_title_llm_enabled).toBe(true);
   });
 });
 

@@ -170,6 +170,17 @@
     "lead_agent_offline_hint": "Sin conexión. Puedes dejar un mensaje."
   },
   "create_issue": {
+    "sr_dialog": "Nueva tarea",
+    "dialog_breadcrumb": "Nueva tarea",
+    "title_placeholder_auto": "Título (se genera automáticamente si se deja vacío)",
+    "title_placeholder_auto_fallback": "Título (se toma de la descripción si se deja vacío)",
+    "source_context_description_placeholder": "Describe qué hacer con este contexto...",
+    "content_required": "Introduce un título o una descripción para crear",
+    "assign_to": "Asignar a",
+    "frequent_assignees_aria": "Asignados con frecuencia",
+    "all_assignees_tooltip": "Todos los miembros, agentes y squads",
+    "clear_assignee_aria": "Quitar responsable",
+    "pick_assignee": "Asignar a...",
     "sr_manual": "Nueva tarea",
     "sr_agent": "Crear tarea con agente",
     "manual_breadcrumb": "Crear manualmente",

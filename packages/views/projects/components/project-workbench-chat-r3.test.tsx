@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useRef, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
+import { createChatStore, registerChatStore, useChatStore, useRecentContextStore } from "@multica/core/chat";
 import { chatKeys } from "@multica/core/chat/queries";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
@@ -16,6 +16,7 @@ import projects from "../../locales/en/projects.json";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 
 const mocks = vi.hoisted(() => ({
+  getIssue: vi.fn(),
   sendChatMessage: vi.fn(),
   listChatDraftRestores: vi.fn(),
   consumeChatDraftRestore: vi.fn(),
@@ -23,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   listChatWakeups: vi.fn(),
   listChatMessagesPage: vi.fn(),
   cancelTaskById: vi.fn(),
-  chatQueueProps: { last: null as Record<string, unknown> | null },
   messageListProps: { last: null as Record<string, unknown> | null },
   imageReplyAgent: { last: null as string | null },
   editorProps: {
@@ -50,6 +50,7 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "ws-1" }));
 vi.mock("@multica/core/api", () => ({
   api: {
+    getIssue: mocks.getIssue,
     sendChatMessage: (...args: unknown[]) => mocks.sendChatMessage(...args),
     listChatDraftRestores: (...args: unknown[]) => mocks.listChatDraftRestores(...args),
     consumeChatDraftRestore: (...args: unknown[]) => mocks.consumeChatDraftRestore(...args),
@@ -96,7 +97,7 @@ vi.mock("@multica/core/appearance", async (importOriginal) => ({
   useReducedMotion: () => true,
 }));
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useNavigation: () => ({ push: vi.fn(), replace: vi.fn(), pathname: "/ws-1/docs", searchParams: new URLSearchParams() }),
   AppLink: ({ children, ...props }: { children?: ReactNode; href: string }) => (
     <a {...props}>{children}</a>
   ),
@@ -138,17 +139,8 @@ vi.mock("../../chat/components/use-chat-annotations", () => ({
     revealSourceRef: { current: null },
   }),
 }));
-vi.mock("../../chat/components/chat-queue", () => ({
-  ChatQueue: (props: Record<string, unknown>) => {
-    mocks.chatQueueProps.last = props;
-    return null;
-  },
-}));
 vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],
-}));
-vi.mock("../../chat/components/use-chat-context-items", () => ({
-  useChatContextItems: () => [],
 }));
 vi.mock("../../chat/components/use-chat-task-actions", () => ({
   useChatTaskActions: () => ({
@@ -293,11 +285,12 @@ function makeQueryClient() {
   return qc;
 }
 
-function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE) {
+function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { chat, common, editor, issues, projects } }}>
         <ProjectWorkbenchChat
+          visible={visible}
           project={project}
           sessionId={SESSION_ID}
           onSwapLeadAgent={vi.fn()}
@@ -336,6 +329,17 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
         steered: opts?.queue !== true,
       }),
     );
+  });
+
+  it("loads recent context only for a visible workbench chat", () => {
+    useRecentContextStore.getState().recordVisit("ws-1", { type: "issue", id: "recent" });
+    mocks.getIssue.mockResolvedValue({ id: "recent", identifier: "MUL-1" });
+    const hidden = renderWorkbenchChat(makeQueryClient(), PROJECT_BASE, false);
+    expect(mocks.getIssue).not.toHaveBeenCalled();
+    hidden.unmount();
+    renderWorkbenchChat(makeQueryClient());
+    expect(mocks.getIssue).toHaveBeenCalledWith("recent", { workspace: { workspaceId: "ws-1" } });
+    act(() => useRecentContextStore.setState({ byWorkspace: {} }));
   });
 
   it("Must-fix #1 (P0): forwards the queue choice from the default, Alt+Send, and a queue default", async () => {
@@ -484,6 +488,12 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
   it("MUL-11728: surfaces revoked invoke permission up front with banner and blocks sends in Space", async () => {
     const qc = makeQueryClient();
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), {
+      task_id: "11111111-1111-4111-8111-111111111111",
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [],
+    });
     renderWorkbenchChat(qc, { ...PROJECT_BASE, lead_agent_id: "agent-revoked" });
 
     expect(
@@ -496,7 +506,9 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       mocks.editorProps.last?.onSubmit?.();
     });
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
-    expect(mocks.chatQueueProps.last?.sendNowDisabled).toBe(true);
+    expect(
+      (mocks.messageListProps.last?.queue as Record<string, unknown> | undefined)?.sendNowDisabled,
+    ).toBe(true);
   });
 
   it("MUL-11728: wires selection annotations, image lightbox reply, and system-turn queue filtering in Space", async () => {
@@ -531,7 +543,11 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     expect(await screen.findByTestId("mock-chat-messages")).toBeInTheDocument();
     expect(mocks.messageListProps.last?.annotations).toBeTruthy();
     expect(mocks.imageReplyAgent.last).toBe("Lead A");
-    expect((mocks.chatQueueProps.last?.tasks as Array<{ task_id: string }>).map((t) => t.task_id)).toEqual([
+    expect(
+      (
+        ((mocks.messageListProps.last?.queue as { tasks?: Array<{ task_id: string }> } | undefined)?.tasks) ?? []
+      ).map((t) => t.task_id),
+    ).toEqual([
       "task-human",
     ]);
   });

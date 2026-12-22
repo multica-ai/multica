@@ -159,7 +159,7 @@ request is ambiguous, ask before acting.
 <Steps>
 <Step>
 
-点击应用导航栏顶部的 **新建任务**（快捷键 `C`）。默认的 **通过智能体创建** 模式不需要手写标题：在 **创建者** 里选择 **Engineer**，直接把需求写进输入框（底部随时可以 **切换为手动创建**）：
+点击应用导航栏顶部的 **新建任务**（快捷键 `C`）。在顶部的 **指派给** 中选择 **Engineer**，标题可以留空由系统自动总结，直接把需求写进正文：
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,7 +192,7 @@ Open a pull request when it is ready.
 
 这条需求包含三类关键信息：明确约束（基于指定模板起步）、具体内容清单、以及有意识的留白（版式与字体交给 Engineer 决策）。写清意图与边界，把实现交给智能体。
 
-![新建任务对话框的智能体模式，创建者已选 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
+![新建任务对话框，已指派给 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
@@ -382,7 +382,7 @@ Skill 遵循开放的 Agent Skills 规范：以一份 `SKILL.md` 为核心，可
 
 现在把一件完整需求交给 **Website Team**：把个人作品集改造成可复用模板——将个人姓名替换为占位身份 `Alex Rivera`，邮箱替换为 `hello@example.com`，保持原有排版、字体与画廊结构不变。
 
-按 `C` 打开 **新建任务**，保持 **通过智能体创建** 模式，在 **创建者** 中选择 **Website Team**，输入需求提交。小队和个人、单个智能体一样，可以出现在任何负责人位置。
+按 `C` 打开 **新建任务**，在顶部 **指派给** 中选择 **Website Team**，输入需求提交。小队和个人、单个智能体一样，可以出现在任何负责人位置。
 
 Multica 创建 `SITE-2` 并分配给 **Website Team**。接下来整条链路完全由 **Lead** 自动串联：
 

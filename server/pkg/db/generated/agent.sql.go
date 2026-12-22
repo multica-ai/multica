@@ -1726,7 +1726,7 @@ func (q *Queries) CancelQueuedAgentTasksForSession(ctx context.Context, chatSess
 }
 
 const cancelQueuedIssueTaskForReassign = `-- name: CancelQueuedIssueTaskForReassign :one
-UPDATE agent_task_queue
+UPDATE agent_task_queue AS task
 SET status = 'cancelled',
     completed_at = now(),
     prepare_lease_expires_at = NULL,
@@ -1736,7 +1736,14 @@ SET status = 'cancelled',
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', $4::text,
-        'reassigned_to_agent_id', $5::text
+        'reassigned_to_agent_id', $5::text,
+        'cancelled_comment_revisions', COALESCE((
+            SELECT jsonb_object_agg(c.id::text, c.revision)
+            FROM comment c
+            JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+            WHERE i.id = task.issue_id
+              AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
+        ), '{}'::jsonb)
     )
 WHERE id = $6::uuid
   AND status = 'queued'
@@ -1755,6 +1762,8 @@ type CancelQueuedIssueTaskForReassignParams struct {
 // Cancels a still-queued task and records task-scoped reassignment provenance
 // in context JSONB so the inline comment timeline hides the superseded slot
 // while Execution Log retains an audit link to the replacement agent/task.
+// As in CancelAgentTaskByUser, acknowledge the source agent's planned
+// revisions so delivery retries cannot requeue the inputs just handed off.
 func (q *Queries) CancelQueuedIssueTaskForReassign(ctx context.Context, arg CancelQueuedIssueTaskForReassignParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, cancelQueuedIssueTaskForReassign,
 		arg.CancelledByType,
@@ -5740,6 +5749,8 @@ type GetWorkspaceAgentActivity30dRow struct {
 // not the historical trend.
 // Keep total activity separate from outcomes: cancelled runs belong in the
 // history, but success rate is completed / (completed + failed).
+// idx_agent_task_queue_agent_completed_activity covers every column read
+// here; keep its INCLUDE list in step when this query reads another column.
 func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentActivity30dRow, error) {
 	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, workspaceID)
 	if err != nil {
@@ -5776,6 +5787,8 @@ SELECT
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
   AND atq.created_at > now() - INTERVAL '30 days'
 GROUP BY atq.agent_id
 `
@@ -5789,6 +5802,11 @@ type GetWorkspaceAgentRunCountsRow struct {
 // list RUNS column. 30-day window keeps the count meaningful (a long-dormant
 // agent shouldn't show "5,420 runs from 2 years ago") and keeps the scan
 // bounded as the workspace ages.
+// Counts the same rows the agent's run history lists (ListAgentTasks): the
+// visibility predicate is copied verbatim so the planner can prove
+// idx_agent_task_queue_history_page applies and count each agent's window
+// from that index alone, instead of reading the agent's whole task history
+// from the heap to filter on created_at.
 func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentRunCountsRow, error) {
 	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCounts, workspaceID)
 	if err != nil {

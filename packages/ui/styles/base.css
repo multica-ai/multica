@@ -37,6 +37,35 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Crisp 1-physical-pixel outer hairline on 2x+ Retina displays, falling back
+ * to 1px on standard-DPI screens so the line never drops below a device pixel.
+ * Composes with Tailwind's shadow utilities (`--tw-shadow`) so themes setting
+ * `--page-shadow` still paint their shadow beside the hairline. */
+@utility ring-hairline {
+  --tw-ring-shadow: 0 0 0 1px var(--tw-ring-color, currentcolor);
+  box-shadow:
+    var(--tw-inset-shadow),
+    var(--tw-inset-ring-shadow),
+    var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow),
+    var(--tw-shadow);
+  @media (min-resolution: 2dppx) {
+    --tw-ring-shadow: 0 0 0 0.5px var(--tw-ring-color, currentcolor);
+  }
+}
+
+/* Crisp 1-physical-pixel structural dividers on 2x+ Retina displays for the
+ * main shell boundaries (sidebar/list column edge, page header rule). */
+@media (min-resolution: 2dppx) {
+  [data-mc="sidebar"] > div,
+  [data-slot="list-column"] > div {
+    border-right-width: 0.5px;
+  }
+  [data-mc="page-header"] {
+    border-bottom-width: 0.5px;
+  }
+}
+
 /* Z-index layer tokens from packages/ui/styles/tokens.css. */
 @utility z-sticky {
   z-index: var(--z-sticky);
@@ -319,6 +348,23 @@
 
 .animate-chat-impulse {
   animation: chat-impulse 1.6s ease-in-out infinite;
+}
+
+/* Status badge live indicator: a soft halo expands from the leading dot and
+ * fades out while an activity is running. Stopped under reduced motion below. */
+@keyframes badge-live {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70%, 100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.animate-badge-live {
+  animation: badge-live 1.8s var(--ease-ui-out) infinite;
 }
 
 /* ShimmerText keeps the base glyphs still and moves a masked highlight over
@@ -622,6 +668,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   .multica-star-enter,
   .animate-onboarding-enter,
   .animate-chat-impulse,
+  .animate-badge-live,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {
@@ -748,6 +795,12 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
   html {
     @apply font-sans;
+    /* Let macOS CoreText keep its native optical stroke fullness on light
+     * surfaces so both Inter and PingFang SC stay steady and legible. Dark
+     * mode turns grayscale antialiasing back on below so white-on-dark glyphs
+     * do not bloom from irradiation. */
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
     /* Auto-insert 1/4em space between CJK ideographs and Latin letters/numerals.
      * Native CSS text-autospace (Chrome 119+, Electron recent versions).
      * Progressive enhancement: browsers that don't support it simply ignore the rule. */
@@ -770,6 +823,10 @@ html[data-resizing] [data-right-sidebar-panel] {
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
     font-synthesis: style;
+  }
+  html.dark {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   code,
   kbd,

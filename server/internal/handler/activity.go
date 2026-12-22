@@ -52,6 +52,7 @@ type TimelineEntry struct {
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	// Server-stamped external write source (e.g. "mcp") and client label snapshot.
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
@@ -361,6 +362,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			QuestionAnswer:          jsonOrNil(c.QuestionAnswer),
 			QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 			QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
+			QuestionDismissed:       questionDismissed(c),
 			ActorSource:      textToPtr(c.ActorSource),
 			ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 			ParentID:         uuidToPtr(c.ParentID),

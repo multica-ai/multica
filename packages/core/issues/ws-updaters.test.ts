@@ -1604,4 +1604,104 @@ describe("sidebar issue lists", () => {
     await flushCoalescedRefresh(qc, WS_ID);
     expect(invalidated(otherKey)).toBe(true);
   });
+
+  describe("issue trees", () => {
+    const node = (id: string, parentId: string | null) => ({
+      id,
+      workspace_id: WS_ID,
+      number: 1,
+      identifier: id,
+      title: id,
+      status: "todo",
+      priority: "none",
+      assignee_type: null,
+      assignee_id: null,
+      parent_issue_id: parentId,
+      project_id: null,
+      stage: null,
+    });
+    const parentTree = issueKeys.tree(WS_ID, PARENT_ISSUE_ID);
+    const otherTree = issueKeys.tree(WS_ID, OTHER_ISSUE_ID);
+
+    beforeEach(() => {
+      qc.setQueryData(parentTree, {
+        root_id: PARENT_ISSUE_ID,
+        current_id: PARENT_ISSUE_ID,
+        nodes: [node(PARENT_ISSUE_ID, null), node(ISSUE_ID, PARENT_ISSUE_ID)],
+        truncated: false,
+      });
+      qc.setQueryData(otherTree, {
+        root_id: OTHER_ISSUE_ID,
+        current_id: OTHER_ISSUE_ID,
+        nodes: [node(OTHER_ISSUE_ID, null)],
+        truncated: false,
+      });
+    });
+
+    it("refreshes the trees showing an updated issue in the coalesced window", async () => {
+      onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, title: "Updated", revision: 2 });
+      expect(invalidated(parentTree)).toBe(false);
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(parentTree)).toBe(true);
+      expect(invalidated(otherTree)).toBe(false);
+    });
+
+    it("refreshes the tree an issue joins and the tree it leaves", async () => {
+      onIssueUpdated(
+        qc,
+        WS_ID,
+        { id: "moved-1", parent_issue_id: OTHER_ISSUE_ID, revision: 2 },
+        { parentChanged: true, prevParentIssueId: PARENT_ISSUE_ID },
+      );
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(true);
+      expect(invalidated(parentTree)).toBe(true);
+    });
+
+    it("refreshes the tree of a new sub-issue's parent only", async () => {
+      onIssueCreated(qc, WS_ID, { ...otherIssue, id: "new-1", parent_issue_id: PARENT_ISSUE_ID });
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(parentTree)).toBe(true);
+      expect(invalidated(otherTree)).toBe(false);
+    });
+
+    it("refreshes a tree whose request is in flight, whatever its last response held", async () => {
+      void qc
+        .fetchQuery({ queryKey: otherTree, queryFn: () => new Promise<never>(() => {}) })
+        .catch(() => {});
+      expect(qc.getQueryState(otherTree)?.fetchStatus).toBe("fetching");
+
+      onIssueDeleted(qc, WS_ID, "created-then-deleted");
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(true);
+      expect(invalidated(parentTree)).toBe(false);
+    });
+
+    it("refreshes a truncated tree on a delete past its cut, but not on other events", async () => {
+      qc.setQueryData(otherTree, {
+        root_id: OTHER_ISSUE_ID,
+        current_id: OTHER_ISSUE_ID,
+        nodes: [node(OTHER_ISSUE_ID, null)],
+        truncated: true,
+        truncated_reason: "depth",
+      });
+      onIssueUpdated(qc, WS_ID, { id: "deep-1", title: "Renamed", revision: 2 });
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(false);
+
+      onIssueDeleted(qc, WS_ID, "deep-1");
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(otherTree)).toBe(true);
+      expect(invalidated(parentTree)).toBe(false);
+    });
+
+    it("drops a deleted issue's own tree and refreshes the trees showing it", async () => {
+      qc.setQueryData(issueKeys.tree(WS_ID, ISSUE_ID), { root_id: PARENT_ISSUE_ID });
+      onIssueDeleted(qc, WS_ID, ISSUE_ID);
+      expect(qc.getQueryData(issueKeys.tree(WS_ID, ISSUE_ID))).toBeUndefined();
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(invalidated(parentTree)).toBe(true);
+      expect(invalidated(otherTree)).toBe(false);
+    });
+  });
 });

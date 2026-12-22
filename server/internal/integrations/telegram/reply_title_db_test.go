@@ -102,7 +102,7 @@ func newReplyTitleWorld(t *testing.T) replyTitleWorld {
 	fx.Cleanup(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)`, ws)
 	fx.Cleanup(t, `DELETE FROM channel_chat_context_generation WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)`, ws)
 	fx.Cleanup(t, `DELETE FROM channel_chat_session_binding WHERE installation_id = $1`, inst)
-	fx.Cleanup(t, `DELETE FROM chat_session WHERE workspace_id = $1`, ws)
+	fx.Cleanup(t, testutil.DeleteChatSessionsWhere("workspace_id = $1"), ws)
 	fx.Cleanup(t, `DELETE FROM channel_user_binding WHERE installation_id = $1`, inst)
 	fx.Cleanup(t, `DELETE FROM channel_inbound_message_dedup WHERE installation_id = $1`, inst)
 	fx.Cleanup(t, `DELETE FROM channel_inbound_audit WHERE installation_id = $1`, inst)

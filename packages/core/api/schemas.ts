@@ -30,9 +30,11 @@ import type {
   ChatMessage,
   ChatDraftRestoresResponse,
   ChatPendingTask,
+  ChatQueuedTask,
   ChatSession,
   ChatWakeup,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   Comment,
@@ -1099,6 +1101,11 @@ export interface AppConfigResponse {
   /** Whether issue create atomically validates and persists `properties`.
    * Older servers silently ignore the field, so absent means unsupported. */
   issue_create_properties_supported?: boolean;
+  /** Whether POST /api/issues and comment sub-issue create support blank
+   * `title` with `auto_title: true` when `description` is non-empty. */
+  issue_auto_title_supported?: boolean;
+  /** Whether the deployment's assist LLM is configured for auto-titling. */
+  issue_auto_title_llm_enabled?: boolean;
   /** Whether deleting a comment keeps its replies and the server routes
    * DELETE /api/comments/{id}/keep-replies. Older servers deleted the replies
    * too, so absent must be treated as false (#8296). */
@@ -1325,6 +1332,7 @@ const agentQuestionFields = {
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+  question_dismissed: z.boolean().optional().catch(undefined),
 };
 
 const TimelineEntrySchema = z.object({
@@ -1464,6 +1472,8 @@ export const AppConfigSchema = z.object({
   agent_conversation_starters_supported: BooleanWithDefaultSchema(false),
   webhook_payload_conditions_supported: BooleanWithDefaultSchema(false),
   issue_create_properties_supported: BooleanWithDefaultSchema(false),
+  issue_auto_title_supported: BooleanWithDefaultSchema(false),
+  issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
@@ -1489,6 +1499,9 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   webhook_payload_conditions_supported: false,
   // Fail closed: old servers returned success while dropping create properties.
   issue_create_properties_supported: false,
+  // Fail closed: old servers reject blank titles with 400.
+  issue_auto_title_supported: false,
+  issue_auto_title_llm_enabled: false,
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
   theme_store_enabled: false,
@@ -2323,6 +2336,39 @@ export const ChildIssuesResponseSchema = z.object({
   issues: z.array(IssueSchema).default([]),
 }).loose();
 
+export const IssueTreeNodeSchema = z
+  .object({
+    id: z.string(),
+    workspace_id: z.string(),
+    number: z.number(),
+    identifier: z.string(),
+    title: z.string(),
+    status: z.string(),
+    status_category: z
+      .string()
+      .transform((value) => normalizeIssueStatusCategory(value) ?? value)
+      .optional(),
+    status_name: z.string().optional().catch(undefined),
+    priority: z.string().default("none").catch("none"),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
+    parent_issue_id: z.string().nullable().default(null).catch(null),
+    project_id: z.string().nullable().default(null).catch(null),
+    stage: z.number().nullable().default(null).catch(null),
+  })
+  .loose();
+
+export const IssueTreeResponseSchema = z
+  .object({
+    root_id: z.string().min(1),
+    current_id: z.string().min(1),
+    nodes: z.array(IssueTreeNodeSchema).default([]),
+    truncated: z.boolean().default(false),
+    truncated_reason: z.string().optional().catch(undefined),
+    max_depth: z.number().int().positive().optional().catch(undefined),
+  })
+  .loose();
+
 export const IssueDuplicatesResponseSchema = z.object({
   duplicate_of: IssueSchema.nullable().default(null),
   duplicates: z.array(IssueSchema).default([]),
@@ -2944,7 +2990,7 @@ export const ChatDraftRestoresResponseSchema = z.object({
   restores: z.array(ChatDraftRestoreSchema).default([]),
 }).loose();
 
-const ChatQueuedTaskSchema = z.object({
+export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
   queue_after_task_id: z.string().optional().catch(undefined),
   task_id: z.string(),
   status: z.string().default("queued"),
@@ -2963,6 +3009,12 @@ const ChatQueuedTaskSchema = z.object({
   content: z.string().optional(),
   wakeup_id: z.string().optional().catch(undefined),
 }).loose();
+
+export const EMPTY_CHAT_QUEUED_TASK: ChatQueuedTask = {
+  task_id: "",
+  status: "queued",
+  created_at: "",
+};
 
 const ChatQueuedTasksSchema = z.array(z.unknown()).transform((tasks) =>
   tasks.flatMap((task) => {
@@ -3073,6 +3125,14 @@ export const PrioritizeQueuedChatTaskResponseSchema:
 
 export const EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE:
   PrioritizeQueuedChatTaskResponse = { task_id: "" };
+
+export const ReorderQueuedChatTasksResponseSchema:
+  z.ZodType<ReorderQueuedChatTasksResponse> = z.object({
+    queued_tasks: ChatQueuedTasksSchema,
+  }).loose();
+
+export const EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE:
+  ReorderQueuedChatTasksResponse = { queued_tasks: [] };
 
 export const EMPTY_CHAT_DRAFT_RESTORES: ChatDraftRestoresResponse = {
   restores: [],
@@ -4170,6 +4230,12 @@ export const WorkspaceSubscriptionSummarySchema = z
     entitlement: WorkspaceSubscriptionEntitlementsSchema,
     billing_interval: WorkspaceSubscriptionIntervalSchema.nullable(),
     human_members: z.number().int().nonnegative(),
+    storage_upgrade: z.object({
+      seats: z.number().int().positive(),
+      pro_bytes: z.number().int().positive(),
+      business_bytes: z.number().int().positive(),
+      trial_bytes: z.number().int().positive().nullish(),
+    }).loose().nullish().catch(null),
     seat_capacity: z
       .object({
         purchased: z.number().int().positive(),
@@ -4257,6 +4323,14 @@ export const WorkspaceSubscriptionSummarySchema = z
       entitlement: value.entitlement,
       billingInterval: value.billing_interval,
       humanMembers: value.human_members,
+      storageUpgrade: value.storage_upgrade
+        ? {
+            seats: value.storage_upgrade.seats,
+            proBytes: value.storage_upgrade.pro_bytes,
+            businessBytes: value.storage_upgrade.business_bytes,
+            trialBytes: value.storage_upgrade.trial_bytes ?? null,
+          }
+        : null,
       seatCapacity: value.seat_capacity
         ? {
             purchased: value.seat_capacity.purchased,

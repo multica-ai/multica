@@ -27,6 +27,7 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useChatContextItems } from "./components/use-chat-context-items";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
@@ -66,6 +67,7 @@ export function ChatPage() {
     activeSessionId: c.activeSessionId,
     isActive: isSurfaceActive,
   });
+  const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -310,6 +312,8 @@ export function ChatPage() {
       <ChatConversationBody
         conversation={c.conversation}
         enterTransition={activeTransition}
+        allowBodyFocusRedirect
+        inputContextItems={contextItems}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}
@@ -355,7 +359,7 @@ export function ChatPage() {
       return (
         <div className="flex flex-1 flex-col min-h-0">
           {!c.currentSession && (
-            <div className="flex h-12 shrink-0 items-center border-b px-2">
+            <div className="flex h-12 shrink-0 items-center px-2">
               <Button
                 variant="ghost"
                 size="sm"

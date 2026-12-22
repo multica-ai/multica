@@ -474,21 +474,20 @@ describe("TabBar pill chrome", () => {
   const pillOf = (label: string, getByLabelText: (text: string) => HTMLElement) =>
     getByLabelText(label).closest("[data-tab-frame]")?.querySelector(".rounded-lg");
 
-  // The active pill is the content card's material, so it reads as that
-  // card's tab while standing apart from it on the title bar.
-  it("paints the active tab with the content card's surface", () => {
+  // Active tabs use a borderless tonal pill integrated into the shell title bar
+  // so they never stack a second framed box above the canvas hairline.
+  it("paints the active tab as a borderless tonal pill on the title bar", () => {
     const { getByLabelText } = render(<TabBar />);
-    expect(pillOf("Issues", getByLabelText)).toHaveClass(
-      "bg-page-canvas",
-      "ring-surface-border",
-      "shadow-surface",
-    );
+    const pill = pillOf("Issues", getByLabelText);
+    expect(pill).toHaveClass("bg-sidebar-accent");
+    expect(pill).not.toHaveClass("ring-surface-border");
+    expect(pill).not.toHaveClass("shadow-surface");
   });
 
-  it("keeps inactive tabs as lighter pills without the card's edge", () => {
+  it("keeps inactive tabs quiet until hovered", () => {
     const { getByLabelText } = render(<TabBar />);
     const pill = pillOf("Projects", getByLabelText);
-    expect(pill).toHaveClass("bg-page-canvas/50");
+    expect(pill).toHaveClass("bg-transparent", "group-hover/tab:bg-sidebar-accent/55");
     expect(pill).not.toHaveClass("ring-surface-border");
   });
 });

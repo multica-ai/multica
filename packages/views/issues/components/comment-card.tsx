@@ -63,7 +63,17 @@ import {
   selectStandaloneAttachments,
   standaloneAttachmentGroup,
 } from "@multica/core/attachments/image-sequence";
-import { useCommentBodyFoldStore, useCommentCollapseStore, useCommentComposerStore, useCommentDraftStore } from "@multica/core/issues/stores";
+import {
+  useCommentBodyFoldStore,
+  useCommentCollapseStore,
+  useCommentComposerStore,
+  useCommentDraftStore,
+} from "@multica/core/issues/stores";
+import {
+  isLocallyCommittedComment,
+  stableCommentKey,
+  usePendingCommentsStore,
+} from "@multica/core/issues/stores/pending-comments-store";
 import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
@@ -140,6 +150,7 @@ function StickyHeaderShell({
   // take the same 4px out of their bottom padding.
   return (
     <div
+      data-comment-sticky-header=""
       className={cn(
         "sticky top-0 z-10 mb-1 transition-colors duration-700",
         !highlighted && stickyHeaderFadeClass,
@@ -187,7 +198,7 @@ interface CommentCardProps {
     steerTaskIds?: string[],
     attachments?: Attachment[],
   ) => Promise<string | boolean>;
-  onReplyAccepted?: (commentId: string) => void;
+  onReplyAccepted?: (commentId: string, rootId?: string) => void;
   onRetryPendingComment?: (clientId: string) => void;
   onEditPendingComment?: (clientId: string) => void;
   onDiscardPendingComment?: (clientId: string) => void;
@@ -229,6 +240,8 @@ interface CommentCardProps {
   highlightedCommentId?: string | null;
   /** ID of the latest comment in this issue (only passed when inside this thread). */
   latestCommentId?: string;
+  /** IDs in this thread kept exempt from auto-folding for the current session after a local send. */
+  preservedExemptIds?: ReadonlySet<string>;
   /** ID of the deep-link / Inbox target comment (only passed when inside this thread). */
   deepLinkTargetId?: string;
 }
@@ -1097,7 +1110,9 @@ function CommentRow({
           </span>
         )}
 
-        {!isOptimisticEntry && <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+        {isOptimisticEntry ? (
+          <span aria-hidden="true" className="ml-auto h-7 w-0 shrink-0" />
+        ) : <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
           {showHeaderCollapse && (
             <DeferredTooltip
               content={t(($) => $.comment.fold.collapse_body)}
@@ -1188,7 +1203,12 @@ function CommentRow({
             />
           </div>
           {edit.storageRefusal && (
-            <StorageLimitNotice refusal={edit.storageRefusal} onDismiss={edit.dismissStorageRefusal} className="mt-2" />
+            <StorageLimitNotice
+              refusal={edit.storageRefusal}
+              onDismiss={edit.dismissStorageRefusal}
+              onRetry={(file) => edit.editorRef.current?.uploadFile(file)}
+              className="mt-2"
+            />
           )}
           {edit.revisionConflict ? (
             <CommentRevisionConflict
@@ -1441,6 +1461,7 @@ function CommentCardImpl({
   onHandoffExpandChange,
   highlightedCommentId,
   latestCommentId,
+  preservedExemptIds,
   deepLinkTargetId,
 }: CommentCardProps) {
   const { t } = useT("issues");
@@ -1469,7 +1490,10 @@ function CommentCardImpl({
   const collapseBody = useCommentBodyFoldStore((s) => s.collapse);
   const expandBody = useCommentBodyFoldStore((s) => s.expand);
   const isExemptFromAutoFold = (target: TimelineEntry) =>
-    Boolean(target.pinned_at) || target.id === latestCommentId || target.id === deepLinkTargetId;
+    Boolean(target.pinned_at) ||
+    target.id === latestCommentId ||
+    Boolean(preservedExemptIds?.has(target.id)) ||
+    target.id === deepLinkTargetId;
   const rootExemptFromAutoFold = isExemptFromAutoFold(entry);
   const rootHasDraftAnnotations = threadAnnotations.some((a) => a.sourceCommentId === entry.id);
 
@@ -1596,7 +1620,7 @@ function CommentCardImpl({
   ) : renderReply(row, managedAnchor);
 
   const renderReply = (reply: TimelineEntry, managedAnchor: boolean) => (
-    <Fragment key={reply.id}>
+    <Fragment key={stableCommentKey(reply.id)}>
       {/* A tombstone keeps its place in the thread but contributes no row
           of its own. */}
       {!isDeletedComment(reply) && (
@@ -1723,10 +1747,17 @@ function CommentCardImpl({
       ? (row.reply && !isDeletedComment(row.reply) ? row.reply.id : undefined)
       : row.id;
     const rowEngaged = !!rowCommentId && annotation.activeSourceCommentId === rowCommentId;
+    const rowKey = "run" in row ? row.run.task.id : stableCommentKey(row.id);
+    const isLocalReply =
+      !("run" in row) &&
+      (row.optimistic_status === "pending" ||
+        row.optimistic_status === "failed" ||
+        isLocallyCommittedComment(row.id));
     // Keyed like the inline rows: a run slot keeps its task key when its reply
-    // arrives, so the slot (and its open activity panel) stays mounted.
-    return <VirtualThreadRow key={"run" in row ? row.run.task.id : row.id} id={`comment-${anchorId}`} virtualize={virtualizeRows}
-      engaged={rowEngaged} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
+    // arrives, and an optimistic reply keeps its client key when confirmed, so
+    // the row stays mounted without flashing a 320px placeholder.
+    return <VirtualThreadRow key={rowKey} id={`comment-${anchorId}`} virtualize={virtualizeRows}
+      engaged={rowEngaged} initialVisible={isLocalReply} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
       {() => renderThreadRow(row, virtualizeRows)}
     </VirtualThreadRow>;
   };
@@ -1819,6 +1850,9 @@ function CommentCardImpl({
       {...annotation.captureProps}
       className={cn(
         "!py-0 !gap-0 overflow-clip transition-colors duration-700",
+        // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
+        // when collapsing a preview scrolls its toolbar back into view.
+        "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
         isPendingEntry && "opacity-70",
         isFailedEntry && "ring-1 ring-destructive/40",
       )}
@@ -1866,7 +1900,7 @@ function CommentCardImpl({
                   : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
             )}
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex min-h-7 items-center gap-2.5">
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">
@@ -1929,7 +1963,9 @@ function CommentCardImpl({
                 </span>
               )}
 
-              {!isOptimisticEntry && <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+              {isOptimisticEntry ? (
+                <span aria-hidden="true" className="ml-auto h-7 w-0 shrink-0" />
+              ) : <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
                 {open && !deleted && <>
                   {autoFoldEnabled && !edit.editing && !noticeRun && isRootFoldableBody && (isRootBodyExpanded || ((rootHasDraftAnnotations || rootExemptFromAutoFold) && !isRootBodyManuallyCollapsed)) && (
                     <DeferredTooltip
@@ -2047,7 +2083,12 @@ function CommentCardImpl({
                   />
                 </div>
                 {edit.storageRefusal && (
-                  <StorageLimitNotice refusal={edit.storageRefusal} onDismiss={edit.dismissStorageRefusal} className="mt-2" />
+                  <StorageLimitNotice
+              refusal={edit.storageRefusal}
+              onDismiss={edit.dismissStorageRefusal}
+              onRetry={(file) => edit.editorRef.current?.uploadFile(file)}
+              className="mt-2"
+            />
                 )}
                 {edit.revisionConflict ? (
                   <CommentRevisionConflict
@@ -2157,6 +2198,36 @@ function CommentCardImpl({
         )}
         </div>
 
+        {/* Reserve the resting reply row height while a top-level comment is in
+            flight so server confirmation activates the row in place with 0px
+            height shift. Failed optimistic entries omit this and show recovery
+            actions instead. */}
+        {open && isPendingEntry && (
+          <div
+            data-testid="pending-reply-placeholder"
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none select-none border-t border-border/50 py-2.5 opacity-50",
+              COMMENT_CARD_PX,
+            )}
+          >
+            <div className="flex items-start gap-2.5">
+              <ActorAvatar
+                actorType="member"
+                actorId={currentUserId ?? ""}
+                size="sm"
+                className="mt-0.5 shrink-0"
+              />
+              <div className="flex min-h-0 flex-1 items-center">
+                <div className="min-w-0 flex-1 rich-text-editor text-body">
+                  <p className="text-muted-foreground">{t(($) => $.reply.placeholder)}</p>
+                </div>
+                <div className="-my-1 h-7 shrink-0" />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Replies + reply input — rendered OUTSIDE root-section so the root
             header's sticky containing block ends with the body. Gated on `open`
             to mirror the body Panel's collapse visibility. Hidden on optimistic
@@ -2221,7 +2292,10 @@ function CommentCardImpl({
                       : onReply(targetId, content, attachmentIds, suppressAgentIds, steerTaskIds);
                   }}
                   optimistic
-                  onOptimisticSend={onReplyAccepted ? () => onReplyAccepted(entry.id) : undefined}
+                  onOptimisticSend={onReplyAccepted ? () => {
+                    const latest = usePendingCommentsStore.getState().byIssue[issueId]?.at(-1);
+                    onReplyAccepted(latest?.clientId ?? entry.id, entry.id);
+                  } : undefined}
                   onAccepted={expandBody}
                 />
               </div>

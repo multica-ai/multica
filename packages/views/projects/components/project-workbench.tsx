@@ -535,20 +535,9 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
-  const renderLayout = (content: ReactNode) => (
-    <div ref={frame} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
-      <AnimatePresence initial={false}>
-        <WorkbenchLayer key={expanded ? "full" : "split"} expanded={expanded} split={edge}>
-          <ListAnchorContext.Provider value={anchor}>
-            {content}
-          </ListAnchorContext.Provider>
-        </WorkbenchLayer>
-      </AnimatePresence>
-    </div>
-  );
-
-  // Expanded full-width mode: Issues-only native surface (no Overview tab), with Restore split in-place.
-  if (expanded) {
+  // Expanded full-width Issues layer (overlaid when expanded so the split chat
+  // subtree stays mounted underneath with zero Virtuoso/draft teardown, A5).
+  const expandedContent = expanded ? (() => {
     const restoreSplitButton = (
       <Tooltip>
         <TooltipTrigger
@@ -585,7 +574,7 @@ export function ProjectWorkbench({
       </span>
     ) : null;
 
-    return renderLayout(
+    return (
       <IssueSurface
         scope={issueScope}
         modes={[...FULL_PROJECT_MODES]}
@@ -615,7 +604,7 @@ export function ProjectWorkbench({
         )}
       />
     );
-  }
+  })() : null;
 
   const rightPane = (
     <section
@@ -811,56 +800,76 @@ export function ProjectWorkbench({
     </section>
   );
 
-  // Keep both panes mounted across toggles. The chat reflows once at its
-  // destination width, while the right pane slides across the divider.
+  // Keep both panes mounted across toggles — including Expand Issues — so the
+  // left Lead Agent chat retains its Virtuoso scroll position, open WorkLogs,
+  // and live composer state with zero remount cost.
   const single = !showRight || narrow;
-  const visiblePeekId = showRight ? selectedIssueId : null;
-  const visibleAnchorId = showRight ? (peek?.anchorId ?? null) : null;
-  return renderLayout(
-    <IssuePeekActionsContext.Provider value={peekActions}>
-      <IssuePeekIdContext.Provider value={visiblePeekId}>
-        <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
-          <IssuePeekPreferPlainClickContext.Provider value={true}>
-            <ResizablePanelGroup
-              orientation="horizontal"
-              className="relative isolate min-h-0 flex-1 overflow-hidden"
-              defaultLayout={defaultLayout}
-              disabled={single}
-              onLayoutChanged={single ? undefined : onLayoutChanged}
-            >
-              <ResizablePanel id="chat" defaultSize="48%" minSize={narrow ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
-                <div inert={narrow && showRight} className={cn("h-full", single && "absolute inset-0")}>
-                  <ProjectWorkbenchChat
-                    project={project}
-                    sessionId={sessionId}
-                    onSwapLeadAgent={handleSwapLeadAgent}
-                    projectIssueStatusKey={projectIssueStatusKey}
-                    swappingLead={swappingLead}
-                    menu={menu}
-                    visible={!narrow || !showRight}
-                    rightPanelOpen={showRight}
-                    toggleRef={toggleRef}
-                    onToggleRightPanel={() => narrow ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
-                  />
-                </div>
-              </ResizablePanel>
-              <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
-              <ResizablePanel id="workspace" defaultSize="52%" minSize={narrow ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
-                <div
-                  inert={!showRight}
-                  className={cn(
-                    "z-10 h-full transition-[translate,visibility] duration-200 ease-ui-out motion-reduce:transition-none",
-                    narrow ? "absolute inset-0" : "relative",
-                    !showRight && "invisible translate-x-full",
-                  )}
-                >
-                  {rightPane}
-                </div>
-              </ResizablePanel>
-            </ResizablePanelGroup>
-          </IssuePeekPreferPlainClickContext.Provider>
-        </IssuePeekAnchorContext.Provider>
-      </IssuePeekIdContext.Provider>
-    </IssuePeekActionsContext.Provider>
+  const visiblePeekId = !expanded && showRight ? selectedIssueId : null;
+  const visibleAnchorId = !expanded && showRight ? (peek?.anchorId ?? null) : null;
+  return (
+    <div ref={frame} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
+      <div
+        aria-hidden={expanded || undefined}
+        inert={expanded || undefined}
+        className={cn("flex h-full min-h-0 flex-1 flex-col", expanded && "hidden")}
+      >
+        <ListAnchorContext.Provider value={expanded ? null : anchor}>
+          <IssuePeekActionsContext.Provider value={peekActions}>
+            <IssuePeekIdContext.Provider value={visiblePeekId}>
+              <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
+                <IssuePeekPreferPlainClickContext.Provider value={true}>
+                  <ResizablePanelGroup
+                    orientation="horizontal"
+                    className="relative isolate min-h-0 flex-1 overflow-hidden"
+                    defaultLayout={defaultLayout}
+                    disabled={single}
+                    onLayoutChanged={single ? undefined : onLayoutChanged}
+                  >
+                    <ResizablePanel id="chat" defaultSize="48%" minSize={narrow ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+                      <div inert={expanded || (narrow && showRight)} className={cn("h-full", single && "absolute inset-0")}>
+                        <ProjectWorkbenchChat
+                          project={project}
+                          sessionId={sessionId}
+                          onSwapLeadAgent={handleSwapLeadAgent}
+                          projectIssueStatusKey={projectIssueStatusKey}
+                          swappingLead={swappingLead}
+                          menu={menu}
+                          visible={!expanded && (!narrow || !showRight)}
+                          rightPanelOpen={showRight}
+                          toggleRef={toggleRef}
+                          onToggleRightPanel={() => narrow ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
+                        />
+                      </div>
+                    </ResizablePanel>
+                    <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
+                    <ResizablePanel id="workspace" defaultSize="52%" minSize={narrow ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+                      <div
+                        inert={expanded || !showRight}
+                        className={cn(
+                          "z-10 h-full transition-[translate,visibility] duration-200 ease-ui-out motion-reduce:transition-none",
+                          narrow ? "absolute inset-0" : "relative",
+                          !showRight && "invisible translate-x-full",
+                        )}
+                      >
+                        {rightPane}
+                      </div>
+                    </ResizablePanel>
+                  </ResizablePanelGroup>
+                </IssuePeekPreferPlainClickContext.Provider>
+              </IssuePeekAnchorContext.Provider>
+            </IssuePeekIdContext.Provider>
+          </IssuePeekActionsContext.Provider>
+        </ListAnchorContext.Provider>
+      </div>
+      <AnimatePresence initial={false}>
+        {expanded && expandedContent && (
+          <WorkbenchLayer key="full" expanded={true} split={edge}>
+            <ListAnchorContext.Provider value={anchor}>
+              {expandedContent}
+            </ListAnchorContext.Provider>
+          </WorkbenchLayer>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }

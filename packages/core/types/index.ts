@@ -2,6 +2,8 @@ export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssign
   IssueDuplicateOf,
   IssueBlocker,
   IssueUnread,
+  IssueTreeNode,
+  IssueTreeResponse,
 } from "./issue";
 export type {
   IssueStatusCategory,
@@ -211,6 +213,7 @@ export type {
   ChatQueuedTask,
   ChatSendOptions,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTaskItem,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,

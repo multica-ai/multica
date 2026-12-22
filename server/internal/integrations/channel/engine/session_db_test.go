@@ -395,7 +395,7 @@ func TestBindMediaRefs_IssueAttachmentSurvivesChatSessionDeletion(t *testing.T) 
 		t.Fatalf("issue description = %q, want %q", description, wantDescription)
 	}
 
-	if _, err := pool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, fixture.sessionID); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteChatSessionByID, fixture.sessionID); err != nil {
 		t.Fatalf("delete chat session: %v", err)
 	}
 	var remaining int

@@ -82,7 +82,7 @@ import {
 } from "./wakeup-draft";
 
 const pillClass =
-  "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-surface-border bg-surface px-2 text-label outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-accent [&_svg]:shrink-0";
+  "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-surface-border bg-surface px-2 text-label outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent [&_svg]:shrink-0";
 
 /**
  * Lets a member add a wakeup from the issue sidebar. It creates the same rule
@@ -637,7 +637,7 @@ function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              "relative h-6 rounded-md px-2.5 text-caption transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              "relative h-6 rounded-md px-2.5 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
               active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >

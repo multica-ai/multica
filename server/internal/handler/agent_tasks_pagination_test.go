@@ -147,6 +147,38 @@ func TestAgentActivityDurationUsesAllRuns(t *testing.T) {
 	}
 }
 
+// The RUNS column counts the runs the agent's history lists: unused assignee
+// fallbacks are hidden from both, and runs older than 30 days from the count.
+func TestAgentRunCountsMatchVisibleHistory(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "run count runtime")
+	agentID := dbfx.Agent(t, "run count agent", runtimeID)
+	parentID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "completed"})
+	for _, cols := range []testutil.Cols{
+		{"status": "failed"},
+		{"status": "cancelled"},
+		{"status": "cancelled", "started_at": testutil.Raw("now()"), "escalation_for_task_id": parentID},
+		{"status": "cancelled", "escalation_for_task_id": parentID},
+		{"status": "deferred", "escalation_for_task_id": parentID},
+		{"status": "completed", "created_at": testutil.Raw("now() - interval '31 days'")},
+	} {
+		cols["runtime_id"] = runtimeID
+		dbfx.Task(t, agentID, cols)
+	}
+
+	var counts []AgentRunCount
+	req := withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/api/agent-run-counts", nil))
+	testutil.Call(t, testHandler.GetWorkspaceAgentRunCounts, req).Want(http.StatusOK).JSON(&counts)
+	got := -1
+	for _, row := range counts {
+		if row.AgentID == agentID {
+			got = int(row.RunCount)
+		}
+	}
+	if got != 4 {
+		t.Fatalf("run count = %d, want 4 (completed, failed, cancelled, started fallback)", got)
+	}
+}
+
 func TestListAgentTasksPageBoundaries(t *testing.T) {
 	runtimeID := dbfx.Runtime(t, "history boundaries runtime")
 	for _, count := range []int{0, 1, 2, 3, 4, 6} {

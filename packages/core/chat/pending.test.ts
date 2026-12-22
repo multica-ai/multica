@@ -7,6 +7,8 @@ import {
   prioritizePendingChatTask,
   promotePendingChatTask,
   removePendingChatTask,
+  reorderPendingChatTasks,
+  updatePendingChatTaskContent,
 } from "./pending";
 
 const task = (task_id: string, created_at: string) => ({
@@ -419,5 +421,40 @@ describe("promotePendingChatTask wait_reason", () => {
     );
     expect(promoted.task_id).toBe("t2");
     expect(promoted.wait_reason).toBeUndefined();
+  });
+
+  it("reorders only the requested queued tasks while keeping unlisted items in place", () => {
+    const current = {
+      ...task("active", "2026-01-01T00:00:00Z"),
+      status: "running",
+      queued_tasks: [
+        task("q1", "2026-01-01T00:00:01Z"),
+        { ...task("w1", "2026-01-01T00:00:02Z"), wakeup_id: "wakeup-1" },
+        task("q2", "2026-01-01T00:00:03Z"),
+      ],
+    };
+
+    const reordered = reorderPendingChatTasks(current, ["q2", "q1"]);
+    expect(reordered.queued_tasks?.map((item) => item.task_id)).toEqual(["q2", "w1", "q1"]);
+    // Invalid / unknown ids leave cache unchanged.
+    expect(reorderPendingChatTasks(current, ["q2", "missing"])).toBe(current);
+  });
+
+  it("updates a queued task's content in place without altering order", () => {
+    const current = {
+      ...task("active", "2026-01-01T00:00:00Z"),
+      status: "running",
+      queued_tasks: [
+        task("q1", "2026-01-01T00:00:01Z"),
+        task("q2", "2026-01-01T00:00:02Z"),
+      ],
+    };
+
+    const updated = updatePendingChatTaskContent(current, "q2", "Updated follow-up");
+    expect(updated.queued_tasks?.map((item) => [item.task_id, item.content])).toEqual([
+      ["q1", "message q1"],
+      ["q2", "Updated follow-up"],
+    ]);
+    expect(updatePendingChatTaskContent(current, "missing", "Ignored")).toBe(current);
   });
 });

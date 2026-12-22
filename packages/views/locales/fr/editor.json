@@ -185,6 +185,7 @@
     "view": "Affichage",
     "copy_source": "Copier la source",
     "show_all": "Tout afficher",
+    "show_less": "Afficher moins",
     "rendering": "Rendu en cours...",
     "generating_html": "Génération de l’aperçu HTML...",
     "generating_mermaid": "Génération du diagramme Mermaid...",

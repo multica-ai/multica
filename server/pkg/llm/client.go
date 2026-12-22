@@ -45,6 +45,11 @@
 //     Sends the tail of the conversation: up to 6 messages, the reply being
 //     answered capped at 3000 runes (2000 head + 1000 tail) and each older
 //     message at 800.
+//   - Issue auto-titling — server/internal/handler/issue_title.go. Sends the
+//     user's issue description (cut to its first 1000 and last 1000 runes when
+//     longer than 2000) plus an optional read-only source-context excerpt (up
+//     to 800 runes) when creating a sub-issue from a comment with an empty
+//     title. Attachment/signed URLs are stripped before sending.
 //
 // Request shape beyond the prompts is deployment-controlled and lives in
 // Config: MaxRetries (transport budget) and DisableThinking, which appends

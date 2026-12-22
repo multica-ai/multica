@@ -3,6 +3,7 @@ import {
   contentEditorMounts,
   mockApiObj,
   scrollIntoViewIndexSpy,
+  scrollToIndexSpy,
   mockVirtualWindow,
   mockIssue,
   mockTimeline,
@@ -1331,6 +1332,386 @@ describe("IssueDetail (comment navigation)", () => {
     await waitFor(() => {
       expect(screen.queryByText(/Standalone top-level handoff body/)).not.toBeInTheDocument();
     });
+  });
+
+  it("scrolls directly to the open question card inside a long root comment when clicking the dock pill", async () => {
+    const longQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-long-root",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Long proposal before question card",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1} of a long proposal.`).join("\n\n"),
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Pick a direction",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Option A", recommended: true },
+              { id: "b", label: "Option B" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([longQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-long-root") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 1231 - scrollTop, 760, 219);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-long-root");
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-long-root"]')).not.toBeNull();
+      });
+
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      // Aligns the question card itself directly below the 44px sticky header + 16px breathing room.
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(1171);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("keeps the dock pill visible when an open question card is occluded by the sticky composer and jumps it into view", async () => {
+    const occludedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-occluded",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Proposal whose card sits behind the sticky composer",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:00Z",
+      updated_at: "2026-01-16T00:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Context before occluded card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Approve?",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([occludedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      // Sticky composer starts at y=677; question card sits at y=707..914 (completely behind it).
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-occluded") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 707 - scrollTop, 760, 207);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-occluded");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(pill.getAttribute("data-direction")).toBe("below");
+      fireEvent.click(pill);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(647);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("expands a collapsed thread and aligns directly to a nested reply question card when clicking the dock pill", async () => {
+    useCommentCollapseStore.setState({ collapsedByIssue: { "issue-question-nested": ["comment-1"] } });
+    const nestedQuestion: TimelineEntry = {
+      type: "comment",
+      id: "q-nested",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Nested reply question",
+      parent_id: "comment-1",
+      created_at: "2026-01-16T01:00:00Z",
+      updated_at: "2026-01-16T01:00:00Z",
+      comment_type: "comment",
+      question: {
+        text: "Long nested reply context before the card.",
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Confirm nested choice",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Yes", recommended: true },
+              { id: "b", label: "No" },
+            ],
+          },
+        ],
+      },
+    };
+    mockApiObj.listTimeline.mockResolvedValue([mockTimeline[0]!, nestedQuestion]);
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 0, 1280, 768);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 0, 760, 44);
+      }
+      if (this.getAttribute("data-open-question-id") === "q-nested") {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 960 - scrollTop, 760, 220);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail("issue-question-nested");
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      expect(container.querySelector('[data-open-question-id="q-nested"]')).toBeNull();
+
+      fireEvent.click(pill);
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-open-question-id="q-nested"]')).not.toBeNull();
+      });
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-question-nested", "comment-1")).toBe(false);
+
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      await waitFor(() => {
+        expect(scroller.scrollTop).toBe(900);
+      });
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it.each(["root", "nested"] as const)(
+    "keeps a %s open question card visible and hides the pill after switching from Activity and Virtuoso re-measures rows",
+    async (kind) => {
+    const activityEntry: TimelineEntry = {
+      type: "activity",
+      id: "act-1",
+      actor_type: "member",
+      actor_id: "user-1",
+      action: "status_changed",
+      details: { from: "todo", to: "in_progress" },
+      created_at: "2026-01-16T00:00:00Z",
+    };
+    const rootStarter: TimelineEntry = {
+      type: "comment",
+      id: "thread-root",
+      actor_type: "member",
+      actor_id: "user-1",
+      content: "Thread root before nested reply question",
+      parent_id: null,
+      created_at: "2026-01-16T00:00:30Z",
+      updated_at: "2026-01-16T00:00:30Z",
+      comment_type: "comment",
+    };
+    const longQuestion: TimelineEntry = {
+      type: "comment",
+      id: `q-from-activity-${kind}`,
+      actor_type: "agent",
+      actor_id: "agent-1",
+      actor_name: "Lambda",
+      content: "Long proposal before question card",
+      parent_id: kind === "nested" ? rootStarter.id : null,
+      created_at: "2026-01-16T00:01:00Z",
+      updated_at: "2026-01-16T00:01:00Z",
+      comment_type: "comment",
+      question: {
+        text: Array.from({ length: 20 }, (_, i) => `Paragraph ${i + 1} of a long proposal.`).join("\n\n"),
+        questions: [
+          {
+            id: "choice",
+            type: "single",
+            title: "Pick a direction",
+            allow_other: true,
+            options: [
+              { id: "a", label: "Option A", recommended: true },
+              { id: "b", label: "Option B" },
+            ],
+          },
+        ],
+      },
+    };
+    const trailingComments: TimelineEntry[] = Array.from({ length: 12 }, (_, i) => ({
+      type: "comment",
+      id: `trailing-${i + 1}`,
+      actor_type: "member",
+      actor_id: "user-1",
+      content: `Trailing comment ${i + 1}`,
+      parent_id: null,
+      created_at: new Date(Date.UTC(2026, 0, 16, 0, i + 2)).toISOString(),
+      updated_at: new Date(Date.UTC(2026, 0, 16, 0, i + 2)).toISOString(),
+      comment_type: "comment",
+    }));
+    mockApiObj.listTimeline.mockResolvedValue(
+      kind === "nested"
+        ? [activityEntry, rootStarter, longQuestion, ...trailingComments]
+        : [activityEntry, longQuestion, ...trailingComments],
+    );
+
+    const rowTop = 450;
+    const cardOffsetInRow = 1175;
+    const observers = new Set<{ cb: IntersectionObserverCallback; targets: Set<Element> }>();
+    const originalIO = globalThis.IntersectionObserver;
+    class TrackingIO implements IntersectionObserver {
+      readonly root: Element | Document | null;
+      readonly rootMargin: string;
+      readonly scrollMargin = "0px";
+      readonly thresholds: ReadonlyArray<number> = [0];
+      private record: { cb: IntersectionObserverCallback; targets: Set<Element> };
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.root = options?.root ?? null;
+        this.rootMargin = options?.rootMargin ?? "0px";
+        this.record = { cb, targets: new Set() };
+        observers.add(this.record);
+      }
+      observe(target: Element) { this.record.targets.add(target); }
+      unobserve(target: Element) { this.record.targets.delete(target); }
+      disconnect() { this.record.targets.clear(); observers.delete(this.record); }
+      takeRecords(): IntersectionObserverEntry[] { return []; }
+    }
+    globalThis.IntersectionObserver = TrackingIO as unknown as typeof IntersectionObserver;
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) {
+        return new DOMRect(0, 56, 1280, 712);
+      }
+      if (this.hasAttribute("data-issue-composer")) {
+        return new DOMRect(0, 677, 1280, 91);
+      }
+      if (this.hasAttribute("data-comment-sticky-header")) {
+        return new DOMRect(0, 56, 760, 44);
+      }
+      if (this.hasAttribute("data-item-index") && this.querySelector(`[data-open-question-id="${longQuestion.id}"]`)) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 56 + rowTop - scrollTop, 760, 1500);
+      }
+      if (this.getAttribute("data-open-question-id") === longQuestion.id) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 56 + rowTop + cardOffsetInRow - scrollTop, 760, 207);
+      }
+      return nativeRect.call(this);
+    });
+
+    try {
+      const { container } = renderIssueDetail(`issue-question-from-activity-${kind}`);
+      // Switch to Activity filter so the question comment unmounts.
+      fireEvent.click(await screen.findByRole("tab", { name: /^Activity/ }));
+      await waitFor(() => {
+        expect(container.querySelector(`[data-open-question-id="${longQuestion.id}"]`)).toBeNull();
+      });
+
+      const pill = await screen.findByTestId("issue-question-dock-pill");
+      scrollToIndexSpy.mockClear();
+      fireEvent.click(pill);
+
+      const card = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>(`[data-open-question-id="${longQuestion.id}"]`);
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      // Wait for scrollToTimelineComment to sync the card's intra-row offset to Virtuoso.
+      await waitFor(() => {
+        expect(scrollToIndexSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ align: "start", offset: 1115 }),
+        );
+      });
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const lastCall = scrollToIndexSpy.mock.calls.at(-1)![0] as { offset?: number };
+
+      // Simulate Virtuoso re-measuring the 12 trailing comments after landing and
+      // replaying its last recorded scrollToIndex location.
+      act(() => {
+        scroller.scrollTop = rowTop + (lastCall.offset ?? 0);
+        const cr = new DOMRect(0, 56, 1280, 621);
+        const nr = card.getBoundingClientRect();
+        const overlap = Math.max(0, Math.min(nr.bottom, cr.bottom) - Math.max(nr.top, cr.top));
+        for (const rec of observers) {
+          if (!rec.targets.has(card)) continue;
+          rec.cb(
+            [
+              {
+                target: card,
+                isIntersecting: overlap > 0,
+                intersectionRatio: overlap / nr.height,
+                boundingClientRect: nr,
+                intersectionRect: new DOMRect(0, Math.max(nr.top, cr.top), nr.width, overlap),
+                rootBounds: cr,
+                time: 0,
+              } as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          );
+        }
+      });
+
+      // Card remains framed below the sticky header and above the sticky composer, and pill is hidden.
+      const cardRect = card.getBoundingClientRect();
+      expect(cardRect.top).toBe(116);
+      expect(cardRect.bottom).toBeLessThan(677);
+      await waitFor(() => {
+        expect(screen.queryByTestId("issue-question-dock-pill")).toBeNull();
+      });
+    } finally {
+      rectSpy.mockRestore();
+      globalThis.IntersectionObserver = originalIO;
+    }
   });
 
 });

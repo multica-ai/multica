@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import pg from "pg";
-import { loginAsDefault, createTestApi, preferManualCreateMode, reloadAppPage } from "./helpers";
+import { loginAsDefault, createTestApi, reloadAppPage } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const DATABASE_URL =
@@ -134,17 +134,15 @@ test.describe("Issues", () => {
   });
 
   test("can create a new issue", async ({ page }) => {
-    await preferManualCreateMode(page);
-
     const newIssueButton = page.getByRole("button", { name: "New Issue" }).first();
     await expect(newIssueButton).toBeVisible();
     await newIssueButton.click();
 
     const title = "E2E Created " + Date.now();
-    const titleInput = page.getByRole("textbox", { name: "Issue title" });
+    const titleInput = page.getByRole("textbox", { name: /^Title\b|Issue title/i });
     await expect(titleInput).toBeVisible();
     await titleInput.fill(title);
-    await page.getByRole("button", { name: "Create Issue" }).click();
+    await page.getByRole("button", { name: "Create issue" }).click();
 
     await expect(page.getByText("Issue created")).toBeVisible({ timeout: 10000 });
     await expect(
@@ -154,6 +152,32 @@ test.describe("Issues", () => {
     await page.getByRole("button", { name: "View issue" }).click();
     await page.waitForURL(/\/issues\/[\w-]+/);
     await expect(page.locator("text=Properties")).toBeVisible();
+  });
+
+  test("can create a new issue from description alone with auto-title", async ({ page }) => {
+    const newIssueButton = page.getByRole("button", { name: "New Issue" }).first();
+    await expect(newIssueButton).toBeVisible();
+    await newIssueButton.click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    // Description editor is focused by default when auto-title is supported.
+    const unique = Date.now();
+    const firstSentence = `Auto-title E2E ${unique} checks blank-title submission`;
+    const body = `${firstSentence}. Second sentence must stay verbatim in the saved description.`;
+    const descEditor = dialog.locator('[contenteditable="true"]').nth(1);
+    await descEditor.click();
+    await page.keyboard.type(body);
+
+    await dialog.getByRole("button", { name: "Create issue" }).click();
+
+    await expect(page.getByText("Issue created")).toBeVisible({ timeout: 10000 });
+    await page.getByRole("button", { name: "View issue" }).click();
+    await page.waitForURL(/\/issues\/[\w-]+/);
+    await expect(page.getByText(firstSentence).first()).toBeVisible({ timeout: 10000 });
+    await expect(
+      page.getByText("Second sentence must stay verbatim in the saved description."),
+    ).toBeVisible({ timeout: 10000 });
   });
 
   test("can navigate to issue detail page", async ({ page }) => {
@@ -184,11 +208,9 @@ test.describe("Issues", () => {
   });
 
   test("can dismiss issue creation", async ({ page }) => {
-    await preferManualCreateMode(page);
-
     await page.getByRole("button", { name: "New Issue" }).first().click();
 
-    const titleInput = page.getByRole("textbox", { name: "Issue title" });
+    const titleInput = page.getByRole("textbox", { name: /^Title\b|Issue title/i });
     await expect(titleInput).toBeVisible();
 
     await page.keyboard.press("Escape");
