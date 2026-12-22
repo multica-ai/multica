@@ -135,4 +135,36 @@ describe("useChatFocusRedirect", () => {
     fireEvent.keyDown(inlineTextarea, { key: "ArrowUp", altKey: true });
     expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
   });
+
+  it("does not stop an active run on Escape while a quotation overlay is open, but still stops when only passive markers exist", () => {
+    const handle = makeHandle();
+    const onStop = vi.fn();
+    const { getByTestId } = render(<Harness handle={handle} canStop onStop={onStop} />);
+
+    // Active quotation popup ("Add to reply" or AnnotationComposer) suppresses Esc stop.
+    const composerOverlay = document.createElement("div");
+    composerOverlay.setAttribute("data-reply-annotation-overlay", "chat:sess-1");
+    composerOverlay.setAttribute("data-reply-annotation-role", "composer");
+    document.body.appendChild(composerOverlay);
+    try {
+      fireEvent.keyDown(getByTestId("message-area"), { key: "Escape" });
+      fireEvent.keyDown(getByTestId("message-area"), { key: "a" });
+      expect(onStop).not.toHaveBeenCalled();
+      expect(handle.focusAndInsertText).not.toHaveBeenCalled();
+    } finally {
+      composerOverlay.remove();
+    }
+
+    // Passive numbered marker for an already-saved annotation does NOT block Esc stop.
+    const markerOverlay = document.createElement("div");
+    markerOverlay.setAttribute("data-reply-annotation-overlay", "chat:sess-1");
+    markerOverlay.setAttribute("data-reply-annotation-role", "marker");
+    document.body.appendChild(markerOverlay);
+    try {
+      fireEvent.keyDown(getByTestId("message-area"), { key: "Escape" });
+      expect(onStop).toHaveBeenCalledTimes(1);
+    } finally {
+      markerOverlay.remove();
+    }
+  });
 });

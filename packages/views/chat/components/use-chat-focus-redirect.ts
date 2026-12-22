@@ -27,7 +27,7 @@ function hasOpenOverlay(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(
     document.querySelector(
-      '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [data-slot="popover-content"][data-open], [data-slot="context-menu-content"][data-open]',
+      '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [data-slot="popover-content"][data-open], [data-slot="context-menu-content"][data-open], [data-reply-annotation-role="composer"]',
     ),
   );
 }

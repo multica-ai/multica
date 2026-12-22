@@ -178,7 +178,8 @@ interface ChatMessageListProps {
    */
   quickActionsPendingMessageId?: string | null;
   /** Lets the reader annotate settled assistant replies into the next message. */
-  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
+  annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef"> &
+    Partial<Pick<ChatAnnotations, "isQuoting">>;
   /** The conversation's wakeups: dividers for wakeup turns, receipts inside the replies that made them. */
   wakeups?: ChatWakeup[];
   /** Project workbenches manage promises in the header. Keep their return dividers. */
@@ -366,6 +367,7 @@ export function ChatMessageList({
     }
     virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end" });
   }, []);
+  const isQuoting = Boolean(annotations?.isQuoting);
   const {
     isFollowing,
     isLatched,
@@ -382,6 +384,7 @@ export function ChatMessageList({
     revealKey,
     {
       initialRestored: shouldRestoreSavedScroll,
+      suppressed: isQuoting,
     },
   );
   hasReachedLiveEndRef.current = hasReachedLiveEnd;
@@ -545,8 +548,8 @@ export function ChatMessageList({
     if (!sendScrollNonce || sendScrollNonce === lastProcessedSendNonceRef.current) return;
     lastProcessedSendNonceRef.current = sendScrollNonce;
     engage();
-    pinToLiveEnd();
-  }, [engage, pinToLiveEnd, sendScrollNonce]);
+    runExplicitScroll(pinToLiveEnd);
+  }, [engage, pinToLiveEnd, runExplicitScroll, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
   // retry target lookup for FailureBubble (U4 / MUL-11898).
