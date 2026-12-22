@@ -83,15 +83,18 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
   const draftKey = questionDraftKey(issueId, entry.id);
   const qc = useQueryClient();
   const request = usePendingQuestionRequest(entry.id);
+  // Only watches for timeline updates; the issue page owns fetching.
+  const { dataUpdatedAt } = useQuery({ ...issueTimelineOptions(issueId), enabled: false });
   // Fallback for a close no event reported. While an answer is being saved the
   // server can show the question closed and then reopen it because the agent
-  // did not start, so neither a pending request nor the snapshot its failure
-  // invalidated proves that the question closed.
+  // did not start. So trust "closed" only with no request pending and a settled
+  // timeline, and look again each time the timeline updates.
   useEffect(() => {
     if (!closed || request) return;
-    if (qc.getQueryState(issueKeys.timeline(issueId))?.isInvalidated) return;
+    const timeline = qc.getQueryState(issueKeys.timeline(issueId));
+    if (timeline?.isInvalidated || timeline?.fetchStatus !== "idle") return;
     useQuestionDraftStore.getState().clearCard(draftKey);
-  }, [closed, request, qc, issueId, draftKey]);
+  }, [closed, request, dataUpdatedAt, qc, issueId, draftKey]);
 
   return (
     <>

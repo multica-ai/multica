@@ -17,6 +17,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: { answerCommentQuestion, dismissCommentQuestion, listTimeline },
 }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-id-a" }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Elon" }),
 }));
@@ -161,5 +162,33 @@ describe("question card requests that outlive the card", () => {
     if (away) mount();
     await waitFor(() => expect(checked("All orders")).toBe(true));
     expect(submit().disabled).toBe(false);
+  });
+
+  it("drops the answer once a refresh confirms the question stayed closed after our request failed", async () => {
+    const request = deferred(answerCommentQuestion);
+    mount();
+    fireEvent.click(option("All orders"));
+    fireEvent.click(submit());
+    await waitFor(() => expect(submit().disabled).toBe(true));
+
+    // Someone else answered, the event was missed, and our request fails
+    // without saying so. The refreshed entry equals the cached one.
+    serverEntry = answered;
+    await act(() => qc.refetchQueries({ queryKey: TIMELINE }));
+    await waitFor(() => expect(screen.queryByTestId("agent-question-card")).toBeNull());
+    const refresh = deferred(listTimeline);
+    await request.reject(new Error("network"));
+    // Let the card render the settled request before the refresh lands.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(qc.isMutating()).toBe(0);
+    expect(qc.isFetching()).toBe(1);
+    await refresh.resolve([answered]);
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    // Deleting that answer reopens the question under the same id.
+    serverEntry = open;
+    await act(() => qc.refetchQueries({ queryKey: TIMELINE }));
+    await waitFor(() => expect(screen.queryByTestId("agent-question-card")).not.toBeNull());
+    expect(checked("All orders")).toBe(false);
   });
 });

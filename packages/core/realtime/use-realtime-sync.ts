@@ -126,6 +126,7 @@ import {
   promotePendingChatTask,
   removePendingChatTask,
 } from "../chat/pending";
+import { hasPendingQuestionRequest } from "../issues/mutations";
 import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
 import { resolvePostAuthDestination, useHasOnboarded } from "../paths";
 import type {
@@ -1965,7 +1966,10 @@ export function useRealtimeSync(
       if (!comment?.issue_id) return;
       // The card may be unmounted, and deleting the answer reopens the question
       // under the same id: drop the unsent answer now or it would come back.
-      if (comment.question_answered_at || comment.question_dismissed) {
+      // Any comment update carries these fields (a pin does too), so while our
+      // own request is pending they may not last; its outcome decides instead.
+      const questionClosed = comment.question_answered_at || comment.question_dismissed;
+      if (questionClosed && !hasPendingQuestionRequest(qc, comment.id)) {
         useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
       }
       invalidateTimeline(comment.issue_id);
