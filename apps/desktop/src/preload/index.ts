@@ -277,9 +277,6 @@ const desktopAPI = {
   /** Toggle immersive mode — hide macOS traffic lights for full-screen modals */
   setImmersiveMode: (immersive: boolean) =>
     ipcRenderer.invoke("window:setImmersive", immersive),
-  /** Align macOS traffic lights with the Multica 1.0 merged-top header band. */
-  setV1Chrome: (enabled: boolean) =>
-    ipcRenderer.invoke("window:setV1Chrome", enabled),
   /**
    * Show a native OS notification. The source workspace and either the inbox
    * selector or chat session are round-tripped on click. Main owns focus

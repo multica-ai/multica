@@ -35,8 +35,6 @@ vi.mock("@multica/core/auth", () => ({
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
-  routeIssueDeepLinkPath,
-  setDesktopV1SingleTabMode,
 } from "./navigation";
 import { currentPath, useNavigation } from "@multica/views/navigation";
 import { useTabStore, getActiveTab } from "@/stores/tab-store";
@@ -456,40 +454,5 @@ describe("workspaces shown in another window", () => {
 
     expect(focusWorkspaceWindow).toHaveBeenCalledWith("zebra", undefined);
     expect(useTabStore.getState().activeWorkspaceSlug).toBe("zebra");
-  });
-});
-
-describe("Multica 1.0 single-tab navigation mode", () => {
-  afterEach(() => {
-    setDesktopV1SingleTabMode(false);
-  });
-
-  it("keeps openInNewTab, modifier content links, deep links, and pinned-tab pushes on one session history", () => {
-    setDesktopV1SingleTabMode(true);
-    const getAdapter = renderProvider();
-
-    // Even if a pre-existing tab was pinned in V0, pushing navigates in place.
-    const initialTab = getActiveTab(useTabStore.getState())!;
-    useTabStore.getState().togglePin(initialTab.id);
-
-    act(() => {
-      getAdapter().push("/acme/inbox");
-      getAdapter().openInNewTab!("/acme/agents", "Agents", { activate: false });
-      routeContentLinkPath("/acme/projects", "foreground-tab");
-      routeContentLinkPath("/acme/docs", "background-tab");
-      routeIssueDeepLinkPath("/acme/issues/MUL-99");
-    });
-
-    const group = acmeGroup();
-    expect(group.tabs).toHaveLength(1);
-    expect(getActiveTab(useTabStore.getState())?.url).toBe("/acme/issues/MUL-99");
-    expect(getActiveTab(useTabStore.getState())?.history.stack).toEqual([
-      "/acme/issues",
-      "/acme/inbox",
-      "/acme/agents",
-      "/acme/projects",
-      "/acme/docs",
-      "/acme/issues/MUL-99",
-    ]);
   });
 });

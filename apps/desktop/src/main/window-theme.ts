@@ -42,10 +42,6 @@ export const WINDOW_TITLE_BAR_HEIGHTS = {
 export const MACOS_TRAFFIC_LIGHT_POSITIONS = {
   main: { x: 16, y: 13 },
   issue: { x: 16, y: 17 },
-  // Multica 1.0 (1A merged-top): fits cleanly inside the 72px collapsed icon
-  // rail (x=12..64, leaving 8px before the inset canvas) and centres vertically
-  // inside the 40px top chrome band (y=14..26, midY=20px).
-  v1: { x: 12, y: 14 },
 } as const;
 
 export function themePreferencesPath(userDataPath: string): string {

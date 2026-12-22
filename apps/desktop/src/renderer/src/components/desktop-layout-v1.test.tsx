@@ -13,7 +13,6 @@ const state = vi.hoisted(() => ({
   os: "macos" as "macos" | "windows" | "linux",
   fullScreen: false,
   navPush: vi.fn(),
-  singleTabModeCalls: [] as boolean[],
   menuHandler: null as ((cmd: AppMenuCommand) => void) | null,
   chat: {
     floatingChatEnabled: true,
@@ -48,12 +47,6 @@ vi.mock("@/hooks/use-tab-history", () => ({
 vi.mock("@/platform/navigation", () => ({
   DesktopNavigationProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   routeContentLinkPath: vi.fn(),
-}));
-
-vi.mock("@/platform/v1-navigation-mode", () => ({
-  setDesktopV1SingleTabMode: (enabled: boolean) => {
-    state.singleTabModeCalls.push(enabled);
-  },
 }));
 
 vi.mock("@multica/core/paths", async (importOriginal) => {
@@ -116,24 +109,20 @@ vi.mock("@multica/views/layout", () => ({
   V1DocsTreeColumn: () => null,
   useV1DocsTreeVisible: () => false,
   V1Sidebar: ({
-    topBarSlot,
-    collapsedWidthClass,
+    flushTop,
+    showCollapseButton,
   }: {
-    topBarSlot?: ReactNode;
-    collapsedWidthClass?: string;
+    flushTop?: boolean;
+    showCollapseButton?: boolean;
   }) => {
-    const { open, toggleSidebar } = useSidebar();
+    const { open } = useSidebar();
     return (
       <aside
         data-testid="v1-sidebar"
         data-state={open ? "expanded" : "collapsed"}
-        data-collapsed-width={collapsedWidthClass}
-      >
-        {topBarSlot}
-        <button type="button" data-sidebar="trigger" onClick={toggleSidebar}>
-          Toggle
-        </button>
-      </aside>
+        data-flush-top={flushTop ? "true" : "false"}
+        data-show-collapse-button={showCollapseButton === false ? "false" : "true"}
+      />
     );
   },
   V1CompactNavSheet: () => null,
@@ -150,7 +139,11 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
-vi.mock("./tab-bar", () => ({ TabBar: () => <div data-testid="tab-bar" /> }));
+vi.mock("./tab-bar", () => ({
+  TabBar: ({ v1 }: { v1?: boolean }) => (
+    <div data-testid="tab-bar" data-v1={v1 ? "true" : "false"} />
+  ),
+}));
 vi.mock("./tab-content", () => ({ TabContent: () => <div data-testid="tab-content" /> }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
 vi.mock("./daemon-panel", () => ({ DaemonPanel: () => null }));
@@ -184,7 +177,6 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     state.os = "macos";
     state.fullScreen = false;
     state.navPush.mockReset();
-    state.singleTabModeCalls = [];
     state.menuHandler = null;
     useTabStore.getState().reset();
     useTabStore.getState().switchWorkspace("acme");
@@ -209,87 +201,67 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     });
   });
 
-  it("removes tab bar, bottom bar, and floating chat, keeps merged-top my-2 across expand/collapse, and uses unified V1Sidebar toggle", () => {
+  it("restores top TabBar and multi-tab chrome while removing AppRail, bottom bar, and floating chat, and keeps unified V1Sidebar below", () => {
     const { container, queryByTestId, getByTestId } = renderDesktopShell();
 
     expect(getByTestId("v1-sidebar")).toBeInTheDocument();
-    expect(getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[72px]");
+    expect(getByTestId("v1-sidebar")).toHaveAttribute("data-flush-top", "true");
+    expect(getByTestId("v1-sidebar")).toHaveAttribute("data-show-collapse-button", "false");
     expect(queryByTestId("app-rail")).toBeNull();
-    expect(queryByTestId("tab-bar")).toBeNull();
-    expect(container.querySelector('[data-slot="main-top-bar"]')).toBeNull();
+    expect(getByTestId("tab-bar")).toHaveAttribute("data-v1", "true");
+    expect(container.querySelector('[data-slot="main-top-bar"]')).not.toBeNull();
     expect(queryByTestId("app-bottom-bar")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
-    expect(state.singleTabModeCalls.at(-1)).toBe(true);
 
-    // Unified V1Sidebar owns the toggle on Desktop (>= 901px); no separate WindowToolbar
-    // and MainCanvas stays merged flush to top (`my-2`) with drag-only PageHeader.
-    expect(container.querySelector('[data-slot="window-toolbar"]')).toBeNull();
-    expect(container.querySelector('[data-slot="v1-desktop-top-bar"]')).not.toBeNull();
-    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
-    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
+    const topLeft = container.querySelector('[data-slot="desktop-v1-top-left"]') as HTMLElement;
+    expect(topLeft).not.toBeNull();
+    expect(topLeft.style.width).toBe("var(--sidebar-live-width, var(--sidebar-width))");
 
-    // Collapsing V1Sidebar switches it into the compact icon rail while MainCanvas stays
-    // merged to top (`my-2`) with zero wasted top bar.
-    const trigger = container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement;
+    // SidebarTrigger lives in DesktopV1TopBar beside Back/Forward and toggles V1Sidebar cleanly.
+    const trigger = topLeft.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
     act(() => {
       fireEvent.click(trigger);
     });
     expect(getByTestId("v1-sidebar")).toHaveAttribute("data-state", "collapsed");
-    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
-    expect(container.querySelector('[data-slot="main-canvas"]')?.className).not.toContain("mt-10");
-    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
+    expect(topLeft.style.width).toBe("188px");
+    expect(container.querySelector('[data-slot="main-top-bar"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mb-2");
   });
 
-  it("reserves top-right caption clearance on Windows titleBarOverlay across expand/collapse and keeps my-2 on Linux and macOS fullscreen", () => {
+  it("reserves top-right caption clearance on the top TabBar on Windows titleBarOverlay and adapts leading inset on Linux/fullscreen", () => {
     state.os = "windows";
     const win = renderDesktopShell();
-    expect(win.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
     expect(
-      win.container.querySelector('[data-slot="main-canvas"]'),
-    ).toHaveAttribute("data-v1-titlebar-overlay", "true");
-    // When collapsed on Windows, canvas remains merged-top so overlay clearance stays active.
-    act(() => {
-      fireEvent.click(win.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
-    });
-    expect(
-      win.container.querySelector('[data-slot="main-canvas"]'),
-    ).toHaveAttribute("data-v1-titlebar-overlay", "true");
-    expect(win.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
+      win.container.querySelector('[data-slot="main-top-bar"]'),
+    ).toHaveAttribute("data-titlebar-overlay", "true");
     win.unmount();
 
-    // Linux: 52px collapsed icon rail, canvas stays my-2
     state.os = "linux";
     const linux = renderDesktopShell();
-    expect(linux.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
-    expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
-    act(() => {
-      fireEvent.click(linux.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
-    });
-    expect(linux.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
+    expect(
+      linux.container.querySelector('[data-slot="main-top-bar"]'),
+    ).not.toHaveAttribute("data-titlebar-overlay");
     linux.unmount();
 
-    // macOS Fullscreen: no traffic lights, so 52px collapsed icon rail and my-2
     state.os = "macos";
     state.fullScreen = true;
     const fs = renderDesktopShell();
-    expect(fs.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
-    act(() => {
-      fireEvent.click(fs.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
-    });
-    expect(fs.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
+    expect(
+      (fs.container.querySelector('[data-slot="desktop-v1-top-left"]') as HTMLElement | null)?.style
+        .paddingLeft,
+    ).toBe("12px");
   });
 
-  it("suppresses invisible tab menu commands and routes desktop chat commands to the visible Chat page", () => {
+  it("supports native new-tab / reopen-closed-tab menu commands and routes desktop chat commands to the visible Chat page", () => {
     renderDesktopShell();
     expect(state.menuHandler).not.toBeNull();
 
     const tabsBefore = useTabStore.getState().byWorkspace.acme.tabs.length;
     act(() => {
       state.menuHandler!("new-tab");
-      state.menuHandler!("reopen-closed-tab");
     });
-    expect(useTabStore.getState().byWorkspace.acme.tabs.length).toBe(tabsBefore);
+    expect(useTabStore.getState().byWorkspace.acme.tabs.length).toBe(tabsBefore + 1);
 
     act(() => {
       state.menuHandler!("toggle-chat");

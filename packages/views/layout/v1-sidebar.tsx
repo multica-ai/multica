@@ -1116,10 +1116,12 @@ function V1WorkspaceSidebarContent({
  * workspace mark into the same `SidebarTrigger` (`PanelLeftIcon`) to expand back.
  */
 function V1CollapsedRailContent({
-  topSlot,
+  flushTop = false,
+  showCollapseButton = true,
   footerSlot,
 }: {
-  topSlot?: ReactNode;
+  flushTop?: boolean;
+  showCollapseButton?: boolean;
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
@@ -1205,46 +1207,52 @@ function V1CollapsedRailContent({
     <div
       className={cn(
         "group/rail flex h-full w-full flex-col items-center overflow-hidden bg-app-shell select-none",
-        !topSlot && "pt-2",
+        flushTop ? "pt-0.5" : "pt-2",
       )}
     >
-      {topSlot}
-
-      {/* Top header: workspace mark cross-fades to SidebarTrigger on hover/focus */}
+      {/* Top header: on Web, workspace mark cross-fades to SidebarTrigger on hover;
+          on Desktop (where the top bar already hosts SidebarTrigger), keep the
+          workspace switcher tile directly interactive without duplicating the toggle. */}
       <div className="flex flex-col items-center gap-2 pt-1 pb-2">
-        <div className="group/rail-head relative flex size-8 items-center justify-center">
-          {workspace && !inSettingsMode ? (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none group-hover/rail:opacity-0 group-focus-within/rail-head:opacity-0"
-            >
-              <WorkspaceAvatar
-                name={workspace.name}
-                avatarUrl={workspace.avatar_url}
-                size="sm"
-                radius="md"
-                className="border-surface-border bg-surface-raised text-foreground"
-              />
-            </span>
-          ) : null}
-          <SidebarTrigger
-            className={cn(
-              "absolute inset-0 size-8 text-muted-foreground transition-opacity duration-150 hover:bg-sidebar-accent/70 hover:text-foreground motion-reduce:transition-none",
-              workspace && !inSettingsMode
-                ? "opacity-0 group-hover/rail:opacity-100 group-focus-within/rail-head:opacity-100"
-                : "opacity-100",
-            )}
-            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-            onClick={
-              shell
-                ? (event) => {
-                    event.preventDefault();
-                    shell.toggleNav();
-                  }
-                : undefined
-            }
-          />
-        </div>
+        {showCollapseButton ? (
+          <div className="group/rail-head relative flex size-8 items-center justify-center">
+            {workspace && !inSettingsMode ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none group-hover/rail:opacity-0 group-focus-within/rail-head:opacity-0"
+              >
+                <WorkspaceAvatar
+                  name={workspace.name}
+                  avatarUrl={workspace.avatar_url}
+                  size="sm"
+                  radius="md"
+                  className="border-surface-border bg-surface-raised text-foreground"
+                />
+              </span>
+            ) : null}
+            <SidebarTrigger
+              className={cn(
+                "absolute inset-0 size-8 text-muted-foreground transition-opacity duration-150 hover:bg-sidebar-accent/70 hover:text-foreground motion-reduce:transition-none",
+                workspace && !inSettingsMode
+                  ? "opacity-0 group-hover/rail:opacity-100 group-focus-within/rail-head:opacity-100"
+                  : "opacity-100",
+              )}
+              shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+              onClick={
+                shell
+                  ? (event) => {
+                      event.preventDefault();
+                      shell.toggleNav();
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        ) : workspace ? (
+          <div className="flex size-8 items-center justify-center">
+            <RailWorkspaces variant="tile" />
+          </div>
+        ) : null}
 
         <TooltipHint
           label={t(($) => $.v1.search_placeholder)}
@@ -1449,11 +1457,11 @@ function V1CollapsedRailContent({
 }
 
 function V1SidebarBody({
-  topBarSlot,
+  flushTop = false,
   footerSlot,
   showCollapseButton,
 }: {
-  topBarSlot?: ReactNode;
+  flushTop?: boolean;
   footerSlot?: ReactNode;
   showCollapseButton: boolean;
 }) {
@@ -1484,10 +1492,9 @@ function V1SidebarBody({
     <div
       className={cn(
         "flex h-full w-full flex-col overflow-hidden bg-app-shell select-none",
-        !topBarSlot && "pt-2",
+        flushTop ? "pt-0.5" : "pt-2",
       )}
     >
-      {topBarSlot}
       {reduceMotion ? (
         panel
       ) : (
@@ -1508,22 +1515,21 @@ function V1SidebarBody({
 /**
  * Single collapsible Multica 1.0 sidebar (replaces AppRail + SpacePanel).
  * Sits directly on the outer `bg-app-shell` beside the rounded inset canvas,
- * resizes smoothly via `PanelResizeHandle`, collapses into a compact icon rail
- * identically on Web and Desktop, and transforms in place into the Settings
- * sidebar when viewing Settings, Runtimes, Skills, Apps, or Usage.
+ * resizes smoothly via `PanelResizeHandle`, collapses into a 52px compact icon
+ * rail identically on Web and Desktop, and transforms in place into the
+ * Settings sidebar when viewing Settings, Runtimes, Skills, Apps, or Usage.
  */
 export function V1Sidebar({
-  topBarSlot,
-  railTopSlot,
+  flushTop = false,
+  showCollapseButton = true,
   footerSlot,
-  collapsedWidthClass = "w-[52px]",
   className,
 }: {
-  topBarSlot?: ReactNode;
-  railTopSlot?: ReactNode;
+  /** Omit extra top inset when sitting beneath Desktop's 40px tab bar. */
+  flushTop?: boolean;
+  /** Hide the in-sidebar SidebarTrigger when Desktop's top bar hosts it. */
+  showCollapseButton?: boolean;
   footerSlot?: ReactNode;
-  /** Width of the compact collapsed icon rail (default 52px; 72px on macOS windowed Desktop for traffic lights). */
-  collapsedWidthClass?: string;
   className?: string;
 }) {
   const { open, isCompact, toggleSidebar } = useSidebar();
@@ -1546,7 +1552,7 @@ export function V1Sidebar({
         data-state={open ? "expanded" : "collapsed"}
         className={cn(
           "relative hidden h-full shrink-0 justify-start overflow-hidden bg-app-shell transition-[width] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none min-[901px]:flex",
-          open ? "w-(--sidebar-width)" : collapsedWidthClass,
+          open ? "w-(--sidebar-width)" : "w-[52px]",
           className,
         )}
       >
@@ -1559,9 +1565,9 @@ export function V1Sidebar({
           )}
         >
           <V1SidebarBody
-            topBarSlot={topBarSlot}
+            flushTop={flushTop}
             footerSlot={footerSlot}
-            showCollapseButton
+            showCollapseButton={showCollapseButton}
           />
         </div>
         <div
@@ -1572,7 +1578,11 @@ export function V1Sidebar({
             !open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
           )}
         >
-          <V1CollapsedRailContent topSlot={railTopSlot} footerSlot={footerSlot} />
+          <V1CollapsedRailContent
+            flushTop={flushTop}
+            showCollapseButton={showCollapseButton}
+            footerSlot={footerSlot}
+          />
         </div>
       </aside>
       {open ? (
@@ -1586,10 +1596,8 @@ export function V1Sidebar({
 
 /** Single-column drawer version of V1Sidebar for narrow/mobile viewports (<= 900px). */
 export function V1CompactNavSheet({
-  topBarSlot,
   footerSlot,
 }: {
-  topBarSlot?: ReactNode;
   footerSlot?: ReactNode;
 } = {}) {
   const { t } = useT("layout");
@@ -1629,7 +1637,6 @@ export function V1CompactNavSheet({
         </SheetHeader>
         {onDocs ? (
           <div className="flex h-full min-h-0 flex-1 flex-col">
-            {topBarSlot}
             <div className="shrink-0 px-2.5 pt-2 pb-1.5">
               <div
                 role="tablist"
@@ -1672,13 +1679,12 @@ export function V1CompactNavSheet({
                 <DocTree />
               </div>
             ) : (
-              <V1SidebarBody showCollapseButton={!topBarSlot} footerSlot={footerSlot} />
+              <V1SidebarBody showCollapseButton footerSlot={footerSlot} />
             )}
           </div>
         ) : (
           <V1SidebarBody
-            topBarSlot={topBarSlot}
-            showCollapseButton={!topBarSlot}
+            showCollapseButton
             footerSlot={footerSlot}
           />
         )}

@@ -79,6 +79,13 @@ export function PanelResizeHandle({
       const startX = e.clientX;
       const startWidth = clamp(panel.getBoundingClientRect().width);
       let latestWidth = startWidth;
+      const wrapper =
+        width === "nav"
+          ? panel.closest<HTMLElement>('[data-slot="sidebar-wrapper"]')
+          : null;
+      const liveConsumers = wrapper
+        ? Array.from(wrapper.querySelectorAll<HTMLElement>("[data-sidebar-resize-consumer]"))
+        : [];
       document.documentElement.setAttribute("data-sidebar-resizing", "true");
 
       const finish = (mode: "commit" | "cancel") => {
@@ -89,6 +96,9 @@ export function PanelResizeHandle({
         document.documentElement.removeAttribute("data-sidebar-resizing");
         if (mode === "commit" && draggedRef.current) commit(latestWidth);
         panel.style.removeProperty(variable);
+        for (const consumer of liveConsumers) {
+          consumer.style.removeProperty("--sidebar-live-width");
+        }
         cancelRef.current = null;
         if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture?.(pointerId);
       };
@@ -101,6 +111,9 @@ export function PanelResizeHandle({
         if (next === latestWidth) return;
         latestWidth = next;
         panel.style.setProperty(variable, `${next}px`);
+        for (const consumer of liveConsumers) {
+          consumer.style.setProperty("--sidebar-live-width", `${next}px`);
+        }
       };
       const onUp = (event: PointerEvent) => {
         if (event.pointerId === pointerId) finish("commit");

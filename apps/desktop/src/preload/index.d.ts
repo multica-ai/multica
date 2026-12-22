@@ -105,8 +105,6 @@ interface DesktopAPI {
   downloadURL: (url: string) => Promise<void>;
   /** Hide macOS traffic lights for full-screen modals; restore when false. */
   setImmersiveMode: (immersive: boolean) => Promise<void>;
-  /** Align macOS traffic lights with the Multica 1.0 merged-top header band. */
-  setV1Chrome?: (enabled: boolean) => Promise<void>;
   /** Show a native OS notification for an inbox item or chat reply. */
   showNotification: (payload: {
     slug: string;

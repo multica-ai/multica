@@ -146,6 +146,7 @@ function SortableTabItem({
   canCloseRight,
   isNew,
   shouldReduceMotion,
+  v1 = false,
 }: {
   tab: Tab;
   isActive: boolean;
@@ -159,6 +160,7 @@ function SortableTabItem({
   canCloseRight: boolean;
   isNew: boolean;
   shouldReduceMotion: boolean;
+  v1?: boolean;
 }) {
   const { t } = useT("settings");
   const setActiveTab = useTabStore((s) => s.setActiveTab);
@@ -424,14 +426,16 @@ function SortableTabItem({
         transition={{ duration: isEntering ? 0.18 : 0, ease: TAB_ENTRY_EASE }}
         onAnimationComplete={() => setIsEntering(false)}
       >
-        {/* Every tab sits quietly in the shell title bar as a borderless tonal
-            pill so it never stacks a second framed box above the canvas hairline. */}
+        {/* V1 lifts the active tab into a crisp canvas-matched surface pill flush
+            with MainCanvas; legacy shell keeps the borderless tonal pill. */}
         <span
           aria-hidden
           className={cn(
             "pointer-events-none absolute inset-x-0 inset-y-1.5 rounded-lg transition-[background-color,opacity] duration-150 ease-ui-out motion-reduce:transition-none",
             isActive
-              ? "bg-sidebar-accent"
+              ? v1
+                ? "bg-page-canvas shadow-surface ring-hairline ring-page-border"
+                : "bg-sidebar-accent"
               : "bg-transparent group-hover/tab:bg-sidebar-accent/55",
             isDragging && "opacity-60",
           )}
@@ -644,7 +648,7 @@ function NewTabButton() {
   );
 }
 
-export function TabBar() {
+export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
   const group = useActiveGroup();
   const moveTab = useTabStore((s) => s.moveTab);
   const activeWorkspaceSlug = useTabStore((s) => s.activeWorkspaceSlug);
@@ -754,7 +758,12 @@ export function TabBar() {
   };
 
   return (
-    <div className="flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1.5 px-2">
+    <div
+      className={cn(
+        "flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1.5",
+        v1 ? "pl-0 pr-2" : "px-2",
+      )}
+    >
       <div className="relative flex h-full min-w-0 flex-1 items-center">
         <DndContext
           sensors={sensors}
@@ -786,6 +795,7 @@ export function TabBar() {
                       )}
                       isNew={addedTabIdSet.has(tab.id)}
                       shouldReduceMotion={shouldReduceMotion}
+                      v1={v1}
                     />,
                   ];
                   if (tab.pinned && index === pinnedCount - 1 && unpinnedCount > 0) {

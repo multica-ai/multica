@@ -34,7 +34,6 @@ import { installNavigationGestures } from "./navigation-gestures";
 import { installNavigationGuard } from "./navigation-guard";
 import { installWindowForegroundEvents, windowForeground } from "./window-foreground";
 import {
-  MACOS_TRAFFIC_LIGHT_POSITIONS,
   createWindowChromeOptions,
   installWindowFullScreenEvents,
   loadThemeMode,
@@ -1190,21 +1189,6 @@ if (!gotTheLock) {
           window,
           issueWindows.has(window) ? "issue" : "main",
           isWindowDark(),
-        );
-      }
-    });
-
-    // Sync macOS traffic-light vertical alignment for Multica 1.0 merged-top
-    // layout (y=25 centers traffic lights inside the y=8..56 page header band)
-    // vs legacy 40px tab bar (y=13).
-    ipcMain.handle("window:setV1Chrome", (event, enabled: boolean) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      if (!window || window.isDestroyed() || issueWindows.has(window)) return;
-      if (process.platform === "darwin") {
-        window.setWindowButtonPosition(
-          enabled
-            ? MACOS_TRAFFIC_LIGHT_POSITIONS.v1
-            : MACOS_TRAFFIC_LIGHT_POSITIONS.main,
         );
       }
     });
