@@ -69,8 +69,8 @@ func TestStartHermesTaskGatewayRepair(t *testing.T) {
 	// The repair must not inherit a host-level flag; the fake records what it sees.
 	t.Setenv("HERMES_DISABLE_LAZY_INSTALLS", "")
 	const hint = "hermes: no dependency environment is committed for this install; run `hermes pm repair`"
-	const gateway = "wrapped --profile default gateway run --quiet --external-supervisor lazy=1\n"
-	const repair = "wrapped --profile default pm repair lazy=\n"
+	const gateway = "wrapped gateway run --quiet --external-supervisor lazy=1\n"
+	const repair = "wrapped pm repair lazy=\n"
 	for _, tc := range []struct {
 		name, stderr, repair, want string
 		wantErr                    bool
@@ -81,7 +81,7 @@ func TestStartHermesTaskGatewayRepair(t *testing.T) {
 		{name: "other failure", stderr: "hermes: config error", wantErr: true, want: gateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home, tools := t.TempDir(), t.TempDir()
+			home, tools := testHermesGatewayProfile(t), t.TempDir()
 			path, record := filepath.Join(tools, "hermes"), filepath.Join(tools, "invocation")
 			writeTestExecutable(t, path, []byte(`#!/bin/sh
 echo "$* lazy=${HERMES_DISABLE_LAZY_INSTALLS-}" >> "$RECORD"
@@ -119,8 +119,17 @@ exec sleep 60
 	}
 }
 
+func testHermesGatewayProfile(t *testing.T) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "profiles", "reviewer")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
 func TestStopHermesTaskGateway(t *testing.T) {
-	home, tools := t.TempDir(), t.TempDir()
+	home, tools := testHermesGatewayProfile(t), t.TempDir()
 	record := filepath.Join(tools, "invocation")
 	path := filepath.Join(tools, "hermes")
 	writeTestExecutable(t, path, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" \"$HERMES_HOME\" > \"$RECORD\"\n"))
@@ -142,7 +151,7 @@ func TestStopHermesTaskGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "wrapped\n--profile\ndefault\ngateway\nstop\n--yes\n" + home + "\n"; string(got) != want {
+	if want := "wrapped\ngateway\nstop\n--yes\n" + home + "\n"; string(got) != want {
 		t.Fatalf("cleanup invocation = %q, want %q", got, want)
 	}
 }

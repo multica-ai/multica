@@ -50,11 +50,32 @@ func hermesMemoryProvider(t *testing.T, configPath string) (string, bool) {
 	return *parsed.Memory.Provider, true
 }
 
+func TestHermesRootAuthWithoutSymlinkNeverCopiesRotatingGrant(t *testing.T) {
+	auth := filepath.Join(t.TempDir(), "auth.json")
+	dst := filepath.Join(t.TempDir(), "auth.json")
+	denied := func(string, string) error { return os.ErrPermission }
+	if err := linkHermesRootAuth(auth, dst, denied); err != nil {
+		t.Fatalf("absent root store should need no link: %v", err)
+	}
+	for _, token := range []string{"initial", "rotated"} {
+		if err := writeFileAtomic(auth, []byte(`{"refresh_token":"`+token+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := linkHermesRootAuth(auth, dst, denied); !os.IsPermission(err) {
+			t.Fatalf("expected symlink denial, got %v", err)
+		}
+		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+			t.Fatal("left a detached root auth snapshot")
+		}
+	}
+}
+
 func TestHermesNamedProfileInheritsRootCodexOAuth(t *testing.T) {
+	requireSymlinks(t)
 	root := t.TempDir()
 	profile := filepath.Join(root, "profiles", "reviewer")
 	const local = `{"providers":{"other":{}}}`
-	const oauth = `{"providers":{"openai-codex":{"tokens":{"access_token":"fixture"}}}}`
+	oauth := `{"providers":{"openai-codex":{"tokens":{"access_token":"fixture"}}}}`
 	mustWrite(t, filepath.Join(profile, "auth.json"), local)
 	mustWrite(t, filepath.Join(root, "auth.json"), oauth)
 	task := filepath.Join(t.TempDir(), "hermes-home")
@@ -79,6 +100,15 @@ func TestHermesNamedProfileInheritsRootCodexOAuth(t *testing.T) {
 			}
 		}
 		if session != "" {
+			// Simulate Hermes replacing the resolved grant, then re-prepare.
+			target, err := filepath.EvalSymlinks(filepath.Join(fallback, "auth.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			oauth = strings.ReplaceAll(oauth, "fixture", "rotated")
+			if err := writeFileAtomic(target, []byte(oauth), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			mustWrite(t, filepath.Join(mount.Home, "state.db"), "history")
 			if got, err := os.ReadFile(filepath.Join(store, "state.db")); err != nil || string(got) != "history" {
 				t.Fatalf("conversation state not in store: %v", err)
