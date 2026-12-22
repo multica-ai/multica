@@ -234,6 +234,16 @@ A cache is removed only when all three hold: no workspace or project references 
 
 Repositories can also declare gitignored dependency directories in `.multica/worktree.toml` (`cow`, `shared`, and optional `copy_budget`) or `.worktreeinclude` so new worktrees reuse heavy caches without reinstalling from scratch. `cow` entries clone via copy-on-write (APFS `clonefile` on macOS, `FICLONE` on Linux Btrfs/XFS) with a budget-bounded fallback copy (`2 GiB` / `50,000` entries by default); `shared` entries link via symlinks (or Windows directory junctions) that are safely unlinked before worktree cleanup. Only repository-relative, gitignored, untracked paths are materialized.
 
+### Processes a run starts [#run-processes]
+
+When a run ends, the daemon stops every process the run started, including processes detached with `&`, `nohup`, or `setsid` and commands a tool started in a process group of its own. They get `SIGTERM` and two seconds to exit before `SIGKILL`; a cancelled or timed-out run skips the two seconds. The run's result does not change. A process still running after ten seconds is logged and stopped again at the next daemon start. On Windows, the Job Object each run starts in already ends all of its processes.
+
+To keep a dev server or another service running after the run, declare it in `.multica/environments.toml` and start it with `multica env start`. The daemon supervises it outside the run; see [Environments](/environments).
+
+A Claude Code or Codex process kept warm for the next run outlives the run. When the daemon keeps it, it stops what the run left behind and leaves the process's own children, such as MCP servers, running until the process exits. ACP terminals that an agent never released are stopped when its session ends.
+
+On Linux and macOS, the daemon recognizes a run's processes by the runtime's process group and by a `MULTICA_RUN_SCOPE` value they inherit. macOS hides the environment of its own programs, such as `/bin/sh` and `sleep`, so there the daemon also follows the processes a run starts as they start. A process can still escape if it leaves the process group and clears its environment, or, on macOS, if it is a system program whose parent exits before the daemon sees it. To stop only the runtime's process group, as earlier versions did, set `MULTICA_AGENT_PROCESS_CLEANUP=group` for the daemon.
+
 ### Sessions, memory, and temporary directories
 
 | Data | Location | Retention |
