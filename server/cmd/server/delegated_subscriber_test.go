@@ -48,13 +48,22 @@ func createAgentTaskWithOriginator(t *testing.T, agentID, runtimeID string, orig
 // work, only that the run carries one.
 func createAgentTaskInChain(t *testing.T, agentID, runtimeID string, originator pgtype.UUID, source string, delegatedFrom pgtype.UUID) pgtype.UUID {
 	t.Helper()
-	return util.MustParseUUID(workspaceFixture(t).Task(t, agentID, testutil.Cols{
+	return createAgentTaskWithEvidence(t, agentID, runtimeID, originator, source, "", delegatedFrom)
+}
+
+func createAgentTaskWithEvidence(t *testing.T, agentID, runtimeID string, originator pgtype.UUID, source, evidenceKind string, delegatedFrom pgtype.UUID) pgtype.UUID {
+	t.Helper()
+	cols := testutil.Cols{
 		"runtime_id":             runtimeID,
 		"originator_user_id":     originator,
 		"accountable_user_id":    originator,
 		"originator_source":      source,
 		"delegated_from_task_id": delegatedFrom,
-	}))
+	}
+	if evidenceKind != "" {
+		cols["trigger_evidence_kind"] = evidenceKind
+	}
+	return util.MustParseUUID(workspaceFixture(t).Task(t, agentID, cols))
 }
 
 // workspaceFixture builds rows in the suite's own workspace. Every row it
@@ -251,6 +260,95 @@ func TestDelegatedSubscribe_ChainRootDecidesBelowTheFirstHop(t *testing.T) {
 	}
 }
 
+// TestDelegatedSubscribe_IssueWakeupFollowsSourceLineage pins the interaction
+// between issue wakeups and MUL-7051. CreateWakeupTask stamps issue_wakeup runs
+// with originator_source='trigger_owner', trigger_evidence_kind='issue_wakeup',
+// and delegated_from_task_id=source_task_id. An agent-registered wakeup
+// continues the run that scheduled it, so the lineage walk must step across
+// issue_wakeup hops to resolve the real chain root — subscribing the requester
+// when the wakeup came from a direct_human chain while still excluding
+// autopilot-rooted wakeups and trigger_owner rows without a direct_human root.
+func TestDelegatedSubscribe_IssueWakeupFollowsSourceLineage(t *testing.T) {
+	queries := db.New(testPool)
+	bus := events.New()
+	registerSubscriberListeners(bus, testPool)
+
+	agentID, runtimeID := firstFixtureAgent(t)
+	human := util.MustParseUUID(testUserID)
+
+	for _, tc := range []struct {
+		name   string
+		origin func(t *testing.T) pgtype.UUID
+		want   bool
+	}{
+		{
+			name: "human-rooted issue wakeup subscribes requester",
+			origin: func(t *testing.T) pgtype.UUID {
+				root := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+				return createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", root)
+			},
+			want: true,
+		},
+		{
+			name: "human-rooted issue wakeup followed by delegation hop",
+			origin: func(t *testing.T) pgtype.UUID {
+				root := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+				wakeup := createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", root)
+				return createAgentTaskInChain(t, agentID, runtimeID, human, "delegation", wakeup)
+			},
+			want: true,
+		},
+		{
+			name: "chained issue wakeups rooted at direct_human",
+			origin: func(t *testing.T) pgtype.UUID {
+				root := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+				first := createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", root)
+				return createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", first)
+			},
+			want: true,
+		},
+		{
+			name: "autopilot-rooted issue wakeup stays unsubscribed",
+			origin: func(t *testing.T) pgtype.UUID {
+				autopilot := createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "autopilot_run", pgtype.UUID{})
+				hop := createAgentTaskInChain(t, agentID, runtimeID, human, "delegation", autopilot)
+				return createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", hop)
+			},
+			want: false,
+		},
+		{
+			name: "issue wakeup without source task stays unsubscribed",
+			origin: func(t *testing.T) pgtype.UUID {
+				return createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "issue_wakeup", pgtype.UUID{})
+			},
+			want: false,
+		},
+		{
+			name: "non-wakeup trigger_owner with delegated_from stays unsubscribed",
+			origin: func(t *testing.T) pgtype.UUID {
+				root := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+				return createAgentTaskWithEvidence(t, agentID, runtimeID, human, "trigger_owner", "autopilot_run", root)
+			},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueID := createAgentOriginIssue(t, agentID, "agent_create", tc.origin(t), pgtype.UUID{})
+
+			publishAgentIssueCreated(bus, issueID, agentID)
+
+			if got := isSubscribed(t, queries, issueID, "member", testUserID); got != tc.want {
+				t.Fatalf("subscribed = %v, want %v", got, tc.want)
+			}
+			if tc.want {
+				if reason := subscriberReason(t, queries, issueID, "member", testUserID); reason != "delegated" {
+					t.Fatalf("reason = %q, want delegated", reason)
+				}
+			}
+		})
+	}
+}
+
 // TestDelegatedSubscribe_LineageWalkStopsAt32Hops pins the one place the fix is
 // not exact. Resolving WHO the human is has no depth limit — the originator is
 // copied onto every run — but proving the chain BEGAN with them means walking to
@@ -345,6 +443,13 @@ func TestDelegatedSubscribe_ForeignLineageResolvesNobody(t *testing.T) {
 			origin: func() pgtype.UUID {
 				return createAgentTaskInChain(t, agentID, runtimeID,
 					util.MustParseUUID(testUserID), "delegation", foreignRoot)
+			},
+		},
+		{
+			name: "a local issue wakeup claims a foreign parent",
+			origin: func() pgtype.UUID {
+				return createAgentTaskWithEvidence(t, agentID, runtimeID,
+					util.MustParseUUID(testUserID), "trigger_owner", "issue_wakeup", foreignRoot)
 			},
 		},
 	} {

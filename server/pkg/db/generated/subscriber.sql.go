@@ -172,7 +172,8 @@ func (q *Queries) DeleteSubscriptionsByMember(ctx context.Context, arg DeleteSub
 
 const getDelegatedSubscriptionFacts = `-- name: GetDelegatedSubscriptionFacts :one
 WITH RECURSIVE lineage AS (
-    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id, 0 AS depth
+    SELECT atq.id, atq.originator_user_id, atq.originator_source,
+           atq.trigger_evidence_kind, atq.delegated_from_task_id, 0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
     WHERE atq.id = $1 AND a.workspace_id = $2
@@ -180,11 +181,17 @@ WITH RECURSIVE lineage AS (
     UNION ALL
 
     SELECT parent.id, parent.originator_user_id, parent.originator_source,
-           parent.delegated_from_task_id, child.depth + 1
+           parent.trigger_evidence_kind, parent.delegated_from_task_id, child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
-    WHERE child.originator_source IN ('delegation', 'comment_source')
+    WHERE (
+            child.originator_source IN ('delegation', 'comment_source')
+            OR (
+                child.originator_source = 'trigger_owner'
+                AND child.trigger_evidence_kind = 'issue_wakeup'
+            )
+          )
       AND parent_agent.workspace_id = $2
       AND child.depth < 32
 ),
@@ -223,10 +230,17 @@ type GetDelegatedSubscriptionFactsRow struct {
 // rule into "subscribe whoever armed the automation" (MUL-7051).
 //
 // Only originator_source separates the two, and every hop relabels itself
-// 'delegation' / 'comment_source' — so it is the chain ROOT's label that has to
-// be read. delegated_from_task_id is the link back to the run a hop copied its
-// human from: follow it while the label is still a hop label and the walk lands
-// on the run that actually resolved the human.
+// 'delegation' / 'comment_source' — or 'trigger_owner' with
+// trigger_evidence_kind = 'issue_wakeup' when an agent-registered wakeup
+// continues the run that scheduled it via delegated_from_task_id — so it is
+// the chain ROOT's label that has to be read. delegated_from_task_id is the
+// link back to the run a hop copied its human from: follow it across
+// delegation/comment_source hops and issue_wakeup continuations so the walk
+// lands on the run that actually resolved the human. Autopilot triggers
+// (trigger_evidence_kind <> 'issue_wakeup') and member-registered wakeups
+// without a source task (delegated_from_task_id IS NULL) stop at
+// 'trigger_owner', keeping MUL-7051 intact — including wakeups registered
+// inside an autopilot run, whose walk lands on the autopilot root.
 //
 // Tenancy: every hop re-joins agent and re-checks workspace_id — the same guard
 // GetAgentTaskInWorkspace applies to a single task (MUL-4252) — so a foreign
