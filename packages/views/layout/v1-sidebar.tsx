@@ -88,6 +88,10 @@ import { IssueContextMenuProvider } from "../issues/actions";
 import { PanelDisclosure, isPathWithin } from "./panel-nav";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { PinnedSection, usePanelPins } from "./panels/pinned-section";
+import {
+  V1_SECTION_ACTION_BUTTON_CLASS,
+  V1_SECTION_ACTIONS_REVEAL_CLASS,
+} from "./panels/sidebar-settings";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { useDragClickGuard } from "./use-drag-click-guard";
 import { RailWorkspaces } from "./rail-workspaces";
@@ -201,9 +205,9 @@ function AgentCustomizePopover({
       <TooltipHint label={t(($) => $.v1.customize_agents)} side="top">
         <PopoverTrigger
           aria-label={t(($) => $.v1.customize_agents)}
-          className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          className={V1_SECTION_ACTION_BUTTON_CLASS}
         >
-          <SlidersHorizontal className="size-3" />
+          <SlidersHorizontal className="size-3" aria-hidden="true" />
         </PopoverTrigger>
       </TooltipHint>
       <PopoverContent side="right" align="start" sideOffset={8} className="w-72 p-3">
@@ -315,9 +319,9 @@ function ProjectCustomizePopover({
       <TooltipHint label={t(($) => $.v1.customize_projects)} side="top">
         <PopoverTrigger
           aria-label={t(($) => $.v1.customize_projects)}
-          className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          className={V1_SECTION_ACTION_BUTTON_CLASS}
         >
-          <SlidersHorizontal className="size-3" />
+          <SlidersHorizontal className="size-3" aria-hidden="true" />
         </PopoverTrigger>
       </TooltipHint>
       <PopoverContent side="right" align="start" sideOffset={8} className="w-72 p-3">
@@ -838,14 +842,10 @@ function V1WorkspaceSidebarContent({
           ) : null}
         </AppLink>
 
-        {/* Global Pinned section (issues & projects) — quiet & zero-footprint when empty.
-            Aligns PanelSection's heading, icon slot, and trailing action onto V1's
-            18px/26px/42px/right-22px pixel grid without altering legacy WorkPanel. */}
+        {/* Global Pinned section (issues & projects) — quiet & zero-footprint when empty. */}
         {wsId && pins.visible.length > 0 ? (
           <IssueContextMenuProvider>
-            <div className="shrink-0 [&_[data-pinned-section]>.group\/section]:mb-0.5 [&_[data-pinned-section]>.group\/section]:h-auto [&_[data-pinned-section]>.group\/section]:pr-0.5 [&_[data-pinned-section]>.group\/section]:pl-2 [&_[data-pinned-section]_h3]:text-micro [&_[data-pinned-section]_h3]:text-faint-foreground [&_[data-pinned-section]_[data-mc=nav-item]]:min-h-7 [&_[data-pinned-section]_[data-mc=nav-item]]:py-0 [&_[data-pinned-section]_[data-mc=nav-item]]:pl-2 [&_[data-pinned-section]_.group\/pin>button]:right-0.5">
-              <PinnedSection pins={pins} wsId={wsId} />
-            </div>
+            <PinnedSection pins={pins} wsId={wsId} variant="v1" />
           </IssueContextMenuProvider>
         ) : null}
 
@@ -868,7 +868,7 @@ function V1WorkspaceSidebarContent({
                   aria-hidden="true"
                 />
               </button>
-              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[data-popup-open]]:opacity-100">
+              <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
                 <AgentCustomizePopover
                   wsId={wsId}
                   agents={agents}
@@ -881,7 +881,7 @@ function V1WorkspaceSidebarContent({
                     type="button"
                     aria-label={t(($) => $.panels.team.new_agent)}
                     onClick={() => push(p.newAgent())}
-                    className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                    className={V1_SECTION_ACTION_BUTTON_CLASS}
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                   </button>
@@ -980,7 +980,7 @@ function V1WorkspaceSidebarContent({
                   aria-hidden="true"
                 />
               </button>
-              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-focus-within/section:opacity-100 has-[[data-popup-open]]:opacity-100">
+              <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
                 {totalProjectCount > 0 ? (
                   <ProjectCustomizePopover
                     wsId={wsId}
@@ -995,7 +995,7 @@ function V1WorkspaceSidebarContent({
                       type="button"
                       aria-label={t(($) => $.panels.work.new_project)}
                       onClick={() => openModal("create-project")}
-                      className="inline-flex size-5 items-center justify-center rounded-sm text-faint-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                      className={V1_SECTION_ACTION_BUTTON_CLASS}
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
                     </button>
