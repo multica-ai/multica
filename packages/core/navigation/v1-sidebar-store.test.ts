@@ -72,6 +72,7 @@ function makeProject(
     creatorId?: string | null;
     leadId?: string | null;
     leadType?: "member" | "agent" | null;
+    status?: Project["status"];
     createdAt?: string;
     updatedAt?: string;
     archived?: boolean;
@@ -80,6 +81,7 @@ function makeProject(
   return {
     id,
     title,
+    status: opts.status ?? "in_progress",
     creator_type: opts.creatorId ? "member" : null,
     creator_id: opts.creatorId ?? null,
     lead_type: opts.leadType ?? (opts.leadId ? "member" : null),
@@ -334,6 +336,40 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
     expect(isV1ProjectInSidebar(projects[2]!, prefs, "u-1")).toBe(true);
     expect(isV1ProjectInSidebar(projects[3]!, prefs, "u-1")).toBe(false);
     expect(isV1ProjectInSidebar(projects[4]!, prefs, "u-1")).toBe(false);
+  });
+
+  it("excludes cancelled and completed projects by default even when created or led by the user, while allowing explicit star override", () => {
+    const projects = [
+      makeProject("p-planned", "Planned", { creatorId: "u-1", status: "planned" }),
+      makeProject("p-active", "In Progress", { creatorId: "u-1", status: "in_progress" }),
+      makeProject("p-paused", "Paused", { leadId: "u-1", status: "paused" }),
+      makeProject("p-completed", "Completed", { creatorId: "u-1", status: "completed" }),
+      makeProject("p-cancelled", "Cancelled", { creatorId: "u-1", leadId: "u-1", status: "cancelled" }),
+      makeProject("p-starred-cancelled", "Starred Cancelled", { creatorId: "u-1", status: "cancelled" }),
+    ];
+
+    const prefs = {
+      ...DEFAULT_V1_SIDEBAR_PREFS,
+      addedProjectIds: ["p-starred-cancelled"],
+    };
+
+    const result = resolveV1SidebarProjects({
+      projects,
+      activeProjectId: null,
+      userId: "u-1",
+      prefs,
+    });
+
+    expect(result.totalCount).toBe(6);
+    expect(result.visible.map((v) => v.project.id)).toEqual([
+      "p-active",
+      "p-paused",
+      "p-planned",
+      "p-starred-cancelled",
+    ]);
+    expect(isV1ProjectInSidebar(projects[3]!, prefs, "u-1")).toBe(false);
+    expect(isV1ProjectInSidebar(projects[4]!, prefs, "u-1")).toBe(false);
+    expect(isV1ProjectInSidebar(projects[5]!, prefs, "u-1")).toBe(true);
   });
 
   it("always keeps all live shared projects visible for guests even if removedProjectIds is non-empty", () => {

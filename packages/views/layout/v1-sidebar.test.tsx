@@ -1128,4 +1128,58 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     renderV1Sidebar();
     expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
   });
+
+  it("excludes cancelled and completed projects from the sidebar by default while allowing explicit star override", async () => {
+    navState.projects = [
+      {
+        id: "p-active",
+        title: "Active Project",
+        status: "in_progress",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-01T00:00:00Z",
+        updated_at: "2026-06-01T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "p-cancelled",
+        title: "Cancelled Project",
+        status: "cancelled",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-02T00:00:00Z",
+        updated_at: "2026-06-02T00:00:00Z",
+        archived_at: null,
+      },
+      {
+        id: "p-completed",
+        title: "Completed Project",
+        status: "completed",
+        icon: null,
+        creator_id: "u-1",
+        lead_type: "member",
+        lead_id: "u-1",
+        created_at: "2026-06-03T00:00:00Z",
+        updated_at: "2026-06-03T00:00:00Z",
+        archived_at: null,
+      },
+    ];
+
+    const first = renderV1Sidebar();
+    expect(await screen.findByText("Active Project")).toBeInTheDocument();
+    expect(screen.queryByText("Cancelled Project")).toBeNull();
+    expect(screen.queryByText("Completed Project")).toBeNull();
+    first.unmount();
+
+    // Explicitly starring a closed project brings it into the sidebar
+    navState.v1Prefs = { addedProjectIds: ["p-cancelled"] };
+    renderV1Sidebar();
+    expect(await screen.findByText("Active Project")).toBeInTheDocument();
+    expect(screen.getByText("Cancelled Project")).toBeInTheDocument();
+    expect(screen.queryByText("Completed Project")).toBeNull();
+  });
 });
