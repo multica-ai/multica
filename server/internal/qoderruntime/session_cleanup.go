@@ -51,20 +51,6 @@ func ArchiveRemoteSession(ctx context.Context, baseURL, token, sessionID string)
 	return api.call(ctx, http.MethodPost, sessionPath(sessionID)+"/archive", map[string]any{}, nil)
 }
 
-// DeleteRemoteSession permanently removes a session. It is reserved for an
-// explicit delete policy; a 404 means the session is already gone and is
-// therefore treated as success by the caller.
-func DeleteRemoteSession(ctx context.Context, baseURL, token, sessionID string) error {
-	if strings.TrimSpace(sessionID) == "" {
-		return errors.New("session id is required")
-	}
-	api, err := newAPI(baseURL, token, "")
-	if err != nil {
-		return err
-	}
-	return api.call(ctx, http.MethodDelete, sessionPath(sessionID), nil, nil)
-}
-
 // RemoteErrorStatus reports the HTTP status of a Qoder API error. It lets the
 // cleanup supervisor separate "already gone" (404), re-authentication (401/403),
 // throttling (429) and transient failures without exposing the response body.

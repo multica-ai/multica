@@ -25,7 +25,6 @@ func EnqueueQoderSessionCleanup(ctx context.Context, qtx *db.Queries, workspaceI
 		if err := qtx.EnqueueQoderSessionCleanup(ctx, db.EnqueueQoderSessionCleanupParams{
 			WorkspaceID:   workspaceID,
 			SessionID:     sessionID,
-			Action:        "archive",
 			Reason:        reason,
 			NextAttemptAt: nextAttempt,
 		}); err != nil {

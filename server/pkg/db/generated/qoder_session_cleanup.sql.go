@@ -25,14 +25,13 @@ UPDATE qoder_session_cleanup q
 SET status = 'in_progress', attempts = q.attempts + 1, updated_at = now()
 FROM due
 WHERE q.id = due.id
-RETURNING q.id, q.workspace_id, q.session_id, q.action, q.reason, q.attempts
+RETURNING q.id, q.workspace_id, q.session_id, q.reason, q.attempts
 `
 
 type ClaimQoderSessionCleanupRow struct {
 	ID          pgtype.UUID `json:"id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	SessionID   string      `json:"session_id"`
-	Action      string      `json:"action"`
 	Reason      string      `json:"reason"`
 	Attempts    int32       `json:"attempts"`
 }
@@ -53,7 +52,6 @@ func (q *Queries) ClaimQoderSessionCleanup(ctx context.Context, limit int32) ([]
 			&i.ID,
 			&i.WorkspaceID,
 			&i.SessionID,
-			&i.Action,
 			&i.Reason,
 			&i.Attempts,
 		); err != nil {
@@ -80,15 +78,14 @@ func (q *Queries) CompleteQoderSessionCleanup(ctx context.Context, id pgtype.UUI
 
 const enqueueQoderSessionCleanup = `-- name: EnqueueQoderSessionCleanup :exec
 
-INSERT INTO qoder_session_cleanup (workspace_id, session_id, action, reason, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO qoder_session_cleanup (workspace_id, session_id, reason, next_attempt_at)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT DO NOTHING
 `
 
 type EnqueueQoderSessionCleanupParams struct {
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	SessionID     string             `json:"session_id"`
-	Action        string             `json:"action"`
 	Reason        string             `json:"reason"`
 	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
 }
@@ -105,7 +102,6 @@ func (q *Queries) EnqueueQoderSessionCleanup(ctx context.Context, arg EnqueueQod
 	_, err := q.db.Exec(ctx, enqueueQoderSessionCleanup,
 		arg.WorkspaceID,
 		arg.SessionID,
-		arg.Action,
 		arg.Reason,
 		arg.NextAttemptAt,
 	)
@@ -132,6 +128,7 @@ const listQoderSessionIDsByChatSession = `-- name: ListQoderSessionIDsByChatSess
 SELECT DISTINCT t.session_id::text AS session_id
 FROM agent_task_queue t
 JOIN agent_runtime rt ON rt.id = t.runtime_id AND rt.provider = 'qoder_cloud'
+JOIN cloud_agent_connection c ON c.workspace_id = rt.workspace_id AND c.provider = rt.provider
 WHERE t.chat_session_id = $1
   AND t.session_id IS NOT NULL
   AND t.session_id <> ''
@@ -139,9 +136,10 @@ ORDER BY t.session_id
 `
 
 // Every historical run of the chat, not only the active ones: completed and
-// cancelled tasks keep their session_id, and chat_session_id is SET NULL when
-// the chat is deleted, so this must run before the delete. Only Qoder runs:
-// session_id is provider-specific, and other runtimes must never be queued.
+// cancelled tasks keep their session_id, and the chat delete clears
+// chat_session_id, so this must run before it. Only Qoder runs: session_id is
+// provider-specific, and other runtimes must never be queued. Only managed
+// connections: the server holds no Qoder credentials for a standalone bridge.
 func (q *Queries) ListQoderSessionIDsByChatSession(ctx context.Context, chatSessionID pgtype.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listQoderSessionIDsByChatSession, chatSessionID)
 	if err != nil {
@@ -166,14 +164,15 @@ const listQoderSessionIDsByIssue = `-- name: ListQoderSessionIDsByIssue :many
 SELECT DISTINCT t.session_id::text AS session_id
 FROM agent_task_queue t
 JOIN agent_runtime rt ON rt.id = t.runtime_id AND rt.provider = 'qoder_cloud'
+JOIN cloud_agent_connection c ON c.workspace_id = rt.workspace_id AND c.provider = rt.provider
 WHERE t.issue_id = $1
   AND t.session_id IS NOT NULL
   AND t.session_id <> ''
 ORDER BY t.session_id
 `
 
-// Must run before DELETE issue: agent_task_queue.issue_id cascades with it.
-// Only Qoder runs; see ListQoderSessionIDsByChatSession.
+// Must run before the issue delete removes its tasks. Only Qoder runs of a
+// managed connection; see ListQoderSessionIDsByChatSession.
 func (q *Queries) ListQoderSessionIDsByIssue(ctx context.Context, issueID pgtype.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listQoderSessionIDsByIssue, issueID)
 	if err != nil {
@@ -226,6 +225,21 @@ func (q *Queries) ReclaimStaleQoderSessionCleanup(ctx context.Context) (int64, e
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const resumeQoderSessionCleanup = `-- name: ResumeQoderSessionCleanup :exec
+UPDATE qoder_session_cleanup
+SET next_attempt_at = now(), attempts = 0, updated_at = now()
+WHERE workspace_id = $1
+  AND status = 'pending'
+  AND last_error_code IN ('needs_reauth', 'connection_missing')
+`
+
+// Saving the connection may bring working credentials, so cleanups waiting for
+// them are due now, with a fresh retry allowance.
+func (q *Queries) ResumeQoderSessionCleanup(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, resumeQoderSessionCleanup, workspaceID)
+	return err
 }
 
 const retryQoderSessionCleanup = `-- name: RetryQoderSessionCleanup :exec

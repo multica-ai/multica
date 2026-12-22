@@ -21,6 +21,8 @@ type fakeQoderCleanupAPI struct {
 	getStatus        int
 	sessionStatus    string
 	sessionWorkspace string
+	untagged         bool   // created before sessions carried the "source" tag
+	onGet            func() // runs when a session read arrives
 }
 
 func newFakeQoderCleanupAPI(t *testing.T) *fakeQoderCleanupAPI {
@@ -29,18 +31,18 @@ func newFakeQoderCleanupAPI(t *testing.T) *fakeQoderCleanupAPI {
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet:
+			if f.onGet != nil {
+				f.onGet()
+			}
 			if f.getStatus != http.StatusOK {
 				http.Error(w, "remote failure", f.getStatus)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{
-				"id":     "sess",
-				"status": f.sessionStatus,
-				"metadata": map[string]string{
-					"source":               "multica",
-					"multica_workspace_id": f.sessionWorkspace,
-				},
-			})
+			metadata := map[string]string{"multica_workspace_id": f.sessionWorkspace}
+			if !f.untagged {
+				metadata["source"] = "multica"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": "sess", "status": f.sessionStatus, "metadata": metadata})
 		case r.Method == http.MethodPost:
 			f.archiveCalls.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"id": "sess", "archived_at": "2026-12-13T00:00:00Z"})
@@ -99,7 +101,7 @@ func qoderCleanupRow(t *testing.T, sessionID string) (status, reason, code strin
 	if err := testPool.QueryRow(context.Background(), `
 		SELECT status, reason, last_error_code, attempts, next_attempt_at
 		FROM qoder_session_cleanup
-		WHERE workspace_id = $1 AND session_id = $2 AND action = 'archive'
+		WHERE workspace_id = $1 AND session_id = $2
 	`, testWorkspaceID, sessionID).Scan(&status, &reason, &code, &attempts, &next); err != nil {
 		t.Fatalf("read cleanup row: %v", err)
 	}
@@ -218,6 +220,7 @@ func TestDeleteIssueQueuesOnlyQoderSessions(t *testing.T) {
 	}
 	withVCSBox(t)
 	cleanupQoderCleanupRows(t)
+	seedQoderCleanupConnection(t, qoderAPIURL)
 
 	ctx := context.Background()
 	agentID, qoderRuntimeID, _ := createRuntimeGuardAgent(t, ctx)
@@ -270,8 +273,8 @@ func TestQoderSessionCleanupProtectsForeignSessions(t *testing.T) {
 
 	const qoderSession = "sess_foreign_cleanup"
 	dbfx.Exec(t, `
-		INSERT INTO qoder_session_cleanup (workspace_id, session_id, action, reason, next_attempt_at)
-		VALUES ($1, $2, 'archive', 'issue_delete', now())
+		INSERT INTO qoder_session_cleanup (workspace_id, session_id, reason, next_attempt_at)
+		VALUES ($1, $2, 'issue_delete', now())
 	`, testWorkspaceID, qoderSession)
 
 	testHandler.drainQoderSessionCleanup(ctx)
@@ -298,8 +301,8 @@ func TestQoderSessionCleanupRetriesThenAccepts404(t *testing.T) {
 
 	const qoderSession = "sess_retry_cleanup"
 	dbfx.Exec(t, `
-		INSERT INTO qoder_session_cleanup (workspace_id, session_id, action, reason, next_attempt_at)
-		VALUES ($1, $2, 'archive', 'chat_delete', now())
+		INSERT INTO qoder_session_cleanup (workspace_id, session_id, reason, next_attempt_at)
+		VALUES ($1, $2, 'chat_delete', now())
 	`, testWorkspaceID, qoderSession)
 
 	testHandler.drainQoderSessionCleanup(ctx)
@@ -315,6 +318,140 @@ func TestQoderSessionCleanupRetriesThenAccepts404(t *testing.T) {
 	status, _, code, _, _ = qoderCleanupRow(t, qoderSession)
 	if status != "done" || code != "" {
 		t.Fatalf("after 404 = %q/%q, want done", status, code)
+	}
+}
+
+// A standalone bridge keeps its Qoder credentials to itself, so the server could
+// never archive its sessions.
+func TestDeleteIssueQueuesNothingWithoutManagedConnection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	cleanupQoderCleanupRows(t)
+	ctx := context.Background()
+	agentID, runtimeID, _ := createRuntimeGuardAgent(t, ctx)
+	markRuntimeQoderCloud(t, runtimeID)
+	issueID := dbfx.Issue(t, "Standalone bridge issue")
+	const qoderSession = "sess_standalone_bridge"
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id": issueID, "runtime_id": runtimeID,
+		"status": "completed", "session_id": qoderSession,
+	})
+
+	w := httptest.NewRecorder()
+	testHandler.DeleteIssue(w, withURLParam(newRequest(http.MethodDelete, "/api/issues/"+issueID, nil), "id", issueID))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("DeleteIssue: expected 204, got %d: %s", w.Code, w.Body.String())
+	}
+	var queued int
+	dbfx.QueryRow(t, `SELECT count(*) FROM qoder_session_cleanup
+		WHERE workspace_id = $1 AND session_id = $2`, testWorkspaceID, qoderSession).Scan(&queued)
+	if queued != 0 {
+		t.Fatalf("standalone bridge session cleanup rows = %d, want 0", queued)
+	}
+}
+
+func queueQoderCleanup(t *testing.T, sessionID string) {
+	t.Helper()
+	dbfx.Exec(t, `
+		INSERT INTO qoder_session_cleanup (workspace_id, session_id, reason, next_attempt_at)
+		VALUES ($1, $2, 'issue_delete', now())
+	`, testWorkspaceID, sessionID)
+}
+
+// Sessions deleted while the credentials are rejected must be archived once an
+// administrator saves working ones: the issue or chat is gone, so nothing else
+// would ever queue them again.
+func TestQoderSessionCleanupResumesAfterReauth(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withVCSBox(t)
+	cleanupQoderCleanupRows(t)
+	fake := newFakeQoderCleanupAPI(t)
+	fake.getStatus = http.StatusUnauthorized
+	seedQoderCleanupConnection(t, fake.server.URL)
+	qoderAPIURLs[fake.server.URL] = true
+	t.Cleanup(func() { delete(qoderAPIURLs, fake.server.URL) })
+	ctx := context.Background()
+
+	const qoderSession = "sess_reauth_cleanup"
+	queueQoderCleanup(t, qoderSession)
+	// Already on its last ordinary attempt: rejected credentials must not
+	// exhaust it.
+	dbfx.Exec(t, `UPDATE qoder_session_cleanup SET attempts = $2 WHERE workspace_id = $1`, testWorkspaceID, qoderCleanupMaxAttempts-1)
+	testHandler.drainQoderSessionCleanup(ctx)
+	status, _, code, _, next := qoderCleanupRow(t, qoderSession)
+	if status != "pending" || code != "needs_reauth" || !next.After(time.Now().Add(time.Hour)) {
+		t.Fatalf("after 401 = %q/%q next=%v, want pending/needs_reauth, not due soon", status, code, next)
+	}
+
+	fake.getStatus = http.StatusOK
+	req := newRequest(http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/qoder", map[string]any{
+		"name": "cleanup test", "base_url": fake.server.URL, "environment_id": "env_test", "qoder_token": "qca-renewed-token",
+	})
+	w := httptest.NewRecorder()
+	testHandler.SaveQoderConnection(w, withURLParam(req, "id", testWorkspaceID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("SaveQoderConnection: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	_, _, _, attempts, _ := qoderCleanupRow(t, qoderSession)
+	if attempts != 0 {
+		t.Fatalf("attempts after saving the connection = %d, want 0", attempts)
+	}
+	testHandler.drainQoderSessionCleanup(ctx)
+	if status, _, code, _, _ = qoderCleanupRow(t, qoderSession); status != "done" || code != "" {
+		t.Fatalf("after re-auth = %q/%q, want done", status, code)
+	}
+	if got := fake.archiveCalls.Load(); got != 1 {
+		t.Fatalf("archive calls = %d, want 1", got)
+	}
+}
+
+// Running out of the drain budget mid-request must still record a retry, and
+// must not hold back rows the drain never reached.
+func TestQoderSessionCleanupRecordsRetryWhenBudgetEnds(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withVCSBox(t)
+	cleanupQoderCleanupRows(t)
+	fake := newFakeQoderCleanupAPI(t)
+	seedQoderCleanupConnection(t, fake.server.URL)
+	ctx, endBudget := context.WithCancel(context.Background())
+	defer endBudget()
+	fake.onGet = endBudget
+	fake.getStatus = http.StatusServiceUnavailable
+
+	queueQoderCleanup(t, "sess_budget_first")
+	queueQoderCleanup(t, "sess_budget_second")
+	dbfx.Exec(t, `UPDATE qoder_session_cleanup SET next_attempt_at = now() - interval '1 minute'
+		WHERE workspace_id = $1 AND session_id = 'sess_budget_first'`, testWorkspaceID)
+	testHandler.drainQoderSessionCleanup(ctx)
+
+	status, _, code, attempts, next := qoderCleanupRow(t, "sess_budget_first")
+	if status != "pending" || code == "" || attempts != 1 || !next.After(time.Now()) {
+		t.Fatalf("interrupted cleanup = %q/%q attempts=%d next=%v, want a recorded retry", status, code, attempts, next)
+	}
+	if status, _, _, attempts, _ = qoderCleanupRow(t, "sess_budget_second"); status != "pending" || attempts != 0 {
+		t.Fatalf("unreached cleanup = %q attempts=%d, want untouched", status, attempts)
+	}
+}
+
+func TestQoderSessionCleanupArchivesSessionsWithoutSourceTag(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withVCSBox(t)
+	cleanupQoderCleanupRows(t)
+	fake := newFakeQoderCleanupAPI(t)
+	fake.untagged = true
+	seedQoderCleanupConnection(t, fake.server.URL)
+
+	queueQoderCleanup(t, "sess_untagged_cleanup")
+	testHandler.drainQoderSessionCleanup(context.Background())
+	if status, _, code, _, _ := qoderCleanupRow(t, "sess_untagged_cleanup"); status != "done" || code != "" {
+		t.Fatalf("untagged session = %q/%q, want done", status, code)
 	}
 }
 

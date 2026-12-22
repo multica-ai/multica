@@ -19,10 +19,14 @@ import (
 // outbox in the same transaction, and the elected Qoder supervisor archives
 // them afterwards. The delete request never waits for Qoder.
 const (
-	qoderCleanupBatchSize    = 5
-	qoderCleanupDrainBatches = 8
-	qoderCleanupDrainBudget  = 15 * time.Second
-	qoderCleanupMaxAttempts  = 10
+	qoderCleanupDrainLimit  = 40
+	qoderCleanupDrainBudget = 15 * time.Second
+	qoderCleanupMaxAttempts = 10
+	// Without working credentials a retry cannot succeed until someone fixes
+	// the connection, and saving it makes these rows due at once
+	// (ResumeQoderSessionCleanup). The slow retry only covers a save that
+	// raced the failed attempt.
+	qoderCleanupAuthRetryDelay = 24 * time.Hour
 )
 
 type qoderCleanupConfig struct {
@@ -32,7 +36,8 @@ type qoderCleanupConfig struct {
 
 // drainQoderSessionCleanup archives due sessions. It runs on the supervisor
 // tick, which already holds the single-leader advisory lock, and is bounded so
-// a slow Qoder API cannot stall bridge supervision.
+// a slow Qoder API cannot stall bridge supervision. Rows are claimed one at a
+// time, so running out of budget never leaves claimed rows behind.
 func (h *Handler) drainQoderSessionCleanup(ctx context.Context) {
 	if h.VCSSecretBox == nil {
 		return
@@ -41,8 +46,8 @@ func (h *Handler) drainQoderSessionCleanup(ctx context.Context) {
 	defer cancel()
 	_, _ = h.Queries.ReclaimStaleQoderSessionCleanup(ctx)
 	configs := map[string]qoderCleanupConfig{}
-	for range qoderCleanupDrainBatches {
-		items, err := h.Queries.ClaimQoderSessionCleanup(ctx, qoderCleanupBatchSize)
+	for range qoderCleanupDrainLimit {
+		items, err := h.Queries.ClaimQoderSessionCleanup(ctx, 1)
 		if err != nil || len(items) == 0 {
 			return
 		}
@@ -61,7 +66,7 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 	if !ok {
 		settings, _, _, _, err := h.readQoderSettings(ctx, workspaceID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			h.failQoderCleanup(ctx, item, "connection_missing")
+			h.deferQoderCleanup(ctx, item, qoderCleanupAuthRetryDelay, "connection_missing")
 			return
 		}
 		if err != nil {
@@ -73,7 +78,7 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 			cfg.baseURL = qoderAPIURL
 		}
 		if cfg.token == "" {
-			h.failQoderCleanup(ctx, item, "connection_missing")
+			h.deferQoderCleanup(ctx, item, qoderCleanupAuthRetryDelay, "connection_missing")
 			return
 		}
 		configs[workspaceID] = cfg
@@ -95,9 +100,10 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 		h.handleQoderCleanupRemoteError(ctx, item, err)
 		return
 	}
-	// Never touch a session that is not explicitly ours and in this workspace:
-	// one Qoder account can serve several Multica workspaces.
-	if session.Metadata["source"] != "multica" || session.Metadata["multica_workspace_id"] != workspaceID {
+	// Never touch a session this workspace did not create: one Qoder account can
+	// serve several Multica workspaces. The bridge has always recorded the
+	// workspace id; the "source" tag came later, so older sessions lack it.
+	if session.Metadata["multica_workspace_id"] != workspaceID {
 		h.skipQoderCleanup(ctx, item, "workspace_mismatch")
 		return
 	}
@@ -120,16 +126,7 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 		return
 	}
 
-	switch item.Action {
-	case "archive":
-		err = qoderruntime.ArchiveRemoteSession(ctx, cfg.baseURL, cfg.token, item.SessionID)
-	case "delete":
-		err = qoderruntime.DeleteRemoteSession(ctx, cfg.baseURL, cfg.token, item.SessionID)
-	default:
-		h.failQoderCleanup(ctx, item, "invalid_action")
-		return
-	}
-	if err != nil {
+	if err := qoderruntime.ArchiveRemoteSession(ctx, cfg.baseURL, cfg.token, item.SessionID); err != nil {
 		h.handleQoderCleanupRemoteError(ctx, item, err)
 		return
 	}
@@ -143,7 +140,7 @@ func (h *Handler) handleQoderCleanupRemoteError(ctx context.Context, item db.Cla
 		// The session is already gone; retrying can never succeed.
 		h.completeQoderCleanup(ctx, item)
 	case ok && (status == 401 || status == 403):
-		h.failQoderCleanup(ctx, item, "needs_reauth")
+		h.deferQoderCleanup(ctx, item, qoderCleanupAuthRetryDelay, "needs_reauth")
 	case ok && status == 429:
 		h.retryQoderCleanup(ctx, item, "rate_limited")
 	case ok && status >= 500:
@@ -155,13 +152,23 @@ func (h *Handler) handleQoderCleanupRemoteError(ctx context.Context, item db.Cla
 	}
 }
 
+// qoderCleanupWriteContext outlives the drain budget, so an attempt the budget
+// cut off still records its outcome instead of waiting to be reclaimed.
+func qoderCleanupWriteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 func (h *Handler) completeQoderCleanup(ctx context.Context, item db.ClaimQoderSessionCleanupRow) {
+	ctx, cancel := qoderCleanupWriteContext(ctx)
+	defer cancel()
 	if err := h.Queries.CompleteQoderSessionCleanup(ctx, item.ID); err != nil {
 		slog.WarnContext(ctx, "cannot record Qoder session cleanup", "workspace_id", uuidToString(item.WorkspaceID), "error", err)
 	}
 }
 
 func (h *Handler) failQoderCleanup(ctx context.Context, item db.ClaimQoderSessionCleanupRow, code string) {
+	ctx, cancel := qoderCleanupWriteContext(ctx)
+	defer cancel()
 	if err := h.Queries.FailQoderSessionCleanup(ctx, db.FailQoderSessionCleanupParams{ID: item.ID, LastErrorCode: code}); err != nil {
 		slog.WarnContext(ctx, "cannot record Qoder session cleanup failure", "workspace_id", uuidToString(item.WorkspaceID), "error", err)
 		return
@@ -170,6 +177,8 @@ func (h *Handler) failQoderCleanup(ctx context.Context, item db.ClaimQoderSessio
 }
 
 func (h *Handler) skipQoderCleanup(ctx context.Context, item db.ClaimQoderSessionCleanupRow, code string) {
+	ctx, cancel := qoderCleanupWriteContext(ctx)
+	defer cancel()
 	if err := h.Queries.SkipQoderSessionCleanup(ctx, db.SkipQoderSessionCleanupParams{ID: item.ID, LastErrorCode: code}); err != nil {
 		slog.WarnContext(ctx, "cannot record skipped Qoder session cleanup", "workspace_id", uuidToString(item.WorkspaceID), "error", err)
 	}
@@ -180,7 +189,13 @@ func (h *Handler) retryQoderCleanup(ctx context.Context, item db.ClaimQoderSessi
 		h.failQoderCleanup(ctx, item, "retry_exhausted")
 		return
 	}
-	next := pgtype.Timestamptz{Time: time.Now().Add(qoderCleanupRetryDelay(item.Attempts)), Valid: true}
+	h.deferQoderCleanup(ctx, item, qoderCleanupRetryDelay(item.Attempts), code)
+}
+
+func (h *Handler) deferQoderCleanup(ctx context.Context, item db.ClaimQoderSessionCleanupRow, delay time.Duration, code string) {
+	ctx, cancel := qoderCleanupWriteContext(ctx)
+	defer cancel()
+	next := pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
 	if err := h.Queries.RetryQoderSessionCleanup(ctx, db.RetryQoderSessionCleanupParams{
 		ID:            item.ID,
 		NextAttemptAt: next,

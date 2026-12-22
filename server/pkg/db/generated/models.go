@@ -2057,7 +2057,6 @@ type QoderSessionCleanup struct {
 	ID            pgtype.UUID        `json:"id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
 	SessionID     string             `json:"session_id"`
-	Action        string             `json:"action"`
 	Reason        string             `json:"reason"`
 	Status        string             `json:"status"`
 	Attempts      int32              `json:"attempts"`

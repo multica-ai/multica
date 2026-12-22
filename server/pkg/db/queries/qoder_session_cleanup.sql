@@ -8,29 +8,32 @@
 -- ON CONFLICT covers the partial unique index over pending/in_progress/done,
 -- so a session already queued or already archived by this workspace is not
 -- requested twice. Failed and skipped rows do not block a later attempt.
-INSERT INTO qoder_session_cleanup (workspace_id, session_id, action, reason, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO qoder_session_cleanup (workspace_id, session_id, reason, next_attempt_at)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT DO NOTHING;
 
 -- name: ListQoderSessionIDsByChatSession :many
 -- Every historical run of the chat, not only the active ones: completed and
--- cancelled tasks keep their session_id, and chat_session_id is SET NULL when
--- the chat is deleted, so this must run before the delete. Only Qoder runs:
--- session_id is provider-specific, and other runtimes must never be queued.
+-- cancelled tasks keep their session_id, and the chat delete clears
+-- chat_session_id, so this must run before it. Only Qoder runs: session_id is
+-- provider-specific, and other runtimes must never be queued. Only managed
+-- connections: the server holds no Qoder credentials for a standalone bridge.
 SELECT DISTINCT t.session_id::text AS session_id
 FROM agent_task_queue t
 JOIN agent_runtime rt ON rt.id = t.runtime_id AND rt.provider = 'qoder_cloud'
+JOIN cloud_agent_connection c ON c.workspace_id = rt.workspace_id AND c.provider = rt.provider
 WHERE t.chat_session_id = $1
   AND t.session_id IS NOT NULL
   AND t.session_id <> ''
 ORDER BY t.session_id;
 
 -- name: ListQoderSessionIDsByIssue :many
--- Must run before DELETE issue: agent_task_queue.issue_id cascades with it.
--- Only Qoder runs; see ListQoderSessionIDsByChatSession.
+-- Must run before the issue delete removes its tasks. Only Qoder runs of a
+-- managed connection; see ListQoderSessionIDsByChatSession.
 SELECT DISTINCT t.session_id::text AS session_id
 FROM agent_task_queue t
 JOIN agent_runtime rt ON rt.id = t.runtime_id AND rt.provider = 'qoder_cloud'
+JOIN cloud_agent_connection c ON c.workspace_id = rt.workspace_id AND c.provider = rt.provider
 WHERE t.issue_id = $1
   AND t.session_id IS NOT NULL
   AND t.session_id <> ''
@@ -70,7 +73,7 @@ UPDATE qoder_session_cleanup q
 SET status = 'in_progress', attempts = q.attempts + 1, updated_at = now()
 FROM due
 WHERE q.id = due.id
-RETURNING q.id, q.workspace_id, q.session_id, q.action, q.reason, q.attempts;
+RETURNING q.id, q.workspace_id, q.session_id, q.reason, q.attempts;
 
 -- name: CompleteQoderSessionCleanup :exec
 UPDATE qoder_session_cleanup
@@ -81,6 +84,15 @@ WHERE id = $1;
 UPDATE qoder_session_cleanup
 SET status = 'pending', next_attempt_at = $2, last_error_code = $3, updated_at = now()
 WHERE id = $1;
+
+-- name: ResumeQoderSessionCleanup :exec
+-- Saving the connection may bring working credentials, so cleanups waiting for
+-- them are due now, with a fresh retry allowance.
+UPDATE qoder_session_cleanup
+SET next_attempt_at = now(), attempts = 0, updated_at = now()
+WHERE workspace_id = $1
+  AND status = 'pending'
+  AND last_error_code IN ('needs_reauth', 'connection_missing');
 
 -- name: FailQoderSessionCleanup :exec
 UPDATE qoder_session_cleanup
