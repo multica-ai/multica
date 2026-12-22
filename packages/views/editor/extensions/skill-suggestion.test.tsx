@@ -3,7 +3,7 @@ import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import { EditorContent } from "@tiptap/react";
-import { createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
+import { createShortcutChord, getShortcutPlatform, useShortcutStore } from "@multica/core/shortcuts";
 import { createEditorExtensions } from "./index";
 import StarterKit from "@tiptap/starter-kit";
 import { QueryClient } from "@tanstack/react-query";
@@ -427,6 +427,74 @@ describe("skill suggestion guards", () => {
       } else {
         useShortcutStore.getState().resetShortcut("send");
       }
+      unmount();
+      editor.destroy();
+      queryClient.clear();
+      setCurrentWorkspace(null, null);
+    }
+  });
+
+  it("accepts the highlighted skill on Mod+Enter, and sends the typed text once Escape closes the picker", async () => {
+    setCurrentWorkspace("ws-mod-enter-slug", "ws-skill-mod-enter-test");
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(workspaceKeys.skills("ws-skill-mod-enter-test"), [
+      {
+        id: "skill-3",
+        workspace_id: "ws-skill-mod-enter-test",
+        name: "release-notes",
+        description: "Draft release notes",
+        visibility: "workspace",
+        created_by: "u-1",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const modEnter = {
+      key: "Enter",
+      ...(getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true }),
+    };
+
+    const sent: string[] = [];
+    const editor = new Editor({
+      extensions: createEditorExtensions({
+        queryClient,
+        onSubmitRef: { current: () => sent.push(editor.getText()) },
+        onUploadFileRef: { current: undefined },
+      }),
+      content: "<p></p>",
+    });
+    const { unmount } = render(
+      <I18nWrapper>
+        <EditorContent editor={editor} />
+      </I18nWrapper>,
+    );
+    const typeTrigger = () =>
+      act(async () => {
+        editor.commands.setContent("<p></p>");
+        editor.commands.focus("end");
+        editor.view.dispatch(armSuggestionTrigger(editor.state.tr.insertText("use $rel", 1), 5));
+      });
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        fireEvent.keyDown(editor.view.dom, init);
+      });
+
+    try {
+      await typeTrigger();
+      await screen.findByRole("button", { name: /release-notes/ });
+      await press(modEnter);
+      expect(sent).toEqual([]);
+      expect(editor.getJSON().content?.[0]?.content?.map((node) => node.type)).toContain(
+        "slashCommand",
+      );
+
+      await typeTrigger();
+      await screen.findByRole("button", { name: /release-notes/ });
+      await press({ key: "Escape" });
+      expect(screen.queryByRole("button", { name: /release-notes/ })).not.toBeInTheDocument();
+      await press(modEnter);
+      expect(sent).toEqual(["use $rel"]);
+    } finally {
       unmount();
       editor.destroy();
       queryClient.clear();
