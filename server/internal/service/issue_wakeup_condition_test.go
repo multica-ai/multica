@@ -622,11 +622,11 @@ func TestWakeupConditionValidation(t *testing.T) {
 }
 
 // untilFailureNoted repeats a failing scheduler pass until the rule shows its
-// failure note. dispatchFromTick writes that note, and then a scan-order
-// touch, with 100ms budgets so a busy rule row cannot stall the batch. On a
-// loaded runner either write can run out of budget: the pass leaves no note,
-// and a write the server already received can still hold the rule's row when
-// the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
+// failure note. dispatchFromTick writes that note with a 100ms budget so a
+// busy rule row cannot stall the batch, and the pass ends with a scan-order
+// touch that has its own budget. On a loaded runner either write can run out
+// of budget: the pass leaves no note, and a write the server already received
+// can still hold the rule's row when the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
 // so the repetition only absorbs those best-effort writes.
 func untilFailureNoted(t *testing.T, f principalFixture, id pgtype.UUID, failPass func(), noted func(db.IssueWakeup) bool) {
 	t.Helper()
