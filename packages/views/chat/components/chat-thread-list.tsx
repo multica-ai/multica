@@ -95,6 +95,7 @@ function toPreview(content: string): string {
  * on `status` locally.
  */
 export function ChatThreadList({
+  mainLabel,
   sessions,
   agents,
   activeSessionId,
@@ -102,6 +103,7 @@ export function ChatThreadList({
   onArchive,
   onPrefetchSession,
 }: {
+  mainLabel?: string;
   sessions: ChatSession[];
   agents: Agent[];
   activeSessionId: string | null;
@@ -341,7 +343,8 @@ export function ChatThreadList({
     const isConfirmingStop = confirmingStopId === session.id && !!pendingTask;
     const isConfirmingAction = isConfirmingDelete || isConfirmingStop;
     const isRenaming = renamingId === session.id;
-    const titleText = session.title?.trim() || t(($) => $.window.untitled);
+    const main = session.is_agent_main && mainLabel;
+    const titleText = session.title?.trim() || main || t(($) => $.window.untitled);
     const last = session.last_message ?? null;
     const timeText = last
       ? formatChatTime(last.created_at, locale)
@@ -541,6 +544,9 @@ export function ChatThreadList({
               ) : (
                 <>
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-caption">
+                    {main && titleText !== main && (
+                      <span className="shrink-0 text-muted-foreground">{main} ·</span>
+                    )}
                     {agentName && (
                       <>
                         <span className="max-w-[40%] shrink-0 truncate font-medium text-muted-foreground">

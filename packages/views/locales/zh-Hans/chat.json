@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "未能打开主对话。",
+    "main_chat": "主对话",
+    "back_main": "回到主对话",
+    "new_side": "另开对话",
     "title": "聊天",
     "no_agent_title": "还没有可以对话的智能体",
     "no_agent_description": "创建一个智能体后，就能在这里和它聊需求，让它拆成任务。",

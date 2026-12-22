@@ -48,6 +48,8 @@ export function ChatSessionHeader({
   session,
   agent,
   onArchive,
+  mainLabel,
+  directAction,
   leading,
 }: {
   session: ChatSession;
@@ -60,6 +62,8 @@ export function ChatSessionHeader({
    * Far-left control: the nav toggle while the list is collapsed, or the way
    * back to the list at compact widths. Nothing renders there without one.
    */
+  mainLabel?: string;
+  directAction?: ReactNode;
   leading?: ReactNode;
 }) {
   const { t } = useT("chat");
@@ -85,7 +89,8 @@ export function ChatSessionHeader({
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const title = session.title?.trim() || t(($) => $.window.untitled);
+  const main = session.is_agent_main && mainLabel;
+  const title = session.title?.trim() || main || t(($) => $.window.untitled);
 
   useEffect(() => {
     clearPendingBlurCommit();
@@ -260,6 +265,9 @@ export function ChatSessionHeader({
           }
         >
           <span className="min-w-0 truncate">{title}</span>
+          {main && title !== main && (
+            <span className="shrink-0 text-caption text-muted-foreground">· {main}</span>
+          )}
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         </DropdownMenuTrigger>
       </TooltipHint>
@@ -298,24 +306,25 @@ export function ChatSessionHeader({
         leaf={leaf}
         actions={
           <div className="flex items-center gap-0.5">
-          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <IconButton
-                  label={tCommon(($) => $.more_actions)}
-                  tooltipSide="bottom"
-                  className="text-muted-foreground"
-                />
-              }
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto">
-              {sessionMenuItems}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <ChatSidebarToggle />
+            {directAction}
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <IconButton
+                    label={tCommon(($) => $.more_actions)}
+                    tooltipSide="bottom"
+                    className="text-muted-foreground"
+                  />
+                }
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto">
+                {sessionMenuItems}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ChatSidebarToggle />
           </div>
         }
       />

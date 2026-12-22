@@ -91,7 +91,14 @@ vi.mock("@multica/core/chat/queries", () => ({
     queryKey: ["chat-sessions"],
     queryFn: async () => [
       {
+        id: "newer-side",
+        agent_id: "ag-1",
+        status: "active",
+        updated_at: "2026-06-02T01:00:00Z",
+      },
+      {
         id: "sess-ag-1",
+        is_agent_main: true,
         agent_id: "ag-1",
         status: "active",
         created_at: "2026-06-01T00:00:00Z",

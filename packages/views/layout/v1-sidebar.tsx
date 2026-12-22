@@ -90,37 +90,11 @@ import {
   type V1SidebarProjectEntry,
 } from "@multica/core/navigation";
 
+import { agentMainHref } from "../chat/agent-main-href";
+
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SQUADS: Squad[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
-
-function latestSessionForAgent(
-  sessions: readonly ChatSession[],
-  agentId: string,
-): ChatSession | null {
-  let latest: ChatSession | null = null;
-  let latestTs = -1;
-  for (const session of sessions) {
-    if (session.status === "archived" || session.agent_id !== agentId) continue;
-    const ts = Date.parse(session.updated_at || session.created_at) || 0;
-    if (ts >= latestTs) {
-      latest = session;
-      latestTs = ts;
-    }
-  }
-  return latest;
-}
-
-function chatHrefForAgent(
-  chatBase: string,
-  sessions: readonly ChatSession[],
-  agentId: string,
-): string {
-  const existing = latestSessionForAgent(sessions, agentId);
-  return existing
-    ? `${chatBase}?session=${encodeURIComponent(existing.id)}`
-    : `${chatBase}?agent=${encodeURIComponent(agentId)}`;
-}
 
 function routeSegmentAfter(pathname: string, base: string): string | null {
   if (!pathname.startsWith(base + "/")) return null;
@@ -681,7 +655,7 @@ function V1WorkspaceSidebarContent({
     if (agentId && agentId !== "new") return agentEntryKey(agentId);
     if (pathname === p.chat()) {
       const sessionId = searchParams.get("session");
-      const queryAgentId = searchParams.get("agent");
+      const queryAgentId = searchParams.get("main") ?? searchParams.get("side") ?? searchParams.get("agent");
       const resolvedAgentId =
         (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
       if (resolvedAgentId) return agentEntryKey(resolvedAgentId);
@@ -847,7 +821,7 @@ function V1WorkspaceSidebarContent({
                     const primaryHref =
                       entry.kind === "squad"
                         ? p.squadDetail(entry.squad.id)
-                        : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
+                        : agentMainHref(p.chat(), entry.agent.id, sessions);
                     const profileHref =
                       entry.kind === "squad"
                         ? p.squadDetail(entry.squad.id)

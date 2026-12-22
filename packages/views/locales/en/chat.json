@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "Couldn’t open the main chat.",
+    "main_chat": "Main chat",
+    "back_main": "Back to main chat",
+    "new_side": "New side chat",
     "title": "Chat",
     "no_agent_title": "No agent to chat with yet",
     "no_agent_description": "Create an agent, then talk through a request here and let it turn the request into issues.",
