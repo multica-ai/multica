@@ -1022,6 +1022,22 @@
       "hide_all": "Fold process",
       "minimap_folded_one": "{{count}} internal handoff (folded)",
       "minimap_folded_other": "{{count}} internal handoffs (folded)"
+    },
+    "reply_actions": {
+      "group_label": "Suggested actions",
+      "set_status": "Mark as {{status}}",
+      "already_status": "Already {{status}}",
+      "status_unavailable": "This status is not available in the current workflow.",
+      "mark_duplicate": "Mark duplicate · {{identifier}}",
+      "already_duplicate": "Duplicate of {{identifier}}",
+      "assign_to": "Assign to {{name}}",
+      "already_assigned": "Assigned to {{name}}",
+      "unassign": "Unassign",
+      "already_unassigned": "Unassigned",
+      "set_priority": "Set priority: {{priority}}",
+      "already_priority": "Priority is {{priority}}",
+      "resolve_thread": "Resolve thread",
+      "already_resolved": "Thread resolved"
     }
   },
   "reply": {

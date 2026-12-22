@@ -27,7 +27,7 @@ func (h *Handler) resolvePreferenceScope(
 	switch scopeType {
 	case "workspace":
 		return wsUUID, true
-	case "my", "sidebar", "sidebar_projects", "projects_page":
+	case "my", "sidebar", "sidebar_projects", "projects_page", "v1_sidebar":
 		return parseUUID(userID), true
 	case "project":
 		if rawScopeID == "" {

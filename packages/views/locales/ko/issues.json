@@ -982,6 +982,22 @@
       "show_remaining_other": "남은 과정 보기 ({{count}})",
       "hide_all": "과정 접기",
       "minimap_folded_other": "내부 인계 {{count}}건 (접힘)"
+    },
+    "reply_actions": {
+      "group_label": "추천 작업",
+      "set_status": "{{status}}(으)로 표시",
+      "already_status": "이미 {{status}}",
+      "status_unavailable": "현재 워크플로에서는 이 상태를 사용할 수 없습니다.",
+      "mark_duplicate": "중복으로 표시 · {{identifier}}",
+      "already_duplicate": "{{identifier}}의 중복 항목",
+      "assign_to": "{{name}}에게 할당",
+      "already_assigned": "{{name}}에게 할당됨",
+      "unassign": "할당 해제",
+      "already_unassigned": "할당되지 않음",
+      "set_priority": "우선순위: {{priority}}",
+      "already_priority": "우선순위 {{priority}}",
+      "resolve_thread": "스레드 해결",
+      "already_resolved": "스레드 해결됨"
     }
   },
   "reply": {

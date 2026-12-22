@@ -13,7 +13,9 @@
     "history": "기록",
     "more": "더 보기",
     "copy_link": "링크 복사",
-    "open_folder": "폴더 열기"
+    "open_folder": "폴더 열기",
+    "open_in_new_tab": "새 탭에서 열기",
+    "open_in_new_window": "새 창에서 열기"
   },
   "errors": {
     "move": "항목을 이동할 수 없습니다",

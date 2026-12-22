@@ -3904,6 +3904,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
+  const handleUpdateFieldRef = useRef(handleUpdateField);
+  handleUpdateFieldRef.current = handleUpdateField;
+  const handleCommentUpdateIssue = useCallback(
+    (
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => handleUpdateFieldRef.current(updates, options),
+    [],
+  );
   // The Inbox page owns archive and restore for the notification it has open.
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
@@ -4586,6 +4595,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
@@ -4661,6 +4671,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}

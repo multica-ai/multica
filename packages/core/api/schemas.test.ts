@@ -683,6 +683,28 @@ describe("TimelineEntriesSchema", () => {
     expect(parsed[1]?.question).toBeUndefined();
   });
 
+  it("reads built-in reply_actions and drops unknown future action types gracefully (MUL-11939)", () => {
+    const parsed = TimelineEntriesSchema.parse([
+      {
+        ...base,
+        id: "ra-1",
+        reply_actions: [
+          { type: "set_status", status: "done" },
+          { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+          { type: "future_action_v2", payload: { x: 1 } },
+        ],
+        reply_actions_text: "Ready.",
+      },
+      { ...base, id: "ra-bad", reply_actions: "not-an-array" },
+    ]);
+    expect(parsed[0]?.reply_actions).toEqual([
+      { type: "set_status", status: "done" },
+      { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+    ]);
+    expect(parsed[0]?.reply_actions_text).toBe("Ready.");
+    expect(parsed[1]?.reply_actions).toBeUndefined();
+  });
+
   it("preserves run-bound supplement delivery receipts", () => {
     const parsed = TimelineEntriesSchema.parse([{
       type: "comment",

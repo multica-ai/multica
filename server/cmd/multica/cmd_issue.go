@@ -26,6 +26,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -867,6 +868,7 @@ func init() {
 	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment, or under the --parent listed for each thread when it answers several; omitting --parent to post a top-level comment is rejected")
 	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
+	issueCommentAddCmd.Flags().StringArray("action", nil, "Attach a one-click built-in issue action below the comment (repeatable, up to 3; agent runs only). Formats: status=<key>, duplicate=<issue-id>, assign=<name|id|none>, priority=<urgent|high|medium|low|none>, resolve")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
 	issueCommentAddCmd.Flags().String("idempotency-key", "", "Key that makes resending this comment safe: a retry with the same key returns the comment already posted instead of posting it again. Inside an agent run the CLI derives one from the run, issue, parent, content and attachments")
@@ -3195,6 +3197,12 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	actionSpecs, _ := cmd.Flags().GetStringArray("action")
+	replyActions, err := parseAndResolveReplyActions(ctx, client, actionSpecs)
+	if err != nil {
+		return err
+	}
+
 	// Validate and read ALL attachments before uploading any. URLs are skipped
 	// with a warning — `--attachment` only accepts local file paths. Reading
 	// everything up front means a later invalid path (external / symlink escape
@@ -3209,7 +3217,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	if idempotencyKey == "" && client.TaskID != "" {
-		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending)
+		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending, replyActions)
 	}
 	if idempotencyKey != "" && len(pending) > 0 {
 		// Ask before uploading: on a rerun whose comment already landed, the
@@ -3254,6 +3262,9 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	}
 	if len(attachmentIDs) > 0 {
 		body["attachment_ids"] = attachmentIDs
+	}
+	if len(replyActions) > 0 {
+		body["reply_actions"] = replyActions
 	}
 	var headers map[string]string
 	if idempotencyKey != "" {
@@ -3343,7 +3354,7 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 // a rerun uploads the files again and rewrites the body's links to the new
 // uploads, so the request body itself differs between attempts. Attachments
 // count by content, so a rerun with an edited file is a different comment.
-func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment) string {
+func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment, replyActions ...[]replyaction.Action) string {
 	type attachmentInput struct {
 		Path   string `json:"path"`
 		SHA256 string `json:"sha256"`
@@ -3355,16 +3366,23 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 	}
 	steerSorted := append([]string(nil), steer...)
 	sort.Strings(steerSorted)
-	// A structured encoding keeps field boundaries unambiguous.
+	var actions []replyaction.Action
+	if len(replyActions) > 0 && len(replyActions[0]) > 0 {
+		actions = replyActions[0]
+	}
+	// A structured encoding keeps field boundaries unambiguous. ReplyActions
+	// uses omitempty so comments without --action keep the exact same key as
+	// before.
 	payload, _ := json.Marshal(struct {
-		TaskID      string            `json:"task_id"`
-		IssueID     string            `json:"issue_id"`
-		ParentID    string            `json:"parent_id"`
-		Content     string            `json:"content"`
-		Steer       []string          `json:"steer"`
-		SteerActive bool              `json:"steer_active"`
-		Attachments []attachmentInput `json:"attachments"`
-	}{taskID, issueID, parentID, content, steerSorted, steerActive, files})
+		TaskID       string               `json:"task_id"`
+		IssueID      string               `json:"issue_id"`
+		ParentID     string               `json:"parent_id"`
+		Content      string               `json:"content"`
+		Steer        []string             `json:"steer"`
+		SteerActive  bool                 `json:"steer_active"`
+		Attachments  []attachmentInput    `json:"attachments"`
+		ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
+	}{taskID, issueID, parentID, content, steerSorted, steerActive, files, actions})
 	sum := sha256.Sum256(payload)
 	return "cli-task-v1:" + hex.EncodeToString(sum[:])
 }

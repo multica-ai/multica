@@ -3,7 +3,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
-import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, SlidersHorizontal, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -134,9 +134,11 @@ function OtherWindowMarker() {
 export function RailWorkspaces({
   variant = "tile",
   className,
+  onCustomizeSidebar,
 }: {
   variant?: "tile" | "row";
   className?: string;
+  onCustomizeSidebar?: () => void;
 } = {}) {
   const { t } = useT("layout");
   const workspace = useCurrentWorkspace();
@@ -166,7 +168,13 @@ export function RailWorkspaces({
 
   return (
     <>
-      {tileMenu.menu.point && <WorkspaceTileMenu workspace={current} state={tileMenu} />}
+      {tileMenu.menu.point && (
+        <WorkspaceTileMenu
+          workspace={current}
+          state={tileMenu}
+          onCustomizeSidebar={onCustomizeSidebar}
+        />
+      )}
       <DropdownMenu
         onOpenChange={(open) => {
           if (open && workspacesInOtherWindows) {
@@ -276,6 +284,17 @@ export function RailWorkspaces({
               );
             })}
           </DropdownMenuGroup>
+          {onCustomizeSidebar && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={onCustomizeSidebar}>
+                  <SlidersHorizontal />
+                  {t(($) => $.v1.customize_sidebar)}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
           {invitations.length > 0 && (
             <>
               <DropdownMenuSeparator />
@@ -313,9 +332,11 @@ export function RailWorkspaces({
 function WorkspaceTileMenu({
   workspace,
   state,
+  onCustomizeSidebar,
 }: {
   workspace: Workspace;
   state: ReturnType<typeof useRowMenu>;
+  onCustomizeSidebar?: () => void;
 }) {
   const { t } = useT("layout");
   const { push, getShareableUrl } = useNavigation();
@@ -360,6 +381,12 @@ function WorkspaceTileMenu({
           <Settings />
           {t(($) => $.rail.workspace_settings)}
         </DropdownMenuItem>
+        {onCustomizeSidebar && (
+          <DropdownMenuItem onClick={onCustomizeSidebar}>
+            <SlidersHorizontal />
+            {t(($) => $.v1.customize_sidebar)}
+          </DropdownMenuItem>
+        )}
         {isAdmin && (
           <DropdownMenuItem onClick={() => push(`${settings}?tab=members&invite=1`)}>
             <UserPlus />

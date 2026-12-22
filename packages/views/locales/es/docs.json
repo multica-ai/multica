@@ -13,7 +13,9 @@
     "history": "Historial",
     "more": "Más",
     "copy_link": "Copiar enlace",
-    "open_folder": "Abrir carpeta"
+    "open_folder": "Abrir carpeta",
+    "open_in_new_tab": "Abrir en una pestaña nueva",
+    "open_in_new_window": "Abrir en una ventana nueva"
   },
   "errors": {
     "move": "No se pudo mover el elemento",

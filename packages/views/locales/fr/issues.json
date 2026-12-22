@@ -1022,6 +1022,22 @@
       "hide_all": "Replier le processus",
       "minimap_folded_one": "{{count}} relais interne (replié)",
       "minimap_folded_other": "{{count}} relais internes (repliés)"
+    },
+    "reply_actions": {
+      "group_label": "Actions suggérées",
+      "set_status": "Marquer comme {{status}}",
+      "already_status": "Déjà {{status}}",
+      "status_unavailable": "Ce statut n’est pas disponible dans le workflow actuel.",
+      "mark_duplicate": "Marquer en doublon · {{identifier}}",
+      "already_duplicate": "Doublon de {{identifier}}",
+      "assign_to": "Assigner à {{name}}",
+      "already_assigned": "Assigné à {{name}}",
+      "unassign": "Retirer l’assignation",
+      "already_unassigned": "Non assigné",
+      "set_priority": "Priorité : {{priority}}",
+      "already_priority": "Priorité {{priority}}",
+      "resolve_thread": "Résoudre la discussion",
+      "already_resolved": "Discussion résolue"
     }
   },
   "reply": {

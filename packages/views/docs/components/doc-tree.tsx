@@ -26,6 +26,7 @@ import {
 } from "@dnd-kit/core";
 import { toast } from "sonner";
 import {
+  AppWindow,
   ArrowUpDown,
   Check,
   ChevronRight,
@@ -210,9 +211,11 @@ const docTreeCollisionDetection: CollisionDetection = (args) => {
 export function DeleteDocDialog({
   target,
   onOpenChange,
+  onDeleted,
 }: {
   target: Item | null;
   onOpenChange: (open: boolean) => void;
+  onDeleted?: () => void;
 }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
@@ -232,8 +235,10 @@ export function DeleteDocDialog({
       if (
         pathname === p.docFolder(target.item.id) ||
         pathname.startsWith(p.docDetail(target.item.id))
-      )
-        push(p.docs());
+      ) {
+        if (onDeleted) onDeleted();
+        else push(p.docs());
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t(($) => $.errors.delete),
@@ -988,6 +993,32 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
     }
   };
 
+  const openDocInNewTab = (doc: DocSummary) => {
+    const path = p.docDetail(doc.id);
+    const title = doc.title || t(($) => $.untitled);
+    if (navigation.openInNewTab) {
+      navigation.openInNewTab(path, title, {
+        activate: true,
+        allowDuplicate: true,
+      });
+      return;
+    }
+    const url =
+      typeof navigation.getShareableUrl === "function"
+        ? navigation.getShareableUrl(path)
+        : path;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const openDocInNewWindow = navigation.openDocInNewWindow
+    ? (doc: DocSummary) => {
+        navigation.openDocInNewWindow?.(
+          p.docDetail(doc.id),
+          doc.title || t(($) => $.untitled),
+        );
+      }
+    : undefined;
+
   const copyItemLink = (href: string) => {
     const shareable =
       typeof navigation.getShareableUrl === "function"
@@ -1019,6 +1050,21 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
           align={rowMenu.menu.point ? "start" : "end"}
           anchor={rowMenu.anchor}
         >
+          {target.kind === "doc" && (
+            <>
+              <DropdownMenuItem onClick={() => openDocInNewTab(target.item)}>
+                <ExternalLink />
+                {t(($) => $.actions.open_in_new_tab)}
+              </DropdownMenuItem>
+              {openDocInNewWindow && (
+                <DropdownMenuItem onClick={() => openDocInNewWindow(target.item)}>
+                  <AppWindow />
+                  {t(($) => $.actions.open_in_new_window)}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+            </>
+          )}
           {target.kind === "folder" && (
             <>
               <DropdownMenuItem

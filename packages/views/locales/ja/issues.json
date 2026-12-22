@@ -982,6 +982,22 @@
       "show_remaining_other": "残りの経過を表示 ({{count}})",
       "hide_all": "経過を折りたたむ",
       "minimap_folded_other": "内部引き継ぎ {{count}} 件（折りたたみ中）"
+    },
+    "reply_actions": {
+      "group_label": "推奨アクション",
+      "set_status": "{{status}} に変更",
+      "already_status": "{{status}} 済み",
+      "status_unavailable": "現在のワークフローではこのステータスを使用できません。",
+      "mark_duplicate": "重複としてマーク · {{identifier}}",
+      "already_duplicate": "{{identifier}} の重複としてマーク済み",
+      "assign_to": "{{name}} に割り当て",
+      "already_assigned": "{{name}} に割り当て済み",
+      "unassign": "割り当てを解除",
+      "already_unassigned": "未割り当て",
+      "set_priority": "優先度を {{priority}} に設定",
+      "already_priority": "優先度は {{priority}}",
+      "resolve_thread": "スレッドを解決",
+      "already_resolved": "スレッド解決済み"
     }
   },
   "reply": {

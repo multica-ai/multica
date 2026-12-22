@@ -61,6 +61,24 @@ function toAnswer(question: AgentQuestionItem, draft: Draft): AgentQuestionAnswe
 }
 
 /**
+ * The Markdown prose a modern client renders for a comment. When the comment
+ * carries built-in reply actions, `reply_actions_text` holds the agent's prose
+ * without the appended fallback summary so we do not duplicate it above the
+ * interactive buttons.
+ */
+export function commentVisibleText(entry: TimelineEntry): string {
+  if (
+    !isDeletedComment(entry) &&
+    entry.reply_actions &&
+    entry.reply_actions.length > 0 &&
+    entry.reply_actions_text != null
+  ) {
+    return entry.reply_actions_text;
+  }
+  return entry.content ?? "";
+}
+
+/**
  * A comment body: the question card for an agent question, the answer summary
  * for an answer, and the Markdown content for everything else.
  */
@@ -68,7 +86,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+  return <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
 }
 
 /**

@@ -41,7 +41,6 @@ import {
   CollectionPageState,
   CollectionScopeItems,
 } from "../layout/collection-page";
-import { V1IssuesTabs } from "../layout/v1-section-tabs";
 import {
   CollectionEmptyValue,
   CollectionList,
@@ -49,6 +48,7 @@ import {
   CollectionRowMenu,
   type CollectionColumn,
 } from "../layout/collection-list";
+import { useAppShell } from "../layout/app-shell-context";
 import { useT } from "../i18n";
 import { BUILTIN_VIEW_ICON, useBuiltinViewNavigation } from "./builtin-views";
 import { DeleteViewDialog } from "./delete-view-dialog";
@@ -69,6 +69,7 @@ type DirectoryRow =
 export function AllViewsPage() {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled === true;
   const paths = useWorkspacePaths();
   const userId = useAuthStore((s) => s.user?.id);
   const actions = useIssueViewActions();
@@ -210,6 +211,10 @@ export function AllViewsPage() {
       core: true,
       interactive: true,
       cell: (row) => {
+        // Under Multica 1.0, the three core built-in views are permanently
+        // anchored in the Issues section and other built-ins stay in All Views,
+        // so only custom saved views toggle in and out of the sidebar.
+        if (v1Enabled && row.kind === "builtin") return null;
         const name = rowName(row);
         const starred = actions.sidebar.isStarred(row.id);
         return (
@@ -243,7 +248,6 @@ export function AllViewsPage() {
             options={SCOPES.map((value) => ({ value, label: scopeLabel[value], count: counts[value] }))}
           />
         }
-        tools={<V1IssuesTabs />}
         actions={<CollectionCreateButton label={t(($) => $.views.directory.new_view)} onClick={newView} />}
       />
       <CollectionList

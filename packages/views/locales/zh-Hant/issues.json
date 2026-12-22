@@ -982,6 +982,22 @@
       "show_remaining_other": "展開剩餘過程 ({{count}})",
       "hide_all": "折疊過程",
       "minimap_folded_other": "{{count}} 則內部交接（已折疊）"
+    },
+    "reply_actions": {
+      "group_label": "建議操作",
+      "set_status": "標記為 {{status}}",
+      "already_status": "已是 {{status}}",
+      "status_unavailable": "目前工作流程不支援該狀態。",
+      "mark_duplicate": "標為重複 · {{identifier}}",
+      "already_duplicate": "已標為 {{identifier}} 的重複項目",
+      "assign_to": "指派給 {{name}}",
+      "already_assigned": "已指派給 {{name}}",
+      "unassign": "取消指派",
+      "already_unassigned": "已取消指派",
+      "set_priority": "設優先級為 {{priority}}",
+      "already_priority": "已是 {{priority}} 優先級",
+      "resolve_thread": "解決此討論",
+      "already_resolved": "已解決此討論"
     }
   },
   "reply": {
