@@ -6,10 +6,16 @@ import { toast } from "sonner";
 import { Bot, Hourglass, Lock, Sparkles, Users, X } from "@multica/ui/icons";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
+  hasSeenTrialNotice,
+  planMonthlyTotalMinorAmount,
+  planTotalMinorAmount,
+  recommendedFeaturedPlan,
   trialNoticeKey,
   useTrialNoticeStore,
   useWorkspaceTrial,
   workspaceFeaturesOptions,
+  workspaceSubscriptionPricesOptions,
+  workspaceSubscriptionSummaryOptions,
   type TrialNotice,
   type WorkspaceTrialView,
 } from "@multica/core/billing";
@@ -32,13 +38,20 @@ import { cn } from "@multica/ui/lib/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
+import { formatStripeMinorAmount } from "../settings/components/billing-format";
+import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
 type EndedTrial = Extract<WorkspaceTrialView, { kind: "ended" }>;
 
-function useNoticeSeen(wsId: string, endsAt: number, notice: TrialNotice) {
-  const key = trialNoticeKey(wsId, endsAt, notice);
-  const seen = useTrialNoticeStore((s) => s.seen.includes(key));
+function useNoticeSeen(
+  wsId: string,
+  endsAt: number,
+  notice: TrialNotice,
+  userId?: string | null,
+) {
+  const key = trialNoticeKey(wsId, endsAt, notice, userId);
+  const seen = useTrialNoticeStore((s) => hasSeenTrialNotice(s.seen, wsId, endsAt, notice, userId));
   const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
   const markSeen = useCallback(() => markSeenKey(key), [key, markSeenKey]);
   return [seen, markSeen] as const;
@@ -58,48 +71,76 @@ function formatDate(value: number, locale: string): string {
  * - after Cloud confirms the end: a dialog for owners and admins, a toast for
  *   members.
  *
+ * A workspace that predates automatic trials and has never had one gets the
+ * launch offer instead, for owners and admins.
+ *
  * Each shows once per device. Nothing here decides access; the server does.
  */
 export function WorkspaceTrialNotices() {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
-  const trial = useWorkspaceTrial(wsId, enabled);
-  const { role, isLoading } = useCurrentMember(wsId);
+  const { userId, role, isLoading } = useCurrentMember(wsId);
+  // Guests have no Billing and the server refuses them the summary.
+  const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
   // Who sees what depends on the role, and the notices are recorded as seen
   // per device: wait until the role is known rather than guess "member".
-  if (!wsId || isLoading || role === null || trial.kind === "none") return null;
+  if (!wsId || isLoading || role === null) return null;
   const isManager = role === "owner" || role === "admin";
+  if (trial.kind === "none") {
+    // Keyed by workspace + user: a desktop window switches workspaces without
+    // remounting, and each workspace decides on its own offer.
+    return enabled && isManager ? (
+      <LaunchOfferDialog key={`${wsId}:${userId ?? ""}`} wsId={wsId} userId={userId} />
+    ) : null;
+  }
 
   if (trial.kind === "active") {
     return (
       <>
         {isManager && trial.reminder !== null ? (
-          <TrialReminderBanner key={trial.reminder} wsId={wsId} trial={trial} />
+          <TrialReminderBanner
+            key={`${wsId}:${trial.endsAt}:${trial.reminder}`}
+            wsId={wsId}
+            userId={userId}
+            trial={trial}
+          />
         ) : null}
-        {trial.day === 1 ? <TrialWelcomeCard wsId={wsId} trial={trial} /> : null}
+        {trial.day === 1 ? (
+          <TrialWelcomeCard key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
+        ) : null}
       </>
     );
   }
   // Announce the downgrade only once Cloud confirms it: when this clock
   // passes the end, the workspace may already have subscribed elsewhere.
   if (!trial.recent || !trial.confirmed) return null;
-  if (!isManager) return <TrialEndedToast wsId={wsId} trial={trial} />;
+  if (!isManager) return <TrialEndedToast wsId={wsId} userId={userId} trial={trial} />;
   // The dialog lists what is restricted now; until the end has settled, the
   // server may still answer with the trial's Business policy.
-  return trial.settled ? <TrialEndedDialog wsId={wsId} trial={trial} /> : null;
+  return trial.settled ? (
+    <TrialEndedDialog key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
+  ) : null;
 }
 
 function useOpenBilling() {
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
-  return () => navigation.push(`${paths.settings()}?tab=billing`);
+  return (query = "") => navigation.push(`${paths.settings()}?tab=billing${query}`);
 }
 
-function TrialReminderBanner({ wsId, trial }: { wsId: string; trial: ActiveTrial }) {
+function TrialReminderBanner({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: ActiveTrial;
+}) {
   const { t } = useT("billing");
   const locale = useLocale();
   const reminder = trial.reminder ?? 7;
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, `reminder:${reminder}`);
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, `reminder:${reminder}`, userId);
   const openBilling = useOpenBilling();
   if (seen) return null;
 
@@ -141,16 +182,25 @@ function TrialReminderBanner({ wsId, trial }: { wsId: string; trial: ActiveTrial
   );
 }
 
-function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial }) {
+function TrialWelcomeCard({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: ActiveTrial;
+}) {
   const { t } = useT("billing");
   const titleId = useId();
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "welcome");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "welcome", userId);
   const openBilling = useOpenBilling();
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const corner = useSessionPromptStore((s) => s.corner);
+  const updatePending = useSessionPromptStore((s) => s.updatePending);
   const launcherVisible =
     floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
 
@@ -159,8 +209,8 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
   useEffect(() => {
     const store = useSessionPromptStore.getState();
     if (seen) store.releaseCorner("trial");
-    else if (corner === null) store.claimCorner("trial");
-  }, [corner, seen]);
+    else if (corner === null && !updatePending) store.claimCorner("trial");
+  }, [corner, seen, updatePending]);
   useEffect(() => () => useSessionPromptStore.getState().releaseCorner("trial"), []);
 
   // Another card holds the corner, or the chat window covers it.
@@ -172,7 +222,7 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
       aria-live="polite"
       data-slot="trial-welcome"
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
         "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
@@ -216,11 +266,19 @@ function TrialWelcomeCard({ wsId, trial }: { wsId: string; trial: ActiveTrial })
  * rather than enforced, the end of the trial blocks nothing, and the dialog
  * must not say otherwise.
  */
-function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) {
+function TrialEndedDialog({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: EndedTrial;
+}) {
   const { t } = useT("billing");
   const locale = useLocale();
   const workspaceName = useCurrentWorkspace()?.name ?? "";
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended", userId);
   const openBilling = useOpenBilling();
   // Read both again on mount and use only answers received after the end
   // settled, so a cached Business answer never leaves a restriction out. The
@@ -235,6 +293,14 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
     ...autopilotQuotaUsageOptions(wsId),
     enabled: !seen,
     refetchOnMount: "always",
+  });
+  const summaryQuery = useQuery({
+    ...workspaceSubscriptionSummaryOptions(wsId),
+    enabled: !seen,
+  });
+  const pricesQuery = useQuery({
+    ...workspaceSubscriptionPricesOptions(wsId),
+    enabled: !seen,
   });
   const current = (query: { isPending: boolean; dataUpdatedAt: number }) =>
     !query.isPending && query.dataUpdatedAt >= settledAt;
@@ -262,6 +328,38 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
   const usage = current(usageQuery) ? usageQuery.data : undefined;
   const autopilotEnforced =
     usage?.action === "enforce" && usage.limit !== null && usage.used !== null;
+
+  // Show actual headcount totals and recommend Scale when it beats Business
+  // (MUL-11754). Non-blocking: missing summary or prices fall back cleanly.
+  const humanMembers = summaryQuery.data?.humanMembers;
+  const prices = pricesQuery.data;
+  const formatYearlyPrice = (plan: "pro" | "business" | "scale", seats: number): string | null => {
+    const monthly = planMonthlyTotalMinorAmount(plan, prices, "year", seats);
+    const amt = monthly ?? planTotalMinorAmount(plan, prices, "year", seats);
+    if (!amt) return null;
+    const formatted = formatStripeMinorAmount(amt.amount, amt.currency, locale);
+    if (!formatted) return null;
+    return monthly
+      ? t(($) => $.workspace.upgrade.flat_price_year_monthly, { price: formatted })
+      : t(($) => $.workspace.upgrade.flat_price_year, { price: formatted });
+  };
+  const pricingRecommendation = (() => {
+    if (typeof humanMembers !== "number" || humanMembers <= 0 || !prices?.pro || !prices?.business) {
+      return null;
+    }
+    const recommended = recommendedFeaturedPlan(prices, "year", humanMembers);
+    const proPrice = formatYearlyPrice("pro", humanMembers);
+    const businessPrice = formatYearlyPrice("business", humanMembers);
+    const scalePrice = prices.scale ? formatYearlyPrice("scale", humanMembers) : null;
+    if (!proPrice || !businessPrice) return null;
+    return {
+      recommended,
+      members: t(($) => $.workspace.current.member_count, { count: humanMembers }),
+      proPrice,
+      businessPrice,
+      scalePrice,
+    };
+  })();
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : markSeen())}>
@@ -303,6 +401,45 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
             </li>
           ) : null}
         </ul>
+        {pricingRecommendation ? (
+          pricingRecommendation.recommended === "scale" && pricingRecommendation.scalePrice ? (
+            <div
+              data-slot="trial-ended-scale-recommendation"
+              className="space-y-1 rounded-lg border border-brand/30 bg-brand/5 p-3 text-label tabular-nums"
+            >
+              <p className="font-semibold text-foreground">
+                {t(($) => $.trial.ended.scale_recommended_title, {
+                  members: pricingRecommendation.members,
+                  scalePrice: pricingRecommendation.scalePrice,
+                })}
+              </p>
+              <p className="text-muted-foreground">
+                {t(($) => $.trial.ended.scale_recommended_body, {
+                  members: pricingRecommendation.members,
+                  businessPrice: pricingRecommendation.businessPrice,
+                })}
+              </p>
+            </div>
+          ) : (
+            <p
+              data-slot="trial-ended-team-prices"
+              className="rounded-lg border border-surface-border bg-muted/35 px-3 py-2 text-caption text-muted-foreground tabular-nums"
+            >
+              {pricingRecommendation.scalePrice
+                ? t(($) => $.trial.ended.team_prices_summary_with_scale, {
+                    members: pricingRecommendation.members,
+                    businessPrice: pricingRecommendation.businessPrice,
+                    proPrice: pricingRecommendation.proPrice,
+                    scalePrice: pricingRecommendation.scalePrice,
+                  })
+                : t(($) => $.trial.ended.team_prices_summary, {
+                    members: pricingRecommendation.members,
+                    businessPrice: pricingRecommendation.businessPrice,
+                    proPrice: pricingRecommendation.proPrice,
+                  })}
+            </p>
+          )
+        ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={markSeen}>
             {t(($) => $.trial.ended.keep_free)}
@@ -310,10 +447,20 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
           <Button
             onClick={() => {
               markSeen();
-              openBilling();
+              openBilling(
+                pricingRecommendation?.recommended === "scale"
+                  ? "&upgrade=scale&interval=year"
+                  : pricingRecommendation
+                    ? "&interval=year"
+                    : "",
+              );
             }}
           >
-            {t(($) => $.trial.ended.upgrade)}
+            {pricingRecommendation?.recommended === "scale"
+              ? t(($) => $.trial.ended.upgrade_to, {
+                  plan: t(($) => $.workspace.plan.scale),
+                })
+              : t(($) => $.trial.ended.upgrade)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -321,11 +468,19 @@ function TrialEndedDialog({ wsId, trial }: { wsId: string; trial: EndedTrial }) 
   );
 }
 
-function TrialEndedToast({ wsId, trial }: { wsId: string; trial: EndedTrial }) {
+function TrialEndedToast({
+  wsId,
+  userId,
+  trial,
+}: {
+  wsId: string;
+  userId?: string | null;
+  trial: EndedTrial;
+}) {
   const { t } = useT("billing");
-  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended");
+  const [seen, markSeen] = useNoticeSeen(wsId, trial.endsAt, "ended", userId);
   // Per trial, not per mount: switching workspaces keeps this mounted.
-  const key = trialNoticeKey(wsId, trial.endsAt, "ended");
+  const key = trialNoticeKey(wsId, trial.endsAt, "ended", userId);
   const shownFor = useRef<string | null>(null);
 
   useEffect(() => {

@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
@@ -51,14 +52,16 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID               string  `json:"id"`
-	WorkspaceID      string  `json:"workspace_id"`
-	InstallationID   *int64  `json:"installation_id,omitempty"`
-	AccountLogin     string  `json:"account_login"`
-	AccountType      string  `json:"account_type"`
-	AccountAvatarURL *string `json:"account_avatar_url"`
-	CreatedAt        string  `json:"created_at"`
-	ConnectedBy      string  `json:"connected_by,omitempty"`
+	ID                 string   `json:"id"`
+	WorkspaceID        string   `json:"workspace_id"`
+	InstallationID     *int64   `json:"installation_id,omitempty"`
+	AccountLogin       string   `json:"account_login"`
+	AccountType        string   `json:"account_type"`
+	AccountAvatarURL   *string  `json:"account_avatar_url"`
+	CreatedAt          string   `json:"created_at"`
+	ConnectedBy        string   `json:"connected_by,omitempty"`
+	MissingPermissions []string `json:"missing_permissions,omitempty"`
+	PermissionsURL     string   `json:"permissions_url,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -224,19 +227,13 @@ func githubPullRequestToResponse(p db.GithubPullRequest, snapshotEnabled bool) G
 	}
 }
 
-// prSnapshotStaleThreshold is how old an open PR's last successful fetch may be
-// before the card greys it out as stale. Healthy pipelines refresh open PRs at
-// least every sweep interval (~10m), so crossing 30m means refreshes are not
-// landing (GitHub outage, revoked key) and the shown data is last-known.
-const prSnapshotStaleThreshold = 30 * time.Minute
-
 func issuePullRequestRowToResponse(p db.ListPullRequestsByIssueRow, snapshotEnabled bool) GitHubPullRequestResponse {
 	snapshotAvailable := currentGitHubSnapshotAvailable(
 		snapshotEnabled, p.HeadSha, p.SnapshotHeadSha, p.SnapshotFetchedAt,
 	)
 	stale := false
 	if snapshotAvailable && (p.State == "open" || p.State == "draft") {
-		stale = time.Since(p.SnapshotFetchedAt.Time) > prSnapshotStaleThreshold
+		stale = time.Since(p.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
 	}
 	failedNames := p.FailedCheckNames
 	if failedNames == nil {
@@ -393,9 +390,22 @@ func signState(workspaceID string) (string, error) {
 	return signGitHubState(workspaceID, false)
 }
 
-func signGitHubState(workspaceID string, desktop bool) (string, error) {
+func signGitHubStateWithConnectionID(workspaceID, connectionID string) (string, error) {
 	secret := githubWebhookSecret()
 	if secret == "" {
+		return "", errors.New("github integration is not configured")
+	}
+	if workspaceID == "" || connectionID == "" || strings.Contains(connectionID, ".") {
+		return "", errors.New("invalid github state inputs")
+	}
+	payload := workspaceID + "." + connectionID
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func signGitHubState(workspaceID string, desktop bool) (string, error) {
+	if githubWebhookSecret() == "" {
 		return "", errors.New("github integration is not configured")
 	}
 	nonceBytes := make([]byte, 12)
@@ -407,10 +417,7 @@ func signGitHubState(workspaceID string, desktop bool) (string, error) {
 	if desktop {
 		nonce = "desktop-" + nonce
 	}
-	payload := workspaceID + "." + nonce
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+	return signGitHubStateWithConnectionID(workspaceID, nonce)
 }
 
 func verifyState(token string) (string, bool) {
@@ -459,15 +466,50 @@ func githubSettingsURL(frontend string) string {
 // repos. The state token binds the resulting setup callback to this workspace.
 func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
-	if _, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id"); !ok {
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
 		return
 	}
 	if !isGitHubConfigured() {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
-	slug := githubAppSlug()
-	state, err := signGitHubState(workspaceID, r.URL.Query().Get("desktop") == "1")
+	desktop := r.URL.Query().Get("desktop") == "1"
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+
+	// First-time connection (0 installations bound to this workspace) starts
+	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
+	// directly without hitting GitHub's non-redirecting Configure page; if the
+	// user has no unbound installation yet, the callback redirects straight to
+	// installations/new carrying the exact same connection_id. Explicit
+	// mode=install always goes straight to installations/new (even with 0 bound
+	// installations) so an admin who already has a personal installation can
+	// install the App onto an organization first without binding personal first.
+	// Workspaces that already have an installation default to installations/new
+	// unless mode=existing is explicitly requested.
+	useExistingFlow := mode == "existing"
+	if mode == "" && h.Queries != nil {
+		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {
+			useExistingFlow = true
+		}
+	}
+	if useExistingFlow {
+		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to sign state")
+			return
+		}
+		authURL := fmt.Sprintf(
+			"%s/login/oauth/authorize?client_id=%s&state=%s",
+			strings.TrimRight(githubOAuthBase, "/"),
+			url.QueryEscape(githubAppClientID()),
+			url.QueryEscape(state),
+		)
+		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
+		return
+	}
+	slug := effectiveGitHubAppSlug(r.Context())
+	state, err := signGitHubState(workspaceID, desktop)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
 		return
@@ -499,19 +541,37 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
 		return
 	}
-	workspaceID, connectionID, ok := verifyGitHubState(state)
-	if !ok {
-		http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+	if userID, _, desktop, ok := verifyGitHubUserIdentityState(state); ok {
+		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
 		return
 	}
-	if installationIDStr == "" {
-		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+	if wsID, connID, ok := verifyGitHubBindExistingState(state); ok {
+		h.handleGitHubBindExistingCallback(w, r, frontend, wsID, connID, q.Get("code"))
 		return
 	}
-	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
-	if err != nil || installationID <= 0 {
-		http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
-		return
+	var workspaceID, connectionID string
+	var installationID int64
+	fromOAuthResume := false
+	if wsID, instID, connID, ok := verifyGitHubInstallOAuthState(state); ok {
+		workspaceID, installationID, connectionID = wsID, instID, connID
+		fromOAuthResume = true
+	} else {
+		var ok bool
+		workspaceID, connectionID, ok = verifyGitHubState(state)
+		if !ok {
+			http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+			return
+		}
+		if installationIDStr == "" {
+			http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+			return
+		}
+		var err error
+		installationID, err = strconv.ParseInt(installationIDStr, 10, 64)
+		if err != nil || installationID <= 0 {
+			http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
+			return
+		}
 	}
 	wsUUID, err := parseStrictUUID(workspaceID)
 	if err != nil {
@@ -537,10 +597,27 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	// Repository-selection updates may carry no OAuth code. Reuse only a
-	// binding this workspace already has, without recreating or changing it.
+	// Repository-selection updates and existing installations being bound to a
+	// second workspace (#12695) or pre-installed before clicking Connect (#6280)
+	// redirect here without an OAuth `code`. When this workspace does not yet
+	// have the binding, transparently step through GitHub user OAuth once to
+	// prove installation control instead of failing with missing_authorization.
 	if !existing {
-		if err := verifyGitHubInstallationOwnership(r.Context(), q.Get("code"), installationID); err != nil {
+		code := strings.TrimSpace(q.Get("code"))
+		if code == "" && !fromOAuthResume && githubAppClientID() != "" && githubAppClientSecret() != "" {
+			oauthState, signErr := signGitHubInstallOAuthState(workspaceID, installationID, connectionID)
+			if signErr == nil {
+				authURL := fmt.Sprintf(
+					"%s/login/oauth/authorize?client_id=%s&state=%s",
+					strings.TrimRight(githubOAuthBase, "/"),
+					url.QueryEscape(githubAppClientID()),
+					url.QueryEscape(oauthState),
+				)
+				http.Redirect(w, r, authURL, http.StatusFound)
+				return
+			}
+		}
+		if err := verifyGitHubInstallationOwnership(r.Context(), code, installationID); err != nil {
 			slog.Warn("github: refused unverified installation bind", "err", err,
 				"workspace_id", workspaceID, "installation_id", installationID)
 			http.Redirect(w, r, settingsURL+"&github_error="+githubOwnershipErrorCode(err), http.StatusFound)
@@ -752,6 +829,11 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 			resp.InstallationID = nil
 		}
 		out = append(out, resp)
+	}
+	if canManage && len(out) > 0 && isGitHubRepositoryBrowseConfigured() {
+		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), wsUUID); wsErr == nil {
+			h.enrichInstallationsPermissions(r.Context(), workspaceAgentGitIdentityMode(ws.Settings), out)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":                out,
@@ -981,6 +1063,13 @@ func revokeGitHubInstallationToken(client *http.Client, token string) {
 // to anything else is refused. qoderruntime.ErrGitHubAppNotCovered reports
 // that no bound installation authorizes the repository.
 func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, owner, repo string) (string, int64, error) {
+	return h.issueRepositoryToken(ctx, workspaceID, owner, repo, qoderTokenOptionalPermissions)
+}
+
+// issueRepositoryToken backs issueQoderRepositoryToken and the Managed Bot
+// single-repository path; optional names the permissions passed on when the
+// installation grants them.
+func (h *Handler) issueRepositoryToken(ctx context.Context, workspaceID, owner, repo string, optional map[string]string) (string, int64, error) {
 	ws, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		return "", 0, qoderruntime.ErrGitHubAppNotCovered
@@ -1000,7 +1089,7 @@ func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, ow
 		if !strings.EqualFold(installation.AccountLogin, owner) {
 			continue
 		}
-		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo)
+		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo, optional)
 		if err == nil {
 			return token, installation.InstallationID, nil
 		}
@@ -1025,19 +1114,135 @@ var errGitHubRepositoryNotCovered = errors.New("github app installation does not
 // operator-actionable configuration gap, not a missing repository.
 var errGitHubAppPermissionsNotGranted = errors.New("github app installation has not granted the requested permissions")
 
+// Repository tokens carry what agent work needs. The core set — clone, push
+// branches, open pull requests — is required. Each caller names an optional
+// set with the highest level it may pass on; a token carries each optional
+// permission at the level the installation grants, capped at that ceiling.
+// Issues write lets agents comment on and close issues; the CI permissions
+// let Managed Bot agents see why their pull request's checks failed, and
+// Actions write also lets them re-run or cancel workflow runs. The Qoder
+// bridge keeps the issues-only set.
+var (
+	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "workflows": "write", "checks": "read", "statuses": "read"}
+)
+
+// installationPermissionsTimeout bounds the installation read so a slow reply
+// still leaves the caller's deadline (the daemon allows 5s for the whole
+// token request) to mint the token itself.
+var installationPermissionsTimeout = 2 * time.Second
+
+// githubPermissionRank orders GitHub permission levels so a granted level can
+// be compared with the level a token asks for.
+func githubPermissionRank(level string) int {
+	switch level {
+	case "read":
+		return 1
+	case "write":
+		return 2
+	case "admin":
+		return 3
+	}
+	return 0
+}
+
+// repositoryTokenPermissionsFor returns the core set plus every permission in
+// optional that the installation grants, at the granted level capped at the
+// ceiling optional names. A nil granted map (the installation could not be
+// read) adds only issues write, as before installations were read, and relies
+// on the not-granted fallback.
+func repositoryTokenPermissionsFor(optional, granted map[string]string) map[string]string {
+	permissions := make(map[string]string, len(repositoryTokenPermissions)+len(optional))
+	for name, level := range repositoryTokenPermissions {
+		permissions[name] = level
+	}
+	for name, ceiling := range optional {
+		if granted == nil {
+			if name == "issues" {
+				permissions[name] = ceiling
+			}
+			continue
+		}
+		switch rank := githubPermissionRank(granted[name]); {
+		case rank >= githubPermissionRank(ceiling):
+			permissions[name] = ceiling
+		case rank > 0:
+			permissions[name] = granted[name]
+		}
+	}
+	return permissions
+}
+
+// fetchInstallationPermissions reads the permissions the installation owner
+// has accepted, via GET /app/installations/{id} with the App JWT.
+func fetchInstallationPermissions(ctx context.Context, appJWT string, installationID int64) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, installationPermissionsTimeout)
+	defer cancel()
+	endpoint := fmt.Sprintf("%s/app/installations/%d", strings.TrimRight(githubAPIBase, "/"), installationID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	setGitHubAPIHeaders(req, appJWT)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("read installation: github status %d", res.StatusCode)
+	}
+	var payload struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
+		return nil, fmt.Errorf("decode installation: %w", err)
+	}
+	if payload.Permissions == nil {
+		payload.Permissions = map[string]string{}
+	}
+	return payload.Permissions, nil
+}
+
+// mintWithGrantedPermissions requests a token with the core set plus the
+// optional permissions the installation grants. If the installation cannot be
+// read in time, it asks for the core set plus issues write. When GitHub still
+// refuses the set as ungranted (for example permissions changed in between),
+// it retries once with the core set. A refusal of the core set still surfaces
+// errGitHubAppPermissionsNotGranted.
+func mintWithGrantedPermissions(ctx context.Context, appJWT string, installationID int64, optional map[string]string, mint func(permissions map[string]string) (string, error)) (string, error) {
+	granted, err := fetchInstallationPermissions(ctx, appJWT, installationID)
+	if err != nil {
+		slog.WarnContext(ctx, "github: read installation permissions failed; requesting core permissions with issues write", "error", err)
+		granted = nil
+	}
+	token, err := mint(repositoryTokenPermissionsFor(optional, granted))
+	if errors.Is(err, errGitHubAppPermissionsNotGranted) {
+		return mint(repositoryTokenPermissions)
+	}
+	return token, err
+}
+
 // createRepositoryInstallationToken creates a 1-hour installation access
-// token locked to a single repository with the minimum permissions remote
-// work needs (clone, push branches, open pull requests). The request names
+// token locked to a single repository with repositoryTokenPermissions, plus
+// the permissions in optional that the installation grants. The request names
 // the repository explicitly, and the response must confirm exactly that
 // repository; anything wider is discarded.
-func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string) (string, error) {
+func createRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, optional map[string]string) (string, error) {
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
+		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, permissions)
+	})
+}
+
+func requestRepositoryInstallationToken(ctx context.Context, appJWT string, installationID int64, owner, repo string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	// The repository list is explicit and singular: GitHub refuses a name the
 	// installation cannot access, so the grant can never widen past one repo.
 	body, err := json.Marshal(map[string]any{
 		"repositories": []string{repo},
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err
@@ -1140,20 +1345,29 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	}
 	out := make([]GitHubPullRequestResponse, 0, len(rows))
 	for _, row := range rows {
-		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled())
+		// Local gh-synced PRs (installation_id == 0) carry their own snapshots
+		// pushed by local daemons even when no GitHub App is configured.
+		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled() || row.InstallationID == 0)
 		resp.LinkSource = prLinkSource(row.LinkedByType, identifier, row.Title, row.Branch.String)
 		out = append(out, resp)
 		// Page-visit trigger (MUL-5265): if this card's snapshot is missing or
 		// older than the view TTL, kick an async refresh. Non-blocking — the
 		// current (possibly stale) response is returned immediately and the
 		// fresh snapshot arrives via the pull_request:updated realtime event.
-		h.PRRefresh.MaybeEnqueueOnView(
+		// Merged and closed cards show only their state, so viewing them never
+		// spends a refresh (MUL-11316), as with the wakeup triggers.
+		if row.State != "open" && row.State != "draft" {
+			continue
+		}
+		if h.PRRefresh.MaybeEnqueueOnView(
 			row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
 			row.SnapshotFetchedAt.Time,
 			row.SnapshotFetchedAt.Valid &&
 				row.SnapshotHeadSha != "" &&
 				row.SnapshotHeadSha == row.HeadSha,
-		)
+		) {
+			h.Metrics.RecordGitHubPRSnapshotViewRefresh()
+		}
 	}
 	// PRs from token-based providers (Forgejo / Gitea / GitLab) share the same
 	// card list. They live in their own provider-tagged tables, so they merge
@@ -1179,9 +1393,19 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
 		return
 	}
+	// Informational only: a failed lookup sends null rather than failing the
+	// PR list.
+	var autoLink *prAutoLinkResponse
+	if status, err := h.prAutoLinkStatus(r.Context(), ws); err != nil {
+		slog.Warn("pull requests: auto-link status lookup failed", "err", err, "workspace_id", uuidToString(ws.ID))
+	} else {
+		autoLink = &status
+	}
+	h.Metrics.RecordIssuePullRequestList(len(out) == 0)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
 		"auto_complete": prAutoCompleteToResponse(decision),
+		"auto_link":     autoLink,
 	})
 }
 
@@ -1261,7 +1485,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 		linked = append(linked, uuidToString(id))
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(pr.WorkspaceID), "system", "", map[string]any{
-		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled()),
+		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled() || pr.InstallationID == 0),
 		"linked_issue_ids": linked,
 	})
 }
@@ -1374,6 +1598,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 	}
 	switch p.Action {
 	case "deleted", "suspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		// User removed/suspended the App on GitHub — trust in this
 		// installation_id is gone entirely, so drop every workspace binding.
 		// We DELETE … RETURNING so each broadcast can be scoped to its
@@ -1398,6 +1623,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 			})
 		}
 	case "created", "new_permissions_accepted", "unsuspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		login, accountType, avatar, ok := githubInstallationAccountFromPayload(p)
 		if !ok {
 			slog.Warn("github: installation payload missing account login", "installation_id", p.Installation.ID)
@@ -1530,10 +1756,12 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
-	// authoritative CI + mergeability snapshot for that head. The webhook is
-	// only the doorbell — its own mergeable/checks payload is not used for
-	// display anymore (MUL-5265).
-	h.PRRefresh.Enqueue(p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	// authoritative CI + mergeability snapshot for that head, gated on the PR
+	// having a consumer (an issue link or an active chat checks wakeup) — no
+	// one reads an unconsumed PR's snapshot, so refreshing it is pure
+	// installation quota spend. The webhook is only the doorbell — its own
+	// mergeable/checks payload is not used for display anymore (MUL-5265).
+	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	}
@@ -1747,7 +1975,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 	}
 	if len(numbers) > 0 {
 		for _, number := range numbers {
-			h.PRRefresh.Enqueue(installationID, owner, repo, number)
+			h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 		}
 		return
 	}
@@ -1766,7 +1994,7 @@ func (h *Handler) triggerPRRefreshFromCIEvent(ctx context.Context, body []byte) 
 		return
 	}
 	for _, number := range resolved {
-		h.PRRefresh.Enqueue(installationID, owner, repo, number)
+		h.PRRefresh.EnqueueIfConsumed(ctx, installationID, owner, repo, number)
 	}
 }
 
@@ -2146,20 +2374,15 @@ func githubFeaturesEnabled(ws db.Workspace) bool {
 // identifier, and false when the identifier is malformed or carries a prefix
 // that is not the workspace's. Case-insensitive: branch names are
 // conventionally lowercase while issue prefixes are uppercase.
+//
+// Parsing goes through splitIdentifier, which rejects numbers outside the
+// positive int32 range instead of wrapping them onto a different, real issue.
 func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
-	idx := strings.LastIndex(identifier, "-")
-	if idx < 0 {
+	parts := splitIdentifier(identifier)
+	if parts == nil || !strings.EqualFold(parts.prefix, prefix) {
 		return 0, false
 	}
-	gotPrefix, numStr := identifier[:idx], identifier[idx+1:]
-	if !strings.EqualFold(gotPrefix, prefix) {
-		return 0, false
-	}
-	n, err := strconv.Atoi(numStr)
-	if err != nil {
-		return 0, false
-	}
-	return int32(n), true
+	return parts.number, true
 }
 
 // lookupIssueByIdentifier looks up an issue in the given workspace by its

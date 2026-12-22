@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -149,27 +148,12 @@ func (run TaskRun) CapRole(ctx context.Context, q memberGetter, member db.Member
 	return member, nil
 }
 
-type cloudNodeContextKey struct{}
-
-// withCloudNode marks a request a cloud-node credential authenticated as
-// ownerID. Nobody triggers what a node does, so it is judged like a run no
-// human triggered.
-func withCloudNode(ctx context.Context, ownerID string) context.Context {
-	return context.WithValue(ctx, cloudNodeContextKey{}, ownerID)
-}
-
-// CapMachineRole lowers member.Role for a request a machine credential
-// authenticated: a task token to the cap of the people behind its run, a
-// cloud-node credential to the member role. Other requests are unchanged.
+// CapMachineRole lowers member.Role for a request a task token
+// authenticated to the cap of the people behind its run. Other requests are
+// unchanged.
 func CapMachineRole(ctx context.Context, q memberGetter, member db.Member) (db.Member, error) {
 	if run, ok := TaskRunFromContext(ctx); ok {
 		return run.CapRole(ctx, q, member)
-	}
-	if ownerID, ok := ctx.Value(cloudNodeContextKey{}).(string); ok {
-		// An owner id that does not parse caps every row rather than none.
-		if owner, err := util.ParseUUID(ownerID); err != nil || member.UserID == owner {
-			return capAtMember(member), nil
-		}
 	}
 	return member, nil
 }

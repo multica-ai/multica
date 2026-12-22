@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -35,7 +36,6 @@ const (
 	// whose base is more than this many description revisions old gets a
 	// revision conflict instead of a merge.
 	issueDescriptionRevisionsKept   = 50
-	issueDescriptionMaxBytes        = 2 << 20
 	issueDescriptionSeenMentionsMax = 1000
 )
 
@@ -137,30 +137,65 @@ func (h *Handler) writeIssueForCaller(w http.ResponseWriter, r *http.Request, is
 // for agents: people read the description from the live session itself, and
 // a slow service must not hold up every issue page.
 func (h *Handler) flushIssueDescriptionCollab(r *http.Request, issue db.Issue) db.Issue {
-	client := h.issueCollab(r.Context())
-	if client == nil {
+	if h.issueCollab(r.Context()) == nil {
 		return issue
 	}
 	if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType != "agent" {
 		return issue
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), docCollabFlushTimeout)
+	return h.flushIssueDescriptionForAgent(r.Context(), issue)
+}
+
+// flushIssueDescriptionForAgent is flushIssueDescriptionCollab for a caller
+// that already knows the reader is an agent.
+func (h *Handler) flushIssueDescriptionForAgent(parent context.Context, issue db.Issue) db.Issue {
+	client := h.issueCollab(parent)
+	if client == nil {
+		return issue
+	}
+	ctx, cancel := context.WithTimeout(parent, docCollabFlushTimeout)
 	defer cancel()
 	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
 		slog.Warn("issue description collab flush failed", "issue_id", uuidToString(issue.ID), "error", err)
 		return issue
 	}
-	fresh, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	fresh, err := h.Queries.GetIssueInWorkspace(parent, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
 		return issue
 	}
 	return fresh
 }
 
+// flushIssueDescriptionForFirstTurn flushes live edits before rendering a
+// claim's first_turn_issue (MUL-11508). Unlike flushIssueDescriptionForAgent,
+// it respects the caller's tight budget context and fails closed on flush or
+// reload errors so the claim omits first_turn_issue and falls back to normal
+// opening reads instead of handing out a stale description while waiving
+// `multica issue get`.
+func (h *Handler) flushIssueDescriptionForFirstTurn(ctx context.Context, issue db.Issue) (db.Issue, bool) {
+	client := h.issueCollab(ctx)
+	if client == nil {
+		return issue, true
+	}
+	if _, err := client.Flush(ctx, collab.IssueDocumentName(uuidToString(issue.ID))); err != nil {
+		slog.Warn("first-turn issue collab flush failed; falling back to opening reads",
+			"issue_id", uuidToString(issue.ID), "error", err)
+		return issue, false
+	}
+	fresh, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return issue, false
+	}
+	return fresh, true
+}
+
 // CreateIssueCollabTicket lets an editor join the live session of an issue's
 // description. Guests are refused by the guest route list before this runs;
 // the issue loader applies project visibility.
 func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request) {
+	// Dated before access is checked, so a revocation that lands meanwhile
+	// turns the ticket away (apps/collab revalidate).
+	checked := time.Now()
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
@@ -176,12 +211,13 @@ func (h *Handler) CreateIssueCollabTicket(w http.ResponseWriter, r *http.Request
 	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	expires := time.Now().Add(docCollabTicketTTL)
+	expires := checked.Add(docCollabTicketTTL)
 	document := collab.IssueDocumentName(uuidToString(issue.ID))
 	token := collab.SignTicket(client.Secret(), collab.Ticket{
 		Document:    document,
 		WorkspaceID: workspaceID,
 		Actor:       h.collabActor(r.Context(), actorType, actorID),
+		IssuedAt:    checked,
 		ExpiresAt:   expires,
 	})
 	resp := DocCollabTicketResponse{
@@ -236,6 +272,41 @@ func writeIssueDescriptionEditFailed(w http.ResponseWriter, failure *collab.Edit
 	})
 }
 
+// writeFieldTooLong reports a text field over its limit. The status is 413
+// because that is what tells the collaboration service a live document cannot
+// be stored (StoreCollabIssue).
+func writeFieldTooLong(w http.ResponseWriter, err *fieldlimit.TooLongError) {
+	body := map[string]any{"error": err.Error(), "code": "field_too_long", "field": err.Field, "max_chars": err.Max}
+	if err.Actual > 0 {
+		body["actual_chars"] = err.Actual
+	}
+	writeJSON(w, http.StatusRequestEntityTooLarge, body)
+}
+
+// writeIfFieldTooLong writes the response when err is a field over its limit.
+func writeIfFieldTooLong(w http.ResponseWriter, err error) bool {
+	var tooLong *fieldlimit.TooLongError
+	if !errors.As(err, &tooLong) {
+		return false
+	}
+	writeFieldTooLong(w, tooLong)
+	return true
+}
+
+// applyIssueDescriptionEdits applies edits to a stored description and holds
+// the result to the description limit. The byte bound only stops a
+// replace_all from building a huge string before it can be measured.
+func applyIssueDescriptionEdits(current string, edits []collab.TextEdit) (string, *collab.EditFailure, error) {
+	content, failure := collab.ApplyTextEdits(current, edits, len(current)+fieldlimit.IssueDescriptionMaxBytes)
+	if failure != nil {
+		if failure.Reason == "too_large" {
+			return "", nil, &fieldlimit.TooLongError{Field: "description", Max: fieldlimit.IssueDescriptionMaxChars}
+		}
+		return "", failure, nil
+	}
+	return content, nil, fieldlimit.CheckIssueDescription(content, current)
+}
+
 // writeIssueCollabFailure renders every non-ok result of a write through the
 // live session. It reports false for StatusOK.
 func writeIssueCollabFailure(w http.ResponseWriter, result collab.Result) bool {
@@ -253,7 +324,7 @@ func writeIssueCollabFailure(w http.ResponseWriter, result collab.Result) bool {
 	case collab.StatusGone:
 		writeError(w, http.StatusNotFound, "issue not found")
 	case collab.StatusTooLarge:
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
+		writeFieldTooLong(w, &fieldlimit.TooLongError{Field: "description", Max: fieldlimit.IssueDescriptionMaxChars})
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update issue")
 	}
@@ -361,6 +432,9 @@ func issueUpdateOnlyDescription(raw map[string]json.RawMessage) bool {
 
 type EditIssueDescriptionRequest struct {
 	Edits []collab.TextEdit `json:"edits"`
+	// ExpectedRevision is the issue revision the caller read. When set, the
+	// edits are refused if anything on the issue changed since.
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
 }
 
 // EditIssueDescription applies find-and-replace edits to the description.
@@ -391,12 +465,26 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ExpectedRevision != nil {
+		if *req.ExpectedRevision < 1 {
+			writeError(w, http.StatusBadRequest, "expected_revision must be a positive integer")
+			return
+		}
+		if issue.Revision != *req.ExpectedRevision {
+			writeRevisionConflict(w, "issue", issue.ID, *req.ExpectedRevision, issue.Revision)
+			return
+		}
+	}
 	ctx := r.Context()
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	sourceTask := h.wakeupSourceTaskID(r)
 
-	if client := h.issueCollab(ctx); client != nil {
+	// An edit pinned to expected_revision skips the live session and commits
+	// below under the row lock, so the revision check and the write cannot be
+	// split by a concurrent change; the live session takes the result after.
+	client := h.issueCollab(ctx)
+	if client != nil && req.ExpectedRevision == nil {
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)
@@ -438,13 +526,16 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	content, failure := collab.ApplyTextEdits(current.Description.String, req.Edits)
+	if req.ExpectedRevision != nil && current.Revision != *req.ExpectedRevision {
+		writeRevisionConflict(w, "issue", current.ID, *req.ExpectedRevision, current.Revision)
+		return
+	}
+	content, failure, err := applyIssueDescriptionEdits(current.Description.String, req.Edits)
 	if failure != nil {
 		writeIssueDescriptionEditFailed(w, failure, current.DescriptionRevision, current.Description.String)
 		return
 	}
-	if len(content) > issueDescriptionMaxBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
+	if writeIfFieldTooLong(w, err) {
 		return
 	}
 	if content == current.Description.String {
@@ -462,6 +553,9 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		slog.Error("edit issue description failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to edit issue description")
 		return
+	}
+	if client != nil && req.ExpectedRevision != nil {
+		h.syncIssueDescriptionCollab(r, client, current, updated, actorType, actorID)
 	}
 	h.publishIssueDescriptionUpdated(ctx, current, updated, actorType, actorID, nil)
 	h.writeIssueForCaller(w, r, updated)
@@ -539,14 +633,10 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 	var req collabIssueStoreRequest
 	r.Body = http.MaxBytesReader(w, r.Body, docCollabBodyMaxBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeCollabStoreDecodeError(w, err)
 		return
 	}
 	req.Content = sanitizeNullBytes(req.Content)
-	if len(req.Content) > issueDescriptionMaxBytes {
-		writeError(w, http.StatusRequestEntityTooLarge, "description must be at most 2 MB")
-		return
-	}
 	ystate, err := base64.StdEncoding.DecodeString(req.YState)
 	if err != nil || len(ystate) == 0 {
 		writeError(w, http.StatusBadRequest, "ystate must be base64")
@@ -563,6 +653,18 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 	if len(req.SeenMentions) > issueDescriptionSeenMentionsMax {
 		req.SeenMentions = req.SeenMentions[:issueDescriptionSeenMentionsMax]
 	}
+	// The workspace is read ahead of the locked row below: the first
+	// contributor is the write's actor, which the transaction is opened as.
+	owner, err := h.Queries.GetIssueDescriptionForCollab(r.Context(), issueUUID)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "issue not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to store issue description")
+		}
+		return
+	}
+	contributors = workspaceContributors(r.Context(), h.Queries, owner.WorkspaceID, contributors)
 
 	actorType, actorID := "system", ""
 	if len(contributors) > 0 {
@@ -612,6 +714,10 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 		stored := current.Description.String
 		content = mergeIssueChannelMediaDescription(stored, req.Content, &stored, attachments)
 		changed = content != stored
+		// 413 makes the service end the live session instead of retrying.
+		if changed && writeIfFieldTooLong(w, fieldlimit.CheckIssueDescription(content, stored)) {
+			return
+		}
 	}
 	if changed {
 		updated, err = qtx.UpdateIssue(ctx, descriptionOnlyParams(current, content, sourceTask))

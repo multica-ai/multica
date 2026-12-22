@@ -2,7 +2,6 @@ export { useIssueSelectionStore } from "./selection-store";
 export {
   useCreateModeStore,
   openCreateIssueWithPreference,
-  type CreateMode,
 } from "./create-mode-store";
 export { useIssueDraftStore } from "./draft-store";
 export {
@@ -15,13 +14,8 @@ export {
   useViewStore,
   useViewStoreApi,
 } from "./view-store-context";
-export {
-  useIssuesScope,
-  useIssuesScopeStore,
-  type IssuesScope,
-  type IssuesScopePageKey,
-} from "./issues-scope-store";
 export { useCommentCollapseStore } from "./comment-collapse-store";
+export { useCommentBodyFoldStore } from "./comment-body-fold-store";
 export {
   useIssueSidebarSectionsStore,
   selectIssueSidebarOrder,
@@ -36,8 +30,28 @@ export {
   useResolvedExpandStore,
   selectExpandedResolved,
 } from "./resolved-expand-store";
+export {
+  useHandoffExpandStore,
+  selectExpandedHandoffs,
+} from "./handoff-expand-store";
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
+export {
+  usePendingCommentsStore,
+  EMPTY_PENDING_COMMENTS,
+  selectPendingComments,
+  createPendingCommentId,
+  isPendingCommentId,
+  recordCommittedCommentId,
+  stableCommentKey,
+  resolvedServerCommentId,
+  isLocallyCommittedComment,
+  pendingCommentToTimelineEntry,
+  mergeTimelineWithPendingComments,
+  type PendingComment,
+  type PendingCommentStatus,
+  type EnqueuePendingCommentInput,
+} from "./pending-comments-store";
 export {
   myIssuesViewStore,
   type MyIssuesViewState,
@@ -51,6 +65,7 @@ export {
 export {
   useIssueViewStore,
   createIssueViewStore,
+  createScopedIssueViewStore,
   viewStoreSlice,
   viewStorePersistOptions,
   useClearFiltersOnWorkspaceChange,

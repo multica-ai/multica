@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ApiError } from "../api/client";
+import { ApiError } from "../api/errors";
 
 const WeixinConflictSchema = z.object({
   code: z.literal("weixin_already_connected"),

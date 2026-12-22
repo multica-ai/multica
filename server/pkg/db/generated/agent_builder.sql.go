@@ -31,8 +31,8 @@ WHERE chat_session_id IN (
 )
 `
 
-// chat_session cascades from agent, so a runtime teardown hard-deleting its
-// system carriers (DeleteSystemAgentsByRuntime) silently drops their sessions.
+// A runtime teardown hard-deleting its system carriers
+// (deleteRuntimeSystemAgents) deletes their sessions with them.
 // Prune the drafts in the same tx and BEFORE the agent rows go — the join below
 // needs them. Mirrors DeleteChatDraftRestoresBySystemRuntimeAgents.
 //

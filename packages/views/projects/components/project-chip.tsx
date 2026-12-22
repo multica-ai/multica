@@ -25,7 +25,7 @@ export interface ProjectChipProps {
 }
 
 const BASE_CLASS =
-  "project-chip inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1.5 rounded-md border mx-0.5 px-2 py-0.5 text-caption";
+  "project-chip inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
 
 /** The project a chip shows, from the project list cache or its own query. */
 export function useChipProject(projectId: string) {

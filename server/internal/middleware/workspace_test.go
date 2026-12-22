@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -40,7 +43,7 @@ func setupResolverFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID string,
 	t.Helper()
 	ctx := context.Background()
 	// Pre-cleanup in case a previous run didn't finish.
-	_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, testResolverSlug)
+	_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, testResolverSlug)
 
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO workspace (name, slug, description, issue_prefix) VALUES ($1, $2, '', 'MRT') RETURNING id`,
@@ -49,7 +52,7 @@ func setupResolverFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID string,
 		t.Fatalf("insert workspace: %v", err)
 	}
 	return workspaceID, func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, testResolverSlug)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, testResolverSlug)
 	}
 }
 
@@ -202,12 +205,12 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 	workspaceID, cleanup := setupResolverFixture(t, pool)
 	defer cleanup()
 	email := "middleware-capped-role@example.com"
-	_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	_, _ = pool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	var userID string
 	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Capped Owner', $1) RETURNING id`, email).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	defer pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID)
+	defer pool.Exec(ctx, testutil.DeleteUserByID, userID)
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, workspaceID, userID); err != nil {
 		t.Fatalf("insert member: %v", err)
 	}
@@ -220,7 +223,10 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 		req.Header.Set("X-User-ID", userID)
 		req.Header.Set("X-Workspace-ID", workspaceID)
 		if machine {
-			req = req.WithContext(withCloudNode(req.Context(), userID))
+			// A run nobody triggered is capped at the member role.
+			owner := util.MustParseUUID(userID)
+			run := NewTaskRun(owner, owner, pgtype.UUID{}, pgtype.UUID{})
+			req = req.WithContext(WithTaskRun(req.Context(), run))
 		}
 		w := httptest.NewRecorder()
 		gate.ServeHTTP(w, req)

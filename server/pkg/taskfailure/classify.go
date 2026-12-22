@@ -55,11 +55,67 @@ const concurrentRequestLimitWitness = "concurrent request limit"
 
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
-// isUsageLimit403 is shared by Classify and NormalizeDaemonReason so new and
-// old daemons land on the same reason.
-func isUsageLimit403(lower string) bool {
-	return httpForbiddenCodeRe.MatchString(lower) && strings.Contains(lower, "usage limit")
+// providerContentFilterRe requires a provider reason/code field rather than a
+// bare token, which could name a source file, a config key, or a different
+// filtering outcome. Codex reports a filtered Responses API stream as
+// "stream disconnected before completion: Incomplete response returned,
+// reason: content_filter" (GH #11978).
+var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
+
+// isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
+// new and old daemons land on the same reason.
+func isProviderContentFilter(lower string) bool {
+	return providerContentFilterRe.MatchString(lower)
 }
+
+// quotaRejection403Witnesses name an exhausted quota or balance outright. Some
+// providers and gateways (Kimi Code, one-api style relays) report that as HTTP
+// 403, which the bare 403 auth rule would otherwise claim and blame valid
+// credentials. "quota exceeded" is matched as a phrase rather than bare
+// "quota": a 403 can mention a quota project while being a real access
+// failure.
+//
+// Except for "usage limit", which has always beaten the per-minute guard, a
+// witness yields to explicit per-minute wording: "403 quota exceeded for
+// tokens per minute limit" is a rate limit to wait out, not a balance to top up.
+// Explicit overflow wording also wins over these witnesses: "403 quota
+// exceeded: prompt is too long" would hit the same overlong input after a
+// top-up, so it stays a resume-unsafe overflow.
+var quotaRejection403Witnesses = []string{
+	"quota exceeded",
+	"exceeded your current quota",
+	"insufficient balance",
+	"insufficient_balance",
+	"balance is too low",
+}
+
+// isQuotaRejection403 is shared by Classify and NormalizeDaemonReason so new
+// and old daemons land on the same reason.
+func isQuotaRejection403(lower string) bool {
+	if !httpForbiddenCodeRe.MatchString(lower) {
+		return false
+	}
+	return strings.Contains(lower, "usage limit") ||
+		containsAny(lower, quotaRejection403Witnesses...) && !isTokenRateLimit(lower) &&
+			!explicitContextOverflow(lower) && !isTokenWindowOverflow(lower)
+}
+
+// isPerMinuteQuota403 is the per-minute half of the same 403 witnesses:
+// "403 quota exceeded for tokens per minute" names a TPM / RPM window, not a
+// balance, and not bad credentials either. Disjoint from isQuotaRejection403
+// ("usage limit" keeps its quota precedence), and shared by Classify and
+// NormalizeDaemonReason so both paths land on the rate limit. A single request
+// larger than the whole TPM allowance is excluded: waiting for the next minute
+// cannot help, so it stays a resume-unsafe overflow.
+func isPerMinuteQuota403(lower string) bool {
+	return httpForbiddenCodeRe.MatchString(lower) && !strings.Contains(lower, "usage limit") &&
+		containsAny(lower, quotaRejection403Witnesses...) && isTokenRateLimit(lower) &&
+		!explicitContextOverflow(lower) && !oversizedTPMRequest(lower)
+}
+
+// tpmLabelRe matches a standalone TPM (tokens per minute) label. RPM is left
+// out on purpose: a requests-per-minute limit says nothing about input size.
+var tpmLabelRe = regexp.MustCompile(`(^|[^0-9a-z])tpm([^0-9a-z]|$)`)
 
 // tokenRateLimitRe matches the per-minute quota labels a gateway prints on a
 // rejection: TPM (tokens per minute) and RPM (requests per minute).
@@ -75,13 +131,51 @@ func isTokenRateLimit(lower string) bool {
 }
 
 // isTokenQuotaRejection is the quota case of rule 1's token + limit match.
-// Shared by Classify and NormalizeDaemonReason, like isUsageLimit403, so new
+// Shared by Classify and NormalizeDaemonReason, like isQuotaRejection403, so new
 // and old daemons land on the same reason.
 func isTokenQuotaRejection(lower string) bool {
 	// A request larger than the entire TPM allowance cannot succeed after the
 	// quota resets. Preserve its existing resume-unsafe overflow handling.
 	return strings.Contains(lower, "token") && strings.Contains(lower, "limit") &&
 		isTokenRateLimit(lower) && !strings.Contains(lower, "request too large")
+}
+
+// tokenWindowRe matches wording that names a token window outright: "token
+// limit", "tokens limit", "token_limit", "token-limit". "token" must start a
+// word, so a provider identifier such as "acmetokenproxy" echoed into an error
+// never counts (GH #12737).
+var tokenWindowRe = regexp.MustCompile(`(^|[^a-z])tokens?[ _-]limit`)
+
+// inputTokensExceedLimitRe matches a provider saying the input or prompt
+// token count is over the limit: "prompt token count of 210000 exceeds the
+// limit of 200000" (Claude Code gateways) and "Input token exceed the limit"
+// (DeepSeek, which may add an unrelated quota_limit_reached code).
+var inputTokensExceedLimitRe = regexp.MustCompile(`(^|[^a-z])(input|prompt)[ _-]tokens?([ _-]count)?( of [0-9]+)? exceeds? (the )?limit`)
+
+// oversizedTPMRequest reports OpenAI's "Request too large ... on tokens per
+// min (TPM)" for a single request bigger than the whole per-minute allowance.
+// It needs the TPM evidence, not just "token" somewhere: a gateway slug such
+// as "acmetokenproxy" in "413 Request too large (max 32 MB)" is a byte limit,
+// and retiring the session for it would discard a healthy conversation.
+func oversizedTPMRequest(lower string) bool {
+	return strings.Contains(lower, "request too large") &&
+		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
+}
+
+// isTokenWindowOverflow reports an explicit token-window overflow: the "token
+// limit" phrase, an input or prompt token count over the limit, or OpenAI's
+// TPM "Request too large" for a single request bigger than the whole
+// allowance, which cannot succeed on retry.
+//
+// It replaces the old rule of "token" and "limit" appearing anywhere in the
+// text. That rule claimed every quota, rate, and access rejection that happened
+// to carry both substrings ("usage limit reached, token budget 0 left" in
+// #9310, "acmetokenproxy ... daily_limit_amount" in #12737), and each new
+// wording needed another guard in front of it.
+func isTokenWindowOverflow(lower string) bool {
+	return tokenWindowRe.MatchString(lower) ||
+		inputTokensExceedLimitRe.MatchString(lower) ||
+		oversizedTPMRequest(lower)
 }
 
 // explicitContextOverflow reports wording that names the context window or the
@@ -91,14 +185,16 @@ func explicitContextOverflow(lower string) bool {
 	return containsAny(lower,
 		"context length",
 		"context_length_exceeded",
+		"context limit",
 		"maximum context",
 		"prompt is too long",
 		"context size has been exceeded",
-	) || containsAny(lower, contextWindowExceededWitnesses...)
+	) || containsAny(lower, contextWindowExceededWitnesses...) ||
+		InputTokensOverModelLimit(lower)
 }
 
 // Classify maps a free-form error string from the agent runtime / CLI
-// to one of the 14 agent_error.* sub-reasons. Always returns a valid
+// to an agent_error.* sub-reason. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
 // empty input.
 //
@@ -113,6 +209,11 @@ func explicitContextOverflow(lower string) bool {
 // More-specific rules come before more-generic ones (e.g.
 // context_overflow before provider_quota_limit, because "token limit"
 // would otherwise be claimed by the quota bucket via "limit").
+//
+// One deliberate divergence from the SQL: its `%token%limit%` arm is not
+// mirrored. Rule 1 needs explicit token-window wording (isTokenWindowOverflow),
+// because "token" and "limit" anywhere in the text also describe quota and
+// access rejections (#9310, GH #12737).
 //
 // Why a substring classifier rather than structured error codes: the
 // 11 backend wrappers (server/pkg/agent/*) all surface upstream API
@@ -168,8 +269,16 @@ func classifyAgentErrorText(lower string) Reason {
 	// 403, and Claude Code may prefix it with an access-token failure. It must
 	// beat both the token-window rule (the text has "token" and "limit") and
 	// the bare 403 auth rule, or valid credentials get blamed.
-	case isUsageLimit403(lower):
+	case isQuotaRejection403(lower):
 		return ReasonAgentProviderQuotaLimit
+	case isPerMinuteQuota403(lower):
+		return ReasonAgentProviderCapacityOrRateLimit
+
+	// An explicit content-policy verdict is terminal even when the CLI wraps
+	// it in a stream-disconnection or process-exit error, so it must beat
+	// rule 7 (provider_network) and rule 13 (process_failure).
+	case isProviderContentFilter(lower):
+		return ReasonAgentProviderContentFilter
 
 	// 1a. Per-minute token or request quota (TPM / RPM). Rule 1's token +
 	//     limit clause matches this wording too, so the quota guard must come
@@ -181,12 +290,7 @@ func classifyAgentErrorText(lower string) Reason {
 	// 1. Context / token window overflow. Checked early so "token
 	//    limit" doesn't get swallowed by the broader "limit" / "quota"
 	//    rule below.
-	case explicitContextOverflow(lower),
-		// SQL had `%token%limit%` — ILIKE wildcard between tokens. We
-		// approximate with both substrings present, which catches "token
-		// limit" and similar wording. Per-minute quota wording goes to rule
-		// 1a above, so it never reaches this clause.
-		strings.Contains(lower, "token") && strings.Contains(lower, "limit"):
+	case explicitContextOverflow(lower), isTokenWindowOverflow(lower):
 		return ReasonAgentContextOverflow
 
 	// 2. Missing config / API key. Checked before auth because
@@ -323,7 +427,22 @@ func classifyAgentErrorText(lower string) Reason {
 	//    Cursor reports connect ETIMEDOUT and mid-stream RetriableError:
 	//    Connection stalled failures. Keep those failed resumes network-safe
 	//    instead of letting the exit-status wrapper trigger a fresh-session retry.
+	//    Bun's fetch (OpenCode's runtime) words a failed TLS handshake and a
+	//    peer-dropped socket as fixed sentences behind EPROTO / ECONNRESET.
+	//    OpenCode does not retry EPROTO itself, so the session ends on that
+	//    bare text, which used to land in agent_error.unknown (or
+	//    process_failure with the exit wrapper). See isBunFetchTransportFailure.
 	case isPiProviderNetworkError(lower), isCursorProviderNetworkError(lower),
+		isBunFetchTransportFailure(lower), isAntigravityEligibilityEOF(lower),
+		// The Antigravity adapter's tag for a provider round trip agy gave up
+		// on partway through a turn: a transport cut, or the generic upstream
+		// NOT_FOUND (code 404) after a tool already finished (#12700). agy
+		// marks that 404 as not retryable and its texts match nothing else
+		// here, so these runs stopped as agent_error.unknown. The adapter tags
+		// only those exact provider texts, and the tag is a PREFIX of the
+		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
+		// evidence ahead of it.
+		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -469,6 +588,36 @@ var contextWindowExceededWitnesses = []string{
 	"context window limit",
 	"model_context_window_exceeded",
 	TerminalReasonPromptTooLong,
+}
+
+// inputTokensOverModelLimitRe matches the provider's 400 for a request larger
+// than the model's whole context window, worded by token counts rather than by
+// "context" or "prompt":
+//
+//	API Error: 400 This request has ~1234567 input tokens, but claude-opus-5-5 supports up to 1000000 tokens.
+//
+// None of rule 1's phrases appear in it, so it used to land in
+// agent_error.unknown: the over-full session stayed the resume pointer and
+// every later run on the issue, including a manual rerun, replayed the same
+// rejection.
+//
+// Both counts are required: the request's input tokens and the model's
+// maximum. (?s) lets the gap span a newline, as `.` does in PostgreSQL. Keep in
+// sync with the GetLastTaskSession / GetLastChatTaskSession /
+// GetLastDocTaskSession resume queries (pkg/db/queries), which apply the same
+// guard to rows an older daemon left as agent_error.unknown.
+var inputTokensOverModelLimitRe = regexp.MustCompile(`(?is)[0-9][0-9,]*\s+input tokens\b.{0,200}?\bsupports up to\s+[0-9][0-9,]*\s+tokens\b`)
+
+// InputTokensOverModelLimit reports a request rejected because its input token
+// count exceeds the model's maximum. A per-minute quota can be worded with the
+// same counts ("... supports up to 1000000 tokens per minute"); that is a rate
+// limit to wait out, so it does not match.
+func InputTokensOverModelLimit(errText string) bool {
+	if errText == "" {
+		return false
+	}
+	return inputTokensOverModelLimitRe.MatchString(errText) &&
+		!isTokenRateLimit(strings.ToLower(errText))
 }
 
 // legacySkillBundlePrefix is the exact wrapper a pre-MUL-5370 daemon put on a
@@ -649,6 +798,42 @@ var legacyKiroDispatchFailureReasons = map[string]bool{
 	"agent_error":                          true,
 }
 
+// bunFetchTransportWitnesses are the fixed sentences Bun's fetch attaches to a
+// TLS handshake failure (EPROTO) and to a socket the peer closed mid-request
+// (ECONNRESET). They are Bun's own wording, not a generic phrase a local tool
+// or test would print, so either one identifies a provider transport cut.
+var bunFetchTransportWitnesses = []string{
+	"the tls handshake failed. does the server speak tls on this port",
+	"the socket connection was closed unexpectedly",
+}
+
+func isBunFetchTransportFailure(lower string) bool {
+	return containsAny(lower, bunFetchTransportWitnesses...)
+}
+
+// agy checks eligibility before starting a turn. Restrict EOF to those
+// requests so a local tool or an incomplete model response cannot trigger a retry.
+var antigravityEligibilityEOFRe = regexp.MustCompile(`^eligibility check failed: (?:` +
+	`post "https://daily-cloudcode-pa\.googleapis\.com/v1internal:(?:loadcodeassist|fetchuserinfo)"|` +
+	`get "https://www\.googleapis\.com/oauth2/v2/userinfo"` +
+	`): (?:unexpected )?eof$`)
+
+func isAntigravityEligibilityEOF(lower string) bool {
+	// The structured result takes precedence. On a process exit the only
+	// provider diagnostic may be in the stderr tail attached by withAgentStderr.
+	msg, stderr, _ := strings.Cut(lower, "; agy stderr: ")
+	if strings.HasPrefix(msg, "agy exited with error: ") {
+		msg = stderr
+	}
+	return antigravityEligibilityEOFRe.MatchString(strings.TrimPrefix(msg, "error: "))
+}
+
+// AntigravityTransientFailurePrefix opens the error the Antigravity adapter
+// reports for a provider failure it judges transient (pkg/agent/antigravity.go).
+// Lowercase because Classify matches on lowercased text; the adapter writes it
+// verbatim.
+const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -686,6 +871,14 @@ var legacyOpencodeStreamEndedReasons = map[string]bool{
 	"agent_error":                     true,
 }
 
+// Older daemons report Bun fetch and agy eligibility transport failures
+// as unknown, process_failure (wrapped exit), or the coarse agent_error.
+var legacyTransportReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
 // legacyConcurrentRequestLimitReasons are the stale buckets emitted by daemons
 // whose classifiers let a generic token/context or HTTP 403 rule win over this
 // more specific wire shape. The raw witness keeps the upgrade narrow; unrelated
@@ -705,6 +898,17 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	string(ReasonAgentProviderAuthOrAccess): true,
 	string(ReasonAgentUnknown):              true,
 	"agent_error":                           true,
+}
+
+// legacyContentFilterReasons are the buckets an older daemon lands a filtered
+// response in: provider_network from the stream-disconnection wrapper (which is
+// retryable, so the stale label replays the same blocked request),
+// process_failure from the exit-status wrapper, or the catchalls.
+var legacyContentFilterReasons = map[string]bool{
+	string(ReasonAgentProviderNetwork): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
 }
 
 // legacyTokenRateLimitReasons are the buckets an older daemon lands a
@@ -742,8 +946,17 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), concurrentRequestLimitWitness) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isUsageLimit403(strings.ToLower(rawError)) {
+	if legacyUsageLimit403Reasons[reason] && isQuotaRejection403(strings.ToLower(rawError)) {
 		return ReasonAgentProviderQuotaLimit
+	}
+	if legacyUsageLimit403Reasons[reason] && isPerMinuteQuota403(strings.ToLower(rawError)) {
+		return ReasonAgentProviderCapacityOrRateLimit
+	}
+	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
+		return ReasonAgentProviderContentFilter
+	}
+	if legacyContentFilterReasons[reason] && isProviderContentFilter(strings.ToLower(rawError)) {
+		return ReasonAgentProviderContentFilter
 	}
 	// An older daemon whose rule 1 predates the quota guard reports a TPM or RPM
 	// rejection as context_overflow. Relabel it unless the text also names the
@@ -751,6 +964,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if rawLower := strings.ToLower(rawError); legacyTokenRateLimitReasons[reason] &&
 		isTokenQuotaRejection(rawLower) && !explicitContextOverflow(rawLower) {
 		return ReasonAgentProviderCapacityOrRateLimit
+	}
+	// #9310 / GH #12737: an older daemon's rule 1 matched "token" and "limit"
+	// anywhere, so a quota rejection that carries both substrings (a provider
+	// slug such as "acmetokenproxy" plus a "daily_limit_amount" field, or
+	// "usage limit reached, token budget 0 left") arrived as context_overflow.
+	// Relabel only when the current classifier lands on quota, which requires
+	// explicit quota wording and no token-window or context wording.
+	if reason == ReasonAgentContextOverflow.String() && Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
 	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {
@@ -765,7 +987,8 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// pair, not just a missing label; upgrading here retires the session the
 	// moment the server deploys.
 	if legacyContextOverflowReasons[reason] &&
-		containsAny(strings.ToLower(rawError), contextWindowExceededWitnesses...) {
+		(containsAny(strings.ToLower(rawError), contextWindowExceededWitnesses...) ||
+			InputTokensOverModelLimit(rawError)) {
 		return ReasonAgentContextOverflow
 	}
 	// #6522: the same gap once more. Rule 7 only decides where these land when
@@ -808,6 +1031,14 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if legacyOpencodeStreamEndedReasons[reason] &&
 		(strings.HasPrefix(lowerError, opencodeStreamEndedPrefix) ||
 			strings.HasPrefix(lowerError, codeartsStreamEndedPrefix)) {
+		return ReasonAgentProviderNetwork
+	}
+	// Keep more specific provider errors and environment preparation failures
+	// ahead of transport diagnostics in stderr.
+	if legacyTransportReasons[reason] &&
+		(isBunFetchTransportFailure(lowerError) || isAntigravityEligibilityEOF(lowerError)) &&
+		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
+		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
 	}
 	// #7112: same mixed-version gap. A daemon predating the OpenClaw CLI

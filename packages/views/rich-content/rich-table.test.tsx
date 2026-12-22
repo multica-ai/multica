@@ -42,6 +42,8 @@ vi.mock("../editor/link-hover-card", () => ({
 }));
 
 import { RichContent } from "./rich-content";
+import { RichTableFrame } from "./rich-table";
+import type { RichTableModel } from "./rich-table-model";
 
 const TABLE = [
   "Intro paragraph.",
@@ -53,14 +55,57 @@ const TABLE = [
   "| #9250 PATH key | none | 100 |",
 ].join("\n");
 
+// jsdom never lays out, so its observers never report. This one reports when
+// told to, to every observer at once, as a browser does after layout.
+const observers: [ResizeObserverCallback, Element[]][] = [];
+class ReportingResizeObserver {
+  targets: Element[] = [];
+  constructor(callback: ResizeObserverCallback) {
+    observers.push([callback, this.targets]);
+  }
+  observe(target: Element) {
+    this.targets.push(target);
+  }
+  unobserve(target: Element) {
+    this.targets.splice(this.targets.indexOf(target), 1);
+  }
+  disconnect() {
+    this.targets.length = 0;
+  }
+}
+function reportSizes() {
+  act(() =>
+    observers.forEach(([notify, targets]) =>
+      notify(
+        targets.map((target) => ({ target }) as ResizeObserverEntry),
+        {} as ResizeObserver,
+      ),
+    ),
+  );
+}
+
+// Renders, then lets the observers report the first layout.
+function renderContent(content: string) {
+  const view = render(<RichContent content={content} />);
+  reportSizes();
+  return view;
+}
+
 function renderTable() {
-  const view = render(<RichContent content={TABLE} />);
+  const view = renderContent(TABLE);
   const table = view.container.querySelector("table");
   if (!table) throw new Error("table not rendered");
   return { ...view, table };
 }
 
+beforeEach(() => {
+  observers.length = 0;
+  vi.stubGlobal("ResizeObserver", ReportingResizeObserver);
+});
+
 afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
   window.localStorage.clear();
   copyText.mockClear();
 });
@@ -72,6 +117,8 @@ describe("RichTable", () => {
     expect(table).not.toHaveAttribute("data-column-widths");
     expect(table.querySelectorAll("colgroup col")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Row actions/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Column actions/ })).toBeNull();
   });
 
   it("skips max-content measurements when minimum column widths fit", () => {
@@ -122,13 +169,11 @@ describe("RichTable", () => {
     const natural = { "max-content": [500, 260, 90], "min-content": [200, 330, 64] };
     let available = 800;
     let measured: string[][] = [];
-    const observed: [ResizeObserverCallback, Element[]][] = [];
     const restores: (() => void)[] = [];
 
     beforeEach(() => {
       available = 800;
       measured = [];
-      observed.length = 0;
       natural["min-content"] = [200, 330, 64];
       // Records, at each measurement, how every table on the page is sized.
       const rect = vi
@@ -141,25 +186,7 @@ describe("RichTable", () => {
           return { width: natural[size]?.[this.cellIndex] ?? 0 } as DOMRect;
         });
       const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => available);
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          targets: Element[] = [];
-          constructor(callback: ResizeObserverCallback) {
-            observed.push([callback, this.targets]);
-          }
-          observe(target: Element) {
-            this.targets.push(target);
-          }
-          unobserve(target: Element) {
-            this.targets.splice(this.targets.indexOf(target), 1);
-          }
-          disconnect() {
-            this.targets.length = 0;
-          }
-        },
-      );
-      restores.push(rect.mockRestore, clientWidth.mockRestore, vi.unstubAllGlobals);
+      restores.push(rect.mockRestore, clientWidth.mockRestore);
     });
 
     afterEach(() => {
@@ -169,14 +196,7 @@ describe("RichTable", () => {
 
     const resizeTo = (width: number) => {
       available = width;
-      act(() =>
-        observed.forEach(([notify, targets]) =>
-          notify(
-            targets.map((target) => ({ target }) as ResizeObserverEntry),
-            {} as ResizeObserver,
-          ),
-        ),
-      );
+      reportSizes();
     };
     const cols = (table: HTMLTableElement) =>
       Array.from(table.querySelectorAll<HTMLElement>("colgroup col"), (col) => col.style.width);
@@ -199,8 +219,29 @@ describe("RichTable", () => {
       expect(measured).toHaveLength(2);
     });
 
-    it("measures every table that starts to overflow in one pass", () => {
+    it("reads no layout while tables mount, then fits them in one pass", () => {
+      available = 560;
+      const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      restores.push(reads.mockRestore);
       const { container } = render(<RichContent content={[TABLE, TABLE.replace("Intro", "Outro")].join("\n\n")} />);
+      // Mounting measured neither the columns nor the resize handles' edges.
+      expect(measured).toEqual([]);
+      expect(reads).not.toHaveBeenCalled();
+
+      reportSizes();
+      // Each content size is read with both tables already lifted to it.
+      expect(measured).toEqual([
+        ["min-content", "min-content"],
+        ["min-content", "min-content"],
+        ["max-content", "max-content"],
+        ["max-content", "max-content"],
+      ]);
+      for (const table of container.querySelectorAll("table")) expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+      expect(reads).toHaveBeenCalled();
+    });
+
+    it("measures every table that starts to overflow in one pass", () => {
+      const { container } = renderContent([TABLE, TABLE.replace("Intro", "Outro")].join("\n\n"));
       const tables = Array.from(container.querySelectorAll("table"));
       expect(tables).toHaveLength(2);
       measured = [];
@@ -224,6 +265,102 @@ describe("RichTable", () => {
       table.rows[0]!.cells[0]!.style.fontSize = "12px";
       resizeTo(500);
       expect(cols(table)).toEqual([]);
+    });
+
+    it("batches initial mounts in a microtask before ResizeObserver runs", async () => {
+      available = 560;
+      const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      restores.push(reads.mockRestore);
+      const { container } = render(<RichContent content={[TABLE, TABLE.replace("Intro", "Outro")].join("\n\n")} />);
+      expect(measured).toEqual([]);
+      expect(reads).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(measured).toEqual([
+        ["min-content", "min-content"],
+        ["min-content", "min-content"],
+        ["max-content", "max-content"],
+        ["max-content", "max-content"],
+      ]);
+      for (const table of container.querySelectorAll("table")) {
+        expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+      }
+
+      const measureCountBeforeObserver = measured.length;
+      reportSizes();
+      expect(measured).toHaveLength(measureCountBeforeObserver);
+    });
+
+    it("re-measures cleanly on remount when content metrics change", async () => {
+      available = 560;
+      const first = render(<RichContent content={TABLE} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const firstTable = first.container.querySelector("table")!;
+      expect(cols(firstTable)).toEqual(["320px", "330px", "90px"]);
+      first.unmount();
+
+      // Simulate a narrower inline font (e.g. --font-mono switch) where the
+      // table now fits within 560 px even though cell padding/size basis matches.
+      natural["min-content"] = [120, 180, 64];
+      measured = [];
+      const remounted = render(<RichContent content={TABLE} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const remountedTable = remounted.container.querySelector("table")!;
+      expect(measured).toEqual([["min-content"]]);
+      expect(cols(remountedTable)).toEqual([]);
+    });
+
+    it("skips disconnected and empty tables during initial microtask and observer fits", async () => {
+      available = 560;
+      const disconnected = render(<RichContent content={TABLE} />);
+      disconnected.unmount();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(measured).toEqual([]);
+
+      const emptyModel: RichTableModel = {
+        header: ["A", "B", "C"],
+        rows: [],
+        headerText: ["A", "B", "C"],
+        rowText: [],
+      };
+      const frame = render(<RichTableFrame model={emptyModel} getMarkdown={() => ""} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      reportSizes();
+      const table = frame.container.querySelector("table")!;
+      expect(measured).toEqual([]);
+      expect(cols(table)).toEqual([]);
+
+      frame.rerender(
+        <RichTableFrame model={emptyModel} getMarkdown={() => ""}>
+          <thead>
+            <tr>
+              <th>A</th>
+              <th>B</th>
+              <th>C</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>2</td>
+              <td>3</td>
+            </tr>
+          </tbody>
+        </RichTableFrame>,
+      );
+      reportSizes();
+      expect(measured).toEqual([["min-content"], ["max-content"]]);
+      expect(cols(table)).toEqual(["320px", "330px", "90px"]);
     });
   });
 

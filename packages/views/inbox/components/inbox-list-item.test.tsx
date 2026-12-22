@@ -178,6 +178,14 @@ describe("InboxListItem theme hooks", () => {
     );
     expect(anchor(renderRow({ item: item(), view: "inbox" }).container)).toHaveAttribute("data-selected", "false");
   });
+
+  it("leaves unread-dot width to CSS so themes can resize it symmetrically", () => {
+    const { container } = renderRow({ item: item({ read: false }), view: "inbox" });
+    const dot = unreadDot(container) as HTMLElement | null;
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveClass("size-1.5");
+    expect(dot?.style.width).toBe("");
+  });
 });
 
 describe("InboxListItem issue activity", () => {

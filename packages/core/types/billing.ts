@@ -199,7 +199,7 @@ export type WorkspaceSubscriptionInterval = "month" | "year";
  * a workspace has without an active subscription. `entitlement.plan` stays an
  * open string because Cloud may report plans this client does not know.
  */
-export type WorkspaceSubscriptionPaidPlan = "pro" | "business";
+export type WorkspaceSubscriptionPaidPlan = "pro" | "business" | "scale";
 
 export type WorkspaceEntitlementLimit =
   | { mode: "limited"; limit: number }
@@ -235,6 +235,14 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
+  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  storageUpgrade?: {
+    seats: number;
+    proBytes: number;
+    businessBytes: number;
+    scaleBytes?: number | null;
+    trialBytes: number | null;
+  } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
   billingInterval: WorkspaceSubscriptionInterval | null;
   /** Authoritative current human-member count. Agents never take a seat. */
@@ -259,6 +267,11 @@ export interface WorkspaceSubscriptionSummary {
      * that predates add-ons.
      */
     purchaseAutopilotRuns: boolean;
+    /**
+     * Start the Business trial of a workspace created before automatic trials
+     * launched: once, never after paying. False on a cloud that predates it.
+     */
+    startTrial: boolean;
   };
   /**
    * This month's autopilot add-ons. Null on Free, without a subscription, and
@@ -342,10 +355,21 @@ export interface WorkspaceSubscriptionPrices {
   pro: WorkspaceSubscriptionPlanPrices;
   business: WorkspaceSubscriptionPlanPrices;
   /**
+   * Flat-rate unlimited-seat Business tier. Null when Cloud has not configured
+   * Scale Stripe Prices yet or on an older Cloud.
+   */
+  scale?: WorkspaceSubscriptionPlanPrices | null;
+  /**
    * The one-time autopilot add-on pack. Null when Cloud does not sell one, or
    * on a cloud that predates add-ons.
    */
   autopilotAddon: WorkspaceAutopilotAddonPrice | null;
+  /**
+   * The discount a yearly checkout started now gets. Null when there is none,
+   * and on a cloud that predates launch discounts. Checkout applies it exactly
+   * when Cloud sends it here.
+   */
+  launchDiscount?: WorkspaceLaunchDiscount | null;
   /**
    * Each plan's limits, from the same configuration Cloud enforces. Null when
    * Cloud did not send them (an older Cloud) or they could not be read.
@@ -353,14 +377,37 @@ export interface WorkspaceSubscriptionPrices {
   planLimits?: WorkspacePlanLimits | null;
 }
 
+/** A Stripe Coupon on yearly subscriptions bought before `endsAt`. */
+export interface WorkspaceLaunchDiscount {
+  interval: "year";
+  /** Percent off each discounted invoice, above 0 and below 100. */
+  percentOff: number;
+  /** Stripe's Coupon duration: `repeating` lasts `durationInMonths`. */
+  duration: "once" | "repeating" | "forever";
+  durationInMonths: number | null;
+  /** Checkouts started from this time on are not discounted. */
+  endsAt: string;
+}
+
 export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;
 
 export interface WorkspacePlanLimit {
   /** Calendar days the dashboard can read on this plan; null when unknown. */
   dashboardHistoryDays: number | null;
+  /** Fixed workspace-wide monthly autopilot runs (populated for flat-rate plans). */
+  autopilotRuns?: number | null;
+  /** Fixed workspace-wide monthly app calls (populated for flat-rate plans). */
+  appToolCalls?: number | null;
+  /** Fixed workspace-wide storage in bytes (populated for flat-rate plans). */
+  storageBytes?: number | null;
 }
 
-export type WorkspacePlanLimits = Record<WorkspacePlanLimitPlan, WorkspacePlanLimit>;
+export interface WorkspacePlanLimits {
+  free: WorkspacePlanLimit;
+  pro: WorkspacePlanLimit;
+  business: WorkspacePlanLimit;
+  scale?: WorkspacePlanLimit;
+}
 
 /** Autopilot runs bought this month, valid until the month ends. */
 export interface WorkspaceAutopilotAddonSummary {
@@ -383,6 +430,8 @@ export interface CreateWorkspaceAutopilotAddonCheckoutRequest {
   expectedUnitAmount: number;
   currency: string;
   idempotencyKey: string;
+  /** Optional funnel attribution for analytics (never forwarded to Cloud). */
+  triggerSource?: string;
 }
 
 export interface CreateWorkspaceAutopilotAddonCheckoutResponse {
@@ -412,6 +461,8 @@ export interface WorkspaceAutopilotAddonCheckout {
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutRequest {
+  /** Optional precondition only. The server still chooses the seat count. */
+  expectedStorageBytes?: number;
   plan: WorkspaceSubscriptionPaidPlan;
   interval: WorkspaceSubscriptionInterval;
   idempotencyKey: string;
@@ -420,6 +471,8 @@ export interface CreateWorkspaceSubscriptionCheckoutRequest {
    * invitation held back by the Free member limit fits right after checkout.
    */
   additionalSeats?: number;
+  /** Optional funnel attribution for analytics (never forwarded to Cloud). */
+  triggerSource?: string;
 }
 
 export interface CreateWorkspaceSubscriptionCheckoutResponse {
@@ -538,7 +591,9 @@ export type PaidFeature =
   | "guests"
   | "agent_invocation_members"
   | "runtime_member_sharing"
-  | "team_app_accounts";
+  | "team_app_accounts"
+  | "skill_access_members"
+  | "secret_scanning";
 
 export type WorkspaceFeatureState = "available" | "locked";
 
@@ -579,6 +634,41 @@ export interface StorageUsage {
 }
 
 /**
+ * What a storage cleanup would delete (MUL-11338): attachments uploaded
+ * before `createdBefore` to issues that are done or closed. The cleanup is
+ * run against this same `createdBefore`, so it deletes what was previewed.
+ */
+/** What a cleanup of attachments older than `olderThanDays` would delete. */
+export interface StorageCleanupOption {
+  olderThanDays: number;
+  attachmentCount: number;
+  /** How many done or closed issues those attachments belong to. */
+  issueCount: number;
+  totalBytes: number;
+}
+
+/**
+ * A storage cleanup preview. The server pins the attachments it counted under
+ * `previewId`; a cleanup run against it deletes only those.
+ */
+export interface StorageCleanupPreview {
+  previewId: string;
+  options: StorageCleanupOption[];
+}
+
+/**
+ * One cleanup request. `hasMore` means call again for the rest;
+ * `remainingCount` is what the previewed set still holds once the server is
+ * done, rows it skipped because someone else was writing them.
+ */
+export interface StorageCleanupResult {
+  deletedCount: number;
+  freedBytes: number;
+  hasMore: boolean;
+  remainingCount: number;
+}
+
+/**
  * The plan's monthly app call limit (MUL-10047): calls agents send to
  * connected apps, shared by the workspace. `off` means no limit applies,
  * which is also every self-hosted workspace; the figures are null then.
@@ -604,5 +694,14 @@ export interface MemberLimit {
   action: "off" | "observe" | "enforce";
   limit: number | null;
   members: number | null;
+  pendingInvitations: number | null;
+}
+
+/** The plan's guest limit (MUL-10513), which grows with paid seats. */
+export interface GuestLimit {
+  action: "off" | "observe" | "enforce";
+  limit: number | null;
+  guests: number | null;
+  /** Pending guest invitations; each holds a guest slot. */
   pendingInvitations: number | null;
 }

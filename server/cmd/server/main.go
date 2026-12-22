@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -74,6 +76,39 @@ func newClaimRedisClient(base *redis.UniversalOptions, suffix string) redis.Univ
 	return newNamedRedisClient(&opts, suffix)
 }
 
+// cacheRedisTimeout bounds each phase of a request-path cache round trip —
+// dial, write, read, and the wait for a pooled connection — for callers that
+// set no tighter deadline of their own. It matches the 250ms the claim caches
+// already give each of their calls.
+const cacheRedisTimeout = 250 * time.Millisecond
+
+// newCacheRedisClient is the client for the request-path caches: the PAT,
+// daemon-token, membership and account-state checks every authenticated
+// request makes; the empty-claim, reclaim-check and task-supplement gates on
+// the daemon claim paths; the transcript watch on task message reports; and
+// the runtime model catalog. Each treats a failed call as a miss and falls
+// back (to PostgreSQL, the daemon, or the safe default), so a slow Redis
+// should cost a request a cache miss, not the multi-second socket timeouts,
+// dial retries and command retries the store client inherits from go-redis.
+//
+// It honours caller deadlines (see newClaimRedisClient): the claim caches
+// already bound every call to 250ms, which the store client ignored. A caller
+// that allows more (the supplement gate and transcript watch give writes 1s)
+// is still capped at cacheRedisTimeout. Commands are not retried: retrying a
+// timeout only doubles the wait, and the invalidations that matter most (PAT,
+// membership, account state) already follow a failed SET with a DEL of their
+// own.
+func newCacheRedisClient(base *redis.UniversalOptions) redis.UniversalClient {
+	opts := *base
+	opts.DialTimeout = cacheRedisTimeout
+	opts.DialerRetries = 1
+	opts.ReadTimeout = cacheRedisTimeout
+	opts.WriteTimeout = cacheRedisTimeout
+	opts.PoolTimeout = cacheRedisTimeout
+	opts.MaxRetries = -1
+	return newClaimRedisClient(&opts, "cache")
+}
+
 func redisClientName(existing, suffix string) string {
 	if suffix == "" {
 		return existing
@@ -131,6 +166,36 @@ func validateRealtimeRelayMode(mode string, clusterMode bool) error {
 		return fmt.Errorf("REALTIME_RELAY_MODE=%s is incompatible with REDIS_CLUSTER_MODE=true; use sharded mode", mode)
 	}
 	return nil
+}
+
+// requireSharedRealtimeRelay refuses to run more than one backend replica
+// without a usable shared Redis relay. Without one, every replica publishes
+// into its own in-memory hub, and a client connected to one replica misses
+// events produced by the others. A single replica keeps the in-memory
+// fallback. The check only parses REDIS_URL and never dials, so a valid URL
+// whose Redis is briefly unreachable still goes through the relay's own
+// readiness and retry path.
+func requireSharedRealtimeRelay(replicas int, redisURL string, clusterMode bool) error {
+	if replicas <= 1 {
+		return nil
+	}
+	if strings.TrimSpace(redisURL) == "" {
+		return fmt.Errorf("MULTICA_BACKEND_REPLICAS=%d requires REDIS_URL so every replica shares one realtime relay", replicas)
+	}
+	if _, err := database.NewRedisOptions(database.RedisConfig{URL: redisURL, ClusterMode: clusterMode}); err != nil {
+		return fmt.Errorf("MULTICA_BACKEND_REPLICAS=%d requires a usable REDIS_URL: %w", replicas, redisConfigError(err))
+	}
+	return nil
+}
+
+// redisConfigError keeps a REDIS_URL parse failure out of logs. Parse errors
+// quote the URL, or fragments of it, and the URL can carry a password. The
+// other NewRedisOptions errors are fixed strings and pass through unchanged.
+func redisConfigError(err error) error {
+	if strings.HasPrefix(err.Error(), "parse redis URL: ") {
+		return errors.New("REDIS_URL is not a valid redis://, rediss:// or unix:// URL")
+	}
+	return err
 }
 
 func envPositiveInt(name string, def int) int {
@@ -459,6 +524,8 @@ func main() {
 	var broadcaster realtime.Broadcaster = hub
 	var storeRedis redis.UniversalClient
 	var storeRedisPoolSize int
+	var cacheRedis redis.UniversalClient
+	var apiRateLimitRedis redis.UniversalClient
 	var channelLeaseRedis redis.UniversalClient
 	var relayWriteRedis redis.UniversalClient
 	var wecomClaimRedis redis.UniversalClient
@@ -498,9 +565,19 @@ func main() {
 		closeRedisClient("realtime-write", relayWriteRedis)
 		closeRedisClient("channel-lease", channelLeaseRedis)
 		closeRedisClient("store", storeRedis)
+		closeRedisClient("cache", cacheRedis)
+		closeRedisClient("api-ratelimit", apiRateLimitRedis)
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
 	redisClusterMode := envBool("REDIS_CLUSTER_MODE", false)
+	// The Helm chart sets MULTICA_BACKEND_REPLICAS from backend.replicas when
+	// it is above 1. Unset keeps today's single-node behavior; an unparsable
+	// or non-positive hand-set value falls back to 1 with a warning, like
+	// every other envPositiveInt setting.
+	if err := requireSharedRealtimeRelay(envPositiveInt("MULTICA_BACKEND_REPLICAS", 1), sharedRedisURL, redisClusterMode); err != nil {
+		slog.Error("realtime: refusing to start several backend replicas without a shared relay", "error", err)
+		os.Exit(1)
+	}
 	// Main parses shared options instead of using database.NewRedisClient so it
 	// can create separate role-specific pools. Request-path clients must also
 	// survive a transient startup outage; relay and lease components own their
@@ -510,16 +587,21 @@ func main() {
 	}
 	if sharedRedisURL != "" {
 		if opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode}); err != nil {
-			slog.Error("invalid REDIS_URL — request-path Redis features disabled", "error", err)
+			slog.Error("invalid REDIS_URL — request-path Redis features disabled", "error", redisConfigError(err))
 		} else {
 			storeRedis = newNamedRedisClient(opts, "store")
 			storeRedisPoolSize = opts.PoolSize
+			// Request-path caches fail fast to PostgreSQL on a slow Redis.
+			cacheRedis = newCacheRedisClient(opts)
+			// Every authenticated request passes the API rate limiter, which
+			// admits a request rather than wait on a slow Redis.
+			apiRateLimitRedis = newClaimRedisClient(opts, "api-ratelimit")
 		}
 	}
 	if sharedRedisURL != "" {
 		opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode})
 		if err != nil {
-			slog.Error("invalid REDIS_URL — realtime relay falling back to in-memory hub", "error", err)
+			slog.Error("invalid REDIS_URL — realtime relay falling back to in-memory hub", "error", redisConfigError(err))
 		} else {
 			relayMode := realtimeRelayModeFromEnv()
 			if err := validateRealtimeRelayMode(relayMode, redisClusterMode); err != nil {
@@ -601,7 +683,7 @@ func main() {
 		if sharedRedisURL == "" {
 			slog.Error("channel leases: REDIS_URL is unset")
 		} else if opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode}); err != nil {
-			slog.Error("channel leases: invalid Redis URL; supervisor will fail closed", "error", err)
+			slog.Error("channel leases: invalid Redis URL; supervisor will fail closed", "error", redisConfigError(err))
 		} else {
 			channelLeaseRedis = newNamedRedisClient(opts, "channel-lease")
 		}
@@ -618,9 +700,10 @@ func main() {
 	// so subscribers must be written first within the same synchronous event dispatch.
 	registerSubscriberListeners(bus, pool)
 	registerActivityListeners(bus, queries)
-	registerNotificationListeners(bus, queries)
+	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
+	registerCommentDeliveryWakeups(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
 	inboxTrimmer.Subscribe(bus)
 
@@ -702,6 +785,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Every credential check refuses a deleted account (MUL-10578). Set
+	// before the router starts serving, like the access allowlist above.
+	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountDeletedLookup(queries)))
+
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
 		InboxReadMetrics:    inboxReadMetrics,
@@ -718,19 +805,24 @@ func main() {
 		HeartbeatScheduler:  heartbeatScheduler,
 		LLMMaxRetries:       llmMaxRetries,
 		LLMDisableThinking:  llmDisableThinking,
+		APIRateLimitRedis:   apiRateLimitRedis,
+		CacheRedis:          cacheRedis,
 	})
 	// member_delegation_day exists only for self-host telemetry; DO_NOT_TRACK
 	// stops writing it as well as sending the snapshot.
 	h.TaskService.RecordMemberActivity = telemetryConfig.Enabled
 	h.InboxTrimmer = inboxTrimmer
-	var replicaQueries *db.Queries
+	// A nil *pgxpool.Pool must reach the selector as an untyped nil, which is
+	// how it knows no replica is configured.
+	var replica dbreader.ReplicaPool
 	if replicaPool != nil {
-		replicaQueries = db.New(replicaPool)
+		replica = replicaPool
 	}
 	// Reuse the handler's primary Queries handle so replica routing does not
 	// create a second wrapper around the same primary pool.
-	h.ReadSelector = dbreader.New(h.Queries, replicaQueries, readRecorder)
+	h.ReadSelector = dbreader.New(h.Queries, replica, readRecorder)
 	h.PRRefresh.SetReadSelector(h.ReadSelector)
+	h.TaskService.ReadSelector = h.ReadSelector
 
 	// Reconciled race recoveries in the batched scheduler reuse the same
 	// daemon:register refresh the sync transition path publishes. Wired before
@@ -738,6 +830,7 @@ func main() {
 	heartbeatScheduler.RecoveryNotifier = h
 
 	srv := newMainHTTPServer(":"+port, r)
+	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
 	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
 	if maintenanceErr != nil {
@@ -782,7 +875,7 @@ func main() {
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
-	go runDelegatedFailureRecoverySweeper(sweepCtx, taskSvc)
+	go runCommentDeliveryObligationSweeper(sweepCtx, h)
 	// Seven-day runtime retention does not share the 30-second liveness tick:
 	// its bounded transactions run independently once per hour, so a slow GC
 	// round cannot delay offline detection or task recovery.
@@ -793,6 +886,7 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	go runTaskTranscriptWatchRefresher(sweepCtx, hub, h, handler.TaskTranscriptWatchRefreshInterval)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}
@@ -839,6 +933,12 @@ func main() {
 		go h.LarkTyping.Run(sweepCtx)
 	}
 
+	// Deleted workspaces' stored objects; retries what DeleteWorkspace's own
+	// pass could not finish.
+	if h.WorkspaceObjectPurger != nil {
+		go h.WorkspaceObjectPurger.Run(sweepCtx)
+	}
+
 	// Media intent-ledger reconciler (PR #5580): settles uploaded-but-unbound
 	// channel media objects. An independent worker so object-storage latency
 	// spikes cannot starve any other sweeper's cadence.
@@ -882,6 +982,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.SearchIndexChangePruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register search index change prune job", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
+		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.IssueWakeupJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register issue wakeups", "error", err)
 	}
@@ -891,13 +994,44 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.AutopilotScheduleDispatchJob(pool, queries, autopilotSvc)); err != nil {
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+		slog.Error("scheduler: register project checkins", "error", err)
+	}
+	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
+	// they do not all start in the same tick. Off (0) by default.
+	autopilotScheduleJitter := envNonNegativeDuration("MULTICA_AUTOPILOT_SCHEDULE_JITTER", 0)
+	if autopilotScheduleJitter > 0 {
+		slog.Info("autopilot schedule jitter enabled", "jitter", autopilotScheduleJitter.String())
+	}
+	if err := schedulerMgr.Register(scheduler.AutopilotScheduleDispatchJob(pool, queries, autopilotSvc, autopilotScheduleJitter)); err != nil {
 		slog.Warn("scheduler: failed to register autopilot_schedule_dispatch job", "error", err)
 	}
 	// Manifest-declared Plugin schedules share the same durable lease and retry
 	// machinery. The job is inert while plugins_v1 is disabled.
 	if err := schedulerMgr.Register(scheduler.PluginHookScheduleDispatchJob(queries, h.PluginService)); err != nil {
 		slog.Warn("scheduler: failed to register plugin_hook_schedule_dispatch job", "error", err)
+	}
+	// MUL-10578: finishes account deletions — leaving or deleting the
+	// account's workspaces and removing its personal data — and retries any
+	// the deletion request's own pass did not finish.
+	if err := schedulerMgr.Register(scheduler.AccountDeletionCleanupJob(func(ctx context.Context) int {
+		return h.RunAccountDeletionCleanup(ctx, pgtype.UUID{})
+	})); err != nil {
+		slog.Error("scheduler: register account deletion cleanup", "error", err)
+	}
+	// MUL-10967, MUL-11687: self-heals pending agent turns whose autonomous
+	// work ended without a completion event on this issue; one replica per bucket.
+	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus)
+	})); err != nil {
+		slog.Error("scheduler: register issue notify sweep", "error", err)
+	}
+	// MUL-11202: replays delegated-failure recovery signals; the candidate scan
+	// reads every unsettled signal, so one replica runs each bucket.
+	if err := schedulerMgr.Register(scheduler.DelegatedFailureRecoveryJob(func(ctx context.Context) (int, error) {
+		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
+	})); err != nil {
+		slog.Error("scheduler: register delegated failure recovery", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
@@ -945,6 +1079,17 @@ func main() {
 		}
 	}()
 
+	if collabCallbackServer != nil {
+		go func() {
+			slog.Info("collab callback server starting", "addr", collabCallbackServer.Addr)
+			if err := collabCallbackServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				// Live editing cannot load or save without it. The API keeps
+				// serving, and editors fall back to saving through it.
+				slog.Error("collab callback server disabled after startup error", "error", err)
+			}
+		}()
+	}
+
 	go func() {
 		slog.Info("server starting", "port", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -988,6 +1133,13 @@ func main() {
 				os.Exit(1)
 			}
 			apiShutdownCancel()
+			if collabCallbackServer != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := collabCallbackServer.Shutdown(ctx); err != nil {
+					slog.Error("collab callback server forced to shutdown", "error", err)
+				}
+				cancel()
+			}
 		},
 		StopOutboundRelay: stopRelay,
 		CancelWorkers:     sweepCancel,

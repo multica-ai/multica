@@ -530,6 +530,9 @@ func TestGetConfigExposesFrontendFeatureFlags(t *testing.T) {
 	if !cfg.FeatureFlags["agents_agent_builder"] {
 		t.Fatalf("agents_agent_builder: want true for installed clients, got false")
 	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("docs_v1: want true for installed clients")
+	}
 	// MUL-5345: hang stack capture is gone from this build, but v0.4.13–v0.4.18 are
 	// installed and still hold a debugger channel open on every renderer whenever
 	// this key arrives as `true`. Those clients are fail-closed on absence, so NOT
@@ -593,6 +596,24 @@ func TestGetConfigKeepsProjectWorkflowsEnabledForInstalledClients(t *testing.T) 
 	}
 	if !cfg.FeatureFlags["project_workflows_v1"] {
 		t.Fatal("retired project_workflows_v1 overrides must not hide workflows in installed clients")
+	}
+}
+
+func TestGetConfigKeepsDocsEnabledForInstalledClients(t *testing.T) {
+	h := &Handler{}
+	withFeatureFlag(t, h, "docs_v1", false)
+
+	w := httptest.NewRecorder()
+	h.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !cfg.FeatureFlags["docs_v1"] {
+		t.Fatal("a leftover FF_DOCS_V1=false must not hide Docs in installed clients")
 	}
 }
 
@@ -677,6 +698,37 @@ func TestGetConfigDeclaresIssueCreatePropertiesSupport(t *testing.T) {
 	}
 	if _, ok := raw["issue_create_properties_supported"]; !ok {
 		t.Fatal("issue_create_properties_supported missing from the JSON body")
+	}
+}
+
+func TestGetConfigDeclaresIssueAutoTitleSupportAndLLMState(t *testing.T) {
+	// Default test handler has LLM disabled: supported=true, llm_enabled omitted/false.
+	w := httptest.NewRecorder()
+	testHandler.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if raw["issue_auto_title_supported"] != true {
+		t.Fatalf("issue_auto_title_supported = %v, want true", raw["issue_auto_title_supported"])
+	}
+	if _, present := raw["issue_auto_title_llm_enabled"]; present {
+		t.Fatalf("expected issue_auto_title_llm_enabled omitted when LLM is disabled, got %v", raw["issue_auto_title_llm_enabled"])
+	}
+
+	srv := stubLLMCompletion(t, http.StatusOK, `{"title":"ok"}`)
+	withStubLLM(t, srv)
+	w2 := httptest.NewRecorder()
+	testHandler.GetConfig(w2, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var raw2 map[string]any
+	if err := json.Unmarshal(w2.Body.Bytes(), &raw2); err != nil {
+		t.Fatalf("decode config with LLM: %v", err)
+	}
+	if raw2["issue_auto_title_llm_enabled"] != true {
+		t.Fatalf("issue_auto_title_llm_enabled = %v, want true when LLM is enabled", raw2["issue_auto_title_llm_enabled"])
 	}
 }
 

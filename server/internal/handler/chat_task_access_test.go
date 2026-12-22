@@ -27,7 +27,7 @@ func TestChatSessionTaskTokenOwnerAccess(t *testing.T) {
 	})
 	dbfx.Cleanup(t, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
 	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
-	dbfx.Cleanup(t, `DELETE FROM chat_session WHERE workspace_id = $1 AND agent_id = $2`, testWorkspaceID, chatAgentID)
+	dbfx.Cleanup(t, testutil.DeleteChatSessionsWhere("workspace_id = $1 AND agent_id = $2"), testWorkspaceID, chatAgentID)
 	chatTaskID := dbfx.Task(t, chatAgentID, testutil.Cols{
 		"runtime_id": chatRuntimeID, "chat_session_id": sessionID, "status": "queued",
 		"originator_user_id": testUserID, "accountable_user_id": testUserID,
@@ -35,7 +35,7 @@ func TestChatSessionTaskTokenOwnerAccess(t *testing.T) {
 	issueID := dbfx.Issue(t, "Chat task access", nil)
 
 	serve := func(handler func(*Handler, http.ResponseWriter, *http.Request)) http.HandlerFunc {
-		return middleware.Auth(testHandler.Queries, nil, nil, nil)(
+		return middleware.Auth(testHandler.Queries, nil,nil)(
 			middleware.RequireWorkspaceMember(testHandler.Queries)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				handler(testHandler, w, r)
 			})),

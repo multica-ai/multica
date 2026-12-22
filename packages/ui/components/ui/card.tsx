@@ -1,20 +1,53 @@
 import * as React from "react"
+import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@multica/ui/lib/utils"
+
+const cardVariants = cva(
+  "group/card flex flex-col overflow-hidden rounded-card border border-surface-border bg-surface text-body text-surface-foreground shadow-surface transition-[background-color,border-color,box-shadow] duration-150 ease-ui-out motion-reduce:transition-none has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+  {
+    variants: {
+      size: {
+        default: "gap-4 py-4",
+        sm: "gap-3 rounded-lg py-3 *:[img:first-child]:rounded-t-lg *:[img:last-child]:rounded-b-lg",
+      },
+      interactive: {
+        true: "cursor-pointer [@media(hover:hover)]:hover:border-foreground/15 [@media(hover:hover)]:hover:shadow-menu dark:[@media(hover:hover)]:hover:border-foreground/20",
+        false: "",
+      },
+      selected: {
+        true: "border-foreground/18 bg-surface-selected/70 shadow-surface [@media(hover:hover)]:hover:border-foreground/18 [@media(hover:hover)]:hover:shadow-surface dark:border-foreground/22",
+        false: "",
+      },
+    },
+    defaultVariants: {
+      size: "default",
+      interactive: false,
+      selected: false,
+    },
+  }
+)
 
 function Card({
   className,
   size = "default",
+  interactive = false,
+  selected = false,
   ...props
-}: React.ComponentProps<"div"> & { size?: "default" | "sm" }) {
+}: React.ComponentProps<"div"> &
+  VariantProps<typeof cardVariants> & {
+    /** Hover lift and pointer cue for clickable cards; touch screens skip hover lift. */
+    interactive?: boolean
+    /** Quiet neutral selected fill and firmer border without loud colored rings. */
+    selected?: boolean
+  }) {
   return (
     <div
       data-slot="card"
       data-size={size}
-      className={cn(
-        "group/card flex flex-col gap-4 overflow-hidden rounded-card border border-surface-border bg-surface py-4 text-body text-surface-foreground shadow-[var(--surface-shadow)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:gap-3 data-[size=sm]:rounded-lg data-[size=sm]:py-3 data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl data-[size=sm]:*:[img:first-child]:rounded-t-lg data-[size=sm]:*:[img:last-child]:rounded-b-lg",
-        className
-      )}
+      data-interactive={interactive ? "" : undefined}
+      data-selected={selected ? "" : undefined}
+      className={cn(cardVariants({ size, interactive, selected }), className)}
       {...props}
     />
   )
@@ -94,6 +127,7 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 export {
   Card,
+  cardVariants,
   CardHeader,
   CardFooter,
   CardTitle,

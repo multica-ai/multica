@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -102,6 +103,8 @@ type fakeSessionQueries struct {
 	issueMediaMarkdown    string
 	issueMediaBase        pgtype.Text
 	issueMediaDescription string
+	issueMediaMaxChars    int32
+	issueMediaErr         error
 	reconcilerOwnedKeys   map[string]bool
 	issueLookupErr        error
 	initializedMediaTitle string
@@ -276,9 +279,13 @@ func (f *fakeSessionQueries) UpdateChatMessageContentForChannelMedia(_ context.C
 }
 
 func (f *fakeSessionQueries) MaterializeIssueChannelMediaMarkdown(_ context.Context, arg db.MaterializeIssueChannelMediaMarkdownParams) (db.Issue, error) {
-	f.issueMediaMarkdown = arg.Markdown.String
+	f.issueMediaMarkdown = arg.Markdown
 	f.issueMediaBase = arg.BaseDescription
 	f.issueMediaDescription = arg.Description
+	f.issueMediaMaxChars = arg.MaxChars
+	if f.issueMediaErr != nil {
+		return db.Issue{}, f.issueMediaErr
+	}
 	return db.Issue{ID: arg.ID, WorkspaceID: arg.WorkspaceID}, nil
 }
 
@@ -1131,6 +1138,38 @@ func TestBindMediaRefs_CreatesIssueOwnedAttachments(t *testing.T) {
 	}
 }
 
+// No row from the materialization means the description has no room for the
+// Markdown; the attachments are still bound to the issue.
+func TestBindMediaRefs_KeepsIssueAttachmentsWhenTheDescriptionIsFull(t *testing.T) {
+	f := newFake()
+	f.issueMediaErr = pgx.ErrNoRows
+	s := newTestSession(f)
+	err := s.BindMediaRefs(context.Background(), BindMediaInput{
+		MessageID:   uid(42),
+		SessionID:   uid(1),
+		WorkspaceID: uid(9),
+		Sender:      uid(7),
+		IssueID:     uid(8),
+		Body:        "[Image]",
+		MediaRefs: []channel.MediaRef{{
+			Type: channel.MsgTypeImage, StorageKey: "lark/cli/full.png", StorageURL: "https://cdn.example.test/lark/cli/full.png",
+			Filename: "full.png", MimeType: "image/png", SizeBytes: 3, InlinePlaceholder: "[Image]",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BindMediaRefs: %v", err)
+	}
+	if f.issueMediaMaxChars != fieldlimit.IssueDescriptionMaxChars {
+		t.Fatalf("materialization limit = %d, want %d", f.issueMediaMaxChars, fieldlimit.IssueDescriptionMaxChars)
+	}
+	if len(f.attachments) != 1 || f.attachments[0].IssueID != uid(8) {
+		t.Fatalf("attachment must stay on the issue: %+v", f.attachments)
+	}
+	if f.mediaCleared != 1 {
+		t.Fatalf("media pending marker clears = %d, want 1", f.mediaCleared)
+	}
+}
+
 func TestBindMediaRefs_UsesGeneratedFilenameInIssueMarkdown(t *testing.T) {
 	f := newFake()
 	s := newTestSession(f)
@@ -1455,5 +1494,57 @@ func TestBindMediaRefs_RunsMediaStoredHookAfterCommit(t *testing.T) {
 	}
 	if len(stored) != 1 {
 		t.Fatalf("hook calls = %d after an empty bind, want 1", len(stored))
+	}
+}
+
+func TestBindMediaRefs_PersistBodyWithoutAttachments(t *testing.T) {
+	const body = "[File] (not attached: big.bin, larger than the 20 MB limit)"
+	for _, tc := range []struct {
+		name    string
+		persist bool
+		issueID pgtype.UUID
+		want    string
+	}{
+		{name: "resolver body is stored", persist: true, want: body},
+		{name: "default leaves content untouched", persist: false},
+		{name: "issue turn is never rewritten", persist: true, issueID: uid(5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			s := newTestSession(f)
+			err := s.BindMediaRefs(context.Background(), BindMediaInput{
+				MessageID: uid(42), SessionID: uid(1), WorkspaceID: uid(9), Sender: uid(7),
+				IssueID: tc.issueID, Body: body, PersistBody: tc.persist,
+			})
+			if err != nil {
+				t.Fatalf("BindMediaRefs: %v", err)
+			}
+			if f.updatedMediaContent != tc.want {
+				t.Fatalf("updated content = %q, want %q", f.updatedMediaContent, tc.want)
+			}
+			if f.mediaCleared != 1 || len(f.attachments) != 0 {
+				t.Fatalf("pending cleared/attachments = %d/%d, want 1/0", f.mediaCleared, len(f.attachments))
+			}
+		})
+	}
+}
+
+func TestBindMediaRefs_PersistBodyWhenBoundMarkerIsAbsent(t *testing.T) {
+	const body = "[Image] (not attached: DingTalk download failed)\nnotes"
+	f := newFake()
+	s := newTestSession(f)
+	err := s.BindMediaRefs(context.Background(), BindMediaInput{
+		MessageID: uid(42), SessionID: uid(1), WorkspaceID: uid(9), Sender: uid(7),
+		Body: body, PersistBody: true,
+		MediaRefs: []channel.MediaRef{{
+			Type: channel.MsgTypeFile, StorageKey: "file-key", StorageURL: "https://cdn.example.test/file-key",
+			Filename: "notes.txt", MimeType: "text/plain", InlinePlaceholder: "[File]",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BindMediaRefs: %v", err)
+	}
+	if len(f.attachments) != 1 || f.updatedMediaContent != body {
+		t.Fatalf("attachments/content = %d/%q, want 1/%q", len(f.attachments), f.updatedMediaContent, body)
 	}
 }

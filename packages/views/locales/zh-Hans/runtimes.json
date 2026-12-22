@@ -12,9 +12,7 @@
     "no_matches": {
       "title": "无匹配",
       "with_query": "没有运行时匹配 \"{{query}}\"{{filterSuffix}}。",
-      "with_query_filter_suffix": "（在当前筛选下）",
-      "no_query": "当前筛选下没有匹配的运行时。",
-      "try_widening": "试试放宽筛选或清除条件。"
+      "with_query_filter_suffix": "（在当前筛选下）"
     },
     "bootstrapping": {
       "title": "正在启动本地运行时...",
@@ -29,8 +27,7 @@
       "other_machine": "其他机器或服务器",
       "other_machine_hint": "在那台机器上运行两条命令",
       "cloud_services": "云服务",
-      "qoder_manage_hint": "已连接 · 管理连接",
-      "cloud_runtime_hint": "由 Multica 托管的云端节点，随时可用"
+      "qoder_manage_hint": "已连接 · 管理连接"
     },
     "columns": {
       "name": "名称",
@@ -57,6 +54,7 @@
       "view_commands": "查看命令",
       "owner_you": "你",
       "connect": "连接",
+      "runtime_settings": "运行时设置",
       "not_connected": "未连接",
       "provided_by": "由 {{vendor}} 提供",
       "no_matches": "没有匹配的机器或云服务"
@@ -74,6 +72,47 @@
     "failed": "无法启动 Mika",
     "dialog_title": "让 Mika 在哪个运行时上运行？",
     "cancel": "取消"
+  },
+  "restart": {
+    "action": "重启 CLI...",
+    "terminal": "在终端重启...",
+    "confirm": "确认重启",
+    "idle": "空闲时重启",
+    "title": "重启 CLI 守护进程？",
+    "impact": "{{name}} 将重新读取配置 {{profile}}（PID {{pid}}）。使用此进程的所有工作区都会短暂断开连接。",
+    "busy": "当前有 {{total}} 个运行，全部结束后自动重启。等待期间可以取消。",
+    "env": "如果只在新终端里修改了环境变量，请从该终端重启。",
+    "commands": "查看命令",
+    "cancel": "取消重启",
+    "wait": "正在等待 {{total}} 个运行结束。",
+    "checking": "正在等待守护进程检查重启条件...",
+    "reconnecting": "正在等待新进程重新连接...",
+    "done": "已重新连接，当前工作区已注册 {{total}} 个运行时。",
+    "partial": "已重新连接，部分运行时需要检查。",
+    "preflight": "登录或连接检查失败，原进程仍在运行。",
+    "unavailable": "暂时无法重启，请检查是否正在升级并查看守护进程日志。",
+    "conflict": "进程或待执行的操作有变化，请先检查状态。",
+    "unknown": "暂未确认重启结果，请先检查状态。",
+    "check": "检查状态",
+    "cancelled": "已取消重启。",
+    "expired": "重启请求已过期。",
+    "multiple": "检测到多个进程，请在终端核对配置名。",
+    "result": "重启结果",
+    "incomplete": "部分注册结果无法确认，请查看守护进程日志。",
+    "failed": "{{names}} 注册失败。",
+    "fallback": "{{names}} 使用了备用命令，请检查指定路径和执行权限。",
+    "verify": "请发起一次新运行，验证实际使用的第三方路由。",
+    "guide": "在 {{name}} 上重启",
+    "original": "请选择原来使用的 CLI 配置，保留原启动参数，并在该终端加载改过的环境变量。",
+    "default": "默认配置",
+    "named": "指定配置名",
+    "invalid": "请核对配置名后再复制命令。",
+    "before": "确认 profile 为 {{profile}}，active_task_count 为 0。若 launched_by 为 desktop，请在桌面端操作。",
+    "after": "再次执行第一条命令，确认 PID 已变更，状态为 running。",
+    "copy": "复制 {{command}}",
+    "manual": "请选中命令并手动复制。",
+    "back": "上一步",
+    "close": "关闭"
   },
   "machine": {
     "search_placeholder": "搜索机器...",
@@ -262,43 +301,6 @@
     "success_description": "机器已连接，可以创建智能体。",
     "view_runtime": "查看运行时",
     "create_agent": "创建智能体"
-  },
-  "cloud_runtime": {
-    "action": "云端运行时",
-    "title": "云端运行时",
-    "description": "由 Multica 托管的云端运行时，可随时运行智能体。",
-    "create_title": "新节点",
-    "nodes_title": "云端节点",
-    "refresh": "刷新",
-    "nodes_empty": "还没有云端节点",
-    "nodes_failed": "云端运行时不可用",
-    "nodes_failed_hint": "无法加载云端节点，请重试。",
-    "node_fallback_name": "云端节点",
-    "create": "创建节点",
-    "creating": "创建中...",
-    "cancel": "取消",
-    "toast_created": "云端节点已创建",
-    "toast_create_failed": "创建云端节点失败",
-    "delete": "删除节点",
-    "delete_confirm": "确定要删除此云节点吗？此操作无法撤销。",
-    "toast_deleted": "云节点已删除",
-    "toast_delete_failed": "删除云节点失败",
-    "fields": {
-      "name": "名称",
-      "instance_type": "实例规格",
-      "region": "区域",
-      "disk_size": "磁盘大小（GiB）",
-      "image_id": "镜像 ID（AMI）",
-      "subnet_id": "子网 ID",
-      "key_name": "SSH 密钥对"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "disk_size_invalid": "磁盘大小必须是正整数"
-    }
   },
   "update": {
     "cli_version_label": "CLI 版本：",
@@ -654,10 +656,6 @@
       "remote": {
         "title": "其他机器，两条命令",
         "description": "在服务器或另一台电脑上装好 CLI，运行 multica setup 就连上了。"
-      },
-      "cloud": {
-        "title": "或者用云端节点",
-        "description": "无需本机开机，直接使用 Multica 托管的云端节点运行智能体。"
       }
     },
     "art": {
@@ -669,10 +667,10 @@
   },
   "rate_limits": {
     "title": "额度",
-    "caption": "执行运行时由 CLI 上报",
+    "caption": "由 CLI 在执行运行或定时检测时上报",
     "updated": "{{ago}}更新",
     "empty_title": "还没有额度数据",
-    "empty_hint": "该运行时下次执行运行时会自动记录。API Key 账号没有套餐额度。",
+    "empty_hint": "该运行时上报套餐额度后会自动显示。API Key 账号没有套餐额度。",
     "window_session": "会话",
     "window_session_hours": "会话 · {{hours}} 小时",
     "window_weekly": "本周",
@@ -698,6 +696,21 @@
     "credits_none": "无",
     "duration_minutes": "{{minutes}} 分钟",
     "duration_hours": "{{hours}} 小时 {{minutes}} 分",
-    "duration_days": "{{days}} 天 {{hours}} 小时"
+    "duration_days": "{{days}} 天 {{hours}} 小时",
+    "window_monthly": "本月",
+    "short_monthly": "本月",
+    "remaining": "剩余 {{pct}}%",
+    "remaining_short": "剩 {{pct}}%",
+    "reset_short": "已重置",
+    "bar_trigger": "额度",
+    "bar_aria": "运行时剩余用量",
+    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
+    "bar_provider_limited": "{{provider}} 已触顶",
+    "tab_my_online": "我的在线",
+    "tab_others": "其他",
+    "group_my_offline": "我的离线运行时",
+    "group_shared": "团队共享",
+    "empty_my_online": "暂无在线的个人运行时",
+    "manage_runtimes": "管理运行时"
   }
 }

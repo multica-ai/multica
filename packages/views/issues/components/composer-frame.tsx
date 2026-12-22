@@ -20,6 +20,11 @@ const IDLE_TOOLS = "data-composer-idle-tools";
 /**
  * Whether focus is inside the box. Focus on the resting attach and mic does
  * not count: expanding would unmount the button before its click lands.
+ *
+ * The page losing focus (a native file dialog, another window) is not focus
+ * leaving the box: the browser keeps the box's element active and returns
+ * focus to it. Folding then would unmount the file input the open dialog
+ * belongs to and drop the chosen file.
  */
 export function useComposerFocus() {
   const [focused, setFocused] = useState(false);
@@ -30,7 +35,10 @@ export function useComposerFocus() {
         if (!(event.target as HTMLElement).closest(`[${IDLE_TOOLS}]`)) setFocused(true);
       },
       onBlur: (event: FocusEvent<HTMLElement>) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+        const box = event.currentTarget;
+        if (box.contains(event.relatedTarget as Node | null)) return;
+        if (!document.hasFocus() && box.contains(document.activeElement)) return;
+        setFocused(false);
       },
     },
   };
@@ -46,11 +54,18 @@ export function useComposerExpanded(wanted: boolean, voice: ComposerVoice): bool
   return voice.holding ? settled : wanted;
 }
 
-/** Attach, then mic: the mic sits next to send, where its recording strip grows from. */
+/**
+ * Attach, then mic: the mic sits next to send, where its recording strip grows from.
+ * Pressing attach keeps the caret in the editor, like the mic: browsers that
+ * do not focus a clicked button (Safari) would otherwise blur to the page and
+ * fold an empty box, unmounting attach before its click lands.
+ */
 export function ComposerTools({ voice, onAttach }: { voice: ComposerVoice; onAttach: (file: File) => void }) {
   return (
     <>
-      <FileUploadButton multiple onSelect={onAttach} />
+      <span className="contents" onMouseDown={(event) => event.preventDefault()}>
+        <FileUploadButton multiple onSelect={onAttach} />
+      </span>
       <VoiceMicButton voice={voice} />
     </>
   );

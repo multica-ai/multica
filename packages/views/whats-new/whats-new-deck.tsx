@@ -58,6 +58,7 @@ export function deckBlocker(): DeckBlocker | null {
   const session = useSessionPromptStore.getState();
   if (session.deckDealt) return "dealt";
   if (session.surveyPending) return "survey";
+  if (session.updatePending) return "corner";
   if (session.corner !== null && session.corner !== "whats-new") return "corner";
   if (useChatStore.getState().isOpen) return "chat";
   if (!isQuietMoment()) return "busy";
@@ -268,7 +269,7 @@ function Deck({
         return (
           <div
             key={`${card.release.version}:${card.highlight.id}`}
-            className="absolute right-0 bottom-0 w-full origin-top overflow-hidden rounded-xl bg-surface-raised text-popover-foreground shadow-[var(--floating-shadow)] ring-1 ring-floating-border motion-reduce:!transition-none"
+            className="absolute right-0 bottom-0 w-full origin-top overflow-hidden rounded-xl bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-floating-border motion-reduce:!transition-none"
             style={{
               ...deckStyle(offset, offset === 0 ? heights[i] || undefined : frontHeight),
               transition: MOVE,
@@ -341,7 +342,7 @@ function UpdateCard({
           size="icon-xs"
           aria-label={t(($) => $.whats_new.panel.close)}
           onClick={onFinish}
-          className="absolute top-2.5 right-2.5 bg-surface-raised/90 text-muted-foreground shadow-sm hover:bg-surface-raised"
+          className="absolute top-2.5 right-2.5 bg-surface-raised/90 text-muted-foreground shadow-surface hover:bg-surface-raised"
         >
           <X />
         </Button>
@@ -387,7 +388,7 @@ function Dots({ count, index, onSelect }: { count: number; index: number; onSele
           onClick={() => onSelect(i)}
           className={cn(
             // eslint-disable-next-line no-restricted-syntax -- page dots
-            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
             i === index ? "w-4 bg-foreground" : "w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60",
           )}
         />

@@ -255,7 +255,7 @@ function SortableViewRow({ id, children }: { id: string; children: (drag: DragBi
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        isDragging && "relative z-20 rounded-lg bg-surface-raised shadow-[var(--menu-shadow)] ring-1 ring-surface-border",
+        isDragging && "relative z-20 rounded-lg bg-surface-raised shadow-menu ring-1 ring-surface-border",
       )}
     >
       {children({
@@ -356,8 +356,7 @@ function BuiltinViewRow({
     select: workingIssueIds,
   });
   const dependency = filterDependencyState(true, [
-    statusCatalogSource(statusCatalog),
-    ...(builtin === "working" ? [working] : []),
+    ...(builtin === "working" ? [working] : [statusCatalogSource(statusCatalog)]),
   ]);
   const request = dependency.unresolved
     ? undefined

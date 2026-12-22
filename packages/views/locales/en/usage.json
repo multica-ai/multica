@@ -21,7 +21,8 @@
     "locked": "Not included in your plan",
     "plan": {
       "pro": "Pro",
-      "business": "Business"
+      "business": "Business",
+      "scale": "Scale"
     }
   },
   "kpi": {

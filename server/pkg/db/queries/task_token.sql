@@ -1,6 +1,8 @@
 -- name: CreateTaskToken :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at, id)
-VALUES ($1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()))
+SELECT $1, $2, $3, $4, $5, $6, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $4 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetTaskTokenByHash :one
@@ -21,6 +23,3 @@ WHERE tt.token_hash = $1
 
 -- name: DeleteTaskTokensByTask :exec
 DELETE FROM task_token WHERE task_id = $1;
-
--- name: DeleteExpiredTaskTokens :exec
-DELETE FROM task_token WHERE expires_at <= now();

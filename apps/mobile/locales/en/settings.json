@@ -13,7 +13,6 @@
     "title": "Profile",
     "name": "Name",
     "email": "Email",
-    "save": "Save profile",
     "saving": "Saving..."
   },
   "appearance": {
@@ -37,8 +36,7 @@
     "chat": "Chat",
     "mentions": "Mentions",
     "assignments": "Assignments",
-    "status_changes": "Status changes",
-    "saved": "Notification settings saved"
+    "status_changes": "Status changes"
   },
   "workspace": {
     "switch": "Switch workspace",
@@ -87,5 +85,18 @@
     "system": "System",
     "system_notifications": "System notifications",
     "chat_replies": "Include chat replies"
+  },
+  "preferences": {
+    "title": "Preferences",
+    "auto_fold_agent_handoffs": {
+      "title": "Fold internal squad handoffs",
+      "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines."
+    },
+    "running_agent_reply": {
+      "title": "When replying to a running agent",
+      "steer": "Add to current run",
+      "after_run": "Start after this run",
+      "hint": "Sets the default only. You can still pick the other mode before sending."
+    }
   }
 }

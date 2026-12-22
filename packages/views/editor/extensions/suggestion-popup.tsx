@@ -1,6 +1,13 @@
 "use client";
 
-import type { ComponentType } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import { ReactRenderer } from "@tiptap/react";
 import { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
@@ -184,6 +191,7 @@ export function createSuggestionPopupRender<
         if (!entered) {
           entered = true;
           el.style.opacity = "";
+          el.style.pointerEvents = "";
           el.style.transformOrigin = side === "top" ? "bottom left" : "top left";
           if (typeof el.animate === "function" && !prefersReducedMotion()) {
             const dy = side === "top" ? 4 : -4;
@@ -228,9 +236,10 @@ export function createSuggestionPopupRender<
         const doc = props.editor.view.dom.ownerDocument;
         popup = doc.createElement("div");
         popup.style.position = "fixed";
-        popup.style.zIndex = "50";
+        popup.style.zIndex = "var(--z-popover)";
         if (typeof popup.animate === "function" && !prefersReducedMotion()) {
           popup.style.opacity = "0";
+          popup.style.pointerEvents = "none";
         }
         const owner = props.editor.view.dom.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner");
         if (owner) popup.setAttribute("data-editor-overlay-owner", owner);
@@ -281,4 +290,87 @@ export function createSuggestionPopupRender<
       },
     };
   };
+}
+
+/**
+ * Tracks an explicit item selection key (`null` = default to the first
+ * selectable row) and synchronously resets it to `null` whenever `scope`
+ * changes (e.g. typed query or filter tab). Because the reset happens during
+ * render instead of in a post-commit effect, the new query's first paint and
+ * any immediate Enter keypress never observe a stale selection from an earlier
+ * query, while same-scope async result updates preserve an active user pick.
+ */
+export function useScopedSelectionKey(scope: string) {
+  const [state, setState] = useState<{ scope: string; key: string | null }>({
+    scope,
+    key: null,
+  });
+
+  const activeKey = state.scope === scope ? state.key : null;
+
+  if (state.scope !== scope) {
+    setState({ scope, key: null });
+  }
+
+  const activeRef = useRef<{ scope: string; key: string | null }>({
+    scope,
+    key: activeKey,
+  });
+  activeRef.current = { scope, key: activeKey };
+
+  const setSelectedKey = useCallback(
+    (key: string | null) => {
+      if (activeRef.current.scope === scope && activeRef.current.key === key) {
+        return;
+      }
+      activeRef.current = { scope, key };
+      setState((prev) =>
+        prev.scope === scope && prev.key === key ? prev : { scope, key },
+      );
+    },
+    [scope],
+  );
+
+  return [activeKey, setSelectedKey] as const;
+}
+
+/**
+ * Gates hover-to-select handlers on genuine pointer movement.
+ *
+ * When a suggestion popup opens, animates, grows with async results, or
+ * scrolls under a stationary cursor, browsers synthesize `mouseenter` (and
+ * Chromium's fake `mousemove` timer dispatches identical-coordinate events
+ * with zero `movementX`/`movementY`). Wiring rows to `onMouseMove` through
+ * this guard keeps default row-0 and keyboard selection intact until the user
+ * actually moves the pointer, while still responding on the very first move
+ * into a row when the browser reports non-zero pointer displacement.
+ */
+export function usePointerHoverGuard() {
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onDocumentMouseMove = (event: MouseEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    };
+    document.addEventListener("mousemove", onDocumentMouseMove, { passive: true });
+    return () => {
+      document.removeEventListener("mousemove", onDocumentMouseMove);
+    };
+  }, []);
+
+  return useCallback(
+    (event: ReactMouseEvent, onHover: () => void) => {
+      const prev = lastPointerRef.current;
+      const next = { x: event.clientX, y: event.clientY };
+      lastPointerRef.current = next;
+      const movedFromPrev = prev !== null && (prev.x !== next.x || prev.y !== next.y);
+      const nativeEvent = event.nativeEvent;
+      const hasInitialMovement =
+        prev === null &&
+        ((nativeEvent.movementX ?? 0) !== 0 || (nativeEvent.movementY ?? 0) !== 0);
+      if (!movedFromPrev && !hasInitialMovement) return;
+      onHover();
+    },
+    [],
+  );
 }

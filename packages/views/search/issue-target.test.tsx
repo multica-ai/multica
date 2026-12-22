@@ -119,4 +119,38 @@ describe("useIssueTargetWriter", () => {
     );
     expect(mockUpdateIssue).not.toHaveBeenCalled();
   });
+
+  it("uses assign-parked mode for a single-selected parked issue in batch mode", () => {
+    const parked = { ...issue, status: "backlog" } as Issue;
+    const { result } = renderWriter({ kind: "batch", issues: [parked], clearSelection: () => {} });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).toHaveBeenCalledWith(
+      "issue-run-confirm",
+      expect.objectContaining({
+        issueIds: ["issue-1"],
+        mode: "assign-parked",
+        status: "backlog",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      }),
+    );
+  });
+
+  it("applies directly without confirming when assigning on a terminal issue", async () => {
+    mockUpdateIssue.mockResolvedValue({ ...issue, status: "done" });
+    const terminal = { ...issue, status: "done" } as Issue;
+    const { result } = renderWriter({ kind: "single", issue: terminal });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mockUpdateIssue).toHaveBeenCalledWith("issue-1", {
+        assignee_type: "agent",
+        assignee_id: "agent-1",
+      }),
+    );
+  });
 });

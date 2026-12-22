@@ -7,7 +7,8 @@
       "free": "Gratuit",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "Forfait inconnu"
+      "unknown": "Forfait inconnu",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "Inactif",
@@ -36,7 +37,10 @@
       "add_seats": "Ajouter des sièges",
       "cancel": "Annuler",
       "continue_to_stripe": "Continuer vers Stripe",
-      "check_status": "Vérifier l'état"
+      "check_status": "Vérifier l'état",
+      "billing_and_invoices": "Facturation et factures",
+      "compare_plans": "Comparer les forfaits",
+      "compare_all_plans": "Comparer tous les forfaits"
     },
     "errors": {
       "action_title": "Échec de l'action de facturation",
@@ -94,7 +98,14 @@
       "plan_change_confirming": "Passage à {{plan}} en cours. En attente de la confirmation de Stripe ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_unresolved": "Le passage à {{plan}} n'a pas pu être confirmé. Contactez l'assistance pour le régler ; les sièges et le forfait ne peuvent pas être modifiés d'ici là.",
       "plan_change_state_confirming": "Confirmation en cours",
-      "plan_change_state_unresolved": "Assistance requise"
+      "plan_change_state_unresolved": "Assistance requise",
+      "title_with_seats": "Abonnement et sièges",
+      "renews_on": "Renouvellement le {{date}}",
+      "ends_on": "Fin le {{date}}",
+      "dashboard_history_meta": "Historique d'analyses : {{days}} jours",
+      "unlimited_members": "Membres illimités, tarif fixe",
+      "scale_savings_title": "Économisez avec Scale",
+      "scale_savings_description": "Pour {{members}}, Scale coûte {{scalePrice}} forfaitaires au lieu de {{currentPrice}} sur {{plan}}, avec membres illimités."
     },
     "upgrade": {
       "title": "Mettre à niveau",
@@ -105,24 +116,48 @@
       "unit_price_month": "{{price}} par siège humain / mois",
       "unit_price_year_monthly": "{{price}} par siège humain / mois, facturé annuellement",
       "unit_price_year": "{{price}} par siège humain / an",
-      "price_at_checkout": "Les membres humains actifs sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
+      "launch_discount_badge": "-{{percent}} %",
+      "launch_discount_first_year": "{{discount}} la première année pour un abonnement annuel souscrit avant le {{date}}",
+      "launch_discount_yearly": "{{discount}} pour un abonnement annuel souscrit avant le {{date}}",
+      "price_at_checkout": "Les membres humains actifs et les invitations en attente sont comptés au moment du paiement. Stripe affiche le prix final par siège et le total avant que vous ne payiez.",
       "recommended": "Recommandé",
       "features": {
         "pro_members": "Membres illimités",
         "pro_autopilots": "1 000 exécutions d'automatisation par membre et par mois",
+        "pro_app_calls": "500 appels d'apps par membre et par mois",
         "pro_storage": "10 Go de stockage de pièces jointes par membre",
         "pro_dashboard": "90 jours d'historique d'analyses",
         "business_everything": "Tout ce qui est inclus dans Pro",
         "business_access": "Projets privés et accès par membre",
-        "business_apps": "Comptes d'applications d'équipe et règles d'approbation",
+        "business_guests": "Jusqu'à 50 invités gratuits",
+        "business_apps": "Comptes d'applications d'équipe",
         "business_autopilots": "3 000 exécutions d'automatisation par membre et par mois",
-        "business_reports": "Rapports d'utilisation et de coût par membre"
-      }
+        "business_app_calls": "1 500 appels d'apps par membre et par mois",
+        "business_storage": "100 Go de stockage de pièces jointes par membre",
+        "business_dashboard": "365 jours d'historique d'analyses",
+        "business_secret_scanning": "Détection de secrets dans les commentaires",
+        "scale_everything": "Tout ce qui est inclus dans Business",
+        "scale_members": "Membres illimités, tarif fixe",
+        "scale_autopilots": "{{limit}} exécutions d'autopilot / mois (partagées)",
+        "scale_app_calls": "{{limit}} appels d'apps / mois (partagés)",
+        "scale_storage": "{{size}} de stockage de pièces jointes (partagé)",
+        "scale_dashboard": "{{days}} jours d'historique analytique",
+        "scale_autopilots_fallback": "Quota mensuel partagé d'exécutions d'autopilot",
+        "scale_app_calls_fallback": "Quota mensuel partagé d'appels d'apps",
+        "scale_storage_fallback": "Stockage partagé des pièces jointes de l'espace de travail"
+      },
+      "flat_price_month": "{{price}} / mois",
+      "flat_price_year_monthly": "{{price}} / mois, facturé annuellement",
+      "flat_price_year": "{{price}} / an",
+      "total_for_members": "{{members}} · {{price}} / mois au total",
+      "total_for_members_year": "{{members}} · {{price}} / an au total",
+      "members_with_pending": "{{members}} + {{pending}}",
+      "flat_members_note": "Membres illimités, tarif fixe"
     },
     "management": {
       "title": "Gestion de l'abonnement",
       "description": "Moyens de paiement, factures et résiliation.",
-      "portal": "Portail de facturation Stripe",
+      "portal": "Facturation et factures",
       "portal_unavailable": "Aucun portail de facturation Stripe n'est disponible pour cet espace de travail."
     },
     "limits": {
@@ -158,7 +193,10 @@
       "addon_buy": "Acheter · {{price}} / {{runs}} exécutions",
       "addon_buy_fallback": "Acheter des exécutions",
       "dashboard_history": "Historique des statistiques",
-      "dashboard_history_days": "{{days}} derniers jours"
+      "dashboard_history_days": "{{days}} derniers jours",
+      "app_calls_by_member_toggle": "Par membre ({{count}})",
+      "app_calls_total": "{{total}} au total",
+      "addon_buy_compact": "Acheter · {{price}}"
     },
     "seats": {
       "title": "Sièges",
@@ -185,7 +223,11 @@
       "members_over_capacity_description": "Cet espace de travail compte {{actual}} membres mais seulement {{purchased}} sièges achetés. Ajoutez suffisamment de sièges ou retirez des membres avant d'envoyer de nouvelles invitations.",
       "occupancy_over_capacity_description": "Cet espace de travail occupe {{occupied}} des {{purchased}} sièges achetés ({{members}} membres et {{reserved}} invitations en attente). Ajoutez des sièges, retirez un membre ou révoquez une invitation en attente avant d'inviter quelqu'un d'autre.",
       "updated": "Achat de sièges soumis",
-      "available_help": "Calcul des sièges disponibles"
+      "available_help": "Calcul des sièges disponibles",
+      "agents_free": "Les agents n'occupent aucun siège.",
+      "occupied_summary": "{{occupied}} / {{purchased}} utilisés",
+      "pending_short": "{{count}} en attente",
+      "available_short": "{{count}} disponibles"
     },
     "seat_purchase": {
       "title": "Ajouter des sièges",
@@ -205,6 +247,7 @@
       "seats_after": "Sièges après l'achat",
       "charge_today": "Montant estimé à payer aujourd'hui",
       "next_invoice": "Prochain renouvellement estimé",
+      "renewal_note": "Le renouvellement ne facture que les sièges occupés à ce moment par les membres et les invitations en attente ; les sièges inoccupés ne sont pas renouvelés.",
       "tax_notice": "Stripe détermine les taxes, les crédits et les détails définitifs de la facture. Les sièges deviennent disponibles après la confirmation de la mise à jour de l'abonnement par Stripe.",
       "confirm_one": "Ajouter {{count}} siège",
       "confirm_other": "Ajouter {{count}} sièges",
@@ -221,7 +264,7 @@
     },
     "plan_change": {
       "upgrade_description": "Prend effet immédiatement. La différence pour le reste de la période de facturation est facturée maintenant.",
-      "downgrade_description": "Prend effet immédiatement. La différence non utilisée est créditée sur votre prochaine facture. Les paramètres Business déjà configurés continuent de fonctionner, mais passent en lecture seule.",
+      "downgrade_description": "Prend effet immédiatement. La différence non utilisée est créditée sur votre prochaine facture. Les paramètres Business déjà configurés continuent de fonctionner ; vous pouvez toujours en retirer des éléments, mais en ajouter nécessite Business.",
       "seats": "Sièges",
       "charge_today": "Montant facturé aujourd'hui",
       "credit": "Crédit sur la prochaine facture",
@@ -243,12 +286,27 @@
       "unresolved": "Le changement de forfait précédent n'a pas pu être confirmé. Contactez l'assistance avant de changer de forfait.",
       "check_failed": "Impossible de vérifier le changement de forfait. Réessayez.",
       "addon_downgrade_notice": "Après le changement, la limite de ce mois sera de {{limit}} exécutions, achats compris. {{used}} exécutions ont été utilisées ce mois-ci.",
-      "addon_downgrade_notice_limit_only": "Après le changement, la limite de ce mois sera de {{limit}} exécutions, achats compris."
+      "addon_downgrade_notice_limit_only": "Après le changement, la limite de ce mois sera de {{limit}} exécutions, achats compris.",
+      "unlimited_members": "Membres illimités",
+      "immediate_description": "Prend effet immédiatement.",
+      "credit_description": "Prend effet immédiatement. La différence inutilisée est créditée sur votre prochaine facture.",
+      "next_invoice_charge_description": "Prend effet immédiatement. La différence pour le reste de cette période sera ajoutée à votre prochaine facture.",
+      "business_features_retained": "Les paramètres Business déjà configurés restent actifs ; vous pouvez toujours en retirer, mais tout ajout nécessite Business.",
+      "per_seat_resumes": "La facturation repasse par siège selon les membres actuels et les invitations en attente.",
+      "scale_to_business_note": "Toutes les fonctionnalités Business restent actives et la facturation repasse par siège selon les membres actuels et les invitations en attente.",
+      "scale_flat_note": "Inclut toutes les fonctionnalités Business avec membres illimités et tarif fixe.",
+      "next_invoice_adjustment": "Ajouté à la prochaine facture"
     },
     "confirm": {
       "title": "Continuer vers Stripe Checkout ?",
-      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
-      "held_invite": "Un siège payant supplémentaire est inclus pour l'invitation à {{email}}. Une fois le paiement effectué, envoyez-la depuis Facturation."
+      "description": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Sièges : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "description_members": "Forfait : {{plan}}. Intervalle de facturation : {{interval}}. Membres humains actuels : {{count}}. Stripe recomptera les sièges et affichera le montant final avant le paiement.",
+      "pending": "Les invitations en attente occupent aussi un siège payant ({{pending}} actuellement).",
+      "held_invite": "Un siège payant supplémentaire est inclus pour l'invitation à {{email}}. Une fois le paiement effectué, envoyez-la depuis Facturation.",
+      "description_scale": "Offre : {{plan}}. Période de facturation : {{interval}}. Tarif fixe pour l'espace de travail avec membres illimités, sans facturation par siège.",
+      "estimated_total": "Total estimé pour {{members}} : {{price}}.",
+      "scale_cheaper_hint": "Pour {{members}}, Scale est plus avantageux ({{scalePrice}} forfaitaires contre {{planPrice}}).",
+      "held_invite_scale": "Une fois le paiement effectué, envoyez l'invitation à {{email}} depuis Facturation."
     },
     "held_invite": {
       "title": "L'espace de travail est maintenant en {{plan}}",
@@ -257,6 +315,12 @@
       "role_member": "membre",
       "send": "Envoyer l'invitation",
       "discard": "Abandonner"
+    },
+    "compare": {
+      "title": "Comparer les forfaits",
+      "description": "Les agents et environnements d'exécution sont illimités sur tous les forfaits et n'occupent aucun siège.",
+      "current_badge": "Forfait actuel",
+      "active_plan": "Forfait actuel"
     }
   },
   "return_page": {
@@ -269,7 +333,7 @@
     "go_to_app": "Aller sur Multica"
   },
   "paid_feature": {
-    "read_only": "Lecture seule. Passez à un forfait supérieur pour modifier.",
+    "read_only": "Vous pouvez toujours retirer, mais ajouter nécessite une mise à niveau.",
     "unavailable": "Non inclus dans le forfait de cet espace de travail.",
     "view_plans": "Voir les forfaits",
     "locked_error": "Non inclus dans le forfait de l'espace de travail. Les réglages existants restent actifs ; changez de forfait pour en ajouter.",
@@ -286,6 +350,10 @@
       "runtime_member_sharing": {
         "title": "Partager un environnement avec des membres précis est une fonctionnalité Business",
         "description": "\"Privé\" et \"Public\" restent disponibles dans tous les forfaits."
+      },
+      "skill_access_members": {
+        "title": "Limiter qui peut voir un skill est une fonctionnalité Business",
+        "description": "\"Tout le monde\" reste disponible dans tous les forfaits."
       }
     }
   },
@@ -299,6 +367,7 @@
       "free": "Free",
       "upgrade": "Mettre à niveau",
       "ended_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour mettre à niveau.",
+      "ended_member_label": "L'essai Business est terminé et cet espace de travail est sur Free. Ouvrez la facturation pour voir le forfait.",
       "ending": "se termine",
       "ending_label": "L'essai Business se termine. Ouvrir la facturation."
     },
@@ -324,13 +393,18 @@
       "description": "{{workspace}} est maintenant sur Free. Rien n'a été supprimé.",
       "description_without_name": "Cet espace de travail est maintenant sur Free. Rien n'a été supprimé.",
       "kept": "Les membres, projets et paramètres existants restent tels quels.",
-      "private_projects": "Les projets privés restent privés. Leurs listes d'accès sont en lecture seule jusqu'à la mise à niveau.",
+      "private_projects": "Les projets privés restent privés. Vous pouvez toujours retirer des personnes ou les rendre publics ; ajouter des personnes nécessite une mise à niveau.",
       "autopilot": "Les automatisations ont {{limit}} exécutions par mois ; {{used}} utilisées ce mois-ci.",
       "autopilot_paused": "Les automatisations ont {{limit}} exécutions par mois et {{used}} ont été utilisées ce mois-ci : elles sont en pause jusqu'au {{date}}.",
       "keep_free": "Rester sur Free",
       "upgrade": "Passer à Business",
       "member_title": "Cet espace de travail est maintenant sur Free",
-      "member_description": "Les paramètres existants continuent de fonctionner. Si vous avez besoin de plus, contactez un administrateur de l'espace de travail."
+      "member_description": "Les paramètres existants continuent de fonctionner. Si vous avez besoin de plus, contactez un administrateur de l'espace de travail.",
+      "upgrade_to": "Passer à {{plan}}",
+      "scale_recommended_title": "Recommandé pour {{members}} : Scale · {{scalePrice}}",
+      "scale_recommended_body": "Gardez les {{members}} avec toutes les fonctionnalités Business à tarif fixe, moins cher que Business ({{businessPrice}}).",
+      "team_prices_summary": "Pour {{members}} : Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "Pour {{members}} : Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Essai Business",
@@ -347,24 +421,76 @@
     },
     "features": {
       "title": "Fonctionnalités Business de votre essai",
-      "description": "À la fin de l'essai, rien n'est supprimé ni désactivé — les paramètres existants restent actifs en lecture seule, et vous ne pouvez pas en ajouter de nouveaux.",
+      "description": "À la fin de l'essai, rien n'est supprimé ni désactivé — les paramètres existants continuent de fonctionner et peuvent toujours être retirés, mais vous ne pouvez pas en ajouter de nouveaux.",
       "private_projects": {
         "name": "Projets privés",
-        "after": "Restent privés après l'essai. Leurs listes d'accès passent en lecture seule."
+        "after": "Restent privés après l'essai. Vous pouvez retirer des personnes, mais pas en ajouter."
       },
       "guests": {
         "name": "Invités",
-        "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Pro ou Business."
-      }
+        "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Business."
+      },
+      "toggle": "Que se passe-t-il après l'essai ?"
     }
+  },
+  "launch": {
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Découvrez les offres Multica",
+    "subtitle": "Votre espace de travail est sur Free ; les agents et les runtimes restent illimités.",
+    "trial_title_one": "Essayez Business gratuitement pendant {{count}} jour",
+    "trial_title_other": "Essayez Business gratuitement pendant {{count}} jours",
+    "trial_body": "Aucune carte requise. Inclut les projets privés et l’accès par membre.",
+    "unchanged_title": "Aucune limite appliquée pour l’instant",
+    "unchanged_body": "Cet espace de travail fonctionne comme avant.",
+    "enforced_title": "Les limites de Free s’appliquent",
+    "enforced_body": "Au-delà d’une limite, passez à une offre supérieure pour ajouter plus.",
+    "discount_title_first_year": "{{discount}} la première année",
+    "discount_title_yearly": "{{discount}}",
+    "discount_body": "Sur les offres annuelles, avant le {{date}}.",
+    "view_plans": "Voir les offres",
+    "later": "Plus tard",
+    "start": "Essayer Business",
+    "started_one": "Votre essai Business de {{count}} jour a commencé",
+    "started_other": "Votre essai Business de {{count}} jours a commencé",
+    "unavailable_title": "Cet espace de travail ne peut pas démarrer d’essai",
+    "unavailable_body": "Il a déjà eu un essai, ou il a une offre payante.",
+    "failed": "L’essai n’a pas pu démarrer. Réessayez.",
+    "card_title": "Essayer Business gratuitement",
+    "card_description_one": "{{count}} jour de Business sans carte. L’espace de travail revient à Free à la fin de l’essai.",
+    "card_description_other": "{{count}} jours de Business sans carte. L’espace de travail revient à Free à la fin de l’essai."
   },
   "storage_limit": {
     "title": "{{filename}} n'a pas été importé",
     "copy_title": "Le sous-ticket n'a pas été créé : ses pièces jointes sources n'ont pas pu être copiées",
     "admin_body": "Le stockage des pièces jointes est plein ({{used}} / {{limit}}). Les pièces jointes existantes ne sont pas affectées.",
     "admin_body_no_figures": "Le stockage des pièces jointes est plein. Les pièces jointes existantes ne sont pas affectées.",
-    "member_body": "Le stockage des pièces jointes est plein. Demandez à un administrateur de changer de forfait, ou supprimez les pièces jointes dont vous n'avez plus besoin.",
-    "dismiss": "Fermer"
+    "business_seats": "Chaque siège payant ajoute {{storage}}. Les sièges inutilisés ne sont pas renouvelés : cet espace supplémentaire prend fin au renouvellement.",
+    "member_body": "Le stockage des pièces jointes est plein. Demandez plus d’espace à un administrateur.",
+    "trial_body_one": "Essayez Business gratuitement pendant {{count}} jour pour plus de stockage, sans carte.",
+    "trial_body_other": "Essayez Business gratuitement pendant {{count}} jours pour plus de stockage, sans carte.",
+    "start_trial_one": "Essayer gratuitement {{count}} jour",
+    "start_trial_other": "Essayer gratuitement {{count}} jours",
+    "trial_started_title": "Votre essai Business a commencé",
+    "compare": "Espace utilisé : {{used}}. Cet envoi nécessite {{size}} de plus. Les fichiers existants sont conservés.",
+    "fits": "Espace suffisant",
+    "short": "Il manque {{size}}",
+    "cleaned": "{{freed}} libérés, {{available}} disponibles. Le fichier {{filename}} ({{size}}) n’a pas encore été envoyé.",
+    "unverified": "Impossible de vérifier l’espace. Fermez la fenêtre et vérifiez votre forfait.",
+    "after_upgrade": "Stockage après la mise à niveau",
+    "used": "{{size}} utilisés",
+    "available": "{{size}} disponibles",
+    "confirm_fit": "Espace suffisant pour {{filename}} ({{size}}) après la mise à niveau",
+    "insufficient": "Il manque encore {{size}}. Fermez la fenêtre pour voir les autres options.",
+    "checkout_note": "Vérifiez le nombre de places et le montant final sur Stripe avant de payer. Réessayez après la mise à niveau.",
+    "space_available": "L’espace disponible suffit pour ce fichier",
+    "trial_started_retry_body": "{{filename}} n'est pas encore importé. Vous pouvez l'importer à nouveau.",
+    "trial_started_body": "Ajoutez à nouveau le fichier pour l'importer.",
+    "trial_started_copy_body": "Créez à nouveau le sous-ticket pour copier ses pièces jointes.",
+    "retry": "Importer à nouveau",
+    "dismiss": "Fermer",
+    "flat_plan": "Membres illimités",
+    "business_seats_or_scale": "Chaque siège payant ajoute {{storage}} (les sièges inutilisés ne sont pas renouvelés), ou passez à Scale pour disposer de {{scaleStorage}} partagés.",
+    "business_seats_or_scale_priced": "Chaque siège payant ajoute {{storage}} ({{seatPrice}}), ou passez à Scale pour disposer de {{scaleStorage}} partagés ({{scalePrice}})."
   },
   "autopilot_addon": {
     "title": "Acheter des exécutions d'automatisation",
@@ -387,5 +513,27 @@
     "not_paid_description": "Rien n'a été débité et aucune exécution n'a été ajoutée.",
     "cancel_title": "Paiement annulé",
     "cancel_description": "Rien n'a été débité."
+  },
+  "storage_cleanup": {
+    "action": "Libérer de l'espace",
+    "title": "Libérer du stockage de pièces jointes",
+    "description": "Supprimez les anciennes pièces jointes des tickets terminés ou fermés pour libérer de l'espace.",
+    "description_usage": "Vous utilisez {{used}} sur {{limit}}. Supprimez les anciennes pièces jointes des tickets terminés ou fermés pour libérer de l'espace.",
+    "options_label": "Supprimer les pièces jointes ajoutées avant",
+    "option_days": "Il y a {{days}} jours",
+    "estimate_label": "Espace libéré",
+    "attachments_count_one": "{{count}} pièce jointe",
+    "attachments_count_other": "{{count}} pièces jointes",
+    "issues_count_one": "dans {{count}} ticket terminé ou fermé",
+    "issues_count_other": "dans {{count}} tickets terminés ou fermés",
+    "empty": "Rien à supprimer sur cette période.",
+    "unavailable": "Impossible de calculer l'espace libéré.",
+    "kept": "Les tickets ouverts, les documents, les avatars et les fichiers du chat sont conservés. Les pièces jointes supprimées ne peuvent pas être récupérées.",
+    "cancel": "Annuler",
+    "confirm": "Libérer {{size}}",
+    "confirm_fallback": "Libérer de l'espace",
+    "success": "{{size}} libérés",
+    "partial": "{{size}} libérés. Il reste des pièces jointes ; relancez le nettoyage pour libérer le reste.",
+    "error": "Impossible de libérer de l'espace. Réessayez."
   }
 }

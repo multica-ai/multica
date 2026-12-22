@@ -143,7 +143,7 @@ func ArchiveActorIssueInbox(
 	}
 	reason, trigger := autoArchiveEventDetails(archivedOn)
 
-	count, err := queries.ArchiveInboxByIssue(ctx, db.ArchiveInboxByIssueParams{
+	count, err := queries.ArchiveInboxByIssueKeepingQuestions(ctx, db.ArchiveInboxByIssueKeepingQuestionsParams{
 		WorkspaceID:   wsUUID,
 		RecipientType: "member",
 		RecipientID:   actorUUID,

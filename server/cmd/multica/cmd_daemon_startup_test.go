@@ -10,10 +10,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func TestWaitForDaemonStartup(t *testing.T) {
 	const pid = 12345
+	interval := daemonStartupPollInterval
+	daemonStartupPollInterval = 20 * time.Millisecond
+	t.Cleanup(func() { daemonStartupPollInterval = interval })
 	cases := []struct {
 		name      string
 		profile   string
@@ -81,9 +86,10 @@ func TestWaitForDaemonStartup(t *testing.T) {
 				logPath:    filepath.Join(daemonDirForProfile(tc.profile), "daemon.log"),
 				errLogPath: filepath.Join(daemonDirForProfile(tc.profile), "daemon.err.log"),
 			}
+			// Both windows leave room for several probes on a loaded runner.
 			timeout := 100 * time.Millisecond
 			if len(tc.responses) > 1 {
-				timeout = 750 * time.Millisecond
+				timeout = 500 * time.Millisecond
 			}
 			stderr := captureStderr(t)
 			defer stderr.restore()
@@ -110,5 +116,49 @@ func TestWaitForDaemonStartup(t *testing.T) {
 				t.Errorf("health requests = %d, want at least %d", requests.Load(), len(tc.responses))
 			}
 		})
+	}
+}
+
+func TestManualRestartChecksCurrentAccountAndServer(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_SERVER_URL", "")
+	const profile = "check-account"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/me" {
+			t.Errorf("unexpected preflight path %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"id":"owner"}`)
+	}))
+	defer api.Close()
+	if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{ServerURL: api.URL, Token: "mul_test"}, profile); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newRestartTestCmd(t, profile)
+	for _, tt := range []struct {
+		server, owner string
+		allowed       bool
+	}{
+		{api.URL, "owner", true}, {api.URL, "other", false}, {api.URL, "", false}, {api.URL + "/old", "owner", false},
+	} {
+		err := checkRestartLogin(t.Context(), cmd, profile, tt.server, tt.owner)
+		if (err == nil) != tt.allowed {
+			t.Errorf("check %v: %v", tt, err)
+		}
+	}
+}
+
+func TestStopRunningDaemonRejectsMissingOrInvalidPID(t *testing.T) {
+	for _, pid := range []any{nil, 0.0, -1.0, 1.0, 12.5, "unknown"} {
+		if err := stopRunningDaemon("work", 0, map[string]any{"pid": pid}); err == nil || !strings.Contains(err.Error(), "PID") {
+			t.Errorf("pid %v, got %v", pid, err)
+		}
+	}
+}
+
+func TestDaemonStatusShowsFallback(t *testing.T) {
+	var out strings.Builder
+	printDaemonStatusReport(&out, "Daemon", map[string]any{"command_fallbacks": float64(2)})
+	if !strings.Contains(out.String(), "2 custom runtime(s)") {
+		t.Fatal(out.String())
 	}
 }

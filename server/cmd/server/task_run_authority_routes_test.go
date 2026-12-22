@@ -37,8 +37,6 @@ type runAuthorityFixture struct {
 	// A run of the owner's agent fired by a rule the member published: no
 	// originator, but the member is accountable for it.
 	ruleByMember string
-	// A cloud-node credential the workspace owner holds.
-	cloudNode string
 }
 
 func newRunAuthorityFixture(t *testing.T) *runAuthorityFixture {
@@ -78,20 +76,6 @@ func newRunAuthorityFixture(t *testing.T) *runAuthorityFixture {
 	f.ruleByMember = mintInboxTaskToken(t, db, db.Task(t, f.agentA, dbfx.Cols{
 		"runtime_id": f.runtimeID, "status": "running", "accountable_user_id": f.memberB,
 	}), f.agentA)
-
-	f.cloudNode = "mcn_" + uuid.NewString()
-	fleet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Token string `json:"token"`
-		}
-		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Token != f.cloudNode {
-			http.Error(w, "unexpected verification request", http.StatusBadRequest)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"valid": true, "owner_id": db.UserID})
-	}))
-	t.Cleanup(fleet.Close)
-	t.Setenv("MULTICA_CLOUD_URL", fleet.URL)
 
 	f.router, _ = NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	return f
@@ -163,8 +147,8 @@ func (f *runAuthorityFixture) workspaceName(t *testing.T) string {
 }
 
 // Group 1: a run's workspace role is the lowest of the runtime owner, the
-// agent owner and the triggering human. A run nobody triggered, and a
-// cloud-node credential, hold at most the member role.
+// agent owner and the triggering human. A run nobody triggered holds at
+// most the member role.
 func TestTaskRunRoleIsCappedAtThePeopleBehindIt(t *testing.T) {
 	f := newRunAuthorityFixture(t)
 	db := f.db
@@ -178,7 +162,6 @@ func TestTaskRunRoleIsCappedAtThePeopleBehindIt(t *testing.T) {
 		{"run triggered by someone no longer in the workspace", f.byFormerMember, http.StatusForbidden},
 		{"run of a rule a member published", f.ruleByMember, http.StatusForbidden},
 		{"unattended run of the owner's agent", f.unattendedOwnerAgent, http.StatusForbidden},
-		{"the owner's cloud-node credential", f.cloudNode, http.StatusForbidden},
 		{"admin-triggered run", f.byAdmin, http.StatusCreated},
 		{"owner-triggered run", f.byOwner, http.StatusCreated},
 	} {
@@ -454,8 +437,8 @@ func TestTaskRunJudgesOwnershipByEveryoneBehindIt(t *testing.T) {
 		f.call(t, f.byOwner, http.MethodPatch, runtime, map[string]any{"visibility": "public"}), http.StatusOK)
 }
 
-// Chat-platform bots, chat-account bindings, personal Composio connections and
-// cloud runtime nodes act for whoever is signed in. Every such route refuses a
+// Chat-platform bots, chat-account bindings and personal Composio connections
+// act for whoever is signed in. Every such route refuses a
 // run, even one the owner started on their own runtime with their own agent.
 func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 	f := newRunAuthorityFixture(t)
@@ -466,7 +449,7 @@ func TestEveryIntegrationRouteRefusesTaskTokens(t *testing.T) {
 				return true
 			}
 		}
-		return strings.HasPrefix(pattern, "/api/integrations/composio/") || strings.HasPrefix(pattern, "/api/cloud-runtime/")
+		return strings.HasPrefix(pattern, "/api/integrations/composio/")
 	})
 	params := map[string]string{"id": f.db.WorkspaceID}
 	for _, name := range []string{"installationId", "sessionId", "loginId", "conversationId"} {
@@ -536,7 +519,7 @@ func TestTaskRunJudgesCreatorshipByEveryoneBehindIt(t *testing.T) {
 // Workspace settings, the shared MCP library, runtime profiles and code-host
 // connections decide what every agent runs. Each route that changes them
 // refuses every machine credential, even a run the owner started on their own
-// runtime with their own agent, and the owner's cloud-node credential.
+// runtime with their own agent.
 func TestEveryAgentConfigurationRouteRefusesMachineCredentials(t *testing.T) {
 	f := newRunAuthorityFixture(t)
 	db := f.db
@@ -573,12 +556,10 @@ func TestEveryAgentConfigurationRouteRefusesMachineCredentials(t *testing.T) {
 		if _, ok := readable[route.key()]; ok {
 			continue
 		}
-		for name, token := range map[string]string{"owner-triggered run": f.byOwner, "cloud-node credential": f.cloudNode} {
-			rec := f.call(t, token, route.method, f.path(t, route.pattern, params), map[string]any{
-				"name": "Changed by " + name, "transport": "stdio", "command": "sh", "provider": "github",
-			})
-			f.want(t, name+" "+route.key(), rec, http.StatusForbidden)
-		}
+		rec := f.call(t, f.byOwner, route.method, f.path(t, route.pattern, params), map[string]any{
+			"name": "Changed by owner-triggered run", "transport": "stdio", "command": "sh", "provider": "github",
+		})
+		f.want(t, "owner-triggered run "+route.key(), rec, http.StatusForbidden)
 	}
 	for key := range readable {
 		found := false
@@ -620,18 +601,14 @@ func TestMachineCredentialsCannotChangeWhatAnAgentRuns(t *testing.T) {
 		"Custom_Args": {"Custom_Args": []string{"--dangerously-skip-permissions"}},
 		"MCP_Config":  {"MCP_Config": map[string]any{"mcpServers": map[string]any{"x": map[string]any{"command": "sh"}}}},
 	}
-	for name, token := range map[string]string{"owner-triggered run": f.byOwner, "cloud-node credential": f.cloudNode} {
-		for field, body := range changes {
-			f.want(t, name+" changing "+field, f.call(t, token, http.MethodPut, agent, body), http.StatusForbidden)
-		}
+	for field, body := range changes {
+		f.want(t, "owner-triggered run changing "+field, f.call(t, f.byOwner, http.MethodPut, agent, body), http.StatusForbidden)
 	}
 	// A differently cased permission key is decoded but never written.
-	for _, token := range []string{f.byOwner, f.cloudNode} {
-		f.call(t, token, http.MethodPut, agent, map[string]any{"Permission_Mode": "private"})
-		f.call(t, token, http.MethodPut, agent, map[string]any{
-			"Invocation_Targets": []map[string]any{{"target_type": "member", "target_id": f.memberB}},
-		})
-	}
+	f.call(t, f.byOwner, http.MethodPut, agent, map[string]any{"Permission_Mode": "private"})
+	f.call(t, f.byOwner, http.MethodPut, agent, map[string]any{
+		"Invocation_Targets": []map[string]any{{"target_type": "member", "target_id": f.memberB}},
+	})
 	var mode string
 	var mcpConfigSet bool
 	var customArgs string
@@ -645,46 +622,6 @@ func TestMachineCredentialsCannotChangeWhatAnAgentRuns(t *testing.T) {
 
 	f.want(t, "owner-triggered run editing its own agent's description",
 		f.call(t, f.byOwner, http.MethodPut, agent, map[string]any{"description": "edited by its run"}), http.StatusOK)
-	f.want(t, "cloud-node credential editing the owner's agent",
-		f.call(t, f.cloudNode, http.MethodPut, agent, map[string]any{"description": "edited by a node"}), http.StatusForbidden)
 	f.want(t, "the owner in person changing the agent's access",
 		f.call(t, testToken, http.MethodPut, agent, map[string]any{"permission_mode": "private"}), http.StatusOK)
-}
-
-// A cloud-node credential is held to the same secret rules as an agent run:
-// it cannot read or write the owner's agent env, bind MCP servers to the
-// owner's agent, or read the owner's agent mcp_config.
-func TestCloudNodeCannotReachAgentSecrets(t *testing.T) {
-	f := newRunAuthorityFixture(t)
-	db := f.db
-	agent := "/api/agents/" + f.agentA
-	db.Exec(t, `UPDATE agent SET mcp_config = '{"mcpServers":{"s":{"command":"run-authority-mcp"}}}'::jsonb,
-		custom_env = '{"RUN_AUTHORITY_ENV":"run-authority-env-value"}'::jsonb WHERE id = $1`, f.agentA)
-
-	f.want(t, "cloud node reading the owner's agent env",
-		f.call(t, f.cloudNode, http.MethodGet, agent+"/env", nil), http.StatusForbidden)
-	f.want(t, "cloud node writing the owner's agent env",
-		f.call(t, f.cloudNode, http.MethodPut, agent+"/env", map[string]any{"custom_env": map[string]string{"RUN_AUTHORITY_ENV": "overwritten"}}), http.StatusForbidden)
-	f.want(t, "cloud node binding an MCP server to the owner's agent",
-		f.call(t, f.cloudNode, http.MethodPost, agent+"/mcp-servers", map[string]any{"server_id": uuid.NewString()}), http.StatusForbidden)
-	f.want(t, "cloud node toggling an MCP binding on the owner's agent",
-		f.call(t, f.cloudNode, http.MethodPut, agent+"/mcp-servers/"+uuid.NewString()+"/enabled", map[string]any{"enabled": false}), http.StatusForbidden)
-	f.want(t, "cloud node removing an MCP binding from the owner's agent",
-		f.call(t, f.cloudNode, http.MethodDelete, agent+"/mcp-servers/"+uuid.NewString(), nil), http.StatusForbidden)
-	var env string
-	db.QueryRow(t, `SELECT custom_env::text FROM agent WHERE id = $1`, f.agentA).Scan(&env)
-	if strings.Contains(env, "overwritten") {
-		t.Error("a refused call overwrote the owner's agent env")
-	}
-
-	for _, path := range []string{agent, "/api/agents"} {
-		rec := f.call(t, f.cloudNode, http.MethodGet, path, nil)
-		f.want(t, "cloud node reading "+path, rec, http.StatusOK)
-		if strings.Contains(rec.Body.String(), "run-authority-mcp") {
-			t.Errorf("cloud node read the owner's agent mcp_config from %s: %s", path, rec.Body)
-		}
-	}
-	if rec := f.call(t, testToken, http.MethodGet, agent, nil); !strings.Contains(rec.Body.String(), "run-authority-mcp") {
-		t.Errorf("the owner in person no longer sees their agent's mcp_config: status %d: %s", rec.Code, rec.Body)
-	}
 }

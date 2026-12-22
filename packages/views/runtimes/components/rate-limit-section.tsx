@@ -33,20 +33,20 @@ import { CollectionEmptyValue } from "../../layout/collection-list";
 // ran. The detail page shows every window; the runtime list shows the window
 // closest to its limit.
 
-const FILL_TONE: Record<RateLimitTone, string> = {
+export const FILL_TONE: Record<RateLimitTone, string> = {
   normal: "bg-brand",
   warning: "bg-warning",
   critical: "bg-destructive",
 };
 
-const TEXT_TONE: Record<RateLimitTone, string> = {
+export const TEXT_TONE: Record<RateLimitTone, string> = {
   normal: "",
   warning: "text-warning",
   critical: "text-destructive",
 };
 
 // Re-evaluates countdowns and pace between refetches.
-function useMinuteTick(): number {
+export function useMinuteTick(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 60_000);
@@ -55,7 +55,7 @@ function useMinuteTick(): number {
   return now;
 }
 
-function useRateLimitText() {
+export function useRateLimitText() {
   const { t, i18n } = useT("runtimes");
   const tz = useViewingTimezone();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -99,6 +99,7 @@ function useRateLimitText() {
   };
 
   const windowLabel = (window: RuntimeRateLimitWindow) => {
+    if (window.label?.trim()) return window.label.trim();
     switch (window.kind) {
       case "session":
         return window.window_minutes > 0 && window.window_minutes % 60 === 0
@@ -110,12 +111,15 @@ function useRateLimitText() {
         return t(($) => $.rate_limits.window_weekly_opus);
       case "weekly_sonnet":
         return t(($) => $.rate_limits.window_weekly_sonnet);
+      case "monthly":
+        return t(($) => $.rate_limits.window_monthly);
       default:
         return t(($) => $.rate_limits.window_generic);
     }
   };
 
   const shortLabel = (window: RuntimeRateLimitWindow) => {
+    if (window.label?.trim()) return window.label.trim();
     switch (window.kind) {
       case "session":
         return t(($) => $.rate_limits.short_session);
@@ -125,6 +129,8 @@ function useRateLimitText() {
         return t(($) => $.rate_limits.short_weekly_opus);
       case "weekly_sonnet":
         return t(($) => $.rate_limits.short_weekly_sonnet);
+      case "monthly":
+        return t(($) => $.rate_limits.short_monthly);
       default:
         return t(($) => $.rate_limits.short_generic);
     }
@@ -143,8 +149,15 @@ function useRateLimitText() {
 
   const usage = (view: RateLimitWindowView) => {
     if (view.limited) return t(($) => $.rate_limits.limited);
-    if (view.used === undefined) return null;
-    return t(($) => $.rate_limits.used, { pct: Math.round(view.used) });
+    if (view.remaining === undefined) return null;
+    return t(($) => $.rate_limits.remaining, { pct: Math.round(view.remaining) });
+  };
+
+  const usageShort = (view: RateLimitWindowView) => {
+    if (view.hasReset) return t(($) => $.rate_limits.reset_short);
+    if (view.limited) return t(($) => $.rate_limits.limited);
+    if (view.remaining === undefined) return null;
+    return t(($) => $.rate_limits.remaining_short, { pct: Math.round(view.remaining) });
   };
 
   const verdict = (view: RateLimitWindowView): { text: string; tone: RateLimitTone } | null => {
@@ -165,10 +178,10 @@ function useRateLimitText() {
     return null;
   };
 
-  return { t, windowLabel, shortLabel, reset, usage, verdict, creditBalance };
+  return { t, windowLabel, shortLabel, reset, usage, usageShort, verdict, creditBalance };
 }
 
-function useWindowViews(rateLimits: RuntimeRateLimits | null | undefined, now: number) {
+export function useWindowViews(rateLimits: RuntimeRateLimits | null | undefined, now: number) {
   return useMemo(
     () =>
       rateLimits
@@ -192,31 +205,31 @@ function Meter({
   label: string;
   className?: string;
 }) {
-  const used = view.limited ? 100 : (view.used ?? 0);
+  const remaining = view.hasReset ? 100 : view.limited ? 0 : (view.remaining ?? 0);
   return (
     <div
       role="meter"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(Math.min(used, 100))}
+      aria-valuenow={Math.round(Math.min(Math.max(remaining, 0), 100))}
       className={cn("relative h-2 rounded-full bg-foreground/10", className)}
     >
       <div
         className={cn(
-          "absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-          FILL_TONE[view.tone],
+          "absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-200 ease-ui-out motion-reduce:transition-none",
+          view.hasReset ? "bg-muted-foreground/25" : FILL_TONE[view.tone],
         )}
-        style={{ width: `${Math.min(used, 100)}%` }}
+        style={{ width: `${Math.min(Math.max(remaining, 0), 100)}%` }}
       />
-      {view.elapsedPercent !== undefined && !view.limited && (
-        // Pace marker: the share of the window that had elapsed when the
-        // usage was reported. Fill past it means usage runs ahead of time.
+      {view.remainingTimePercent !== undefined && !view.limited && !view.hasReset && (
+        // Pace marker: the share of the window remaining when the usage was
+        // reported. Remaining fill behind it means usage runs ahead of time.
         <div
           aria-hidden="true"
           data-slot="rate-limit-pace"
-          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground/50 transition-[left] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
-          style={{ left: `${view.elapsedPercent}%` }}
+          className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground/50 transition-[left] duration-200 ease-ui-out motion-reduce:transition-none"
+          style={{ left: `${view.remainingTimePercent}%` }}
         />
       )}
     </div>
@@ -316,45 +329,60 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
 export function RateLimitCell({
   runtime,
   enabled,
+  rateLimits: prefetched,
 }: {
   runtime: AgentRuntime;
   enabled: boolean;
+  /** Optional workspace-batch snapshot; when provided, skips per-row queries. */
+  rateLimits?: RuntimeRateLimits | null;
 }) {
   const supported = runtimeReportsRateLimits(runtime.provider);
   const text = useRateLimitText();
   const now = useMinuteTick();
+  const hasPrefetched = prefetched !== undefined;
   const { data } = useQuery({
     ...runtimeRateLimitsOptions(runtime.id),
-    enabled: enabled && supported,
+    enabled: enabled && supported && !hasPrefetched,
   });
-  const rateLimits = data?.rate_limits ?? null;
+  const rateLimits = !enabled ? null : hasPrefetched ? prefetched : (data?.rate_limits ?? null);
   const views = useWindowViews(rateLimits, now);
   const tightest = tightestRateLimitWindow(views);
-  if (!tightest) return <CollectionEmptyValue />;
+  if (!enabled || !tightest) return <CollectionEmptyValue />;
 
-  // A rejected window may not report a share; it is at its limit either way.
-  const share = tightest.limited ? Math.max(tightest.used ?? 100, 100) : tightest.used;
-  const summary = share !== undefined ? `${Math.round(share)}%` : text.shortLabel(tightest.window);
+  // A rejected window has 0% remaining even when the CLI omitted a percentage.
+  const share = tightest.limited ? 0 : tightest.remaining;
+  const summary =
+    tightest.hasReset
+      ? text.t(($) => $.rate_limits.reset_short)
+      : share !== undefined
+        ? `${Math.round(share)}%`
+        : text.shortLabel(tightest.window);
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="flex w-10 shrink-0 flex-col gap-0.5" aria-hidden="true">
-              {views.slice(0, 2).map((view, index) => (
-                <span
-                  key={`${view.window.kind}-${index}`}
-                  className={cn(
-                    "relative overflow-hidden rounded-full bg-foreground/10",
-                    index === 0 ? "h-1" : "h-0.5",
-                  )}
-                >
+              {views.slice(0, 2).map((view, index) => {
+                const rem = view.hasReset ? 100 : view.limited ? 0 : (view.remaining ?? 0);
+                return (
                   <span
-                    className={cn("absolute inset-y-0 left-0 rounded-full", FILL_TONE[view.tone])}
-                    style={{ width: `${Math.min(view.limited ? 100 : (view.used ?? 0), 100)}%` }}
-                  />
-                </span>
-              ))}
+                    key={`${view.window.kind}-${index}`}
+                    className={cn(
+                      "relative overflow-hidden rounded-full bg-foreground/10",
+                      index === 0 ? "h-1" : "h-0.5",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute inset-y-0 left-0 rounded-full",
+                        view.hasReset ? "bg-muted-foreground/25" : FILL_TONE[view.tone],
+                      )}
+                      style={{ width: `${Math.min(Math.max(rem, 0), 100)}%` }}
+                    />
+                  </span>
+                );
+              })}
             </span>
             <span
               className={cn(

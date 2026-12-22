@@ -101,10 +101,10 @@ describe("useIssueSidebarAddables", () => {
     expect(addables({ closed: true })).toEqual(["relations", "pull_requests", "environments"]);
   });
 
-  it("offers pull requests only where the workspace has code and the sidebar shows them", () => {
+  it("offers pull requests whenever the PR sidebar is enabled, even before repos or apps are connected", () => {
     expect(addables({ pullRequestsAvailable: false })).toEqual(["wakeups", "relations", "environments"]);
     repos = [];
-    expect(addables()).toEqual(["wakeups", "relations", "environments"]);
+    expect(addables()).toEqual(["wakeups", "relations", "pull_requests", "environments"]);
   });
 
   it("offers pull requests to a workspace that only connects a self-hosted VCS", () => {

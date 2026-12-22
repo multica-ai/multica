@@ -46,6 +46,10 @@ images:
 #     --from-literal=CLOUDFRONT_PRIVATE_KEY="" \
 #     --from-literal=MULTICA_DEV_VERIFICATION_CODE=""
 #
+# Required when backend.replicas > 1, with either example: add
+#     --from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"
+# The backend refuses to start several replicas without it.
+#
 # The chart references this Secret by name; it does not template it, so real
 # values never need to land in git.
 # -----------------------------------------------------------------------------
@@ -89,6 +93,13 @@ backend:
   # because the chart Deployment uses strategy: Recreate and there is no
   # leader-elected workload split — increase this only if you actually
   # need horizontal scale of the API/WS server.
+  #
+  # Above 1, existingSecret must hold a valid REDIS_URL that every replica
+  # shares; it carries realtime events between pods. Without it, each backend
+  # pod logs "refusing to start several backend replicas without a shared
+  # relay" and exits. Because of strategy: Recreate, running `helm upgrade`
+  # with replicas > 1 and no REDIS_URL stops every backend pod until you add
+  # REDIS_URL or set this back to 1.
   replicas: 1
   uploads:
     persistence:
@@ -203,6 +214,8 @@ backend:
       registryUrl: ""
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
+    # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
+    # service token) to existingSecret: Cloud rejects calls without it.
     cloud:
       url: ""
     googleClientId: ""
@@ -212,14 +225,15 @@ backend:
     cloudfrontDomain: ""
     cloudfrontKeyPairId: ""
     # Text/HTML preview size only; values above 16 MiB are clamped.
-    # Larger limits can slow browser previews.
+    # Larger limits can slow browser previews. The limit applies to the stored
+    # file; UTF-16 previews are converted to UTF-8 and can be ~1.5x larger.
     maxPreviewSize: 2MiB
     localUploadBaseUrl: http://api.multica.dev.lan
     # Feature flags by flag key, each rendered as an FF_<KEY> variable
-    # (docs_v1 -> FF_DOCS_V1). An unlisted flag keeps its default; an empty
-    # value turns the flag off. Values: true, false, a percent like "25%", or
-    # a variant name. The flags documented in .env.example:
-    #   docs_v1: true                  # Workspace Docs, off until set
+    # (issue_description_live -> FF_ISSUE_DESCRIPTION_LIVE). An unlisted flag
+    # keeps its default; an empty value turns the flag off. Values: true,
+    # false, a percent like "25%", or a variant name. The flags documented in
+    # .env.example:
     #   issue_description_live: true   # live issue descriptions, needs collab
     #   local_search_index: false      # kill switch, on by default
     #   dashboard_history_365d: false  # kill switch, on by default
@@ -291,6 +305,21 @@ collab:
     # the backend does: backend.config.cloudfrontDomain when s3Bucket is set,
     # otherwise the host of backend.config.localUploadBaseUrl.
     cdnDomain: ""
+    # V8 heap limit (NODE_OPTIONS=--max-old-space-size). Keep it below
+    # resources.limits.memory: past 80% of it the service stops loading more
+    # docs, instead of the container being killed with every open doc's
+    # unsaved typing. Empty leaves Node's default.
+    heapLimitMb: 768
+  # The collab service calls the backend back on port 8096 of the backend
+  # Service, which the Ingress does not route to. With a CNI that enforces
+  # NetworkPolicy, this also keeps every other pod off that port and off the
+  # collab service. A policy on the backend pods turns away whatever it does
+  # not allow, so list any backend port other pods use besides 8080 (such as
+  # METRICS_ADDR's). Kubelet probes must still reach collab:8095; most CNIs
+  # allow them from the node.
+  networkPolicy:
+    enabled: false
+    extraBackendPorts: []
   # Always one replica: every open doc lives in this process's memory, so a
   # second replica would hold its own copy of the same doc.
   resources:

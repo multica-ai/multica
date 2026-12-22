@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -85,11 +86,11 @@ func batchClaimFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (r
 		c := context.Background()
 		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id IN ($1,$2)`, agent1, agent2)
 		pool.Exec(c, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM agent WHERE id IN ($1,$2)`, agent1, agent2)
+		pool.Exec(c, testutil.DeleteAgentsWhere("id IN ($1,$2)"), agent1, agent2)
 		pool.Exec(c, `DELETE FROM agent_runtime WHERE id IN ($1,$2)`, rt1, rt2)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-		pool.Exec(c, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(c, testutil.DeleteUserByID, userID)
 	})
 	return rt1, rt2
 }
@@ -225,8 +226,8 @@ func TestClaimTasksForRuntimes_AnyDueRuntimeChecksTheCompleteSet(t *testing.T) {
 
 // TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry covers the recovery
 // hole where the task hint was previously made inert after one empty UPDATE.
-// A temporarily stale runtime heartbeat is intentionally correlated with a
-// lost claim response: the task remains dispatched, and its hint must become
+// A temporarily offline runtime is intentionally correlated with a lost claim
+// response: the task remains dispatched, and its hint must become
 // due again after the short retry rather than waiting for the 90-second
 // backstop.
 func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
@@ -257,7 +258,7 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `
 		UPDATE agent_runtime
-		SET status = 'online', last_seen_at = now() - interval '10 minutes'
+		SET status = 'offline'
 		WHERE id = $1
 	`, rt1); err != nil {
 		t.Fatalf("make runtime temporarily ineligible: %v", err)
@@ -273,7 +274,7 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 	if claimed, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{runtimeID}, 5); err != nil {
 		t.Fatalf("batch claim: %v", err)
 	} else if len(claimed) != 0 {
-		t.Fatalf("claimed tasks with stale runtime heartbeat: %v", claimed)
+		t.Fatalf("claimed tasks with offline runtime: %v", claimed)
 	}
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status); err != nil {
@@ -288,8 +289,12 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 		t.Fatalf("read deferred hint: %v", err)
 	}
 	retryAt := time.UnixMilli(int64(score))
-	if retryAt.Before(now.Add(ReclaimCheckRetryInterval)) || retryAt.After(time.Now().Add(ReclaimCheckRetryInterval+time.Second)) {
-		t.Fatalf("retry hint = %v, want approximately one retry interval after the check", retryAt)
+	// MarkChecked stores Unix milliseconds. A fast reclaim can complete in
+	// the same millisecond as now, losing its sub-millisecond fraction.
+	earliest := now.Add(ReclaimCheckRetryInterval).Truncate(time.Millisecond)
+	latest := time.Now().Add(ReclaimCheckRetryInterval + time.Second).Truncate(time.Millisecond)
+	if retryAt.Before(earliest) || retryAt.After(latest) {
+		t.Fatalf("retry hint = %v, want between %v and %v", retryAt, earliest, latest)
 	}
 	if due := svc.ReclaimCheck.DueRuntimeIDs(ctx, []string{rt1}, retryAt.Add(-time.Millisecond)); len(due) != 0 {
 		t.Fatalf("hint retriggered before retry deadline: %v", due)
