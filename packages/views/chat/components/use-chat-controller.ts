@@ -281,10 +281,11 @@ export function useChatWorkspaceController(opts?: {
       stillInSourceWorkspace,
       commitInput,
     }: SendAcceptedContext) => {
-      if (sessionId !== sentFromSessionId) {
+      const isNewSession = sessionId !== sentFromSessionId;
+      if (isNewSession) {
         void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
       }
-      if (v1Enabled && memberRole !== "guest" && agentId) {
+      if (isNewSession && v1Enabled && memberRole !== "guest" && agentId) {
         const targetAgent = agents.find((a) => a.id === agentId);
         if (targetAgent && !targetAgent.archived_at) {
           const cachedSquads =

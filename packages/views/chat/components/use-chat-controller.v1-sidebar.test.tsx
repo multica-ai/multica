@@ -215,55 +215,94 @@ describe("useChatWorkspaceController V1 sidebar auto-add on 1:1 DM send", () => 
     h.createChatSession.mockReset();
   });
 
-  it("restores a removed agent and appends it after existing sidebar entries only after a 1:1 DM send succeeds", async () => {
+  it("does not re-add a removed agent when continuing to send messages in the existing session", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(["workspaces", "ws-1", "agents"], h.agents);
     qc.setQueryData(["workspaces", "ws-1", "members"], [{ user_id: "u-1", role: "admin" }]);
     qc.setQueryData(["chat", "ws-1", "sessions"], h.sessions);
 
-    h.sendChatMessage.mockRejectedValueOnce(new Error("offline"));
+    h.sendChatMessage.mockResolvedValueOnce({
+      message_id: "msg-follow-up",
+      task_id: "task-follow-up",
+      created_at: "2026-03-01T00:10:00Z",
+    });
+
     const { result } = renderHook(() => useChatWorkspaceController(), {
       wrapper: makeWrapper(qc),
     });
 
-    // Failed send must NOT restore the removed agent
+    // Staying on existing session sess-b must NOT undo sidebar removal
+    await act(async () => {
+      await result.current.handleSend("follow up in old session");
+    });
+    expect(h.createChatSession).not.toHaveBeenCalled();
+    expect(h.addAgent).not.toHaveBeenCalled();
+  });
+
+  it("restores a removed agent and appends it after existing sidebar entries only when a new 1:1 DM send succeeds", async () => {
+    h.activeSessionId = null;
+    h.selectedAgentId = "ag-b";
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["workspaces", "ws-1", "agents"], h.agents);
+    qc.setQueryData(["workspaces", "ws-1", "members"], [{ user_id: "u-1", role: "admin" }]);
+    qc.setQueryData(["chat", "ws-1", "sessions"], h.sessions);
+
+    h.createChatSession.mockResolvedValue({
+      id: "sess-b-new",
+      workspace_id: "ws-1",
+      agent_id: "ag-b",
+      creator_id: "u-1",
+      title: "",
+      status: "active",
+      has_unread: false,
+      is_project_main: false,
+      created_at: "2026-03-01T00:10:00Z",
+      updated_at: "2026-03-01T00:10:00Z",
+      last_message: null,
+    });
+    h.sendChatMessage.mockRejectedValueOnce(new Error("offline"));
+
+    const { result } = renderHook(() => useChatWorkspaceController(), {
+      wrapper: makeWrapper(qc),
+    });
+
+    // Failed send in a newly created session must NOT restore the removed agent
     await act(async () => {
       await result.current.handleSend("hello while offline");
     });
     expect(h.addAgent).not.toHaveBeenCalled();
 
-    // Successful send restores agent:ag-b and snapshots ["agent:ag-a"] so B appends at the end
+    // Successful first send in a new 1:1 DM restores agent:ag-b and snapshots ["agent:ag-a"]
     h.sendChatMessage.mockResolvedValueOnce({
       message_id: "msg-2",
       task_id: "task-2",
-      created_at: "2026-03-01T00:10:00Z",
+      created_at: "2026-03-01T00:11:00Z",
     });
     await act(async () => {
-      await result.current.handleSend("hello again");
+      await result.current.handleSend("hello new chat");
     });
     expect(h.addAgent).toHaveBeenCalledTimes(1);
     expect(h.addAgent).toHaveBeenCalledWith("agent:ag-b", ["agent:ag-a"]);
   });
 
-  it("does not write sidebar prefs when sending to an agent already in the sidebar", async () => {
-    h.activeSessionId = "sess-a";
+  it("does not write sidebar prefs when starting a new 1:1 DM with an agent already in the sidebar", async () => {
+    h.activeSessionId = null;
     h.selectedAgentId = "ag-a";
-    h.sessions = [
-      {
-        id: "sess-a",
-        workspace_id: "ws-1",
-        agent_id: "ag-a",
-        creator_id: "u-1",
-        title: "Chat with A",
-        status: "active",
-        has_unread: false,
-        is_project_main: false,
-        created_at: "2026-02-10T00:00:00Z",
-        updated_at: "2026-02-10T00:00:00Z",
-        last_message: null,
-      } as unknown as ChatSession,
-    ];
     h.prefs = { ...DEFAULT_V1_SIDEBAR_PREFS };
+    h.createChatSession.mockResolvedValueOnce({
+      id: "sess-a-new",
+      workspace_id: "ws-1",
+      agent_id: "ag-a",
+      creator_id: "u-1",
+      title: "",
+      status: "active",
+      has_unread: false,
+      is_project_main: false,
+      created_at: "2026-03-01T00:10:00Z",
+      updated_at: "2026-03-01T00:10:00Z",
+      last_message: null,
+    });
     h.sendChatMessage.mockResolvedValueOnce({
       message_id: "msg-1",
       task_id: "task-1",
