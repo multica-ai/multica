@@ -238,6 +238,7 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | GitHub | `GITHUB_APP_CLIENT_ID` | App の Client ID。接続するユーザーが installation にアクセスできるか確認するために必須 |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client ID と対になる client secret。新規接続に必須 |
 | GitHub | `GITHUB_APP_ID` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | コミットの署名に使う GitHub App の Bot アカウントの数値ユーザー ID（任意）。Multica は GitHub で確認した Bot ID を優先します。予備の値が必要な場合だけ設定し、App ID は指定しないでください。 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
 | Lark | `MULTICA_LARK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | 任意。Bot の WebSocket ハンドシェイクにのみ使う固定の HTTP CONNECT プロキシ URL。未設定の場合、ハンドシェイクは標準の `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 変数に従います。その他の Lark HTTP リクエストは常にこれらの標準変数を使います |

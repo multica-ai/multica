@@ -550,9 +550,11 @@ determines how `multica repo checkout` configures commits.
 For repositories covered by the workspace's GitHub App, the daemon sets
 `<agent name> (Multica)` as the author and the GitHub App bot as the committer.
 The checkout's credential helper obtains a short-lived repository token for
-pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
-enabled, Multica credits the person who triggered the run when their Git
-identity is configured under **Settings → Profile**.
+pushes. Leave the checkout's identity settings in place. Multica credits the
+person who triggered the run using their Git identity from **Settings → Profile**.
+They can connect GitHub or enter a commit name and email manually. The workspace
+**Co-authored-by** switch controls the generic Multica credit in non-managed
+checkouts. Pausing GitHub features suspends both kinds of automatic credit.
 
 #### Runtime host Git identity
 

@@ -160,7 +160,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 如果這次執行由另一個 AI 代理委派，在目前任務下執行 `issue comment add` 時可能收到 `no_agent_route: true`。CLI 也會在 stderr 提示，提及和小隊規則都沒有觸發 AI 代理。只有需要交接時，才要檢查提及連結和現有的喚醒規則。使用者直接發起的請求和 AI 代理為自己設定的喚醒都不會觸發這則提示。舊版伺服器會省略此欄位。
 
-如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在智慧體執行中，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容和附件產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
+如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在智慧體執行中，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容、`--steer` 和 `--steer-active` 參數、附件路徑和檔案內容產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
 智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--parent` 的用法和 `issue comment add` 相同。提問就是這一輪在該討論裡的回覆：智能體隨即結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
@@ -567,7 +567,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `create/update/edit` | 建立文件、取代標題或整份內容，或取代引用的文字。`edit` 不需要 revision，別人正在編輯時也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，來自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
 | | `move <doc-id>` | 把文件移到某個資料夾、最上層，或切換可見範圍 | `--folder`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
-| | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
+| | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做。針對整份文件的首則留言在表格的 `QUOTE` 欄顯示 `-`，JSON 中的 `anchor_quote` 為空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
 | `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |

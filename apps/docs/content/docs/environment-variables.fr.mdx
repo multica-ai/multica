@@ -238,6 +238,7 @@ Exécutez une seule instance de collab : chaque document ouvert vit dans la mém
 | GitHub | `GITHUB_APP_CLIENT_ID` | Client ID de l’App, requis pour vérifier que l’utilisateur peut accéder à l’installation |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client secret associé au Client ID, requis pour les nouvelles connexions |
 | GitHub | `GITHUB_APP_ID` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | Identifiant numérique du compte bot de la GitHub App pour l’attribution des commits (facultatif). Multica privilégie l’identifiant du bot vérifié auprès de GitHub. Renseignez ce champ uniquement en cas de besoin d’une valeur de secours. N’utilisez pas l’identifiant de l’application. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | Facultatif. URL d'un proxy HTTP CONNECT fixe, utilisée uniquement pour la poignée de main WebSocket du bot. Si elle n'est pas définie, la poignée de main suit les variables standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que les autres requêtes HTTP Lark utilisent toujours |
