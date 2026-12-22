@@ -6008,6 +6008,9 @@ func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueu
 	return failed, err
 }
 
+// failureFollowUpTimeout bounds the work that follows a saved failure.
+const failureFollowUpTimeout = 2 * time.Minute
+
 func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
@@ -6411,6 +6414,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 		return nil, false, fmt.Errorf("fail task: %w", err)
 	}
+
+	// The failure is saved and a repeated report changes nothing, so its error
+	// comment, hand-off and notices must not stop when the caller disconnects.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureFollowUpTimeout)
+	defer cancel()
 
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
