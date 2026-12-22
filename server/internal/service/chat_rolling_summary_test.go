@@ -20,11 +20,12 @@ import (
 )
 
 type stubRollingSummaryLLM struct {
-	enabled bool
-	calls   int
-	prompts []string
-	reply   string
-	err     error
+	enabled  bool
+	calls    int
+	prompts  []string
+	reply    string
+	err      error
+	onCall   func(call int)
 }
 
 func (s *stubRollingSummaryLLM) Enabled() bool { return s.enabled }
@@ -32,6 +33,9 @@ func (s *stubRollingSummaryLLM) Enabled() bool { return s.enabled }
 func (s *stubRollingSummaryLLM) GenerateText(_ context.Context, _, _, userPrompt string) (string, error) {
 	s.calls++
 	s.prompts = append(s.prompts, userPrompt)
+	if s.onCall != nil {
+		s.onCall(s.calls)
+	}
 	if s.err != nil {
 		return "", s.err
 	}
@@ -580,4 +584,94 @@ func TestIsolatedProjectCheckinRetryPreservesForceFreshSession(t *testing.T) {
 	if !cs.SessionID.Valid || cs.SessionID.String != "warm-main-sess" {
 		t.Fatalf("failed isolated check-in touched main session pointer: %+v", cs.SessionID)
 	}
+}
+
+func TestRolloverAndManualCompact_RecheckCoverageUnderLockAfterConcurrentTurn(t *testing.T) {
+	// Review Round 2: if a new exchange (turn 13) completes while the summary
+	// LLM is in flight for turns 1..9 (after turn 12), the session is idle
+	// again when the lock is acquired, yet >6 settled messages (turns 10..13)
+	// now sit after the summary cursor. Both auto rollover and manual compact
+	// must re-check coverage under the lock and keep the live session intact.
+	t.Run("auto_rollover_skips_when_turn_completes_mid_summary", func(t *testing.T) {
+		var f *rollingSummaryFixture
+		llmStub := &stubRollingSummaryLLM{
+			enabled: true,
+			reply:   "Summary of turns 1..9.",
+			onCall: func(call int) {
+				if call == 1 {
+					// Turn 13 arrives and completes on the same provider session
+					// before the LLM returns.
+					f.addCompletedExchange(t, "Turn 13 user", "Turn 13 reply", "prov-sess-1")
+				}
+			},
+		}
+		f = newRollingSummaryFixture(t, llmStub)
+
+		var turn12 db.AgentTaskQueue
+		for i := 1; i <= 12; i++ {
+			turn12 = f.addCompletedExchange(t, fmt.Sprintf("Turn %d user", i), fmt.Sprintf("Turn %d reply", i), "prov-sess-1")
+		}
+
+		if err := f.svc.MaintainProjectChatContext(t.Context(), turn12, "prov-sess-1"); err != nil {
+			t.Fatalf("MaintainProjectChatContext failed: %v", err)
+		}
+
+		cs, err := f.svc.Queries.GetChatSession(t.Context(), f.session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cs.SessionID.Valid || cs.SessionID.String != "prov-sess-1" {
+			t.Fatalf("auto rollover must preserve live session when >6 messages remain uncovered after lock, got %+v", cs.SessionID)
+		}
+		var noticeCount int
+		if err := sharedTestPool(t).QueryRow(t.Context(),
+			`SELECT COUNT(*) FROM chat_message WHERE chat_session_id=$1 AND message_kind='project_notice' AND content=$2`,
+			f.session, protocol.ChatContextCompactedNoticeText,
+		).Scan(&noticeCount); err != nil {
+			t.Fatal(err)
+		}
+		if noticeCount != 0 {
+			t.Fatalf("expected 0 divider notices when auto rollover aborted for coverage gap, got %d", noticeCount)
+		}
+	})
+
+	t.Run("manual_compact_returns_incomplete_when_turn_completes_mid_summary", func(t *testing.T) {
+		var f *rollingSummaryFixture
+		llmStub := &stubRollingSummaryLLM{
+			enabled: true,
+			reply:   "Summary of turns 1..9.",
+			onCall: func(call int) {
+				if call == 1 {
+					f.addCompletedExchange(t, "Turn 13 user", "Turn 13 reply", "prov-sess-1")
+				}
+			},
+		}
+		f = newRollingSummaryFixture(t, llmStub)
+
+		for i := 1; i <= 12; i++ {
+			f.addCompletedExchange(t, fmt.Sprintf("Turn %d user", i), fmt.Sprintf("Turn %d reply", i), "prov-sess-1")
+		}
+
+		if _, err := f.svc.CompactProjectChat(t.Context(), f.session); !errors.Is(err, ErrProjectChatSummaryIncomplete) {
+			t.Fatalf("expected ErrProjectChatSummaryIncomplete when concurrent turn creates coverage gap, got %v", err)
+		}
+
+		cs, err := f.svc.Queries.GetChatSession(t.Context(), f.session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cs.SessionID.Valid || cs.SessionID.String != "prov-sess-1" {
+			t.Fatalf("manual compact must preserve live session when >6 messages remain uncovered after lock, got %+v", cs.SessionID)
+		}
+		var noticeCount int
+		if err := sharedTestPool(t).QueryRow(t.Context(),
+			`SELECT COUNT(*) FROM chat_message WHERE chat_session_id=$1 AND message_kind='project_notice' AND content=$2`,
+			f.session, protocol.ChatContextCompactedNoticeText,
+		).Scan(&noticeCount); err != nil {
+			t.Fatal(err)
+		}
+		if noticeCount != 0 {
+			t.Fatalf("expected 0 divider notices when manual compact aborted for coverage gap, got %d", noticeCount)
+		}
+	})
 }

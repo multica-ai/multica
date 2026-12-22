@@ -237,6 +237,22 @@ func (s *TaskService) MaintainProjectChatContext(ctx context.Context, task db.Ag
 		if activeNow {
 			return nil
 		}
+		// Re-verify contiguous summary coverage INSIDE the row lock using the
+		// latest committed cursor: if another turn completed while the LLM was
+		// running, more than rollingSummaryKeepRecentMessages settled rows may
+		// now sit after the cursor, which would leave a gap on handoff.
+		uncovered, err := qtx.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
+			ChatSessionID: locked.ID,
+			CursorAt:      locked.RollingSummaryCursorAt,
+			CursorID:      locked.RollingSummaryCursorID,
+			RowLimit:      rollingSummaryKeepRecentMessages + 1,
+		})
+		if err != nil {
+			return fmt.Errorf("recheck summary coverage for idle rollover: %w", err)
+		}
+		if len(uncovered) > rollingSummaryKeepRecentMessages {
+			return nil
+		}
 		updated, err := qtx.ForceRotateChatSession(ctx, locked.ID)
 		if err != nil {
 			return fmt.Errorf("rotate chat session: %w", err)
@@ -366,6 +382,20 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 		if !locked.SessionID.Valid && lockedStats.MessageCount == 0 {
 			out.AlreadyCompact = true
 			return nil
+		}
+		if s.RollingSummary != nil && s.RollingSummary.Enabled() {
+			uncovered, err := qtx.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
+				ChatSessionID: locked.ID,
+				CursorAt:      locked.RollingSummaryCursorAt,
+				CursorID:      locked.RollingSummaryCursorID,
+				RowLimit:      rollingSummaryKeepRecentMessages + 1,
+			})
+			if err != nil {
+				return fmt.Errorf("recheck summary coverage for compact: %w", err)
+			}
+			if len(uncovered) > rollingSummaryKeepRecentMessages {
+				return ErrProjectChatSummaryIncomplete
+			}
 		}
 		updated, err := qtx.ForceRotateChatSession(ctx, locked.ID)
 		if err != nil {
