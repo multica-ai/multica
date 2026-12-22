@@ -155,14 +155,14 @@ export function InboxListItem({
                   key="unread-dot"
                   data-mc="unread-dot"
                   initial={false}
-                  animate={{ opacity: 1, scale: 1, width: 6 }}
+                  animate={{ opacity: 1, scale: 1 }}
                   exit={{
                     opacity: 0,
                     scale: 0,
                     width: 0,
                     transition: { duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT },
                   }}
-                  className="h-1.5 shrink-0 rounded-full bg-brand"
+                  className="size-1.5 shrink-0 rounded-full bg-brand"
                 />
               )}
             </AnimatePresence>

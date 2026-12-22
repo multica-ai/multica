@@ -401,7 +401,7 @@ var issueCommentAddCmd = &cobra.Command{
 var issueCommentUpdateCmd = &cobra.Command{
 	Use:   "update <comment-id>",
 	Short: "Update a comment",
-	Long: "Update a comment you authored. Workspace owners and admins can update any comment.\n\n" +
+	Long: "Update a comment you authored. Only the author can edit a comment.\n\n" +
 		"Pass the revision returned by `multica issue comment list <issue-id> --thread <comment-id> --full --output json`, " +
 		"which reads the current state. Other list modes can lag a recent edit. The update is rejected if another " +
 		"editor changed the comment first. On that rejection, read the latest body the same way and merge your " +
@@ -865,7 +865,7 @@ func init() {
 	issueCommentAddCmd.Flags().Bool("content-stdin", false, "Read comment content from stdin (preserves multi-line content verbatim)")
 	issueCommentAddCmd.Flags().String("content-file", "", "Read comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
-	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment; omitting --parent to post a top-level comment is rejected")
+	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment, or under the --parent listed for each thread when it answers several; omitting --parent to post a top-level comment is rejected")
 	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
@@ -2969,6 +2969,14 @@ func floatVal(m map[string]any, key string) float64 {
 	return 0
 }
 
+func issueTableTime(raw string) string {
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return t.Format("2006-01-02T15:04Z07:00")
+}
+
 // Comment commands
 
 func runIssueCommentList(cmd *cobra.Command, args []string) error {
@@ -3121,10 +3129,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 			runes := []rune(content)
 			content = string(runes[:77]) + "..."
 		}
-		created := strVal(c, "created_at")
-		if len(created) >= 16 {
-			created = created[:16]
-		}
+		created := issueTableTime(strVal(c, "created_at"))
 		parentID := strVal(c, "parent_id")
 		if parentID == "" {
 			parentID = "—"
@@ -3575,10 +3580,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 		headers := []string{"RUN", "ISSUE", "AGENT", "STATUS", "STARTED"}
 		rows := make([][]string, 0, len(runs))
 		for _, r := range runs {
-			started := strVal(r, "started_at")
-			if len(started) >= 16 {
-				started = started[:16]
-			}
+			started := issueTableTime(strVal(r, "started_at"))
 			rows = append(rows, []string{
 				displayID(strVal(r, "task_id"), fullID),
 				strVal(r, "issue_identifier"),
@@ -3594,14 +3596,8 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	headers := []string{"ID", "AGENT", "STATUS", "STARTED", "COMPLETED", "ERROR"}
 	rows := make([][]string, 0, len(runs))
 	for _, r := range runs {
-		started := strVal(r, "started_at")
-		if len(started) >= 16 {
-			started = started[:16]
-		}
-		completed := strVal(r, "completed_at")
-		if len(completed) >= 16 {
-			completed = completed[:16]
-		}
+		started := issueTableTime(strVal(r, "started_at"))
+		completed := issueTableTime(strVal(r, "completed_at"))
 		errMsg := strVal(r, "error")
 		if utf8.RuneCountInString(errMsg) > 50 {
 			runes := []rune(errMsg)
@@ -3963,10 +3959,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	headers := []string{"USER", "REASON", "CREATED"}
 	rows := make([][]string, 0, len(subscribers))
 	for _, s := range subscribers {
-		created := strVal(s, "created_at")
-		if len(created) >= 16 {
-			created = created[:16]
-		}
+		created := issueTableTime(strVal(s, "created_at"))
 		rows = append(rows, []string{
 			actors.actor(strVal(s, "user_type"), strVal(s, "user_id")),
 			strVal(s, "reason"),
@@ -4061,6 +4054,8 @@ var (
 	memberOrAgentKinds = assigneeKinds{member: true, agent: true}
 	// Actor property values are members only (MUL-6286).
 	memberOnlyKinds = assigneeKinds{member: true}
+	// Project Lead Agent binds to an agent only (MUL-11814).
+	agentOnlyKinds = assigneeKinds{agent: true}
 )
 
 var assigneeResolveRetrySleep = func(ctx context.Context, d time.Duration) bool {

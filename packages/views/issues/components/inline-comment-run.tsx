@@ -28,6 +28,7 @@ import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../com
 import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
+import { commentHighlightQuietRowClass } from "./comment-highlight";
 import { runOutputKey } from "../utils/timeline-row-content";
 import { ReadonlyContent } from "../../editor";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
@@ -320,9 +321,10 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         data-run-slot-id={task.id}
         data-run-id={task.id}
         data-quiet-run-row
+        data-comment-highlighted={highlighted ? "true" : undefined}
         className={cn(
-          "min-w-0 text-label text-muted-foreground transition-colors duration-700",
-          highlighted && "rounded-md bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]",
+          "min-w-0 text-label text-muted-foreground",
+          commentHighlightQuietRowClass,
           className,
         )}
       >

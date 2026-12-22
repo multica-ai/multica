@@ -549,9 +549,23 @@ func (h *Handler) CreateCommentSubIssue(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		req.Issue.Title = sanitizeNullBytes(req.Issue.Title)
+		if req.Issue.Description != nil {
+			cleanedDesc := sanitizeNullBytes(*req.Issue.Description)
+			req.Issue.Description = &cleanedDesc
+		}
 		if strings.TrimSpace(req.Issue.Title) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_request", "error": "title is required"})
-			return
+			if !req.Issue.AutoTitle {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_request", "error": "title is required"})
+				return
+			}
+			if req.Issue.Description == nil || strings.TrimSpace(*req.Issue.Description) == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"code": "invalid_request", "error": "title or description is required"})
+				return
+			}
+			if err := fieldlimit.CheckIssueDescription(*req.Issue.Description, ""); err != nil {
+				h.writeSourceContextError(w, err, build.Limits)
+				return
+			}
 		}
 	case "agent":
 		if req.QuickCreate == nil {
@@ -704,8 +718,20 @@ func (h *Handler) cloneSourceContext(ctx context.Context, workspaceID, userID, c
 
 func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Request, workspaceID, userID pgtype.UUID, input CreateIssueRequest, capture service.SourceContextCapture, limits service.SourceContextLimitUsage) error {
 	title := strings.TrimSpace(sanitizeNullBytes(input.Title))
+	if input.Description != nil {
+		cleanedDesc := sanitizeNullBytes(*input.Description)
+		input.Description = &cleanedDesc
+	}
 	if title == "" {
-		return sourceContextBadRequest("title is required")
+		if !input.AutoTitle {
+			return sourceContextBadRequest("title is required")
+		}
+		if input.Description == nil || strings.TrimSpace(*input.Description) == "" {
+			return sourceContextBadRequest("title or description is required")
+		}
+		if err := fieldlimit.CheckIssueDescription(*input.Description, ""); err != nil {
+			return err
+		}
 	}
 	status := strings.TrimSpace(input.Status)
 	if status == "" {
@@ -791,9 +817,13 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 		}
 		stage = pgtype.Int4{Int32: *input.Stage, Valid: true}
 	}
+	description := input.Description
+	if title == "" && input.AutoTitle {
+		title, description = h.resolveAutoIssueTitle(r.Context(), description, &capture.Snapshot, len(attachmentIDs) > 0)
+	}
 	prefix := h.getIssuePrefix(r.Context(), workspaceID)
 	result, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
-		WorkspaceID: workspaceID, Title: title, Description: ptrToText(input.Description), Status: status, Priority: priority,
+		WorkspaceID: workspaceID, Title: title, Description: ptrToText(description), Status: status, Priority: priority,
 		AssigneeType: assigneeType, AssigneeID: assigneeID, CreatorType: "member", CreatorID: userID,
 		ParentIssueID: capture.SourceIssueID, ProjectID: projectID, StartDate: startDate, DueDate: dueDate,
 		AttachmentIDs: attachmentIDs, LabelIDs: labelIDs, Properties: properties, Stage: stage,

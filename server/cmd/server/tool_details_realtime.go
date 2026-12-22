@@ -78,7 +78,7 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 	}
 	if audience != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
-		recipients, private, err := audience.Audience(ctx, e)
+		recipients, private, err := audience.Audience(ctx, &outboundEvent{Event: e, frame: full})
 		cancel()
 		if err != nil {
 			logAudienceFailure(e, err)

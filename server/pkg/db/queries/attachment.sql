@@ -1,10 +1,14 @@
 -- name: CreateAttachment :one
--- Takes the workspace write fence (see LockWorkspaceForDelete).
+-- Takes the workspace write fence (see LockWorkspaceForDelete), then the FOR
+-- KEY SHARE locks the legacy foreign keys used to take on the row's owners:
 -- chat_session_id has no foreign key to lean on (MUL-11572), so a chat upload
--- also takes the FOR KEY SHARE lock on its session that the key used to take,
--- after the workspace's (teardown's workspace -> chat_session order), and
--- writes no row (pgx.ErrNoRows) once the session is gone. A comment upload
--- holds the comment's lock already (withLiveCommentLock).
+-- locks its session, after the workspace (teardown's workspace -> chat_session
+-- order), and writes no row (pgx.ErrNoRows) once the session is gone. An
+-- upload on an issue or a comment locks those (MUL-11573), which conflicts
+-- with an issue delete's FOR UPDATE and with the DELETE of the comment, so it
+-- waits, finds its owner gone and writes nothing. A comment upload already
+-- holds the issue and comment locks (withLiveCommentLock), so these add no
+-- wait there.
 WITH inserted AS (
   INSERT INTO attachment (
     id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
@@ -19,6 +23,10 @@ WITH inserted AS (
     AND (sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
     ))
+    AND (sqlc.narg(issue_id)::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.narg(issue_id) FOR KEY SHARE))
+    AND (sqlc.narg(comment_id)::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM comment WHERE comment.id = sqlc.narg(comment_id) FOR KEY SHARE))
   RETURNING *
 ), bumped_issue AS (
   UPDATE issue
@@ -208,6 +216,15 @@ WHERE chat_message_id IN (
 )
 RETURNING *;
 
+-- name: DetachAttachmentsFromChatMessage :many
+-- Detaches attachments bound to one specific user chat message before moving
+-- that message into chat_draft_restore without disturbing other messages on
+-- the same running turn (e.g., an undelivered mid-turn supplement).
+UPDATE attachment
+SET chat_message_id = NULL
+WHERE chat_message_id = $1
+RETURNING *;
+
 -- name: CountUnboundChatAttachmentsForTask :one
 -- How many attachments the agent produced for this chat task that are still
 -- unbound to any owner. Lets CompleteTask create an assistant message (and
@@ -242,10 +259,9 @@ RETURNING id;
 -- name: DeleteChatMessageAttachments :many
 -- Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
 -- deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
--- Run it before the message delete: while the key still cascades, that delete
--- would take the files first and their URLs would be lost. Lock the message
--- before this (LockUserChatInputByTask), so a writer binding a file to it has
--- committed. Returns the storage URLs for cleanup after commit.
+-- Lock the message before this (LockUserChatInputByTask), so a writer binding
+-- a file to it has committed. Returns the storage URLs for cleanup after
+-- commit.
 DELETE FROM attachment
 WHERE chat_message_id = ANY(@chat_message_ids::uuid[])
 RETURNING url;
@@ -329,6 +345,10 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: LinkAttachmentsToIssue :one
+-- Takes the FOR KEY SHARE lock on the issue that the attachment.issue_id
+-- foreign key used to take (MUL-11573): issue creation links its uploads after
+-- the issue committed, outside any lock on it, so without this an upload could
+-- be linked to an issue a concurrent delete has just cleared.
 WITH linked AS (
   UPDATE attachment
   SET issue_id = sqlc.arg(issue_id)
@@ -336,6 +356,7 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
+    AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg(issue_id) FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
   UPDATE issue

@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -84,6 +85,7 @@ func (h *Handler) projectResponseWithCounts(ctx context.Context, project db.Proj
 	resp := projectToResponse(project)
 	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
+	h.fillProjectChatOwner(ctx, &resp, project)
 	return resp
 }
 
@@ -133,9 +135,37 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to pause project autopilots")
 		return
 	}
+	var cancelledCheckins []db.AgentTaskQueue
+	if archived.ChatSessionID.Valid {
+		if _, lockErr := qtx.LockChatSessionForDelete(r.Context(), archived.ChatSessionID); lockErr == nil {
+			if sess, getErr := qtx.GetChatSession(r.Context(), archived.ChatSessionID); getErr == nil {
+				if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
+					if cancelled, cancelErr := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID); cancelErr != nil {
+						writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
+						return
+					} else if len(cancelled) > 0 {
+						for _, t := range cancelled {
+							_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
+						}
+						if settleErr := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); settleErr != nil {
+							writeError(w, http.StatusInternalServerError, "failed to settle cancelled check-ins")
+							return
+						}
+						cancelledCheckins = cancelled
+					}
+				}
+			}
+		}
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive project")
 		return
+	}
+	for _, t := range cancelledCheckins {
+		h.TaskService.ReconcileAgentStatus(r.Context(), t.AgentID)
+		h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
+			"task_id": uuidToString(t.ID),
+		})
 	}
 
 	resp := ArchiveProjectResponse{

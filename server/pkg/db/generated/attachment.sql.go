@@ -138,6 +138,10 @@ WITH inserted AS (
     AND ($11::uuid IS NULL OR EXISTS (
       SELECT 1 FROM chat_session WHERE chat_session.id = $11 FOR KEY SHARE
     ))
+    AND ($9::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $9 FOR KEY SHARE))
+    AND ($10::uuid IS NULL
+         OR EXISTS (SELECT 1 FROM comment WHERE comment.id = $10 FOR KEY SHARE))
   RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
 ), bumped_issue AS (
   UPDATE issue
@@ -196,12 +200,16 @@ type CreateAttachmentRow struct {
 	CommentRevision int64              `json:"comment_revision"`
 }
 
-// Takes the workspace write fence (see LockWorkspaceForDelete).
+// Takes the workspace write fence (see LockWorkspaceForDelete), then the FOR
+// KEY SHARE locks the legacy foreign keys used to take on the row's owners:
 // chat_session_id has no foreign key to lean on (MUL-11572), so a chat upload
-// also takes the FOR KEY SHARE lock on its session that the key used to take,
-// after the workspace's (teardown's workspace -> chat_session order), and
-// writes no row (pgx.ErrNoRows) once the session is gone. A comment upload
-// holds the comment's lock already (withLiveCommentLock).
+// locks its session, after the workspace (teardown's workspace -> chat_session
+// order), and writes no row (pgx.ErrNoRows) once the session is gone. An
+// upload on an issue or a comment locks those (MUL-11573), which conflicts
+// with an issue delete's FOR UPDATE and with the DELETE of the comment, so it
+// waits, finds its owner gone and writes nothing. A comment upload already
+// holds the issue and comment locks (withLiveCommentLock), so these add no
+// wait there.
 func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentParams) (CreateAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, createAttachment,
 		arg.ID,
@@ -404,10 +412,9 @@ RETURNING url
 
 // Replaces the ON DELETE CASCADE of attachment.chat_message_id for a message
 // deleted on its own (a removed chat input, a silent wakeup turn's hidden row).
-// Run it before the message delete: while the key still cascades, that delete
-// would take the files first and their URLs would be lost. Lock the message
-// before this (LockUserChatInputByTask), so a writer binding a file to it has
-// committed. Returns the storage URLs for cleanup after commit.
+// Lock the message before this (LockUserChatInputByTask), so a writer binding
+// a file to it has committed. Returns the storage URLs for cleanup after
+// commit.
 func (q *Queries) DeleteChatMessageAttachments(ctx context.Context, chatMessageIds []pgtype.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, deleteChatMessageAttachments, chatMessageIds)
 	if err != nil {
@@ -472,6 +479,54 @@ WHERE workspace_id = $1
 func (q *Queries) DeleteSourceContextAttachmentsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deleteSourceContextAttachmentsByWorkspace, workspaceID)
 	return err
+}
+
+const detachAttachmentsFromChatMessage = `-- name: DetachAttachmentsFromChatMessage :many
+UPDATE attachment
+SET chat_message_id = NULL
+WHERE chat_message_id = $1
+RETURNING id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height
+`
+
+// Detaches attachments bound to one specific user chat message before moving
+// that message into chat_draft_restore without disturbing other messages on
+// the same running turn (e.g., an undelivered mid-turn supplement).
+func (q *Queries) DetachAttachmentsFromChatMessage(ctx context.Context, chatMessageID pgtype.UUID) ([]Attachment, error) {
+	rows, err := q.db.Query(ctx, detachAttachmentsFromChatMessage, chatMessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.UploaderType,
+			&i.UploaderID,
+			&i.Filename,
+			&i.Url,
+			&i.ContentType,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.ChatSessionID,
+			&i.ChatMessageID,
+			&i.TaskID,
+			&i.SourceContextID,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const detachAttachmentsFromUserChatMessageByTask = `-- name: DetachAttachmentsFromUserChatMessageByTask :many
@@ -711,6 +766,7 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY($3::uuid[])
+    AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
   UPDATE issue
@@ -738,6 +794,10 @@ type LinkAttachmentsToIssueRow struct {
 	IssueRevision int64 `json:"issue_revision"`
 }
 
+// Takes the FOR KEY SHARE lock on the issue that the attachment.issue_id
+// foreign key used to take (MUL-11573): issue creation links its uploads after
+// the issue committed, outside any lock on it, so without this an upload could
+// be linked to an issue a concurrent delete has just cleared.
 func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachmentsToIssueParams) (LinkAttachmentsToIssueRow, error) {
 	row := q.db.QueryRow(ctx, linkAttachmentsToIssue,
 		arg.IssueID,

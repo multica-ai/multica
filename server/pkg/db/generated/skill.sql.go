@@ -14,7 +14,8 @@ import (
 const addAgentSkill = `-- name: AddAgentSkill :exec
 INSERT INTO agent_skill (agent_id, skill_id)
 SELECT $1, $2
-WHERE EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
+WHERE EXISTS (SELECT 1 FROM agent WHERE agent.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
 ON CONFLICT DO NOTHING
 `
 
@@ -23,10 +24,10 @@ type AddAgentSkillParams struct {
 	SkillID pgtype.UUID `json:"skill_id"`
 }
 
-// skill_id has no foreign key to lean on (MUL-11572): the statement takes the
-// FOR KEY SHARE lock on the skill that the key used to take, and adds nothing
-// once the skill is gone; the outcome is the one an add committed just before
-// the delete would have had.
+// Neither agent_id nor skill_id has a foreign key to lean on (MUL-11572,
+// MUL-11575): the statement takes the FOR KEY SHARE locks on the agent and the
+// skill that the keys used to take, and adds nothing once either is gone; the
+// outcome is the one an add committed just before the delete would have had.
 func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) error {
 	_, err := q.db.Exec(ctx, addAgentSkill, arg.AgentID, arg.SkillID)
 	return err
@@ -900,6 +901,54 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 			&i.RestoredFromVersion,
 			&i.CreatedBy,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSkillsByIDs = `-- name: ListSkillsByIDs :many
+SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to FROM skill
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+ORDER BY name ASC
+`
+
+type ListSkillsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+}
+
+// Batch variant of GetSkill scoped to a workspace so squad export loads all
+// bundled skill bodies in one round trip instead of one query per skill.
+func (q *Queries) ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]Skill, error) {
+	rows, err := q.db.Query(ctx, listSkillsByIDs, arg.WorkspaceID, arg.SkillIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Skill{}
+	for rows.Next() {
+		var i Skill
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.Content,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PluginInstallationID,
+			&i.Revision,
+			&i.Visibility,
+			&i.VisibleTo,
 		); err != nil {
 			return nil, err
 		}

@@ -136,7 +136,10 @@
   },
   "bottom_bar": {
     "label": "狀態列",
-    "working_other": "{{count}} 個 AI 代理正在工作"
+    "working_other": "{{count}} 個 AI 代理正在工作",
+    "realtime_paused": "即時更新已暫停",
+    "realtime_reconnect": "重連",
+    "realtime_paused_hint": "即時連線已中斷，目前正在背景定時重新整理，點擊立即重新連線並更新。"
   },
   "panels": {
     "work": {
@@ -237,6 +240,7 @@
       "system": "跟隨系統"
     },
     "mode": "模式",
+    "get_more_themes": "取得更多主題...",
     "appearance_settings": "外觀設定",
     "language": "語言",
     "shortcuts": "快捷鍵"

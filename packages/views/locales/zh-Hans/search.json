@@ -17,6 +17,7 @@
     "chats": "对话",
     "skills": "Skills",
     "docs": "文档",
+    "settings": "设置",
     "cancelled": "已取消",
     "recent": "最近",
     "workspaces": "工作区",
@@ -115,7 +116,8 @@
   "theme": {
     "light": "浅色",
     "dark": "深色",
-    "system": "跟随系统"
+    "system": "跟随系统",
+    "browse_store": "浏览主题商店..."
   },
   "toast": {
     "link_copied": "已复制链接",

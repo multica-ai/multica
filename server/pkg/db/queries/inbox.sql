@@ -173,6 +173,11 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
+-- MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
+-- foreign key used to take. A row for an issue that is being deleted waits for
+-- the delete and then is not written, the same quiet skip as a missing
+-- recipient.
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
 RETURNING *;
 
 -- name: MarkInboxRead :one
@@ -551,6 +556,9 @@ AND NOT EXISTS (
       AND active.issue_id = sqlc.arg('issue_id')
       AND active.archived = false
 )
+  -- The FOR KEY SHARE lock the inbox_item.issue_id foreign key used to take
+  -- (MUL-11573); see CreateInboxItem.
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg('issue_id') FOR KEY SHARE)
 RETURNING *;
 
 -- name: LockInboxIssueSnooze :exec

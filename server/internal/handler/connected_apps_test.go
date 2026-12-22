@@ -548,7 +548,7 @@ func TestConnectedApps_TeamImpactListsLiveAgents(t *testing.T) {
 		"owner_id": testUserID, "instructions": "", "archived_at": testutil.Raw("now()"),
 		"custom_env": testutil.Raw("'{}'::jsonb"), "custom_args": testutil.Raw("'[]'::jsonb"),
 	})
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, archived) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, archived) })
 	deleted := uuid.NewString()
 	for _, agentID := range []string{archived, deleted} {
 		dbfx.Exec(t, `INSERT INTO agent_app (workspace_id, agent_id, toolkit_slug, account_scope, level) VALUES ($1, $2, 'gmail', 'team', 'write')`, testWorkspaceID, agentID)

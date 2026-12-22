@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -33,7 +34,7 @@ func TestNewWorkspaceSeedsBacklogAutoStartWhileLegacyKeepsParked(t *testing.T) {
 		t.Fatalf("decode workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, created.ID)
+		_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceByID, created.ID)
 	})
 
 	newWSID := parseUUID(created.ID)
@@ -450,7 +451,7 @@ func TestTerminalStatusesNeverTriggerAgentOrSquadRuns(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
 		_, _ = testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, parseUUID(squadID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteAgentByID, parseUUID(agentID))
 		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
 	})
 
@@ -621,7 +622,7 @@ func createParksTestAgent(t *testing.T) string {
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteAgentByID, parseUUID(agentID))
 		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
 	})
 	return agentID

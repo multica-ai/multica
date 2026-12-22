@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -243,7 +244,7 @@ func assignSkillToAgent(t *testing.T, agentID, skillName string) {
 		if _, err := testPool.Exec(ctx, `DELETE FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, agentID, skillID); err != nil {
 			t.Errorf("cleanup agent skill %s/%s: %v", agentID, skillName, err)
 		}
-		if _, err := testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, skillID); err != nil {
+		if _, err := testPool.Exec(ctx, testutil.DeleteSkillByID, skillID); err != nil {
 			t.Errorf("cleanup skill %s: %v", skillName, err)
 		}
 	})

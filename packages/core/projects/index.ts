@@ -18,6 +18,7 @@ export {
   ProjectDeletionOfflineError,
 } from "./mutations";
 export { isProjectArchived, selectableProjects } from "./archive";
+export { createOverviewDraft } from "./overview-draft";
 export { useProjectDraftStore } from "./draft-store";
 export {
   useProjectViewStore,

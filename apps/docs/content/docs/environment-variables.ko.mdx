@@ -185,6 +185,7 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `REDIS_URL` | 비어 있음 | 공유 rate limit, 실시간 이벤트, 채널 WebSocket lease, token cache 등 모든 Redis 기능이 사용하는 유일한 연결 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true`로 설정하면 `REDIS_URL`이 단일 구성 엔드포인트여도 Redis Cluster 클라이언트를 사용합니다. 클러스터 모드에서는 데이터베이스 0과 `REALTIME_RELAY_MODE=sharded`가 필요합니다 |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 관리형 Redis가 `CLIENT SETNAME`을 금지하면 `true`로 설정 |
+| `MULTICA_BACKEND_REPLICAS` | `1` | 이 배포에서 실행되는 백엔드 프로세스 수. `1`보다 크면 유효한 `REDIS_URL` 없이 백엔드가 시작을 거부합니다. 그렇지 않으면 각 프로세스가 실시간 이벤트를 자신에게 연결된 클라이언트에만 전달하기 때문입니다. Helm chart는 `backend.replicas`로 자동 설정하며, 다른 방식으로 여러 백엔드를 실행할 때는 직접 설정하세요 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 아무도 열어 두지 않은 실행의 라이브 transcript를 daemon이 보고하는 간격. 누군가 열어 둔 실행과 chat 답변은 `150ms`를 유지합니다. `REDIS_URL`이 필요하며, `150ms`로 설정하면 모든 실행이 라이브로 유지됩니다 |
 | `RATE_LIMIT_AUTH` | `5` | IP당 1분에 인증 코드 전송 또는 Google 로그인 시작 허용 횟수 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | IP당 1분에 인증 코드 검증 허용 횟수 |
@@ -238,6 +239,7 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | GitHub | `GITHUB_APP_CLIENT_ID` | App Client ID. 연결하는 사용자의 installation 접근 권한을 확인하는 데 필수 |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client ID와 짝을 이루는 client secret. 새 연결에 필수 |
 | GitHub | `GITHUB_APP_ID` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | 커밋에 표시할 GitHub App 봇 계정의 숫자 사용자 ID(선택 사항). Multica는 GitHub에서 확인한 봇 ID를 우선 사용합니다. 대체 값이 필요할 때만 설정하세요. App ID를 입력하지 마세요. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 새 연결에서 installation 관리 권한을 확인하는 데 필수. PR 카드와 저장소 탐색에도 사용 |
 | Feishu | `MULTICA_LARK_SECRET_KEY` | base64로 인코딩한 32바이트 자격 증명 암호화 키 |
 | Feishu | `MULTICA_LARK_WS_PROXY_URL` | 선택 사항. Bot의 WebSocket 핸드셰이크에만 사용하는 고정 HTTP CONNECT 프록시 URL입니다. 설정하지 않으면 핸드셰이크는 표준 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 변수를 따르며, 그 밖의 Feishu HTTP 요청은 항상 이 표준 변수를 사용합니다 |
@@ -248,9 +250,9 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat 자격 증명과 QR 상태를 암호화하는 Base64 인코딩 32바이트 키 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 스트리밍 응답에 표시할 도구 단계. `auto`(기본값: 개인 채팅은 상세, 그룹은 작업 종류만), `off`, `summary`, `detail`(**도구 세부 정보 제한**이 켜진 에이전트는 도구 인자를 표시하지 않음) |
 | 자체 호스팅 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 연동 스위치. compose에서는 기본 활성화 |
-| 자체 호스팅 Git | `MULTICA_VCS_SECRET_KEY` | base64로 인코딩한 32바이트 암호화 키(`openssl rand -base64 32`). 없으면 전체 기능을 사용할 수 없음 |
+| 자체 호스팅 Git | `MULTICA_VCS_SECRET_KEY` | [Git 연결](/vcs-integration) 및 웹훅에 사용하는 Base64로 인코딩된 32바이트 키(`openssl rand -base64 32`). 유효한 키가 없으면 연동이 표시되어도 **Connect** 버튼이 비활성화됩니다. |
 | 키 회전 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`(`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`)의 무중단 회전을 위한 이전 32바이트 base64 키(선택). 서버는 현재 키로 암호화하고 이전·현재 키로 암호화된 값을 모두 복호화합니다 |
-| 테마 스토어 | `MULTICA_THEME_REGISTRY_URL` | 공식 레지스트리의 fork 등 다른 레지스트리의 `index.json`. [테마와 모양](/themes#셀프-호스팅)을 참고하세요 |
+| 테마 스토어 | `MULTICA_THEME_REGISTRY_URL` | 레지스트리의 `index.json`을 가리키는 절대 HTTP 또는 HTTPS URL입니다. 비워 두면 공식 레지스트리를 사용하고, URL 형식이 잘못되면 스토어가 비활성화됩니다. [테마와 모양](/themes#셀프-호스팅)을 참고하세요 |
 
 저장된 연결을 끊지 않고 연동 키를 회전하려면 새 키를 `MULTICA_<NAME>_SECRET_KEY`에, 기존 키를 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`에 넣어 배포한 뒤 `server/cmd/rekey_secrets`로 기존 행을 재암호화(`server/cmd/rekey_secrets/README.md` 참고)하고, 검증 실행이 0으로 종료된 다음 `*_PREVIOUS`를 제거하세요.
 
@@ -260,7 +262,7 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 
 ## 서버 측 LLM
 
-이 설정 그룹은 대화 제목 같은 서버 측 보조 생성 기능에 사용됩니다. 에이전트 실행에 사용하는 AI 코딩 도구의 자격 증명이 아닙니다.
+이 설정 그룹은 대화 제목, 후속 질문, 태스크 자동 제목 생성 같은 서버 측 보조 생성 기능에 사용됩니다. 에이전트 실행에 사용하는 AI 코딩 도구의 자격 증명이 아닙니다.
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
@@ -272,16 +274,17 @@ collab 인스턴스는 반드시 하나만 실행하세요(열려 있는 각 문
 
 `MULTICA_LLM_MAX_RETRIES`는 재시도 정책의 유일한 설정 소스입니다. 설정하지 않으면 기본값 2회, `0`이면 호출당 요청을 정확히 한 번만 보내고, 1–5면 재시도를 최대 그 횟수까지만 합니다. 할당량이 아니라 상한입니다. 재시도 대상 실패만 이를 소모하며, 성공하거나 호출자 자신의 데드라인에 걸리면 더 일찍 끝납니다. 그 밖의 값(음수, 숫자가 아닌 값, 5 초과)은 조용히 보정되지 않고 시작에 실패합니다. 상한은 지연 예산입니다. 백오프는 0.5초에서 시작해 8초 상한까지 두 배씩 늘어나므로, 더 큰 예산은 호출자 자신의 타임아웃을 넘겨 재시도 가능한 실패를 타임아웃으로 바꿉니다. 재시도는 연결 실패와 HTTP 408, 409, 429, 5xx를 대상으로 하며 그 외 4xx는 그대로 반환됩니다. 서버는 시작 시 유효한 정책을 `llm retry policy`로 기록하며 해당 줄에는 자격 증명이 포함되지 않습니다.
 
-`MULTICA_LLM_DISABLE_THINKING`은 모델이 추론(thinking) 패스를 실행해 어시스트 호출의 지연 예산을 잠식하는 gateway를 위한 설정입니다. `true`(또는 `1`)로 설정하면 서버가 모든 요청 본문에 `chat_template_kwargs: {"enable_thinking": false}`를 첨부하며, 이 필드를 전달하는 gateway(vLLM/sglang 계열 배포, 일부 GLM/Qwen 계열 LiteLLM 라우트)는 thinking 패스를 건너뜁니다. 표준 OpenAI endpoint는 알 수 없는 본문 필드를 거부하므로, 업스트림이 이를 받아들이는 경우에만 활성화하세요. GPT-5.6 계열 모델과 GPT-6 Luna는 후속 질문 요청에서 서버가 이미 `reasoning_effort: none`을 붙입니다. 채팅 자동 제목 생성은 추론 필드를 보내지 않습니다. 이 설정이 그것에 영향을 주는 것은 구성된 업스트림이 `chat_template_kwargs`를 받아들이는 경우뿐입니다. 허용되는 값은 `true`/`false`와 `1`/`0`(대소문자 구분 없음)이며, 그 외 값은 시작에 실패합니다. 시작 로그에 재시도 정책과 함께 유효 상태가 기록됩니다.
+`MULTICA_LLM_DISABLE_THINKING`은 모델이 추론(thinking) 패스를 실행해 어시스트 호출의 지연 예산을 잠식하는 gateway를 위한 설정입니다. `true`(또는 `1`)로 설정하면 서버가 모든 요청 본문에 `chat_template_kwargs: {"enable_thinking": false}`를 첨부하며, 이 필드를 전달하는 gateway(vLLM/sglang 계열 배포, 일부 GLM/Qwen 계열 LiteLLM 라우트)는 thinking 패스를 건너뜁니다. 표준 OpenAI endpoint는 알 수 없는 본문 필드를 거부하므로, 업스트림이 이를 받아들이는 경우에만 활성화하세요. GPT-5.6 계열 모델과 GPT-6 Luna는 JSON 보조 요청(후속 질문 및 태스크 자동 제목 생성)에서 서버가 이미 `reasoning_effort: none`을 붙입니다. 채팅 자동 제목 생성은 추론 필드를 보내지 않습니다. 이 설정이 그것에 영향을 주는 것은 구성된 업스트림이 `chat_template_kwargs`를 받아들이는 경우뿐입니다. 허용되는 값은 `true`/`false`와 `1`/`0`(대소문자 구분 없음)이며, 그 외 값은 시작에 실패합니다. 시작 로그에 재시도 정책과 함께 유효 상태가 기록됩니다.
 
 DeepSeek 공식 API는 추가 설정이 필요 없습니다. DeepSeek 모델은 기본적으로 thinking 모드가 켜져 있으므로, `MULTICA_LLM_BASE_URL`이 `api.deepseek.com`(예: `https://api.deepseek.com`)을 가리키면 서버가 모든 요청 본문에 자동으로 `thinking: {"type": "disabled"}`를 첨부합니다. OpenAI를 포함한 다른 업스트림에는 이 필드가 전송되지 않습니다. DeepSeek 앞단의 gateway나 중계 서비스는 감지되지 않으며 요청 형태가 그대로 유지됩니다.
 
-이 레이어를 사용하는 기능은 두 가지이며, 둘 다 설정한 endpoint로 채팅 내용을 전송합니다.
+이 레이어를 사용하는 기능은 세 가지이며, 각각 설정한 endpoint로 해당 내용을 전송합니다.
 
-- **대화 제목 자동 생성** — 새 채팅 세션에서 사용자가 보낸 첫 메시지를 그대로 전송합니다. 첨부 파일은 포함되지 않습니다.
+- **대화 제목 자동 생성** — 새 채팅 세션에서 사용자가 보낸 첫 메시지를 전송합니다(2000자를 초과하면 앞 1000자와 뒤 1000자만 전송). 첨부 파일은 포함되지 않습니다.
 - **후속 질문**(에이전트 답변 아래의 버튼) — 대화의 마지막 부분을 전송합니다. 최대 6개 메시지이며, 대상 답변은 3000자, 그보다 오래된 메시지는 각각 800자로 제한됩니다.
+- **태스크 제목 자동 생성** — 제목을 비워 두고 설명을 입력해 태스크를 만들 때만 동작합니다(60자 이하의 한 줄 일반 텍스트는 모델을 호출하지 않고 바로 제목으로 사용). 정제된 태스크 설명(2000자 초과 시 앞 1000자와 뒤 1000자)을 전송하며, 댓글에서 하위 태스크를 만들 때는 정제된 상위 태스크 제목과 기준 댓글에서 최대 800자의 읽기 전용 배경 컨텍스트를 함께 전송합니다. 첨부 URL, 서명된 다운로드 URL, 내부 멘션 UUID는 전송 전에 제거되며 첨부 파일 자체는 포함되지 않습니다.
 
-API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스트림 요청을 전혀 보내지 않습니다. 위 두 기능 모두 아무것도 전송하지 않습니다. 이 레이어가 채팅 내용을 배포 환경 밖으로 보내면 안 되는 정책이라면 이것이 지원되는 구성입니다. 세션은 클라이언트가 첫 메시지에서 만든 제목을 그대로 사용하고, 후속 질문 버튼은 표시되지 않으며, 나머지 기능은 영향을 받지 않습니다.
+API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스트림 요청을 전혀 보내지 않습니다. 위 세 기능 모두 아무것도 전송하지 않습니다. 이 레이어가 채팅·태스크·댓글 내용을 배포 환경 밖으로 보내면 안 되는 정책이라면 이것이 지원되는 구성입니다. 채팅은 클라이언트가 첫 메시지에서 만든 제목을 사용하고, 후속 질문 버튼은 표시되지 않으며, 제목을 비운 태스크는 설명의 첫 문장에서 로컬로 제목을 추출하고 나머지 기능은 영향을 받지 않습니다.
 
 <Callout type="info">
 이는 보조 생성 레이어에만 해당합니다. 에이전트 실행은 별도의 데이터 경로입니다. 에이전트가 채팅에 답변할 때 데몬은 해당 에이전트의 AI 코딩 도구를 그 도구 자체의 자격 증명으로 실행하며, 위의 `MULTICA_LLM_*` 설정을 도구에 전달하지 않습니다. (에이전트 자체에 필요한 실행 범위의 Multica 연결 변수는 데몬이 별도로 주입합니다.) 위 변수를 비워 두어도 이 경로에는 영향이 없으므로, 에이전트의 런타임 설정에서 관리하세요.
@@ -303,6 +306,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 출력과 도구 실행이 모두 없을 때의 무응답 상한. `0`이면 watchdog 전체가 비활성화됩니다. Codex `clock.sleep`(최대 `12h`) 동안의 무응답은 세지 않으며, sleep이 끝나거나 선언된 종료 시각이 지난 뒤부터 계산합니다. Claude Code가 세션 상태를 보고하면, 실행은 직접 시작한 ambient가 아닌 백그라운드 작업(`run_in_background`, 백그라운드 에이전트, Monitor)이 아직 실행 중이거나 그 결과가 아직 처리되지 않은 동안 출력 없이 계속되며, 이 대기 시간도 무응답으로 셉니다. 세션 상태를 보고하지 않으면 실행은 첫 결과에서 끝나고, 그런 작업이 아직 실행 중이면 실패합니다 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG`와 동일 | 단일 도구 호출이 계속 무응답인 시간 상한. 모델보다 도구에 더 여유를 주고 싶을 때만 따로 설정하며, `0`이면 도구 실행 중에는 강제 종료하지 않습니다. Cursor의 백그라운드 셸은 실행한 프로세스가 종료될 때까지 실행 중으로 간주됩니다. 이 상한에 도달하면 데몬이 해당 프로세스를 정리하고, Cursor가 최종 결과를 내도록 새 watchdog 예산을 부여합니다. 프로세스 소유권이나 정리를 검증할 수 없으면 일반적인 실행 취소 정책이 적용됩니다 |
+| `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux와 macOS 전용. `run`은 실행이 끝날 때 그 실행이 시작한 모든 프로세스를 중지하고, `group`은 이전 버전처럼 런타임의 프로세스 그룹만 중지합니다. [실행이 시작한 프로세스](/daemon-runtimes#run-processes) 참고 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 전용 무응답 기준값 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle과 tool 예산 중 큰 값. 데몬 watchdog이 꺼져 있으면 `10m` | Codex 의미 활동 없음 기준값. Codex 타이머는 도구가 실행 중인지 알 수 없습니다. `MULTICA_AGENT_IDLE_WATCHDOG`가 `0`이고 이 변수를 설정하지 않으면 Codex는 자체 기본값인 `10m`을 사용합니다. Codex `clock.sleep`(최대 `12h`) 동안에는 선언된 종료 시각에 최대 `1m`을 더한 시점까지 기다리며, sleep 시작부터 최소 이 기준값만큼은 기다립니다. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |

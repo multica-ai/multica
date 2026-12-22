@@ -2,9 +2,12 @@
 
 Asking a person for a decision with a question card (MUL-7067).
 
-When the brief offers `multica issue question ask`, a decision only a person
-can make becomes a question card instead of prose. People pick options or
-write their own answer and submit the card once; the first answer wins.
+When the brief offers `multica issue question ask`, a choice that is the
+people's to make (scope, user-visible behavior, wording, a trade-off between
+reasonable options) becomes a question card instead of prose: anything you
+would write as "please confirm" or "I assumed X" belongs on a card. People pick
+options or write their own answer and submit the card once; the first answer
+wins.
 
 ```bash
 multica issue question ask <issue-id> --file questions.json --content-file why.md --parent <comment-id>
@@ -18,15 +21,29 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
 
 - 1–4 related questions per card, 2–6 options each; `type` is `single`
   (default) or `multiple`; `allow_other` (default true) offers a written
-  answer. `--help` has the full rules.
-- Ask under the same `--parent` your reply would use. A comment-triggered run
-  asks under its trigger comment.
-- The question is your reply for that thread. End the turn after it succeeds:
-  no second comment there, no status change, no waiting or polling.
+  answer. Question ids are unique on the card and option ids unique within
+  their question: 1–64 ASCII letters, digits, `_`, `.` or `-`, starting with a
+  letter or digit. `--help` has the full rules.
+- Ask under the same `--parent` your reply in that thread would use. A
+  comment-triggered run asks under its trigger comment; a run that answers
+  several threads asks under the `--parent` listed for that thread.
+- Finish what doesn't depend on the answer first and summarize it in
+  `--content-file`.
+- The question is your reply for that thread. End the turn after it succeeds
+  and, in a run that answers several threads, every other thread has its reply
+  in the listed order: no second comment in that thread, no status change, no
+  waiting or polling.
 - The answer arrives as the person's reply directly under the question and
   starts your next run. It names each question title and the chosen option
   labels and ids (`- Current filter (`filtered`)`), or `- Other: ...` for a
-  written answer. A plain reply under the question is discussion: it neither
-  answers nor starts you. Only someone who may start you can answer; if the
-  answer is deleted, the question opens again.
+  written answer. A plain reply or quoted annotation under an open question
+  also starts you (leaving the card open so the person can still submit or
+  dismiss it): address their follow-up directly, and if their reply already
+  settled the choice or changed direction, carry on from the discussion
+  without mechanically re-asking the old card. Only someone who may start you
+  can answer; if the answer is deleted, the question opens again.
+- People can also dismiss a question without answering it. It then shows
+  `question_dismissed: true`, takes no answer, and does not start you: carry
+  on from the discussion, and ask a new card if the choice is still theirs
+  to make.
 - Questions and answers cannot be edited; delete and ask again.

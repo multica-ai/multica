@@ -83,6 +83,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.turnQuotaRefused = false
 	c.turnMayHaveModelWork = false
 	c.quotaRefusedBeforeWork.Store(false)
+	c.contextCompacted.Store(false)
 	c.setActiveTurnID("")
 
 	c.turnErrorMu.Lock()
@@ -223,7 +224,8 @@ func (p *codexProcess) Close() bool {
 		startProcessWait := func() {
 			startWait.Do(func() {
 				go func() {
-					waitErr = p.cmd.Wait()
+					// Stops what codex left behind before reaping it.
+					waitErr = waitOwnedProcessLeader(p.cmd)
 					close(waitCh)
 				}()
 			})

@@ -23,6 +23,10 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 
 Multica 完整實作標準 MCP **OAuth 2.1** 協定，包含 RFC 9728 受保護資源中繼資料、RFC 8414 授權伺服器中繼資料、RFC 7591 動態用戶端註冊（支援 HTTPS、本機回環 `http://127.0.0.1` / `localhost` 及 RFC 8252 合法原生自訂 scheme）、PKCE `S256` 與 Refresh Token 輪換重放偵測。首次連線時用戶端會開啟瀏覽器進行授權確認，無需複製靜態金鑰。
 
+自訂用戶端在註冊、授權及換取權杖時，請使用完全相同的 `redirect_uri`，包括中文網域名稱的寫法。Multica 會在授權時重新驗證本次使用的回呼網址。
+
+如果回呼網址遭拒，請更新 MCP 用戶端後重新連線。自訂用戶端可改用已為該用戶端註冊的其他有效回呼網址，也可以重新註冊用戶端。回呼網址不能包含片段，包括結尾單獨的 `#`。
+
 ### 通用 MCP JSON（OpenCode、Windsurf、Cline、Cursor 及自建 harness）
 
 ```json

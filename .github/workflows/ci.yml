@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
@@ -24,8 +25,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and main pushes use the same paths. Scheduled/manual runs validate all
-  # scopes, including platform stress tests, without charging every merge for them.
+  # PRs and main pushes use the same paths. Merge queue runs validate every
+  # product scope against the combined merge commit before landing on main.
+  # Scheduled/manual full runs also run daily platform stress tests and bypass
+  # Turbo cache replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -48,6 +51,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          # Pull requests check out refs/pull/<N>/merge; depth 2 exposes HEAD^1
+          # (base) so ci-scope.mjs can narrow PR-only E2E exclusions offline.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup Node.js
@@ -121,6 +127,9 @@ jobs:
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
       TURBO_CACHE_DIR: .turbo/cache
+      # Scheduled/manual full runs bypass Turbo cache replay so undeclared
+      # cache inputs cannot hide behind a stale hit.
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -149,18 +158,25 @@ jobs:
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
       # Cache entries are immutable, so the key carries the commit SHA to make
-      # every run publish a fresh one and `restore-keys` falls back to the most
-      # recent prefix match. Each frontend worker runs a disjoint task set, so
-      # it gets its own prefix rather than racing to save one key.
-      # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
-      # tasks hit on the first push) and writes its own (so re-pushes hit too).
+      # each main push publish a fresh one and `restore-keys` falls back to the
+      # most recent prefix match. Each frontend worker runs a disjoint task set,
+      # so it gets its own prefix rather than racing to save one key.
+      # Only pushes to main publish an entry, after pruning stale historical
+      # hashes via scripts/prune-turbo-cache.mjs — the same policy as the Go
+      # and Next.js caches, keeping repository cache usage under the 10 GB cap
+      # so PR saves do not evict main's entries.
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       # turbo's build outputs leave out .next/cache, so on a turbo miss `next
       # build` used to start cold and finish last, after every typecheck and
@@ -180,10 +196,27 @@ jobs:
         # ~50s of expo-lint + tsc to every web/desktop PR. Keep this
         # filter in sync with the root package.json scripts, which also
         # exclude @multica/mobile.
+        # `turbo typecheck` runs TypeScript 7 (`@typescript/native`) across all
+        # workspace packages — including @multica/web after `next typegen` — so
+        # skip the duplicate TypeScript 6 pass inside `next build`.
+        env:
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/mobile'
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   frontend-test:
     needs: changes
@@ -191,6 +224,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -213,17 +247,23 @@ jobs:
         id: runtime
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
-      # See frontend-build for the key strategy. These entries are tiny (~60KB
-      # measured): `test` declares no outputs, so turbo caches exit codes and
-      # logs rather than artifacts -- yet a hit still skips the whole suite,
-      # which is the single most expensive task in the graph.
+      # See frontend-build for the key and main-only pruned-save strategy.
+      # These entries are tiny (~60KB measured): `test` declares no outputs, so
+      # turbo caches exit codes and logs rather than artifacts -- yet a hit
+      # still skips the whole suite, which is the single most expensive task in
+      # the graph.
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test web, core, and desktop
         # Same filter rationale as frontend-build. Type errors are not this
@@ -231,6 +271,18 @@ jobs:
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
         run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # Split views across three runners. Most of the suite's cost is per file
   # (a fresh jsdom and module graph for each of ~830 files), so it divides
@@ -255,10 +307,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Report runner CPU
@@ -285,17 +339,40 @@ jobs:
       # Each shard has its own prefix so concurrent jobs never race to save the
       # same immutable cache key. Turbo also includes the passthrough `--shard`
       # argument in the task hash, while dependency sources still flow through
-      # turbo.json's hash-only `^cache-inputs` edge.
+      # turbo.json's hash-only `^cache-inputs` edge. Only main pushes save,
+      # after pruning stale entries (see frontend-build).
       - name: Restore turbo cache
-        uses: actions/cache@v6.1.0
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
+
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.full }}" != "true" ]; then
+            node scripts/run-views-tests-pr.mjs --shard "${{ matrix.index }}/${{ matrix.total }}" --base HEAD^1
+          else
+            pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+          fi
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # The jobs above exclude docs because a per-PR `next build` of the docs site
   # was too heavy (#1279). Its Vitest suite is not: it guards content such as
@@ -379,6 +456,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
+        id: go
         uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
@@ -391,6 +469,24 @@ jobs:
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
+
+      # e2e builds cmd/server and cmd/migrate without -race, so it keeps its
+      # own small non-race build cache published only from main after pruning.
+      - name: Resolve Go build cache key
+        id: gocache
+        run: echo "prefix=go-build-e2e-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go build cache
+        id: gobuildcache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      - name: Mark Go build cache epoch
+        id: goepoch
+        run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4.3.0
@@ -422,6 +518,21 @@ jobs:
           go build -o bin/server ./cmd/server
           go run ./cmd/migrate up
 
+      - name: Prune Go build cache to this run's entries
+        if: ${{ github.event_name == 'push' && steps.goepoch.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        run: |
+          du -sh ~/.cache/go-build
+          find ~/.cache/go-build -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/go-build-epoch" -exec rm -rf {} +
+          du -sh ~/.cache/go-build
+
+      - name: Save Go build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+
       # next build otherwise starts cold every run ("No build cache found").
       # Each run restores the newest entry with this prefix. The entry is
       # ~350 MB and the repository's cache storage is already at its limit,
@@ -436,11 +547,13 @@ jobs:
             next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
+      # Type checking is owned by frontend-build (`turbo typecheck` with TS 7).
       - name: Build the web app
         env:
           NEXT_PUBLIC_API_URL: ""
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm --filter @multica/web build
 
       - name: Save Next.js build cache
@@ -464,7 +577,9 @@ jobs:
 
       # Only the specs run in the image. Host networking reaches the API, the
       # web app and Postgres on localhost, and the checkout is mounted at its
-      # own path because pnpm's bin shims hold absolute paths.
+      # own path because pnpm's bin shims hold absolute paths. Every spec below
+      # provisions its own account and workspace per worker, so 3 workers run
+      # safely in parallel on the 4-vCPU runner.
       - name: Run browser interaction smoke specs
         env:
           IMAGE: ${{ steps.playwright.outputs.image }}
@@ -473,7 +588,7 @@ jobs:
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
           -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
           "$IMAGE"
-          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
+          node_modules/.bin/playwright test --workers=3 e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
 
       - name: Upload logs and Playwright results
         if: ${{ failure() }}
@@ -585,6 +700,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -624,33 +740,37 @@ jobs:
         id: goepoch
         run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
 
+      # Tagged builds (`-tags oss` and `-tags agentintegration`) run in
+      # backend-migrate-tests under the same `backend` gate, keeping them off
+      # this job's critical path and out of the published Go build cache.
       - name: Build
         run: cd server && go build -race ./...
-
-      # The open-source server, without the commercial packages in server/ee.
-      - name: Build without ee
-        run: cd server && go build -race -tags oss ./cmd/...
-
-      # The `agentintegration` files execute real agent CLIs, so no CI job runs
-      # them. Nothing compiled them either, which let them rot silently: a
-      # helper renamed in an ordinary test file, or two branches each defining
-      # the same helper in one package, breaks the tagged build with every
-      # untagged job still green. vet type-checks test files, so this is the
-      # cheapest gate that keeps them honest without needing an agent CLI.
-      - name: Vet tag-gated agent integration tests
-        run: cd server && go vet -race -tags agentintegration ./...
 
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
       - name: Verify Go test wrapper
-        run: bash scripts/test-go.test.sh
+        run: |
+          bash scripts/test-go.test.sh
+          node --test scripts/go-affected-packages.test.mjs scripts/test-go-handler-shard.test.mjs
+
+      # On PRs, narrow `go test` to packages transitively affected by the diff
+      # (plus repo-wide static guards); merge_group, main pushes, and scheduled
+      # runs always execute the full suite.
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test
         # pkg/agent, internal/handler and cmd/migrate each run on their own
         # runner: backend-agent-tests, backend-handler-tests and
         # backend-migrate-tests below.
-        run: bash scripts/test-go.sh --race --only regular
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only regular --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only regular
+          fi
 
       # Go's own trim (cmd/go/internal/cache) with this run as the window
       # instead of five days: only `-a`/`-d` entries, and an executable entry
@@ -695,6 +815,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -723,19 +844,39 @@ jobs:
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
-      - name: Test agent package
-        run: bash scripts/test-go.sh --race --only agent
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
-  # internal/handler is the longest package by far: about 3600 tests that run
-  # serially against one database, ~3 minutes under -race. Inside
-  # backend-tests it could only start once its race build had competed with
-  # every other package's for the runner's four CPUs, and it set that job's
-  # length. Same trade as backend-agent-tests: more runner-minutes, less wall
-  # clock. It needs both service containers, and its own migrated database.
+      - name: Test agent package
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only agent --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only agent
+          fi
+
+  # internal/handler is the longest package by far: ~3,900 tests that run
+  # serially against one database, ~5-6 minutes under -race. Splitting it
+  # across three matrix runners (each with its own Postgres/Redis container)
+  # cuts the backend critical path on both handler PRs and Merge Queue runs.
+  # GitHub reports the matrix job's combined result under `backend-handler-tests`,
+  # so the `backend` aggregate gate keeps depending on this one job ID.
   # Caches are restore-only; see backend-tests.
   backend-handler-tests:
+    name: backend-handler-tests (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - index: 1
+            total: 3
+          - index: 2
+            total: 3
+          - index: 3
+            total: 3
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -768,6 +909,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -796,11 +938,20 @@ jobs:
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
-      - name: Test handler package
-        run: bash scripts/test-go.sh --race --only handler
+      - name: Test handler package shard ${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}" --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}"
+          fi
 
   # cmd/migrate ran after every other package in backend-tests, because its
   # parallel fixtures hold several pools each and had to stay within the
@@ -831,6 +982,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
 
       - name: Setup Go
@@ -859,12 +1011,36 @@ jobs:
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
+      # The open-source server, without the commercial packages in server/ee.
+      # Runs here rather than in backend-tests: both are gated by `backend`,
+      # this runner has ample slack, and it never publishes the Go build cache.
+      - name: Build without ee
+        run: cd server && go build -race -tags oss ./cmd/...
+
+      # The `agentintegration` files execute real agent CLIs, so no CI job runs
+      # them. Nothing compiled them either, which let them rot silently: a
+      # helper renamed in an ordinary test file, or two branches each defining
+      # the same helper in one package, breaks the tagged build with every
+      # untagged job still green. vet type-checks test files, so this is the
+      # cheapest gate that keeps them honest without needing an agent CLI.
+      - name: Vet tag-gated agent integration tests
+        run: cd server && go vet -race -tags agentintegration ./...
+
       # The same database state the tests saw inside backend-tests.
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Test migrate package
-        run: bash scripts/test-go.sh --race --only migrate
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only migrate --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only migrate
+          fi
 
   # Keep the live vulnerability database from hiding build and test results.
   # The aggregate backend job below still treats both jobs as one merge gate.
@@ -1052,8 +1228,9 @@ jobs:
         # the next cycle removes the directory once the handle closes.
         run: |
           $run = @(
-            '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir)'
+            '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir|TestPrepareLocalWorktreeThroughJunction$)'
             '^TestWindowsOpenclawShim'
+            '^TestCursorManaged'
             '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
             '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
           ) -join '|'
@@ -1088,7 +1265,7 @@ jobs:
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
             '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$'
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
-            '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot)$'
+            '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
           ) -join '|'
           go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 
@@ -1485,3 +1662,15 @@ jobs:
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}

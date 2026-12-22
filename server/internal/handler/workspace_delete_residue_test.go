@@ -12,13 +12,15 @@ import (
 )
 
 // TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow proves
-// teardown does not lean on the <table>_workspace_id_fkey cascades (MUL-11574):
-// by the time it deletes the workspace row, it has already deleted every row of
-// workspaceFencedTables that pointed at it, and detached the feedback.
+// teardown does the work of the <table>_workspace_id_fkey keys that migrations
+// 908-935 dropped (MUL-11574): by the time it deletes the workspace row, it has
+// already deleted every row of workspaceFencedTables that pointed at it, and
+// detached the feedback.
 //
-// The foreign keys are still in place here, so a BEFORE DELETE trigger on the
-// workspace row looks at those tables before any cascade could run. It is
-// scoped to this test's workspace, so the rest of the suite is unaffected.
+// A BEFORE DELETE trigger on the workspace row checks those tables, so the
+// test also holds on a database that still has the keys, where a cascade
+// would otherwise hide a missed table. It is scoped to this test's workspace,
+// so the rest of the suite is unaffected.
 func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T) {
 	ctx := context.Background()
 	slug := "residue-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
@@ -41,6 +43,43 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 	fx.QueryRow(t, `SELECT workspace_id::text FROM feedback WHERE id = $1`, feedbackID).Scan(&feedbackWorkspace)
 	if feedbackWorkspace != nil {
 		t.Fatalf("feedback workspace_id = %s, want NULL: teardown keeps feedback and detaches it", *feedbackWorkspace)
+	}
+}
+
+// TestDeleteWorkspaceByIDClearsWorkspaceTables proves the cleanup statement
+// tests use in place of the dropped cascades leaves nothing behind in
+// workspaceFencedTables and detaches the feedback, whether the workspace row is
+// still there or something else already deleted it.
+func TestDeleteWorkspaceByIDClearsWorkspaceTables(t *testing.T) {
+	ctx := context.Background()
+	for _, rowGone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("workspace row gone=%v", rowGone), func(t *testing.T) {
+			slug := "ws-cleanup-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+			wsID := dbfx.Workspace(t, "Workspace cleanup helper", slug)
+			fx := testutil.New(testPool, wsID, testUserID)
+			seedEveryWorkspaceFencedTable(t, fx)
+			var feedbackID string
+			fx.QueryRow(t, `SELECT id FROM feedback WHERE workspace_id = $1`, wsID).Scan(&feedbackID)
+
+			if rowGone {
+				fx.Exec(t, `DELETE FROM workspace WHERE id = $1`, wsID)
+			}
+			if _, err := testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID); err != nil {
+				t.Fatalf("delete workspace: %v", err)
+			}
+
+			for _, table := range workspaceFencedTables {
+				if n := fx.Count(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE workspace_id = $1`, table), wsID); n != 0 {
+					t.Errorf("%s: %d row(s) still point at the deleted workspace", table, n)
+				}
+			}
+			if n := fx.Count(t, `SELECT count(*) FROM workspace WHERE id = $1`, wsID); n != 0 {
+				t.Error("workspace still exists")
+			}
+			if n := fx.Count(t, `SELECT count(*) FROM feedback WHERE id = $1 AND workspace_id IS NULL`, feedbackID); n != 1 {
+				t.Error("feedback was deleted or not detached; the dropped key set its workspace_id to NULL")
+			}
+		})
 	}
 }
 

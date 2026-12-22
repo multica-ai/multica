@@ -49,6 +49,7 @@ export const koPricingCopy: PricingDict = {
         { label: "무료 게스트 최대 50명" },
         { label: "특정 멤버에게 에이전트와 런타임 공유" },
         { label: "팀 앱 계정" },
+        { label: "댓글 비밀 정보 스캔" },
         { label: "오토파일럿 실행 멤버당 월 3,000회" },
         { label: "앱 호출 멤버당 월 1,500회" },
         { label: "멤버당 100 GB 저장 공간" },
@@ -130,6 +131,11 @@ export const koPricingCopy: PricingDict = {
         title: "보안과 관리자",
         rows: [
           { label: "관리자 역할", cells: [true, true, true, true] },
+          {
+            label: "댓글 비밀 정보 스캔",
+            hint: "댓글에 붙여 넣은 키와 토큰을 감지해 알리거나 가림",
+            cells: [false, false, true, true],
+          },
           { label: "SAML SSO와 SCIM", cells: [false, false, false, true] },
           { label: "감사 로그", cells: [false, false, false, true] },
           { label: "데이터 보존·삭제와 IP 허용 목록", cells: [false, false, false, true] },
@@ -166,7 +172,7 @@ export const koPricingCopy: PricingDict = {
       {
         question: "체험이 끝나면 어떻게 되나요?",
         answer:
-          "새 워크스페이스는 카드 등록 없이 Business를 14일 동안 쓸 수 있고, 기존 워크스페이스도 '결제 및 요금제'에서 같은 체험을 시작할 수 있습니다. 체험이 끝나면 요금제를 고르거나 Free로 전환합니다. 데이터는 삭제되지 않고, 이미 설정한 Business 기능은 그대로 유지되며 업그레이드 후 다시 바꿀 수 있습니다.",
+          "새 워크스페이스는 카드 등록 없이 Business를 14일 동안 쓸 수 있고, 기존 워크스페이스도 '결제 및 요금제'에서 같은 체험을 시작할 수 있습니다. 체험이 끝나면 요금제를 고르거나 Free로 전환합니다. 데이터는 삭제되지 않고, 이미 설정한 Business 기능은 그대로 유지되며 업그레이드 후 다시 바꿀 수 있습니다. 댓글 비밀 정보 스캔은 업그레이드할 때까지 일시 중지됩니다.",
       },
       {
         question: "좌석은 어떻게 청구되나요?",

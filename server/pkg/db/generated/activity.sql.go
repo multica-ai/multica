@@ -40,6 +40,8 @@ INSERT INTO activity_log (
 )
 SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($2::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $2 FOR KEY SHARE))
 RETURNING id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at
 `
 
@@ -53,7 +55,12 @@ type CreateActivityParams struct {
 	ID          pgtype.UUID `json:"id"`
 }
 
-// Takes the workspace write fence (see LockWorkspaceForDelete).
+// Takes the workspace write fence (see LockWorkspaceForDelete), then the
+// FOR KEY SHARE lock on the issue row that the activity_log.issue_id foreign
+// key used to take (MUL-11573), in the order lock_task_owner_rows takes them.
+// The issue lock conflicts with the FOR UPDATE an issue delete holds while it
+// clears the issue's rows, so an entry written against an issue that is being
+// deleted waits, finds the issue gone and writes nothing (pgx.ErrNoRows).
 func (q *Queries) CreateActivity(ctx context.Context, arg CreateActivityParams) (ActivityLog, error) {
 	row := q.db.QueryRow(ctx, createActivity,
 		arg.WorkspaceID,

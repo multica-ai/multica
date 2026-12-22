@@ -1607,6 +1607,86 @@ func TestCodexRawItemMCPToolCallFailureIsSanitized(t *testing.T) {
 	}
 }
 
+func TestCodexRawItemWebSearch(t *testing.T) {
+	t.Parallel()
+
+	c, _, _ := newTestCodexClient(t)
+	c.notificationProtocol = "raw"
+
+	var messages []Message
+	c.onMessage = func(msg Message) { messages = append(messages, msg) }
+
+	c.handleLine(`{"jsonrpc":"2.0","method":"item/started","params":{"item":{"type":"webSearch","id":"ws-1","query":"Shanghai weather tomorrow"}}}`)
+	c.handleLine(`{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"webSearch","id":"ws-1","query":"Shanghai weather tomorrow","action":{"type":"search","queries":["Shanghai weather tomorrow"]},"results":[{"title":"Shanghai Forecast","url":"https://www.weather.com.cn/textFC/shanghai.shtml","snippet":"ignored raw snippet"},{"title":"Local skip","url":"javascript:alert(1)"}]}}}`)
+
+	if len(messages) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(messages))
+	}
+	begin := messages[0]
+	if begin.Type != MessageToolUse || begin.Tool != "web_search" || begin.CallID != "ws-1" {
+		t.Fatalf("unexpected webSearch start: %+v", begin)
+	}
+	if begin.Input["query"] != "Shanghai weather tomorrow" {
+		t.Fatalf("expected query in start input, got %#v", begin.Input)
+	}
+
+	end := messages[1]
+	if end.Type != MessageToolResult || end.Tool != "web_search" || end.CallID != "ws-1" || end.Status != "completed" {
+		t.Fatalf("unexpected webSearch complete: %+v", end)
+	}
+	if !strings.Contains(end.Output, "https://www.weather.com.cn/textFC/shanghai.shtml") {
+		t.Fatalf("expected public result URL in output, got %q", end.Output)
+	}
+	if strings.Contains(end.Output, "ignored raw snippet") || strings.Contains(end.Output, "javascript:") {
+		t.Fatalf("unexpected raw snippet or unsafe URL in output: %q", end.Output)
+	}
+}
+
+func TestCodexLegacyWebSearchEvents(t *testing.T) {
+	t.Parallel()
+
+	c, _, _ := newTestCodexClient(t)
+	c.notificationProtocol = "legacy"
+
+	var messages []Message
+	c.onMessage = func(msg Message) { messages = append(messages, msg) }
+
+	c.handleLine(`{"jsonrpc":"2.0","method":"codex/event","params":{"msg":{"type":"web_search_begin","call_id":"ws-leg-1","query":"Multica docs"}}}`)
+	c.handleLine(`{"jsonrpc":"2.0","method":"codex/event","params":{"msg":{"type":"web_search_end","call_id":"ws-leg-1","query":"Multica docs"}}}`)
+
+	if len(messages) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(messages))
+	}
+	if messages[0].Type != MessageToolUse || messages[0].Tool != "web_search" || messages[0].CallID != "ws-leg-1" {
+		t.Fatalf("unexpected legacy web_search_begin: %+v", messages[0])
+	}
+	if messages[1].Type != MessageToolResult || messages[1].Tool != "web_search" || messages[1].CallID != "ws-leg-1" {
+		t.Fatalf("unexpected legacy web_search_end: %+v", messages[1])
+	}
+}
+
+func TestCodexRawItemReasoningSummary(t *testing.T) {
+	t.Parallel()
+
+	c, _, _ := newTestCodexClient(t)
+	c.notificationProtocol = "raw"
+
+	var messages []Message
+	c.onMessage = func(msg Message) { messages = append(messages, msg) }
+
+	// Encrypted reasoning without summary must not emit empty thinking steps.
+	c.handleLine(`{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"reasoning","id":"rs-empty","summary":[]}}}`)
+	// Summarized reasoning emits MessageThinking.
+	c.handleLine(`{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"type":"reasoning","id":"rs-1","summary":["Check weather sources","Compare forecasts"]}}}`)
+
+	if len(messages) != 1 {
+		t.Fatalf("expected 1 thinking message, got %d: %+v", len(messages), messages)
+	}
+	if messages[0].Type != MessageThinking || messages[0].Content != "Check weather sources\n\nCompare forecasts" {
+		t.Fatalf("unexpected thinking message: %+v", messages[0])
+	}
+}
+
 func TestCodexRawItemAgentMessageFinalAnswerWaitsForTurnCompleted(t *testing.T) {
 	t.Parallel()
 
@@ -3053,6 +3133,16 @@ func TestCodexTurnInput(t *testing.T) {
 	}
 	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
+	}
+
+	// When a fresh fallback baseline is provided, resume fallback switches to
+	// the full baseline prompt while a successful resume keeps the slim prompt.
+	const fullBaseline = "do the task\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, false, chatNotice)); got != chatNotice+fullBaseline {
+		t.Errorf("codexTurnInputWithFallback on fallback = %q, want %q", got, chatNotice+fullBaseline)
+	}
+	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, true, chatNotice)); got != prompt {
+		t.Errorf("codexTurnInputWithFallback on resumed = %q, want %q", got, prompt)
 	}
 }
 

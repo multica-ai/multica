@@ -273,26 +273,36 @@ With Docker Compose, the default `backend_uploads` volume stores local attachmen
 </Accordion>
 <Accordion title="Usage shows zero" id="usage-shows-zero" value="usage-shows-zero">
 
-The Usage page reads hourly rollups, not each run's raw usage. Check the raw data and the rollup table first:
+The dashboard reads hourly usage totals. Check whether raw and aggregated data exist, then check the scheduler and the queue.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-If `task_usage` has rows, the rollup table is empty, and the scheduler records show failures, first confirm all migrations have been applied; if migration 103 rejected the upgrade, see [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). You can also run one rollup by hand to separate SQL problems from scheduling problems:
+Each scheduled run recomputes up to six distinct hours per transaction. A `SUCCESS` can leave older hours queued. If `pending_before_watermark` is true, compare the next few runs. The watermark tracks how far the scheduler has read, and `drain_batches` counts extra batches after the first.
+
+If runs fail, check the recorded errors and confirm that migrations finished. See [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). To test the SQL directly, this optional call **writes** one batch at most.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-If the numbers look right after a manual run, the rollup function works and the problem is the backend's built-in scheduling; manual SQL only fills in one rollup and does not restore scheduling. Hourly rollups are executed by the backend's built-in scheduler — you do not need to configure pg_cron yourself.
+A zero result can also mean another writer holds the lock. A single call cannot diagnose the scheduler or clear a large backlog. The backend schedules this work every five minutes without `pg_cron`.
 
 </Accordion>
 <Accordion title="Migration 103 blocks an upgrade" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

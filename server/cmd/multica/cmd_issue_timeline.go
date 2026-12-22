@@ -214,10 +214,7 @@ func printIssueTimelineTable(entries []map[string]any, actors actorDisplayLookup
 	headers := []string{"TIME", "TYPE", "ACTOR", "DETAIL"}
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
-		when := strVal(e, "created_at")
-		if len(when) >= 16 {
-			when = when[:16]
-		}
+		when := issueTableTime(strVal(e, "created_at"))
 		// An activity is far more legible labelled by its action than by the
 		// literal "activity".
 		kind := strVal(e, "type")

@@ -3,7 +3,11 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import { isGuestLimitReachedError, isMemberLimitReachedError } from "@multica/core/billing";
+import {
+  isFeatureLockedError,
+  isGuestLimitReachedError,
+  isMemberLimitReachedError,
+} from "@multica/core/billing";
 import {
   myInvitationListOptions,
   workspaceListOptions,
@@ -94,20 +98,18 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
   const handleAccept = (invitation: Invitation) => {
     setError(null);
     accept.mutate(invitation, {
-      onError: (e) =>
-        setError(
-          isMemberLimitReachedError(e)
-            ? t(($) => $.errors.member_limit_reached, {
-                workspace: invitation.workspace_name || t(($) => $.list.workspace_fallback),
-              })
-            : isGuestLimitReachedError(e)
-            ? t(($) => $.errors.guest_limit_reached, {
-                workspace: invitation.workspace_name || t(($) => $.list.workspace_fallback),
-              })
-            : e instanceof Error
-              ? e.message
-              : t(($) => $.errors.accept_failed),
-        ),
+      onError: (e) => {
+        const workspace = invitation.workspace_name || t(($) => $.list.workspace_fallback);
+        if (isMemberLimitReachedError(e)) {
+          setError(t(($) => $.errors.member_limit_reached, { workspace }));
+        } else if (isGuestLimitReachedError(e)) {
+          setError(t(($) => $.errors.guest_limit_reached, { workspace }));
+        } else if (invitation.role === "guest" && isFeatureLockedError(e)) {
+          setError(t(($) => $.errors.guest_plan_required, { workspace }));
+        } else {
+          setError(e instanceof Error ? e.message : t(($) => $.errors.accept_failed));
+        }
+      },
     });
   };
   const handleDecline = (invitation: Invitation) => {
@@ -253,7 +255,9 @@ function InvitationRow({
         <div className="truncate text-caption text-muted-foreground">
           {invitation.role === "admin"
             ? t(($) => $.list.invited_admin, { inviter })
-            : t(($) => $.list.invited_member, { inviter })}
+            : invitation.role === "guest"
+              ? t(($) => $.list.invited_guest, { inviter })
+              : t(($) => $.list.invited_member, { inviter })}
         </div>
       </div>
       <Button variant="ghost" size="sm" onClick={onDecline} disabled={disabled} aria-busy={declining}>

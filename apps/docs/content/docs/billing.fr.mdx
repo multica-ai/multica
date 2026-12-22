@@ -34,14 +34,16 @@ Quand quelqu'un part, son siège reste disponible pour une autre personne jusqu'
 Chaque espace de travail peut essayer Business pendant 14 jours, une seule fois, sans carte :
 
 - Un nouvel espace de travail démarre l'essai automatiquement à sa création.
-- Un espace de travail existant qui n'a jamais eu d'abonnement payant le démarre depuis **Paramètres → Facturation** avec **Essayer Business**.
+- Un espace de travail existant qui n'a jamais eu d'abonnement payant le démarre depuis **Paramètres → Facturation** avec **Essayer Business**. Un `owner` ou un `admin` peut aussi le démarrer là où une limite Free l'arrête : **Essayer et inviter** quand la limite de membres bloque une invitation, ou **Essayer gratuitement 14 jours** quand la limite de stockage refuse un import.
+
+Si l’offre d’essai n’est plus disponible, l’invitation n’est pas envoyée. En cas de blocage, vous pouvez relancer l’import si l’éditeur a conservé le fichier et si l’espace disponible après actualisation est suffisant.
 
 Souscrire à Pro ou Business met fin à l'essai immédiatement, et il ne revient pas si vous résiliez plus tard. Lorsqu'un essai se termine sans abonnement, l'espace de travail passe sur Free :
 
 - Rien n'est supprimé.
 - Les fonctionnalités Business configurées pendant l'essai continuent de fonctionner et vous pouvez toujours les retirer, mais vous ne pouvez plus en ajouter. Voir [Fonctionnalités Business](#business-features).
 - Les limites de Free s'appliquent dès lors, y compris la limite de membres. La consommation pendant l'essai compte pour le reste de ce mois.
-- Une invitation d'invité qui n'a pas été acceptée avant la fin de l'essai ne peut plus l'être.
+- Pour accepter une invitation en attente en tant qu’invité, l’espace de travail doit à nouveau disposer du forfait Business. Contactez la personne qui vous a invité.
 
 ## Mise à niveau, rétrogradation et résiliation [#plan-changes]
 
@@ -83,6 +85,7 @@ Les membres existants restent toujours.
 - Les pièces jointes comptent dans une limite de stockage qui n'est pas réinitialisée. Sur Pro et Business, elle augmente avec le nombre de sièges.
 - Au-delà de la limite, l'envoi de nouveaux fichiers est bloqué. Les pièces jointes existantes restent consultables et téléchargeables.
 - Il n'est pas possible d'acheter du stockage supplémentaire ; ajoutez des sièges ou passez à un forfait supérieur.
+- Si un envoi est bloqué, l’éditeur compare l’espace utilisé et la taille du fichier au stockage prévu après la mise à niveau. Si Pro ne suffit pas, les deux forfaits sont affichés. Vérifiez la capacité avant de confirmer. Après le nettoyage, vous pouvez réessayer si le fichier est toujours dans l’éditeur et que l’espace suffit.
 
 ### Historique des statistiques [#analytics-history]
 
@@ -101,12 +104,15 @@ Ces fonctionnalités sont disponibles sur Business et pendant l'essai Business :
 - [Accès des agents limité à des personnes précises](/agents#permissions-et-accès)
 - [Partage des runtimes avec des membres spécifiques](/daemon-runtimes#runtimes-privés-et-publics)
 - Comptes d'applications d'équipe
+- [Détection de secrets dans les commentaires](/comments#publier-des-commentaires-et-des-réponses)
 
 Lorsque le forfait de l'espace de travail ne les inclut pas, par exemple après la fin d'un essai ou une rétrogradation :
 
 - Ce qui est déjà configuré continue de fonctionner.
 - Vous pouvez toujours le retirer : retirer des personnes d'une liste, rendre un projet ou un runtime visible par tout l'espace de travail, ou le supprimer.
 - Vous ne pouvez pas l'étendre : créer un nouveau projet privé, ajouter des personnes à une liste, inviter un invité ou partager davantage de projets avec un invité.
+
+La détection de secrets dans les commentaires fait exception : l'analyse des commentaires nouveaux ou modifiés, y compris le masquage automatique, est en pause jusqu'au retour sur Business. Les détections existantes peuvent toujours être masquées ou ignorées.
 
 ## Supprimer un espace de travail avec un abonnement [#delete-workspace]
 

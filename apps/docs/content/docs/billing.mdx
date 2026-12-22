@@ -34,14 +34,16 @@ When someone leaves, their seat stays free for someone else until the renewal. T
 Each workspace can try Business for 14 days, once, without a card:
 
 - A new workspace starts the trial automatically when it is created.
-- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**.
+- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**. An `owner` or `admin` can also start it where a Free limit stops them: **Start trial and invite** when the member limit blocks an invitation, or **Try free for 14 days** when the storage limit refuses an upload.
+
+If the trial offer is no longer available, your invitation stays unsent. For a blocked upload, you can retry in place if the editor still has the file and the updated storage limit allows it.
 
 Subscribing to Pro or Business ends the trial right away, and it does not come back if you cancel later. When a trial ends without a subscription, the workspace moves to Free:
 
 - Nothing is deleted.
 - Business features you set up during the trial keep working, and you can still remove them, but you can't add more. See [Business features](#business-features).
 - Free limits apply from then on, including the member limit. Usage during the trial counts toward the rest of that month.
-- A guest invitation that was not accepted before the trial ended can no longer be accepted.
+- Guests with pending invitations can only join once the workspace has Business again. Contact the person who invited you.
 
 ## Upgrade, downgrade, and cancel [#plan-changes]
 
@@ -83,6 +85,7 @@ Existing members always stay.
 - Attachments count toward a storage limit that does not reset. On Pro and Business it grows with seats.
 - Over the limit, uploading new files is blocked. Existing attachments can still be viewed and downloaded.
 - There is no extra storage to buy; add seats or upgrade instead.
+- When an upload is blocked, the editor compares the file and current usage with the storage available after upgrading. If Pro is too small, it shows both plans. For upgrades started here, check the projected storage before confirming. After cleanup, use **Upload again** if the editor still has the file and there is enough space.
 
 ### Analytics history [#analytics-history]
 
@@ -101,12 +104,15 @@ These features are available on Business and during the Business trial:
 - [Agent Access for specific people](/agents#permissions-and-access)
 - [Runtime sharing with specific members](/daemon-runtimes#private-and-public-runtimes)
 - Team app accounts
+- [Comment secret scanning](/comments#post-comments-and-replies)
 
 When the workspace's plan does not include them, for example after a trial ends or a downgrade:
 
 - What is already set up keeps working.
 - You can still remove it: take people off a list, make a project or runtime visible to the whole workspace, or delete it.
 - You can't add to it: create a new private project, add people to a list, invite a guest, or share more projects with a guest.
+
+Comment secret scanning is the exception: scanning new and edited comments, including automatic redaction, pauses until the workspace is back on Business. Existing findings can still be redacted or dismissed.
 
 ## Delete a workspace with a subscription [#delete-workspace]
 

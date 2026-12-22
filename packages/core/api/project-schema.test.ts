@@ -23,3 +23,11 @@ describe("project creator response compatibility", () => {
     }
   });
 });
+
+it("keeps quiet hours optional for legacy and malformed projects", () => {
+  const hours = { enabled: true, start: "23:00", end: "08:00", timezone: "Asia/Shanghai" };
+  expect(ProjectSchema.parse({ ...project, checkin_quiet_hours: hours }).checkin_quiet_hours).toEqual(hours);
+  for (const value of [null, undefined, "night", { ...hours, start: "25:30" }]) {
+    expect(ProjectSchema.parse({ ...project, checkin_quiet_hours: value }).checkin_quiet_hours).toBeUndefined();
+  }
+});

@@ -242,7 +242,7 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	}()
 
 	go func() {
-		wait := sync.OnceValue(cmd.Wait)
+		wait := sync.OnceValue(func() error { return waitOwnedProcessLeader(cmd) })
 		defer cancel()
 		defer msgStream.close()
 		defer close(resCh)

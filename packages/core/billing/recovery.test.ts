@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveBillingRecovery } from "./recovery";
+import { autopilotQuotaAdminAsk, resolveBillingRecovery } from "./recovery";
 
 const actions = (
   overrides: Partial<{
@@ -126,5 +126,22 @@ describe("resolveBillingRecovery", () => {
         autopilotAddon: true,
       }),
     ).toBe("contact_admin");
+  });
+});
+
+describe("autopilotQuotaAdminAsk", () => {
+  const withPlan = (plan: string, hasAddon = true) =>
+    ({
+      entitlement: { plan },
+      autopilotAddon: hasAddon
+        ? { purchasedRuns: 0, periodStart: "2026-12-01T00:00:00Z", periodEnd: "2027-01-01T00:00:00Z" }
+        : null,
+    }) as Parameters<typeof autopilotQuotaAdminAsk>[0];
+
+  it("asks for add-on runs on Business and Scale, add-on or upgrade on Pro, and upgrade without add-ons", () => {
+    expect(autopilotQuotaAdminAsk(withPlan("scale"))).toBe("addon");
+    expect(autopilotQuotaAdminAsk(withPlan("business"))).toBe("addon");
+    expect(autopilotQuotaAdminAsk(withPlan("pro"))).toBe("addon_or_upgrade");
+    expect(autopilotQuotaAdminAsk(withPlan("free", false))).toBe("upgrade");
   });
 });

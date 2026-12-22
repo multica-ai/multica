@@ -36,6 +36,7 @@ import {
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
+import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-visibility";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -71,7 +72,7 @@ import { WindowToolbar } from "./window-toolbar";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
-const RAIL_WIDTH = 56;
+const RAIL_WIDTH = 48;
 
 function RailTopSpacer() {
   return <div className={cn("shrink-0", TOP_BAR_HEIGHT_CLASS)} />;
@@ -193,7 +194,7 @@ function MainCanvas({
       data-slot="main-canvas"
       data-mc="page"
       className={cn(
-        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-1 ring-page-border",
+        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
         railMounted && !isCompact ? "ml-0" : "ml-2",
         // In a workspace the bottom bar takes the place of the bottom margin
         // from `md` up.
@@ -320,13 +321,13 @@ function DesktopAppMenuBridge({
         workspacePaths: p,
         onOpenDaemonLogs: openLogs,
       } = depsRef.current;
-      const canUseFloatingChat = () => {
-        if (isGuest || !useChatStore.getState().floatingChatEnabled) return false;
-        const chatPath = p.chat();
-        return (
-          nav.pathname !== chatPath && !nav.pathname.startsWith(`${chatPath}/`)
+      const canUseFloatingChat = () =>
+        !isGuest &&
+        canUseFloatingChatSurface(
+          useChatStore.getState().floatingChatEnabled,
+          nav.pathname,
+          p.chat(),
         );
-      };
       switch (command) {
         case "new-tab": {
           const activeSlug = useTabStore.getState().activeWorkspaceSlug;
@@ -596,9 +597,9 @@ export function DesktopShell() {
                     <AppRail
                       topSlot={<RailTopSpacer />}
                       footerSlot={<UpdateRailEntry />}
-                      // The card starts right under the top bar; the 7px
-                      // centres the workspace tile on its header band.
-                      className="hidden pt-[7px] md:flex"
+                      // The card starts right under the top bar; 10px centres
+                      // the 28px workspace tile on the card's 48px header band.
+                      className="hidden pt-[10px] md:flex"
                     />
                   )}
                   {slug && <CompactNavSheet railFooterSlot={<UpdateRailEntry />} />}
