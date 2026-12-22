@@ -21,6 +21,7 @@ import {
   isScaleCheaperThan,
   planMonthlyTotalMinorAmount,
   planTotalMinorAmount,
+  recommendedFeaturedPlan,
   useChangeWorkspacePlan,
   useCreateWorkspaceSubscriptionCheckout,
   useCreateWorkspaceSubscriptionPortal,
@@ -262,9 +263,14 @@ function BillingTabContent() {
     ? returnState.observedAt
     : null;
   const initialIntervalParam = navigation.searchParams.get("interval");
-  const [interval, setInterval] = useState<WorkspaceSubscriptionInterval>(() =>
-    initialIntervalParam === "year" ? "year" : "month",
-  );
+  // The interval the admin picked (toggle or `?interval=`); null until then,
+  // so the default can follow the recommended plan once prices load.
+  const [intervalChoice, setInterval] =
+    useState<WorkspaceSubscriptionInterval | null>(() =>
+      initialIntervalParam === "year" || initialIntervalParam === "month"
+        ? initialIntervalParam
+        : null,
+    );
   const [comparePlansOpen, setComparePlansOpen] = useState(false);
   const [compareInterval, setCompareInterval] =
     useState<WorkspaceSubscriptionInterval>("month");
@@ -1520,6 +1526,17 @@ function BillingTabContent() {
     pricesQuery.data,
   );
   const checkoutPendingInvitations = pendingSeatInvitations ?? 0;
+  // Scale is a yearly flat price: when it is the recommended plan, open on
+  // Yearly so the first price shown is the one it is recommended for.
+  const interval: WorkspaceSubscriptionInterval =
+    intervalChoice ??
+    (recommendedFeaturedPlan(
+      pricesQuery.data,
+      "year",
+      Math.max(1, actualSeats + checkoutPendingInvitations),
+    ) === "scale"
+      ? "year"
+      : "month");
   const comparePendingInvitations =
     billedSeats === null && isFlatRatePlan(entitlements.plan)
       ? (pendingSeatInvitations ?? 0)

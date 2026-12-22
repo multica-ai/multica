@@ -875,6 +875,59 @@ describe("BillingTab (plans and trials)", () => {
       );
     });
 
+    it("opens on Yearly when Scale is the recommended plan and the admin has not picked an interval", async () => {
+      const user = userEvent.setup();
+      mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
+      mocks.summary.humanMembers = 10;
+      mocks.entitlements.seats = 10;
+
+      renderWithI18n(<BillingTab />);
+      const toggle = screen.getByRole("group", { name: "Billing interval" });
+      expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText(byTextContent("$120.00 / month, billed yearly"))).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() =>
+        expect(mocks.checkout).toHaveBeenCalledWith(
+          expect.objectContaining({ plan: "scale", interval: "year" }),
+        ),
+      );
+    });
+
+    it("keeps Monthly while Business is recommended and lets an explicit interval win over the Scale default", async () => {
+      const user = userEvent.setup();
+      mocks.prices = { ...mocks.prices!, scale: scalePrices, planLimits: scalePlanLimits };
+      mocks.summary.humanMembers = 3;
+      mocks.entitlements.seats = 3;
+
+      const { unmount } = renderWithI18n(<BillingTab />);
+      let toggle = screen.getByRole("group", { name: "Billing interval" });
+      expect(within(toggle).getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
+      unmount();
+
+      // A large team where Scale is recommended, but the admin picked Monthly.
+      mocks.summary.humanMembers = 10;
+      mocks.entitlements.seats = 10;
+      renderWithI18n(<BillingTab />);
+      toggle = screen.getByRole("group", { name: "Billing interval" });
+      expect(within(toggle).getByRole("button", { name: /^Yearly/ })).toHaveAttribute("aria-pressed", "true");
+      await user.click(within(toggle).getByRole("button", { name: "Monthly" }));
+      expect(within(toggle).getByRole("button", { name: "Monthly" })).toHaveAttribute("aria-pressed", "true");
+
+      await user.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
+      await user.click(within(confirm).getByRole("button", { name: "Continue to Stripe" }));
+      await waitFor(() =>
+        expect(mocks.checkout).toHaveBeenCalledWith(
+          expect.objectContaining({ plan: "scale", interval: "month" }),
+        ),
+      );
+    });
+
     it("recommends switching to Scale on an active Business workspace when Scale is cheaper and quotes unlimited members", async () => {
       const user = userEvent.setup();
       mocks.prices = { ...mocks.prices!, scale: scalePrices };
