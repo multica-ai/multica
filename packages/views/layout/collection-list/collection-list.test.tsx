@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
@@ -265,5 +266,66 @@ describe("CollectionList collapsibleGroups", () => {
     expect(grid).not.toHaveAttribute("aria-activedescendant");
     fireEvent.click(machinesBtn);
     expect(grid).not.toHaveAttribute("aria-activedescendant");
+  });
+
+  it.each(["{ArrowDown}", "j"])(
+    "moves focus from a group toggle to the grid on %s so Enter opens the row",
+    async (key) => {
+      const user = userEvent.setup();
+      const onRowOpen = vi.fn();
+      renderWithI18n(
+        <NavigationProvider value={navigation}>
+          <CollectionList
+            label="Grouped list"
+            columns={columns}
+            groups={groupedItems}
+            collapsibleGroups
+            getRowId={(row) => row.id}
+            onRowOpen={onRowOpen}
+          />
+        </NavigationProvider>,
+      );
+
+      const grid = screen.getByRole("grid", { name: "Grouped list" });
+      const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+      await user.tab();
+      await user.tab();
+      expect(machinesBtn).toHaveFocus();
+
+      await user.keyboard(key);
+      expect(grid).toHaveFocus();
+      expect(grid.getAttribute("aria-activedescendant")).toMatch(/-row-m1$/);
+
+      await user.keyboard("{Enter}");
+      expect(onRowOpen).toHaveBeenCalledExactlyOnceWith(groupedItems[0]!.rows[0]);
+      expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    },
+  );
+
+  it("keeps focus on the group toggle when there is no visible row to move to", async () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    const user = userEvent.setup();
+    renderWithI18n(
+      <NavigationProvider value={navigation}>
+        <CollectionList
+          label="Grouped list"
+          columns={columns}
+          groups={groupedItems}
+          collapsibleGroups
+          getRowId={(row) => row.id}
+        />
+      </NavigationProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Cloud services/ }));
+    const machinesBtn = screen.getByRole("button", { name: /Machines/ });
+    await user.click(machinesBtn);
+    await user.keyboard("{ArrowDown}");
+    expect(machinesBtn).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard(" ");
+    expect(machinesBtn).toHaveAttribute("aria-expanded", "false");
   });
 });

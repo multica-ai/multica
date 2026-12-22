@@ -387,6 +387,11 @@ export function CollectionList<T>({
           }
           selection.onChange(nextSel);
         }
+        // From a group toggle, hand focus to the grid so Enter opens the row
+        // that is now active instead of toggling the group.
+        if (e.target instanceof Element && e.target.closest("[data-group-toggle]")) {
+          gridRef.current?.focus({ preventScroll: true });
+        }
         setActiveId(id);
         setShowActive(true);
         scrollToRow(id);
@@ -576,6 +581,7 @@ export function CollectionList<T>({
           {collapsibleGroups ? (
             <button
               type="button"
+              data-group-toggle=""
               aria-expanded={!collapsed}
               aria-controls={collapsed || virtualize ? undefined : contentId}
               onFocus={() => setShowActive(false)}
