@@ -8,6 +8,7 @@ import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index
 import type { Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
 import { IssueHashList, type IssueHashItem, type IssueHashListRef } from "./issue-mention-suggestion";
+import { armSuggestionTrigger } from "./suggestion-trigger-arming";
 
 vi.mock("@multica/core/platform", () => ({
   getCurrentWsId: () => "ws-1",
@@ -464,6 +465,72 @@ describe("# issue quick mention", () => {
       expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "iss-12", identifier: "MUL-12" }));
     } finally {
       vi.mocked(isLocalSearchReady).mockReturnValue(false);
+    }
+  });
+
+  it("accepts the highlighted issue on Enter before submitShortcut when onEnter saves", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData<ListIssuesCache>(issueKeys.list("ws-1"), {
+      byStatus: {
+        unstarted: {
+          issues: [makeIssue("iss-99", "MUL-99", "Priority regression")],
+          total: 1,
+        },
+      },
+    });
+
+    const save = vi.fn();
+    let editorRef: Editor | null = null;
+    function Harness() {
+      const editor = useEditor({
+        extensions: createEditorExtensions({
+          queryClient: qc,
+          onEnterRef: { current: save },
+          onUploadFileRef: { current: undefined },
+        }),
+        content: "<p></p>",
+      });
+      editorRef = editor;
+      return <EditorContent editor={editor} />;
+    }
+
+    const { unmount } = render(<Harness />);
+    try {
+      await vi.waitFor(() => {
+        expect(editorRef).not.toBeNull();
+      });
+
+      const editor = editorRef!;
+      await act(async () => {
+        editor.commands.focus("end");
+        const tr = armSuggestionTrigger(editor.state.tr.insertText("#", 1), 1);
+        editor.view.dispatch(tr);
+      });
+
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("MUL-99");
+      });
+
+      await act(async () => {
+        fireEvent.keyDown(editor.view.dom, { key: "Enter" });
+      });
+
+      expect(save).not.toHaveBeenCalled();
+      let insertedLabel: string | null = null;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "mention" && node.attrs.type === "issue") {
+          insertedLabel = String(node.attrs.label ?? "");
+        }
+      });
+      expect(insertedLabel).toBe("MUL-99");
+
+      await act(async () => {
+        fireEvent.keyDown(editor.view.dom, { key: "Enter" });
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      qc.clear();
     }
   });
 });

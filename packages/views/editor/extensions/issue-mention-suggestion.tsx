@@ -572,6 +572,9 @@ export function createIssueHashMentionSuggestion(
 export function createIssueHashMentionExtension(qc: QueryClient) {
   return Extension.create({
     name: "issueHashMention",
+    // Match @tiptap/extension-mention (101) so an open `#` issue picker gets
+    // first refusal on Enter before submitShortcut (100) and base editor keymaps.
+    priority: 101,
     addProseMirrorPlugins() {
       return [
         Suggestion({
