@@ -360,10 +360,6 @@ export function ProjectRunningAgentsPill({
                 />
               }
             >
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-brand animate-pulse motion-reduce:animate-none"
-              />
               <AgentAvatarStack agentIds={uniqueAgentIds} size="xs" max={3} />
               <span className="truncate font-medium tabular-nums">{label}</span>
               <ChevronUp

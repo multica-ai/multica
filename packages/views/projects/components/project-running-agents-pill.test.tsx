@@ -319,6 +319,8 @@ describe("ProjectRunningAgentsPill", () => {
     // 1 unique agent running across 2 issues
     const trigger = screen.getByTestId("project-running-agents-trigger");
     expect(trigger).toHaveTextContent("1 agent running");
+    // No leading pulsing brand status dot before the avatar stack
+    expect(trigger.querySelector(".bg-brand, .animate-pulse")).toBeNull();
     // No lazy detail fetches while collapsed
     expect(mocks.getIssue).not.toHaveBeenCalled();
 
