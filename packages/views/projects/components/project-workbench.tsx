@@ -12,7 +12,6 @@ import { CHAT_MIN, PROJECT_MIN, useWorkbenchWidth, WorkbenchDetail, WorkbenchLay
 import { useDefaultLayout } from "react-resizable-panels";
 import {
   ArrowLeft,
-  ArrowUpRight,
   CheckCircle2,
   FileText,
   Filter,
@@ -34,8 +33,7 @@ import {
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
+import { issueListOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
   getIssueSurfaceViewStateRegistrySnapshot,
@@ -54,7 +52,7 @@ import { sameFilterMeaning } from "@multica/core/issue-views/definition";
 import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
-import type { Issue, Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
+import type { Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { IssueDetail } from "../../issues/components/issue-detail";
 import { IssueFilterMenu } from "../../issues/components/issues-header";
 import {
@@ -74,7 +72,6 @@ import {
 } from "../../issues/surface/peek-context";
 import { IssueViewHeader } from "../../issue-views/view-header";
 import { PAGE_GUTTER } from "../../layout/page-header";
-import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
 import type { BreakdownFilter } from "./project-progress-section";
@@ -268,7 +265,6 @@ export function ProjectWorkbench({
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
-  const wsPaths = useWorkspacePaths();
   const qc = useQueryClient();
   const overview = useMemo(() => createOverviewDraft(qc, wsId, project.id), [qc, wsId, project.id]);
   const openModal = useModalStore((s) => s.open);
@@ -427,22 +423,6 @@ export function ProjectWorkbench({
   );
 
   const totalIssueCount = Math.max(projectIssues.length, project.issue_count ?? 0);
-
-  const selectedIssueFromList = useMemo<Issue | null>(
-    () =>
-      projectIssues.find((i) => i.id === selectedIssueId) ??
-      allIssues.find((i) => i.id === selectedIssueId) ??
-      null,
-    [allIssues, projectIssues, selectedIssueId],
-  );
-  // Reuse the detail cache already loaded by IssueDetail or the running-agents
-  // popover when the peeked issue is outside the first-page list cache so the
-  // "Open full page" link still renders with its canonical identifier.
-  const { data: selectedIssueDetail } = useQuery({
-    ...issueDetailOptions(wsId, selectedIssueId ?? ""),
-    enabled: false,
-  });
-  const selectedIssue = selectedIssueFromList ?? (selectedIssueId ? (selectedIssueDetail ?? null) : null);
 
   const showRightRef = useRef(showRight);
   showRightRef.current = showRight;
@@ -662,24 +642,6 @@ export function ProjectWorkbench({
                         : t(($) => $.workbench.tab_issues)}
                     </span>
                   </button>
-                }
-                trailingActions={
-                  selectedIssue ? (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <AppLink
-                            href={wsPaths.issueDetail(issueRouteRef(selectedIssue))}
-                            aria-label={t(($) => $.workbench.open_full_page)}
-                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                          >
-                            <ArrowUpRight className="size-3.5" />
-                          </AppLink>
-                        }
-                      />
-                      <TooltipContent side="bottom">{t(($) => $.workbench.open_full_page)}</TooltipContent>
-                    </Tooltip>
-                  ) : undefined
                 }
               />
             </IssuePeekAnchorContext.Provider>
