@@ -88,8 +88,11 @@ export interface NavigationAdapter {
    * Put `from` in history under the current entry and mark the entry as
    * pushed from it, so a detail opened directly steps back to its list. No-op
    * on an entry that already has a return path or was reached by Back/Forward.
+   * Without the user's activation the write waits for their first tap, click
+   * or key on the same entry (browsers skip entries pushed without one);
+   * returns a function that drops a write still waiting.
    */
-  seedReturnPath?: (from: string) => void;
+  seedReturnPath?: (from: string) => () => void;
   /** Mark the current entry as pushed from `from` (same no-op rules as seeding). */
   markReturnPath?: (from: string) => void;
 }

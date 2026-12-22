@@ -198,7 +198,7 @@ let searchParams = new URLSearchParams();
 // The web adapter's return-path history; the desktop adapter has none.
 let returnPaths: {
   pushWithReturnPath?: (path: string) => void;
-  seedReturnPath?: (from: string) => void;
+  seedReturnPath?: (from: string) => () => void;
 } = {};
 
 vi.mock("../../navigation", () => ({
@@ -1002,6 +1002,21 @@ describe("InboxPage", () => {
     rerender(<InboxPage />);
 
     expect(returnPaths.seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/inbox?view=archived");
+  });
+
+  it("drops a seed still waiting for a tap when the layout widens", () => {
+    reset();
+    const cancelSeed = vi.fn();
+    returnPaths = { seedReturnPath: vi.fn(() => cancelSeed) };
+    searchParams = new URLSearchParams("issue=issue-1");
+    listData.active = [item()];
+
+    const { rerender } = render(<InboxPage />);
+    expect(cancelSeed).not.toHaveBeenCalled();
+    layout.width = DESKTOP;
+    rerender(<InboxPage />);
+
+    expect(cancelSeed).toHaveBeenCalledOnce();
   });
 
   it("leaves history alone for a phone that opens the list first", () => {

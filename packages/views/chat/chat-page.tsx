@@ -151,18 +151,21 @@ export function ChatPage() {
   // other than a row tap is marked as opened from it; one reached from
   // another conversation (a link between chats) keeps its history as is.
   const seenUrlSession = useRef<string | null | undefined>(undefined);
+  // A seed still waiting for the user's first tap (see `seedReturnPath`).
+  const cancelSeed = useRef<(() => void) | null>(null);
   // The compact list unmounts while a conversation is open; this keeps its
   // scroll offset for the way back.
   const listScroll = useRef(0);
   useEffect(() => {
-    if (!isSurfaceActive || !isCompact) {
-      seenUrlSession.current = undefined;
-      return;
-    }
     const before = seenUrlSession.current;
-    seenUrlSession.current = urlSession;
-    if (!urlSession || before === urlSession) return;
-    if (before === undefined) seedReturnPath?.(wsPaths.chat());
+    const active = isSurfaceActive && isCompact;
+    seenUrlSession.current = active ? urlSession : undefined;
+    if (active && before === urlSession) return;
+    // The layout widened or the URL moved on: a seed for the old one is stale.
+    cancelSeed.current?.();
+    cancelSeed.current = null;
+    if (!active || !urlSession) return;
+    if (before === undefined) cancelSeed.current = seedReturnPath?.(wsPaths.chat()) ?? null;
     else if (before === null) markReturnPath?.(wsPaths.chat());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the URL and layout, not to path helpers
   }, [isSurfaceActive, isCompact, urlSession]);

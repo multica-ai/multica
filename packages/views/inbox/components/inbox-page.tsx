@@ -518,10 +518,17 @@ export function InboxPage() {
   // list under it in history, and the detail offers no way back of its own.
   // Put the list there once, when the page first shows at phone width.
   const landingChecked = useRef(false);
+  const cancelSeed = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (!isCompact || landingChecked.current) return;
+    if (!isCompact) {
+      // Widened before the first tap: the seed is no longer wanted.
+      cancelSeed.current?.();
+      cancelSeed.current = null;
+      return;
+    }
+    if (landingChecked.current) return;
     landingChecked.current = true;
-    if (urlIssue) seedReturnPath?.(inboxTabHref(wsPaths, tab));
+    if (urlIssue) cancelSeed.current = seedReturnPath?.(inboxTabHref(wsPaths, tab)) ?? null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first phone-width render is a landing
   }, [isCompact]);
 

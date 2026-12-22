@@ -404,7 +404,11 @@ const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
 function renderPage(
   search: string,
-  { strict = false, entry = null }: { strict?: boolean; entry?: string | null } = {},
+  {
+    strict = false,
+    entry = null,
+    cancelSeed = () => {},
+  }: { strict?: boolean; entry?: string | null; cancelSeed?: () => void } = {},
 ) {
   const pushWithReturnPath = vi.fn();
   const backToReturnPath = vi.fn((_path: string) => false);
@@ -412,7 +416,7 @@ function renderPage(
   // NavigationAdapter.returnEntryPath); tests move it to model Back/Forward.
   const returnEntryPath = vi.fn((_from: string): string | null => entry);
   const replaceReturnEntry = vi.fn((_path: string) => false);
-  const seedReturnPath = vi.fn();
+  const seedReturnPath = vi.fn((_from: string) => cancelSeed);
   const markReturnPath = vi.fn();
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
@@ -574,10 +578,39 @@ describe("ChatPage URL synchronization", () => {
 
   it("puts the list under a conversation opened directly at compact widths", () => {
     layout.width = FOLD_INNER_PORTRAIT;
-    const { seedReturnPath, markReturnPath } = renderPage("session=session-1", { strict: true });
+    const cancelSeed = vi.fn();
+    const { seedReturnPath, markReturnPath } = renderPage("session=session-1", {
+      strict: true,
+      cancelSeed,
+    });
 
-    expect(seedReturnPath).toHaveBeenCalledWith("/acme/chat");
+    expect(seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
     expect(markReturnPath).not.toHaveBeenCalled();
+    // Strict Mode's second effect pass keeps the seed waiting for a tap.
+    expect(cancelSeed).not.toHaveBeenCalled();
+  });
+
+  it("drops a seed still waiting for a tap when the layout widens", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const cancelSeed = vi.fn();
+    const { seedReturnPath, rerender } = renderPage("session=session-1", { cancelSeed });
+
+    layout.width = DESKTOP;
+    rerender();
+
+    expect(cancelSeed).toHaveBeenCalledOnce();
+    expect(seedReturnPath).toHaveBeenCalledOnce();
+  });
+
+  it("drops a seed still waiting for a tap when the URL moves to another conversation", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const cancelSeed = vi.fn();
+    const { seedReturnPath, rerender } = renderPage("session=session-1", { cancelSeed });
+
+    rerender({ search: "session=session-2" });
+
+    expect(cancelSeed).toHaveBeenCalledOnce();
+    expect(seedReturnPath).toHaveBeenCalledOnce();
   });
 
   it("leaves history alone for a conversation opened directly on desktop", () => {
