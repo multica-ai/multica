@@ -204,8 +204,16 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
 
     // One persistent fixed WindowToolbar stays anchored at top-left; expanded canvas merges to top (my-2)
     // and PageHeader stays drag-only with no leading inset.
-    const toolbar = container.querySelector('[data-slot="window-toolbar"]');
+    const toolbar = container.querySelector('[data-slot="window-toolbar"]') as HTMLElement | null;
     expect(toolbar).not.toBeNull();
+    const sidebarTopSpacer = container.querySelector('[data-slot="v1-sidebar-top-spacer"]') as HTMLElement | null;
+    expect(sidebarTopSpacer).not.toBeNull();
+    // Electron drag-region regression: neither the sidebar top spacer nor the
+    // collapsed drag bar may paint `-webkit-app-region: drag` over `0..toolbarWidth`.
+    expect(sidebarTopSpacer?.style.getPropertyValue("-webkit-app-region")).toBe("");
+    expect(
+      (sidebarTopSpacer?.firstElementChild as HTMLElement | null)?.style.width,
+    ).toBe(toolbar?.style.width);
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
     expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
 
@@ -218,7 +226,9 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     });
     expect(container.querySelector('[data-slot="window-toolbar"]')).toBe(toolbar);
     expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
-    expect(container.querySelector('[data-slot="v1-collapsed-drag-bar"]')).not.toBeNull();
+    const collapsedDragBar = container.querySelector('[data-slot="v1-collapsed-drag-bar"]') as HTMLElement | null;
+    expect(collapsedDragBar).not.toBeNull();
+    expect(collapsedDragBar?.style.left).toBe(toolbar?.style.width);
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
   });
 

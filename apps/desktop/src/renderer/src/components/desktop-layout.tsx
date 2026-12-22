@@ -266,7 +266,7 @@ function MainCanvas({
 function DesktopV1ShellBody({ slug }: { slug: string }) {
   const { open, isCompact } = useSidebar();
   const docsTreeVisible = useV1DocsTreeVisible();
-  const { rendererOwnsTitleBar, hasTitleBarOverlay } = useWindowChrome();
+  const { rendererOwnsTitleBar, hasTitleBarOverlay, toolbarWidth } = useWindowChrome();
   const sidebarExpanded = open && !isCompact;
   const titleBar = useMemo(
     () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
@@ -276,12 +276,23 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
     () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
     [rendererOwnsTitleBar, sidebarExpanded],
   );
+  // Electron computes `-webkit-app-region: drag` in DOM paint order, so any
+  // drag region covering `0..toolbarWidth` painted after `WindowToolbar` would
+  // overwrite its `no-drag` buttons and make them unclickable on macOS.
+  // Keep `0..toolbarWidth` free of drag styling here; `WindowToolbar` owns it.
   const topSpacer = (
     <div
       aria-hidden="true"
-      className={cn("shrink-0", TOP_BAR_HEIGHT_CLASS)}
-      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
-    />
+      data-slot="v1-sidebar-top-spacer"
+      className={cn("flex shrink-0", TOP_BAR_HEIGHT_CLASS)}
+    >
+      <div className="h-full shrink-0" style={{ width: toolbarWidth }} />
+      <div
+        data-slot="v1-sidebar-top-drag"
+        className="h-full flex-1"
+        style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+      />
+    </div>
   );
   const compactTopBar = (
     <div
@@ -297,13 +308,12 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
 
   return (
     <>
-      <WindowToolbar />
       {!sidebarExpanded ? (
         <div
           aria-hidden="true"
           data-slot="v1-collapsed-drag-bar"
-          className={cn("fixed inset-x-0 top-0 z-10", TOP_BAR_HEIGHT_CLASS)}
-          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+          className={cn("fixed right-0 top-0 z-10", TOP_BAR_HEIGHT_CLASS)}
+          style={{ left: toolbarWidth, WebkitAppRegion: "drag" } as React.CSSProperties}
         />
       ) : null}
       <V1Sidebar
@@ -335,6 +345,7 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
           </MainCanvas>
         </WindowTitleBarProvider>
       </div>
+      <WindowToolbar />
     </>
   );
 }
