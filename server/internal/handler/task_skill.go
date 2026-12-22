@@ -20,6 +20,33 @@ func (h *Handler) DownloadTaskSkill(w http.ResponseWriter, r *http.Request) {
 	h.GetSkill(w, r)
 }
 
+// Ordinary agent reads use the workspace visibility rules. A versioned read
+// always checks the binding, and Agents API tasks cannot opt out by omitting
+// the version or task ID.
+func (h *Handler) requiresBoundTaskSkill(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	if r.Header.Get("X-Actor-Source") != "task_token" {
+		return false, true
+	}
+	query := r.URL.Query()
+	if query.Has("hash") || query.Has("task_id") {
+		return true, true
+	}
+	var provider string
+	err := h.DB.QueryRow(r.Context(), `SELECT rt.provider
+        FROM agent_task_queue t JOIN agent_runtime rt ON rt.id = t.runtime_id
+        WHERE t.id = $1 AND t.agent_id = $2 AND rt.workspace_id = $3`,
+		r.Header.Get("X-Task-ID"), r.Header.Get("X-Agent-ID"), r.Header.Get("X-Workspace-ID")).Scan(&provider)
+	if isNotFound(err) {
+		writeError(w, http.StatusForbidden, "skill task runtime not found")
+		return false, false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check skill task runtime")
+		return false, false
+	}
+	return provider == agentsAPIProviderID, true
+}
+
 // Auth stamps all three identity headers from the validated token row.
 func (h *Handler) loadBoundTaskSkill(w http.ResponseWriter, r *http.Request, id string) (db.Skill, bool) {
 	w.Header().Set("Cache-Control", "no-store")

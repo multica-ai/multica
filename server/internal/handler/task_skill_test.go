@@ -75,6 +75,21 @@ func TestTaskSkillReadsUseTokenBindingAndCurrentVersion(t *testing.T) {
 			t.Fatal("metadata included file content")
 		}
 	}
+	// The same authenticated read without download parameters follows the
+	// regular visibility rules only for non-Agents API runtimes.
+	checkPlainRead := func(status int) {
+		t.Helper()
+		for _, handler := range []http.HandlerFunc{testHandler.GetSkill, testHandler.ListSkillFiles} {
+			req := withURLParam(newRequest("GET", "/?include=content", nil), "id", ids[0])
+			req.Header.Set("Authorization", "Bearer "+tokenA)
+			protected := middleware.Auth(testHandler.Queries, nil, nil)(handler)
+			testutil.Call(t, protected.ServeHTTP, req).Want(status)
+		}
+	}
+	checkPlainRead(http.StatusOK)
+	dbfx.Exec(t, "UPDATE agent_runtime SET provider=$1 WHERE id=$2", agentsAPIProviderID, runtimeID)
+	checkPlainRead(http.StatusBadRequest)
+
 	chat := dbfx.ChatSession(t, agentA)
 	next := dbfx.Task(t, agentA, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chat, "status": "running"})
 	nextToken := mint(agentA, next)

@@ -2772,7 +2772,10 @@ func (h *Handler) readSkill(w http.ResponseWriter, r *http.Request, filesOnly bo
 	if !ok {
 		return
 	}
-	taskRead := r.Header.Get("X-Actor-Source") == "task_token"
+	taskRead, ok := h.requiresBoundTaskSkill(w, r)
+	if !ok {
+		return
+	}
 	var skill db.Skill
 	if taskRead {
 		skill, ok = h.loadBoundTaskSkill(w, r, id)

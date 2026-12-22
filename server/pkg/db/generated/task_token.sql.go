@@ -111,3 +111,50 @@ func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (Get
 	)
 	return i, err
 }
+
+const recoverAgentsAPILeaderToken = `-- name: RecoverAgentsAPILeaderToken :execrows
+INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at)
+SELECT $1::text, t.id, t.agent_id, rt.workspace_id, rt.owner_id, tt.expires_at
+FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+JOIN squad s ON s.id = t.squad_id AND s.workspace_id = rt.workspace_id
+    AND s.leader_id = t.agent_id AND s.archived_at IS NULL
+JOIN cloud_agent_connection cc ON cc.workspace_id = rt.workspace_id AND cc.provider = rt.provider
+    AND cc.enabled AND cc.owner_id = rt.owner_id AND cc.revision = $2
+JOIN task_token tt ON tt.task_id = t.id AND tt.agent_id = t.agent_id
+    AND tt.workspace_id = rt.workspace_id AND tt.user_id = rt.owner_id
+WHERE rt.workspace_id = $3 AND rt.id = $4
+    AND t.id = $5 AND t.issue_id = $6
+    AND rt.daemon_id = $7 AND rt.provider = 'agents_api'
+    AND t.is_leader_task AND t.status = 'running' AND tt.expires_at > now()
+    AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = rt.workspace_id FOR KEY SHARE)
+ORDER BY tt.expires_at
+LIMIT 1
+`
+
+type RecoverAgentsAPILeaderTokenParams struct {
+	TokenHash   string      `json:"token_hash"`
+	Revision    int64       `json:"revision"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	DaemonID    pgtype.Text `json:"daemon_id"`
+}
+
+// Retain the original grant and expiry, and fence workspace deletion.
+func (q *Queries) RecoverAgentsAPILeaderToken(ctx context.Context, arg RecoverAgentsAPILeaderTokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recoverAgentsAPILeaderToken,
+		arg.TokenHash,
+		arg.Revision,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.TaskID,
+		arg.IssueID,
+		arg.DaemonID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

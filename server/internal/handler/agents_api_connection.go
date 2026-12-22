@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/agentsapiruntime"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const (
@@ -161,19 +163,24 @@ func (h *Handler) recoverAgentsAPILeaderToken(ctx context.Context, ws string, re
 	if err != nil {
 		return "", err
 	}
-	// Retain the original grant and expiry. A revoked grant, reassigned runtime,
-	// changed leader, or disabled connection cannot authorize delivery.
-	tag, err := h.DB.Exec(ctx, `INSERT INTO task_token(token_hash,task_id,agent_id,workspace_id,user_id,expires_at)
-                SELECT $1,t.id,t.agent_id,rt.workspace_id,rt.owner_id,tt.expires_at
-                FROM agent_task_queue t
-                JOIN agent_runtime rt ON rt.id=t.runtime_id
-                JOIN squad s ON s.id=t.squad_id AND s.workspace_id=rt.workspace_id AND s.leader_id=t.agent_id AND s.archived_at IS NULL
-                JOIN cloud_agent_connection cc ON cc.workspace_id=rt.workspace_id AND cc.provider=rt.provider AND cc.enabled AND cc.owner_id=rt.owner_id AND cc.revision=$7
-                JOIN task_token tt ON tt.task_id=t.id AND tt.agent_id=t.agent_id AND tt.workspace_id=rt.workspace_id AND tt.user_id=rt.owner_id
-                WHERE rt.workspace_id=$2 AND rt.id=$3 AND t.id=$4 AND t.issue_id=$5 AND rt.daemon_id=$6
-                AND rt.provider='agents_api' AND t.is_leader_task AND t.status='running' AND tt.expires_at>now()
-                ORDER BY tt.expires_at LIMIT 1`, auth.HashToken(token), ws, runtimeID, taskID, issueID, managedDaemonID(agentsapiruntime.Provider, ws), rev)
-	if err != nil || tag.RowsAffected() != 1 {
+	var grant db.RecoverAgentsAPILeaderTokenParams
+	if grant.WorkspaceID, err = util.ParseUUID(ws); err != nil {
+		return "", err
+	}
+	if grant.RuntimeID, err = util.ParseUUID(runtimeID); err != nil {
+		return "", err
+	}
+	if grant.TaskID, err = util.ParseUUID(taskID); err != nil {
+		return "", err
+	}
+	if grant.IssueID, err = util.ParseUUID(issueID); err != nil {
+		return "", err
+	}
+	grant.DaemonID = util.StrToText(managedDaemonID(agentsapiruntime.Provider, ws))
+	grant.Revision = rev
+	grant.TokenHash = auth.HashToken(token)
+	rows, err := h.Queries.RecoverAgentsAPILeaderToken(ctx, grant)
+	if err != nil || rows != 1 {
 		return "", err
 	}
 	return token, nil

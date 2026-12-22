@@ -143,7 +143,9 @@ vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],
 }));
 vi.mock("../../chat/components/use-chat-task-actions", () => ({
-  useChatTaskActions: () => ({
+  useChatTaskActions: (_sessionId: string, pendingTask: unknown) => ({
+    displayPendingTask: pendingTask,
+    nativeSteer: false,
     cancelChatTask: vi.fn(),
     handleSendQueuedTaskNow: vi.fn(),
     handleRemoveQueuedTask: vi.fn(),

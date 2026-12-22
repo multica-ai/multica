@@ -156,8 +156,6 @@
       "step_run_command": "Executar {{command}}",
       "step_edit_target": "Editar {{target}}"
     },
-    "quick_actions_edit": "Editar",
-    "quick_actions_send": "Enviar",
     "steer_receipt": {
       "waiting": "Aguardando o início do turno original.",
       "submitted": "Enviada. Aguardando confirmação do ContextDB Agents API.",
