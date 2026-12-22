@@ -106,14 +106,14 @@ function TooltipContent({
   // is still in the page theme. A theme's --tooltip-foreground is never
   // declared by `.dark`, so it reaches the text from either mode.
   //
-  // Instant phase skips the enter transition (`not-data-ending-style:data-[instant]:duration-0!`)
-  // without mutating `transition-duration` on an active exit (`data-ending-style`).
-  // Base UI 1.3's `useOpenChangeComplete` passes `treatAbortedAsFinished = false`:
-  // zeroing a CSS transition's duration mid-exit aborts the running `CSSTransition`
-  // with zero remaining animations, so `forceUnmount()` is never called and the
-  // popup stays stuck on screen (MUL-9998). Keeping `data-ending-style` on the
-  // scoped 100ms `opacity,scale,translate` transition lets enter/exit stay fully
-  // interruptible while guaranteeing every closing popup finishes and unmounts.
+  // Instant phase (`data-[instant]:duration-0!`) zeroes the transition duration
+  // instead of stripping transitions (`transition-none`). Base UI 1.3 sets
+  // `data-instant="delay"` both when opening in the delay group's instant phase
+  // and on frame 0 of closing when an adjacent tooltip takes over (`REASONS.none`),
+  // so adjacent rail/toolbar tooltips hand off cleanly in 0ms without two
+  // tooltips overlapping on screen, while normal hover enter/exit runs the
+  // scoped interruptible 100ms `opacity,scale,translate` transition (avoiding
+  // stray property transitions such as `scrollbar-color`).
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
@@ -127,7 +127,7 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "dark z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-tooltip bg-(--tooltip-fill) px-2.5 py-1 text-caption text-tooltip-foreground shadow-(--tooltip-elevation) transition-[opacity,scale,translate] duration-100 ease-ui-out data-ending-style:ease-ui-in has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95 data-[side=bottom]:data-starting-style:-translate-y-1 data-[side=bottom]:data-ending-style:-translate-y-1 data-[side=top]:data-starting-style:translate-y-1 data-[side=top]:data-ending-style:translate-y-1 data-[side=left]:data-starting-style:translate-x-1 data-[side=left]:data-ending-style:translate-x-1 data-[side=right]:data-starting-style:-translate-x-1 data-[side=right]:data-ending-style:-translate-x-1 data-[side=inline-start]:data-starting-style:translate-x-1 data-[side=inline-start]:data-ending-style:translate-x-1 data-[side=inline-end]:data-starting-style:-translate-x-1 data-[side=inline-end]:data-ending-style:-translate-x-1 not-data-ending-style:data-[instant]:duration-0! motion-reduce:transition-none",
+            "dark z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-tooltip bg-(--tooltip-fill) px-2.5 py-1 text-caption text-tooltip-foreground shadow-(--tooltip-elevation) transition-[opacity,scale,translate] duration-100 ease-ui-out data-ending-style:ease-ui-in has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95 data-[side=bottom]:data-starting-style:-translate-y-1 data-[side=bottom]:data-ending-style:-translate-y-1 data-[side=top]:data-starting-style:translate-y-1 data-[side=top]:data-ending-style:translate-y-1 data-[side=left]:data-starting-style:translate-x-1 data-[side=left]:data-ending-style:translate-x-1 data-[side=right]:data-starting-style:-translate-x-1 data-[side=right]:data-ending-style:-translate-x-1 data-[side=inline-start]:data-starting-style:translate-x-1 data-[side=inline-start]:data-ending-style:translate-x-1 data-[side=inline-end]:data-starting-style:-translate-x-1 data-[side=inline-end]:data-ending-style:-translate-x-1 data-[instant]:duration-0! motion-reduce:transition-none",
             className
           )}
           {...props}

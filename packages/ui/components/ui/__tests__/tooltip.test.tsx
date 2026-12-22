@@ -19,10 +19,9 @@ describe("TooltipContent", () => {
     return (popup?.getAttribute("class") ?? "").split(/\s+/);
   }
 
-  it("zeroes enter transition duration on instant tooltips without aborting active exits", () => {
+  it("zeroes transition duration on instant tooltips instead of removing transitions", () => {
     const classes = popupClasses();
-    expect(classes).toContain("not-data-ending-style:data-[instant]:duration-0!");
-    expect(classes).not.toContain("data-[instant]:duration-0!");
+    expect(classes).toContain("data-[instant]:duration-0!");
     expect(classes.filter((c) => c.startsWith("data-[instant]:transition-"))).toEqual([]);
     expect(classes.filter((c) => c.startsWith("data-[instant]:animate-"))).toEqual([]);
   });
