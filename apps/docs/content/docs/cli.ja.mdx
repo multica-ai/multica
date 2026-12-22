@@ -160,7 +160,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
 
-`issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、issue、親コメント、内容、添付ファイルから冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
+`issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、タスク、親コメント、内容、`--steer` と `--steer-active` の指定、添付ファイルのパスと内容から冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
 
 人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--parent` は `issue comment add` と同じです。質問がそのスレッドへの返信になるため、エージェントはそこでターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
 
@@ -576,7 +576,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `create/update/edit` | ドキュメントの作成、タイトルや本文全体の置き換え、引用したテキストの置き換え。`edit` は revision 不要で、ほかの人が編集中でも安全 | `create`: `--title`、`--folder`、`--visibility`（`workspace` または `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`: `--base-revision`（必須、`doc get` の値）；`edit`: `--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
 | | `move <doc-id>` | ドキュメントをフォルダまたは最上位に移動、あるいは公開範囲を変更 | `--folder`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
 | | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
-| | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
+| | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う。文書全体への親コメントでは、表の `QUOTE` は `-`、JSON の `anchor_quote` は空になります。 | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `list`: `--scope`（`workspace`、`private`、`all`）；`create`: `--title`、`--parent`、`--visibility`（`workspace` または `private`）；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
 | `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
