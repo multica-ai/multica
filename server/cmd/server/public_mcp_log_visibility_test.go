@@ -152,10 +152,33 @@ func TestPublicMCPLogDetailsFollowCurrentAccess(t *testing.T) {
 		t.Errorf("own log after losing access and deletion: %+v", l)
 	}
 
+	// A name that matches several projects fails with a list of them, which no
+	// single target covers: the log keeps the name typed, not the list.
+	for _, title := range []string{"Merger north", "Merger south"} {
+		id := fx.Project(t, title, dbfx.Cols{"visibility": "private"})
+		fx.InsertNoID(t, "project_member", dbfx.Cols{
+			"workspace_id": fx.WorkspaceID, "project_id": id, "user_id": alice, "added_by": fx.UserID,
+		}, "project_id = $1 AND user_id = $2", id, alice)
+	}
+	ambiguous := call("get_project_context", map[string]any{"project": "merger"})
+	var recorded string
+	if err := testPool.QueryRow(t.Context(), `SELECT error_message FROM mcp_call_log WHERE id = $1`, ambiguous.ID).Scan(&recorded); err != nil || !strings.Contains(recorded, "Merger north") {
+		t.Fatalf("recorded error %q (%v), want the matching projects", recorded, err)
+	}
+	fx.Exec(t, `DELETE FROM project_member WHERE workspace_id = $1 AND user_id = $2`, fx.WorkspaceID, alice)
+	for name, l := range map[string]handler.MCPCallLogResponse{"member": ambiguous, "former member": latest(alice, "me")} {
+		if l.Status != "error" || l.Summary != "merger" || l.ErrorMessage != "" {
+			t.Errorf("own log of an ambiguous project name as a %s: %+v", name, l)
+		}
+	}
+	if l := call("get_project_context", map[string]any{"project": "nowhere"}); !strings.Contains(l.ErrorMessage, "not found") {
+		t.Errorf("own log of an unknown project name: %+v", l)
+	}
+
 	// A call without a target keeps its error for the caller. Others see the
 	// failed call but not the text, which counts the caller's private docs.
-	own := call("list_docs", map[string]any{"scope": "private", "offset": 99})
-	if own.Status != "error" || !strings.Contains(own.ErrorMessage, "1 docs") {
+	own := call("list_docs", map[string]any{"scope": "private", "offset": 99, "idempotency_key": "k-2"})
+	if own.Status != "error" || !strings.Contains(own.ErrorMessage, "1 docs") || own.IdempotencyKey != "k-2" {
 		t.Errorf("own list_docs log: %+v", own)
 	}
 	if l := latest(fx.UserID, "workspace"); l.ID != own.ID || l.Status != "error" || l.ErrorMessage != "" || l.IdempotencyKey != "" {

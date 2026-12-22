@@ -2,10 +2,12 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/publicmcp"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -135,6 +137,11 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 				show = visibleProjects[id]
 			} else {
 				show = own
+				// The one unresolved call whose error is not just about what
+				// its caller typed: it lists the projects that matched then.
+				if strings.HasPrefix(row.ErrorMessage, publicmcp.AmbiguousProjectError) {
+					logs[i].ErrorMessage = ""
+				}
 			}
 		case "issue":
 			// A resolved issue is checked through IssueID below.

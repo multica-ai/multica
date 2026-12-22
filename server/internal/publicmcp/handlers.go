@@ -393,6 +393,11 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 
 var docMentionPattern = regexp.MustCompile(`mention://doc/([0-9a-fA-F-]{36})`)
 
+// AmbiguousProjectError starts the error for a project name that matches more
+// than one project. The rest of the text lists those projects, so readers of
+// call logs use it to recognize error text that names projects.
+const AmbiguousProjectError = "multiple projects match"
+
 func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	selector := strings.TrimSpace(stringArg(args, "project"))
 	if selector == "" {
@@ -430,7 +435,7 @@ func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, 
 			for _, m := range matches {
 				names = append(names, fmt.Sprintf("%s (%s)", stringVal(m["title"]), stringVal(m["id"])))
 			}
-			return nil, fmt.Errorf("multiple projects match %q: %s", selector, strings.Join(names, ", "))
+			return nil, fmt.Errorf(AmbiguousProjectError+" %q: %s", selector, strings.Join(names, ", "))
 		}
 		projectID = stringVal(matches[0]["id"])
 		if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/projects/"+url.PathEscape(projectID), ws.ID, nil, nil, &project); err != nil {
