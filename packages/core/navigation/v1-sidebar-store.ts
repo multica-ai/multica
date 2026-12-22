@@ -24,7 +24,6 @@ export type V1SidebarAgentEntry =
       kind: "squad";
       key: `squad:${string}`;
       squad: Squad;
-      pinned: boolean;
       active: boolean;
       running: boolean;
       recentAt: number;
@@ -34,7 +33,6 @@ export type V1SidebarAgentEntry =
       key: `agent:${string}`;
       agent: Agent;
       presence: AgentPresenceDetail | undefined;
-      pinned: boolean;
       active: boolean;
       running: boolean;
       stuck: boolean;
@@ -43,15 +41,14 @@ export type V1SidebarAgentEntry =
 
 export interface V1SidebarProjectEntry {
   project: Project;
-  pinned: boolean;
   active: boolean;
 }
 
 export interface V1WorkspaceSidebarPrefs {
-  pinnedAgentKeys: V1AgentEntryKey[];
+  agentOrder: V1AgentEntryKey[];
   hiddenAgentKeys: V1AgentEntryKey[];
   agentLimit: number;
-  pinnedProjectIds: string[];
+  projectOrder: string[];
   hiddenProjectIds: string[];
   projectLimit: number;
   agentsCollapsed: boolean;
@@ -60,10 +57,10 @@ export interface V1WorkspaceSidebarPrefs {
 }
 
 export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
-  pinnedAgentKeys: [],
+  agentOrder: [],
   hiddenAgentKeys: [],
   agentLimit: V1_DEFAULT_AGENT_LIMIT,
-  pinnedProjectIds: [],
+  projectOrder: [],
   hiddenProjectIds: [],
   projectLimit: V1_DEFAULT_PROJECT_LIMIT,
   agentsCollapsed: false,
@@ -75,10 +72,10 @@ interface V1SidebarState {
   byWorkspace: Record<string, V1WorkspaceSidebarPrefs>;
   /** Session-only return target for "Back to workspace" from Settings. */
   lastWorkspacePath: Record<string, string>;
-  togglePinAgent: (wsId: string, key: V1AgentEntryKey) => void;
+  reorderAgents: (wsId: string, orderedKeys: V1AgentEntryKey[]) => void;
   toggleHideAgent: (wsId: string, key: V1AgentEntryKey) => void;
   setAgentLimit: (wsId: string, limit: number) => void;
-  togglePinProject: (wsId: string, projectId: string) => void;
+  reorderProjects: (wsId: string, orderedIds: string[]) => void;
   toggleHideProject: (wsId: string, projectId: string) => void;
   setProjectLimit: (wsId: string, limit: number) => void;
   setSectionCollapsed: (
@@ -95,7 +92,21 @@ function getPrefs(
   byWorkspace: Record<string, V1WorkspaceSidebarPrefs>,
   wsId: string,
 ): V1WorkspaceSidebarPrefs {
-  return byWorkspace[wsId] ?? DEFAULT_V1_SIDEBAR_PREFS;
+  const raw = byWorkspace[wsId] as
+    | (Partial<V1WorkspaceSidebarPrefs> & {
+        pinnedAgentKeys?: V1AgentEntryKey[];
+        pinnedProjectIds?: string[];
+      })
+    | undefined;
+  if (!raw) return DEFAULT_V1_SIDEBAR_PREFS;
+  return {
+    ...DEFAULT_V1_SIDEBAR_PREFS,
+    ...raw,
+    agentOrder: raw.agentOrder ?? raw.pinnedAgentKeys ?? [],
+    projectOrder: raw.projectOrder ?? raw.pinnedProjectIds ?? [],
+    hiddenAgentKeys: raw.hiddenAgentKeys ?? [],
+    hiddenProjectIds: raw.hiddenProjectIds ?? [],
+  };
 }
 
 function updatePrefs(
@@ -117,19 +128,24 @@ export const useV1SidebarStore = create<V1SidebarState>()(
     (set) => ({
       byWorkspace: {},
       lastWorkspacePath: {},
-      togglePinAgent: (wsId, key) =>
+      reorderAgents: (wsId, orderedKeys) =>
         set((state) =>
           updatePrefs(state, wsId, (prev) => {
-            const exists = prev.pinnedAgentKeys.includes(key);
-            return {
-              ...prev,
-              pinnedAgentKeys: exists
-                ? prev.pinnedAgentKeys.filter((k) => k !== key)
-                : [...prev.pinnedAgentKeys, key],
-              hiddenAgentKeys: exists
-                ? prev.hiddenAgentKeys
-                : prev.hiddenAgentKeys.filter((k) => k !== key),
-            };
+            const seen = new Set<V1AgentEntryKey>();
+            const nextOrder: V1AgentEntryKey[] = [];
+            for (const key of orderedKeys) {
+              if (!seen.has(key)) {
+                seen.add(key);
+                nextOrder.push(key);
+              }
+            }
+            for (const key of prev.agentOrder) {
+              if (!seen.has(key)) {
+                seen.add(key);
+                nextOrder.push(key);
+              }
+            }
+            return { ...prev, agentOrder: nextOrder };
           }),
         ),
       toggleHideAgent: (wsId, key) =>
@@ -141,9 +157,9 @@ export const useV1SidebarStore = create<V1SidebarState>()(
               hiddenAgentKeys: exists
                 ? prev.hiddenAgentKeys.filter((k) => k !== key)
                 : [...prev.hiddenAgentKeys, key],
-              pinnedAgentKeys: exists
-                ? prev.pinnedAgentKeys
-                : prev.pinnedAgentKeys.filter((k) => k !== key),
+              agentOrder: exists
+                ? prev.agentOrder
+                : prev.agentOrder.filter((k) => k !== key),
             };
           }),
         ),
@@ -154,19 +170,24 @@ export const useV1SidebarStore = create<V1SidebarState>()(
             agentLimit: Math.max(1, Math.min(20, Math.round(limit))),
           })),
         ),
-      togglePinProject: (wsId, projectId) =>
+      reorderProjects: (wsId, orderedIds) =>
         set((state) =>
           updatePrefs(state, wsId, (prev) => {
-            const exists = prev.pinnedProjectIds.includes(projectId);
-            return {
-              ...prev,
-              pinnedProjectIds: exists
-                ? prev.pinnedProjectIds.filter((id) => id !== projectId)
-                : [...prev.pinnedProjectIds, projectId],
-              hiddenProjectIds: exists
-                ? prev.hiddenProjectIds
-                : prev.hiddenProjectIds.filter((id) => id !== projectId),
-            };
+            const seen = new Set<string>();
+            const nextOrder: string[] = [];
+            for (const id of orderedIds) {
+              if (!seen.has(id)) {
+                seen.add(id);
+                nextOrder.push(id);
+              }
+            }
+            for (const id of prev.projectOrder) {
+              if (!seen.has(id)) {
+                seen.add(id);
+                nextOrder.push(id);
+              }
+            }
+            return { ...prev, projectOrder: nextOrder };
           }),
         ),
       toggleHideProject: (wsId, projectId) =>
@@ -178,9 +199,9 @@ export const useV1SidebarStore = create<V1SidebarState>()(
               hiddenProjectIds: exists
                 ? prev.hiddenProjectIds.filter((id) => id !== projectId)
                 : [...prev.hiddenProjectIds, projectId],
-              pinnedProjectIds: exists
-                ? prev.pinnedProjectIds
-                : prev.pinnedProjectIds.filter((id) => id !== projectId),
+              projectOrder: exists
+                ? prev.projectOrder
+                : prev.projectOrder.filter((id) => id !== projectId),
             };
           }),
         ),
@@ -203,7 +224,7 @@ export const useV1SidebarStore = create<V1SidebarState>()(
         set((state) =>
           updatePrefs(state, wsId, (prev) => ({
             ...prev,
-            pinnedAgentKeys: [],
+            agentOrder: [],
             hiddenAgentKeys: [],
             agentLimit: V1_DEFAULT_AGENT_LIMIT,
           })),
@@ -212,7 +233,7 @@ export const useV1SidebarStore = create<V1SidebarState>()(
         set((state) =>
           updatePrefs(state, wsId, (prev) => ({
             ...prev,
-            pinnedProjectIds: [],
+            projectOrder: [],
             hiddenProjectIds: [],
             projectLimit: V1_DEFAULT_PROJECT_LIMIT,
           })),
@@ -280,8 +301,8 @@ function parseTimestamp(value: string | null | undefined): number {
 
 /**
  * Resolves the curated list of Agents (with live Squads merged in) for the
- * single V1 sidebar. Pinned items always appear first (never truncated by
- * `limit`), followed by active/recent entries up to `limit`, and the currently
+ * single V1 sidebar. User-ordered items appear first in their dragged order,
+ * followed by remaining active/recent entries up to `agentLimit`; the currently
  * open item stays visible while selected so navigation never loses highlight.
  */
 export function resolveV1SidebarAgents(input: {
@@ -296,9 +317,11 @@ export function resolveV1SidebarAgents(input: {
   totalCount: number;
 } {
   const { agents, squads, sessions, byAgent, activeKey, prefs } = input;
-  const pinnedOrder = new Map<V1AgentEntryKey, number>();
-  prefs.pinnedAgentKeys.forEach((key, index) => pinnedOrder.set(key, index));
-  const hiddenSet = new Set<V1AgentEntryKey>(prefs.hiddenAgentKeys);
+  const legacyOrder = (prefs as { pinnedAgentKeys?: V1AgentEntryKey[] }).pinnedAgentKeys;
+  const rawOrder = prefs.agentOrder ?? legacyOrder ?? [];
+  const customOrder = new Map<V1AgentEntryKey, number>();
+  rawOrder.forEach((key, index) => customOrder.set(key, index));
+  const hiddenSet = new Set<V1AgentEntryKey>(prefs.hiddenAgentKeys ?? []);
 
   const latestChatByAgent = new Map<string, number>();
   for (const session of sessions) {
@@ -326,7 +349,6 @@ export function resolveV1SidebarAgents(input: {
       kind: "squad",
       key,
       squad,
-      pinned: pinnedOrder.has(key),
       active: key === activeKey,
       running: leaderPresence?.workload === "working",
       recentAt,
@@ -346,7 +368,6 @@ export function resolveV1SidebarAgents(input: {
       key,
       agent,
       presence,
-      pinned: pinnedOrder.has(key),
       active: key === activeKey,
       running: presence?.workload === "working",
       stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
@@ -354,12 +375,12 @@ export function resolveV1SidebarAgents(input: {
     });
   }
 
-  const pinned = entries
-    .filter((entry) => entry.pinned)
-    .sort((a, b) => (pinnedOrder.get(a.key) ?? 0) - (pinnedOrder.get(b.key) ?? 0));
+  const ordered = entries
+    .filter((entry) => customOrder.has(entry.key))
+    .sort((a, b) => (customOrder.get(a.key) ?? 0) - (customOrder.get(b.key) ?? 0));
 
-  const unpinned = entries
-    .filter((entry) => !entry.pinned)
+  const unordered = entries
+    .filter((entry) => !customOrder.has(entry.key))
     .sort((a, b) => {
       if (a.running !== b.running) return a.running ? -1 : 1;
       if (a.recentAt !== b.recentAt) return b.recentAt - a.recentAt;
@@ -368,8 +389,7 @@ export function resolveV1SidebarAgents(input: {
       return aName.localeCompare(bName);
     });
 
-  const remainingSlots = Math.max(0, prefs.agentLimit - pinned.length);
-  const visible = [...pinned, ...unpinned.slice(0, remainingSlots)];
+  const visible = [...ordered, ...unordered].slice(0, prefs.agentLimit);
 
   if (activeKey && !visible.some((entry) => entry.key === activeKey)) {
     const activeEntry = entries.find((entry) => entry.key === activeKey);
@@ -381,8 +401,9 @@ export function resolveV1SidebarAgents(input: {
 
 /**
  * Resolves the curated list of Projects for the single V1 sidebar.
- * Pinned projects appear first, followed by remaining active projects up to
- * `projectLimit`; an open project stays visible while active.
+ * User-ordered projects appear first in their dragged order, followed by
+ * remaining active projects up to `projectLimit`; an open project stays visible
+ * while active.
  */
 export function resolveV1SidebarProjects(input: {
   projects: readonly Project[];
@@ -393,9 +414,11 @@ export function resolveV1SidebarProjects(input: {
   totalCount: number;
 } {
   const { projects, activeProjectId, prefs } = input;
-  const pinnedOrder = new Map<string, number>();
-  prefs.pinnedProjectIds.forEach((id, index) => pinnedOrder.set(id, index));
-  const hiddenSet = new Set<string>(prefs.hiddenProjectIds);
+  const legacyOrder = (prefs as { pinnedProjectIds?: string[] }).pinnedProjectIds;
+  const rawOrder = prefs.projectOrder ?? legacyOrder ?? [];
+  const customOrder = new Map<string, number>();
+  rawOrder.forEach((id, index) => customOrder.set(id, index));
+  const hiddenSet = new Set<string>(prefs.hiddenProjectIds ?? []);
 
   const live = projects.filter((p) => !p.archived_at);
   const totalCount = live.length;
@@ -404,20 +427,19 @@ export function resolveV1SidebarProjects(input: {
     (project) => !hiddenSet.has(project.id) || project.id === activeProjectId,
   );
 
-  const pinned = eligible
-    .filter((p) => pinnedOrder.has(p.id))
-    .sort((a, b) => (pinnedOrder.get(a.id) ?? 0) - (pinnedOrder.get(b.id) ?? 0));
+  const ordered = eligible
+    .filter((p) => customOrder.has(p.id))
+    .sort((a, b) => (customOrder.get(a.id) ?? 0) - (customOrder.get(b.id) ?? 0));
 
-  const unpinned = eligible
-    .filter((p) => !pinnedOrder.has(p.id))
+  const unordered = eligible
+    .filter((p) => !customOrder.has(p.id))
     .sort((a, b) => {
       const diff = parseTimestamp(b.updated_at) - parseTimestamp(a.updated_at);
       if (diff !== 0) return diff;
       return a.title.localeCompare(b.title);
     });
 
-  const remainingSlots = Math.max(0, prefs.projectLimit - pinned.length);
-  const chosen = [...pinned, ...unpinned.slice(0, remainingSlots)];
+  const chosen = [...ordered, ...unordered].slice(0, prefs.projectLimit);
 
   if (activeProjectId && !chosen.some((p) => p.id === activeProjectId)) {
     const activeProject = live.find((p) => p.id === activeProjectId);
@@ -427,7 +449,6 @@ export function resolveV1SidebarProjects(input: {
   return {
     visible: chosen.map((project) => ({
       project,
-      pinned: pinnedOrder.has(project.id),
       active: project.id === activeProjectId,
     })),
     totalCount,

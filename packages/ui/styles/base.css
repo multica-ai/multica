@@ -519,7 +519,7 @@ html[data-dnd-dragging="true"] * {
   background-color: var(--sidebar-border);
 }
 
-[data-sidebar-resizing="true"] [data-slot="space-panel-resize"]::after {
+[data-slot="space-panel-resize"][data-resizing="true"]::after {
   background-color: color-mix(in oklab, var(--ring) 60%, transparent);
 }
 

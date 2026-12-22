@@ -477,7 +477,16 @@ function Sidebar({
   )
 }
 
-function SidebarToggleIcon({ open }: { open: boolean }) {
+function SidebarToggleIcon({
+  open,
+  side = "left",
+  className,
+}: {
+  open: boolean
+  side?: "left" | "right"
+  className?: string
+}) {
+  const isRight = side === "right"
   return (
     <svg
       aria-hidden="true"
@@ -487,13 +496,13 @@ function SidebarToggleIcon({ open }: { open: boolean }) {
       strokeWidth={ICON_STROKE_WIDTH}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="size-4"
+      className={cn("size-4", className)}
     >
-      {/* Outer squircle frame matching Multica's PanelLeft geometry */}
+      {/* Outer squircle frame matching Multica's PanelLeft / PanelRight geometry */}
       <path d="M2.75 9.5 C2.75 6.5 2.75 5.26 3.63 4.38 C4.51 3.5 5.75 3.5 8.75 3.5 L15.25 3.5 C18.25 3.5 19.49 3.5 20.37 4.38 C21.25 5.26 21.25 6.5 21.25 9.5 L21.25 14.5 C21.25 17.5 21.25 18.74 20.37 19.62 C19.49 20.5 18.25 20.5 15.25 20.5 L8.75 20.5 C5.75 20.5 4.51 20.5 3.63 19.62 C2.75 18.74 2.75 17.5 2.75 14.5 Z" />
-      {/* Permanent slim left rail bar (resting silhouette when collapsed) */}
+      {/* Permanent slim rail bar (resting silhouette when collapsed) */}
       <rect
-        x="5.5"
+        x={isRight ? 16.75 : 5.5}
         y="6.25"
         width="1.75"
         height="11.5"
@@ -503,7 +512,7 @@ function SidebarToggleIcon({ open }: { open: boolean }) {
       />
       {/* Seamless width extension that expands into a solid sidebar block when open */}
       <rect
-        x="6.25"
+        x={isRight ? 14 : 6.25}
         y="6.25"
         width="3.75"
         height="11.5"
@@ -511,7 +520,8 @@ function SidebarToggleIcon({ open }: { open: boolean }) {
         fill="currentColor"
         stroke="none"
         className={cn(
-          "origin-[6.25px_12px] transition-[scale,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
+          isRight ? "origin-[17.75px_12px]" : "origin-[6.25px_12px]",
+          "transition-[scale,opacity] duration-200 ease-ui-out motion-reduce:transition-none",
           open ? "scale-x-100 opacity-100" : "scale-x-0 opacity-0",
         )}
       />
@@ -1128,6 +1138,7 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarSeparator,
+  SidebarToggleIcon,
   SidebarTrigger,
   clampDocsTreeWidth,
   clampListColumnWidth,

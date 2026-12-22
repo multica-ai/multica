@@ -17,6 +17,7 @@ const navState = vi.hoisted(() => ({
   stuckCount: 0,
   inboxUnread: 0,
   quotaTone: "none" as "none" | "healthy" | "warning",
+  globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -204,6 +205,31 @@ vi.mock("../docs/components/doc-tree", () => ({
   DocTree: () => <div data-testid="compact-doc-tree">DocTree</div>,
 }));
 
+vi.mock("../issues/actions", () => ({
+  IssueContextMenuProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("./panels/pinned-section", () => ({
+  usePanelPins: () => ({
+    visible: navState.globalPins,
+    displayed: navState.globalPins,
+    expanded: false,
+    limit: 5,
+    isActivePinnedRoute: false,
+    isPinActive: () => false,
+    setExpanded: vi.fn(),
+    setLocalPinned: vi.fn(),
+    isDraggingRef: { current: false },
+    viewPins: [],
+  }),
+  PinnedSection: ({ pins }: { pins: { visible: Array<{ id: string }> } }) =>
+    pins.visible.length > 0 ? (
+      <section data-pinned-section="" aria-label="Pinned">
+        Pinned items ({pins.visible.length})
+      </section>
+    ) : null,
+}));
+
 vi.mock("../navigation", () => ({
   useNavigation: () => ({
     pathname: navState.pathname,
@@ -315,7 +341,33 @@ describe("V1Sidebar", () => {
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
     navState.quotaTone = "none";
+    navState.globalPins = [];
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+  });
+
+  it("renders global Pinned section above Agents when pins exist and hides it when empty", async () => {
+    const emptyRender = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(emptyRender.container.querySelector("[data-pinned-section]")).toBeNull();
+    emptyRender.unmount();
+
+    navState.globalPins = [{ id: "pin-1", item_type: "issue", item_id: "iss-1" }];
+    const { container } = renderV1Sidebar();
+    await screen.findByText("JSquad");
+
+    const scrollSections = Array.from(container.querySelectorAll("nav section")).map((el) =>
+      el.getAttribute("aria-label"),
+    );
+    expect(scrollSections).toEqual(["Pinned", "Agents", "Projects"]);
+  });
+
+  it("supports drag-to-reorder on Agents and Projects without redundant per-group pin buttons", async () => {
+    const { container } = renderV1Sidebar();
+    const jsquadRow = (await screen.findByText("JSquad")).closest("li");
+    const projectRow = screen.getByText("Multica 1.0").closest("li");
+    expect(jsquadRow).toHaveAttribute("aria-roledescription", "sortable");
+    expect(projectRow).toHaveAttribute("aria-roledescription", "sortable");
+    expect(container.querySelector('button[aria-label*="Pin to sidebar"]')).toBeNull();
   });
 
   it("renders Agents (with Squads merged) above Projects in scroll nav and pins Workbench outside scroll nav (2B)", async () => {

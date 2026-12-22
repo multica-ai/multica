@@ -86,6 +86,7 @@ export function PanelResizeHandle({
       const liveConsumers = wrapper
         ? Array.from(wrapper.querySelectorAll<HTMLElement>("[data-sidebar-resize-consumer]"))
         : [];
+      handle.setAttribute("data-resizing", "true");
       document.documentElement.setAttribute("data-sidebar-resizing", "true");
 
       const finish = (mode: "commit" | "cancel") => {
@@ -93,6 +94,7 @@ export function PanelResizeHandle({
         document.removeEventListener("pointerup", onUp);
         document.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onBlur);
+        handle.removeAttribute("data-resizing");
         document.documentElement.removeAttribute("data-sidebar-resizing");
         if (mode === "commit" && draggedRef.current) commit(latestWidth);
         panel.style.removeProperty(variable);
