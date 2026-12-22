@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
@@ -447,12 +447,15 @@ describe("V1Sidebar", () => {
     navState.pathname = "/acme/chat";
     navState.searchParams = new URLSearchParams(`${intent}=ag-1`);
     const { container } = renderV1Sidebar();
-    const expanded = (await screen.findByText("Lambda")).closest("a");
-    const rail = container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Lambda"]');
-    for (const link of [expanded, rail]) {
-      expect(link).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
-      expect(link).toHaveAttribute("aria-current", "page");
-    }
+    // The agent can appear before the session query resolves.
+    await waitFor(() => {
+      const expanded = screen.getByText("Lambda").closest("a");
+      const rail = container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Lambda"]');
+      for (const link of [expanded, rail]) {
+        expect(link).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+        expect(link).toHaveAttribute("aria-current", "page");
+      }
+    });
   });
 
   it("highlights only the active squad when viewing a squad route", async () => {
