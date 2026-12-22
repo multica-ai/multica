@@ -30,6 +30,10 @@ import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
 import { failureReasonKey } from "@/lib/failure-reason-label";
 import type { QueuedChatMessage } from "@/lib/chat-queued-messages";
 import { formatElapsedMs, formatMessageTime } from "@/lib/format-elapsed";
+import {
+  isPendingChatTurnVisible,
+  shouldShowChatEmptyState,
+} from "@/lib/project-chat";
 import { cn } from "@/lib/utils";
 import { useChatSelectStore } from "@/data/chat-select-store";
 import { useChatMessageLongPress } from "./message-long-press";
@@ -128,7 +132,22 @@ export function ChatMessageList({
     [messages],
   );
 
-  if (loading && messages.length === 0) {
+  // Show the live trace + status line until the persisted assistant
+  // message lands. Once chat:done writes the assistant row, AssistantRow's
+  // own timeline (read from the same cache entry) owns the render — no
+  // double-rendering. Evaluate BEFORE the empty-state guard so a kickoff turn
+  // (whose hidden prompt yields zero visible messages) or queued follow-ups
+  // still render live status and queued rows instead of hiding behind emptyState.
+  const showLiveSection = isPendingChatTurnVisible(messages, pendingTask);
+  const showLiveTimeline =
+    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
+  const showEmpty = shouldShowChatEmptyState({
+    visibleMessages: messages,
+    pendingTask,
+    queuedCount: queuedMessages.length,
+  });
+
+  if (loading && showEmpty) {
     return (
       <View className="flex-1 items-center justify-center">
         <ActivityIndicator />
@@ -136,7 +155,7 @@ export function ChatMessageList({
     );
   }
 
-  if (messages.length === 0) {
+  if (showEmpty) {
     if (emptyState) {
       return <>{emptyState}</>;
     }
@@ -150,20 +169,6 @@ export function ChatMessageList({
       />
     );
   }
-
-  // Show the live trace + status line until the persisted assistant
-  // message lands. Once chat:done writes the assistant row, AssistantRow's
-  // own timeline (read from the same cache entry) owns the render — no
-  // double-rendering.
-  const pendingTaskId = pendingTask?.task_id ?? null;
-  const pendingAlreadyPersisted =
-    !!pendingTaskId &&
-    messages.some(
-      (m) => m.role === "assistant" && m.task_id === pendingTaskId,
-    );
-  const showLiveSection = !!pendingTaskId && !pendingAlreadyPersisted;
-  const showLiveTimeline =
-    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
 
   return (
     // Outer Pressable owns the "tap anywhere outside the selected bubble

@@ -1,5 +1,11 @@
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags/keys";
-import type { ChatQueuedTask, Project, Workspace } from "@multica/core/types";
+import type {
+  ChatMessage,
+  ChatPendingTask,
+  ChatQueuedTask,
+  Project,
+  Workspace,
+} from "@multica/core/types";
 
 export interface ProjectChatAccessContext {
   workbenchEnabled: boolean;
@@ -56,6 +62,51 @@ export function isProjectUserQueuedTask(task: ChatQueuedTask): boolean {
       !task.wakeup_id &&
       (!task.message_kind || task.message_kind === "message"),
   );
+}
+
+export function isPendingChatTurnVisible(
+  messages: ChatMessage[],
+  pendingTask: ChatPendingTask | null | undefined,
+): boolean {
+  const pendingTaskId = pendingTask?.task_id ?? null;
+  if (!pendingTaskId) return false;
+  return !messages.some(
+    (m) => m.role === "assistant" && m.task_id === pendingTaskId,
+  );
+}
+
+export function shouldShowChatEmptyState(params: {
+  visibleMessages: ChatMessage[];
+  pendingTask: ChatPendingTask | null | undefined;
+  queuedCount: number;
+}): boolean {
+  if (params.visibleMessages.length > 0) return false;
+  if (params.queuedCount > 0) return false;
+  return !isPendingChatTurnVisible(params.visibleMessages, params.pendingTask);
+}
+
+export function hasPendingProjectChatInput(
+  pendingTask: ChatPendingTask | null | undefined,
+): boolean {
+  return Boolean(
+    pendingTask?.task_id || (pendingTask?.queued_tasks?.length ?? 0) > 0,
+  );
+}
+
+/**
+ * Swapping to a Lead Agent without a bound runtime causes the server to cancel
+ * queued user follow-ups, detach attachments, and move them into web-only
+ * `chat_draft_restore` rows. Block that swap on mobile whenever a turn is in
+ * flight, queued, or not yet loaded so user text and attachments cannot vanish.
+ */
+export function isLeadSwapToUnboundBlocked(params: {
+  targetRuntimeBound: boolean;
+  pendingTask: ChatPendingTask | null | undefined;
+  pendingTaskLoaded: boolean;
+}): boolean {
+  if (params.targetRuntimeBound) return false;
+  if (!params.pendingTaskLoaded) return true;
+  return hasPendingProjectChatInput(params.pendingTask);
 }
 
 export function projectChatDraftKey(projectId: string): string {

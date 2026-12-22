@@ -63,12 +63,22 @@ vi.mock("@multica/core/workspace/queries", () => ({
 }));
 
 vi.mock("./project-workbench", () => ({
-  ProjectWorkbench: ({ project, isMobile }: { project: Project; isMobile?: boolean }) => (
+  ProjectWorkbench: ({
+    project,
+    isMobile,
+    menu,
+  }: {
+    project: Project;
+    isMobile?: boolean;
+    menu?: React.ReactNode;
+  }) => (
     <div
       data-testid="project-workbench"
       data-project-id={project.id}
       data-is-mobile={isMobile ? "true" : "false"}
-    />
+    >
+      {menu}
+    </div>
   ),
 }));
 
@@ -958,6 +968,33 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     const workbench = await screen.findByTestId("project-workbench");
     expect(workbench).toHaveAttribute("data-is-mobile", "true");
+
+    // Workbench menu retains access to Activity.
+    const activityItem = screen.getByRole("button", { name: "Activity" });
+    await userEvent.click(activityItem);
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
+  });
+
+  it("preserves ?tab=activity direct link for workbench owners on mobile and returns to chat", async () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail("?tab=activity");
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-activity-page")).toBeInTheDocument();
+
+    const backToChat = screen.getByTestId("project-activity-back-to-chat");
+    await userEvent.click(backToChat);
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1");
   });
 
   it("keeps standard shared project view on mobile for a non-owner member", () => {

@@ -80,6 +80,8 @@
     "starter_plan": "Review this project's goals and suggest next steps",
     "starter_review": "Summarize current progress and blockers across issues",
     "swap_failed": "Failed to switch Lead Agent",
+    "swap_blocked_title": "Cannot switch Lead Agent yet",
+    "swap_blocked_unbound_pending": "This agent has no runtime attached. Wait for or stop pending messages before switching so queued messages and attachments are not lost.",
     "activate_failed": "Failed to enable project chat"
   },
   "resources": {

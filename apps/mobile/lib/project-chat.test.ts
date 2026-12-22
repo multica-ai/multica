@@ -1,15 +1,38 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import type { ChatQueuedTask, Project } from "@multica/core/types";
+import { QueryClient } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  ChatMessage,
+  ChatPendingTask,
+  ChatQueuedTask,
+  Project,
+} from "@multica/core/types";
+
+const mockApi = vi.hoisted(() => ({
+  listChatMessages: vi.fn(),
+  getPendingChatTask: vi.fn(),
+}));
+
+vi.mock("@/data/api", () => ({ api: mockApi }));
+
 import {
   canActivateProjectChat,
   canUseProjectChat,
+  hasPendingProjectChatInput,
   hasProjectChat,
+  isLeadSwapToUnboundBlocked,
+  isPendingChatTurnVisible,
   isProjectChatOwner,
   isProjectUserQueuedTask,
   isProjectWorkbenchEnabled,
   projectChatDraftKey,
+  shouldShowChatEmptyState,
 } from "./project-chat";
+import {
+  chatMessagesOptions,
+  pendingChatTaskOptions,
+  syncChatSessionQueries,
+} from "@/data/queries/chat";
 
 function makeProject(over: Partial<Project> = {}): Project {
   return {
@@ -198,5 +221,179 @@ describe("project-chat helpers", () => {
 
   it("namespaces project chat drafts per project", () => {
     expect(projectChatDraftKey("proj-42")).toBe("project-workbench:proj-42");
+  });
+
+  it("hides empty state during kickoff or when queued follow-ups exist", () => {
+    const runningKickoff: ChatPendingTask = {
+      task_id: "task-kickoff",
+      status: "running",
+      supports_queue: true,
+    };
+
+    // Kickoff in flight with zero visible messages: must render live footer, not emptyState.
+    expect(isPendingChatTurnVisible([], runningKickoff)).toBe(true);
+    expect(
+      shouldShowChatEmptyState({
+        visibleMessages: [],
+        pendingTask: runningKickoff,
+        queuedCount: 0,
+      }),
+    ).toBe(false);
+
+    // Queued human follow-up during/after kickoff with zero visible messages: must stay visible.
+    expect(
+      shouldShowChatEmptyState({
+        visibleMessages: [],
+        pendingTask: {},
+        queuedCount: 1,
+      }),
+    ).toBe(false);
+
+    // Assistant reply already persisted for the pending task -> live section no longer active.
+    const persistedAssistant: ChatMessage = {
+      id: "msg-a1",
+      chat_session_id: "sess-1",
+      role: "assistant",
+      content: "Welcome!",
+      task_id: "task-kickoff",
+      created_at: "2026-12-22T00:00:00Z",
+    };
+    expect(isPendingChatTurnVisible([persistedAssistant], runningKickoff)).toBe(
+      false,
+    );
+
+    // Idle session with no visible messages, no running task, and no queued messages -> show empty state.
+    expect(
+      shouldShowChatEmptyState({
+        visibleMessages: [],
+        pendingTask: {},
+        queuedCount: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it("blocks swapping to an unbound Lead Agent whenever a turn is active, queued, or loading", () => {
+    const activeTurn: ChatPendingTask = {
+      task_id: "task-1",
+      status: "running",
+    };
+    const queuedOnly: ChatPendingTask = {
+      queued_tasks: [
+        {
+          task_id: "task-2",
+          status: "queued",
+          created_at: "2026-12-22T00:00:00Z",
+          message_id: "msg-2",
+          content: "Follow up with attachment",
+        },
+      ],
+    };
+
+    expect(hasPendingProjectChatInput(activeTurn)).toBe(true);
+    expect(hasPendingProjectChatInput(queuedOnly)).toBe(true);
+    expect(hasPendingProjectChatInput({})).toBe(false);
+
+    // Bound target is always allowed (server reassigns queued follow-ups).
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: true,
+        pendingTask: activeTurn,
+        pendingTaskLoaded: true,
+      }),
+    ).toBe(false);
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: true,
+        pendingTask: undefined,
+        pendingTaskLoaded: false,
+      }),
+    ).toBe(false);
+
+    // Unbound target is blocked while running, queued, or pending state is not yet loaded.
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: activeTurn,
+        pendingTaskLoaded: true,
+      }),
+    ).toBe(true);
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: queuedOnly,
+        pendingTaskLoaded: true,
+      }),
+    ).toBe(true);
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: undefined,
+        pendingTaskLoaded: false,
+      }),
+    ).toBe(true);
+
+    // Unbound target is allowed once idle and loaded (no queued input to lose).
+    expect(
+      isLeadSwapToUnboundBlocked({
+        targetRuntimeBound: false,
+        pendingTask: {},
+        pendingTaskLoaded: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("syncChatSessionQueries refetches staleTime:Infinity messages and pendingTask on re-entry", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const sessionId = "sess-resync";
+    const userMsg: ChatMessage = {
+      id: "msg-u1",
+      chat_session_id: sessionId,
+      role: "user",
+      content: "Status?",
+      task_id: "task-1",
+      created_at: "2026-12-22T00:00:00Z",
+    };
+    const replyMsg: ChatMessage = {
+      id: "msg-a1",
+      chat_session_id: sessionId,
+      role: "assistant",
+      content: "All green.",
+      task_id: "task-1",
+      created_at: "2026-12-22T00:00:05Z",
+    };
+
+    mockApi.listChatMessages
+      .mockReset()
+      .mockResolvedValueOnce([userMsg])
+      .mockResolvedValueOnce([userMsg, replyMsg]);
+    mockApi.getPendingChatTask
+      .mockReset()
+      .mockResolvedValueOnce({ task_id: "task-1", status: "running" })
+      .mockResolvedValueOnce({});
+
+    // Initial load while viewing Chat
+    await qc.fetchQuery(chatMessagesOptions(sessionId));
+    await qc.fetchQuery(pendingChatTaskOptions(sessionId));
+    expect(mockApi.listChatMessages).toHaveBeenCalledTimes(1);
+    expect(mockApi.getPendingChatTask).toHaveBeenCalledTimes(1);
+
+    // Without resync, staleTime: Infinity serves cached data without hitting API.
+    const cachedBefore = await qc.fetchQuery(chatMessagesOptions(sessionId));
+    expect(cachedBefore).toHaveLength(1);
+    expect(mockApi.listChatMessages).toHaveBeenCalledTimes(1);
+
+    // Re-entering Project Chat triggers syncChatSessionQueries -> marks stale & refetches.
+    await syncChatSessionQueries(qc, sessionId);
+    const refreshedMessages = await qc.fetchQuery(chatMessagesOptions(sessionId));
+    const refreshedPending = await qc.fetchQuery(pendingChatTaskOptions(sessionId));
+
+    expect(mockApi.listChatMessages).toHaveBeenCalledTimes(2);
+    expect(mockApi.getPendingChatTask).toHaveBeenCalledTimes(2);
+    expect(refreshedMessages).toHaveLength(2);
+    expect(refreshedPending).toEqual({});
+
+    qc.clear();
   });
 });

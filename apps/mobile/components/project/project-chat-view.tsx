@@ -35,13 +35,13 @@ import {
   chatKeys,
   chatMessagesOptions,
   pendingChatTaskOptions,
+  syncChatSessionQueries,
   taskMessagesOptions,
 } from "@/data/queries/chat";
 import { useMarkChatSessionRead } from "@/data/mutations/chat";
 import { useChatDraftsStore } from "@/data/stores/chat-drafts-store";
 import { useMobileRunningAgentReplyStore } from "@/data/stores/running-agent-reply-store";
 import { useChatSelectStore } from "@/data/chat-select-store";
-import { useChatSessionRealtime } from "@/data/realtime/use-chat-session-realtime";
 import {
   invalidatePendingTask,
   reconcileAcceptedChatSend,
@@ -138,7 +138,12 @@ export function ProjectChatView({ project, sessionId }: Props) {
   const setDraft = useChatDraftsStore((s) => s.setDraft);
   const clearDraft = useChatDraftsStore((s) => s.clearDraft);
 
-  useChatSessionRealtime(sessionId);
+  // Resync cached messages and pending task on mount / session switch so
+  // returning from Details always reconciles against server state despite
+  // `staleTime: Infinity`. Realtime WS subscription stays owned by ProjectDetail.
+  useEffect(() => {
+    void syncChatSessionQueries(qc, sessionId);
+  }, [qc, sessionId]);
 
   useFocusEffect(
     useCallback(() => () => useChatSelectStore.getState().clear(), []),

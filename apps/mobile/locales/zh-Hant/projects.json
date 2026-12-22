@@ -80,6 +80,8 @@
     "starter_plan": "幫我梳理這個專案的目標和下一步計畫",
     "starter_review": "總結一下目前專案進展和主要卡點",
     "swap_failed": "切換 Lead Agent 失敗",
+    "swap_blocked_title": "暫時無法切換 Lead Agent",
+    "swap_blocked_unbound_pending": "該 Agent 未綁定執行環境。目前有進行中或排隊中的訊息，請等待完成或停止後再切換，避免未送出的訊息與附件遺失。",
     "activate_failed": "開啟專案對話失敗"
   },
   "resources": {

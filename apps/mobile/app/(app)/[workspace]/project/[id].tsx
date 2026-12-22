@@ -27,7 +27,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Stack, router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Agent } from "@multica/core/types";
@@ -48,6 +48,7 @@ import {
   projectResourcesOptions,
 } from "@/data/queries/projects";
 import { agentListOptions } from "@/data/queries/agents";
+import { pendingChatTaskOptions, syncChatSessionQueries } from "@/data/queries/chat";
 import { memberListOptions } from "@/data/queries/members";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { issueKeys } from "@/data/queries/issue-keys";
@@ -55,11 +56,14 @@ import { useDeleteProject, useUpdateProject } from "@/data/mutations/projects";
 import { pinListOptions } from "@/data/queries/pins";
 import { useCreatePin, useDeletePin } from "@/data/mutations/pins";
 import { useAuthStore } from "@/data/auth-store";
+import { useChatSessionRealtime } from "@/data/realtime/use-chat-session-realtime";
 import { useProjectRealtime } from "@/data/realtime/use-project-realtime";
 import { useWorkspaceStore } from "@/data/workspace-store";
+import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 import {
   canActivateProjectChat,
   canUseProjectChat,
+  isLeadSwapToUnboundBlocked,
   isProjectWorkbenchEnabled,
 } from "@/lib/project-chat";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -116,9 +120,22 @@ export default function ProjectDetail() {
 
   const accessCtx = { workbenchEnabled, userId, isGuest };
   const canChat = !projectMissing && canUseProjectChat(project, accessCtx);
+  const activeChatSessionId = canChat ? (project.chat_session_id ?? null) : null;
   const canActivate =
     !projectMissing && canActivateProjectChat(project, accessCtx);
   const isArchived = Boolean(project?.archived_at);
+
+  // Keep per-session realtime mounted at the screen level so toggling
+  // Chat <-> Details never drops live updates, and resync on screen focus
+  // to recover from updates that landed while away despite staleTime: Infinity.
+  useChatSessionRealtime(activeChatSessionId);
+  const pendingTaskQuery = useQuery(pendingChatTaskOptions(activeChatSessionId));
+  useFocusEffect(
+    useCallback(() => {
+      if (!activeChatSessionId) return;
+      void syncChatSessionQueries(qc, activeChatSessionId);
+    }, [qc, activeChatSessionId]),
+  );
 
   const invocableAgents = useMemo(
     () =>
@@ -151,6 +168,20 @@ export default function ProjectDetail() {
       if (!project || updateProject.isPending) return;
       const mode = leadPickerMode;
       if (mode === "swap" && agent.id === project.lead_agent_id) return;
+      if (
+        mode === "swap" &&
+        isLeadSwapToUnboundBlocked({
+          targetRuntimeBound: isAgentRuntimeBound(agent),
+          pendingTask: pendingTaskQuery.data,
+          pendingTaskLoaded: pendingTaskQuery.isFetched,
+        })
+      ) {
+        Alert.alert(
+          t("chat.swap_blocked_title"),
+          t("chat.swap_blocked_unbound_pending"),
+        );
+        return;
+      }
       try {
         await updateProject.mutateAsync(
           mode === "activate"
@@ -171,7 +202,14 @@ export default function ProjectDetail() {
         );
       }
     },
-    [leadPickerMode, project, t, updateProject],
+    [
+      leadPickerMode,
+      pendingTaskQuery.data,
+      pendingTaskQuery.isFetched,
+      project,
+      t,
+      updateProject,
+    ],
   );
 
   const onPressMore = () => {

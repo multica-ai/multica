@@ -3,7 +3,7 @@
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, MessageSquare, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
@@ -235,6 +235,7 @@ export function ProjectDetailSkeleton({
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
+  const { t: tChat } = useT("chat");
   const wsId = useWorkspaceId();
   const { data: workspaceList = [] } = useQuery(workspaceListOptions());
   const workbenchEnabled =
@@ -332,12 +333,21 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const handleTabChange = useCallback(
     (next: ProjectTab) => {
       rememberTab(projectId, next);
+      if (next === "overview" || next === "issues") {
+        saveWorkbenchTab(projectId, next);
+      }
       const params = new URLSearchParams(router.searchParams);
       params.set("tab", next);
       router.replace(`${router.pathname}?${params.toString()}`);
     },
     [projectId, rememberTab, router],
   );
+  const handleReturnToWorkbench = useCallback(() => {
+    const params = new URLSearchParams(router.searchParams);
+    params.delete("tab");
+    const qs = params.toString();
+    router.replace(qs ? `${router.pathname}?${qs}` : router.pathname);
+  }, [router]);
 
   // Sidebar panel
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -506,11 +516,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     (Boolean(userId) && project.chat_session_owner_id === userId);
   const canUseProjectChat = hasProjectChat && isProjectChatOwner;
 
-  const showWorkbench =
+  const canOpenWorkbench =
     workbenchEnabled &&
     !guest &&
     breakpointReady &&
     canUseProjectChat;
+  // Preserve direct `?tab=activity` links and the workbench Activity menu item
+  // by rendering the full ProjectActivityPage with a one-click return to Chat.
+  const showActivityOverride = canOpenWorkbench && tabParam === "activity";
+  const showWorkbench = canOpenWorkbench && !showActivityOverride;
 
   const projectMenu = (
     <>
@@ -567,6 +581,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         {isSubscribed ? <BellOff className="h-3.5 w-3.5" /> : <BellRing className="h-3.5 w-3.5" />}
         {isSubscribed ? t(($) => $.detail.unsubscribe_action) : t(($) => $.detail.subscribe_action)}
       </DropdownMenuItem>
+      {showWorkbench && (
+        <DropdownMenuItem
+          data-testid="project-workbench-activity-menu-item"
+          onClick={() => handleTabChange("activity")}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          {t(($) => $.detail.tab_activity)}
+        </DropdownMenuItem>
+      )}
       {!guest && (
         <>
           <ProjectWorkflowMenuItem project={project} onOpen={() => setWorkflowSheetOpen(true)} />
@@ -600,6 +623,20 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const sidebarToggle = (
     <div className="flex items-center gap-1.5">
+      {showActivityOverride && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="project-activity-back-to-chat"
+          aria-label={tChat(($) => $.page.title)}
+          onClick={handleReturnToWorkbench}
+          className="h-7 gap-1.5 px-2 text-caption sm:px-2.5"
+        >
+          <MessageSquare className="size-3.5 text-muted-foreground" />
+          <span>{tChat(($) => $.page.title)}</span>
+        </Button>
+      )}
       {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
         <ProjectWorkbenchLeadPicker
           variant="activate"
