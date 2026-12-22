@@ -195,7 +195,7 @@ function WorkbenchIssuesToolbar({
   return (
     <div
       data-testid="project-workbench-issues-toolbar"
-      className="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-2"
+      className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2"
     >
       <div className="relative flex min-w-0 flex-1 items-center">
         <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint-foreground" />
