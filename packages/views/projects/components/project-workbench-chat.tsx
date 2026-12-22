@@ -14,6 +14,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { chatKeys } from "@multica/core/chat/queries";
+import { useRunProjectCheckin } from "@multica/core/projects/mutations";
+import { toast } from "sonner";
 import type { ChatQueuedTask, Project } from "@multica/core/types";
 import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatConversationBody } from "../../chat/components/chat-conversation-body";
@@ -238,6 +240,21 @@ export function ProjectWorkbenchChat({
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
 
   const contextItems = useChatContextItems(wsId, visible && present);
+  const runProjectCheckin = useRunProjectCheckin(project.id, sessionId);
+  const canRetryCheckin =
+    !isArchived &&
+    project.status !== "completed" &&
+    project.status !== "cancelled" &&
+    Boolean(sessionId);
+  const handleRetryCheckin = canRetryCheckin
+    ? async () => {
+        try {
+          await runProjectCheckin.mutateAsync();
+        } catch {
+          toast.error(t(($) => $.wakeup.failed));
+        }
+      }
+    : undefined;
 
   return (
     <section
@@ -325,6 +342,8 @@ export function ProjectWorkbenchChat({
       <ChatConversationBody
         conversation={conversation}
         hideWakeupCards
+        freshContextMode="project"
+        onRetryProjectCheckin={handleRetryCheckin}
         beforeQueueSlot={
           <ProjectRunningAgentsPill
             projectId={project.id}

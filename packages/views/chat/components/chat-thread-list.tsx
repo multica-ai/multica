@@ -51,6 +51,7 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { resolveChatFailureMeta } from "../lib/chat-failure";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -366,7 +367,32 @@ export function ChatThreadList({
         </span>
       );
     } else if (last?.failure_reason) {
-      previewNode = <span className="block truncate text-destructive">{t(($) => $.list.failed)}</span>;
+      const failureMeta = resolveChatFailureMeta(last.failure_reason);
+      if (failureMeta.category === "stopped") {
+        previewNode = (
+          <span className="block truncate italic text-muted-foreground">
+            {t(($) => $.list.stopped)}
+          </span>
+        );
+      } else {
+        const isGeneric =
+          failureMeta.copyKey === "fallback" || failureMeta.copyKey === "agent_error";
+        const previewText = isGeneric
+          ? t(($) => $.list.failed)
+          : t(($) => $.list.failed_reason, {
+              reason: t(($) => $.message_list.failure_title[failureMeta.copyKey]),
+            });
+        previewNode = (
+          <span
+            className={cn(
+              "block truncate",
+              failureMeta.category === "action" ? "text-warning" : "text-destructive",
+            )}
+          >
+            {previewText}
+          </span>
+        );
+      }
     } else if (last?.message_kind === "wakeup" || last?.message_kind === "project_checkin") {
       previewNode = (
         <span className="block truncate italic text-muted-foreground">

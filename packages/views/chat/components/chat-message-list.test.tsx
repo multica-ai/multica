@@ -1292,21 +1292,33 @@ describe("ChatMessageList reply timing caption", () => {
     expect(screen.queryByText(/Replied in/)).not.toBeInTheDocument();
   });
 
-  it("timestamps failed replies", async () => {
+  it("timestamps stopped and failed replies distinctly", async () => {
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
           <ChatMessageList
-            messages={[{
-              id: "failed-reply",
-              chat_session_id: "s1",
-              role: "assistant",
-              content: "boom",
-              task_id: null,
-              created_at: todayAt(14, 32),
-              elapsed_ms: 12000,
-              failure_reason: "manual",
-            }]}
+            messages={[
+              {
+                id: "stopped-reply",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: "",
+                task_id: null,
+                created_at: todayAt(14, 32),
+                elapsed_ms: 12000,
+                failure_reason: "manual",
+              },
+              {
+                id: "failed-reply",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: "upstream timeout",
+                task_id: null,
+                created_at: todayAt(14, 35),
+                elapsed_ms: 15000,
+                failure_reason: "timeout",
+              },
+            ]}
             pendingTask={undefined}
             availability="online"
           />
@@ -1314,7 +1326,10 @@ describe("ChatMessageList reply timing caption", () => {
       </I18nProvider>,
     );
 
-    expect(await screen.findByText(/Failed after 12s · 0?2:32 PM/)).toBeInTheDocument();
+    expect(await screen.findByText(enChat.message_list.stopped_label)).toBeInTheDocument();
+    expect(screen.getByText(/Took 12s · 0?2:32 PM/)).toBeInTheDocument();
+    expect(screen.getByText(enChat.message_list.failure_title.timeout)).toBeInTheDocument();
+    expect(screen.getByText(/Took 15s · 0?2:35 PM/)).toBeInTheDocument();
   });
 });
 
@@ -1860,6 +1875,145 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
     renderFailure("something_entirely_new");
     expect(await screen.findByText(FALLBACK)).toBeInTheDocument();
   });
+
+  it("renders dedicated action card and deduplicated details for unavailable models (MUL-11898)", async () => {
+    const duplicatedRaw =
+      'invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized; agy stderr: error: invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized';
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[
+              {
+                id: "m-model",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: duplicatedRaw,
+                task_id: "task-model",
+                created_at: new Date(0).toISOString(),
+                failure_reason: "agent_error.model_not_found_or_unavailable",
+              },
+            ]}
+            pendingTask={undefined}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const card = await screen.findByText(
+      enChat.message_list.failure_title.model_not_found_or_unavailable,
+    );
+    expect(card.closest('[data-slot="chat-failure-bubble"]')).toHaveAttribute(
+      "data-failure-category",
+      "action",
+    );
+    expect(
+      screen.getByText(enChat.message_list.failure.model_not_found_or_unavailable),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.show_details }));
+    const pre = document.querySelector("pre");
+    expect(pre).not.toBeNull();
+    expect(pre?.textContent).toBe(
+      'invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized',
+    );
+    expect(pre?.className).toContain("break-words");
+    expect(pre?.className).not.toContain("break-all");
+    expect(
+      screen.getByRole("button", { name: enChat.message_list.copy_action }),
+    ).toBeInTheDocument();
+  });
+
+  it("routes context overflow to Start new chat and suppresses futile Retry (MUL-11898)", async () => {
+    const onNewChat = vi.fn();
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-ctx",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Continue analyzing the whole repo",
+                  task_id: "task-ctx",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-ctx",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "prompt token count exceeds limit",
+                  task_id: "task-ctx",
+                  failure_reason: "agent_error.context_overflow",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onNewChat={onNewChat}
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const newChatBtn = await screen.findByRole("button", {
+      name: enChat.message_list.start_new_chat,
+    });
+    expect(
+      screen.queryByRole("button", { name: enChat.message_list.retry_action }),
+    ).toBeNull();
+    fireEvent.click(newChatBtn);
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(onResendMessage).not.toHaveBeenCalled();
+  });
+
+  it("renders interrupted WorkLog above the failure card in chronological order (MUL-11898)", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
+      taskMsg(1, "tool_use", { tool: "Read", input: { file_path: "src/app.ts" } }),
+      taskMsg(2, "tool_result", { tool: "Read", output: "ok" }),
+    ]);
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[
+              {
+                id: "a-worklog-fail",
+                chat_session_id: "s1",
+                role: "assistant",
+                content: "stream disconnected",
+                task_id: TASK_ID,
+                elapsed_ms: 18000,
+                failure_reason: "agent_error.provider_network",
+                created_at: "2026-12-21T00:01:05Z",
+              },
+            ]}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const thinking = await waitFor(() => {
+      const el = document.querySelector('[data-slot="chat-thinking-stream"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const bubble = document.querySelector('[data-slot="chat-failure-bubble"]')!;
+    expect(
+      Boolean(thinking.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+  });
 });
 
 describe("ChatMessageList onboarding starter cards", () => {
@@ -2067,6 +2221,400 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     fireEvent.click(retryBtn);
     expect(onResendMessage).toHaveBeenCalledTimes(1);
     expect(onResendMessage).toHaveBeenCalledWith("Check staging logs");
+  });
+
+  const makeTestWakeup = (overrides: Partial<import("@multica/core/types").ChatWakeup>): import("@multica/core/types").ChatWakeup => ({
+    id: "wk-1",
+    chat_session_id: "s1",
+    agent_id: "agent-1",
+    title: "Wait for CI",
+    instruction: "Report",
+    kind: "condition",
+    interval_seconds: null,
+    fire_at: null,
+    next_eval_at: "2026-12-21T00:01:00Z",
+    expires_at: "2026-12-22T00:00:00Z",
+    status: "fired",
+    end_reason: "condition",
+    ended_at: "2026-12-21T00:01:00Z",
+    check_count: 0,
+    last_check_note: null,
+    last_checked_at: null,
+    last_task_id: null,
+    last_task_status: "failed",
+    last_fired_at: "2026-12-21T00:01:00Z",
+    last_error: null,
+    source_message_id: null,
+    source_task_id: null,
+    created_at: "2026-12-21T00:00:00Z",
+    updated_at: "2026-12-21T00:01:05Z",
+    ...overrides,
+  });
+
+  it("offers dedicated Retry report / Retry check-in actions for wakeup and project check-in failures (MUL-11898)", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onResendMessage = vi.fn();
+    const onRetryWakeup = vi.fn();
+    const onRetryProjectCheckin = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "w-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-1",
+                  content: "Scheduled wakeup check",
+                  task_id: "task-wakeup-1",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-w1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "429 rate limited",
+                  task_id: "task-wakeup-1",
+                  failure_reason: "agent_error.provider_capacity_or_rate_limit",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+                {
+                  id: "pc-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "project_checkin",
+                  content: "Project check-in",
+                  task_id: "task-checkin-1",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-pc1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "invalid model selection",
+                  task_id: "task-checkin-1",
+                  failure_reason: "agent_error.model_not_found_or_unavailable",
+                  created_at: "2026-12-21T00:02:05Z",
+                },
+              ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-1",
+                  last_task_id: "task-wakeup-1",
+                  last_task_status: "failed",
+                }),
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+              onRetryWakeup={onRetryWakeup}
+              onRetryProjectCheckin={onRetryProjectCheckin}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_report }));
+    expect(onRetryWakeup).toHaveBeenCalledWith("wk-1");
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_checkin }));
+    expect(onRetryProjectCheckin).toHaveBeenCalledTimes(1);
+    expect(onResendMessage).not.toHaveBeenCalled();
+  });
+
+  it("matches auto-retried user, wakeup, and project check-in failures via input_task_id while loading WorkLog from task_id (MUL-11898)", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const FINAL_ATTEMPT_USER_TASK = "00000000-0000-4000-8000-000000000201";
+    const ROOT_USER_TASK = "00000000-0000-4000-8000-000000000101";
+    const ROOT_WAKEUP_TASK = "00000000-0000-4000-8000-000000000102";
+    const FINAL_WAKEUP_TASK = "00000000-0000-4000-8000-000000000202";
+    const ROOT_CHECKIN_TASK = "00000000-0000-4000-8000-000000000103";
+    const FINAL_CHECKIN_TASK = "00000000-0000-4000-8000-000000000203";
+
+    qc.setQueryData(chatKeys.taskMessages(FINAL_ATTEMPT_USER_TASK), [
+      taskMsg(1, "tool_use", { tool: "Read", input: { file_path: "src/retry.ts" } }),
+      taskMsg(2, "tool_result", { tool: "Read", output: "ok" }),
+    ]);
+
+    const onResendMessage = vi.fn();
+    const onRetryWakeup = vi.fn();
+    const onRetryProjectCheckin = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Inspect flaky retry",
+                  task_id: ROOT_USER_TASK,
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_ATTEMPT_USER_TASK,
+                  input_task_id: ROOT_USER_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:01:20Z",
+                },
+                {
+                  id: "w-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-auto",
+                  content: "",
+                  task_id: ROOT_WAKEUP_TASK,
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-w-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_WAKEUP_TASK,
+                  input_task_id: ROOT_WAKEUP_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:02:20Z",
+                },
+                {
+                  id: "pc-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "project_checkin",
+                  content: "",
+                  task_id: ROOT_CHECKIN_TASK,
+                  created_at: "2026-12-21T00:03:00Z",
+                },
+                {
+                  id: "a-pc-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_CHECKIN_TASK,
+                  input_task_id: ROOT_CHECKIN_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:03:20Z",
+                },
+              ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-auto",
+                  last_task_id: ROOT_WAKEUP_TASK,
+                  last_task_status: "failed",
+                }),
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+              onRetryWakeup={onRetryWakeup}
+              onRetryProjectCheckin={onRetryProjectCheckin}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    // WorkLog for the auto-retried user turn still loads from the final attempt task_id.
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="chat-thinking-stream"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_action }));
+    expect(onResendMessage).toHaveBeenCalledWith("Inspect flaky retry");
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_report }));
+    expect(onRetryWakeup).toHaveBeenCalledWith("wk-auto");
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_checkin }));
+    expect(onRetryProjectCheckin).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Retry report on an older failed wakeup card once the wakeup retry has succeeded (MUL-11898)", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRetryWakeup = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "w-old",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-done",
+                  content: "",
+                  task_id: "task-wk-old",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-w-old",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "429 rate limited",
+                  task_id: "task-wk-old",
+                  failure_reason: "agent_error.provider_capacity_or_rate_limit",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+                {
+                  id: "w-new",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-done",
+                  content: "",
+                  task_id: "task-wk-new",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-w-new",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "CI passed.",
+                  task_id: "task-wk-new",
+                  created_at: "2026-12-21T00:02:10Z",
+                },
+              ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-done",
+                  last_task_id: "task-wk-new",
+                  last_task_status: "completed",
+                }),
+              ]}
+              pendingTask={null}
+              availability="online"
+              onRetryWakeup={onRetryWakeup}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: enChat.message_list.retry_report })).toBeNull();
+  });
+
+  it("offers Retry in fresh context with project-context guidance when Project main chat hits context overflow (MUL-11898)", async () => {
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-proj-ctx",
+                  chat_session_id: "s-proj",
+                  role: "user",
+                  content: "Summarize all project blockers",
+                  task_id: "task-proj-ctx",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-proj-ctx",
+                  chat_session_id: "s-proj",
+                  role: "assistant",
+                  content: "context length exceeded",
+                  task_id: "task-proj-ctx",
+                  failure_reason: "agent_error.context_overflow",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              freshContextMode="project"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(
+      await screen.findByText(enChat.message_list.project_fresh_context_guidance),
+    ).toBeInTheDocument();
+    const retryFreshBtn = screen.getByRole("button", {
+      name: enChat.message_list.retry_fresh_context,
+    });
+    fireEvent.click(retryFreshBtn);
+    expect(onResendMessage).toHaveBeenCalledWith("Summarize all project blockers");
+  });
+
+  it("treats cleanup_unconfirmed and cleanup_blocked as non-retryable action blockers (MUL-11898)", () => {
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-clean-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Run deploy",
+                  task_id: "task-clean-1",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-clean-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "process cleanup unconfirmed",
+                  task_id: "task-clean-1",
+                  failure_reason: "cleanup_unconfirmed",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+                {
+                  id: "u-clean-2",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Run deploy again",
+                  task_id: "task-clean-2",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-clean-2",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "blocked by previous unconfirmed cleanup",
+                  task_id: "task-clean-2",
+                  failure_reason: "cleanup_blocked",
+                  created_at: "2026-12-21T00:02:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const cards = document.querySelectorAll('[data-slot="chat-failure-bubble"]');
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toHaveAttribute("data-failure-category", "action");
+    }
+    expect(screen.queryByRole("button", { name: enChat.message_list.retry_action })).toBeNull();
   });
 });
 
