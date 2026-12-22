@@ -501,8 +501,8 @@ describe("IssueDetail (inbox and activity)", () => {
     expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.click(toggleBtn);
-    expect(screen.queryByText(/changed priority/i)).toBeNull();
     expect(screen.getByRole("button", { name: /3 activities/i })).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText(/changed priority/i)).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: /3 activities/i }));
     expect(screen.getByText(/changed priority/i)).toBeInTheDocument();
@@ -557,8 +557,8 @@ describe("IssueDetail (inbox and activity)", () => {
     expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.click(toggleBtn);
-    expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull();
     expect(screen.getByRole("button", { name: /6 activities/i })).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText(/from Backlog to Todo/i)).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: /6 activities/i }));
     expect(screen.getByText(/from Backlog to Todo/i)).toBeInTheDocument();

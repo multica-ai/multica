@@ -1815,7 +1815,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const expandAllHandoffs = useHandoffExpandStore((s) => s.expandAll);
   const collapseAllHandoffs = useHandoffExpandStore((s) => s.collapseAll);
   const handleHandoffExpandChange = useCallback(
-    (commentIds: readonly string[], expand: boolean) => {
+    (commentIds: readonly string[], expand: boolean, topLevelGroupId?: string) => {
+      if (topLevelGroupId) {
+        recentResolvedToggleRef.current.add(topLevelGroupId);
+        if (expand) {
+          for (const cid of commentIds) recentResolvedToggleRef.current.add(cid);
+        }
+      }
       setHandoffsExpanded(id, commentIds, expand);
     },
     [id, setHandoffsExpanded],
@@ -4571,23 +4577,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       </div>;
     }
     if (item.kind === "handoff-fold-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-3" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-3" domId={item.id}>
           <TopLevelHandoffFoldBar
             summary={item.summary}
-            onExpand={() => handleHandoffExpandChange(item.commentIds, true)}
+            onExpand={() => handleHandoffExpandChange(item.commentIds, true, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "handoff-collapse-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-2" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-2" domId={item.id}>
           <TopLevelHandoffCollapseBar
             summary={item.summary}
-            onCollapse={() => handleHandoffExpandChange(item.commentIds, false)}
+            onCollapse={() => handleHandoffExpandChange(item.commentIds, false, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "resolved-bar") {
