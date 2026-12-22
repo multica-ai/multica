@@ -9,7 +9,7 @@ import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import { ChatMessageList, type ChatMessageEnterTransition } from "./chat-message-list";
 import { resetRevealedLists } from "./stick-to-bottom";
-import { resetChatViewMemory, saveChatScroll } from "./chat-view-memory";
+import { getSavedChatScroll, resetChatViewMemory, saveChatScroll } from "./chat-view-memory";
 
 // Auto-scroll wiring: the list must keep the live end visible through streaming
 // growth and composer resizes, releasing only on real reader input. The latch
@@ -887,6 +887,117 @@ describe("ChatMessageList auto-scroll", () => {
 
     expect(scroll.pinCalls().length).toBe(pinsBefore);
     expect(scrollToCalls.length).toBe(scrollToBefore);
+    resetChatViewMemory();
+  });
+
+  it("re-engages auto-follow when keyboard End or PageDown returns to the bottom on a later animation frame", () => {
+    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+    // Scroll up 320px -> disengaged.
+    scroll.readerScrollsTo(320);
+    gestureSettles();
+    expect(followsAtBottom()).toBe("false");
+
+    // Focus a row button and press End; Chromium starts smooth-scrolling on frame N+1.
+    const control = document.createElement("button");
+    scroll.el.appendChild(control);
+    act(() => {
+      control.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    act(() => renderFrame());
+    scroll.browserScrollsListUp(-320); // scrolls DOWN 320px to bottom
+
+    expect(followsAtBottom()).toBe("auto");
+    streamChunk(1);
+    scroll.grow(65);
+    expect(scroll.distanceFromBottom()).toBe(0);
+
+    // Repeat with PageDown landing 25px from bottom (inside REENGAGE_EDGE_PX).
+    scroll.readerScrollsTo(320);
+    gestureSettles();
+    expect(followsAtBottom()).toBe("false");
+
+    act(() => {
+      control.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+    });
+    act(() => renderFrame());
+    scroll.browserScrollsListUp(-295); // scrolls DOWN 295px -> distance = 25px
+
+    expect(followsAtBottom()).toBe("auto");
+    streamChunk(2);
+    scroll.grow(65);
+    expect(scroll.distanceFromBottom()).toBe(0);
+  });
+
+  it("does not re-engage when a control consumes Space/End or content collapses after a keypress", () => {
+    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+
+    scroll.readerScrollsTo(200);
+    gestureSettles();
+    expect(followsAtBottom()).toBe("false");
+
+    // Plain Space on a button activates the button rather than scrolling.
+    const btn = document.createElement("button");
+    scroll.el.appendChild(btn);
+    act(() => {
+      btn.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    // Content shrinks (e.g. fold collapses) — must not re-engage.
+    scroll.shrinkContent(250);
+    expect(followsAtBottom()).toBe("false");
+
+    // End inside an input moves caret rather than scrolling the list.
+    const input = document.createElement("input");
+    scroll.el.appendChild(input);
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    const parked = scroll.scrollTop;
+    streamChunk(1);
+    scroll.grow(120);
+    expect(followsAtBottom()).toBe("false");
+    expect(scroll.scrollTop).toBe(parked);
+  });
+
+  it("persists actual follow state across unmount and remount after scrolling up 80px", () => {
+    resetChatViewMemory();
+    const first = renderStreamingChat({ revealKey: "roundtrip-80px" });
+
+    // Scroll up 80px (disengaged > 24px, but still inside the old 120px isAtLiveEnd band).
+    first.scroll.readerScrollsUp(80);
+    const parkedScrollTop = first.scroll.scrollTop;
+    expect(first.followsAtBottom()).toBe("false");
+    // Flush the scroll-recorder animation frame before unmounting.
+    act(() => renderFrame());
+
+    first.view.unmount();
+    expect(getSavedChatScroll("roundtrip-80px")).toEqual({
+      atEnd: false,
+      scrollTop: parkedScrollTop,
+    });
+
+    // Remounting the same session restores the saved offset and stays disengaged.
+    scrollToCalls = [];
+    const second = renderStreamingChat({ revealKey: "roundtrip-80px" });
+    expect(second.followsAtBottom()).toBe("false");
+    const pinsBefore = second.scroll.pinCalls().length;
+    const scrollToBefore = scrollToCalls.length;
+
+    second.streamChunk(1);
+    second.scroll.grow(180);
+
+    expect(second.scroll.pinCalls().length).toBe(pinsBefore);
+    expect(scrollToCalls.length).toBe(scrollToBefore);
+    second.view.unmount();
+
+    // Closing while actively following (`active: true -> false`, e.g. Floating
+    // Chat fade-out) still records `atEnd: true` so reopen follows.
+    const activeBottom = renderStreamingChat({ revealKey: "roundtrip-bottom" });
+    activeBottom.scroll.readerScrollsUp(2);
+    activeBottom.setActive(false);
+    act(() => renderFrame());
+    activeBottom.view.unmount();
+    expect(getSavedChatScroll("roundtrip-bottom")?.atEnd).toBe(true);
     resetChatViewMemory();
   });
 

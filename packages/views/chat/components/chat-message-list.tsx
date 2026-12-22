@@ -76,7 +76,6 @@ import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import {
-  isAtLiveEnd,
   LIVE_END_ROW_ATTR,
   REENGAGE_EDGE_PX,
   useStickToBottom,
@@ -330,6 +329,7 @@ export function ChatMessageList({
   }, []);
   const {
     isFollowing,
+    isLatched,
     following,
     onContentHeightChanged,
     disengage,
@@ -359,7 +359,10 @@ export function ChatMessageList({
     });
   }, [runExplicitScroll, savedScroll, scrollContainerEl, shouldRestoreSavedScroll]);
 
-  // Continuously remember reading position per session (A2).
+  // Continuously remember reading position per session (A2). Persist the actual
+  // follow latch (`isLatched`) rather than the 120px `isAtLiveEnd` band so a
+  // reader who scrolled up 25–120px and switched sessions returns to their
+  // exact parked offset instead of snapping back to the bottom.
   useEffect(() => {
     if (!revealKey || !scrollContainerEl) return;
     let raf = 0;
@@ -367,7 +370,7 @@ export function ChatMessageList({
       raf = 0;
       if (!scrollContainerEl.isConnected) return;
       saveChatScroll(revealKey, {
-        atEnd: isAtLiveEnd(scrollContainerEl),
+        atEnd: isLatched(),
         scrollTop: scrollContainerEl.scrollTop,
       });
     };
@@ -379,13 +382,13 @@ export function ChatMessageList({
       if (raf) cancelAnimationFrame(raf);
       if (scrollContainerEl.isConnected) {
         saveChatScroll(revealKey, {
-          atEnd: isAtLiveEnd(scrollContainerEl),
+          atEnd: isLatched(),
           scrollTop: scrollContainerEl.scrollTop,
         });
       }
       scrollContainerEl.removeEventListener("scroll", onScroll);
     };
-  }, [revealKey, scrollContainerEl]);
+  }, [isLatched, revealKey, scrollContainerEl]);
 
   // Expose composer PageUp / PageDown direct feed scroll (A2).
   useEffect(() => {

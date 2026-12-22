@@ -70,6 +70,8 @@ const EXPLICIT_SCROLL_WINDOW_MS = 1500;
 export interface ChatBottomFollow {
   setActive(active: boolean): void;
   isFollowing(): boolean;
+  /** Underlying follow latch state independent of `active` (safe during close/unmount saves). */
+  isLatched(): boolean;
   isPointerOrTouchHeld(): boolean;
   disengage(): void;
   reset(): void;
@@ -134,6 +136,7 @@ export function createChatBottomFollow(
       active = a;
     },
     isFollowing: () => active && following,
+    isLatched: () => following,
     isPointerOrTouchHeld: () => mouseHeld || scrollbarDrag || touchHeld,
     disengage() {
       // Always honor explicit disengage (even before `setActive(true)` during
@@ -405,6 +408,8 @@ export function resetRevealedLists(): void {
 export interface StickToBottom {
   /** Synchronous check for whether the reader is still following the live end. */
   isFollowing(): boolean;
+  /** Follow latch state independent of `active` (for persisting scroll memory on unmount/close). */
+  isLatched(): boolean;
   /** Reactive follow state so `<Virtuoso followOutput>` can become literal `false` immediately on disengage. */
   following: boolean;
   /** Wire to Virtuoso's `totalListHeightChanged`: the content resized. */
@@ -584,15 +589,32 @@ export function useStickToBottom(
     }
 
     let inputFrame: number | null = null;
+    const cancelInputFrame = () => {
+      if (inputFrame !== null) {
+        cancelAnimationFrame(inputFrame);
+        inputFrame = null;
+      }
+    };
     const stageInput = (delta: number) => {
       if (!activeRef.current) return;
       clearExplicitScroll();
       follow.input(delta);
-      if (inputFrame !== null) cancelAnimationFrame(inputFrame);
+      cancelInputFrame();
       inputFrame = requestAnimationFrame(() => {
         inputFrame = null;
         follow.endInputFrame();
       });
+    };
+    // Keyboard smooth scrolling (`End`, `PageDown`, `PageUp`, `Home`, arrows)
+    // starts its first scroll frame on frame N+1 in Chromium — after a
+    // same-frame rAF would already have cleared `stagedDelta`. Let keyboard
+    // intent rely on `MOTION_SETTLE_WINDOW_MS` instead of a 1-frame rAF wipe
+    // so it survives until the browser's first scroll event confirms movement.
+    const stageKeyInput = (delta: number) => {
+      if (!activeRef.current) return;
+      clearExplicitScroll();
+      cancelInputFrame();
+      follow.input(delta);
     };
     const onWheel = (e: WheelEvent) => {
       const scale =
@@ -625,22 +647,41 @@ export function useStickToBottom(
       lastTouchY = null;
       follow.touchEnd();
     };
-    // No target guard: this container is not focusable, so scroll keys always
-    // arrive from a focused row control, and the browser answers them by
-    // scrolling the nearest scrollable ancestor — this list. Staging makes
-    // that safe in the other direction too: a key a control consumed (Space
-    // activating a button, Home in a text field) never scrolls the list, so
-    // the staged intent is never promoted.
+    // No target guard for non-editable controls: this container is not
+    // focusable, so scroll keys arrive from a focused row control and the
+    // browser scrolls the nearest scrollable ancestor — this list. Skip
+    // default-prevented keys, editable inputs, and plain Space on activation
+    // controls so consumed keys never stage scroll intent; any other unconsumed
+    // key still requires a matching `scrollTop` move to promote it.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "ArrowUp") stageInput(LINE_SCROLL_PX);
-      else if (e.key === "ArrowDown") stageInput(-LINE_SCROLL_PX);
-      else if (e.key === "PageUp") stageInput(scrollEl.clientHeight);
-      else if (e.key === "PageDown") stageInput(-scrollEl.clientHeight);
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        e.key === " " &&
+        !e.shiftKey &&
+        target &&
+        (target.tagName === "BUTTON" || target.tagName === "A" || target.tagName === "SUMMARY")
+      ) {
+        return;
+      }
+      if (e.key === "ArrowUp") stageKeyInput(LINE_SCROLL_PX);
+      else if (e.key === "ArrowDown") stageKeyInput(-LINE_SCROLL_PX);
+      else if (e.key === "PageUp") stageKeyInput(scrollEl.clientHeight);
+      else if (e.key === "PageDown") stageKeyInput(-scrollEl.clientHeight);
       // Shift+Space pages UP — away from the live end.
       else if (e.key === " ")
-        stageInput(e.shiftKey ? scrollEl.clientHeight : -scrollEl.clientHeight);
-      else if (e.key === "Home") stageInput(scrollEl.scrollHeight);
-      else if (e.key === "End") stageInput(-scrollEl.scrollHeight);
+        stageKeyInput(e.shiftKey ? scrollEl.clientHeight : -scrollEl.clientHeight);
+      else if (e.key === "Home") stageKeyInput(scrollEl.scrollHeight);
+      else if (e.key === "End") stageKeyInput(-scrollEl.scrollHeight);
     };
     const onPointerDown = (e: MouseEvent) => {
       clearExplicitScroll();
@@ -708,10 +749,15 @@ export function useStickToBottom(
     () => !suppressedRef.current && follow.isFollowing(),
     [follow],
   );
+  const isLatched = useCallback(
+    () => !suppressedRef.current && follow.isLatched(),
+    [follow],
+  );
 
   return useMemo(
     () => ({
       isFollowing,
+      isLatched,
       following: active && !suppressed && followingState,
       onContentHeightChanged: onResize,
       disengage,
@@ -726,6 +772,7 @@ export function useStickToBottom(
       followingState,
       hasReachedLiveEnd,
       isFollowing,
+      isLatched,
       onResize,
       runExplicitScroll,
       suppressed,
