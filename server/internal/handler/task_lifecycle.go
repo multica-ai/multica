@@ -40,6 +40,11 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Detach only now: a recovery that outlived its daemon before this point
+	// could fail runs the daemon has claimed since.
+	r, cancel := detachTaskReport(r)
+	defer cancel()
+
 	// Funnel through the shared post-failure pipeline so we get the same
 	// task:failed events, agent reconcile, issue rollback, and auto-retry
 	// behaviour as the runtime sweeper. This was previously a fast-path

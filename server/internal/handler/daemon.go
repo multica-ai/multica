@@ -5914,6 +5914,18 @@ func sanitizeTaskFailRequest(req *protocol.TaskFailRequest) {
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
 }
 
+// taskReportTimeout bounds how long the server works on a finished run once the
+// daemon that reported it may be gone.
+const taskReportTimeout = 2 * time.Minute
+
+// detachTaskReport keeps a report about a finished run going after the daemon
+// disconnects. Once the run is saved as finished, a repeated report changes
+// nothing, so a reply, error or retry skipped here would never be made.
+func detachTaskReport(r *http.Request) (*http.Request, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), taskReportTimeout)
+	return r.WithContext(ctx), cancel
+}
+
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 
@@ -5969,6 +5981,9 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+
+	r, cancel := detachTaskReport(r)
+	defer cancel()
 
 	result, _ := json.Marshal(req)
 	// MUL-5305: SessionRolloutMissing is applied inside CompleteTask's terminal
@@ -6721,6 +6736,9 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 // transaction, token revocation and runtime wake-up as one the daemon reported
 // as failed itself.
 func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, workspaceID string, req protocol.TaskFailRequest) {
+	r, cancel := detachTaskReport(r)
+	defer cancel()
+
 	// MUL-5305: SessionRolloutMissing is applied inside FailTask's terminal
 	// transaction — forcing session_id NULL (overriding the COALESCE that would
 	// keep a stale mid-flight pin) and flagging the row in the same commit that
