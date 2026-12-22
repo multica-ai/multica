@@ -185,6 +185,7 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `REDIS_URL` | vide | L'unique URL de connexion utilisée par toutes les fonctionnalités reposant sur Redis, notamment la limitation de débit partagée, les événements en temps réel, les baux WebSocket des canaux et les caches de jetons |
 | `REDIS_CLUSTER_MODE` | `false` | Force le client Redis Cluster, y compris pour un point de terminaison de configuration unique ; le mode cluster exige la base de données 0 et `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Définissez `true` lorsqu'un Redis managé bloque `CLIENT SETNAME` |
+| `MULTICA_BACKEND_REPLICAS` | `1` | Nombre de processus backend qui servent ce déploiement. Au-delà de `1`, le backend refuse de démarrer sans `REDIS_URL` valide, car chaque processus ne livrerait sinon les événements en temps réel qu'à ses propres clients. Le chart Helm le définit à partir de `backend.replicas` ; définissez-le vous-même si vous exécutez plusieurs backends autrement |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | Intervalle auquel les daemons envoient le transcript en direct d'une exécution que personne n'a ouverte ; les exécutions ouvertes et les réponses de chat restent à `150ms`. Nécessite `REDIS_URL` ; `150ms` garde toutes les exécutions en direct |
 | `RATE_LIMIT_AUTH` | `5` | Requêtes par minute et par IP pour envoyer un code de vérification ou lancer la connexion avec Google |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | Vérifications de code par minute et par IP |
