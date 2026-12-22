@@ -90,7 +90,7 @@ export function VisibilityToggleIcon({
             y2="19.25"
             pathLength={1}
             stroke="black"
-            strokeWidth={strokeWidth + 2.2}
+            strokeWidth={strokeWidth + 2.4}
             strokeLinecap="round"
             strokeDasharray="1"
             strokeDashoffset={slashed ? 0 : 1}
@@ -106,7 +106,7 @@ export function VisibilityToggleIcon({
         <circle
           cx="12"
           cy="12"
-          r="2.9"
+          r="3.1"
           fill="currentColor"
           fillOpacity={visible ? 1 : 0}
           className="transition-[fill-opacity] duration-150 ease-ui-out motion-reduce:transition-none"
@@ -164,7 +164,7 @@ export function BellToggleIcon({
             y2="19.25"
             pathLength={1}
             stroke="black"
-            strokeWidth={strokeWidth + 2.2}
+            strokeWidth={strokeWidth + 2.4}
             strokeLinecap="round"
             strokeDasharray="1"
             strokeDashoffset={muted ? 0 : 1}
