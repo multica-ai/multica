@@ -767,7 +767,10 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     await screen.findByDisplayValue("Release runbook");
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
-    expect(openInNewTab).toHaveBeenCalledWith("/review/docs/runbook", "Release runbook", { activate: true });
+    expect(openInNewTab).toHaveBeenCalledWith("/review/docs/runbook", "Release runbook", {
+      activate: true,
+      allowDuplicate: true,
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new window" }));

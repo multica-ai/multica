@@ -780,14 +780,52 @@ describe("TabBar context menu", () => {
       },
     ];
 
-    const { findByText, getByLabelText } = render(<TabBar />);
+    const { findByText, getByLabelText, queryByText } = render(<TabBar />);
     fireEvent.contextMenu(getByLabelText("MUL-1: Fix tabs"));
+    expect(queryByText("Open in new tab")).toBeNull();
     fireEvent.click(await findByText("Open as new window"));
 
     expect(state.openEntityWindow).toHaveBeenCalledWith({
       path: "/acme/issues/issue-1?comment=comment-1",
       title: "MUL-1: Fix tabs",
     });
+  });
+
+  it("opens a doc-detail or doc-history tab in a new tab preserving its original URL", async () => {
+    state.addTab.mockReturnValueOnce("tDocCopy").mockReturnValueOnce("tHistCopy");
+    state.byWorkspace.acme.tabs = [
+      {
+        id: "tDoc",
+        url: "/acme/docs/doc-1?thread=t-1",
+        title: "Architecture",
+        pinned: false,
+      },
+      {
+        id: "tHist",
+        url: "/acme/docs/doc-1/history",
+        title: "History",
+        pinned: false,
+      },
+    ];
+
+    const { findByText, getByLabelText } = render(<TabBar />);
+    fireEvent.contextMenu(getByLabelText("Architecture"));
+    fireEvent.click(await findByText("Open in new tab"));
+
+    expect(state.addTab).toHaveBeenCalledWith(
+      "/acme/docs/doc-1?thread=t-1",
+      "Architecture",
+    );
+    expect(state.setActiveTab).toHaveBeenCalledWith("tDocCopy");
+
+    fireEvent.contextMenu(getByLabelText("History"));
+    fireEvent.click(await findByText("Open in new tab"));
+
+    expect(state.addTab).toHaveBeenCalledWith(
+      "/acme/docs/doc-1/history",
+      "History",
+    );
+    expect(state.setActiveTab).toHaveBeenCalledWith("tHistCopy");
   });
 
   it("opens a doc-detail or doc-history tab as a dedicated window", async () => {
@@ -847,6 +885,7 @@ describe("TabBar context menu", () => {
       "data-pinned",
       "false",
     );
+    expect(queryByText("Open in new tab")).toBeNull();
     expect(queryByText("Open as new window")).toBeNull();
   });
 

@@ -767,7 +767,10 @@ it("offers Open in new tab on web and both Open in new tab + Open in new window 
   fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Runbook" }), { button: 0 });
   fireEvent.click(screen.getByRole("button", { name: "More actions for Runbook" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
-  expect(openInNewTab).toHaveBeenCalledWith(`${workspaceRef.prefix}/d1`, "Runbook", { activate: true });
+  expect(openInNewTab).toHaveBeenCalledWith(`${workspaceRef.prefix}/d1`, "Runbook", {
+    activate: true,
+    allowDuplicate: true,
+  });
 
   fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Runbook" }), { button: 0 });
   fireEvent.click(screen.getByRole("button", { name: "More actions for Runbook" }));

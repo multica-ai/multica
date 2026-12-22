@@ -577,7 +577,10 @@ function DocEditor({
   const openInNewTab = () => {
     const path = p.docDetail(doc.id);
     if (navigation.openInNewTab) {
-      navigation.openInNewTab(path, headerTitle, { activate: true });
+      navigation.openInNewTab(path, headerTitle, {
+        activate: true,
+        allowDuplicate: true,
+      });
       return;
     }
     window.open(

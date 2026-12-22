@@ -1615,6 +1615,7 @@
       "unpin": "Dejar de fijar pestaña",
       "close": "Cerrar pestaña",
       "close_others": "Cerrar las demás pestañas",
+      "open_tab": "Abrir en una pestaña nueva",
       "open_window": "Abrir en ventana nueva",
       "new": "Pestaña nueva",
       "pinned_name": "{{title}} (fijada)",

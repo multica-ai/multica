@@ -21,12 +21,15 @@ export interface NavigationAdapter {
    *     modifier-click on links and mentions should use).
    *   - `true` → foreground tab (explicit "Open in new tab" toolbar buttons,
    *     where the user is asking to move into the new context).
+   * `opts.allowDuplicate` bypasses same-workspace resource deduplication so an
+   * explicit "Open in new tab" action on an already-open doc creates and
+   * activates a fresh tab instead of silently staying on the current one.
    * Cross-workspace paths always switch workspace, regardless of `activate`.
    */
   openInNewTab?: (
     path: string,
     title?: string,
-    opts?: { activate?: boolean },
+    opts?: { activate?: boolean; allowDuplicate?: boolean },
   ) => void;
   /** Desktop only: open an issue path in its own window. */
   openIssueInNewWindow?: (path: string, title: string) => void;

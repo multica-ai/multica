@@ -1615,6 +1615,7 @@
       "unpin": "Unpin tab",
       "close": "Close tab",
       "close_others": "Close other tabs",
+      "open_tab": "Open in new tab",
       "open_window": "Open as new window",
       "new": "New tab",
       "pinned_name": "{{title}} (pinned)",

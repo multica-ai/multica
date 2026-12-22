@@ -1615,6 +1615,7 @@
       "unpin": "Desafixar aba",
       "close": "Fechar aba",
       "close_others": "Fechar outras abas",
+      "open_tab": "Abrir em nova aba",
       "open_window": "Abrir em nova janela",
       "new": "Nova aba",
       "pinned_name": "{{title}} (fixada)",

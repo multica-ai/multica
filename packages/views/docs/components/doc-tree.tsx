@@ -997,7 +997,10 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
     const path = p.docDetail(doc.id);
     const title = doc.title || t(($) => $.untitled);
     if (navigation.openInNewTab) {
-      navigation.openInNewTab(path, title, { activate: true });
+      navigation.openInNewTab(path, title, {
+        activate: true,
+        allowDuplicate: true,
+      });
       return;
     }
     const url =

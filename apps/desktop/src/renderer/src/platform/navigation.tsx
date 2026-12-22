@@ -250,7 +250,7 @@ export function DesktopNavigationProvider({
       openInNewTab: (
         path: string,
         title?: string,
-        opts?: { activate?: boolean },
+        opts?: { activate?: boolean; allowDuplicate?: boolean },
       ) => {
         // Cross-workspace "open in new tab" switches workspace and opens
         // the path there (focus follows the user), REGARDLESS of
@@ -268,6 +268,11 @@ export function DesktopNavigationProvider({
           if (!handOffToWorkspaceWindow(slug, path)) {
             store.switchWorkspace(slug, path);
           }
+          return;
+        }
+        if (opts?.allowDuplicate) {
+          const tabId = store.addTab(path, title ?? "");
+          if (tabId && opts.activate) store.setActiveTab(tabId);
           return;
         }
         store.openTab(path, title ?? "", { activate: opts?.activate });

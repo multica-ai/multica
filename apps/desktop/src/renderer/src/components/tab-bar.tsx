@@ -9,7 +9,7 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { toast } from "sonner";
-import { X, Plus, ListX, ListEnd, AppWindow, Link2 } from "@multica/ui/icons";
+import { X, Plus, ListX, ListEnd, AppWindow, ExternalLink, Link2 } from "@multica/ui/icons";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useNavigation } from "@multica/views/navigation";
@@ -167,6 +167,7 @@ function SortableTabItem({
 }) {
   const { t } = useT("settings");
   const setActiveTab = useTabStore((s) => s.setActiveTab);
+  const addTab = useTabStore((s) => s.addTab);
   const closeTab = useTabStore((s) => s.closeTab);
   const closeOtherTabs = useTabStore((s) => s.closeOtherTabs);
   const closeTabsToRight = useTabStore((s) => s.closeTabsToRight);
@@ -197,6 +198,7 @@ function SortableTabItem({
     : t(($) => $.desktop.tab_bar.pin);
   const closeLabel = t(($) => $.desktop.tab_bar.close);
   const closeOthersLabel = t(($) => $.desktop.tab_bar.close_others);
+  const openTabLabel = t(($) => $.desktop.tab_bar.open_tab);
   const openWindowLabel = t(($) => $.desktop.tab_bar.open_window);
   const tabName = tab.pinned
     ? t(($) => $.desktop.tab_bar.pinned_name, { title })
@@ -257,6 +259,12 @@ function SortableTabItem({
     void copyText(getShareableUrl(tab.url)).then((ok) => {
       if (ok) toast.success(t(($) => $.desktop.tab_bar.link_copied));
     });
+  };
+
+  const handleOpenInNewTab = () => {
+    if (entityWindowPath?.kind !== "doc") return;
+    const tabId = addTab(tab.url, title);
+    if (tabId) setActiveTab(tabId);
   };
 
   const handleOpenAsWindow = () => {
@@ -473,6 +481,12 @@ function SortableTabItem({
           <ContextMenuContent>
             {entityWindowPath && (
               <>
+                {entityWindowPath.kind === "doc" && (
+                  <ContextMenuItem onClick={handleOpenInNewTab}>
+                    <ExternalLink />
+                    {openTabLabel}
+                  </ContextMenuItem>
+                )}
                 <ContextMenuItem onClick={handleOpenAsWindow}>
                   <AppWindow />
                   {openWindowLabel}
