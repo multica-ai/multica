@@ -50,7 +50,6 @@ import {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
-import { sameFilterMeaning } from "@multica/core/issue-views/definition";
 import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
@@ -77,7 +76,6 @@ import { PAGE_GUTTER } from "../../layout/page-header";
 import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
-import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
@@ -296,7 +294,6 @@ export function ProjectWorkbench({
   const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
-  const previousQuery = useRef<{ search: string; filters: FilterSnapshot } | null>(null);
 
   const issueScope = useMemo(
     () => ({ type: "project" as const, projectId: project.id }),
@@ -316,36 +313,13 @@ export function ProjectWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
-  // A breakdown is a temporary query until the user edits it. Subscribe to
-  // the visible store only, so copying filters during resize/restore and
-  // changing the layout don't count as manual filter changes.
-  useEffect(() => {
-    const active = expanded ? getIssueSurfaceViewStore(fullScopeKey) : workbenchIssueStore;
-    return active.subscribe((next, prev) => {
-      if (previousQuery.current && !sameFilterMeaning(extractFilterSnapshot(prev), extractFilterSnapshot(next))) {
-        previousQuery.current = null;
-      }
-    });
-  }, [expanded, fullScopeKey, workbenchIssueStore]);
-
-  const changeSearch = useCallback((value: string) => {
-    previousQuery.current = null;
-    setIssueSearch(value);
-  }, []);
-
   const handleSelectTab = useCallback(
     (tab: WorkbenchRightTab) => {
-      if (tab === "overview" && previousQuery.current) {
-        const { search, filters } = previousQuery.current;
-        previousQuery.current = null;
-        setIssueSearch(search);
-        workbenchIssueStore.setState(filters);
-      }
       setAnchor(null);
       setRightTab(tab);
       saveWorkbenchTab(project.id, tab);
     },
-    [project.id, workbenchIssueStore],
+    [project.id],
   );
 
   const toggleNarrow = (open: boolean) => {
@@ -391,25 +365,6 @@ export function ProjectWorkbench({
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
   }, [frame, fullScopeKey, openChatHint, project.id, workbenchIssueStore]);
-
-  const handleBreakdownFilter = useCallback(
-    (filter: BreakdownFilter) => {
-      const state = workbenchIssueStore.getState();
-      const previous = { search: issueSearch, filters: extractFilterSnapshot(state) };
-      setIssueSearch("");
-      state.clearFilters();
-      if (filter.kind === "assignee") {
-        workbenchIssueStore.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
-      } else if (filter.kind === "unassigned") {
-        workbenchIssueStore.setState({ includeNoAssignee: true });
-      } else {
-        workbenchIssueStore.setState({ labelFilters: [filter.id] });
-      }
-      previousQuery.current = previous;
-      handleSelectTab("issues");
-    },
-    [handleSelectTab, issueSearch, workbenchIssueStore],
-  );
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_WORKBENCH_LAYOUT_ID,
@@ -524,11 +479,11 @@ export function ProjectWorkbench({
     (context: IssueSurfaceRenderContext) => (
       <WorkbenchIssuesToolbar
         search={issueSearch}
-        onSearchChange={changeSearch}
+        onSearchChange={setIssueSearch}
         context={context}
       />
     ),
-    [changeSearch, issueSearch],
+    [issueSearch],
   );
 
   const renderIssuesEmpty = useCallback(
@@ -586,7 +541,7 @@ export function ProjectWorkbench({
         <button
           type="button"
           aria-label={t(($) => $.workbench.clear_search)}
-          onClick={() => changeSearch("")}
+          onClick={() => setIssueSearch("")}
           className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground cursor-pointer"
         >
           <X className="size-3" />
@@ -788,7 +743,7 @@ export function ProjectWorkbench({
           </div>
         </header>
 
-        {/* TAB 1: OVERVIEW (Inline Core Properties + Living Markdown + Resources + Progress) */}
+        {/* TAB 1: OVERVIEW (Inline Core Properties + Living Markdown + Resources) */}
         {rightTab === "overview" && (
           <ProjectWorkbenchOverview
             project={project}
@@ -796,7 +751,6 @@ export function ProjectWorkbench({
             onUpdate={onUpdate}
             onStatusChange={onStatusChange}
             onOpenWorkflow={onOpenWorkflow}
-            onBreakdownFilter={handleBreakdownFilter}
           />
         )}
 

@@ -25,7 +25,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
-import type { BreakdownFilter } from "./project-progress-section";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
@@ -205,15 +204,6 @@ export function ProjectDetailSkeleton({
                     <Skeleton className="h-4 w-24" />
                   </div>
                 ))}
-              </div>
-            </div>
-            <div>
-              <div className="mb-2 flex items-center px-2 py-1">
-                <Skeleton className="h-3.5 w-16" />
-              </div>
-              <div className="space-y-2 pl-2">
-                <Skeleton className="h-6 w-28" />
-                <Skeleton className="h-2 w-full rounded-full" />
               </div>
             </div>
             <div>
@@ -429,24 +419,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     [project, handleUpdateField, offerArchive],
   );
 
-  // A breakdown row opens the Issues tab showing just that slice.
-  const showFilteredIssues = useCallback(
-    (filter: BreakdownFilter) => {
-      const store = getIssueSurfaceViewStore(issueScopeKey({ type: "project", projectId }));
-      store.getState().clearFilters();
-      if (filter.kind === "assignee") {
-        store.setState({ assigneeFilters: [{ type: filter.type, id: filter.id }] });
-      } else if (filter.kind === "unassigned") {
-        store.setState({ includeNoAssignee: true });
-      } else {
-        store.setState({ labelFilters: [filter.id] });
-      }
-      setMobileSidebarOpen(false);
-      handleTabChange("issues");
-    },
-    [projectId, handleTabChange],
-  );
-
   const handleDelete = useCallback(() => {
     if (!project || deleteProject.isPending) return;
     deleteProject.mutate(project.id, {
@@ -501,8 +473,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       />
       <ProjectInsights
         project={project}
-        readOnly={guest}
-        onFilter={showFilteredIssues}
         onShowActivity={() => {
           setMobileSidebarOpen(false);
           handleTabChange("activity");
