@@ -1698,7 +1698,7 @@ function QuickActionRow({
                   disabled={disabled}
                   aria-label={insertTooltip}
                   onClick={onEdit}
-                  className="pointer-events-auto relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground shadow-xs transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  className="pointer-events-auto relative z-10 inline-flex h-6 items-center gap-1 rounded-md border border-border/75 bg-background px-1.5 text-micro font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-ring"
                 />
               }
             >
