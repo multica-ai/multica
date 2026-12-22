@@ -106,7 +106,7 @@ beforeEach(() => {
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); qc.clear(); });
 
 function mount(children: React.ReactNode) {
   return render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>{children}</I18nProvider></QueryClientProvider>);
@@ -162,16 +162,19 @@ it("replaces the open editor when the doc is deleted elsewhere and keeps the uns
 });
 
 it("a save answered with not found turns the editor into the gone state", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   apiMock.getDoc.mockResolvedValueOnce(doc).mockRejectedValue(gone());
   apiMock.updateDoc.mockRejectedValue(gone());
   mount(<DocPage docId="runbook" />);
   fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "More" } });
-  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled(), { timeout: 4000 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled());
   expect(await screen.findByText("Doc not found")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Not saved · Retry" })).toBeNull();
 });
 
 it("keeps the conflict backup and newer unsaved edits readable after deletion", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const latest = { ...doc, content: "Steps from another editor", revision: 2 };
   apiMock.getDoc.mockResolvedValueOnce(doc).mockResolvedValue(latest);
   apiMock.updateDoc.mockRejectedValue(
@@ -181,8 +184,9 @@ it("keeps the conflict backup and newer unsaved edits readable after deletion", 
 
   const body = await screen.findByLabelText<HTMLTextAreaElement>("Body");
   fireEvent.change(body, { target: { value: "Edit before the conflict" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Reload latest" }, { timeout: 4000 }),
+    await screen.findByRole("button", { name: "Reload latest" }),
   );
   await waitFor(() => expect(body.value).toBe(latest.content));
   fireEvent.change(body, { target: { value: "Edit after reloading" } });

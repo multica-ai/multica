@@ -119,6 +119,7 @@ let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
   qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
 });
 
 describe("a deliverable link with the issue's timeline already cached", () => {

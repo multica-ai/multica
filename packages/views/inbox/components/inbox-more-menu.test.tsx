@@ -45,6 +45,7 @@ function setup(options: Parameters<typeof mockApi>[0] = {}) {
   const onConfirm = vi.fn();
   const onToggleRead = vi.fn();
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <InboxMoreMenu issueId={ISSUE_ID} userId="me" read onToggleRead={onToggleRead} onUnsubscribe={onConfirm} />

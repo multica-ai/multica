@@ -101,7 +101,7 @@ beforeEach(() => {
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); qc.clear(); });
 
 function mount() {
   return render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}><DocPage docId="runbook" /></I18nProvider></QueryClientProvider>);
@@ -117,6 +117,7 @@ it("keeps the editor through a refetch after its session took the prefetched ans
 });
 
 it("keeps the editor when a save updates the doc", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   apiMock.updateDoc.mockImplementation(async (_id: string, { content }: { content?: string }) => {
     const saved = { ...doc, content: content ?? doc.content, revision: 2 };
     apiMock.getDoc.mockResolvedValue(saved);
@@ -125,7 +126,8 @@ it("keeps the editor when a save updates the doc", async () => {
   mount();
   const body = await screen.findByLabelText("Body");
   fireEvent.change(body, { target: { value: "Steps, edited" } });
-  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled(), { timeout: 4000 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled());
   await waitFor(() => expect(qc.getQueryData<Doc>(docKeys.detail("review-ws", "runbook"))?.revision).toBe(2));
   expect(screen.getByLabelText("Body")).toBe(body);
 });

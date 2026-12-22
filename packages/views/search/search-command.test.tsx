@@ -40,7 +40,7 @@ import {
   squadListOptions,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
-import { RESOURCES } from "../locales";
+import { getTestResources } from "../test/i18n";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
 import zhHansSearch from "../locales/zh-Hans/search.json";
@@ -283,7 +283,7 @@ const ME = "user-me";
 
 function I18nWrapper({ children }: { children: ReactNode }) {
   return (
-    <I18nProvider locale="en" resources={{ en: RESOURCES.en }}>
+    <I18nProvider locale="en" resources={getTestResources("en")}>
       {children}
     </I18nProvider>
   );
@@ -296,7 +296,7 @@ function ChineseI18nWrapper({ children }: { children: ReactNode }) {
   return (
     <I18nProvider
       locale="zh-Hans"
-      resources={{ "zh-Hans": { ...RESOURCES.en, projects: zhHansProjects } }}
+      resources={{ "zh-Hans": { ...getTestResources("en").en, projects: zhHansProjects } }}
     >
       {children}
     </I18nProvider>
@@ -2832,7 +2832,7 @@ describe("SearchCommand", () => {
     it("supports Chinese labels, breadcrumbs, and pinyin queries", async () => {
       const user = userEvent.setup();
       const zhWrapper = ({ children }: { children: ReactNode }) => (
-        <I18nProvider locale="zh-Hans" resources={{ "zh-Hans": RESOURCES["zh-Hans"] }}>
+        <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
           {children}
         </I18nProvider>
       );

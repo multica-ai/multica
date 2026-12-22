@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -137,7 +137,7 @@ beforeEach(() => {
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); qc.clear(); });
 
 function mount(children: React.ReactNode) {
   return render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>{children}</I18nProvider></QueryClientProvider>);
@@ -167,6 +167,7 @@ it("hands text typed inside the editor's pause to the draft when the page goes a
 });
 
 it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const latest = { ...doc, content: "Steps from another editor", revision: 2 };
   apiMock.getDoc.mockResolvedValueOnce(doc).mockResolvedValue(latest);
   apiMock.updateDoc.mockRejectedValue(
@@ -176,7 +177,8 @@ it("keeps text typed inside the pause in the backup when the latest copy is load
   const body = await screen.findByLabelText("Body");
   fireEvent.change(body, { target: { value: "Edit before the conflict" } });
   fireEvent.blur(body);
-  const reload = await screen.findByRole("button", { name: "Reload latest" }, { timeout: 4000 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  const reload = await screen.findByRole("button", { name: "Reload latest" });
 
   fireEvent.change(body, { target: { value: "Edit typed after the conflict" } });
   fireEvent.click(reload);
@@ -188,6 +190,7 @@ it("keeps text typed inside the pause in the backup when the latest copy is load
 });
 
 it("says why a doc refused as too long is not saved, and saves again once it is shorter", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   apiMock.updateDoc.mockRejectedValueOnce(
     new ApiError("too long", 413, "Payload Too Large", {
       code: "field_too_long", field: "content", max_chars: 65536, actual_chars: 65600,
@@ -197,8 +200,9 @@ it("says why a doc refused as too long is not saved, and saves again once it is 
   const body = await screen.findByLabelText("Body");
   fireEvent.change(body, { target: { value: "A doc grown past the limit" } });
   fireEvent.blur(body);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
 
-  const alert = await screen.findByRole("alert", {}, { timeout: 4000 });
+  const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe(
     "Docs can be up to 65,536 characters; this one has 65,600. Changes aren't saved until you shorten it.",
   );
@@ -207,6 +211,7 @@ it("says why a doc refused as too long is not saved, and saves again once it is 
   apiMock.updateDoc.mockResolvedValue({ ...doc, content: "Shorter", revision: 2 });
   fireEvent.change(body, { target: { value: "Shorter" } });
   fireEvent.blur(body);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2), { timeout: 4000 });
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2));
 });
