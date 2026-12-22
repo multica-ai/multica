@@ -476,11 +476,18 @@ func classifyAgentErrorText(lower string) Reason {
 	//    which matches "model … not found" with anything in between;
 	//    we approximate with both substrings present, which captures
 	//    typical phrasings like "model X not found" and "the requested
-	//    model was not found".
+	//    model was not found". Also matches CLI model-selection validation
+	//    failures such as agy's "invalid model selection (...): model X is
+	//    not recognized as a known model or custom model in settings".
 	case strings.Contains(lower, "model") && strings.Contains(lower, "not found"),
 		containsAny(lower,
 			"unknown model",
 			"selected model",
+			"invalid model selection",
+			"is not recognized as a known model",
+			"not a valid model",
+			"unsupported model",
+			"model is not supported",
 			"http 404",
 			"404 page not found",
 		):
@@ -1111,6 +1118,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if isAgentSideReason(reason) && hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) {
 		return ReasonEnvironmentPrepareFailed
 	}
+	// MUL-11898: a daemon predating the invalid-model-selection witnesses in
+	// rule 8 reports agy/CLI model validation rejections as unknown / process
+	// failure / coarse agent_error. Upgrade when Classify agrees so chat and
+	// run views show actionable model guidance immediately on server deploy.
+	if legacyModelUnavailableReasons[reason] &&
+		isModelSelectionFailure(lowerError) &&
+		Classify(rawError) == ReasonAgentModelNotFoundOrUnavailable {
+		return ReasonAgentModelNotFoundOrUnavailable
+	}
 	// MUL-9665: a daemon predating ReasonLocalDirectoryMissing reports a
 	// deleted or moved project folder as the generic local_directory_error,
 	// which tells the user nothing about what to fix.
@@ -1118,6 +1134,24 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		return ReasonLocalDirectoryMissing
 	}
 	return Reason(reason)
+}
+
+// legacyModelUnavailableReasons are the catchall buckets a daemon predating
+// the model-selection witnesses files an unrecognized model under.
+var legacyModelUnavailableReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
+func isModelSelectionFailure(lower string) bool {
+	return containsAny(lower,
+		"invalid model selection",
+		"is not recognized as a known model",
+		"not a valid model",
+		"unsupported model",
+		"model is not supported",
+	)
 }
 
 // legacyLocalDirectoryReason is the daemon's catchall for local_directory
