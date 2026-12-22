@@ -760,8 +760,8 @@ export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
   return (
     <div
       className={cn(
-        "flex h-full w-full min-w-0 max-w-full items-center justify-start gap-1.5",
-        v1 ? "pl-0 pr-2" : "px-2",
+        "flex h-full min-w-0 max-w-full items-center justify-start gap-1.5",
+        v1 ? "w-fit pl-0 pr-2" : "w-full px-2",
       )}
     >
       <div className="relative flex h-full min-w-0 flex-1 items-center">

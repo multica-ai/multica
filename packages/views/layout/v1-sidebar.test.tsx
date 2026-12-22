@@ -18,6 +18,7 @@ const navState = vi.hoisted(() => ({
   inboxUnread: 0,
   quotaTone: "none" as "none" | "healthy" | "warning",
   globalPins: [] as Array<{ id: string; item_type: "issue" | "project"; item_id: string }>,
+  isActivePinnedRoute: false,
 }));
 
 vi.mock("@multica/core/auth", () => ({
@@ -215,8 +216,8 @@ vi.mock("./panels/pinned-section", () => ({
     displayed: navState.globalPins,
     expanded: false,
     limit: 5,
-    isActivePinnedRoute: false,
-    isPinActive: () => false,
+    isActivePinnedRoute: navState.isActivePinnedRoute,
+    isPinActive: () => navState.isActivePinnedRoute,
     setExpanded: vi.fn(),
     setLocalPinned: vi.fn(),
     isDraggingRef: { current: false },
@@ -342,7 +343,26 @@ describe("V1Sidebar", () => {
     navState.inboxUnread = 0;
     navState.quotaTone = "none";
     navState.globalPins = [];
+    navState.isActivePinnedRoute = false;
     useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+  });
+
+  it("does not duplicate active highlight in Projects or Workbench when the active route is already lit in Pinned", async () => {
+    navState.pathname = "/acme/projects/p-1";
+    navState.globalPins = [{ id: "pin-p1", item_type: "project", item_id: "p-1" }];
+    navState.isActivePinnedRoute = true;
+    const { unmount } = renderV1Sidebar();
+    const projectLink = (await screen.findByText("Multica 1.0")).closest("a");
+    expect(projectLink).not.toHaveAttribute("aria-current", "page");
+    unmount();
+
+    navState.pathname = "/acme/issues/ACM-1";
+    navState.globalPins = [{ id: "pin-i1", item_type: "issue", item_id: "iss-1" }];
+    navState.isActivePinnedRoute = true;
+    renderV1Sidebar();
+    await screen.findByText("JSquad");
+    const issuesLink = screen.getByText("Issues").closest("a");
+    expect(issuesLink).not.toHaveAttribute("aria-current", "page");
   });
 
   it("renders global Pinned section above Agents when pins exist and hides it when empty", async () => {

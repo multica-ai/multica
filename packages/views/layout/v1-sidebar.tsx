@@ -701,10 +701,10 @@ function V1WorkspaceSidebarContent({
     () =>
       resolveV1SidebarProjects({
         projects,
-        activeProjectId,
+        activeProjectId: pins.isActivePinnedRoute ? null : activeProjectId,
         prefs,
       }),
-    [projects, activeProjectId, prefs],
+    [projects, activeProjectId, pins.isActivePinnedRoute, prefs],
   );
 
   const visibleAgentKeys = useMemo(() => visibleAgents.map((entry) => entry.key), [visibleAgents]);
@@ -754,7 +754,7 @@ function V1WorkspaceSidebarContent({
   );
 
   const onInbox = isPathWithin(pathname, p.inbox());
-  const onIssues = isV1IssuesPath(pathname, p);
+  const onIssues = !pins.isActivePinnedRoute && isV1IssuesPath(pathname, p);
   const onDocs = isPathWithin(pathname, p.docs());
   const onAutomation = isPathWithin(pathname, p.autopilots());
   const onRuntimes = isPathWithin(pathname, p.runtimes());

@@ -303,7 +303,7 @@ function DesktopV1TopBar() {
       </div>
       <div
         data-slot="main-top-bar-content"
-        className="relative z-10 flex h-full min-w-0 flex-1 items-center"
+        className="relative z-10 flex h-full min-w-0 max-w-full items-center"
       >
         <TabBar v1 />
       </div>

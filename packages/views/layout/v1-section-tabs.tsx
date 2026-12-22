@@ -93,15 +93,13 @@ export function V1AgentsDirectoryTabs() {
 function V1AgentsDirectoryTabsInner() {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
-  const { pathname, searchParams } = useNavigation();
+  const { pathname } = useNavigation();
   const onAgentsRoute = isPathWithin(pathname, p.agents());
-  const onAgentsOnlyTab = onAgentsRoute && searchParams.get("tab") === "agents";
-  const onAllTab = onAgentsRoute && !onAgentsOnlyTab;
+  const onSquadsRoute = isPathWithin(pathname, p.squads());
 
   const items: TabItem[] = [
-    { label: t(($) => $.v1.directory_all), href: p.agents(), active: onAllTab },
-    { label: t(($) => $.nav.agents), href: `${p.agents()}?tab=agents`, active: onAgentsOnlyTab },
-    { label: t(($) => $.nav.squads), href: p.squads(), active: isPathWithin(pathname, p.squads()) },
+    { label: t(($) => $.nav.agents), href: p.agents(), active: onAgentsRoute },
+    { label: t(($) => $.nav.squads), href: p.squads(), active: onSquadsRoute },
   ];
 
   return <SectionTabBar label={t(($) => $.nav.agents)} items={items} />;

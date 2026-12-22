@@ -493,7 +493,7 @@ function SidebarToggleIcon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={ICON_STROKE_WIDTH}
+      strokeWidth={ICON_STROKE_WIDTH + 0.2}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={cn("size-4", className)}
