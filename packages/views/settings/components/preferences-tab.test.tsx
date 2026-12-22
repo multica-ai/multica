@@ -9,7 +9,7 @@ import {
   afterEach,
   vi,
 } from "vitest";
-import { render, screen, act, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -122,10 +122,12 @@ function I18nWrapper({ children }: { children: ReactNode }) {
 }
 
 describe("PreferencesTab — Language switcher", () => {
+  const location = Object.getOwnPropertyDescriptor(window, "location")!;
+  const originalLang = document.documentElement.lang;
+
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     Object.defineProperty(window, "location", {
       writable: true,
       configurable: true,
@@ -134,19 +136,23 @@ describe("PreferencesTab — Language switcher", () => {
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    Object.defineProperty(window, "location", location);
+    document.documentElement.lang = originalLang;
   });
 
   async function pickLanguage(
     user: ReturnType<typeof userEvent.setup>,
     name: string,
   ) {
-    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    const trigger = screen.getByRole("combobox", { name: "Language" });
+    await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
+    await waitFor(() => expect(trigger.textContent).toContain(name));
+    expect(document.querySelector(".language-scene")).toBeNull();
   }
 
   it("does nothing when clicking the current locale", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, "English");
@@ -159,16 +165,15 @@ describe("PreferencesTab — Language switcher", () => {
   it.each([
     { name: "한국어", locale: "ko" },
     { name: "日本語", locale: "ja" },
-  ])("when not logged in: persists $locale and reloads, no PATCH", async ({ name, locale }) => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  ])("when not logged in: applies $locale locally without a reload or PATCH", async ({ name, locale }) => {
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, name);
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    // The reload is the confirmation; no success toast precedes it.
-    expect(mockReload).toHaveBeenCalledTimes(1);
+    expect(mockReload).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -178,10 +183,10 @@ describe("PreferencesTab — Language switcher", () => {
     { name: "繁體中文", locale: "zh-Hant" },
     { name: "Français", locale: "fr" },
     { name: "Español", locale: "es" },
-  ])("when logged in: saves $locale before reloading", async ({ name, locale }) => {
+  ])("when logged in: applies and syncs $locale without a reload", async ({ name, locale }) => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockResolvedValueOnce({});
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, name);
@@ -189,29 +194,24 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockReload).toHaveBeenCalledTimes(1));
+    expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
+    expect(mockReload).not.toHaveBeenCalled();
   });
 
-  it("when logged in + PATCH fails: shows toast and delays reload by 2.5s", async () => {
+  it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockRejectedValueOnce(new Error("network"));
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, "简体中文");
 
-    // Local persist still happened so the reload below sees the new locale.
     expect(mockPersist).toHaveBeenCalledWith("zh-Hans");
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: "zh-Hans" });
-    // Toast surfaced the sync failure.
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
-    // Reload deferred so the toast is visible.
+    expect(mockSetUser).not.toHaveBeenCalled();
+    expect(document.documentElement.lang).toBe("zh-CN");
     expect(mockReload).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    expect(mockReload).toHaveBeenCalledTimes(1);
   });
 });
 
