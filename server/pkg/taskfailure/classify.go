@@ -162,6 +162,13 @@ func oversizedTPMRequest(lower string) bool {
 		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
 }
 
+// claudeLoginExpiryPhrase is the distinctive part of Claude Code's terminal
+// error for a sign-in that reached its time limit and cannot be renewed:
+// "Failed to authenticate: this login reached its time limit and cannot be
+// renewed. Run `claude auth login` ...". Shared by Classify and
+// NormalizeDaemonReason (GH #12753).
+const claudeLoginExpiryPhrase = "login reached its time limit and cannot be renewed"
+
 // isTokenWindowOverflow reports an explicit token-window overflow: the "token
 // limit" phrase, an input or prompt token count over the limit, or OpenAI's
 // TPM "Request too large" for a single request bigger than the whole
@@ -320,6 +327,10 @@ func classifyAgentErrorText(lower string) Reason {
 			"subscription access",
 			"does not have access",
 			"you may not have access",
+			// Claude Code ends the run when its sign-in reaches its time limit
+			// (GH #12753). Like the other auth rules, this yields to rule 1 when
+			// the text also carries explicit context overflow wording.
+			claudeLoginExpiryPhrase,
 		):
 		return ReasonAgentProviderAuthOrAccess
 
@@ -911,6 +922,19 @@ var legacyContentFilterReasons = map[string]bool{
 	"agent_error":                      true,
 }
 
+// legacyClaudeLoginExpiryReasons are the stale buckets a daemon reports the
+// Claude Code sign-in expiry in (GH #12753): context_overflow or the coarse
+// "agent_error" from daemons whose rule 1 matched "time limit" and
+// "setup-token", and, for daemons built after #12740 narrowed rule 1,
+// agent_error.unknown or agent_error.process_failure (when the CLI's exit
+// status wraps the text).
+var legacyClaudeLoginExpiryReasons = map[string]bool{
+	string(ReasonAgentContextOverflow): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
+}
+
 // legacyTokenRateLimitReasons are the buckets an older daemon lands a
 // per-minute token quota rejection in: context_overflow, from the token + limit
 // clause of its rule 1 before isTokenQuotaRejection existed.
@@ -973,6 +997,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// explicit quota wording and no token-window or context wording.
 	if reason == ReasonAgentContextOverflow.String() && Classify(rawError) == ReasonAgentProviderQuotaLimit {
 		return ReasonAgentProviderQuotaLimit
+	}
+	// GH #12753: relabel a stale daemon report of the Claude Code sign-in
+	// expiry. The expiry phrase keeps the upgrade narrow, and requiring this
+	// server's classifier to land on auth keeps a mixed text that also names
+	// the context window outright on whatever the current rules decide.
+	if legacyClaudeLoginExpiryReasons[reason] &&
+		strings.Contains(strings.ToLower(rawError), claudeLoginExpiryPhrase) &&
+		Classify(rawError) == ReasonAgentProviderAuthOrAccess {
+		return ReasonAgentProviderAuthOrAccess
 	}
 	if legacySkillBundleReasons[reason] &&
 		strings.HasPrefix(strings.TrimSpace(rawError), legacySkillBundlePrefix) {

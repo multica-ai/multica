@@ -884,3 +884,73 @@ func TestNormalizeDaemonReasonUpgradesTokenSubstringQuota(t *testing.T) {
 		}
 	}
 }
+
+// TestClassifyClaudeLoginExpiryIsAuth covers GH #12753: Claude Code's terminal
+// sign-in expiry is an auth failure. Rule 3 matches the expiry phrase, so it
+// follows the usual auth precedence: an explicit context overflow in the same
+// stderr still wins, exactly as for the other auth rules.
+func TestClassifyClaudeLoginExpiryIsAuth(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	cases := []struct {
+		name string
+		in   string
+		want Reason
+	}{
+		{"claude login expiry", expiry, ReasonAgentProviderAuthOrAccess},
+		{"claude login expiry wrapped by the daemon", "claude exited with error: exit status 1: " + expiry, ReasonAgentProviderAuthOrAccess},
+		// Mixed stderr: explicit context overflow takes precedence over auth,
+		// in both orders, consistent with the other rule 3 auth witnesses.
+		{"expiry before context_length_exceeded", expiry + "\ncontext_length_exceeded", ReasonAgentContextOverflow},
+		{"context_length_exceeded before expiry", "API Error: context_length_exceeded\n" + expiry, ReasonAgentContextOverflow},
+		{"genuine prompt overflow", "prompt is too long: 210000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"genuine token limit", "Hit the token limit for this conversation", ReasonAgentContextOverflow},
+		{"subscription session limit stays quota", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"time limit without renewal wording", "the session time limit was reached", ReasonAgentUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(tc.in); got != tc.want {
+				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry covers stale daemon
+// reports of the sign-in expiry: context_overflow or the coarse "agent_error"
+// from older daemons, and agent_error.unknown / agent_error.process_failure
+// from daemons built after #12740.
+func TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	wrapped := "claude exited with error: exit status 1: " + expiry
+	for _, reason := range []string{
+		string(ReasonAgentContextOverflow),
+		string(ReasonAgentProcessFailure),
+		string(ReasonAgentUnknown),
+		"agent_error",
+	} {
+		for _, raw := range []string{expiry, wrapped} {
+			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderAuthOrAccess {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderAuthOrAccess)
+			}
+		}
+		// Mixed with an explicit overflow witness, the current rules decide
+		// context_overflow, so the reported label is left alone unless it is
+		// already context_overflow.
+		mixed := expiry + "\n{\"error\":{\"code\":\"context_length_exceeded\"}}"
+		if got := NormalizeDaemonReason(reason, mixed); got == ReasonAgentProviderAuthOrAccess {
+			t.Errorf("NormalizeDaemonReason(%q, mixed expiry+overflow) = auth; explicit overflow must win", reason)
+		}
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 210000 tokens > 200000 maximum"); got != ReasonAgentContextOverflow {
+		t.Errorf("genuine overflow relabelled to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderNetwork), expiry); got != ReasonAgentProviderNetwork {
+		t.Errorf("unrelated reported reason changed to %q", got)
+	}
+}
