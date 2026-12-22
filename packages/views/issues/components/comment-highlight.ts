@@ -24,6 +24,11 @@ const COMMENT_HIGHLIGHT_LEFT_BORDER =
  * letting child rows' `before:left-0` sit directly on the card's outer left
  * edge with zero double-line seam.
  *
+ * `isolate` scopes the card's internal stacking ladder so its `::after`
+ * border (`z-20`), highlight (`z-11`), and sticky bars (`z-10`/`z-20`) never
+ * escape over outer scroll-container chrome such as the sticky composer
+ * (`z-10`) or composer dock, without affecting `position: sticky`.
+ *
  * Layering inside the card:
  *   - `StickyHeaderShell`: `z-10`
  *   - Highlight left border (`::before`): `z-11`
@@ -32,7 +37,7 @@ const COMMENT_HIGHLIGHT_LEFT_BORDER =
  *     all four outer border arcs stay continuous over sticky headers and bars)
  */
 export const commentHighlightCardClass =
-  "relative border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
+  "relative isolate border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
 
 export interface CommentHighlightEdgeOptions {
   /** Row sits at the card's top edge (no collapse bar above it). */
@@ -72,4 +77,4 @@ export const commentHighlightClass = commentHighlightBlockClass({ hasTopDivider:
 export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_LEFT_BORDER} before:inset-y-[var(--radius-xl)]`;
 
 /** Single-line quiet run row inside the timeline activity stream (no card border). */
-export const commentHighlightQuietRowClass = `${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;
+export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;
