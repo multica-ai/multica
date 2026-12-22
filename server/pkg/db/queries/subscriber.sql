@@ -16,8 +16,14 @@
 -- Returns rows affected so the caller only broadcasts subscriber:added when an
 -- active subscription actually changed. Publishing unconditionally made the
 -- frontend insert a subscriber the DB had refused to write.
+--
+-- Every insert into issue_subscriber takes the FOR KEY SHARE lock on the issue
+-- that the issue_subscriber.issue_id foreign key used to take (MUL-11573): a
+-- subscription written while the issue is being deleted waits for the delete
+-- and then writes nothing.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -106,6 +112,7 @@ WHERE NOT EXISTS (
       AND s.unsubscribed_at IS NOT NULL
       AND (a.is_root OR s.opt_out_scope = 'subtree')
 )
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -153,7 +160,8 @@ WHERE s.issue_id = i.id
 -- their own earlier unsubscribe, which is the one thing that should bring them
 -- back.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id)
 DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.reason;
 
@@ -186,6 +194,7 @@ WHERE i.id = sqlc.arg(issue_id)
   AND sqlc.arg(user_type)::text = 'member'
   AND ps.user_id = sqlc.arg(user_id)
   AND NOT EXISTS (SELECT 1 FROM retired)
+  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = sqlc.arg(issue_id) FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO NOTHING;
 
 -- name: UndoIssueUnsubscribe :one
@@ -263,7 +272,8 @@ retire_descendants AS (
 ),
 retire_root AS (
     INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-    VALUES ($1, $2, $3, 'manual', now(), 'subtree')
+    SELECT $1, $2, $3, 'manual', now(), 'subtree'
+    WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
     ON CONFLICT (issue_id, user_type, user_id)
     DO UPDATE SET unsubscribed_at = now(), opt_out_scope = 'subtree'
     RETURNING issue_id

@@ -251,34 +251,6 @@ func (q *Queries) DeleteChatAppBindingsByUser(ctx context.Context, userID pgtype
 	return err
 }
 
-const deleteChatAttachmentsBySession = `-- name: DeleteChatAttachmentsBySession :many
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url
-`
-
-// Files attached in a chat, returned so their stored objects can be removed
-// once the deletion commits.
-func (q *Queries) DeleteChatAttachmentsBySession(ctx context.Context, chatSessionID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteChatAttachmentsBySession, chatSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var url string
-		if err := rows.Scan(&url); err != nil {
-			return nil, err
-		}
-		items = append(items, url)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const deleteDaemonTokensByOwner = `-- name: DeleteDaemonTokensByOwner :many
 DELETE FROM daemon_token
 WHERE owner_id = $1
@@ -399,6 +371,9 @@ pinned_agents AS (
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
@@ -490,7 +465,7 @@ func (q *Queries) GetAccountDeletionPendingObjects(ctx context.Context, id pgtyp
 }
 
 const listAccountDeletionChatSessions = `-- name: ListAccountDeletionChatSessions :many
-SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at FROM chat_session
+SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main FROM chat_session
 WHERE creator_id = $1
 ORDER BY created_at ASC, id ASC
 `
@@ -523,6 +498,7 @@ func (q *Queries) ListAccountDeletionChatSessions(ctx context.Context, creatorID
 			&i.PinnedAt,
 			&i.ProjectID,
 			&i.ExplicitlyCreatedAt,
+			&i.IsProjectMain,
 		); err != nil {
 			return nil, err
 		}

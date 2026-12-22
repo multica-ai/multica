@@ -29,6 +29,7 @@ import type { AppRequest } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
+import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
 import { appAccountStatus } from "./app-status";
 import { ConnectAppDialog } from "./connect-app-dialog";
 
@@ -40,11 +41,12 @@ let lastConnectReturn = "";
 
 /**
  * Connecting from a card leaves the app and comes back to the page it started
- * on with `?app_connected=<slug>` (or `app_connect_error`). The server has
- * already let the waiting agent continue; say so once, then drop the param so
- * a refresh does not repeat it.
+ * on with `?app_connected=<slug>` (or `app_connect_error`). On resumable
+ * surfaces (issues and chats), the server has already let the waiting agent
+ * continue; on non-resumable Inbox items (such as run-only autopilots or team
+ * account asks), only confirm that the account is connected.
  */
-function useConnectReturn() {
+function useConnectReturn(resumes = true) {
   const { t } = useT("settings");
   const { t: tBilling } = useT("billing");
   const navigation = useNavigation();
@@ -61,7 +63,11 @@ function useConnectReturn() {
     if (lastConnectReturn === key) return;
     lastConnectReturn = key;
     if (connected) {
-      toast.success(t(($) => $.connected_apps.request.connected_resumed, { app }));
+      toast.success(
+        resumes
+          ? t(($) => $.connected_apps.request.connected_resumed, { app })
+          : t(($) => $.connected_apps.toast_connected),
+      );
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.all(wsId) });
     } else if (failedReason === FEATURE_LOCKED_CODE) {
       toast.error(tBilling(($) => $.paid_feature.locked_error));
@@ -98,20 +104,31 @@ export function IssueAppRequests({
   return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
 }
 
-/** Pending app confirmations of a chat, shown above its input. */
+/**
+ * Pending app confirmations of a chat, shown above its input. Sits in the same
+ * gutter + reading column as the messages and composer so its edges line up.
+ */
 export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !!sessionId;
   const { data } = useQuery({ ...chatAppRequestsOptions(wsId, sessionId ?? ""), enabled });
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} />;
+  const pending = (data ?? []).filter((r) => r.status === "pending");
+  if (pending.length === 0) return null;
+  return (
+    <div data-slot="chat-app-requests" className={CHAT_GUTTER}>
+      <div className={CHAT_COLUMN}>
+        <AppRequestList requests={pending} />
+      </div>
+    </div>
+  );
 }
 
 /** One request, looked up from its chat or the caller's pending list (Inbox). */
 export function InboxAppRequest({ requestId, chatSessionId }: { requestId: string; chatSessionId?: string | null }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
-  useConnectReturn();
+  useConnectReturn(!!chatSessionId);
   const { data } = useQuery({
     queryKey: [...chatAppRequestsOptions(wsId, chatSessionId ?? "").queryKey, "inbox", requestId],
     queryFn: () =>
@@ -188,9 +205,11 @@ function TeamAccountRequests({ slug, requests }: { slug: string; requests: AppRe
           );
         })}
       </ul>
-      <p className="text-caption text-muted-foreground">
-        {t(($) => $.connected_apps.team_requests.resumes)}
-      </p>
+      {requests.some((r) => !!r.agent_id && !!(r.issue_id || r.chat_session_id)) && (
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.connected_apps.team_requests.resumes)}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="xs" variant="ghost" nativeButton={false} render={<AppLink href={paths.appDetail(slug)} />}>
           {t(($) => $.connected_apps.team_requests.open_app)}
@@ -246,9 +265,16 @@ function AppRequestList({
         else failed++;
       }
     }
+    const batchResumes = batch.some((r) => Boolean(r.issue_id || r.chat_session_id));
     if (limited) toast.error(t(($) => $.connected_apps.request.rate_limited_some, { count: limited }));
     else if (failed) toast.error(t(($) => $.connected_apps.request.toast_failed));
-    else toast.success(t(($) => $.connected_apps.request.toast_approved));
+    else {
+      toast.success(
+        batchResumes
+          ? t(($) => $.connected_apps.request.toast_approved)
+          : t(($) => $.connected_apps.request.status.approved),
+      );
+    }
   };
 
   return (
@@ -326,6 +352,7 @@ function AppRequestCard({
   const agent = getActorName("agent", request.agent_id);
   const approver = getActorName("member", request.approver_user_id);
   const pending = request.status === "pending";
+  const resumes = Boolean(request.issue_id || request.chat_session_id);
   const isConnect = request.kind === "connect";
   const team = isTeamConnect(request);
   // Older servers omit can_decide; the approver answered everything then.
@@ -337,6 +364,11 @@ function AppRequestCard({
   const entry = catalog.data?.apps.find((a) => a.slug === request.toolkit_slug);
   const app = entry?.name || request.toolkit_slug;
   const hasAccount = appAccountStatus(overview.data, "personal", request.toolkit_slug) === "connected";
+  const requestedScopes =
+    isConnect && Array.isArray(request.arguments?.scopes)
+      ? request.arguments.scopes.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      : [];
+  const isIncrementalScopes = requestedScopes.length > 0 && request.toolkit_slug.trim().toLowerCase() === "feishu";
 
   const approve = () => {
     let args: Record<string, unknown> | undefined;
@@ -353,7 +385,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "approve", arguments: args },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_approved)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_approved)
+              : t(($) => $.connected_apps.request.status.approved),
+          ),
         onError: (e) => toast.error(approveErrorMessage(e, t)),
       },
     );
@@ -362,7 +399,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "reject", reason: reason.trim() || undefined },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_rejected)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_rejected)
+              : t(($) => $.connected_apps.request.status.rejected),
+          ),
         onError: () => toast.error(t(($) => $.connected_apps.request.toast_failed)),
       },
     );
@@ -517,7 +559,9 @@ function AppRequestCard({
               <>
                 <Button size="xs" variant="outline" onClick={() => setConnectOpen(true)}>
                   <Plug />
-                  {t(($) => $.connected_apps.request.connect, { app })}
+                  {isIncrementalScopes
+                    ? t(($) => $.connected_apps.lark_connect.grant_scopes_cta)
+                    : t(($) => $.connected_apps.request.connect, { app })}
                 </Button>
                 <Button size="xs" disabled={decide.isPending} onClick={approve}>
                   {t(($) => $.connected_apps.request.connected_continue)}
@@ -542,6 +586,8 @@ function AppRequestCard({
           slug={request.toolkit_slug}
           name={app}
           logo={entry?.logo}
+          initialStep={isIncrementalScopes ? "auth" : "disclosure"}
+          requestedScopes={isIncrementalScopes ? requestedScopes : undefined}
         />
       )}
     </div>

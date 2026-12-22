@@ -1,5 +1,13 @@
 import type { SearchIndexChanges, SearchIndexManifest, SearchIndexSnapshotPage } from "../types";
-import { indexTargetKey, type FetchOp, type IndexTarget, type TabMessage, type WorkerMessage } from "./protocol";
+import {
+  indexTargetKey,
+  type FetchOp,
+  type IndexTarget,
+  type SearchKind,
+  type SearchResultPayload,
+  type TabMessage,
+  type WorkerMessage,
+} from "./protocol";
 import type { IndexStore, SearchIndexDatabaseOwner } from "./store";
 import { IndexFetchError, WorkspaceIndex, type IndexFetcher, type WorkspaceIndexOptions } from "./sync";
 
@@ -129,13 +137,16 @@ export class SearchIndexHost {
       case "search":
         void this.search(entry, message.id, message.kind, message.params);
         return;
+      case "get-issue":
+        void this.getIssue(entry, message.id, message.issueId);
+        return;
       case "fetch-result": {
         const pending = this.pending.get(message.id);
         if (!pending) return;
         clearTimeout(pending.timer);
         this.pending.delete(message.id);
         if (message.ok) pending.resolve(message.data);
-        else pending.reject(new IndexFetchError(message.message, message.status));
+        else pending.reject(new IndexFetchError(message.message, message.status, message.code));
         return;
       }
       case "wipe":
@@ -201,21 +212,46 @@ export class SearchIndexHost {
   private async search(
     entry: PortEntry,
     id: number,
-    kind: "issues" | "projects",
+    kind: SearchKind,
     params: Parameters<WorkspaceIndex["searchIssues"]>[0],
   ): Promise<void> {
     const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
-    let result = null;
+    let result: SearchResultPayload = null;
     try {
       if (indexEntry) {
-        result =
-          kind === "issues" ? await indexEntry.index.searchIssues(params) : await indexEntry.index.searchProjects(params);
+        switch (kind) {
+          case "issues":
+            result = await indexEntry.index.searchIssues(params);
+            break;
+          case "projects":
+            result = await indexEntry.index.searchProjects(params);
+            break;
+          case "issues-lite":
+            result = indexEntry.index.searchIssuesLite(params);
+            break;
+          case "projects-lite":
+            result = indexEntry.index.searchProjectsLite(params);
+            break;
+        }
       }
     } catch {
       // The tab falls back to server search.
       result = null;
     }
     entry.port.postMessage({ type: "search-result", id, result });
+  }
+
+  private async getIssue(entry: PortEntry, id: number, issueId: string): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    let issue = null;
+    try {
+      if (indexEntry) {
+        issue = await indexEntry.index.getIssue(issueId);
+      }
+    } catch {
+      issue = null;
+    }
+    entry.port.postMessage({ type: "issue-result", id, issue });
   }
 
   private async wipe(entry: PortEntry, id: number): Promise<void> {

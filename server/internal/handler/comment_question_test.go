@@ -1,0 +1,692 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+)
+
+func exportQuestionBody(parentID string) map[string]any {
+	return map[string]any{
+		"content":   "The filter decides how the export is built.",
+		"parent_id": parentID,
+		"question": map[string]any{
+			"questions": []map[string]any{{
+				"id":    "scope",
+				"title": "Which orders should the export include?",
+				"options": []map[string]any{
+					{"id": "filtered", "label": "Current filter", "recommended": true},
+					{"id": "all", "label": "All orders"},
+				},
+			}},
+		},
+	}
+}
+
+func answerQuestion(t *testing.T, commentID string, answers []map[string]any) *testutil.Response {
+	t.Helper()
+	req := newRequest(http.MethodPost, "/api/comments/"+commentID+"/question-answer", map[string]any{"answers": answers})
+	return testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", commentID))
+}
+
+// The whole exchange: an agent run asks under its trigger comment, a member
+// answers once, the answer is the member's reply under the question, and it
+// starts exactly the asking agent with the answer as its trigger comment.
+func TestAgentQuestionAnswerStartsTheAskingAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	if len(question.Question) == 0 {
+		t.Fatalf("question payload missing from response: %+v", question)
+	}
+	if !strings.HasPrefix(question.Content, "The filter decides how the export is built.\n\n**Which orders should the export include?**") {
+		t.Fatalf("content should carry the text and the Markdown copy, got %q", question.Content)
+	}
+	var stored struct {
+		Text      string `json:"text"`
+		Questions []struct {
+			Type       string `json:"type"`
+			AllowOther *bool  `json:"allow_other"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(question.Question, &stored); err != nil {
+		t.Fatalf("decode stored question: %v", err)
+	}
+	if stored.Text == "" || stored.Questions[0].Type != "single" || stored.Questions[0].AllowOther == nil {
+		t.Fatalf("stored question not normalized: %s", question.Question)
+	}
+
+	// The asking run ends, as the brief tells it to.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{
+		{"question_id": "scope", "option_ids": []string{"filtered"}},
+	}).Want(http.StatusCreated).JSON(&answered)
+
+	if answered.Question.QuestionAnsweredAt == nil || answered.Question.QuestionAnswerCommentID == nil ||
+		*answered.Question.QuestionAnswerCommentID != answered.Answer.ID {
+		t.Fatalf("question not marked answered by this answer: %+v", answered.Question)
+	}
+	if answered.Answer.ParentID == nil || *answered.Answer.ParentID != question.ID || answered.Answer.AuthorType != "member" {
+		t.Fatalf("answer must be the member's reply under the question: %+v", answered.Answer)
+	}
+	if len(answered.Answer.QuestionAnswer) == 0 || !strings.Contains(answered.Answer.Content, "Current filter (`filtered`)") {
+		t.Fatalf("answer content/payload wrong: %q %s", answered.Answer.Content, answered.Answer.QuestionAnswer)
+	}
+
+	queued := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND trigger_comment_id = $3 AND status IN ('queued', 'dispatched')
+	`, f.issueID, f.agentID, answered.Answer.ID)
+	if queued != 1 {
+		t.Fatalf("expected one follow-up run for the asking agent, got %d", queued)
+	}
+
+	// The first answer wins; a second submit gets the question as it stands.
+	resp := answerQuestion(t, question.ID, []map[string]any{
+		{"question_id": "scope", "option_ids": []string{"all"}},
+	}).Want(http.StatusConflict)
+	if !strings.Contains(resp.Body.String(), answered.Answer.ID) {
+		t.Fatalf("409 should carry the accepted answer, got %s", resp.Body)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 1 {
+		t.Fatalf("expected exactly one answer comment, got %d", n)
+	}
+}
+
+func TestAgentQuestionRequestsAreGuarded(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	t.Run("a member cannot post a question", func(t *testing.T) {
+		req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", exportQuestionBody(f.triggerID))
+		testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusForbidden)
+	})
+
+	t.Run("an invalid question names the problem", func(t *testing.T) {
+		body := exportQuestionBody(f.triggerID)
+		body["question"].(map[string]any)["questions"].([]map[string]any)[0]["options"] = []map[string]any{{"id": "only", "label": "Only"}}
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		resp := testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusBadRequest)
+		if !strings.Contains(resp.Body.String(), "options") {
+			t.Fatalf("400 should name the options, got %s", resp.Body)
+		}
+	})
+
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+
+	t.Run("an agent cannot answer", func(t *testing.T) {
+		req := agentRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer",
+			map[string]any{"answers": []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}},
+			f.agentID, f.taskID)
+		testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", question.ID)).Want(http.StatusForbidden)
+	})
+
+	t.Run("an answer must answer every question with a real option", func(t *testing.T) {
+		answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"nope"}}}).Want(http.StatusBadRequest)
+		answerQuestion(t, question.ID, nil).Want(http.StatusBadRequest)
+	})
+
+	t.Run("a plain comment cannot be answered", func(t *testing.T) {
+		answerQuestion(t, f.triggerID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusBadRequest)
+	})
+
+	t.Run("a question cannot be edited", func(t *testing.T) {
+		req := agentRequest(http.MethodPut, "/api/comments/"+question.ID, map[string]any{"content": "changed"}, f.agentID, f.taskID)
+		testutil.Call(t, testHandler.UpdateComment, withURLParam(req, "commentId", question.ID)).Want(http.StatusConflict)
+	})
+
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("rejected answers must not leave comments, got %d", n)
+	}
+}
+
+func questionTaskCount(t *testing.T, issueID, agentID string) int {
+	t.Helper()
+	return dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued', 'dispatched')`, issueID, agentID)
+}
+
+// Someone who may not start the asking agent must not be able to close its
+// question: the card stays open for someone who can.
+func TestAgentQuestionAnswerNeedsPermissionToStartTheAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	answer := []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}
+
+	// A private agent owned by someone else.
+	otherOwner := dbfx.User(t, "Question owner", "question-owner@multica.test")
+	dbfx.Exec(t, `UPDATE agent SET permission_mode = 'private', owner_id = $2 WHERE id = $1`, f.agentID, otherOwner)
+	answerQuestion(t, question.ID, answer).Want(http.StatusForbidden)
+
+	// An archived agent cannot continue either.
+	dbfx.Exec(t, `UPDATE agent SET permission_mode = 'public_to', owner_id = $2, archived_at = now() WHERE id = $1`, f.agentID, testUserID)
+	answerQuestion(t, question.ID, answer).Want(http.StatusConflict)
+
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("refused answers must not leave comments, got %d", n)
+	}
+	if answered := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NOT NULL`, question.ID); answered != 0 {
+		t.Fatal("a refused answer must leave the question open")
+	}
+
+	// The owner can still answer once the agent is back.
+	dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentID)
+	answerQuestion(t, question.ID, answer).Want(http.StatusCreated)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("expected one follow-up run, got %d", n)
+	}
+}
+
+// A plain reply or quoted annotation directly under an open question routes
+// like any reply to an agent comment: preview names the asking agent, sending
+// starts it without recording hidden suppression, and the question card stays
+// open until answered or dismissed (MUL-11773). Explicit @member mentions and
+// author-chosen skips still suppress the trigger.
+func TestAgentQuestionPlainReplyStartsTheAskingAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	preview := previewCommentTriggersForTest(t, f.issueID, CommentTriggerPreviewRequest{
+		Content:  "> The filter decides how the export is built.\n\nCan we clarify scope first?",
+		ParentID: &question.ID,
+	})
+	requirePreviewAgents(t, preview, f.agentID)
+	if preview.Agents[0].Source != string(commentTriggerSourceThreadParent) {
+		t.Fatalf("expected thread_parent trigger source, got %q", preview.Agents[0].Source)
+	}
+
+	// Mentioning a teammate stays human-to-human and starts no agent.
+	colleague := dbfx.User(t, "Teammate", "question-colleague@multica.test")
+	memberMentionPreview := previewCommentTriggersForTest(t, f.issueID, CommentTriggerPreviewRequest{
+		Content:  "[@Teammate](mention://member/" + colleague + ") what do you think?",
+		ParentID: &question.ID,
+	})
+	requirePreviewAgents(t, memberMentionPreview)
+
+	// Explicitly skipping the asking agent via suppress_agent_ids leaves it quiet.
+	skipReq := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":            "note to self before answering",
+		"parent_id":          question.ID,
+		"suppress_agent_ids": []string{f.agentID},
+	})
+	var skipped CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(skipReq, "id", f.issueID)).Want(http.StatusCreated).JSON(&skipped)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+		t.Fatalf("explicitly suppressed reply started %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, skipped.ID, f.agentID); n != 1 {
+		t.Fatal("author's explicit skip must be persisted on the comment")
+	}
+
+	// Plain reply under the open question starts the asking agent and keeps the card open.
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "> The filter decides how the export is built.\n\nCan we clarify scope first?",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("plain reply under an open question should start the asking agent, got %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, reply.ID, f.agentID); n != 0 {
+		t.Fatal("plain reply under an open question must not record hidden suppression")
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("plain reply must leave the question card open")
+	}
+
+	// The open card can still be answered afterwards.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1 AND status = 'queued'`, f.issueID)
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}).Want(http.StatusCreated)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("expected one follow-up run for the answer, got %d", n)
+	}
+}
+
+// When a squad leader posts an open question from a leader run, a plain reply
+// under that open question continues the leader in its squad leader role
+// (MUL-11773).
+func TestAgentQuestionPlainReplyContinuesSquadLeaderRole(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+
+	var squadID string
+	if err := testPool.QueryRow(context.Background(), `
+		INSERT INTO squad (workspace_id, name, description, leader_id, creator_id)
+		VALUES ($1, $2, '', $3, $4)
+		RETURNING id
+	`, testWorkspaceID, "Question Role Squad", f.agentID, testUserID).Scan(&squadID); err != nil {
+		t.Fatalf("create squad: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+	})
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET squad_id = $2, is_leader_task = true WHERE id = $1`, f.taskID, squadID)
+
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "can we refine option 2 before I pick?",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+
+	leaderRuns := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND trigger_comment_id = $3
+		  AND squad_id = $4 AND is_leader_task = true AND status = 'queued'
+	`, f.issueID, f.agentID, reply.ID, squadID)
+	if leaderRuns != 1 {
+		t.Fatalf("expected 1 queued squad-leader run for plain reply under open question, got %d", leaderRuns)
+	}
+}
+
+// Deleting the accepted answer cancels its run, so the question opens again
+// and takes a new answer.
+func TestAgentQuestionReopensWhenAnswerIsDeleted(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var first AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&first)
+
+	del := newRequest(http.MethodDelete, "/api/comments/"+first.Answer.ID, nil)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(del, "commentId", first.Answer.ID)).Want(http.StatusNoContent)
+
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL AND question_answer_comment_id IS NULL`, question.ID); open != 1 {
+		t.Fatal("deleting the answer must reopen the question")
+	}
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+		t.Fatalf("the deleted answer's run must be cancelled, got %d queued", n)
+	}
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}).Want(http.StatusCreated)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("expected one run for the new answer, got %d", n)
+	}
+}
+
+// A follow-up written after the question was answered is real input for the
+// agent's run. Deleting the answer reopens the question and cancels that run;
+// the follow-up must still come back while an author-suppressed reply stays
+// quiet.
+func TestAgentQuestionFollowUpSurvivesAnswerDeletion(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	// A reply where the author explicitly chose "don't start" stays suppressed
+	// across later answer deletions and replays.
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":            "checking with finance",
+		"parent_id":          question.ID,
+		"suppress_agent_ids": []string{f.agentID},
+	})
+	var discussion CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&discussion)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, discussion.ID, f.agentID); n != 1 {
+		t.Fatal("author-suppressed reply must record the asking agent as not-to-start")
+	}
+
+	var first AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&first)
+
+	req = newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{"content": "also include the notes column", "parent_id": question.ID})
+	var followUp CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&followUp)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, followUp.ID, f.agentID); n != 0 {
+		t.Fatal("a reply under an answered question must not be suppressed")
+	}
+
+	del := newRequest(http.MethodDelete, "/api/comments/"+first.Answer.ID, nil)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(del, "commentId", first.Answer.ID)).Want(http.StatusNoContent)
+
+	carried := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued', 'dispatched')
+		  AND (trigger_comment_id = $3 OR $3::uuid = ANY(coalesced_comment_ids))
+	`, f.issueID, f.agentID, followUp.ID)
+	if carried != 1 {
+		t.Fatalf("the follow-up must survive the answer's deletion, got %d runs carrying it", carried)
+	}
+	suppressedCarried := dbfx.Count(t, `
+		SELECT count(*) FROM agent_task_queue
+		WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued', 'dispatched')
+		  AND (trigger_comment_id = $3 OR $3::uuid = ANY(coalesced_comment_ids))
+	`, f.issueID, f.agentID, discussion.ID)
+	if suppressedCarried != 0 {
+		t.Fatalf("author-suppressed reply must stay suppressed after answer deletion, got %d runs", suppressedCarried)
+	}
+}
+
+// Taking an answer back after its agent failed to start reopens the question
+// in the same commit as the delete, even when the request is already gone.
+func TestWithdrawQuestionAnswerReopensAtomically(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The start failed: no run carries the answer.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	ctx, stop := context.WithTimeout(context.WithoutCancel(gone), questionFollowUpTimeout)
+	defer stop()
+	if err := testHandler.withdrawQuestionAnswer(ctx, issue, questionAgent(t, f.agentID), answer); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("withdrawing the answer must reopen the question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 0 {
+		t.Fatal("the withdrawn answer must be gone")
+	}
+}
+
+// Taking back an answer whose agent could not start reopens the question
+// without touching its reminder: the answer was never published, so it never
+// retired the reminder, and one that is archived was archived by the member.
+// Only a member deleting a published answer brings the reminder back.
+func TestWithdrawQuestionAnswerLeavesAManuallyArchivedReminder(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true)
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The start failed: no run carries the answer.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE trigger_comment_id = $1`, answer.ID)
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("withdrawing the answer must reopen the question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
+		t.Fatalf("a reminder the member archived must stay archived, %d open", n)
+	}
+}
+
+// Naming the asking agent under its open question is a direct request: it
+// starts the agent, now and on replay.
+func TestAgentQuestionExplicitMentionStillStartsTheAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   agentMention("Asker", f.agentID) + " skip the question, export everything",
+		"parent_id": question.ID,
+	})
+	var reply CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&reply)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND $2::uuid = ANY(suppressed_agent_ids)`, reply.ID, f.agentID); n != 0 {
+		t.Fatal("an explicit mention of the asker must not be recorded as not-to-start")
+	}
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("an explicit mention must start the asker, got %d runs", n)
+	}
+}
+
+// A run that took the answer while it was being withdrawn (a completion
+// replay of the asking run can) wins: the answer stands, the question stays
+// answered, and the run keeps its trigger.
+func TestWithdrawQuestionAnswerKeepsAnAnswerARunTook(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	if !answered.AgentStarted {
+		t.Fatal("a normal answer reports the agent as started")
+	}
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
+		t.Fatalf("withdraw must yield to the run carrying the answer, got %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
+		t.Fatal("the answer a run took must stay")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE trigger_comment_id = $1 AND status = 'queued'`, answer.ID); n != 1 {
+		t.Fatal("the run must keep its trigger")
+	}
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 0 {
+		t.Fatal("the question must stay answered")
+	}
+}
+
+func questionAgent(t *testing.T, agentID string) db.Agent {
+	t.Helper()
+	agent, err := testHandler.Queries.GetAgent(context.Background(), parseUUID(agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agent
+}
+
+// A run that already received the answer and finished has acted on it:
+// withdrawing the answer then would have the agent act on a second answer.
+func TestWithdrawQuestionAnswerKeepsAnAnswerAFinishedRunReceived(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	// The run took the answer and finished.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id] WHERE trigger_comment_id = $1`, answered.Answer.ID)
+
+	issue, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := testHandler.Queries.GetComment(context.Background(), parseUUID(answered.Answer.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.withdrawQuestionAnswer(context.Background(), issue, questionAgent(t, f.agentID), answer); !errors.Is(err, errAnswerTaken) {
+		t.Fatalf("an answer a finished run received must stand, got %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1`, answer.ID); n != 1 {
+		t.Fatal("the delivered answer must stay")
+	}
+}
+
+func dismissQuestion(t *testing.T, commentID string) *testutil.Response {
+	t.Helper()
+	req := newRequest(http.MethodPost, "/api/comments/"+commentID+"/question-dismiss", nil)
+	return testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", commentID))
+}
+
+// Dismissing closes the question without an answer (MUL-11760): nothing is
+// posted, the asking agent is not started, the reminder is retired, and the
+// question takes no answer afterwards. A reply under it is then ordinary
+// discussion with the agent that asked.
+func TestAgentQuestionDismissClosesWithoutStartingTheAgent(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text))
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	var dismissed CommentResponse
+	dismissQuestion(t, question.ID).Want(http.StatusOK).JSON(&dismissed)
+	if !dismissed.QuestionDismissed || dismissed.QuestionAnsweredAt == nil || dismissed.QuestionAnswerCommentID != nil {
+		t.Fatalf("question should be closed with no answer: %+v", dismissed)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("dismissing must not post anything, got %d replies", n)
+	}
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+		t.Fatalf("dismissing must not start the agent, got %d runs", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
+		t.Fatalf("the question's reminder should be archived, %d still open", n)
+	}
+
+	// Closed for good: neither a second dismissal nor an answer lands.
+	dismissQuestion(t, question.ID).Want(http.StatusConflict)
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusConflict)
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE parent_id = $1`, question.ID); n != 0 {
+		t.Fatalf("an answer after dismissal must not post, got %d replies", n)
+	}
+
+	req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+		"content":   "let's talk it over first",
+		"parent_id": question.ID,
+	})
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated)
+	if n := questionTaskCount(t, f.issueID, f.agentID); n != 1 {
+		t.Fatalf("a reply under a dismissed question should reach the agent that asked, got %d runs", n)
+	}
+}
+
+// Dismissing follows the answer's permission rule for as long as the asking
+// agent's record exists, archived included, and opens up once it is deleted.
+func TestAgentQuestionDismissNeedsPermissionWhileTheAgentExists(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+
+	t.Run("an agent cannot dismiss", func(t *testing.T) {
+		req := agentRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-dismiss", nil, f.agentID, f.taskID)
+		testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", question.ID)).Want(http.StatusForbidden)
+	})
+
+	t.Run("a plain comment cannot be dismissed", func(t *testing.T) {
+		dismissQuestion(t, f.triggerID).Want(http.StatusBadRequest)
+	})
+
+	otherOwner := dbfx.User(t, "Question owner", "question-dismiss-owner@multica.test")
+	dbfx.Exec(t, `UPDATE agent SET permission_mode = 'private', owner_id = $2 WHERE id = $1`, f.agentID, otherOwner)
+	dismissQuestion(t, question.ID).Want(http.StatusForbidden)
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("a refused dismissal must leave the question open")
+	}
+
+	// Archiving can be undone and a dismissal cannot, so an archived agent's
+	// question stays closed to a member who could not have answered it.
+	dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.agentID)
+	dbfx.Cleanup(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentID)
+	dismissQuestion(t, question.ID).Want(http.StatusForbidden)
+	if open := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); open != 1 {
+		t.Fatal("an archived agent's question must stay open for its owner")
+	}
+
+	// With the agent's record gone nobody can answer, so the question must
+	// not stay open for good. Pointing the question at an agent id that does
+	// not exist is what a deleted agent leaves behind.
+	dbfx.Exec(t, `UPDATE comment SET author_id = $2 WHERE id = $1`, question.ID, uuidToString(dbid.NewV7()))
+	dismissQuestion(t, question.ID).Want(http.StatusOK)
+}
+
+// An answer delete and a dismissal of the reopened question can interleave:
+// the delete commits, a member dismisses right away, and only then does the
+// delete request get to its notifications. The reminder is restored inside
+// the delete's commit and retired inside the dismissal's, so the late
+// notification step cannot bring it back for a closed question (MUL-11760).
+func TestAgentQuestionDismissAfterAnswerDeleteKeepsReminderArchived(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+	var answered AnswerCommentQuestionResponse
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated).JSON(&answered)
+	// The answer retired the question's reminder.
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true)
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+	openReminders := func() int {
+		return dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID)
+	}
+
+	// The delete's transaction commits: the question and its reminder are back.
+	deleted, err := testHandler.deleteComment(context.Background(), parseUUID(answered.Answer.ID), parseUUID(testWorkspaceID))
+	if err != nil {
+		t.Fatalf("delete answer: %v", err)
+	}
+	if len(deleted.ReopenedQuestions) != 1 || len(deleted.RestoredReminders) != 1 {
+		t.Fatalf("the delete should reopen the question and restore its reminder, got %d questions, %d reminders",
+			len(deleted.ReopenedQuestions), len(deleted.RestoredReminders))
+	}
+	if n := openReminders(); n != 1 {
+		t.Fatalf("the reminder should be restored with the reopen, %d open", n)
+	}
+
+	// Another member dismisses before the delete request notifies anyone.
+	dismissQuestion(t, question.ID).Want(http.StatusOK)
+	if n := openReminders(); n != 0 {
+		t.Fatalf("the dismissal should retire the reminder, %d open", n)
+	}
+
+	// The delete request's notification step runs last.
+	del := newRequest(http.MethodDelete, "/api/comments/"+answered.Answer.ID, nil)
+	testHandler.announceReopenedQuestions(del, deleted, "member", testUserID)
+	if n := openReminders(); n != 0 {
+		t.Fatalf("a closed question's reminder must stay archived, %d open", n)
+	}
+}

@@ -71,14 +71,14 @@ multica config show
 macOS에서 데몬 로그에 `connect: no route to host`가 표시되지만 같은 Mac의 터미널에서 `curl -fsS <server-url>/health`가 성공한다면, 같은 시간대의 두 결과를 기록하세요. 데몬을 시작한 방법(Desktop, 로그인 서비스, 터미널)과 macOS 및 데몬 버전도 함께 남기세요. 터미널 결과는 해당 셸 프로세스의 연결만 확인합니다.
 
 </Accordion>
-<Accordion title={<><code>multica setup</code>이 서버에 도달할 수 없다고 보고함</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> 명령이 서버에 도달할 수 없다고 보고함</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-CLI 도달 확인은 `<server-url>/health`에 GET을 보내 200을 기대합니다. backend는 이 경로를 제공합니다. 최신 web 릴리스는 `/health`를 backend로 전달하지만 구버전은 그렇지 않습니다. 모든 트래픽을 구버전 frontend로 전달하는 reverse proxy에서는 404가 반환되고, CLI는 정상 동작 중인 서버를 도달 불가로 판단합니다.
+`multica setup self-host`는 리디렉션을 포함해 2초 안에 `<server-url>/health`의 응답을 받아야 합니다. 최종 응답은 HTTP 200이어야 하며 본문은 `"status":"ok"`를 포함한 4 KiB 이하의 JSON이어야 합니다. 게이트웨이가 로그인 페이지를 반환하면 200이어도 확인에 실패합니다.
 
-프록시에서 `/health`를 backend(포트 8080)로 명시적으로 전달하면 모든 릴리스에서 동작합니다. [자체 호스팅 빠른 시작](/self-host-quickstart#remote-access)의 두 Caddy 예시에 모두 포함되어 있습니다. 확인 방법:
+CLI를 실행하는 컴퓨터에서 응답을 확인하세요. HTML이나 404가 반환되면 [자체 호스팅 빠른 시작](/self-host-quickstart#remote-access)의 예시처럼 프록시가 `/health`를 백엔드의 8080 포트로 전달하는지 확인하세요.
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>
@@ -273,26 +273,36 @@ Docker Compose를 사용하면 기본 `backend_uploads` volume에 로컬 첨부 
 </Accordion>
 <Accordion title="사용량(Usage)이 0으로 표시됨" id="usage-shows-zero" value="usage-shows-zero">
 
-Usage 페이지는 각 실행의 원본 사용량을 직접 읽지 않고 시간별 집계 데이터를 읽습니다. 먼저 원본 데이터와 집계 테이블을 확인합니다.
+대시보드는 시간별 집계 데이터를 읽습니다. 원본과 집계 데이터가 있는지 확인한 다음 스케줄러 기록과 대기열을 살펴보세요.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-`task_usage`에 데이터가 있지만 집계 테이블이 비어 있고 스케줄 기록에 실패가 표시된다면 migration이 모두 적용되었는지 먼저 확인하세요. 업그레이드가 migration 103에서 거부되는 경우는 [업그레이드할 때 migration 103이 실행을 거부함](#migration-103-blocks-an-upgrade)을 참고하세요. 집계 함수를 직접 한 번 실행해 SQL 문제인지 스케줄 문제인지 구분할 수도 있습니다.
+한 트랜잭션에서 서로 다른 시간대의 집계를 최대 6개까지 다시 계산합니다. `SUCCESS`여도 미처리 항목이 남을 수 있습니다. `pending_before_watermark`가 참이면 이후 몇 차례의 기록을 비교하세요. 워터마크는 데이터를 읽은 시점을, `drain_batches`는 첫 배치 이후 처리한 추가 배치 수를 나타냅니다.
+
+실패가 기록되면 오류를 살펴보고 마이그레이션이 완료됐는지 확인하세요. [업그레이드할 때 migration 103이 실행을 거부함](#migration-103-blocks-an-upgrade) 항목을 참고하세요. SQL을 직접 테스트하려면 다음 함수를 호출할 수 있습니다. 집계 데이터를 최대 한 배치까지 **씁니다**.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-수동 실행 후 숫자가 정상이라면 집계 함수는 사용할 수 있고 backend 정기 스케줄에 문제가 있는 것입니다. 수동 SQL은 집계를 한 번만 보충하며 스케줄을 복구하지 않습니다. 시간별 집계는 backend 내장 스케줄러가 실행하므로 pg_cron을 직접 설정할 필요가 없습니다.
+다른 프로세스가 잠금을 보유할 때도 0을 반환합니다. 한 번의 호출만으로 스케줄러 상태를 진단하거나 많은 미처리 항목을 처리할 수 없습니다. 백엔드가 5분마다 실행하므로 `pg_cron`을 설정할 필요가 없습니다.
 
 </Accordion>
 <Accordion title="업그레이드할 때 migration 103이 실행을 거부함" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

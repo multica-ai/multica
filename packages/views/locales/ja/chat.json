@@ -46,7 +46,14 @@
     "change_project_context": "プロジェクトコンテキストを変更",
     "remove_project_context": "プロジェクトコンテキストを削除",
     "no_projects": "プロジェクトがまだありません",
-    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です"
+    "project_context_unsupported": "プロジェクトの説明は適用されません——このエージェントのデーモンのアップグレードが必要です",
+    "steer": "割り込み",
+    "queue": "キュー",
+    "queue_send_tooltip": "キューに追加",
+    "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
+    "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。",
+    "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。",
+    "steer_waiting": "割り込み · 読み取り待ち"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
@@ -59,7 +66,19 @@
     "remove": "キューから削除",
     "more": "その他のキュー操作",
     "fallback": "キュー内のメッセージ",
-    "action_failed_toast": "キュー内のメッセージを更新できませんでした"
+    "action_failed_toast": "キュー内のメッセージを更新できませんでした",
+    "finish_draft": "編集中の下書きを送信または消去してから、待機中のメッセージを編集してください。",
+    "edit_waiting": "下書きを送信または消去すると、待機中のメッセージが入力欄に戻ります。",
+    "queued_badge": "待機中",
+    "editing_badge": "入力欄で編集中...",
+    "send_now_short": "今すぐ送信",
+    "show_more": "ほか {{count}} 件を表示",
+    "show_less": "折りたたむ",
+    "editing_inline_badge": "編集中",
+    "move_up": "上へ移動",
+    "move_down": "下へ移動",
+    "save_edit": "保存",
+    "cancel_edit": "キャンセル"
   },
   "message_list": {
     "jump_to_latest": "最新に移動",
@@ -104,8 +123,26 @@
     "quick_actions_aria": "フォローアップの候補",
     "quick_actions_regenerate": "候補を再生成",
     "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。",
-    "quick_actions_edit": "編集",
-    "quick_actions_send": "送信"
+    "replying": "返信中",
+    "worked_for_steps": "{{elapsed}} 処理 · {{steps}}",
+    "worklog_group_calls_other": "{{count}}回",
+    "retry_action": "再試行",
+    "resend_action": "再送信",
+    "expand_message": "すべて表示",
+    "collapse_message": "折りたたむ",
+    "thinking": {
+      "worked_for": "{{elapsed}} 処理しました",
+      "finished_thinking": "思考完了",
+      "sources_more": "+{{count}} 件",
+      "earlier_steps_other": "前の {{count}} ステップを表示",
+      "step_search_web": "\"{{query}}\" を検索",
+      "step_search_web_active": "\"{{query}}\" を検索中",
+      "step_read_files_other": "{{count}} 件のファイルを確認",
+      "step_read_file": "{{target}} を確認",
+      "step_search_code": "コード検索 \"{{query}}\"",
+      "step_run_command": "実行 {{command}}",
+      "step_edit_target": "編集 {{target}}"
+    }
   },
   "session_history": {
     "untitled": "無題",
@@ -257,9 +294,15 @@
     "rename": "名前を変更",
     "delete": "チャットを削除",
     "archive": "チャットをアーカイブ",
-    "unarchive": "アーカイブを解除"
+    "unarchive": "アーカイブを解除",
+    "title_menu_hint": "クリックでメニュー、ダブルクリックで名前変更"
   },
   "wakeup": {
+    "ready": "{{ready}}/{{total}} 件準備完了",
+    "waiting": "{{name}} を待機中",
+    "due": "{{time}} まで",
+    "wake": "今すぐ起動",
+    "wake_failed": "エージェントを起動できませんでした",
     "panel_title": "ウェイクアップ",
     "panel_empty": "この会話にウェイクアップはありません",
     "panel_ended": "最近終了",
@@ -304,6 +347,7 @@
       "check": "定期確認"
     },
     "divider": {
+      "manual": "報告に戻りました · 手動で起動",
       "condition": "報告に戻りました · 条件達成",
       "at": "報告に戻りました · 指定時刻",
       "check": "報告に戻りました · 確認",
@@ -312,5 +356,12 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "minimap": {
+    "aria_label": "会話アウトライン",
+    "heading": "会話 · {{count}} ターン",
+    "empty_turn": "メッセージ",
+    "jump_top": "先頭へ",
+    "jump_bottom": "末尾へ"
   }
 }

@@ -121,7 +121,7 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
 export function ProjectActivityPage({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
       <div className="mx-auto w-full max-w-3xl px-8 pb-16 pt-8">
         <h2 className="text-label font-medium">{t(($) => $.detail.tab_activity)}</h2>
         <p className="mb-6 mt-1 text-caption text-muted-foreground">{t(($) => $.detail.activity.hint)}</p>

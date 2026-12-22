@@ -97,6 +97,10 @@ export function useJumpToLatest(
 
   useEffect(() => () => cancelJumpRef.current?.(), []);
 
+  const cancel = useCallback(() => {
+    cancelJumpRef.current?.();
+  }, []);
+
   const jump = useCallback(() => {
     const el = scrollContainerEl;
     if (!el) return;
@@ -143,7 +147,7 @@ export function useJumpToLatest(
     frame = requestAnimationFrame(tick);
   }, [scrollContainerEl]);
 
-  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump };
+  return { visible: state.visible, away: state.away, animateEnter: state.animateEnter, jump, cancel };
 }
 
 const HIDDEN = { away: false, visible: false, animateEnter: false };

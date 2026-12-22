@@ -1,8 +1,10 @@
 package agentsecret
 
 import (
+	"bytes"
 	"go/ast"
 	"go/types"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -55,11 +57,13 @@ func TestAgentSecretColumnsOnlyAccessedThroughCodec(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads the module with type information")
 	}
+	candidates := candidateSecretGuardPackages(t)
 	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
-		Dir:  "../..",
+		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
+		Dir:        "../..",
+		BuildFlags: guardBuildFlags,
 	}
-	pkgs, err := packages.Load(cfg, "./internal/...", "./cmd/...", "./pkg/...")
+	pkgs, err := packages.Load(cfg, candidates...)
 	if err != nil {
 		t.Fatalf("load packages: %v", err)
 	}
@@ -77,29 +81,37 @@ func TestAgentSecretColumnsOnlyAccessedThroughCodec(t *testing.T) {
 			rel, _ := filepath.Rel(root, name)
 			rel = filepath.ToSlash(rel)
 			ast.Inspect(file, func(n ast.Node) bool {
-				var field *types.Var
-				var pos = n
 				switch x := n.(type) {
 				case *ast.SelectorExpr:
+					if !isGuardedFieldName(x.Sel.Name) {
+						return true
+					}
 					sel := pkg.TypesInfo.Selections[x]
 					if sel == nil || sel.Kind() != types.FieldVal {
 						return true
 					}
-					field, _ = sel.Obj().(*types.Var)
+					field, _ := sel.Obj().(*types.Var)
 					if field != nil && guarded(sel.Recv(), field.Name(), rel) {
-						violations = append(violations, pkg.Fset.Position(pos.Pos()).String()+": "+field.Name())
+						violations = append(violations, pkg.Fset.Position(x.Pos()).String()+": "+field.Name())
 					}
-				case *ast.KeyValueExpr:
-					ident, ok := x.Key.(*ast.Ident)
-					if !ok {
+				case *ast.CompositeLit:
+					litType := pkg.TypesInfo.TypeOf(x)
+					if litType == nil || !isGuardedType(litType) {
 						return true
 					}
-					obj, _ := pkg.TypesInfo.Uses[ident].(*types.Var)
-					if obj == nil || !obj.IsField() {
-						return true
-					}
-					if lit := enclosingLitType(pkg.TypesInfo, file, x); lit != nil && guarded(lit, obj.Name(), rel) {
-						violations = append(violations, pkg.Fset.Position(pos.Pos()).String()+": "+obj.Name())
+					for _, elt := range x.Elts {
+						kv, ok := elt.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						ident, ok := kv.Key.(*ast.Ident)
+						if !ok || !isGuardedFieldName(ident.Name) {
+							continue
+						}
+						obj, _ := pkg.TypesInfo.Uses[ident].(*types.Var)
+						if obj != nil && obj.IsField() && guarded(litType, obj.Name(), rel) {
+							violations = append(violations, pkg.Fset.Position(kv.Pos()).String()+": "+obj.Name())
+						}
 					}
 				}
 				return true
@@ -133,23 +145,117 @@ func guarded(recv types.Type, field, file string) bool {
 	return false
 }
 
-func enclosingLitType(info *types.Info, file *ast.File, kv *ast.KeyValueExpr) types.Type {
-	var found types.Type
-	ast.Inspect(file, func(n ast.Node) bool {
-		if found != nil {
+var guardedFieldNameSet = func() map[string]bool {
+	m := make(map[string]bool)
+	for _, fields := range guardedRowFields {
+		for _, f := range fields {
+			m[f] = true
+		}
+	}
+	for _, fields := range guardedParamFields {
+		for _, f := range fields {
+			m[f] = true
+		}
+	}
+	return m
+}()
+
+func isGuardedFieldName(name string) bool {
+	return guardedFieldNameSet[name]
+}
+
+func isGuardedType(recv types.Type) bool {
+	if p, ok := recv.(*types.Pointer); ok {
+		recv = p.Elem()
+	}
+	named, ok := recv.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != generatedDBPkg {
+		return false
+	}
+	typeName := named.Obj().Name()
+	_, isRow := guardedRowFields[typeName]
+	_, isParam := guardedParamFields[typeName]
+	return isRow || isParam
+}
+
+func guardedFieldNames() [][]byte {
+	names := make([][]byte, 0, len(guardedFieldNameSet))
+	for name := range guardedFieldNameSet {
+		names = append(names, []byte(name))
+	}
+	return names
+}
+
+// candidateSecretGuardPackages narrows the full type-checked load to packages
+// that can actually reference a guarded generated-db struct field: they must
+// transitively import pkg/db/generated and contain at least one guarded field
+// identifier in their Go source files. Both conditions are necessary in Go,
+// so skipping packages that fail either cannot miss a violation.
+func candidateSecretGuardPackages(t *testing.T) []string {
+	t.Helper()
+	metaCfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps,
+		Dir:  "../..",
+	}
+	metaPkgs, err := packages.Load(metaCfg, "./internal/...", "./cmd/...", "./pkg/...")
+	if err != nil {
+		t.Fatalf("list packages: %v", err)
+	}
+	if n := packages.PrintErrors(metaPkgs); n > 0 {
+		t.Fatalf("%d package list errors; cannot determine secret-guard candidates", n)
+	}
+
+	dependsCache := make(map[string]bool)
+	var dependsOnGeneratedDB func(*packages.Package) bool
+	dependsOnGeneratedDB = func(pkg *packages.Package) bool {
+		if pkg == nil {
 			return false
 		}
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
+		if res, ok := dependsCache[pkg.PkgPath]; ok {
+			return res
 		}
-		for _, elt := range lit.Elts {
-			if elt == kv {
-				found = info.TypeOf(lit)
-				return false
+		dependsCache[pkg.PkgPath] = false
+		for _, imp := range pkg.Imports {
+			if imp.PkgPath == generatedDBPkg || dependsOnGeneratedDB(imp) {
+				dependsCache[pkg.PkgPath] = true
+				return true
 			}
 		}
-		return true
-	})
-	return found
+		return false
+	}
+
+	fieldNames := guardedFieldNames()
+	packageMentionsGuardedField := func(pkg *packages.Package) bool {
+		for _, file := range pkg.GoFiles {
+			src, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatalf("read %s: %v", file, err)
+			}
+			for _, field := range fieldNames {
+				if bytes.Contains(src, field) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	var candidates []string
+	for _, pkg := range metaPkgs {
+		if pkg.PkgPath == generatedDBPkg {
+			continue
+		}
+		if !dependsOnGeneratedDB(pkg) {
+			continue
+		}
+		if !packageMentionsGuardedField(pkg) {
+			continue
+		}
+		candidates = append(candidates, pkg.PkgPath)
+	}
+	sort.Strings(candidates)
+	if len(candidates) == 0 {
+		t.Fatal("secret-guard pre-filter matched zero packages; expected at least internal/handler")
+	}
+	return candidates
 }

@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**僅適用於自部署的 Multica。** 此整合只在你自己部署 Multica 時可用，Multica 雲端不提供；自部署通常是為了讓 Multica 能訪問你內網裡的 Git 例項。服務端需要開啟 `MULTICA_VCS_INTEGRATION_ENABLED=true` 並設定 `MULTICA_VCS_SECRET_KEY`，否則 **設定 → 程式碼** 裡不會出現這一行。
+**僅適用於自部署的 Multica。** 如果**設定 → 程式碼**中沒有自託管 Git，請檢查 `MULTICA_VCS_INTEGRATION_ENABLED`。如果工作區擁有者或管理員看到的**連線**按鈕無法使用，請檢查 `MULTICA_VCS_SECRET_KEY`。
 </Callout>
 
 Multica 按工作區連線自託管的 Git 程式碼託管：Forgejo、Gitea 或 GitLab。連線後，分支名或標題中包含任務編號（例如 `MUL-123`）、或正文中在關閉關鍵字後寫出該編號（`Closes MUL-123`）的 Pull Request（GitLab 為 Merge Request）會自動關聯到對應的[任務](/issues)，出現在任務側欄的 **Pull requests** 中。任務的所有關聯 PR 都合併後，任務改為工作區選定的狀態（預設為"已完成"）。head commit 的 CI 以檢查條的形式顯示在卡片上。
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 官方自部署 `docker compose` 檔案（`docker-compose.selfhost.yml`）已經設定了這一項。
 
-再設定一個 base64 編碼的 32 位元組金鑰，供服務端加密儲存的憑據。未設定時，連線表單將不可用。
+`make selfhost` 和 `make selfhost-build` 建立 `.env` 時會產生 `MULTICA_VCS_SECRET_KEY`。請保留已有的金鑰。若缺少金鑰，請產生一個 Base64 編碼的 32 位元組金鑰並在伺服器上設定。
 
 ```sh
 openssl rand -base64 32
@@ -53,10 +53,10 @@ MULTICA_VCS_SECRET_KEY=<base64 32 位元組金鑰>
 - **GitLab**：具備 `read_api` 權限的個人（或群組/專案）訪問令牌。
 </Step>
 <Step>
-在 Multica 中開啟 **設定 → 程式碼**，在 **自託管 Git** 一行點選 **連線**。
+以工作區擁有者或管理員身分開啟**設定 → 程式碼**，在**自託管 Git** 一列點選**連線**或**再連線一個**。
 </Step>
 <Step>
-選擇**提供方**，填寫例項地址（例如 `https://forgejo.example.com`）和訪問令牌，點選 **連線**。Multica 會先用該令牌訪問例項進行校驗，再儲存。
+選擇**提供方**，填寫 Multica 伺服器可存取的 HTTP 或 HTTPS **例項地址**，例如 `https://forgejo.example.com`。可以使用內網位址。Multica 會拒絕 `localhost`、迴路位址、連結本機位址、雲端中繼資料位址及含有憑證的 URL。另行填寫**訪問令牌**，點選**連線**。Multica 會先驗證權杖再儲存。
 </Step>
 <Step>
 複製連線後顯示的 **Webhook 地址** 與 **Webhook 金鑰**。

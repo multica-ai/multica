@@ -2,14 +2,24 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@multica/ui/lib/utils"
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
+function Empty({
+  className,
+  framed = false,
+  ...props
+}: React.ComponentProps<"div"> & {
+  /** Wraps bounded section empty states in a soft dashed card; omit for bare page/panel states. */
+  framed?: boolean
+}) {
   return (
     <div
       data-slot="empty"
       data-mc="empty-state"
       data-variant="page"
+      data-framed={framed ? "" : undefined}
       className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-card p-6 text-center text-balance",
+        framed &&
+          "border border-dashed border-surface-border bg-surface/50",
         className
       )}
       {...props}
@@ -33,7 +43,7 @@ const emptyMediaVariants = cva(
     variants: {
       variant: {
         default: "bg-transparent",
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4",
+        icon: "flex size-9 shrink-0 items-center justify-center rounded-lg border border-surface-border bg-surface text-muted-foreground shadow-surface [&_svg:not([class*='size-'])]:size-4",
       },
     },
     defaultVariants: {

@@ -1,7 +1,6 @@
 "use client";
 
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { useT } from "../i18n";
 
 /**
  * Inner canvas skeleton (SpacePanel + 48px PageHeader + list body).
@@ -69,7 +68,7 @@ export function AppShellCanvasSkeleton() {
 
 /**
  * Full-viewport App Shell skeleton matching `DashboardLayout` geometry
- * (`56px AppRail` + rounded `AppShellCard` with `SpacePanel` + `48px PageHeader`),
+ * (`48px AppRail` + rounded `AppShellCard` with `SpacePanel` + `48px PageHeader`),
  * avoiding a blank centered-spinner flash during cold load or workspace switch.
  */
 export function AppShellSkeleton({
@@ -85,36 +84,20 @@ export function AppShellSkeleton({
       aria-live="polite"
       role="status"
     >
-      <div className="hidden h-full w-14 shrink-0 flex-col items-center gap-3 pt-[15px] pb-2.5 md:flex">
-        <Skeleton className="size-8 rounded-lg" />
-        <div className="mt-2 flex flex-col items-center gap-2">
+      <div className="hidden h-full w-12 shrink-0 flex-col items-center gap-3 pt-[18px] pb-2.5 md:flex">
+        <Skeleton className="size-7 rounded-md" />
+        <div className="mt-2 flex flex-col items-center gap-1.5">
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="size-9 rounded-xl" />
+            <Skeleton key={i} className="size-8 rounded-lg" />
           ))}
         </div>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:mb-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:mb-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border">
           <AppShellCanvasSkeleton />
         </div>
       </div>
       {label ? <span className="sr-only">{label}</span> : null}
     </div>
   );
-}
-
-/**
- * Full-screen workspace loader. Renders IN PLACE OF the dashboard during:
- *  - initial dashboard mount (workspace resolving from URL slug + list cache)
- *  - workspace switch (refetching core workspace data with the new header)
- *
- * Keeps the App Shell silhouette so switching workspaces does not collapse
- * into an empty screen with a centered spinner.
- */
-export function WorkspaceLoader({ name }: { name?: string | null }) {
-  const { t } = useT("layout");
-  const label = name
-    ? `${t(($) => $.workspace_loader.loading_named_prefix)} ${name}`
-    : t(($) => $.workspace_loader.loading_workspace);
-  return <AppShellSkeleton label={label} />;
 }

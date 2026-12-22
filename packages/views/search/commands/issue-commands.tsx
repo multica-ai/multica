@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  AlarmClock,
   BellOff,
   BellRing,
   CalendarClock,
@@ -35,7 +36,7 @@ import {
 } from "@multica/core/issues/queries";
 import { useRetryIssueRun, useToggleIssueSubscriber } from "@multica/core/issues/mutations";
 import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
-import { useCommentCollapseStore, useResolvedExpandStore } from "@multica/core/issues/stores";
+import { useCommentCollapseStore, useHandoffExpandStore, useResolvedExpandStore } from "@multica/core/issues/stores";
 import { useIsGuest } from "@multica/core/permissions";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { useShortcut } from "@multica/core/shortcuts";
@@ -44,7 +45,9 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
 import { resolvedThreadRootIds, rootCommentIds } from "../../issues/components/thread-utils";
 import { canRetryRun } from "../../issues/components/retry-run-button";
-import { useT } from "../../i18n";
+import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
+import { useLocale, useT } from "../../i18n";
 import { usePalette } from "../palette-context";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "../types";
 import { ContextHeading } from "./context-heading";
@@ -63,6 +66,7 @@ const GUEST_COMMAND_IDS = new Set([
   "issue-copy-link",
   "issue-copy-identifier",
   "issue-pin",
+  "issue-snooze",
   "issue-subscribe",
   "issue-fold-comments",
   "issue-unfold-comments",
@@ -75,6 +79,8 @@ export function useIssueCommandGroup(
 ): PaletteCommandGroup | null {
   const { t } = useT("search");
   const { t: tIssues } = useT("issues");
+  const { t: tInbox } = useT("inbox");
+  const locale = useLocale();
   const wsId = useWorkspaceId();
   const palette = usePalette();
   const queryClient = useQueryClient();
@@ -104,6 +110,12 @@ export function useIssueCommandGroup(
   const retryRun = useRetryIssueRun(singleId);
   const { canDelete } = useIssueDeletion(wsId);
   const deletable = !!target && (target.kind === "single" ? canDelete(target.issue) : target.issues.every(canDelete));
+  const { data: snoozedList } = useQuery({
+    ...snoozedInboxOptions(wsId),
+    enabled: !!single,
+  });
+  const snoozed = findSnoozedInboxIssue(snoozedList, singleId);
+  const snoozeShortcut = useShortcut("snoozeInboxItem");
   const statusShortcut = useShortcut("setIssueStatus");
   const assigneeShortcut = useShortcut("assignIssue");
   const priorityShortcut = useShortcut("setIssuePriority");
@@ -298,6 +310,20 @@ export function useIssueCommandGroup(
           run: actions.togglePin,
         },
         {
+          id: "issue-snooze",
+          label: tInbox(($) => $.snooze.action),
+          icon: AlarmClock,
+          keywords: ["snooze", "remind", "reminder", "later", "延后", "提醒"],
+          hint: snoozed
+            ? tInbox(($) => $.snooze.back_at, {
+                time: formatSnoozeTime(new Date(snoozed.snoozed_until), new Date(), locale),
+              })
+            : undefined,
+          page: { type: "issue-snooze", issue: single },
+          crumb,
+          shortcut: snoozeShortcut,
+        },
+        {
           id: "issue-copy-identifier",
           label: t(($) => $.commands.copy_identifier, { identifier: single.identifier }),
           icon: Copy,
@@ -326,6 +352,7 @@ export function useIssueCommandGroup(
               .then((entries) => {
                 useCommentCollapseStore.getState().collapseAll(single.id, rootCommentIds(entries));
                 useResolvedExpandStore.getState().collapseAll(single.id);
+                useHandoffExpandStore.getState().collapseAll(single.id);
               })
               .catch(() => {});
           },
@@ -343,6 +370,10 @@ export function useIssueCommandGroup(
                 useResolvedExpandStore
                   .getState()
                   .expandAll(single.id, resolvedThreadRootIds(entries));
+                useHandoffExpandStore.getState().expandAll(
+                  single.id,
+                  entries.filter((e) => e.type === "comment" && e.actor_type === "agent").map((e) => e.id),
+                );
               })
               .catch(() => {});
           },
@@ -414,13 +445,17 @@ export function useIssueCommandGroup(
     quickActionShortcut,
     statusShortcut,
     guest,
+    locale,
     onDeletedFallbackPath,
     palette,
     queryClient,
     retryRun,
     single,
+    snoozeShortcut,
+    snoozed,
     subscribers,
     t,
+    tInbox,
     tIssues,
     target,
     tasks,

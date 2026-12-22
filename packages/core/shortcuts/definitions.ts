@@ -10,10 +10,12 @@ export type ShortcutActionId =
   | "createIssue"
   | "toggleSidebar"
   | "toggleRightSidebar"
+  | "cyclePageWidth"
   | "toggleChat"
   | "newChat"
   | "findInIssue"
   | "archiveInboxItem"
+  | "markDoneArchiveInboxItem"
   | "unsubscribeArchiveInboxItem"
   | "snoozeInboxItem"
   | "markInboxUnread"
@@ -121,6 +123,14 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     defaultShortcut: primary("/"),
     allowInEditable: false,
   },
+  // Shift+W cycles page reading width (Standard -> Wide -> Full) across
+  // reading surfaces without colliding with Cmd+W / Ctrl+W tab closing.
+  {
+    id: "cyclePageWidth",
+    category: "general",
+    defaultShortcut: createShortcutChord("W", { shift: true }),
+    allowInEditable: false,
+  },
   // Mod+J follows the "toggle a docked panel" convention, and is one of the few
   // letters this module's own policy leaves free on every platform and runtime:
   // it is neither app-owned (PRIMARY_RESERVED_VARIANTS) nor browser-owned
@@ -141,6 +151,12 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "archiveInboxItem",
     category: "general",
     defaultShortcut: createShortcutChord("E"),
+    allowInEditable: false,
+  },
+  {
+    id: "markDoneArchiveInboxItem",
+    category: "general",
+    defaultShortcut: createShortcutChord("D"),
     allowInEditable: false,
   },
   // Shift on archive: "archive, and stop telling me about this issue".

@@ -7,11 +7,15 @@ import type {
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
 import {
+  discountedMinorAmount,
   hasActiveWorkspaceSeatCapacity,
+  isPlanUpgrade,
   resolveAutopilotUsage,
   resolvePlanChangeTarget,
+  resolvePlanChangeTargets,
   yearlyPriceMonthlyEquivalent,
 } from "./billing-state";
+import { formatLaunchDiscountLabel } from "../../billing/launch-offer";
 
 const freeEntitlements: WorkspaceSubscriptionEntitlements = {
   workspaceId: "workspace-1",
@@ -232,6 +236,49 @@ describe("resolvePlanChangeTarget", () => {
     expect(resolvePlanChangeTarget(summary("enterprise", true))).toBeNull();
     expect(resolvePlanChangeTarget(null)).toBeNull();
   });
+
+  it("lists all valid switch targets across Pro, Business, and Scale", () => {
+    const pricesWithScale = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year" as const, intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year" as const, intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year" as const, intervalCount: 1 },
+      },
+      autopilotAddon: null,
+    };
+
+    expect(resolvePlanChangeTargets(summary("pro", true), pricesWithScale)).toEqual([
+      "business",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("business", true), pricesWithScale)).toEqual([
+      "pro",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("scale", true), pricesWithScale)).toEqual([
+      "pro",
+      "business",
+    ]);
+    // Without Scale configured on Cloud, Pro/Business only switch between each other.
+    expect(
+      resolvePlanChangeTargets(summary("pro", true), { ...pricesWithScale, scale: null }),
+    ).toEqual(["business"]);
+    expect(resolvePlanChangeTargets(summary("scale", true), null)).toEqual([
+      "pro",
+      "business",
+    ]);
+    expect(isPlanUpgrade("pro", "scale")).toBe(true);
+    expect(isPlanUpgrade("business", "scale")).toBe(true);
+    expect(isPlanUpgrade("scale", "business")).toBe(false);
+    expect(isPlanUpgrade("scale", "pro")).toBe(false);
+  });
 });
 
 describe("yearlyPriceMonthlyEquivalent", () => {
@@ -263,5 +310,28 @@ describe("yearlyPriceMonthlyEquivalent", () => {
         intervalCount: 1,
       }),
     ).toBeNull();
+  });
+});
+
+describe("discountedMinorAmount", () => {
+  it("computes minor-unit discounted amounts for valid percentages", () => {
+    expect(discountedMinorAmount(1200, 30)).toBe(840);
+    expect(discountedMinorAmount(2400, 30)).toBe(1680);
+    expect(discountedMinorAmount(1200, 20)).toBe(960);
+  });
+
+  it("returns null for out-of-range discounts", () => {
+    expect(discountedMinorAmount(1200, 0)).toBeNull();
+    expect(discountedMinorAmount(1200, 100)).toBeNull();
+    expect(discountedMinorAmount(1200, -10)).toBeNull();
+  });
+});
+
+describe("formatLaunchDiscountLabel", () => {
+  it("uses Chinese zhe notation for clean discounts and falls back otherwise", () => {
+    expect(formatLaunchDiscountLabel(30, "zh-Hans", "优惠 30%")).toBe("7 折");
+    expect(formatLaunchDiscountLabel(25, "zh-Hant", "優惠 25%")).toBe("7.5 折");
+    expect(formatLaunchDiscountLabel(33.33, "zh-Hans", "优惠 33.33%")).toBe("优惠 33.33%");
+    expect(formatLaunchDiscountLabel(30, "en", "30% off")).toBe("30% off");
   });
 });

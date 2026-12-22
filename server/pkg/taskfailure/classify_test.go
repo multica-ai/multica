@@ -759,3 +759,28 @@ func TestNormalizeDaemonReasonDistinguishesInsufficientBalanceFromRateLimit(t *t
 		}
 	}
 }
+
+// TestClassifyAntigravityTransientFailure pins the adapter tag in rule 7
+// (#12700): only the prefix routes agy's mid-turn 404 to the retryable bucket.
+// The bare provider text, which a 404 before any tool ran reports, does not,
+// and real auth or 5xx evidence in the stderr tail still wins.
+func TestClassifyAntigravityTransientFailure(t *testing.T) {
+	t.Parallel()
+
+	const notFound = "NOT_FOUND (code 404): Requested entity was not found.; agy stderr: error: NOT_FOUND (code 404): Requested entity was not found."
+	for _, tc := range []struct {
+		raw  string
+		want Reason
+	}{
+		{raw: AntigravityTransientFailurePrefix + ": " + notFound, want: ReasonAgentProviderNetwork},
+		{raw: "Agy provider request failed mid-turn: " + notFound, want: ReasonAgentProviderNetwork},
+		{raw: notFound, want: ReasonAgentUnknown},
+		{raw: "bad request: " + AntigravityTransientFailurePrefix, want: ReasonAgentUnknown},
+		{raw: AntigravityTransientFailurePrefix + ": PERMISSION_DENIED (code 403)", want: ReasonAgentProviderAuthOrAccess},
+		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nUNAVAILABLE (code 503): service unavailable", want: ReasonAgentProviderServerError},
+	} {
+		if got := Classify(tc.raw); got != tc.want {
+			t.Errorf("Classify(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

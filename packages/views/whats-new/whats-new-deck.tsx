@@ -58,6 +58,7 @@ export function deckBlocker(): DeckBlocker | null {
   const session = useSessionPromptStore.getState();
   if (session.deckDealt) return "dealt";
   if (session.surveyPending) return "survey";
+  if (session.updatePending) return "corner";
   if (session.corner !== null && session.corner !== "whats-new") return "corner";
   if (useChatStore.getState().isOpen) return "chat";
   if (!isQuietMoment()) return "busy";
@@ -387,7 +388,7 @@ function Dots({ count, index, onSelect }: { count: number; index: number; onSele
           onClick={() => onSelect(i)}
           className={cn(
             // eslint-disable-next-line no-restricted-syntax -- page dots
-            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
             i === index ? "w-4 bg-foreground" : "w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60",
           )}
         />

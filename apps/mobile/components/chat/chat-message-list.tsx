@@ -96,7 +96,13 @@ export function ChatMessageList({
   // A wakeup turn's input is the runtime's, not a message the person wrote;
   // its content is withheld, so it would render as an empty bubble.
   const messages = useMemo(
-    () => allMessages.filter((m) => m.message_kind !== "wakeup"),
+    () =>
+      allMessages.filter(
+        (m) =>
+          m.message_kind !== "wakeup" &&
+          m.message_kind !== "project_checkin" &&
+          m.message_kind !== "project_kickoff",
+      ),
     [allMessages],
   );
 
@@ -485,7 +491,9 @@ function QuickActions({
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(
+        action.prompt === action.label ? action : { ...action, prompt: action.label },
+      );
     } catch {
       // The send path rolls back its optimistic message. Keep the action usable
       // so a transient request failure can be retried.

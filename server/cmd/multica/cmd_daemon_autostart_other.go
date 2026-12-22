@@ -12,7 +12,9 @@ func platformAutostartSupported() bool { return false }
 
 func platformAutostartRefreshAllowed(string) bool { return false }
 
-func platformDaemonUnderOwnSystemdUnit(string) bool { return false }
+func platformDaemonUnderOwnSupervisor(string) bool { return false }
+
+func platformPreventSupervisorRestart(string) {}
 
 func platformWriteAutostart(string, autostartSpec) (autostartState, bool, error) {
 	return autostartState{Mechanism: autostartMechanismUnsupported}, false, nil

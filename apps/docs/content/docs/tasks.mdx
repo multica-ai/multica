@@ -23,7 +23,7 @@ The same issue can be handed to different agents in turn, or run again after a f
 
 ## Trigger sources
 
-Each of the following triggers a run:
+These actions and events can start a run.
 
 - Assigning an issue to an agent or a squad.
 - Mentioning an agent in a comment.
@@ -31,7 +31,9 @@ Each of the following triggers a run:
 - An Autopilot firing on a schedule or from an external event.
 - An [issue wakeup](/issue-wakeups) firing on its event, time, or condition.
 
-The agent gets different context depending on the entry point, but execution works the same way: Multica creates a run, a runtime claims it, and the runtime invokes the AI coding tool the agent is configured with.
+If the agent is already working, a [comment](/mentioning-agents) or [chat message](/chat) can join the current run. In Chat, **Steer** adds guidance to that run. **Queue** saves the message for a new run after the current reply ends.
+
+For a new run, Multica passes along the context from the trigger. A runtime claims the run and invokes the agent’s configured AI coding tool.
 
 ## Execution lifecycle
 
@@ -176,6 +178,8 @@ The numbers below are the server's defaults.
 | `running` | The AI coding tool is executing | No fixed duration cap; liveness follows the runtime heartbeat — one every 15 seconds; a runtime that loses its heartbeat is marked offline within about 3 minutes at the latest. Its runs fail only once the heartbeat has been missing longer than the reconnect grace (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 hours by default); a daemon restart reclaims them directly |
 
 For a confirmed Trae CLI `llm response empty stream` disconnect, automatic retry also requires the daemon to verify that no tool call started in the turn. If a tool started or the execution history is unavailable, check the execution log before retrying manually.
+
+An Antigravity `NOT_FOUND (code 404)` provider error counts as a tool network interruption only after a tool call has finished in the same turn; a 404 before that usually means a wrong model or missing access, and is not retried automatically.
 
 Automatic retry covers only the transient faults below, and only applies to runs attached to an issue or a chat (excluding the Autopilot **run only** mode):
 

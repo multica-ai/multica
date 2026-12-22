@@ -71,14 +71,14 @@ multica config show
 Sous macOS, si les journaux du daemon indiquent `connect: no route to host` alors que `curl -fsS <server-url>/health` réussit dans un terminal sur le même Mac, recueillez les deux résultats au même moment. Précisez comment le daemon a été lancé (Desktop, service de connexion ou terminal) ainsi que les versions de macOS et du daemon. Le résultat du terminal confirme seulement la connectivité du processus shell.
 
 </Accordion>
-<Accordion title={<><code>multica setup</code> signale que le serveur est injoignable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
+<Accordion title={<><code>multica setup self-host</code> signale que le serveur est injoignable</>} id="multica-setup-reports-the-server-is-not-reachable" value="multica-setup-reports-the-server-is-not-reachable">
 
-La sonde d'accessibilité du CLI envoie une requête GET à `<server-url>/health` et attend un 200. C'est le backend qui sert ce chemin. Les versions actuelles de l'application web transmettent `/health` au backend, mais pas les plus anciennes. Un proxy inverse qui transmet tout à un tel frontend ancien renvoie 404, et le CLI en conclut que le serveur est hors service alors que la pile fonctionne correctement.
+`multica setup self-host` attend au maximum deux secondes pour `GET <server-url>/health`, redirections comprises. La réponse finale doit avoir le statut HTTP 200 et un corps JSON de 4 Kio au maximum contenant `"status":"ok"`. Une page de connexion renvoyée par une passerelle échoue à ce contrôle même avec un statut 200.
 
-Router explicitement `/health` vers le backend (port 8080) dans votre proxy fonctionne avec toutes les versions ; les deux exemples Caddy du [démarrage rapide de l'auto-hébergement](/self-host-quickstart#remote-access) le font. Vérifiez avec :
+Vérifiez la réponse depuis l'ordinateur qui exécute le CLI. Si vous obtenez du HTML ou une erreur 404, vérifiez que le proxy transmet `/health` au backend sur le port 8080, comme dans le guide de [démarrage rapide de l'auto-hébergement](/self-host-quickstart#remote-access).
 
 ```bash
-curl -fsS <server-url>/health
+curl -iL --max-time 2 https://api.example.com/health
 ```
 
 </Accordion>
@@ -273,26 +273,36 @@ Avec Docker Compose, le volume `backend_uploads` par défaut stocke les pièces 
 </Accordion>
 <Accordion title="La consommation affiche zéro" id="usage-shows-zero" value="usage-shows-zero">
 
-La page **Statistiques** (onglet **Consommation**) lit des agrégats horaires, et non la consommation brute de chaque exécution. Vérifiez d'abord les données brutes et la table d'agrégats :
+Le tableau de bord lit les agrégats horaires. Vérifiez la présence des données brutes et agrégées, puis examinez le journal du planificateur et la file d'attente.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-Si `task_usage` contient des lignes, que la table d'agrégats est vide et que les enregistrements du planificateur montrent des échecs, vérifiez d'abord que toutes les migrations ont été appliquées ; si la migration 103 a refusé la mise à niveau, consultez [La migration 103 bloque une mise à niveau](#migration-103-blocks-an-upgrade). Vous pouvez aussi lancer une agrégation manuellement pour distinguer les problèmes SQL des problèmes de planification :
+Chaque transaction recalcule au plus six tranches horaires. Même après un `SUCCESS`, des tranches peuvent rester en attente. Si `pending_before_watermark` est vrai, comparez les exécutions suivantes. Le repère temporel indique jusqu'où les données ont été lues et `drain_batches` compte les lots traités après le premier.
+
+En cas d'échec, examinez les erreurs et vérifiez que les migrations sont terminées. Voir [La migration 103 bloque une mise à niveau](#migration-103-blocks-an-upgrade). Pour tester le SQL directement, cet appel facultatif **écrit** au plus un lot.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-Si les chiffres semblent corrects après un lancement manuel, la fonction d'agrégation fonctionne et le problème vient de la planification intégrée du backend ; le SQL manuel ne produit qu'une seule agrégation et ne rétablit pas la planification. Les agrégats horaires sont calculés par le planificateur intégré du backend : vous n'avez pas besoin de configurer pg_cron vous-même.
+Un autre processus peut détenir le verrou, auquel cas la fonction renvoie aussi 0. Un seul appel ne suffit ni à diagnostiquer le planificateur ni à résorber un retard important. Le backend lance le traitement toutes les cinq minutes sans `pg_cron`.
 
 </Accordion>
 <Accordion title="La migration 103 bloque une mise à niveau" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

@@ -1,36 +1,47 @@
 "use client";
 
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, forwardRef } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
+import {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  forwardRef,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { UI_EASE_IN, UI_EASE_OUT, UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
-  Bot,
-  MessageSquare,
-  Brain,
-  CircleAlert,
-  CheckCircle2,
-  XCircle,
-  X,
-  Loader2,
-  ChevronRight,
-  Filter,
-  FilePen,
-  FileText,
-  Search,
-  Terminal,
-  Wrench,
-  MoreHorizontal,
   ArrowDownNarrowWide,
   ArrowUpNarrowWide,
-  Info,
-  Coins,
+  ArrowUpRight,
+  Bot,
+  Brain,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  FilePen,
+  FileText,
+  Filter,
   GitBranch,
-  Trash2,
+  Info,
+  Loader2,
   Lock,
+  MessageSquare,
+  MoreHorizontal,
+  Search,
+  Terminal,
+  Trash2,
+  Wrench,
+  X,
+  XCircle,
 } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -51,7 +62,6 @@ import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { deliveredSteersForTask, type DeliveredSteer } from "@multica/core/issues/run-steering";
 import { agentTasksKeys, taskUsageOptions } from "@multica/core/agents/queries";
 import { cn } from "@multica/ui/lib/utils";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { Button } from "@multica/ui/components/ui/button";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
@@ -66,7 +76,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActorAvatar } from "../actor-avatar";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
@@ -110,7 +122,18 @@ import {
   type TranscriptStep,
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
-import { RunTimeline } from "./run-timeline";
+import {
+  buildWaterfallWindow,
+  computeGroupSpan,
+  computeStepSpans,
+  findSlowestCall,
+  formatLaneTotal,
+  formatWaterfallTick,
+  waterfallBarPosition,
+  type WaterfallBarSpan,
+  type WaterfallBarTone,
+  type WaterfallWindow,
+} from "./waterfall";
 import { ContextReceiptButton } from "./context-receipt";
 import {
   base64ByteLength,
@@ -140,12 +163,15 @@ import {
 import { formatBytes } from "../format-bytes";
 import "../../editor/styles/code.css";
 import "./task-transcript.css";
-import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 
-// The run surface, read in four layers: what happened (header), what it
-// produced (outcome), where the time went (timeline), and the evidence (steps).
-// Only one layer is expanded at a time — the inspector opens on demand rather
-// than splitting the surface in two before the reader has asked anything.
+// Unified transcript waterfall surface:
+//   1. Compact header: agent identity, trigger ask, run status, diagnostics.
+//   2. 3-cell summary strip: duration (model/tools split), cost & tokens,
+//      and a one-click jump to the slowest measured step.
+//   3. Utility bar: search, inline outcome facts, filter & overflow actions.
+//   4. Full-width waterfall table: every step positioned on one wall-clock
+//      axis with inline dual-pane details below the active row (no right
+//      drawer squeezing the list). Agent prose stays open at reading measure.
 
 interface AgentTranscriptDialogProps {
   open: boolean;
@@ -158,19 +184,14 @@ interface AgentTranscriptDialogProps {
   isLive?: boolean;
   /**
    * Whether focus returns to the trigger when the dialog closes. Pass `true`
-   * only for a keyboard open, where the reader has no other way back. After a
-   * pointer open, returning focus is what leaves the trigger wearing a focus
-   * ring and its tooltip once Esc closes the log — and, on the hover-revealed
-   * comment action row, holds the whole row visible with the pointer long gone.
+   * only for a keyboard open, where the reader has no other way back.
    */
   finalFocus?: boolean;
   /** Loading/error content while the caller retrieves the transcript. */
   contentState?: React.ReactNode;
   /**
-   * Optional content rendered between the header chips and the event list.
-   * Used by autopilot run rows to surface the inbound webhook trigger
-   * payload so it's visible regardless of whether the agent echoes it.
-   * The dialog stays generic — slot content is the caller's concern.
+   * Optional content rendered between the summary strip and the utility bar.
+   * Used by autopilot run rows to surface the inbound webhook trigger payload.
    */
   headerSlot?: React.ReactNode;
   /** Called after an admin clears this run's log, so a caller holding its own
@@ -190,7 +211,7 @@ function formatDuration(start: string, end: string): string {
 }
 
 function formatElapsedMs(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
+  const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   const secs = seconds % 60;
@@ -272,9 +293,28 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
   return <Wrench className={className} />;
 }
 
+const WATERFALL_BAR_TONE: Record<WaterfallBarTone, string> = {
+  model:
+    "bg-pr-merged/14 ring-1 ring-inset ring-pr-merged/35 dark:bg-pr-merged-dark/18 dark:ring-pr-merged-dark/40",
+  tool:
+    "bg-chart-1/14 ring-1 ring-inset ring-chart-1/35 dark:bg-chart-1/18 dark:ring-chart-1/42",
+  group:
+    "bg-foreground/[0.06] ring-1 ring-inset ring-foreground/15 dark:bg-foreground/10 dark:ring-foreground/20",
+  error:
+    "bg-destructive/14 ring-1 ring-inset ring-destructive/40 dark:bg-destructive/22 dark:ring-destructive/50",
+  running:
+    "bg-info/18 ring-1 ring-inset ring-info/45 motion-safe:animate-pulse motion-reduce:animate-none",
+};
+
+const WATERFALL_BAR_ACTIVE_RING: Record<WaterfallBarTone, string> = {
+  model: "ring-pr-merged/70 dark:ring-pr-merged-dark/75",
+  tool: "ring-chart-1/75",
+  group: "ring-foreground/35",
+  error: "ring-destructive/75",
+  running: "ring-info/80",
+};
+
 // ─── Run detail row (ⓘ popover) ─────────────────────────────────────────────
-// One labeled fact in the diagnostic popover. When `onCopy` is given the whole
-// row is a copy button (used for the workdir path).
 function RunDetailRow({
   label,
   value,
@@ -284,7 +324,7 @@ function RunDetailRow({
   copyTitle,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   mono?: boolean;
   onCopy?: () => void;
   copied?: boolean;
@@ -297,7 +337,7 @@ function RunDetailRow({
         <button
           type="button"
           onClick={onCopy}
-          className="group -mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-3 rounded-xs px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
+          className="group -mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3 rounded-xs px-1 py-0.5 text-left transition-colors hover:bg-accent/60"
         >
           <span className="text-muted-foreground">{label}</span>
           <span className="flex min-w-0 items-start gap-1.5">
@@ -313,7 +353,7 @@ function RunDetailRow({
     );
   }
   return (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-3">
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3">
       <span className="text-muted-foreground">{label}</span>
       <span className={valueClass}>{value}</span>
     </div>
@@ -322,12 +362,9 @@ function RunDetailRow({
 
 // ─── Main dialog ────────────────────────────────────────────────────────────
 
-// Virtuoso mounts rows as direct children of its List element; carry the
-// divider styling the plain list container used to provide. Defined at module
-// scope — an inline `components` object would remount the list every render.
 const VirtuosoList = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   function VirtuosoList(props, ref) {
-    return <div ref={ref} {...props} className="divide-y" />;
+    return <div ref={ref} {...props} className="divide-y divide-border/60" />;
   },
 );
 const LIST_COMPONENTS: Components<TranscriptDisplayRow> = { List: VirtuosoList };
@@ -398,7 +435,7 @@ export function AgentTranscriptDialog({
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
-  const [elapsed, setElapsed] = useState("");
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
@@ -410,19 +447,20 @@ export function AgentTranscriptDialog({
   );
   const sortDirection = useTranscriptViewStore((s) => s.sortDirection);
   const setSortDirection = useTranscriptViewStore((s) => s.setSortDirection);
-  // Filters always persist across opens — a facet a run doesn't have simply
-  // no-ops (see activeFilterKeys), so there is no reason to make persistence a
-  // user-facing toggle.
   const selectedFilterKeys = useTranscriptViewStore((s) => s.selectedFilterKeys);
   const toggleFilterKey = useTranscriptViewStore((s) => s.toggleFilterKey);
   const clearFilters = useTranscriptViewStore((s) => s.clearFilterKeys);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
-  // Newest-first live follow (#5921): all latch decisions live in the pure
-  // controller (see transcript-follow.ts for the model); this component only
-  // wires DOM events to it. A stable instance, never re-rendered by scroll
-  // traffic.
+  const rowTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
+  const [jumpRequest, setJumpRequest] = useState<{ seq: number; nonce: number } | null>(null);
+  const jumpFrameRef = useRef<number | null>(null);
   const followCtl = useMemo(() => createLiveEndFollow(), []);
   const detachScrollerRef = useRef<(() => void) | null>(null);
+
+  const registerRowTrigger = useCallback((seq: number, el: HTMLButtonElement | null) => {
+    if (el) rowTriggerRefs.current.set(seq, el);
+    else rowTriggerRefs.current.delete(seq);
+  }, []);
 
   const handleScrollerRef = useCallback(
     (el: HTMLElement | Window | null) => {
@@ -458,7 +496,6 @@ export function AgentTranscriptDialog({
       const onTouchMove = (e: TouchEvent) => {
         const touch = trackedTouch(e.touches);
         if (!touch) return;
-        // Finger moving up scrolls the content down (away from the live end).
         if (lastTouchY !== null) stageInput(lastTouchY - touch.clientY);
         lastTouchY = touch.clientY;
       };
@@ -468,21 +505,15 @@ export function AgentTranscriptDialog({
         lastTouchY = null;
         followCtl.touchEnd();
       };
-      const onKeyDown = (e: KeyboardEvent) => {
-        // Only keys aimed at the scroller itself; Space/arrows bubbling from
-        // row controls are not scroll intent.
+      const onKeyDown = (e: globalThis.KeyboardEvent) => {
         if (e.target !== el) return;
         if (e.key === "ArrowDown") stageInput(LINE_SCROLL_PX);
         else if (e.key === "ArrowUp") stageInput(-LINE_SCROLL_PX);
         else if (e.key === "PageDown") stageInput(el.clientHeight);
-        // Shift+Space pages up — toward this list's live end.
         else if (e.key === " ") stageInput(e.shiftKey ? -el.clientHeight : el.clientHeight);
         else if (e.key === "PageUp") stageInput(-el.clientHeight);
         else if (e.key === "End") followCtl.disengage();
       };
-      // Scrollbar drags hit the scroller element itself; clicks on row
-      // content hit children (tracked too — enforcement must not fight text
-      // selection autoscroll while the button is held).
       const onPointerDown = (e: MouseEvent) => {
         followCtl.pointerDown(e.target === el);
       };
@@ -490,12 +521,6 @@ export function AgentTranscriptDialog({
         followCtl.pointerUp();
       };
       const onScroll = () => {
-        // Enforce the follow here, on the scroll event itself: Virtuoso's
-        // prepend compensation lands after React effects, so an effect-timed
-        // snap alone stays one flush behind. NOTE: this direct write staying
-        // ahead of Virtuoso's own state relies on react-virtuoso registering
-        // its scroll listener after calling scrollerRef (true in 4.18.7); if
-        // that inverts, route the write through virtuosoRef.scrollTo instead.
         if (followCtl.onScroll(el.scrollTop)) el.scrollTop = 0;
       };
       el.addEventListener("wheel", onWheel, { passive: true });
@@ -519,8 +544,6 @@ export function AgentTranscriptDialog({
         el.removeEventListener("mousedown", onPointerDown);
         window.removeEventListener("mouseup", onPointerUp, { capture: true });
         el.removeEventListener("scroll", onScroll);
-        // The scroller can detach mid-drag (listEpoch remount); a stuck
-        // held-mouse flag would suppress enforcement forever.
         followCtl.pointerUp();
         followCtl.touchEnd();
       };
@@ -528,17 +551,20 @@ export function AgentTranscriptDialog({
     [followCtl],
   );
 
-  useEffect(() => () => detachScrollerRef.current?.(), []);
+  useEffect(
+    () => () => {
+      detachScrollerRef.current?.();
+      if (jumpFrameRef.current !== null) cancelAnimationFrame(jumpFrameRef.current);
+    },
+    [],
+  );
 
-  // A different run is a different reading position: drop the selection and
-  // any group the reader had opened.
   useEffect(() => {
     setSelectedSeq(null);
     setExpandedGroups(new Set());
+    setJumpRequest(null);
   }, [task.id]);
 
-  // Other log entry points do not own the issue timeline. Fetch only while
-  // open, and share its cache so delivery receipts update an open dialog.
   const { data: fetchedSteers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
     enabled: open && !!task.issue_id && steersProp === undefined && !purge,
@@ -548,15 +574,17 @@ export function AgentTranscriptDialog({
 
   // ── Derived model ────────────────────────────────────────────────────────
 
-  // One step per tool call, with its result folded in — see build-steps.ts for
-  // why the pairing is positional.
   const steps = useMemo(() => buildSteps(items), [items]);
+  const streamingProseSeq = useMemo(() => {
+    if (!isLive) return null;
+    let latest: TimelineItem | null = null;
+    for (const item of items) {
+      if (!latest || item.seq > latest.seq) latest = item;
+    }
+    return latest?.type === "text" ? latest.seq : null;
+  }, [isLive, items]);
   const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
 
-  // A facet reads as what its rows look like: the glyph the rows carry, and the
-  // name the rows print. The first step of a kind stands in for the glyph. The
-  // `tool:` prefix stays in the key (it is what gets persisted) but never
-  // reaches the menu — the rows say `Bash`, so the facet says `Bash` too.
   const filterOptions = useMemo(() => {
     const options = new Map<string, { label: string; step: TranscriptStep }>();
     for (const step of transcriptSteps) {
@@ -602,12 +630,8 @@ export function AgentTranscriptDialog({
     });
   }, [transcriptSteps, activeFilterSet, trimmedQuery, formatText, getActorName]);
 
-  // Grouping runs on what the reader is looking at: filtering breaks adjacency,
-  // and a group that spans a hidden step would be a lie about what ran.
   const rows = useMemo(() => groupTranscriptSteps(filteredSteps), [filteredSteps]);
 
-  // Apply user-chosen sort direction. Reverse is a pure presentation concern —
-  // the underlying steps (and their seq numbers) are untouched.
   const displayRows = useMemo(
     () => (sortDirection === "newest_first" ? [...rows].reverse() : rows),
     [rows, sortDirection],
@@ -624,10 +648,7 @@ export function AgentTranscriptDialog({
     return undefined;
   }, [steps]);
   const runEnd = task.completed_at ?? lastStamp;
-  // Offsets only grow, so the widest label the list shows is the run's last
-  // one. Sizing the column to it in `ch` keeps every rail in one line at any
-  // run length or font size. Take the later end: a step stamped past
-  // completed_at (clock skew) still shows its own offset.
+
   const offsetChars = useMemo(() => {
     const stamps = [task.completed_at, lastStamp, ...steers.map((steer) => steer.deliveredAt)];
     const ends = stamps.flatMap((iso) => timeMs(iso ?? undefined) ?? []);
@@ -635,32 +656,50 @@ export function AgentTranscriptDialog({
     return formatOffset(Math.max(...ends) - runStartMs).length;
   }, [task.completed_at, lastStamp, runStartMs, steers]);
 
-  const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
-  const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
+  const liveWindowEndMs = isLive ? liveNowMs : undefined;
+  const lanes = useMemo(
+    () => buildLanes(steps, runStart, runEnd, liveWindowEndMs),
+    [steps, runStart, runEnd, liveWindowEndMs],
+  );
+  const toolKinds = useMemo(
+    () => toolKindTotals(steps, liveWindowEndMs),
+    [steps, liveWindowEndMs],
+  );
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
-  // Hidden: the server withheld some of this run's tool details from the
-  // viewer. Restricted alone: the viewer is one of the people allowed them.
   const toolDetailsHidden = useMemo(() => items.some((item) => item.detailsHidden), [items]);
   const toolDetailsRestricted = agentInfo?.tool_details_visibility === "restricted";
 
-  const selectedStep = useMemo(() => {
-    if (selectedSeq === null) return null;
-    return steps.find((step) => step.seq === selectedSeq) ?? null;
-  }, [steps, selectedSeq]);
+  const waterfallWindow = useMemo(
+    () => buildWaterfallWindow(steps, runStart, runEnd, liveWindowEndMs),
+    [steps, runStart, runEnd, liveWindowEndMs],
+  );
 
-  const selectedOffsetMs =
-    selectedStep && runStartMs !== undefined
-      ? Math.max(0, (timeMs(selectedStep.startedAt) ?? runStartMs) - runStartMs)
-      : undefined;
+  const stepSpans = useMemo(
+    () => computeStepSpans(steps, waterfallWindow, isLive),
+    [steps, waterfallWindow, isLive],
+  );
 
-  // Newest-first shows live events as PREPENDS, and Virtuoso items opt out of
-  // native scroll anchoring (`overflow-anchor: none`), so without compensation
-  // every 500ms flush shifts the reading position. Virtuoso's contract: a
-  // decrease of firstItemIndex by N anchors the viewport across an N-item
-  // prepend, and the value must never increase within an instance — counting
-  // down from a large base satisfies that while the list only grows. Sort,
-  // filter, or task changes can shrink the list, so `listEpoch` remounts the
-  // instance (fresh at top) instead of letting firstItemIndex climb.
+  const slowestMatch = useMemo(() => findSlowestCall(steps), [steps]);
+  const flagSlowest = Boolean(slowestMatch && slowestMatch.timedCount > 1);
+
+  const summaryLabels = useMemo<TraceSummaryLabels>(
+    () => ({
+      formatText,
+      morePaths: (path, extraCount) =>
+        t(($) => $.transcript.patch_summary_more, { path, extra: extraCount }),
+    }),
+    [t, formatText],
+  );
+
+  const slowestLabel = useMemo(() => {
+    if (!slowestMatch) return "";
+    const step = slowestMatch.step;
+    const toolName = step.tool || t(($) => $.transcript.kind_tool);
+    if (callDetailsHidden(step)) return toolName;
+    const summary = callSummary(step, summaryLabels);
+    return summary ? `${toolName} · ${summary}` : toolName;
+  }, [slowestMatch, summaryLabels, t]);
+
   const firstItemIndex =
     sortDirection === "newest_first" ? 1_000_000 - displayRows.length : 0;
   const listEpoch = `${task.id}:${sortDirection}:${activeFilterKeys.join(",")}:${trimmedQuery}`;
@@ -678,18 +717,10 @@ export function AgentTranscriptDialog({
     followCtl.setActive(isLive && sortDirection === "newest_first");
   }, [followCtl, isLive, sortDirection]);
 
-  // A new list instance (task/sort/filter change) mounts at its live end with
-  // the follow engaged — the same contract as first open.
   useLayoutEffect(() => {
     followCtl.reset();
   }, [followCtl, listEpoch]);
 
-  // Live follow for newest-first (#5921): while the latch is engaged, every
-  // flush snaps back to the newest row — prepend anchoring would otherwise
-  // hold the viewport on the previous first row. Instant (not smooth): a
-  // smooth animation spans multiple flushes and its in-flight position reads
-  // as user displacement. The scroll-event enforcement in handleScrollerRef
-  // is the authoritative pin; this effect just shortens the first-paint gap.
   const displayCount = displayRows.length;
   useLayoutEffect(() => {
     if (!followCtl.isFollowing()) return;
@@ -718,10 +749,7 @@ export function AgentTranscriptDialog({
     return () => { cancelled = true; };
   }, [open, task.agent_id, task.runtime_id]);
 
-  const reduceMotion = useReducedMotion();
-  const isMobile = useIsMobile();
-  // Track rows that arrive live while the transcript is open so only newly
-  // streamed steps fade in (never historical rows mounted during Virtuoso scroll).
+  // Track rows that arrive live while the transcript is open
   const knownRowsRef = useRef<{ taskId: string; keys: Set<string> } | null>(null);
   const [enteringKeys, setEnteringKeys] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
@@ -743,45 +771,128 @@ export function AgentTranscriptDialog({
     }
   }, [task.id, displayRows, isLive]);
 
-  // Elapsed time for live tasks
+  // Live clock for elapsed duration and running waterfall bars
   useEffect(() => {
     if (!isLive || (!task.started_at && !task.dispatched_at)) return;
-    const startRef = task.started_at ?? task.dispatched_at!;
-    const update = () => setElapsed(formatElapsedMs(Date.now() - new Date(startRef).getTime()));
-    update();
-    const interval = setInterval(update, 1000);
+    setLiveNowMs(Date.now());
+    const interval = setInterval(() => setLiveNowMs(Date.now()), 1000);
     return () => clearInterval(interval);
   }, [isLive, task.started_at, task.dispatched_at]);
 
   const scrollToStep = useCallback(
     (seq: number) => {
-      const index = displayRows.findIndex((row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)));
-      if (index < 0) return;
-      // Explicit navigation away from the live end unlatches the newest-first
-      // follow — otherwise the scroll-event enforcement would pin the viewport
-      // straight back to the top. Scrolling back re-engages it as usual.
+      const index = displayRows.findIndex(
+        (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+      );
+      if (index < 0) return false;
       if (index > 0) followCtl.disengage();
-      virtuosoRef.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
+      virtuosoRef.current?.scrollToIndex({
+        index,
+        align: "center",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+      return true;
     },
     [displayRows, followCtl],
   );
 
-  // Clicking the timeline lands on the first step at or after that offset.
-  const handleSeek = useCallback(
-    (offsetMs: number) => {
-      if (runStartMs === undefined) return;
-      const target = runStartMs + offsetMs;
-      let best: TraceStep | null = null;
-      for (const step of steps) {
-        const at = timeMs(step.startedAt);
-        if (at === undefined || at < target) continue;
-        if (!best || at < (timeMs(best.startedAt) ?? Infinity)) best = step;
+  // Execute a jump once the target row is rendered and its enclosing group is open.
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const { seq } = jumpRequest;
+    const targetRow = displayRows.find(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (!targetRow) return;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return;
+
+    scrollToStep(seq);
+    setJumpRequest(null);
+
+    const focusAndReveal = () => {
+      const trigger = rowTriggerRefs.current.get(seq);
+      if (!trigger) return false;
+      trigger.scrollIntoView?.({
+        block: "nearest",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+      trigger.focus({ preventScroll: true });
+      return true;
+    };
+
+    if (jumpFrameRef.current !== null) {
+      cancelAnimationFrame(jumpFrameRef.current);
+      jumpFrameRef.current = null;
+    }
+    if (!focusAndReveal()) {
+      jumpFrameRef.current = requestAnimationFrame(() => {
+        jumpFrameRef.current = null;
+        focusAndReveal();
+      });
+    }
+  }, [jumpRequest, displayRows, expandedGroups, scrollToStep]);
+
+  const handleJumpToSlowest = useCallback(() => {
+    if (!slowestMatch) return;
+    const targetSeq = slowestMatch.step.seq;
+    const isVisibleInFiltered = filteredSteps.some(
+      (step) => step.kind !== "steer" && step.seq === targetSeq,
+    );
+    if (!isVisibleInFiltered) {
+      if (trimmedQuery.length > 0) setQuery("");
+      if (activeFilterKeys.length > 0) clearFilters();
+    }
+    const targetGroupedRows = isVisibleInFiltered ? rows : groupTranscriptSteps(transcriptSteps);
+    const parentGroup = targetGroupedRows.find(
+      (row): row is TraceGroupRow =>
+        row.kind === "group" && row.steps.some((call) => call.seq === targetSeq),
+    );
+    if (parentGroup) {
+      setExpandedGroups((prev) => {
+        if (prev.has(parentGroup.seq)) return prev;
+        const next = new Set(prev);
+        next.add(parentGroup.seq);
+        return next;
+      });
+    }
+    setSelectedSeq(targetSeq);
+    setJumpRequest((prev) => ({ seq: targetSeq, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, [
+    slowestMatch,
+    filteredSteps,
+    rows,
+    trimmedQuery,
+    activeFilterKeys,
+    clearFilters,
+    transcriptSteps,
+  ]);
+
+  const handleToggleSelect = useCallback((seq: number) => {
+    setSelectedSeq((prev) => (prev === seq ? null : seq));
+  }, []);
+
+  const handleCloseInlineDetails = useCallback((seq: number) => {
+    setSelectedSeq(null);
+    rowTriggerRefs.current.get(seq)?.focus();
+  }, []);
+
+  const handleDialogOpenChange = useCallback<
+    NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]>
+  >(
+    (nextOpen, details) => {
+      if (
+        !nextOpen &&
+        details.reason === "escape-key" &&
+        selectedSeq !== null &&
+        !confirmPurge
+      ) {
+        details.cancel();
+        handleCloseInlineDetails(selectedSeq);
+        return;
       }
-      if (!best) return;
-      setSelectedSeq(best.seq);
-      scrollToStep(best.seq);
+      onOpenChange(nextOpen);
     },
-    [steps, runStartMs, scrollToStep],
+    [selectedSeq, confirmPurge, handleCloseInlineDetails, onOpenChange],
   );
 
   const handleCopyWorkdir = useCallback(() => {
@@ -792,8 +903,6 @@ export function AgentTranscriptDialog({
     });
   }, [workdirCopyTarget, showCopiedWorkdir]);
 
-  // Worktree-mode runs deliver a branch instead of edits in the working copy,
-  // so copying the name is the fastest path to `git diff <branch>`.
   const handleCopyBranch = useCallback(() => {
     if (!task.branch_name) return;
     void copyText(task.branch_name).then((ok) => {
@@ -803,9 +912,6 @@ export function AgentTranscriptDialog({
   }, [task.branch_name, showCopiedBranch]);
 
   const handleCopyAll = useCallback(() => {
-    // Copy the full body of each event (not the truncated row summary), with
-    // the same secret redaction the detail view applies. A step copies as its
-    // call followed by its result, which is the order it happened in.
     const parts: string[] = [];
     const appendEvent = (event: TimelineItem) => parts.push(redactSecrets(traceEventCopyText(event)));
     for (const row of displayRows) {
@@ -870,12 +976,15 @@ export function AgentTranscriptDialog({
     });
   }, []);
 
+  const liveElapsed =
+    isLive && (task.started_at || task.dispatched_at)
+      ? formatElapsedMs(liveNowMs - new Date(task.started_at ?? task.dispatched_at!).getTime())
+      : null;
+
   const duration =
     task.started_at && task.completed_at
       ? formatDuration(task.started_at, task.completed_at)
-      : isLive
-        ? elapsed
-        : null;
+      : liveElapsed ?? (waterfallWindow ? formatLaneTotal(waterfallWindow.totalMs) : null);
 
   const copyTranscriptLabel = copied
     ? t(($) => $.transcript.copied)
@@ -883,16 +992,17 @@ export function AgentTranscriptDialog({
       ? t(($) => $.transcript.copy_filtered)
       : t(($) => $.transcript.copy_all);
 
-  // Status badge — full state machine, so queued/dispatched/cancelled render as
-  // proper labels instead of raw enum text.
   const effectiveStatus = isLive ? "running" : task.status;
   const statusBadge = (() => {
-    const base = "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium";
+    const base = "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-caption font-medium";
     switch (effectiveStatus) {
       case "running":
         return (
           <span className={cn(base, "bg-info/15 text-info")}>
-            <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+            <span
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-info motion-safe:animate-pulse motion-reduce:animate-none"
+            />
             {t(($) => $.transcript.status_running)}
           </span>
         );
@@ -911,12 +1021,6 @@ export function AgentTranscriptDialog({
           </span>
         );
       case "cancelled": {
-        // A server-cancelled run (worktree claim gate, preserved-work
-        // delivery) carries a persisted reason the user must act on; surface
-        // it on the badge instead of a bare "Cancelled". User-initiated
-        // cancels have no reason, but carry actor provenance when it was
-        // recorded. The title contains only this localized status — never the
-        // raw `task.error`, which is operator prose reserved for Run details.
         const cancelReason = cancelReasonLabel(task, t);
         const cancelledBy = cancellationActorLabel(task, t);
         const cancelStatus = cancelReason
@@ -959,64 +1063,80 @@ export function AgentTranscriptDialog({
     }
   })();
 
-  // Trigger source: one word answering "why does this run exist" — more useful
-  // up front than the runtime/provider diagnostics, which live in the ⓘ popover.
   const triggerLabel = task.parent_task_id
     ? t(($) => $.transcript.trigger_retry)
     : task.wakeup_id
       ? t(($) => $.transcript.trigger_wakeup)
       : task.kind === "comment" || task.trigger_comment_id
-      ? t(($) => $.transcript.trigger_comment)
-      : task.kind === "autopilot" || task.autopilot_run_id
-        ? t(($) => $.transcript.trigger_autopilot)
-        : task.kind === "chat" || task.chat_session_id
-          ? t(($) => $.transcript.trigger_chat)
-          : task.kind === "quick_create"
-            ? t(($) => $.transcript.trigger_quick_create)
-            : task.kind === "doc_comment" || task.doc_id
-            ? t(($) => $.transcript.trigger_doc_comment)
-            : task.kind === "direct"
-              ? t(($) => $.transcript.trigger_direct)
-              : t(($) => $.transcript.trigger_initial);
+        ? t(($) => $.transcript.trigger_comment)
+        : task.kind === "autopilot" || task.autopilot_run_id
+          ? t(($) => $.transcript.trigger_autopilot)
+          : task.kind === "chat" || task.chat_session_id
+            ? t(($) => $.transcript.trigger_chat)
+            : task.kind === "quick_create"
+              ? t(($) => $.transcript.trigger_quick_create)
+              : task.kind === "doc_comment" || task.doc_id
+                ? t(($) => $.transcript.trigger_doc_comment)
+                : task.kind === "direct"
+                  ? t(($) => $.transcript.trigger_direct)
+                  : t(($) => $.transcript.trigger_initial);
 
-  // Diagnostic detail for the ⓘ popover: everything a reader needs only when
-  // debugging this specific run, kept off the always-visible surface.
+  const triggerText = useMemo(() => {
+    if (!task.trigger_summary) return null;
+    const text = plainTriggerSummary(
+      task.trigger_summary,
+      tIssues(($) => $.execution_log.trigger_image),
+    );
+    return text || null;
+  }, [task.trigger_summary, tIssues]);
+
   const providerLabel = runtimeInfo?.provider ? transcriptProviderLabel(runtimeInfo.provider) : null;
   const createdLabel = task.created_at ? formatRunTime(task.created_at, locale) : null;
   const startedLabel = task.started_at ? formatRunTime(task.started_at, locale) : null;
   const completedLabel = task.completed_at ? formatRunTime(task.completed_at, locale) : null;
   const hasTriggeredBy = !!task.attribution?.initiator;
-  // This run's own spend. The issue execution log hydrates it on the task it
-  // passes in; every other entry point (Recent work, Now, Autopilot, Wakeups)
-  // lists tasks without usage, so the dialog fetches this one run's while
-  // open. A fetch that fails or finds no rows leaves the chip and the usage
-  // rows below unrendered, like a run that never reported usage.
-  //
-  // `summarizeTaskUsage` prices through the custom-rate store, which it reads
-  // imperatively — subscribing here is what makes a saved rate change reach
-  // this figure, same as on the other usage surfaces.
+
   useCustomPricingStore((s) => s.pricings);
   const { data: fetchedUsage } = useQuery({
     ...taskUsageOptions(wsId, task.id),
     enabled: open && !!wsId && !!task.id && task.usage === undefined,
   });
   const usage = summarizeTaskUsage(task.usage ?? fetchedUsage);
-  // Two separate things, deliberately not one string (#7411):
-  //   • `reasonLabel` — the localized reason, derived from the stable
-  //     `failure_reason` enum. This is the user-facing explanation.
-  //   • `task.error` — the raw diagnostic the server/daemon persisted, in
-  //     English, for classification and logs. Kept readable (it is how you
-  //     find "which worktree holds my preserved work" and "which machine
-  //     needs upgrading") but labelled as a technical detail rather than
-  //     presented as the reason, and never merged into the localized text.
+
+  const cacheHitPercent = useMemo(() => {
+    if (!usage) return null;
+    const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+    if (prompt <= 0 || usage.cacheRead <= 0) return null;
+    return new Intl.NumberFormat(locale, {
+      style: "percent",
+      maximumFractionDigits: 0,
+    }).format(usage.cacheRead / prompt);
+  }, [usage, locale]);
+
+  const toolKindsTitle = useMemo(() => {
+    const parts = [
+      [t(($) => $.transcript.tool_kind_command), toolKinds.command],
+      [t(($) => $.transcript.tool_kind_write), toolKinds.write],
+      [t(($) => $.transcript.tool_kind_read), toolKinds.read],
+      [t(($) => $.transcript.tool_kind_misc), toolKinds.other],
+    ]
+      .filter(([, ms]) => (ms as number) > 0)
+      .map(([name, ms]) => `${name} ${formatLaneTotal(ms as number)}`);
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+  }, [toolKinds, t]);
+
   const reasonLabel =
     task.status === "failed"
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
+
   const hasRunDetails =
+    hasTriggeredBy ||
+    !!triggerLabel ||
     !!runtimeInfo ||
     !!workdirCopyTarget?.relativePath ||
     !!task.branch_name ||
+    !!triggerText ||
     !!reasonLabel ||
     !!task.error ||
     !!createdLabel ||
@@ -1024,8 +1144,15 @@ export function AgentTranscriptDialog({
     !!completedLabel ||
     !!usage;
 
+  const hasInlineOutcome =
+    !toolDetailsHidden && (Boolean(outcome) || Boolean(task.branch_name));
+
+  const waterfallVars = {
+    "--twf-offset": `${offsetChars}ch`,
+  } as CSSProperties;
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent
         className="!max-w-5xl !w-[calc(100%-4rem)] !max-h-[calc(100%-4rem)] !h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
         showCloseButton={false}
@@ -1033,256 +1160,303 @@ export function AgentTranscriptDialog({
       >
         <DialogTitle className="sr-only">{t(($) => $.transcript.dialog_title)}</DialogTitle>
 
-        {/* ── Header: outcome, identity, spend ─────────────────────────
-            Everything a viewer needs BEFORE reading: how it ended, who ran
-            it, why it exists, how long it took and what it cost. Diagnostics
-            stay in the ⓘ popover. */}
-        <div className="border-b px-4 py-3 shrink-0">
-          <div className="flex min-w-0 items-center gap-3">
-            {statusBadge}
-            {/* Primary identity: the agent that ran this. It is the one
-                foreground entity — avatar + medium weight. */}
-            <div className="flex min-w-0 items-center gap-2">
-              {task.agent_id ? (
-                <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
-              ) : (
-                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-info/10 text-info">
-                  <Bot className="h-3 w-3" />
-                </div>
-              )}
-              <span className="truncate font-medium text-body">
-                {agentName || agentInfo?.name || ""}
-              </span>
-            </div>
-            {/* Provenance, one muted secondary unit set apart from the agent:
-                who triggered the run and how — reads as "<person> · <how>",
-                not three peer entities. The person's avatar is dropped here so
-                two same-size faces don't read as two agents. */}
-            <div className="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden text-caption text-muted-foreground">
-              {hasTriggeredBy && (
-                <>
-                  <AttributionBadge
-                    attribution={task.attribution}
-                    variant="inline"
-                    hideAvatar
-                    className="min-w-0"
-                  />
-                  <FactDot />
-                </>
-              )}
-              <span className="shrink-0">{triggerLabel}</span>
-              {duration && (
-                <>
-                  <FactDot />
-                  <span className="shrink-0 tabular-nums">
-                    {t(($) => $.transcript.fact_took, { duration })}
-                  </span>
-                </>
-              )}
-            </div>
+        {/* ── Layer 1: Compact unified header ─────────────────────────── */}
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-2.5">
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
+            {task.agent_id ? (
+              <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
+            ) : (
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-info/10 text-info">
+                <Bot className="h-3 w-3" />
+              </div>
+            )}
+            <span className="max-w-44 truncate text-body font-medium text-foreground">
+              {agentName || agentInfo?.name || ""}
+            </span>
+          </div>
 
-            {/* What this run cost, in the header of the run you are reading —
-                so "why was this one expensive" is answerable without going
-                back to the list. The split lives one click away in the ⓘ
-                popover. */}
-            {usage && (
-              <span
-                className="flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-micro tabular-nums"
-                title={t(($) => $.transcript.usage_chip_title)}
-              >
-                <Coins aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
-                {hasTokenFigure(usage) && (
+          <FactDot />
+
+          <div className="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden text-caption text-muted-foreground">
+            {triggerText ? (
+              <span className="min-w-0 truncate text-muted-foreground" title={triggerText}>
+                {triggerText}
+              </span>
+            ) : (
+              <>
+                {hasTriggeredBy && (
                   <>
-                    <span className="font-medium">{formatTokens(usage.tokens)}</span>
-                    <span className="text-faint-foreground">·</span>
+                    <AttributionBadge
+                      attribution={task.attribution}
+                      variant="inline"
+                      hideAvatar
+                      className="min-w-0"
+                    />
+                    <FactDot />
                   </>
                 )}
-                <span className="text-muted-foreground">{formatSpend(usage)}</span>
-              </span>
+                <span className="shrink-0">{triggerLabel}</span>
+              </>
             )}
-
-            <div className="flex shrink-0 items-center gap-0.5">
-              {/* What the agent was handed (MUL-9013). Renders nothing for
-                  runs whose daemon predates the receipt. */}
-              <ContextReceiptButton taskId={task.id} open={open} />
-              {hasRunDetails && (
-                <Popover>
-                  <PopoverTrigger
-                    render={
-                      <IconButton
-                        variant="ghost"
-                        size="icon-sm"
-                        label={t(($) => $.transcript.run_info)}
-                        tooltipSide="bottom"
-                        className="text-muted-foreground"
-                      />
-                    }
-                  >
-                    <Info className="h-3.5 w-3.5" />
-                  </PopoverTrigger>
-                  <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">
-                    <div className="mb-2 text-caption font-medium text-foreground">
-                      {t(($) => $.transcript.run_info)}
-                    </div>
-                    <div className="space-y-1 text-caption">
-                      {runtimeInfo && (
-                        <RunDetailRow
-                          label={t(($) => $.transcript.details_runtime)}
-                          value={runtimeDisplayName(runtimeInfo)}
-                        />
-                      )}
-                      {providerLabel && (
-                        <RunDetailRow label={t(($) => $.transcript.details_provider)} value={providerLabel} />
-                      )}
-                      {runtimeInfo && (
-                        <RunDetailRow label={t(($) => $.transcript.details_mode)} value={runtimeInfo.runtime_mode} />
-                      )}
-                      {workdirCopyTarget?.relativePath && (
-                        <RunDetailRow
-                          label={
-                            workdirCopyTarget.source ===
-                            "durable_project_directory"
-                              ? t(
-                                  ($) =>
-                                    $.transcript.details_project_directory,
-                                )
-                              : t(($) => $.transcript.details_workdir)
-                          }
-                          value={workdirCopyTarget.relativePath}
-                          mono
-                          onCopy={handleCopyWorkdir}
-                          copied={copiedWorkdir}
-                          copyTitle={
-                            workdirCopyTarget.source ===
-                            "durable_project_directory"
-                              ? t(
-                                  ($) =>
-                                    $.transcript.copy_project_directory,
-                                )
-                              : t(($) => $.transcript.copy_workdir)
-                          }
-                        />
-                      )}
-                      {task.branch_name && (
-                        <RunDetailRow
-                          label={t(($) => $.transcript.details_branch)}
-                          value={task.branch_name}
-                          mono
-                          onCopy={handleCopyBranch}
-                          copied={copiedBranch}
-                          copyTitle={t(($) => $.transcript.copy_branch)}
-                        />
-                      )}
-                      {/* The localized reason, from the stable
-                          `failure_reason` enum — this is the explanation, and
-                          it reads in the user's language. */}
-                      {reasonLabel && (
-                        <RunDetailRow
-                          label={t(($) => $.transcript.details_reason)}
-                          value={reasonLabel}
-                        />
-                      )}
-                      {createdLabel && (
-                        <RunDetailRow label={t(($) => $.transcript.details_created)} value={createdLabel} />
-                      )}
-                      {startedLabel && (
-                        <RunDetailRow label={t(($) => $.transcript.details_started)} value={startedLabel} />
-                      )}
-                      {completedLabel && (
-                        <RunDetailRow label={t(($) => $.transcript.details_completed)} value={completedLabel} />
-                      )}
-                      {/* The raw persisted diagnostic, last and behind its own
-                          divider. It is English prose written by the server
-                          and daemon for logs and classification, so it is
-                          labelled "Technical details" — a translated heading
-                          over untranslated content — rather than shown as the
-                          run's reason (#7411). Still the place where "which
-                          worktree holds my preserved work" is readable. */}
-                      {task.error && (
-                        <>
-                          <div className="my-2 h-px bg-border" />
-                          <RunDetailRow
-                            label={t(($) => $.transcript.details_diagnostics)}
-                            value={task.error}
-                            mono
-                          />
-                        </>
-                      )}
-                      {usage && (
-                        <>
-                          <div className="my-2 h-px bg-border" />
-                          <RunDetailRow
-                            label={t(($) => $.transcript.details_input)}
-                            value={formatTokens(usage.input)}
-                          />
-                          <RunDetailRow
-                            label={t(($) => $.transcript.details_output)}
-                            value={formatTokens(usage.output)}
-                          />
-                          {usage.cacheRead > 0 && (
-                            <RunDetailRow
-                              label={t(($) => $.transcript.details_cache_read)}
-                              value={formatTokens(usage.cacheRead)}
-                            />
-                          )}
-                          {usage.cacheWrite > 0 && (
-                            <RunDetailRow
-                              label={t(($) => $.transcript.details_cache_write)}
-                              value={formatTokens(usage.cacheWrite)}
-                            />
-                          )}
-                          <RunDetailRow
-                            label={t(($) => $.transcript.details_cost)}
-                            value={formatSpend(usage)}
-                          />
-                        </>
-                      )}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              )}
-              <IconButton
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onOpenChange(false)}
-                label={t(($) => $.transcript.close)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-              >
-                <X className="h-4 w-4" />
-              </IconButton>
-            </div>
           </div>
-        </div>
 
-        {/* ── What was asked ─────────────────────────────────────────── */}
-        <RunTriggerRow task={task} />
+          {statusBadge}
 
-        {/* ── What the run produced ──────────────────────────────────── */}
-        {/* Read off the tool inputs, so it has nothing true to say when those
-            were withheld. */}
-        {!toolDetailsHidden && <RunOutcomeRow outcome={outcome} branch={task.branch_name} />}
+          <div className="flex shrink-0 items-center gap-0.5">
+            <ContextReceiptButton taskId={task.id} open={open} />
+            {hasRunDetails && (
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <IconButton
+                      variant="ghost"
+                      size="icon-sm"
+                      label={t(($) => $.transcript.run_info)}
+                      tooltipSide="bottom"
+                      className="text-muted-foreground"
+                    />
+                  }
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">
+                  <div className="mb-2 text-caption font-medium text-foreground">
+                    {t(($) => $.transcript.run_info)}
+                  </div>
+                  <div className="space-y-1 text-caption">
+                    {hasTriggeredBy && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.details_triggered_by)}
+                        value={
+                          <AttributionBadge
+                            attribution={task.attribution}
+                            variant="inline"
+                            hideAvatar
+                            className="min-w-0 text-foreground"
+                          />
+                        }
+                      />
+                    )}
+                    <RunDetailRow
+                      label={t(($) => $.transcript.details_source)}
+                      value={triggerLabel}
+                    />
+                    {triggerText && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.trigger_text)}
+                        value={triggerText}
+                      />
+                    )}
+                    {runtimeInfo && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.details_runtime)}
+                        value={runtimeDisplayName(runtimeInfo)}
+                      />
+                    )}
+                    {providerLabel && (
+                      <RunDetailRow label={t(($) => $.transcript.details_provider)} value={providerLabel} />
+                    )}
+                    {runtimeInfo && (
+                      <RunDetailRow label={t(($) => $.transcript.details_mode)} value={runtimeInfo.runtime_mode} />
+                    )}
+                    {workdirCopyTarget?.relativePath && (
+                      <RunDetailRow
+                        label={
+                          workdirCopyTarget.source === "durable_project_directory"
+                            ? t(($) => $.transcript.details_project_directory)
+                            : t(($) => $.transcript.details_workdir)
+                        }
+                        value={workdirCopyTarget.relativePath}
+                        mono
+                        onCopy={handleCopyWorkdir}
+                        copied={copiedWorkdir}
+                        copyTitle={
+                          workdirCopyTarget.source === "durable_project_directory"
+                            ? t(($) => $.transcript.copy_project_directory)
+                            : t(($) => $.transcript.copy_workdir)
+                        }
+                      />
+                    )}
+                    {task.branch_name && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.details_branch)}
+                        value={task.branch_name}
+                        mono
+                        onCopy={handleCopyBranch}
+                        copied={copiedBranch}
+                        copyTitle={t(($) => $.transcript.copy_branch)}
+                      />
+                    )}
+                    {reasonLabel && (
+                      <RunDetailRow
+                        label={t(($) => $.transcript.details_reason)}
+                        value={reasonLabel}
+                      />
+                    )}
+                    {createdLabel && (
+                      <RunDetailRow label={t(($) => $.transcript.details_created)} value={createdLabel} />
+                    )}
+                    {startedLabel && (
+                      <RunDetailRow label={t(($) => $.transcript.details_started)} value={startedLabel} />
+                    )}
+                    {completedLabel && (
+                      <RunDetailRow label={t(($) => $.transcript.details_completed)} value={completedLabel} />
+                    )}
+                    {task.error && (
+                      <>
+                        <div className="my-2 h-px bg-border" />
+                        <RunDetailRow
+                          label={t(($) => $.transcript.details_diagnostics)}
+                          value={task.error}
+                          mono
+                        />
+                      </>
+                    )}
+                    {usage && (
+                      <>
+                        <div className="my-2 h-px bg-border" />
+                        <RunDetailRow
+                          label={t(($) => $.transcript.details_input)}
+                          value={formatTokens(usage.input)}
+                        />
+                        <RunDetailRow
+                          label={t(($) => $.transcript.details_output)}
+                          value={formatTokens(usage.output)}
+                        />
+                        {usage.cacheRead > 0 && (
+                          <RunDetailRow
+                            label={t(($) => $.transcript.details_cache_read)}
+                            value={formatTokens(usage.cacheRead)}
+                          />
+                        )}
+                        {usage.cacheWrite > 0 && (
+                          <RunDetailRow
+                            label={t(($) => $.transcript.details_cache_write)}
+                            value={formatTokens(usage.cacheWrite)}
+                          />
+                        )}
+                        <RunDetailRow
+                          label={t(($) => $.transcript.details_cost)}
+                          value={formatSpend(usage)}
+                        />
+                      </>
+                    )}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
+            <IconButton
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => onOpenChange(false)}
+              label={t(($) => $.transcript.close)}
+              tooltipSide="bottom"
+              className="text-muted-foreground"
+            >
+              <X className="h-4 w-4" />
+            </IconButton>
+          </div>
+        </header>
 
-        {/* ── Where the time went ────────────────────────────────────── */}
-        {lanes && (
-          <RunTimeline
-            lanes={lanes}
-            toolKinds={toolKinds}
-            selectedOffsetMs={selectedOffsetMs}
-            onSeek={handleSeek}
-          />
-        )}
+        {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
+        <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">
+          {/* Cell 1: Duration + model/tools split */}
+          <div className="min-w-0 px-4 py-2.5 sm:px-5">
+            <dt className="text-micro font-medium text-muted-foreground">
+              {t(($) => $.transcript.stat_duration)}
+            </dt>
+            <dd className="mt-0.5 flex min-w-0 items-baseline gap-2 overflow-hidden tabular-nums">
+              <span className="shrink-0 text-title-sm font-semibold text-foreground">
+                {duration ?? "—"}
+              </span>
+              {lanes && (
+                <span
+                  className="min-w-0 truncate text-caption text-muted-foreground"
+                  title={toolKindsTitle}
+                >
+                  {t(($) => $.transcript.stat_model_tool, {
+                    model: formatLaneTotal(lanes.modelMs),
+                    tools: formatLaneTotal(lanes.toolMs),
+                  })}
+                </span>
+              )}
+            </dd>
+          </div>
 
-        {/* ── Optional header slot (e.g. webhook payload preview) ── */}
+          {/* Cell 2: Cost & tokens */}
+          <div
+            className="min-w-0 px-4 py-2.5 sm:px-5"
+            title={usage ? t(($) => $.transcript.usage_chip_title) : undefined}
+          >
+            <dt className="text-micro font-medium text-muted-foreground">
+              {t(($) => $.transcript.stat_usage)}
+            </dt>
+            <dd className="mt-0.5 flex min-w-0 items-baseline gap-2 overflow-hidden tabular-nums">
+              {usage ? (
+                <>
+                  <span className="shrink-0 text-title-sm font-semibold text-foreground">
+                    {formatSpend(usage)}
+                  </span>
+                  {hasTokenFigure(usage) && (
+                    <span className="min-w-0 truncate text-caption text-muted-foreground">
+                      {cacheHitPercent
+                        ? t(($) => $.transcript.stat_tokens_cached, {
+                            tokens: formatTokens(usage.tokens),
+                            percent: cacheHitPercent,
+                          })
+                        : t(($) => $.transcript.stat_tokens_only, {
+                            tokens: formatTokens(usage.tokens),
+                          })}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-title-sm font-semibold text-faint-foreground">—</span>
+              )}
+            </dd>
+          </div>
+
+          {/* Cell 3: Slowest step (one-click jump & expand) */}
+          <div className="min-w-0 px-4 py-2.5 sm:px-5">
+            <dt className="text-micro font-medium text-muted-foreground">
+              {t(($) => $.transcript.stat_slowest)}
+            </dt>
+            <dd className="mt-0.5 flex min-w-0 items-baseline">
+              {slowestMatch ? (
+                <button
+                  type="button"
+                  onClick={handleJumpToSlowest}
+                  aria-label={t(($) => $.transcript.jump_slowest_aria, { name: slowestLabel })}
+                  className="-mx-1.5 inline-flex max-w-[calc(100%+0.75rem)] items-baseline gap-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="min-w-0 truncate font-mono text-caption font-medium text-foreground">
+                    {slowestLabel}
+                  </span>
+                  <span className="shrink-0 text-caption font-medium tabular-nums text-muted-foreground">
+                    {formatStepDuration(slowestMatch.step.durationMs!)}
+                  </span>
+                  <ArrowUpRight
+                    aria-hidden
+                    className="size-3 shrink-0 self-center text-muted-foreground"
+                  />
+                </button>
+              ) : (
+                <span className="text-title-sm font-semibold text-faint-foreground">—</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+
+        {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}
         {headerSlot && (
-          <div className="border-b px-4 py-3 shrink-0 bg-muted/20">
+          <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-3">
             {headerSlot}
           </div>
         )}
 
-        {/* ── List toolbar: search left, the two menus right ── */}
-        <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
-          <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
+        {/* ── Layer 3: Compact utility & inline outcome bar ───────────── */}
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/25 px-4 py-1.5">
+          <label className="flex h-7 min-w-0 max-w-64 flex-1 items-center gap-1.5 rounded-md bg-surface px-2.5 text-caption ring-1 ring-border">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
             <input
               value={query}
@@ -1292,8 +1466,54 @@ export function AgentTranscriptDialog({
               className="min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-faint-foreground"
             />
           </label>
+
+          {hasInlineOutcome && (
+            <div className="hidden min-w-0 flex-1 items-center gap-2.5 overflow-hidden text-caption text-muted-foreground md:flex">
+              {outcome && outcome.paths.length > 0 && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5"
+                  title={outcome.paths.join("\n")}
+                >
+                  <FilePen aria-hidden className="h-3 w-3 text-faint-foreground" />
+                  <span>{t(($) => $.transcript.outcome_files, { count: outcome.paths.length })}</span>
+                  {outcome.addedLines > 0 && (
+                    <span className="tabular-nums text-success">+{outcome.addedLines}</span>
+                  )}
+                  {outcome.removedLines > 0 && (
+                    <span className="tabular-nums text-destructive">−{outcome.removedLines}</span>
+                  )}
+                </span>
+              )}
+              {outcome && outcome.commandCount > 0 && (
+                <>
+                  {outcome.paths.length > 0 && <FactDot />}
+                  <span className="inline-flex shrink-0 items-center gap-1">
+                    <Terminal aria-hidden className="h-3 w-3 text-faint-foreground" />
+                    <span>
+                      {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
+                    </span>
+                  </span>
+                </>
+              )}
+              {task.branch_name && (
+                <>
+                  {outcome && <FactDot />}
+                  <span className="inline-flex min-w-0 items-center gap-1" title={task.branch_name}>
+                    <GitBranch aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
+                    <span className="truncate font-mono text-micro">{task.branch_name}</span>
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
           {(toolDetailsHidden || toolDetailsRestricted) && (
-            <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
+            <span
+              className={cn(
+                "flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground",
+                !hasInlineOutcome && "ml-auto",
+              )}
+            >
               <Lock aria-hidden className="h-3 w-3" />
               {toolDetailsHidden
                 ? t(($) => $.transcript.tool_details_hidden_toolbar)
@@ -1301,10 +1521,11 @@ export function AgentTranscriptDialog({
               <span aria-hidden className="text-faint-foreground">·</span>
             </span>
           )}
+
           <span
             className={cn(
               "shrink-0 whitespace-nowrap text-caption text-muted-foreground",
-              !(toolDetailsHidden || toolDetailsRestricted) && "ml-auto",
+              !hasInlineOutcome && !(toolDetailsHidden || toolDetailsRestricted) && "ml-auto",
             )}
           >
             {activeFilterKeys.length > 0 || trimmedQuery.length > 0
@@ -1314,6 +1535,7 @@ export function AgentTranscriptDialog({
                 })
               : t(($) => $.transcript.steps_count, { count: transcriptSteps.length })}
           </span>
+
           {filterOptions.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -1361,9 +1583,7 @@ export function AgentTranscriptDialog({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {/* Sort and copy are the run-level actions nobody needs on the way
-              in, so they live behind one overflow control instead of two
-              permanent buttons. */}
+
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -1411,10 +1631,54 @@ export function AgentTranscriptDialog({
           </DropdownMenu>
         </div>
 
-        {/* ── Steps, and the inspector when one is selected ───────────── */}
-        <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            {contentState ? <div className="flex h-full items-center justify-center p-4">{contentState}</div> : displayRows.length === 0 ? (
+        {/* ── Unified Waterfall Table (full width, inline details) ─────── */}
+        <div className="transcript-wf relative flex min-h-0 flex-1 flex-col" style={waterfallVars}>
+          {!contentState && displayRows.length > 0 && (
+            <div
+              aria-hidden="true"
+              data-no-track={waterfallWindow ? undefined : ""}
+              className="transcript-wf-grid h-[30px] shrink-0 items-center border-b border-border bg-surface text-micro font-medium text-muted-foreground"
+            >
+              <span className="truncate pl-1">{t(($) => $.transcript.col_step)}</span>
+              {waterfallWindow && (
+                <div
+                  data-waterfall-axis
+                  className="transcript-wf-track-col relative h-full min-w-0"
+                >
+                  {waterfallWindow.ticks.map((tick, index) => {
+                    const pct = (tick / waterfallWindow.totalMs) * 100;
+                    const isLast = index === waterfallWindow.ticks.length - 1;
+                    return (
+                      <span
+                        key={tick}
+                        className={cn(
+                          "absolute inset-y-0",
+                          !(isLast && pct >= 99.5) && (tick === 0 ? "border-l border-foreground/10" : "border-l border-border"),
+                        )}
+                        style={{ left: `${pct}%` }}
+                      >
+                        <span
+                          className={cn(
+                            "absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-micro font-normal tabular-nums text-muted-foreground",
+                            isLast ? "-translate-x-full pr-1" : "pl-1.5",
+                          )}
+                        >
+                          {formatWaterfallTick(tick)}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              <span className="text-right">{t(($) => $.transcript.col_offset)}</span>
+              <span className="text-right">{t(($) => $.transcript.col_duration)}</span>
+            </div>
+          )}
+
+          <div className="relative min-h-0 flex-1">
+            {contentState ? (
+              <div className="flex h-full items-center justify-center p-4">{contentState}</div>
+            ) : displayRows.length === 0 ? (
               <div className="flex h-full items-center justify-center text-body text-muted-foreground">
                 {isLive && transcriptSteps.length === 0 ? (
                   <div className="flex items-center gap-2">
@@ -1436,17 +1700,12 @@ export function AgentTranscriptDialog({
                 )}
               </div>
             ) : (
-              // Virtualized so a multi-thousand-step run mounts a bounded
-              // number of DOM rows (#5733).
               <Virtuoso
                 key={listEpoch}
                 ref={virtuosoRef}
                 style={{ height: "100%" }}
                 data={displayRows}
                 firstItemIndex={firstItemIndex}
-                // Open a live chronological transcript pinned to the newest
-                // step (#5921); the per-listEpoch remount re-applies this after
-                // task / sort / filter changes.
                 initialTopMostItemIndex={
                   isLive && sortDirection !== "newest_first"
                     ? { index: "LAST", align: "end" }
@@ -1464,36 +1723,28 @@ export function AgentTranscriptDialog({
                 itemContent={(_, row) => (
                   <TranscriptRow
                     row={row}
-                    formatText={formatText}
+                    summaryLabels={summaryLabels}
                     runStartMs={runStartMs}
                     offsetChars={offsetChars}
+                    waterfallWindow={waterfallWindow}
+                    stepSpans={stepSpans}
+                    slowestSeq={flagSlowest ? slowestMatch?.step.seq ?? null : null}
                     isLive={isLive}
+                    streamingProseSeq={streamingProseSeq}
                     entering={isLive && enteringKeys.has(transcriptRowKey(row))}
                     selectedSeq={selectedSeq}
                     expanded={row.kind === "group" && expandedGroups.has(row.seq)}
                     onToggleGroup={handleToggleGroup}
-                    onSelect={setSelectedSeq}
+                    onToggleSelect={handleToggleSelect}
+                    onCloseInlineDetails={handleCloseInlineDetails}
+                    registerRowTrigger={registerRowTrigger}
                   />
                 )}
               />
             )}
           </div>
-          <AnimatePresence initial={false}>
-            {selectedStep && (
-              <StepInspectorDrawer
-                key="step-inspector-drawer"
-                isMobile={isMobile}
-                reduceMotion={reduceMotion}
-              >
-                <StepInspector
-                  step={selectedStep}
-                  runStartMs={runStartMs}
-                  onClose={() => setSelectedSeq(null)}
-                />
-              </StepInspectorDrawer>
-            )}
-          </AnimatePresence>
         </div>
+
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
             <AlertDialogHeader>
@@ -1514,51 +1765,6 @@ export function AgentTranscriptDialog({
   );
 }
 
-function StepInspectorDrawer({
-  isMobile,
-  reduceMotion,
-  children,
-}: {
-  isMobile: boolean;
-  reduceMotion: boolean;
-  children: React.ReactNode;
-}) {
-  const isPresent = useIsPresent();
-  return (
-    <motion.div
-      inert={!isPresent}
-      // Width is always owned by motion: below md the inspector
-      // fills the dialog (its close button must stay in view), so
-      // it only fades; from md up it slides in as a drawer.
-      initial={reduceMotion ? false : { opacity: 0, width: isMobile ? "100%" : 0 }}
-      animate={{
-        opacity: 1,
-        width: isMobile ? "100%" : "auto",
-        transition: { duration: reduceMotion ? 0 : 0.2, ease: UI_EASE_OUT },
-      }}
-      exit={
-        reduceMotion
-          ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              opacity: 0,
-              ...(isMobile ? {} : { width: 0 }),
-              transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_IN },
-            }
-      }
-      className="flex shrink-0 overflow-hidden"
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-// Provider slugs this view names differently from the runtime list. The daemon
-// has no display-name override for Claude, so the shared formatter answers
-// "Claude" — but a run's diagnostics have always named the tool "Claude Code",
-// and `claude-code` is a legacy provider value still present on older tasks
-// (title-casing it alone would read as "Claude-code"). Every other provider
-// defers to the shared formatter so this row cannot drift from the runtime
-// list the way it did before (#5260).
 const TRANSCRIPT_PROVIDER_LABELS: Record<string, string> = {
   claude: "Claude Code",
   "claude-code": "Claude Code",
@@ -1568,113 +1774,33 @@ function transcriptProviderLabel(provider: string): string {
   return TRANSCRIPT_PROVIDER_LABELS[provider.toLowerCase()] ?? providerDisplayName(provider);
 }
 
-// ─── Facts line separator ───────────────────────────────────────────────────
-
 function FactDot() {
   return (
-    <span aria-hidden className="text-faint-foreground">
+    <span aria-hidden className="shrink-0 text-faint-foreground">
       ·
     </span>
-  );
-}
-
-// ─── Outcome row ────────────────────────────────────────────────────────────
-
-/**
- * What the run produced, above the evidence for it. For most readers this is
- * the whole answer — "it touched these files and ran these commands" settles
- * "can I trust this" without opening a single step.
- *
- * Renders nothing when the run produced nothing nameable; a row of zeroes
- * would read as "it did nothing" rather than "we have nothing to summarize".
- */
-/**
- * What the person asked for, in full. The header names only how the run was
- * triggered ("Comment"), and the lists that open this dialog show the ask on
- * one truncated line — so this is where a long request is read whole. The
- * snapshot itself is capped at ~200 runes by the server; it is shown as it
- * was captured, wrapping rather than truncating.
- */
-function RunTriggerRow({ task }: { task: AgentTask }) {
-  const { t } = useT("agents");
-  const { t: tIssues } = useT("issues");
-  if (!task.trigger_summary) return null;
-  const text = plainTriggerSummary(
-    task.trigger_summary,
-    tIssues(($) => $.execution_log.trigger_image),
-  );
-  if (!text) return null;
-  return (
-    <div className="flex shrink-0 items-baseline gap-2 border-b px-4 py-2">
-      <span className="shrink-0 text-micro text-muted-foreground">
-        {t(($) => $.transcript.trigger_text)}
-      </span>
-      <p className="min-w-0 whitespace-pre-wrap break-words text-caption text-foreground">{text}</p>
-    </div>
-  );
-}
-
-function RunOutcomeRow({
-  outcome,
-  branch,
-}: {
-  outcome: ReturnType<typeof buildRunOutcome>;
-  branch?: string | null;
-}) {
-  const { t } = useT("agents");
-  if (!outcome) return null;
-
-  const chip = "inline-flex shrink-0 items-center gap-1.5 rounded-md border bg-surface px-2 py-1 text-caption";
-  return (
-    <div className="flex shrink-0 items-center gap-2 overflow-hidden border-b bg-muted/40 px-4 py-1.5">
-      <span className="shrink-0 text-micro text-faint-foreground">
-        {t(($) => $.transcript.outcome_label)}
-      </span>
-      {outcome.paths.length > 0 && (
-        <span className={chip} title={outcome.paths.join("\n")}>
-          <FilePen aria-hidden className="h-3 w-3 text-muted-foreground" />
-          <span className="font-medium">
-            {t(($) => $.transcript.outcome_files, { count: outcome.paths.length })}
-          </span>
-          {outcome.addedLines > 0 && (
-            <span className="tabular-nums text-success">+{outcome.addedLines}</span>
-          )}
-          {outcome.removedLines > 0 && (
-            <span className="tabular-nums text-destructive">−{outcome.removedLines}</span>
-          )}
-        </span>
-      )}
-      {outcome.commandCount > 0 && (
-        <span className={chip}>
-          <Terminal aria-hidden className="h-3 w-3 text-muted-foreground" />
-          <span className="font-medium">
-            {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
-          </span>
-        </span>
-      )}
-      {branch && (
-        <span className={cn(chip, "min-w-0")}>
-          <GitBranch aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono text-micro">{branch}</span>
-        </span>
-      )}
-    </div>
   );
 }
 
 // ─── Rows ───────────────────────────────────────────────────────────────────
 
 interface TranscriptRowProps {
-  formatText: (text: string) => string;
+  summaryLabels: TraceSummaryLabels;
   row: TranscriptDisplayRow;
   runStartMs?: number;
   offsetChars: number;
+  waterfallWindow: WaterfallWindow | null;
+  stepSpans: ReadonlyMap<number, WaterfallBarSpan>;
+  slowestSeq: number | null;
   isLive: boolean;
+  streamingProseSeq: number | null;
   entering?: boolean;
   selectedSeq: number | null;
   expanded: boolean;
   onToggleGroup: (seq: number) => void;
-  onSelect: (seq: number) => void;
+  onToggleSelect: (seq: number) => void;
+  onCloseInlineDetails: (seq: number) => void;
+  registerRowTrigger: (seq: number, el: HTMLButtonElement | null) => void;
 }
 
 function TranscriptRow(props: TranscriptRowProps) {
@@ -1693,13 +1819,16 @@ function TranscriptRow(props: TranscriptRowProps) {
     return () => { anim.cancel(); };
   }, [entering]);
 
-  const content = row.kind === "steer"
-    ? <SteerRow {...props} row={row} />
-    : isGroupRow(row)
-      ? <GroupRow {...props} row={row} />
-      : !isCallStep(row) && row.kind === "text"
-        ? <ProseRow {...props} row={row} />
-        : <StepRow {...props} row={row} />;
+  const content =
+    row.kind === "steer" ? (
+      <SteerRow {...props} row={row} />
+    ) : isGroupRow(row) ? (
+      <GroupRow {...props} row={row} />
+    ) : !isCallStep(row) && row.kind === "text" ? (
+      <ProseRow {...props} row={row} />
+    ) : (
+      <StepRow {...props} row={row} depth={0} />
+    );
   return entering ? <div ref={rowRef}>{content}</div> : content;
 }
 
@@ -1709,7 +1838,10 @@ function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
   const { getActorName } = useActorName();
   const name = getActorName(row.steer.actorType, row.steer.actorId);
   return (
-    <div data-steer-comment={row.steer.id} className="flex items-start gap-2 px-4 py-2.5">
+    <div
+      data-steer-comment={row.steer.id}
+      className="relative z-10 flex items-start gap-2.5 bg-surface px-4 py-3"
+    >
       <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
       <MessageSquare aria-hidden className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1 pr-2">
@@ -1724,11 +1856,6 @@ function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
   );
 }
 
-/**
- * The offset column: where in the run this happened. Every row gets the same
- * `chars` so the rails beside it line up; without `startedAt` it is a blank
- * spacer of the same width.
- */
 function OffsetCell({
   startedAt,
   runStartMs,
@@ -1743,9 +1870,7 @@ function OffsetCell({
   const label = at !== undefined && runStartMs !== undefined ? formatOffset(at - runStartMs) : "";
   return (
     <span
-      // `ch` is this cell's own monospace glyph, so the width follows the font
-      // size; min-w-11 keeps the minutes-only column as it always was.
-      className="min-w-11 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground"
+      className="min-w-11 shrink-0 text-right font-mono text-micro tabular-nums text-faint-foreground"
       style={{ width: `${chars}ch` }}
       title={startedAt ? new Date(startedAt).toLocaleString(locale) : undefined}
     >
@@ -1754,22 +1879,42 @@ function OffsetCell({
   );
 }
 
-function DurationCell({ ms, pending }: { ms?: number; pending?: boolean }) {
+function DurationCell({
+  ms,
+  pending,
+  emphasize,
+  destructive,
+}: {
+  ms?: number;
+  pending?: boolean;
+  emphasize?: boolean;
+  destructive?: boolean;
+}) {
   const { t } = useT("agents");
   if (pending) {
     return (
-      <span className="shrink-0 pt-0.5 text-micro text-info" title={t(($) => $.transcript.step_running)}>
+      <span
+        className="flex items-center justify-end text-micro text-info"
+        title={t(($) => $.transcript.step_running)}
+      >
         <Loader2 aria-hidden className="h-3 w-3 animate-spin motion-reduce:animate-none" />
         <span className="sr-only">{t(($) => $.transcript.step_running)}</span>
       </span>
     );
   }
-  if (ms === undefined) return <span className="w-12 shrink-0" />;
+  if (ms === undefined) return <span className="text-right font-mono text-micro text-faint-foreground" />;
   return (
     <StepDuration
       ms={ms}
       unknownLabel={t(($) => $.transcript.step_duration_unknown)}
-      className="w-12 shrink-0 pt-0.5 text-right font-mono text-micro tabular-nums text-faint-foreground"
+      className={cn(
+        "text-right font-mono text-micro tabular-nums",
+        destructive
+          ? "font-medium text-destructive"
+          : emphasize
+            ? "font-medium text-foreground"
+            : "text-muted-foreground",
+      )}
     />
   );
 }
@@ -1792,63 +1937,112 @@ function StepDuration({
   );
 }
 
-/**
- * The agent's own words, at body size and in reading measure.
- *
- * This is the layer inversion the redesign turns on: the report used to look
- * exactly like a `Read`, so the one thing worth reading was the hardest thing
- * to find. Prose is content and stays open; tool calls are evidence and fold.
- *
- * Identity is deliberately absent here. A transcript is one run by one agent —
- * `TraceMessageStep` carries no per-step actor, so an avatar and name on the
- * row would be the same two values repeated for every step, and the header
- * already states them. Repeating them cost a semibold 12px line above 12px
- * body text, which on a run of short steps made the row's heaviest element its
- * least informative one.
- *
- * What the row does keep is its kind: the same `StepIcon` column every other
- * row carries, so "Agent" in the filter has something to point at. Kind, not
- * identity — the glyph says "the agent's own words", which is what the facet
- * selects, and it says it in 12px without a repeated string.
- */
-function ProseRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TraceMessageStep }) {
+function StepKindChip({
+  step,
+  neutral = false,
+}: {
+  step: TranscriptStep;
+  neutral?: boolean;
+}) {
+  const iconTone = neutral
+    ? "text-muted-foreground"
+    : step.kind === "error"
+      ? "text-destructive"
+      : step.kind === "thinking"
+        ? "text-pr-merged dark:text-pr-merged-dark"
+        : "text-chart-1";
   return (
-    <div className="group flex items-start gap-2 px-4 py-2.5">
-      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
-      <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
-      <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1 pr-2">
-        <RichContent
-          content={row.item.content ?? ""}
-          density="compact"
-          className="transcript-prose max-w-[62rem]"
+    <span className="mr-2 inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-surface ring-1 ring-border shadow-surface">
+      <StepIcon step={step} className={cn("h-3 w-3 shrink-0", iconTone)} />
+    </span>
+  );
+}
+
+function WaterfallBarTrack({
+  span,
+  window,
+  active,
+}: {
+  span?: WaterfallBarSpan | null;
+  window: WaterfallWindow;
+  active?: boolean;
+}) {
+  return (
+    <div aria-hidden="true" className="transcript-wf-track-col relative h-full min-w-0">
+      {window.ticks.map((tick, index) => {
+        const pct = (tick / window.totalMs) * 100;
+        const isLast = index === window.ticks.length - 1;
+        if (isLast && pct >= 99.5) return null;
+        return (
+          <span
+            key={tick}
+            className={cn(
+              "pointer-events-none absolute inset-y-0 w-px",
+              tick === 0 ? "bg-foreground/10" : "bg-border",
+            )}
+            style={{ left: `${pct}%` }}
+          />
+        );
+      })}
+      {span && (
+        <span
+          className={cn(
+            "absolute top-1/2 h-[14px] -translate-y-1/2 rounded-sm transition-shadow duration-150",
+            WATERFALL_BAR_TONE[span.tone],
+            active && WATERFALL_BAR_ACTIVE_RING[span.tone],
+          )}
+          style={waterfallBarPosition(span, window.totalMs)}
         />
-      </div>
+      )}
     </div>
   );
 }
 
-/** One call, one thinking block, or one error: a line, with its detail one
- *  click away in the inspector. */
-function StepRow({
+/**
+ * Agent prose stays open at full reading measure on an opaque surface.
+ * Offset aligns to the right so the narrative aligns with the step list's left edge.
+ */
+function ProseRow({
   row,
-  formatText,
   runStartMs,
   offsetChars,
+  streamingProseSeq,
+}: TranscriptRowProps & { row: TraceMessageStep }) {
+  return (
+    <div className="group flex items-start gap-2.5 bg-surface px-4 py-3">
+      <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
+      <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-success" />
+      <div className="min-w-0 flex-1 pr-2">
+        <RichContent
+          content={row.item.content ?? ""}
+          density="compact"
+          phase={streamingProseSeq !== null && row.seq === streamingProseSeq ? "streaming" : "settled"}
+          className="transcript-prose max-w-[62rem]"
+        />
+      </div>
+      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+    </div>
+  );
+}
+
+/** One call, thinking block, or error row with its bar and inline accordion. */
+function StepRow({
+  row,
+  depth,
+  summaryLabels,
+  runStartMs,
+  offsetChars,
+  waterfallWindow,
+  stepSpans,
+  slowestSeq,
   isLive,
   selectedSeq,
-  onSelect,
-}: TranscriptRowProps & { row: TraceStep }) {
+  onToggleSelect,
+  onCloseInlineDetails,
+  registerRowTrigger,
+}: Omit<TranscriptRowProps, "row"> & { row: TraceStep; depth: number }) {
   const { t } = useT("agents");
-  const summaryLabels = useMemo<TraceSummaryLabels>(
-    () => ({
-      formatText,
-      morePaths: (path, extraCount) =>
-        t(($) => $.transcript.patch_summary_more, { path, extra: extraCount }),
-    }),
-    [t, formatText],
-  );
-
+  const detailsId = useId();
   const call = isCallStep(row) ? row : null;
   const label = call
     ? call.tool || t(($) => $.transcript.kind_tool)
@@ -1860,151 +2054,191 @@ function StepRow({
     : firstLineOf((row as TraceMessageStep).item.content);
   const pending = call !== null && isLive && !call.result;
   const selected = selectedSeq === row.seq;
+  const isSlowest = slowestSeq !== null && slowestSeq === row.seq;
+  const span = stepSpans.get(row.seq);
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(row.seq)}
-      aria-current={selected ? "true" : undefined}
-      className={cn(
-        "group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors",
-        selected ? "bg-brand/8" : "hover:bg-accent/40",
-        row.kind === "error" && "bg-destructive/5",
-      )}
-    >
-      <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
-      <span
-        aria-hidden
-        className={cn(
-          "mt-0.5 w-0.5 self-stretch rounded-full",
-          selected ? "bg-brand" : row.kind === "error" ? "bg-destructive" : "bg-border",
-        )}
-      />
-      <StepIcon
-        step={row}
-        className={cn(
-          "mt-1 h-3 w-3 shrink-0",
-          row.kind === "error" ? "text-destructive" : "text-muted-foreground",
-        )}
-      />
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span
-          className={cn(
-            "max-w-[60%] shrink-0 truncate text-caption font-medium",
-            row.kind === "error" ? "text-destructive" : "text-foreground",
-          )}
-        >
-          {label}
-        </span>
-        <span
-          className={cn(
-            "truncate text-micro text-muted-foreground",
-            call && "font-mono",
-          )}
-        >
-          {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
-        </span>
-      </span>
-      <DurationCell ms={call?.durationMs} pending={pending} />
-    </button>
-  );
-}
-
-/** Consecutive same-tool calls, folded to one line until asked. */
-function GroupRow({
-  row,
-  formatText,
-  runStartMs,
-  offsetChars,
-  selectedSeq,
-  expanded,
-  onToggleGroup,
-  onSelect,
-}: TranscriptRowProps & { row: TraceGroupRow }) {
-  const { t } = useT("agents");
-  const summaryLabels = useMemo<TraceSummaryLabels>(
-    () => ({
-      formatText,
-      morePaths: (path, extraCount) =>
-        t(($) => $.transcript.patch_summary_more, { path, extra: extraCount }),
-    }),
-    [t, formatText],
-  );
-
-  return (
-    <div className={cn(selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq) && "bg-brand/5")}>
+    <div data-step-row={row.seq}>
       <button
+        ref={(el) => registerRowTrigger(row.seq, el)}
         type="button"
-        onClick={() => onToggleGroup(row.seq)}
-        aria-expanded={expanded}
-        className="group flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors hover:bg-accent/40"
+        onClick={() => onToggleSelect(row.seq)}
+        aria-expanded={selected}
+        aria-controls={selected ? detailsId : undefined}
+        aria-current={selected ? "true" : undefined}
+        data-no-track={waterfallWindow ? undefined : ""}
+        className={cn(
+          "transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected
+            ? "z-10 bg-surface-selected/75"
+            : row.kind === "error"
+              ? "bg-destructive/5 hover:bg-destructive/10"
+              : "hover:bg-surface-hover/65",
+        )}
       >
-        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
-        <span aria-hidden className="mt-0.5 w-0.5 self-stretch rounded-full bg-border" />
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            "mt-1 h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-            expanded && "rotate-90",
+        {/* Name cell with optional tree guide */}
+        <div className="flex h-full min-w-0 items-center">
+          {depth > 0 && (
+            <span
+              aria-hidden="true"
+              className="h-full shrink-0"
+              style={{
+                width: `${depth * 18}px`,
+                backgroundImage:
+                  "repeating-linear-gradient(90deg, transparent 0 8px, var(--border) 8px 9px, transparent 9px 18px)",
+              }}
+            />
           )}
-        />
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="max-w-[60%] shrink-0 truncate text-caption font-medium">{row.tool}</span>
-          {/* Name the first thing it touched, not just how many: "Read · 4
-              calls" hides the one detail that makes a folded group scannable. */}
-          <span className="truncate font-mono text-micro text-muted-foreground">
-            {callDetailsHidden(row.steps[0]!) ? <HiddenDetails /> : callSummary(row.steps[0]!, summaryLabels)}
+          <span
+            aria-hidden="true"
+            className="mr-1 inline-flex size-4 shrink-0 items-center justify-center text-faint-foreground"
+          />
+          <StepKindChip step={row} />
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+            <span
+              className={cn(
+                "max-w-[60%] shrink-0 truncate text-caption font-medium",
+                row.kind === "error" ? "text-destructive" : "text-foreground",
+              )}
+            >
+              {label}
+            </span>
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-micro text-muted-foreground",
+                call && "font-mono",
+              )}
+            >
+              {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
+            </span>
           </span>
-          <span className="shrink-0 text-micro text-faint-foreground">
-            {t(($) => $.transcript.group_calls, { count: row.steps.length })}
-          </span>
-        </span>
-        <DurationCell ms={row.durationMs} />
-      </button>
-      {expanded && (
-        // Laid out like a row, with a blank offset cell, so the border lands
-        // on the rail at whatever width the column has.
-        <div className="flex gap-2 pl-4">
-          <OffsetCell chars={offsetChars} />
-          <div className="min-w-0 flex-1 border-l pl-3">
-            {row.steps.map((step) => (
-              <button
-                key={step.seq}
-                type="button"
-                onClick={() => onSelect(step.seq)}
-                className={cn(
-                  "flex w-full items-baseline gap-2 rounded-xs px-2 py-1 text-left text-micro transition-colors",
-                  selectedSeq === step.seq ? "bg-brand/10" : "hover:bg-accent/40",
-                )}
-              >
-                <span className="truncate font-mono text-muted-foreground">
-                  {callDetailsHidden(step) ? <HiddenDetails /> : callSummary(step, summaryLabels) || step.tool}
-                </span>
-                {step.durationMs === undefined ? (
-                  <span className="ml-auto shrink-0" />
-                ) : (
-                  <StepDuration
-                    ms={step.durationMs}
-                    unknownLabel={t(($) => $.transcript.step_duration_unknown)}
-                    className="ml-auto shrink-0 font-mono tabular-nums text-faint-foreground"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
+          {isSlowest && (
+            <span className="ml-1.5 inline-flex h-4 shrink-0 items-center rounded-xs bg-warning/18 px-1.5 text-[10px] font-medium text-foreground ring-1 ring-inset ring-warning/35 dark:bg-warning/20 dark:text-warning">
+              {t(($) => $.transcript.badge_slowest)}
+            </span>
+          )}
+          {row.kind === "error" && (
+            <CircleAlert aria-hidden className="ml-1.5 size-3.5 shrink-0 text-destructive" />
+          )}
         </div>
-      )}
+
+        {/* Waterfall bar */}
+        {waterfallWindow && (
+          <WaterfallBarTrack
+            span={span}
+            window={waterfallWindow}
+            active={selected}
+          />
+        )}
+
+        {/* Offset & Duration */}
+        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+        <DurationCell
+          ms={call?.durationMs}
+          pending={pending}
+          emphasize={isSlowest}
+          destructive={row.kind === "error"}
+        />
+      </button>
+
+      <PanelDisclosure open={selected} id={detailsId}>
+        <StepInlineDetails
+          step={row}
+          depth={depth}
+          runStartMs={runStartMs}
+          onClose={() => onCloseInlineDetails(row.seq)}
+        />
+      </PanelDisclosure>
     </div>
   );
 }
 
-/**
- * The one line a call is worth in the list: what it was asked to do.
- *
- * Deliberately the call's argument, never the result — the result row is where
- * base64 screenshots and 8KB command dumps used to land in the middle of the
- * list. Only a call we never saw falls back to its output.
- */
+/** Consecutive same-tool calls, folded to one row with tree expansion. */
+function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
+  const {
+    row,
+    summaryLabels,
+    runStartMs,
+    offsetChars,
+    waterfallWindow,
+    isLive,
+    selectedSeq,
+    expanded,
+    onToggleGroup,
+  } = props;
+  const { t } = useT("agents");
+  const groupContentId = useId();
+  const hasSelectedChild = selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq);
+  const groupSpan = computeGroupSpan(row, waterfallWindow, isLive);
+  const firstStep = row.steps[0]!;
+
+  return (
+    <div data-group-row={row.seq} className={cn(hasSelectedChild && "bg-surface-selected/25")}>
+      <button
+        type="button"
+        onClick={() => onToggleGroup(row.seq)}
+        aria-expanded={expanded}
+        aria-controls={expanded ? groupContentId : undefined}
+        data-no-track={waterfallWindow ? undefined : ""}
+        className="transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none hover:bg-surface-hover/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <div className="flex h-full min-w-0 items-center">
+          <span
+            aria-hidden="true"
+            className="mr-1 inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-faint-foreground transition-colors group-hover/row:text-foreground"
+          >
+            <ChevronRight
+              className={cn(
+                "h-3 w-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                expanded && "rotate-90",
+              )}
+            />
+          </span>
+          <StepKindChip step={firstStep} neutral />
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+            <span className="max-w-[60%] shrink-0 truncate text-caption font-medium text-foreground">
+              {row.tool}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
+              {callDetailsHidden(firstStep) ? (
+                <HiddenDetails />
+              ) : (
+                callSummary(firstStep, summaryLabels)
+              )}
+            </span>
+          </span>
+          <span className="ml-1.5 inline-flex h-[18px] shrink-0 items-center rounded-xs bg-muted px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+            +{row.steps.length}
+            <span className="sr-only">
+              {" "}
+              {t(($) => $.transcript.group_calls, { count: row.steps.length })}
+            </span>
+          </span>
+        </div>
+
+        {waterfallWindow && (
+          <WaterfallBarTrack
+            span={groupSpan}
+            window={waterfallWindow}
+            active={expanded}
+          />
+        )}
+
+        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+        <DurationCell ms={row.durationMs} />
+      </button>
+
+      <PanelDisclosure open={expanded} id={groupContentId}>
+        <div className="divide-y divide-border/40 border-t border-border/50">
+          {row.steps.map((step) => (
+            <StepRow key={step.seq} {...props} row={step} depth={1} />
+          ))}
+        </div>
+      </PanelDisclosure>
+    </div>
+  );
+}
+
 function callSummary(step: TraceCallStep, labels: TraceSummaryLabels): string {
   if (step.call) {
     const summary = traceToolArgSummary(step.call.input, labels);
@@ -2019,25 +2253,20 @@ function firstLineOf(value: string | undefined): string {
   return value?.split("\n").find((line) => line.trim().length > 0) ?? "";
 }
 
-// ─── Inspector ──────────────────────────────────────────────────────────────
+// ─── Inline step details (replaces right-side drawer) ──────────────────────
 
-/**
- * The evidence for one step, opened on demand.
- *
- * Input and result are stacked rather than tabbed: at this width both fit, and
- * a tab would hide half the evidence behind a click to save nothing.
- */
-function StepInspector({
+function StepInlineDetails({
   step,
+  depth,
   runStartMs,
   onClose,
 }: {
   step: TraceStep;
+  depth: number;
   runStartMs?: number;
   onClose: () => void;
 }) {
   const { t } = useT("agents");
-  const reduceMotion = useReducedMotion();
   const [copied, showCopied] = useCopyFeedback();
 
   const at = timeMs(step.startedAt);
@@ -2061,23 +2290,35 @@ function StepInspector({
     });
   }, [call, message, showCopied]);
 
-  const title =
-    call
-      ? call.tool || t(($) => $.transcript.kind_tool)
-      : step.kind === "thinking"
-        ? t(($) => $.transcript.kind_thinking)
-        : step.kind === "text"
-          ? t(($) => $.transcript.kind_text)
-          : t(($) => $.transcript.kind_error);
+  const title = call
+    ? call.tool || t(($) => $.transcript.kind_tool)
+    : step.kind === "thinking"
+      ? t(($) => $.transcript.kind_thinking)
+      : step.kind === "text"
+        ? t(($) => $.transcript.kind_text)
+        : t(($) => $.transcript.kind_error);
+
+  const hasDualPane = Boolean(call && !detailsHidden && call.call && call.result);
 
   return (
-    // Full width below md: on a phone the dialog is narrower than this pane, and
-    // a fixed 26rem pushed the header's close button past the clipped edge —
-    // the reader had no way back to the step list.
-    <aside className="flex w-full shrink-0 flex-col border-l-0 bg-muted/25 md:w-[26rem] md:border-l">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
-        <StepIcon step={step} className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span title={title} className="line-clamp-3 min-w-0 wrap-anywhere text-label font-semibold">{title}</span>
+    <div
+      role="region"
+      aria-label={title}
+      data-step-details=""
+      className="relative z-10 border-t border-border/70 bg-page-canvas px-4 py-3"
+      style={{ paddingLeft: `${depth > 0 ? 54 : 36}px` }}
+    >
+      {depth > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-[24px] w-px bg-border"
+        />
+      )}
+
+      {/* Detail header strip */}
+      <div className="mb-2 flex items-center gap-2">
+        <StepIcon step={step} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <h3 className="min-w-0 truncate text-caption font-semibold text-foreground">{title}</h3>
         <span className="flex flex-1 items-center gap-1.5 whitespace-nowrap text-micro text-muted-foreground">
           {offset && <span className="font-mono tabular-nums">{offset}</span>}
           {call?.durationMs !== undefined && (
@@ -2094,7 +2335,7 @@ function StepInspector({
         {!detailsHidden && (
           <IconButton
             variant="ghost"
-            size="icon-sm"
+            size="icon-xs"
             onClick={handleCopy}
             label={t(($) => $.transcript.copy_step)}
             tooltipSide="bottom"
@@ -2105,7 +2346,7 @@ function StepInspector({
         )}
         <IconButton
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           onClick={onClose}
           label={t(($) => $.transcript.close_step)}
           tooltipSide="bottom"
@@ -2114,67 +2355,56 @@ function StepInspector({
           <X className="h-3.5 w-3.5" />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <motion.div
-          key={step.seq}
-          initial={reduceMotion ? false : { opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
-        >
-          {detailsHidden ? (
-            <div className="flex flex-col items-center gap-1.5 px-6 py-12 text-center">
-              <Lock aria-hidden className="mb-1 h-4 w-4 text-faint-foreground" />
-              <HiddenDetailsNotice className="contents" />
-            </div>
-          ) : call ? (
-            <>
-              {call.call && (
-                <InspectorSection label={t(($) => $.transcript.step_input)}>
-                  <StepBody item={call.call} />
-                </InspectorSection>
-              )}
-              {call.result && (
-                <InspectorSection label={t(($) => $.transcript.step_result)}>
-                  <StepBody item={call.result} />
-                </InspectorSection>
-              )}
-            </>
-          ) : (
-            <InspectorSection label={title}>
-              <ToolDetailSurface text={redactSecrets(message?.item.content ?? "")} />
-            </InspectorSection>
+
+      {/* Detail body: dual-pane card grid when both input & result exist */}
+      {detailsHidden ? (
+        <div className="flex flex-col items-center gap-1.5 rounded-lg bg-surface px-6 py-8 text-center ring-1 ring-border shadow-surface">
+          <Lock aria-hidden className="mb-1 h-4 w-4 text-faint-foreground" />
+          <HiddenDetailsNotice className="contents" />
+        </div>
+      ) : call ? (
+        <div className={cn("grid gap-3", hasDualPane ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1")}>
+          {call.call && (
+            <InlineDetailCard label={t(($) => $.transcript.step_input)}>
+              <StepBody item={call.call} />
+            </InlineDetailCard>
           )}
-        </motion.div>
-      </div>
-    </aside>
+          {call.result && (
+            <InlineDetailCard label={t(($) => $.transcript.step_result)}>
+              <StepBody item={call.result} />
+            </InlineDetailCard>
+          )}
+        </div>
+      ) : (
+        <InlineDetailCard label={title}>
+          <ToolDetailSurface text={redactSecrets(message?.item.content ?? "")} />
+        </InlineDetailCard>
+      )}
+    </div>
   );
 }
 
-function InspectorSection({ label, children }: { label: string; children: React.ReactNode }) {
+function InlineDetailCard({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <section className="border-b last:border-b-0">
-      <h3 className="px-3 pt-2 text-micro font-medium uppercase tracking-wide text-faint-foreground">
+    <section className="min-w-0 overflow-hidden rounded-lg bg-surface ring-1 ring-border shadow-surface">
+      <div className="border-b border-border/60 px-3 py-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
         {label}
-      </h3>
-      <div className="px-1 pb-2">{children}</div>
+      </div>
+      <div className="px-1 py-1.5">{children}</div>
     </section>
   );
 }
 
-/** One payload, rendered as what it is. */
-/** Pre-existing render ceiling for a body with no server-side budget. */
+// ─── Payload renderer (shared with inline-comment-run) ──────────────────────
+
 const DISPLAY_CLIP_CHARS = 8000;
 
 export function StepBody({ item }: { item: TimelineItem }) {
   const { t } = useT("agents");
   const detail = useMemo(() => traceEventDetail(item), [item]);
   const image = useMemo(() => readImageResult(item.output), [item.output]);
-  // Stated where the output actually ends, for a reader who has just reached
-  // the bottom and is wondering whether that was all of it. A header badge said
-  // the same thing louder, before anyone had asked the question.
   const note = isOutputTruncated(item) ? t(($) => $.transcript.output_truncated_note) : undefined;
 
-  // A screenshot is a picture, not a 200KB base64 string in a <pre>.
   if (image) {
     return (
       <figure className="px-2 py-1">
@@ -2191,7 +2421,6 @@ export function StepBody({ item }: { item: TimelineItem }) {
     );
   }
 
-  // Tool input has no server-side budget, so it is clipped for display.
   const clipForDisplay = (text: string) =>
     text.length > DISPLAY_CLIP_CHARS
       ? `${redactSecrets(text.slice(0, DISPLAY_CLIP_CHARS))}\n${t(($) => $.transcript.display_clipped)}`
@@ -2212,9 +2441,6 @@ export function StepBody({ item }: { item: TimelineItem }) {
         />
       );
     default: {
-      // A stored tool result is already capped at 8192 bytes by the daemon, so
-      // clipping it again could only shave a couple of hundred more characters
-      // — under a note that already reports the same loss.
       const clipped =
         item.type === "tool_result" ? redactSecrets(detail.text) : clipForDisplay(detail.text);
       const path = item.type === "tool_use" ? readPathFromInput(item.input) : undefined;
@@ -2234,4 +2460,3 @@ function readPathFromInput(input: Record<string, unknown> | undefined): string |
   const path = input.file_path ?? input.path;
   return typeof path === "string" ? path : undefined;
 }
-

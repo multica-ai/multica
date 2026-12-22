@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Archive,
+  CheckCircle2,
   CircleDashed,
   FolderInput,
   Link2,
@@ -173,7 +174,9 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
         icon: SquarePen,
         keywords: ["new", "issue", "create", "新建", "任务"],
         run: guard(() =>
-          useModalStore.getState().open("quick-create-issue", { agent_id: agent.id }),
+          useModalStore
+            .getState()
+            .open("create-issue", { assignee_type: "agent", assignee_id: agent.id }),
         ),
       },
       {
@@ -250,17 +253,28 @@ export function useInboxCommandGroup(context: ContextOf<"inbox"> | null): Palett
   return useMemo(() => {
     if (!context?.item) return null;
     const { item } = context;
-    const commands: PaletteCommand[] = [
-      {
-        id: "inbox-archive",
-        label: t(($) => $.inbox.archive),
-        icon: Archive,
-        keywords: ["archive", "done", "归档"],
-        shortcut: getShortcut("archiveInboxItem"),
-        run: () => context.archive(item.id),
+    const commands: PaletteCommand[] = [];
+    if (context.markDone) {
+      const markDone = context.markDone;
+      commands.push({
+        id: "inbox-mark-done",
+        label: t(($) => $.inbox.mark_done_archive),
+        icon: CheckCircle2,
+        keywords: ["done", "complete", "finish", "archive", "完成", "归档"],
+        shortcut: getShortcut("markDoneArchiveInboxItem"),
+        run: () => markDone(item.id),
         primary: true,
-      },
-    ];
+      });
+    }
+    commands.push({
+      id: "inbox-archive",
+      label: t(($) => $.inbox.archive),
+      icon: Archive,
+      keywords: ["archive", "done", "归档"],
+      shortcut: getShortcut("archiveInboxItem"),
+      run: () => context.archive(item.id),
+      primary: true,
+    });
     if (item.read) {
       commands.push({
         id: "inbox-mark-unread",

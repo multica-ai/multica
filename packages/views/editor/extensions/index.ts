@@ -55,8 +55,9 @@ import {
   type IssueIdentifierResolver,
 } from "./issue-identifier-autolink";
 import { SlashCommandExtension } from "./slash-command-extension";
-import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
+import { createBuiltinCommandSuggestion } from "./slash-command-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
+import { createSkillSuggestionExtension, type SkillPickerMode } from "./skill-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
 import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
@@ -122,7 +123,9 @@ export interface EditorExtensionsOptions {
    */
   placeholder?: string | (() => string);
   queryClient?: import("@tanstack/react-query").QueryClient;
+  onEscapeRef?: RefObject<(() => void) | null> | null;
   onSubmitRef?: RefObject<(() => void) | undefined>;
+  onAlternateSubmitRef?: RefObject<(() => void) | undefined>;
   onEnterRef?: RefObject<(() => void) | undefined>;
   onUploadFileRef?: RefObject<
     ((file: File, uploadId: string) => Promise<UploadResult | null>) | undefined
@@ -147,16 +150,19 @@ export interface EditorExtensionsOptions {
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
-  /** When true, attach the `/` picker. Default false. */
+  /** When true, attach the `/` picker. Default false. Requires `slashCommandMode`. */
   enableSlashCommands?: boolean;
   /**
-   * Which `/` menu to attach when enableSlashCommands is true:
-   * - "skill" (default) — the chat picker listing `getSlashSkills()`.
-   * - "command" — Issue quick actions, skills matching a nonempty query, and /note.
-   * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
+   * Which `/` menu to attach when `enableSlashCommands` is true:
+   * - `"command"` — Issue quick actions and built-ins such as `/note`.
+   * - `"blocks"` — the document block menu: headings, lists, code, tables, uploads.
    */
-  slashCommandMode?: "skill" | "command" | "blocks";
-  /** Skills the "skill" `/` menu lists, read on every keystroke. */
+  slashCommandMode?: "command" | "blocks";
+  /** Disable the `$` skill picker (e.g. external feedback modal or squad instructions). */
+  disableSkills?: boolean;
+  /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
+  skillPickerMode?: SkillPickerMode;
+  /** Target agent's enabled skills pinned above workspace skills in the `$` picker. */
   getSlashSkills?: () => AgentSkillSummary[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
@@ -287,18 +293,44 @@ export function createEditorExtensions(
           ? createBlockInsertSuggestion(options.onUploadFileRef)
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
-            : createSlashCommandSuggestion(options.getSlashSkills ?? (() => [])),
+            : { char: "/", allow: () => false },
     }),
+    // `$` Skill picker — orthogonal to `/`, offering target-agent enabled
+    // skills first followed by all viewer-accessible workspace skills mounted
+    // ephemerally on demand (MUL-11460).
+    ...(!options.disableMentions && !options.disableSkills && (options.queryClient || options.getSlashSkills || options.quickActionMenu?.getSkills)
+      ? [
+          createSkillSuggestionExtension({
+            queryClient: options.queryClient,
+            mode: options.skillPickerMode ?? "reference",
+            getTargetSkills: (editor) => {
+              const direct = options.getSlashSkills?.() ?? [];
+              if (direct.length > 0) return direct;
+              return options.quickActionMenu?.getSkills?.(editor) ?? [];
+            },
+            subscribeTargetSkills: options.quickActionMenu?.subscribeQuickActions,
+          }),
+        ]
+      : []),
     Typography,
     Placeholder.configure({ placeholder: placeholderText }),
     createMarkdownPasteExtension(),
-    createSubmitShortcutExtension(() => {
-      const fn = options.onSubmitRef?.current;
-      if (!fn) return false;
-      fn();
-      return true;
-    }, () => options.onEnterRef?.current),
-    createBlurShortcutExtension(),
+    createSubmitShortcutExtension(
+      () => {
+        const fn = options.onSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+      () => options.onEnterRef?.current,
+      () => {
+        const fn = options.onAlternateSubmitRef?.current;
+        if (!fn) return false;
+        fn();
+        return true;
+      },
+    ),
+    createBlurShortcutExtension(options.onEscapeRef),
     createFileUploadExtension(options.onUploadFileRef!, options.pasteAsFileThresholdRef),
     ...(options.collaboration
       ? [

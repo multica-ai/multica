@@ -118,24 +118,10 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("claim queued delivery: %w", err)
 	}
-
-	if w.h.WebhookRateLimiter != nil {
-		key := uuidToString(delivery.TriggerID)
-		if !w.h.WebhookRateLimiter.Allow(ctx, key) {
-			w.h.Metrics.RecordWebhookRateLimited("worker_trigger")
-			retryAfter := slidingWindowLimiterRetryAfter(ctx, w.h.WebhookRateLimiter, key)
-			if retryAfter <= 0 {
-				retryAfter = time.Second
-			}
-			_, err := w.h.Queries.DeferClaimedWebhookDelivery(ctx, db.DeferClaimedWebhookDeliveryParams{
-				ID:          delivery.ID,
-				LeaseToken:  delivery.LeaseToken,
-				AvailableAt: pgtype.Timestamptz{Time: time.Now().Add(retryAfter), Valid: true},
-			})
-			_, err = handleWebhookLeaseMutation("defer", delivery, err)
-			return true, err
-		}
-	}
+	// No per-trigger rate check here: ingress already queued this delivery
+	// at a slot its trigger's budget allows (WebhookDispatchScheduler).
+	// Deferring claimed rows again turned every over-budget row into a
+	// claim+update cycle per second (MUL-11679).
 
 	trigger, err := w.h.Queries.GetAutopilotTrigger(ctx, delivery.TriggerID)
 	if err != nil {

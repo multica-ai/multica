@@ -40,12 +40,190 @@ const (
 
 	agentGitIdentityModeKey = "agent_git_identity_mode"
 	maxGitIdentityFieldLen  = 255
+
+	githubAppSlugCacheTTL         = 15 * time.Minute
+	githubBotUserCacheTTL         = 1 * time.Hour
+	githubBotLookupFailureBackoff = 30 * time.Second
 )
 
+type ttlCacheEntry[T any] struct {
+	value      T
+	hasValue   bool
+	expiresAt  time.Time
+	retryAfter time.Time
+}
+
+type inflightLookup[T any] struct {
+	done  chan struct{}
+	value T
+	ok    bool
+}
+
+// ttlSingleflightCache caches values with TTL, stale-while-error fallback,
+// per-key singleflight coalescing of concurrent refreshes, and monotonic lock-
+// protected updates so a slower failed lookup can never overwrite a fresher
+// successful entry with a stale pre-fetch snapshot (MUL-11664).
+type ttlSingleflightCache[T any] struct {
+	mu       sync.Mutex
+	entries  map[string]ttlCacheEntry[T]
+	inflight map[string]*inflightLookup[T]
+}
+
+func newTTLSingleflightCache[T any]() *ttlSingleflightCache[T] {
+	return &ttlSingleflightCache[T]{
+		entries:  make(map[string]ttlCacheEntry[T]),
+		inflight: make(map[string]*inflightLookup[T]),
+	}
+}
+
+func (c *ttlSingleflightCache[T]) GetCached(key string) (T, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok || !e.hasValue {
+		var zero T
+		return zero, false
+	}
+	return e.value, true
+}
+
+// Get returns a fresh cached value or coalesces concurrent refreshes for key.
+// fetch returns (value, cacheTTL, ok). When ok is true, value is stored for
+// cacheTTL; when ok is false (transient failure), any existing fresher entry
+// is preserved (stale-while-error) with a retryAfter backoff.
+func (c *ttlSingleflightCache[T]) Get(
+	ctx context.Context,
+	key string,
+	backoff time.Duration,
+	fetch func(context.Context) (T, time.Duration, bool),
+) (T, bool) {
+	now := githubIdentityNow()
+	c.mu.Lock()
+	cur := c.entries[key]
+	if cur.hasValue && now.Before(cur.expiresAt) {
+		c.mu.Unlock()
+		return cur.value, true
+	}
+	if now.Before(cur.retryAfter) {
+		c.mu.Unlock()
+		return cur.value, cur.hasValue
+	}
+	if call, waiting := c.inflight[key]; waiting {
+		c.mu.Unlock()
+		return waitInflight(ctx, call, cur.value, cur.hasValue)
+	}
+	call := &inflightLookup[T]{done: make(chan struct{})}
+	c.inflight[key] = call
+	c.mu.Unlock()
+
+	go func() {
+		defer close(call.done)
+		reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		val, ttl, ok := fetch(reqCtx)
+		doneNow := githubIdentityNow()
+
+		c.mu.Lock()
+		latest := c.entries[key]
+		if ok {
+			if ttl <= 0 {
+				ttl = backoff
+			}
+			c.entries[key] = ttlCacheEntry[T]{
+				value:     val,
+				hasValue:  true,
+				expiresAt: doneNow.Add(ttl),
+			}
+			call.value, call.ok = val, true
+		} else if latest.hasValue && doneNow.Before(latest.expiresAt) {
+			// A newer successful lookup already populated the cache: never clobber it.
+			call.value, call.ok = latest.value, true
+		} else {
+			c.entries[key] = ttlCacheEntry[T]{
+				value:      latest.value,
+				hasValue:   latest.hasValue,
+				retryAfter: doneNow.Add(backoff),
+			}
+			call.value, call.ok = latest.value, latest.hasValue
+		}
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		c.mu.Unlock()
+	}()
+
+	return waitInflight(ctx, call, cur.value, cur.hasValue)
+}
+
+func waitInflight[T any](ctx context.Context, call *inflightLookup[T], fallback T, hasFallback bool) (T, bool) {
+	if ctx == nil {
+		<-call.done
+		return call.value, call.ok
+	}
+	select {
+	case <-call.done:
+		return call.value, call.ok
+	case <-ctx.Done():
+		return fallback, hasFallback
+	}
+}
+
+type botUserLookup struct {
+	userID   int64
+	login    string
+	verified bool
+	rejected bool
+}
+
 var (
-	githubBotUserIDCacheMu sync.RWMutex
-	githubBotUserIDCache   = make(map[string]int64)
+	githubIdentityNow = time.Now
+
+	githubAppSlugCache     = newTTLSingleflightCache[string]()
+	githubBotUserCache     = newTTLSingleflightCache[botUserLookup]()
+	githubBotUserByIDCache = newTTLSingleflightCache[botUserLookup]()
+
+	// githubAppBotUserIDs maps an App cache key (`base|appID|keyHash`) to its
+	// live-verified numeric GitHub Bot User ID. A GitHub App's Bot User ID is
+	// immutable across App renames, so retaining it per App ensures a rename
+	// combined with a transient /users outage never resurrects a falsified
+	// GITHUB_APP_BOT_USER_ID override (MUL-11664).
+	githubAppBotUserIDsMu sync.RWMutex
+	githubAppBotUserIDs   = make(map[string]int64)
 )
+
+func verifiedAppBotUserID(appCacheKey string) (int64, bool) {
+	if appCacheKey == "" {
+		return 0, false
+	}
+	githubAppBotUserIDsMu.RLock()
+	id, ok := githubAppBotUserIDs[appCacheKey]
+	githubAppBotUserIDsMu.RUnlock()
+	return id, ok && id > 0
+}
+
+func recordVerifiedAppBotUserID(appCacheKey string, userID int64) {
+	if appCacheKey == "" || userID <= 0 {
+		return
+	}
+	githubAppBotUserIDsMu.Lock()
+	githubAppBotUserIDs[appCacheKey] = userID
+	githubAppBotUserIDsMu.Unlock()
+}
+
+// usableOfflineBotUserID reports whether an unverified GITHUB_APP_BOT_USER_ID
+// override is safe to use as an offline fallback. When it equals GITHUB_APP_ID,
+// an operator almost certainly pasted the App ID into the Bot User ID variable,
+// so we refuse it as an unverified fallback and degrade to github@multica.ai.
+func usableOfflineBotUserID(overrideID int64) bool {
+	if overrideID <= 0 {
+		return false
+	}
+	if appID, ok := parsePositiveInt64Env("GITHUB_APP_ID"); ok && overrideID == appID {
+		return false
+	}
+	return true
+}
 
 // workspaceAgentGitIdentityMode extracts the workspace's agent Git identity mode.
 // Absent or unknown values default to AgentGitIdentityModeHost so existing
@@ -78,74 +256,379 @@ func validateAgentGitIdentityModeSetting(incoming map[string]any) error {
 	return nil
 }
 
-// githubBotIdentity returns the display login and noreply email for the
-// configured Multica GitHub App bot. GitHub requires the bot account's numeric
-// GitHub User ID (not the GitHub App ID) in `<user_id>+<slug>[bot]@users.noreply.github.com`.
-// Resolution order:
-//  1. Explicit GITHUB_APP_BOT_USER_ID env override
-//  2. Cached lookup via GET /users/{slug}[bot]
-//  3. Safe fallback "github@multica.ai"
-func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
-	slug := strings.TrimSpace(os.Getenv("GITHUB_APP_SLUG"))
-	if slug == "" {
-		return "multica[bot]", "github@multica.ai"
+func isValidGitHubAppSlug(slug string) bool {
+	if slug == "" || len(slug) > maxGitIdentityFieldLen {
+		return false
 	}
-	botLogin = slug + "[bot]"
-	if rawID := strings.TrimSpace(os.Getenv("GITHUB_APP_BOT_USER_ID")); rawID != "" {
-		if id, err := strconv.ParseInt(rawID, 10, 64); err == nil && id > 0 {
-			return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", id, botLogin)
-		}
-	}
-	if userID := resolveGitHubBotUserID(ctx, botLogin); userID > 0 {
-		return botLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", userID, botLogin)
-	}
-	return botLogin, "github@multica.ai"
+	return !strings.ContainsAny(slug, " \t\r\n\x00/<>@")
 }
 
-func resolveGitHubBotUserID(ctx context.Context, botLogin string) int64 {
+func isValidGitHubBotLogin(login string) bool {
+	if login == "" || len(login) > maxGitIdentityFieldLen {
+		return false
+	}
+	if strings.ContainsAny(login, " \t\r\n\x00/<>@") {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(login), "[bot]")
+}
+
+func githubAppSlugCacheKey() (string, bool) {
+	appID := strings.TrimSpace(os.Getenv("GITHUB_APP_ID"))
+	pemKey := strings.TrimSpace(os.Getenv("GITHUB_APP_PRIVATE_KEY"))
+	if appID == "" || pemKey == "" {
+		return "", false
+	}
+	keySum := sha256.Sum256([]byte(pemKey))
+	base := strings.TrimRight(githubAPIBase, "/")
+	return base + "|" + appID + "|" + hex.EncodeToString(keySum[:4]), true
+}
+
+func parsePositiveInt64Env(key string) (int64, bool) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// effectiveGitHubAppSlug returns the authoritative live GitHub App slug from
+// GET /app when App JWT credentials are configured, falling back to
+// GITHUB_APP_SLUG when App auth is unavailable or the lookup fails.
+func effectiveGitHubAppSlug(ctx context.Context) string {
+	if canonical := resolveCanonicalGitHubAppSlug(ctx); canonical != "" {
+		return canonical
+	}
+	return githubAppSlug()
+}
+
+// resolveCanonicalGitHubAppSlug queries GET /app with an App JWT to obtain the
+// live App slug from GitHub. This prevents stale GITHUB_APP_SLUG values after
+// an App rename from minting mismatched commit author emails that GitHub's
+// squash-merge turns into ghost Co-authored-by trailers (MUL-11664).
+func resolveCanonicalGitHubAppSlug(ctx context.Context) string {
+	cacheKey, ok := githubAppSlugCacheKey()
+	if !ok {
+		return ""
+	}
+	base := strings.TrimRight(githubAPIBase, "/")
+	slug, found := githubAppSlugCache.Get(ctx, cacheKey, githubBotLookupFailureBackoff, func(reqCtx context.Context) (string, time.Duration, bool) {
+		appJWT, err := signGitHubAppJWT(githubIdentityNow())
+		if err != nil || appJWT == "" {
+			if err != nil {
+				slog.DebugContext(reqCtx, "github canonical app slug: sign App JWT failed", "error", err)
+			}
+			return "", 0, false
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/app", nil)
+		if err != nil {
+			return "", 0, false
+		}
+		setGitHubAPIHeaders(req, appJWT)
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			slog.DebugContext(reqCtx, "github canonical app slug lookup failed", "error", err)
+			return "", 0, false
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+			return "", 0, false
+		}
+		var payload struct {
+			Slug string `json:"slug"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil {
+			return "", 0, false
+		}
+		resolved := strings.TrimSpace(payload.Slug)
+		if !isValidGitHubAppSlug(resolved) {
+			return "", 0, false
+		}
+		if envSlug := githubAppSlug(); envSlug != "" && envSlug != resolved {
+			slog.WarnContext(reqCtx, "github: live App slug differs from GITHUB_APP_SLUG; using canonical slug",
+				"env_slug", envSlug,
+				"canonical_slug", resolved,
+			)
+		}
+		return resolved, githubAppSlugCacheTTL, true
+	})
+	if !found {
+		return ""
+	}
+	return slug
+}
+
+// githubBotIdentityCached returns the best known bot login and noreply email
+// using only in-memory caches and environment variables — making ZERO outbound
+// network calls. Task claim uses this so a slow or unreachable GitHub API never
+// stalls batch task claiming; live calibration runs at actual repo checkout
+// time in IssueDaemonGitHubRepoToken (MUL-11664).
+func githubBotIdentityCached() (botLogin, botEmail string) {
+	appCacheKey, hasAppKey := githubAppSlugCacheKey()
+	var canonicalSlug string
+	if hasAppKey {
+		if cached, found := githubAppSlugCache.GetCached(appCacheKey); found {
+			canonicalSlug = cached
+		}
+	}
+	slug := canonicalSlug
+	if slug == "" {
+		slug = githubAppSlug()
+	}
+	overrideID, hasOverride := parsePositiveInt64Env("GITHUB_APP_BOT_USER_ID")
+	base := strings.TrimRight(githubAPIBase, "/")
+
+	if slug != "" {
+		expectedLogin := slug + "[bot]"
+		if byLogin, found := githubBotUserCache.GetCached(base + "|" + strings.ToLower(expectedLogin)); found && byLogin.verified {
+			return byLogin.login, fmt.Sprintf("%d+%s@users.noreply.github.com", byLogin.userID, byLogin.login)
+		}
+		if hasAppKey {
+			if verifiedID, ok := verifiedAppBotUserID(appCacheKey); ok {
+				return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", verifiedID, expectedLogin)
+			}
+		}
+		if hasOverride {
+			if byID, found := githubBotUserByIDCache.GetCached(fmt.Sprintf("%s|%d", base, overrideID)); found {
+				if byID.rejected {
+					return expectedLogin, "github@multica.ai"
+				}
+				if byID.verified {
+					if canonicalSlug != "" && !strings.EqualFold(byID.login, canonicalSlug+"[bot]") {
+						return expectedLogin, "github@multica.ai"
+					}
+					return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
+				}
+			}
+			if !usableOfflineBotUserID(overrideID) {
+				return expectedLogin, "github@multica.ai"
+			}
+			return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, expectedLogin)
+		}
+		return expectedLogin, "github@multica.ai"
+	}
+
+	if hasOverride {
+		if byID, found := githubBotUserByIDCache.GetCached(fmt.Sprintf("%s|%d", base, overrideID)); found {
+			if byID.rejected {
+				return "multica[bot]", "github@multica.ai"
+			}
+			if byID.verified {
+				return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
+			}
+		}
+		if !usableOfflineBotUserID(overrideID) {
+			return "multica[bot]", "github@multica.ai"
+		}
+		return "multica[bot]", fmt.Sprintf("%d+multica[bot]@users.noreply.github.com", overrideID)
+	}
+	return "multica[bot]", "github@multica.ai"
+}
+
+// githubBotIdentity returns the canonical display login and noreply email for
+// the configured Multica GitHub App bot. GitHub requires the bot account's
+// numeric GitHub User ID (not the GitHub App ID) and current live App slug in
+// `<user_id>+<slug>[bot]@users.noreply.github.com`.
+// Resolution order:
+//  1. Canonical App slug from GET /app (falls back to GITHUB_APP_SLUG)
+//  2. Live verified Bot account via GET /users/{slug}[bot] (overrides any
+//     mismatched GITHUB_APP_BOT_USER_ID and records the immutable Bot User ID
+//     for this App across future renames)
+//  3. Previously verified Bot User ID for this same App when /users/{slug}[bot]
+//     is transiently unavailable (e.g. right after an App rename during an outage)
+//  4. When no App-verified Bot ID exists and GITHUB_APP_BOT_USER_ID is set,
+//     verify the ID via GET /user/{id}: accept verified matching Bots, reject
+//     proven non-Bot/missing/mismatched IDs, and allow offline fallback only on
+//     transient lookup errors when the override does not match GITHUB_APP_ID
+//  5. Safe fallback "github@multica.ai"
+func githubBotIdentity(ctx context.Context) (botLogin, botEmail string) {
+	appCacheKey, hasAppKey := githubAppSlugCacheKey()
+	canonicalSlug := resolveCanonicalGitHubAppSlug(ctx)
+	slug := canonicalSlug
+	if slug == "" {
+		slug = githubAppSlug()
+	}
+	overrideID, hasOverride := parsePositiveInt64Env("GITHUB_APP_BOT_USER_ID")
+
+	if slug != "" {
+		expectedLogin := slug + "[bot]"
+		if byLogin, ok := resolveGitHubBotUser(ctx, expectedLogin); ok && byLogin.verified {
+			if hasAppKey && canonicalSlug != "" {
+				recordVerifiedAppBotUserID(appCacheKey, byLogin.userID)
+			}
+			if hasOverride && overrideID != byLogin.userID {
+				slog.WarnContext(ctx, "github: GITHUB_APP_BOT_USER_ID does not match live bot user ID; using canonical bot user ID",
+					"override_id", overrideID,
+					"canonical_user_id", byLogin.userID,
+					"bot_login", byLogin.login,
+				)
+			}
+			return byLogin.login, fmt.Sprintf("%d+%s@users.noreply.github.com", byLogin.userID, byLogin.login)
+		}
+		if hasAppKey {
+			if verifiedID, ok := verifiedAppBotUserID(appCacheKey); ok {
+				return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", verifiedID, expectedLogin)
+			}
+		}
+		if hasOverride {
+			byID, idOK := resolveGitHubBotUserByID(ctx, overrideID)
+			if idOK {
+				if byID.rejected {
+					slog.WarnContext(ctx, "github: ignoring falsified GITHUB_APP_BOT_USER_ID (missing or non-Bot account)",
+						"override_id", overrideID,
+						"bot_login", expectedLogin,
+					)
+					return expectedLogin, "github@multica.ai"
+				}
+				if byID.verified {
+					if canonicalSlug != "" && !strings.EqualFold(byID.login, canonicalSlug+"[bot]") {
+						slog.WarnContext(ctx, "github: ignoring GITHUB_APP_BOT_USER_ID belonging to a different bot",
+							"override_id", overrideID,
+							"override_bot_login", byID.login,
+							"canonical_bot_login", canonicalSlug+"[bot]",
+						)
+						return expectedLogin, "github@multica.ai"
+					}
+					if hasAppKey && canonicalSlug != "" {
+						recordVerifiedAppBotUserID(appCacheKey, overrideID)
+					}
+					return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
+				}
+			}
+			if !usableOfflineBotUserID(overrideID) {
+				slog.WarnContext(ctx, "github: ignoring unverified GITHUB_APP_BOT_USER_ID equal to GITHUB_APP_ID",
+					"override_id", overrideID,
+					"bot_login", expectedLogin,
+				)
+				return expectedLogin, "github@multica.ai"
+			}
+			// Transient lookup failure: GitHub could not falsify the override, so
+			// use it as an offline fallback (never falling back to GITHUB_APP_ID).
+			return expectedLogin, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, expectedLogin)
+		}
+		return expectedLogin, "github@multica.ai"
+	}
+
+	if hasOverride {
+		byID, idOK := resolveGitHubBotUserByID(ctx, overrideID)
+		if idOK {
+			if byID.rejected {
+				slog.WarnContext(ctx, "github: ignoring falsified GITHUB_APP_BOT_USER_ID (missing or non-Bot account)",
+					"override_id", overrideID,
+				)
+				return "multica[bot]", "github@multica.ai"
+			}
+			if byID.verified {
+				return byID.login, fmt.Sprintf("%d+%s@users.noreply.github.com", overrideID, byID.login)
+			}
+		}
+		if !usableOfflineBotUserID(overrideID) {
+			return "multica[bot]", "github@multica.ai"
+		}
+		return "multica[bot]", fmt.Sprintf("%d+multica[bot]@users.noreply.github.com", overrideID)
+	}
+	return "multica[bot]", "github@multica.ai"
+}
+
+func resolveGitHubBotUser(ctx context.Context, botLogin string) (botUserLookup, bool) {
 	base := strings.TrimRight(githubAPIBase, "/")
 	cacheKey := base + "|" + strings.ToLower(botLogin)
+	return githubBotUserCache.Get(ctx, cacheKey, githubBotLookupFailureBackoff, func(reqCtx context.Context) (botUserLookup, time.Duration, bool) {
+		endpoint := base + "/users/" + url.PathEscape(botLogin)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return botUserLookup{}, 0, false
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "multica")
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			slog.DebugContext(reqCtx, "github bot user id lookup failed", "bot_login", botLogin, "error", err)
+			return botUserLookup{}, 0, false
+		}
+		defer res.Body.Close()
+		if res.StatusCode == http.StatusNotFound {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+			return botUserLookup{rejected: true}, githubBotLookupFailureBackoff, true
+		}
+		if res.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+			return botUserLookup{}, 0, false
+		}
+		var payload struct {
+			ID    int64  `json:"id"`
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil || payload.ID <= 0 {
+			return botUserLookup{}, 0, false
+		}
+		if payload.Type != "" && !strings.EqualFold(payload.Type, "Bot") {
+			return botUserLookup{rejected: true}, githubBotLookupFailureBackoff, true
+		}
+		resolvedLogin := botLogin
+		if trimmed := strings.TrimSpace(payload.Login); trimmed != "" {
+			if !isValidGitHubBotLogin(trimmed) {
+				return botUserLookup{rejected: true}, githubBotLookupFailureBackoff, true
+			}
+			resolvedLogin = trimmed
+		}
+		return botUserLookup{
+			userID:   payload.ID,
+			login:    resolvedLogin,
+			verified: true,
+		}, githubBotUserCacheTTL, true
+	})
+}
 
-	githubBotUserIDCacheMu.RLock()
-	cached, ok := githubBotUserIDCache[cacheKey]
-	githubBotUserIDCacheMu.RUnlock()
-	if ok {
-		return cached
-	}
-
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	endpoint := base + "/users/" + url.PathEscape(botLogin)
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return 0
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "multica")
-	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		slog.DebugContext(ctx, "github bot user id lookup failed", "bot_login", botLogin, "error", err)
-		return 0
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
-		return 0
-	}
-	var payload struct {
-		ID int64 `json:"id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil || payload.ID <= 0 {
-		return 0
-	}
-
-	githubBotUserIDCacheMu.Lock()
-	githubBotUserIDCache[cacheKey] = payload.ID
-	githubBotUserIDCacheMu.Unlock()
-	return payload.ID
+func resolveGitHubBotUserByID(ctx context.Context, userID int64) (botUserLookup, bool) {
+	base := strings.TrimRight(githubAPIBase, "/")
+	cacheKey := fmt.Sprintf("%s|%d", base, userID)
+	return githubBotUserByIDCache.Get(ctx, cacheKey, githubBotLookupFailureBackoff, func(reqCtx context.Context) (botUserLookup, time.Duration, bool) {
+		endpoint := fmt.Sprintf("%s/user/%d", base, userID)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return botUserLookup{}, 0, false
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "multica")
+		res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			slog.DebugContext(reqCtx, "github bot login lookup by id failed", "user_id", userID, "error", err)
+			return botUserLookup{}, 0, false
+		}
+		defer res.Body.Close()
+		if res.StatusCode == http.StatusNotFound {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+			return botUserLookup{rejected: true}, githubBotLookupFailureBackoff, true
+		}
+		if res.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+			return botUserLookup{}, 0, false
+		}
+		var payload struct {
+			ID    int64  `json:"id"`
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		}
+		if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&payload); err != nil {
+			return botUserLookup{}, 0, false
+		}
+		login := strings.TrimSpace(payload.Login)
+		if payload.ID != userID || !strings.EqualFold(payload.Type, "Bot") || !isValidGitHubBotLogin(login) {
+			return botUserLookup{rejected: true}, githubBotLookupFailureBackoff, true
+		}
+		return botUserLookup{
+			userID:   userID,
+			login:    login,
+			verified: true,
+		}, githubBotUserCacheTTL, true
+	})
 }
 
 func githubNoreplyEmail(userID pgtype.Int8, login pgtype.Text) *string {
@@ -443,17 +926,24 @@ func parseGitHubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 }
 
 // createRepositoriesInstallationToken mints a 1-hour installation token scoped
-// strictly to the requested list of repositories under a single installation.
+// strictly to the requested list of repositories under a single installation,
+// with the same permissions as createRepositoryInstallationToken.
 // Any response containing repositories outside the requested set is refused.
-func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string) (string, error) {
+func createRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, optional map[string]string) (string, error) {
 	if len(repos) == 1 {
-		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0])
+		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0], optional)
 	}
+	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
+		return requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
+	})
+}
+
+func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (string, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	body, err := json.Marshal(map[string]any{
 		"repositories": repos,
-		"permissions":  map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"permissions":  permissions,
 	})
 	if err != nil {
 		return "", err
@@ -518,7 +1008,7 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 
 func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {
 	if len(repos) == 1 {
-		token, _, err := h.issueQoderRepositoryToken(ctx, workspaceID, owner, repos[0])
+		token, _, err := h.issueRepositoryToken(ctx, workspaceID, owner, repos[0], managedAgentTokenOptionalPermissions)
 		return token, err
 	}
 	ws, err := parseStrictUUID(workspaceID)
@@ -540,7 +1030,7 @@ func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspace
 		if !strings.EqualFold(installation.AccountLogin, owner) {
 			continue
 		}
-		token, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos)
+		token, err := createRepositoriesInstallationToken(ctx, appJWT, installation.InstallationID, owner, repos, managedAgentTokenOptionalPermissions)
 		if err == nil {
 			return token, nil
 		}

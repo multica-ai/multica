@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -102,6 +104,9 @@ func syncRunFromTaskEvent(ctx context.Context, svc *service.AutopilotService, e 
 	}
 	task, err := svc.Queries.GetAgentTask(ctx, parseUUID(taskID))
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("autopilot listener: failed to load task", "task_id", taskID, "event", e.Type, "error", err)
+		}
 		return
 	}
 	if task.AutopilotRunID.Valid {

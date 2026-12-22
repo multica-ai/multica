@@ -29,7 +29,7 @@ import { SquadDemo } from "@/components/demos/squad-demo";
 
 ## 分配后的执行流程
 
-非 backlog 状态的任务分配给小队后，Multica 会立刻给**队长智能体**入队一次运行（不是给每个成员都入一个）：
+把任务指派给小队时，如果当前状态允许自动触发，且没有未结束的[前置阻塞](/issues#relations)，Multica 会为**队长智能体**创建一次运行并加入队列。
 
 1. **队长的运行时领走运行**，和普通智能体的分配流程一样。
 2. **队长拿到 briefing。** 运行被领取时，Multica 会在队长的指令后面追加三段内容，见下文[队长每次执行看到的内容](#队长每次执行看到的内容)。
@@ -38,7 +38,7 @@ import { SquadDemo } from "@/components/demos/squad-demo";
 5. **派活轮让父任务处于 `in_progress`。** 和直接分配给智能体同一套状态约定：协调小队就是在推进父任务本身的工作，所以父任务从 `todo` 进入 `in_progress`；派活不等于交付，小队干活期间保持不变。
 6. **队长停下。** 派完活，队长不亲自动手。被派成员有回复时，队长会被自动唤醒（小队开启[成员直接交接](#协作方式)时除外），决定下一步：继续派活、上抛给人类、在整体目标达成后把父任务推到 `in_review`，或保持沉默。`done` 留给人工确认或既有集成（例如带 close intent 的 PR merge）。
 
-如果任务仍在 `backlog`，分配本身不会触发队长。移出 `backlog` 后才会开始执行。
+与[直接指派智能体](/assigning-issues)一样，在暂存状态或终态下指派小队不会启动运行。只有关闭自动触发时，待规划才是暂存状态。
 
 下面的录屏展示 **Platform Team** 小队（队长为 Engineer，成员为 Reviewer 和 Docs），并将一条任务分配给该小队，由队长接手推进协作。
 
@@ -128,16 +128,25 @@ import { SquadDemo } from "@/components/demos/squad-demo";
 归档操作无法撤销。
 </Callout>
 
+## 导出与导入小队
+
+你可以把有权限查看的任意小队导出为可移植的 `.squad` 标准包（标准 ZIP 归档，核心为 `SQUAD.md` 清单、`agents/<handle>.md` 成员设定以及随包打包或按 URL 引用的 `skills/`）。系统自动排除托管配置（环境变量、MCP 配置、运行环境绑定）和成员资料（如邮箱），并将队内引用转换为可移植的 `@handle`。指令正文、skill 文件与来源链接按原文导出，分享前请自行检查，必要时取消勾选相关成员或 skill。
+
+- **在应用中导出**：从小队列表的行菜单或小队详情页打开 **导出小队**，勾选要包含的成员与关联 skill，直接下载 `.squad` 包，或使用 **复制到工作区** 一键把包带入另一个工作区的导入流程。
+- **交由智能体导入**：点击小队页右上角的 **+** 并选择 **导入小队**，上传 `.squad`/`.zip` 包、选择包含 `SQUAD.md` 的本地文件夹，或粘贴公开 GitHub 链接，再选择执行智能体并填写可选定制要求。Multica 会创建一条指派给该智能体的任务，由其读取配置，在需要确认运行环境、人类席位或 skill 冲突时向你提问，并按需重建 skill、智能体与小队。
+
 ## 使用 CLI
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
  --member-id <agent-or-member-id> \
  --type agent \
  --role "负责前端实现"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 完整命令见 [使用 CLI](/cli)。

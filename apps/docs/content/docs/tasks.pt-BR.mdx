@@ -23,7 +23,7 @@ A mesma tarefa pode passar por diferentes agentes em sequência ou rodar novamen
 
 ## Origens de disparo
 
-Cada ação abaixo dispara uma execução:
+As ações e os eventos a seguir podem iniciar uma execução.
 
 - Atribuir uma tarefa a um agente ou a um squad.
 - Mencionar um agente em um comentário.
@@ -31,7 +31,9 @@ Cada ação abaixo dispara uma execução:
 - Uma Automação disparada por agendamento ou evento externo.
 - Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
 
-O agente recebe um contexto diferente conforme o ponto de entrada, mas a execução funciona da mesma maneira: o Multica cria uma execução, um runtime a assume e esse runtime invoca a ferramenta de código com IA configurada no agente.
+Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Guiar** adiciona instruções a essa execução. **Fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
+
+Cada nova execução recebe o contexto do gatilho. Um runtime assume a execução e chama a ferramenta de código com IA configurada para o agente.
 
 ## Ciclo de vida da execução
 
@@ -176,6 +178,8 @@ Os valores abaixo são os padrões do servidor.
 | `running` | A ferramenta de código com IA está em execução | Sem limite fixo de duração; a disponibilidade segue o heartbeat do runtime — um a cada 15 segundos; um runtime que perde o heartbeat é marcado como offline em no máximo cerca de 3 minutos. Suas execuções só falham quando o heartbeat ficar ausente por mais tempo que o prazo de tolerância de reconexão (`MULTICA_RUNTIME_RECONNECT_GRACE`, 3 horas por padrão); uma reinicialização do daemon as recupera diretamente |
 
 Em caso de desconexão confirmada do Trae CLI do tipo `llm response empty stream`, a nova tentativa automática também exige que o daemon verifique que nenhuma chamada de ferramenta começou no turno. Se alguma ferramenta tiver sido iniciada ou se o histórico de execução estiver indisponível, confira o registro de execução antes de tentar novamente manualmente.
+
+Um erro `NOT_FOUND (code 404)` do provedor Antigravity só é tratado como interrupção de rede da ferramenta se uma chamada de ferramenta já tiver terminado no mesmo turno. Se o 404 ocorrer antes disso, geralmente indica um modelo incorreto ou falta de acesso. Nesse caso, a execução não é repetida automaticamente.
 
 A nova tentativa automática cobre apenas as falhas transitórias abaixo e se aplica somente a execuções vinculadas a uma tarefa ou a um chat (excluindo o modo **apenas executar** de Automação):
 

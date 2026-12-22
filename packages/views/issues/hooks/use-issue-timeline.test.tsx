@@ -870,6 +870,7 @@ describe("useIssueTimeline", () => {
       expect.objectContaining({
         content: "Retry payload",
         clientId: failedForRetry.clientId,
+        idempotencyKey: failedForRetry.idempotencyKey,
         authorId: "user-1",
       }),
     );

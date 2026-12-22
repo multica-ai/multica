@@ -128,6 +128,7 @@ import {
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
+import { RelativeTime } from "../../common/relative-time";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { useRestoredScrollOffset, useRestoredScrollRef } from "../../platform";
@@ -559,7 +560,7 @@ export function TableColumnPicker({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape") event.stopPropagation();
+              if (isImeComposing(event) || event.key !== "Escape") event.stopPropagation();
             }}
             placeholder={t(($) => $.table.columns.search_placeholder)}
             className="h-7"
@@ -1004,7 +1005,11 @@ type TableViewMeta = {
   setEditingCellKey: (key: string | null) => void;
   /** Takes the ISSUE, not its id: the run-confirm gate reads its status
    *  category and owner to decide whether the write needs confirming first. */
-  updateIssue: (issue: Issue, updates: Partial<UpdateIssueRequest>) => void;
+  updateIssue: (
+    issue: Issue,
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   openIssue: (issue: Issue, event?: React.MouseEvent) => void;
   createSubIssue: ((issue: Issue) => void) | undefined;
   toggleTableParentCollapsed: (issueId: string) => void;
@@ -1156,7 +1161,7 @@ function IssueTableBodyCell({
   table,
 }: CellContext<IssueTableDisplayRow, unknown>) {
   const meta = getTableViewMeta(table);
-  const { t, i18n } = useT("issues");
+  const { t } = useT("issues");
   // Computed (and the unmount responder registered) before the early return so
   // the hook order is stable across issue/group rows.
   const cellKey =
@@ -1179,8 +1184,10 @@ function IssueTableBodyCell({
   const editorOpen = meta.editingCellKey === cellKey;
   const setEditorOpen = (open: boolean) =>
     meta.setEditingCellKey(open ? cellKey : null);
-  const onUpdate = (updates: Partial<UpdateIssueRequest>) =>
-    meta.updateIssue(issue, updates);
+  const onUpdate = (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => meta.updateIssue(issue, updates, options);
 
   const propertyId = propertyIdFromViewKey(key);
   if (propertyId) {
@@ -1306,13 +1313,10 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
-          {new Intl.DateTimeFormat(i18n.language, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }).format(new Date(issue[key]))}
-        </span>
+        <RelativeTime
+          value={issue[key]}
+          className="truncate text-caption text-muted-foreground"
+        />
       );
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);
@@ -2222,8 +2226,14 @@ export function TableView({
   // change that promotes an agent-owned issue out of the backlog category
   // starts a run, and must confirm rather than fire from one click (MUL-6463).
   const updateIssue = useCallback(
-    (issue: Issue, updates: Partial<UpdateIssueRequest>) => {
-      const intent = runConfirmIntent(issue, updates, { entryOf });
+    (
+      issue: Issue,
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
+      const intent = options?.skipRunConfirm
+        ? null
+        : runConfirmIntent(issue, updates, { entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;

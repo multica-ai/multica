@@ -133,6 +133,9 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useArchiveAllInbox: mutation,
     useArchiveAllReadInbox: mutation,
     useArchiveCompletedInbox: mutation,
+    MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+    useMarkDoneArchiveInbox: mutation,
+    undoMarkDoneArchiveInbox: vi.fn(),
     useUnsubscribeArchiveInbox: mutation,
     undoUnsubscribeArchiveInbox: vi.fn(),
     useRetrySourceContextQuickCreate: () => ({
@@ -1016,10 +1019,11 @@ describe("InboxPage", () => {
     expect(screen.queryByText(/no progress timeout/)).toBeNull();
 
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
-    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt,
-      agent_id: "agent-1",
+      initial_description: prompt,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 

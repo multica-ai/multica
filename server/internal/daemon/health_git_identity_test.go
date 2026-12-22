@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func TestBuildGitIdentityBlock(t *testing.T) {
@@ -21,6 +24,25 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 	got := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "")
 	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: @alice-gh") || !strings.Contains(got, "Issue: MUL-10855") {
 		t.Fatalf("unexpected bot git identity block:\n%s", got)
+	}
+	if strings.Contains(got, "MULTICA_GH_PATH") {
+		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)
+	}
+	proxy := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedProxy)
+	if !strings.Contains(proxy, `"$MULTICA_GH_PATH"`) || !strings.Contains(proxy, `"$MULTICA_CLI_PATH" gh`) || !strings.Contains(proxy, "fall back to local `gh` on personal local runtimes") {
+		t.Fatalf("managed proxy git identity block missing proxy entrypoints or fallback guidance:\n%s", proxy)
+	}
+	relay := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedRelay)
+	if !strings.Contains(relay, `"$MULTICA_GH_PATH"`) || !strings.Contains(relay, `"$MULTICA_CLI_PATH" gh`) {
+		t.Fatalf("managed relay git identity block missing managed gh entrypoints:\n%s", relay)
+	}
+	custom := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthCustomEnv)
+	if strings.Contains(custom, "MULTICA_GH_PATH") || !strings.Contains(custom, "configured environment credentials") {
+		t.Fatalf("custom_env git identity block mismatch:\n%s", custom)
+	}
+	unavail := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthUnavailable)
+	if strings.Contains(unavail, "MULTICA_GH_PATH") || !strings.Contains(unavail, "unavailable") {
+		t.Fatalf("unavailable git identity block mismatch:\n%s", unavail)
 	}
 	autopilot := execenv.BuildGitIdentityBlock("bot", "QA-Bot", "", "", "MUL-42", "Nightly Triage")
 	if !strings.Contains(autopilot, "Triggered by Autopilot: Nightly Triage") {
@@ -76,6 +98,85 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 	d.gitCredentialHandler().ServeHTTP(recNonGH, reqNonGH)
 	if recNonGH.Code != http.StatusNoContent {
 		t.Fatalf("non-github status = %d, want 204", recNonGH.Code)
+	}
+}
+
+// A pooled provider process has no MULTICA_TOKEN of its own: the token of the
+// running task is only in the file MULTICA_TASK_ENV_FILE points at.
+func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_pooled_push"})
+	}))
+	defer server.Close()
+	d := newTestDaemonForHealth(t, server.URL)
+	d.registerActiveRepoCheckoutTask("mat_current", activeRepoCheckoutTask{WorkspaceID: "ws-1", TaskID: "task-2"})
+	credSrv := httptest.NewServer(d.gitCredentialHandler())
+	defer credSrv.Close()
+
+	runGit := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	source := t.TempDir()
+	runGit("init", "-q", source)
+	runGit("-C", source, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+	cache := repocache.New(t.TempDir(), discardLogger())
+	if err := cache.Sync("ws-1", []repocache.RepoInfo{{URL: source}}); err != nil {
+		t.Fatal(err)
+	}
+	wt, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     source,
+		WorkDir:     t.TempDir(),
+		AgentName:   "Emacs",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+		GitIdentity: &repocache.GitIdentityConfig{
+			AuthorName:          "Emacs (Multica)",
+			AuthorEmail:         "1+multica[bot]@users.noreply.github.com",
+			RemoteHTTPSURL:      "https://github.com/acme/demo.git",
+			CredentialHelperURL: credSrv.URL,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	envFile := filepath.Join(t.TempDir(), "task env.json")
+	credential := func(staleToken string) string {
+		cmd := exec.Command("git", "-C", wt.Path, "credential", "fill")
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=",
+			"MULTICA_TOKEN="+staleToken, agent.TaskEnvFileEnv+"="+envFile)
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=acme/demo.git\n\n")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+
+	if err := agent.WriteTaskEnvFile(envFile, map[string]string{"MULTICA_TOKEN": "mat_current", "MULTICA_TASK_ID": "task-2"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, staleToken := range []string{"", "mat_earlier_task"} {
+		if out := credential(staleToken); !strings.Contains(out, "password=ghs_pooled_push") {
+			t.Fatalf("MULTICA_TOKEN=%q: expected the running task's credential, got:\n%s", staleToken, out)
+		}
+	}
+
+	// Between tasks the file is cleared, so git gets nothing.
+	if err := agent.ClearTaskEnvFile(envFile); err != nil {
+		t.Fatal(err)
+	}
+	if out := credential("mat_current"); strings.Contains(out, "password=") {
+		t.Fatalf("expected no credential while no task is running, got:\n%s", out)
+	}
+
+	// A missing file fails closed too, instead of falling back to the environment.
+	if err := os.Remove(envFile); err != nil {
+		t.Fatal(err)
+	}
+	if out := credential("mat_current"); strings.Contains(out, "password=") {
+		t.Fatalf("expected no credential when the task env file is missing, got:\n%s", out)
 	}
 }
 

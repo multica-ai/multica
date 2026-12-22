@@ -13,7 +13,19 @@ export function workspaceWakeupSummariesOptions(workspaceId: string) {
     queryKey: ["issue-wakeup-summaries", workspaceId],
     queryFn: () => api.listIssueWakeupSummaries(),
     enabled: !!workspaceId,
-    staleTime: 10_000,
+    // Matches the issue surface's fallback poll. Every card and sidebar row
+    // observes this key; with a shorter staleTime, each row a virtualized
+    // list mounts while scrolling would refetch it.
+    staleTime: 60_000,
+  });
+}
+
+export function workspaceWaitingSummariesOptions(workspaceId: string) {
+  return queryOptions({
+    queryKey: ["issue-waiting-summaries", workspaceId],
+    queryFn: () => api.listIssueWaitingSummaries(),
+    enabled: !!workspaceId,
+    staleTime: 60_000,
   });
 }
 
@@ -57,6 +69,7 @@ export function useUpdateIssueSystemWakeup(workspaceId: string, issueId: string)
       Promise.all([
         client.invalidateQueries({ queryKey: issueSystemWakeupsOptions(workspaceId, issueId).queryKey }),
         client.invalidateQueries({ queryKey: ["workspace-wakeups", workspaceId] }),
+        client.invalidateQueries({ queryKey: workspaceWaitingSummariesOptions(workspaceId).queryKey }),
         // The workspace default counts the issues that set their own rule.
         client.invalidateQueries({ queryKey: workspaceSystemWakeupsOptions(workspaceId).queryKey }),
       ]),
@@ -83,6 +96,7 @@ export function useUpdateWorkspaceSystemWakeup(workspaceId: string) {
         client.invalidateQueries({ queryKey: workspaceSystemWakeupsOptions(workspaceId).queryKey }),
         client.invalidateQueries({ queryKey: ["issue-system-wakeups", workspaceId] }),
         client.invalidateQueries({ queryKey: ["workspace-wakeups", workspaceId] }),
+        client.invalidateQueries({ queryKey: workspaceWaitingSummariesOptions(workspaceId).queryKey }),
       ]),
   });
 }
@@ -112,6 +126,7 @@ function invalidateIssueWakeups(client: ReturnType<typeof useQueryClient>, works
     client.invalidateQueries({ queryKey: ["workspace-wakeups", workspaceId] }),
     client.invalidateQueries({ queryKey: issueWakeupsOptions(workspaceId, issueId).queryKey }),
     client.invalidateQueries({ queryKey: workspaceWakeupSummariesOptions(workspaceId).queryKey }),
+    client.invalidateQueries({ queryKey: workspaceWaitingSummariesOptions(workspaceId).queryKey }),
     client.invalidateQueries({ queryKey: pausedWakeupsOptions(workspaceId).queryKey }),
     client.invalidateQueries({ queryKey: ["issue-wakeup-runs", workspaceId, issueId] }),
     client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) }),
@@ -226,6 +241,9 @@ export function useDisableWorkspaceWakeups(workspaceId: string) {
         client.invalidateQueries({ queryKey: ["issue-wakeups", workspaceId] }),
         client.invalidateQueries({
           queryKey: ["issue-wakeup-summaries", workspaceId],
+        }),
+        client.invalidateQueries({
+          queryKey: ["issue-waiting-summaries", workspaceId],
         }),
         client.invalidateQueries({ queryKey: ["issue-wakeup-paused", workspaceId] }),
         ...Array.from(new Set(rows.map((r) => r.issue_id))).map((id) =>

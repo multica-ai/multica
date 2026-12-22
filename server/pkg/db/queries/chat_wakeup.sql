@@ -79,8 +79,8 @@ WHERE w.workspace_id = @workspace_id
 ORDER BY (w.status = 'active') DESC, w.created_at DESC
 LIMIT 100;
 
--- name: ListDueChatWakeupIDs :many
-SELECT id FROM chat_wakeup
+-- name: ListDueChatWakeups :many
+SELECT id, updated_at FROM chat_wakeup
 WHERE status = 'active' AND next_eval_at <= now()
 ORDER BY next_eval_at ASC
 LIMIT @row_limit;
@@ -98,7 +98,7 @@ UPDATE chat_wakeup
 SET next_eval_at = @next_eval_at,
     last_error = sqlc.narg(last_error),
     updated_at = now()
-WHERE id = @id AND status = 'active';
+WHERE id = @id AND status = 'active' AND updated_at = @expected_updated_at;
 
 -- name: RecordChatWakeupFire :one
 -- One turn was started for this wakeup. A one-shot wakeup ends here; a check
@@ -137,6 +137,18 @@ SET status = @status,
 WHERE id = @id AND status = 'active'
 RETURNING *;
 
+-- name: FailChatWakeup :one
+-- A decision can fail after the row lock is released. Only end the version
+-- that was evaluated, even if a newer version is still active.
+UPDATE chat_wakeup
+SET status = 'failed',
+    end_reason = @end_reason,
+    ended_at = now(),
+    last_error = @last_error,
+    updated_at = now()
+WHERE id = @id AND status = 'active' AND updated_at = @updated_at
+RETURNING *;
+
 -- name: UpdateChatWakeupConfig :one
 UPDATE chat_wakeup
 SET title = @title,
@@ -158,7 +170,21 @@ SET last_check_note = @note,
     last_checked_at = now(),
     last_checkin_task_id = @task_id,
     updated_at = now()
-WHERE id = @id AND kind = 'check'
+WHERE id = @id AND kind = 'check' AND status = 'active'
+  AND last_task_id = @expected_last_task_id
+RETURNING *;
+
+-- name: LockActiveChatWakeupsForSession :many
+SELECT * FROM chat_wakeup
+WHERE chat_session_id = $1 AND status = 'active'
+ORDER BY id
+FOR UPDATE;
+
+-- name: ReassignChatWakeupAgent :one
+UPDATE chat_wakeup
+SET agent_id = @agent_id,
+    updated_at = now()
+WHERE id = @id AND status = 'active'
 RETURNING *;
 
 -- name: EndActiveChatWakeupsForSession :many
@@ -181,15 +207,22 @@ SET status = 'cancelled',
 WHERE workspace_id = @workspace_id AND requester_id = @requester_id AND status = 'active';
 
 -- name: GetChatWakeupInputForTask :one
--- The hidden wakeup row a turn was started for, if any. $1 is the task's input
--- owner (chat_input_task_id), so an auto-retry finds its root's row.
+-- The hidden wakeup or project check-in row a turn was started for, if any.
+-- $1 is the task's input owner (chat_input_task_id), so an auto-retry finds
+-- its root's row.
 SELECT * FROM chat_message
-WHERE task_id = $1 AND role = 'user' AND message_kind = 'wakeup'
+WHERE task_id = $1 AND role = 'user' AND message_kind IN ('wakeup', 'project_checkin')
 LIMIT 1;
 
 -- name: DeleteChatWakeupInput :exec
 DELETE FROM chat_message
-WHERE id = $1 AND message_kind = 'wakeup';
+WHERE id = $1 AND message_kind IN ('wakeup', 'project_checkin');
+
+-- name: DeleteHiddenSystemChatInputsForTask :exec
+DELETE FROM chat_message
+WHERE task_id = $1
+  AND role = 'user'
+  AND message_kind IN ('wakeup', 'project_checkin', 'project_kickoff');
 
 -- name: GetChatWakeupTaskStatus :one
 -- The status of a wakeup turn, following its auto-retries: they share the
