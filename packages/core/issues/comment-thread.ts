@@ -36,6 +36,7 @@ export function commentToTimelineEntry(c: Comment): TimelineEntry {
     question_answer_comment_id: c.question_answer_comment_id,
     question_dismissed: c.question_dismissed,
     reply_actions: c.reply_actions,
+    reply_actions_text: c.reply_actions_text,
   };
 }
 

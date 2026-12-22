@@ -82,6 +82,8 @@ export type CommentReplyAction =
 /** Built-in reply action fields shared by comments and timeline entries. Server-set only. */
 export interface CommentReplyActionFields {
   reply_actions?: CommentReplyAction[] | null;
+  /** Original prose before fallback action summary is appended to `content`. */
+  reply_actions_text?: string | null;
 }
 
 export interface Comment extends AgentQuestionFields, CommentReplyActionFields {

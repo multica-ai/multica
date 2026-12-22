@@ -102,9 +102,136 @@ func TestCommentReplyActionsRejectInvalidTargets(t *testing.T) {
 		{"type": replyaction.TypeSetStatus, "status": "nonexistent_status_key"},
 	}).Want(http.StatusBadRequest)
 
-	// Valid assign & priority accepted.
+	// Valid assign & priority accepted, with readable fallback summary in content
+	// and original prose preserved in reply_actions_text.
+	var created CommentResponse
 	postRaw([]map[string]any{
 		{"type": replyaction.TypeAssign, "assignee_type": "member", "assignee_id": testUserID},
 		{"type": replyaction.TypeSetPriority, "priority": "high"},
-	}).Want(http.StatusCreated)
+	}).Want(http.StatusCreated).JSON(&created)
+	if created.ReplyActionsText == nil || *created.ReplyActionsText != "Body" {
+		t.Fatalf("expected reply_actions_text = %q, got %v", "Body", created.ReplyActionsText)
+	}
+	if !strings.Contains(created.Content, "Body") || !strings.Contains(created.Content, "Set priority to High") {
+		t.Fatalf("expected readable fallback summary in content, got %q", created.Content)
+	}
+}
+
+func TestCommentReplyActionsPrivateDuplicateFilteringAndRevocation(t *testing.T) {
+	pp := newPrivateProjectFixture(t)
+
+	// Attach a running agent task on the public issue owned by testUserID
+	// (who is a member of the private project, so creating the action succeeds).
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, pp.publicIssue)
+	// Point the running task's issue_id at pp.publicIssue and create a trigger comment there.
+	triggerID := dbfx.Comment(t, pp.publicIssue, "trigger comment")
+	dbfx.Exec(t, `UPDATE agent_task_queue SET issue_id = $1, trigger_comment_id = $2 WHERE id = $3`, pp.publicIssue, triggerID, f.taskID)
+
+	mixed := postAgentComment(t, pp.publicIssue, f.agentID, f.taskID, map[string]any{
+		"content":   "Ready.",
+		"parent_id": triggerID,
+		"reply_actions": []map[string]any{
+			{"type": replyaction.TypeMarkDuplicate, "duplicate_of_issue_id": pp.secretIssue},
+			{"type": replyaction.TypeSetPriority, "priority": "high"},
+		},
+	})
+	dupOnly := postAgentComment(t, pp.publicIssue, f.agentID, f.taskID, map[string]any{
+		"content":   "Dup only.",
+		"parent_id": triggerID,
+		"reply_actions": []map[string]any{
+			{"type": replyaction.TypeMarkDuplicate, "duplicate_of_issue_id": pp.secretIssue},
+		},
+	})
+
+	var mixedActions []replyaction.Action
+	if err := json.Unmarshal(mixed.ReplyActions, &mixedActions); err != nil || len(mixedActions) != 2 {
+		t.Fatalf("expected 2 actions on mixed response, got %s (%v)", mixed.ReplyActions, err)
+	}
+	secretIdentifier := mixedActions[0].DuplicateOfIdentifier
+	if secretIdentifier == "" {
+		t.Fatalf("expected hydrated secret identifier on mixed action")
+	}
+
+	assertReaderView := func(label, userID string, canSeeSecret bool) {
+		t.Helper()
+
+		// 1. ListComments
+		var comments []CommentResponse
+		listReq := withURLParam(asUser(newRequest(http.MethodGet, "/api/issues/"+pp.publicIssue+"/comments", nil), userID), "id", pp.publicIssue)
+		testutil.Call(t, testHandler.ListComments, listReq).Want(http.StatusOK).JSON(&comments)
+		byID := map[string]CommentResponse{}
+		for _, c := range comments {
+			byID[c.ID] = c
+		}
+
+		// 2. ListTimeline
+		var timeline []TimelineEntry
+		tlReq := withURLParam(asUser(newRequest(http.MethodGet, "/api/issues/"+pp.publicIssue+"/timeline", nil), userID), "id", pp.publicIssue)
+		testutil.Call(t, testHandler.ListTimeline, tlReq).Want(http.StatusOK).JSON(&timeline)
+		tlByID := map[string]TimelineEntry{}
+		for _, e := range timeline {
+			tlByID[e.ID] = e
+		}
+
+		// 3. GetIssueComment (mixed + dupOnly)
+		var gotMixed, gotDupOnly CommentResponse
+		getMixedReq := withURLParams(asUser(newRequest(http.MethodGet, "/api/issues/"+pp.publicIssue+"/comments/"+mixed.ID, nil), userID), "id", pp.publicIssue, "commentId", mixed.ID)
+		testutil.Call(t, testHandler.GetIssueComment, getMixedReq).Want(http.StatusOK).JSON(&gotMixed)
+		getDupReq := withURLParams(asUser(newRequest(http.MethodGet, "/api/issues/"+pp.publicIssue+"/comments/"+dupOnly.ID, nil), userID), "id", pp.publicIssue, "commentId", dupOnly.ID)
+		testutil.Call(t, testHandler.GetIssueComment, getDupReq).Want(http.StatusOK).JSON(&gotDupOnly)
+
+		checkComment := func(surface string, c CommentResponse, wantDupOnly bool) {
+			raw, _ := json.Marshal(c)
+			hasSecret := strings.Contains(string(raw), pp.secretIssue) || strings.Contains(string(raw), secretIdentifier)
+			if hasSecret != canSeeSecret {
+				t.Errorf("%s [%s]: secret visibility=%v, want %v; payload=%s", label, surface, hasSecret, canSeeSecret, raw)
+			}
+			if wantDupOnly {
+				if !canSeeSecret {
+					if len(c.ReplyActions) != 0 || c.ReplyActionsText != nil || c.Content != "Dup only." {
+						t.Errorf("%s [%s]: expected stripped dup-only comment, got actions=%s text=%v content=%q", label, surface, c.ReplyActions, c.ReplyActionsText, c.Content)
+					}
+				} else if c.ReplyActionsText == nil || *c.ReplyActionsText != "Dup only." || !strings.Contains(c.Content, secretIdentifier) {
+					t.Errorf("%s [%s]: expected fallback with identifier for authorized reader, got text=%v content=%q", label, surface, c.ReplyActionsText, c.Content)
+				}
+				return
+			}
+			if !strings.Contains(c.Content, "Set priority to High") {
+				t.Errorf("%s [%s]: mixed comment missing priority fallback: %q", label, surface, c.Content)
+			}
+			if c.ReplyActionsText == nil || *c.ReplyActionsText != "Ready." {
+				t.Errorf("%s [%s]: mixed comment missing reply_actions_text: %v", label, surface, c.ReplyActionsText)
+			}
+		}
+
+		checkComment("ListComments/mixed", byID[mixed.ID], false)
+		checkComment("ListComments/dupOnly", byID[dupOnly.ID], true)
+		checkComment("GetIssueComment/mixed", gotMixed, false)
+		checkComment("GetIssueComment/dupOnly", gotDupOnly, true)
+
+		for name, entry := range map[string]TimelineEntry{"mixed": tlByID[mixed.ID], "dupOnly": tlByID[dupOnly.ID]} {
+			raw, _ := json.Marshal(entry)
+			hasSecret := strings.Contains(string(raw), pp.secretIssue) || strings.Contains(string(raw), secretIdentifier)
+			if hasSecret != canSeeSecret {
+				t.Errorf("%s [ListTimeline/%s]: secret visibility=%v, want %v; payload=%s", label, name, hasSecret, canSeeSecret, raw)
+			}
+			if name == "dupOnly" && !canSeeSecret && (len(entry.ReplyActions) != 0 || entry.ReplyActionsText != nil || entry.Content == nil || *entry.Content != "Dup only.") {
+				t.Errorf("%s [ListTimeline/dupOnly]: expected stripped comment, got %s", label, raw)
+			}
+			if name == "mixed" && (entry.ReplyActionsText == nil || *entry.ReplyActionsText != "Ready." || entry.Content == nil || !strings.Contains(*entry.Content, "Set priority to High")) {
+				t.Errorf("%s [ListTimeline/mixed]: unexpected fallback/text: %s", label, raw)
+			}
+		}
+	}
+
+	// Authorized insider sees the duplicate target everywhere.
+	assertReaderView("insider-before-revoke", pp.insider, true)
+	// Unauthorized outsider and outside admin never see the private target.
+	assertReaderView("outsider", pp.outsider, false)
+	assertReaderView("outsideAdmin", pp.outsideAdmin, false)
+
+	// Revoke insider's private-project membership: private target must disappear.
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, pp.projectID, pp.insider)
+	assertReaderView("insider-after-revoke", pp.insider, false)
 }

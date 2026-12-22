@@ -693,6 +693,7 @@ describe("TimelineEntriesSchema", () => {
           { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
           { type: "future_action_v2", payload: { x: 1 } },
         ],
+        reply_actions_text: "Ready.",
       },
       { ...base, id: "ra-bad", reply_actions: "not-an-array" },
     ]);
@@ -700,6 +701,7 @@ describe("TimelineEntriesSchema", () => {
       { type: "set_status", status: "done" },
       { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
     ]);
+    expect(parsed[0]?.reply_actions_text).toBe("Ready.");
     expect(parsed[1]?.reply_actions).toBeUndefined();
   });
 

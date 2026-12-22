@@ -70,6 +70,7 @@ vi.mock("sonner", () => ({
 }));
 
 import { CommentReplyActions } from "./comment-reply-actions";
+import { commentVisibleText } from "./agent-question-card";
 
 const ISSUE_ID = "issue-1";
 
@@ -270,5 +271,21 @@ describe("CommentReplyActions", () => {
       baseEntry({ deleted_at: "2026-12-22T01:00:00Z" }),
     );
     expect(deletedContainer.firstChild).toBeNull();
+  });
+
+  it("uses reply_actions_text for modern clients so fallback summary is not duplicated", () => {
+    const withFallback = baseEntry({
+      content: "Ready.\n\n**Suggested actions**\n- Set priority to High",
+      reply_actions_text: "Ready.",
+      reply_actions: [{ type: "set_priority", priority: "high" }],
+    });
+    expect(commentVisibleText(withFallback)).toBe("Ready.");
+
+    const withoutActions = baseEntry({
+      content: "Plain comment.",
+      reply_actions: undefined,
+      reply_actions_text: undefined,
+    });
+    expect(commentVisibleText(withoutActions)).toBe("Plain comment.");
   });
 });

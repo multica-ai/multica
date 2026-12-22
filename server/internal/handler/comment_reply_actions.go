@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/replyaction"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -150,4 +151,122 @@ func (h *Handler) checkReplyActionWorkflowStatus(w http.ResponseWriter, r *http.
 		return false
 	}
 	return true
+}
+
+// resolveVisibleReplyActionIssues batch-checks every mark_duplicate target
+// referenced by rawPayloads against the current reader's private-project
+// access. It fails closed: any deleted target, unparseable UUID, or lookup
+// error is treated as not visible so private issue IDs never leak.
+func (h *Handler) resolveVisibleReplyActionIssues(r *http.Request, workspaceID string, rawPayloads [][]byte) func(issueID string) bool {
+	var ids []pgtype.UUID
+	seen := map[string]bool{}
+	for _, raw := range rawPayloads {
+		for _, idStr := range replyaction.DuplicateIssueIDs(raw) {
+			if seen[idStr] {
+				continue
+			}
+			seen[idStr] = true
+			if parsed, err := util.ParseUUID(idStr); err == nil {
+				ids = append(ids, parsed)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return func(string) bool { return true }
+	}
+	hidden, err := h.hiddenProjects(r, workspaceID)
+	if err != nil {
+		slog.Warn("reply_actions: resolve project access failed; hiding duplicate actions", append(logger.RequestAttrs(r), "error", err)...)
+		return func(string) bool { return false }
+	}
+	rows, err := h.Queries.ListIssueProjectIDs(r.Context(), ids)
+	if err != nil {
+		slog.Warn("reply_actions: load duplicate targets failed; hiding duplicate actions", append(logger.RequestAttrs(r), "error", err)...)
+		return func(string) bool { return false }
+	}
+	visible := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if hidden.CanSeeProject(row.ProjectID) {
+			visible[uuidToString(row.ID)] = true
+		}
+	}
+	return func(issueID string) bool { return visible[issueID] }
+}
+
+// decorateCommentReplyActions filters reply_actions by the current reader's
+// visibility and appends a readable Markdown fallback summary to Content (while
+// preserving the original prose in ReplyActionsText so new clients avoid
+// duplicating the summary above interactive buttons).
+func (h *Handler) decorateCommentReplyActions(r *http.Request, workspaceID string, responses []CommentResponse) {
+	var rawPayloads [][]byte
+	for i := range responses {
+		if len(responses[i].ReplyActions) > 0 {
+			rawPayloads = append(rawPayloads, responses[i].ReplyActions)
+		}
+	}
+	if len(rawPayloads) == 0 {
+		return
+	}
+	keepIssue := h.resolveVisibleReplyActionIssues(r, workspaceID, rawPayloads)
+	for i := range responses {
+		if len(responses[i].ReplyActions) == 0 {
+			continue
+		}
+		visible, encoded, _ := replyaction.FilterActions(responses[i].ReplyActions, keepIssue)
+		if len(visible) == 0 {
+			responses[i].ReplyActions = nil
+			responses[i].ReplyActionsText = nil
+			continue
+		}
+		responses[i].ReplyActions = encoded
+		if len(responses[i].Question) == 0 {
+			rawText := responses[i].Content
+			responses[i].ReplyActionsText = &rawText
+			responses[i].Content = replyaction.RenderFallback(rawText, visible)
+		}
+	}
+}
+
+// decorateCommentReplyAction is the single-response convenience wrapper around
+// decorateCommentReplyActions.
+func (h *Handler) decorateCommentReplyAction(r *http.Request, workspaceID string, resp *CommentResponse) {
+	if len(resp.ReplyActions) == 0 {
+		return
+	}
+	slice := []CommentResponse{*resp}
+	h.decorateCommentReplyActions(r, workspaceID, slice)
+	*resp = slice[0]
+}
+
+// decorateTimelineReplyActions applies the same reader-scoped visibility filter
+// and Markdown fallback summary to timeline entries.
+func (h *Handler) decorateTimelineReplyActions(r *http.Request, workspaceID string, entries []TimelineEntry) {
+	var rawPayloads [][]byte
+	for i := range entries {
+		if len(entries[i].ReplyActions) > 0 {
+			rawPayloads = append(rawPayloads, entries[i].ReplyActions)
+		}
+	}
+	if len(rawPayloads) == 0 {
+		return
+	}
+	keepIssue := h.resolveVisibleReplyActionIssues(r, workspaceID, rawPayloads)
+	for i := range entries {
+		if len(entries[i].ReplyActions) == 0 {
+			continue
+		}
+		visible, encoded, _ := replyaction.FilterActions(entries[i].ReplyActions, keepIssue)
+		if len(visible) == 0 {
+			entries[i].ReplyActions = nil
+			entries[i].ReplyActionsText = nil
+			continue
+		}
+		entries[i].ReplyActions = encoded
+		if len(entries[i].Question) == 0 && entries[i].Content != nil {
+			rawText := *entries[i].Content
+			entries[i].ReplyActionsText = &rawText
+			rendered := replyaction.RenderFallback(rawText, visible)
+			entries[i].Content = &rendered
+		}
+	}
 }

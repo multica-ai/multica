@@ -98,7 +98,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { CommentBodyContent, isOpenQuestion } from "./agent-question-card";
+import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
 
@@ -1277,7 +1277,7 @@ function CommentRow({
         <>
           <CollapsibleCommentBody
             commentId={entry.id}
-            content={entry.content ?? ""}
+            content={commentVisibleText(entry)}
             hasDraftAnnotations={hasDraftAnnotations}
             exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
             onOverflowChange={setIsFoldableBody}
@@ -1289,7 +1289,7 @@ function CommentRow({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
-          <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", REPLY_BODY_INSET)} />
+          <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
           <CommentReplyActions
             issueId={issueId}
             entry={entry}
@@ -2164,7 +2164,7 @@ function CommentCardImpl({
               <>
                 <CollapsibleCommentBody
                   commentId={entry.id}
-                  content={entry.content ?? ""}
+                  content={commentVisibleText(entry)}
                   hasDraftAnnotations={rootHasDraftAnnotations}
                   exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
                   onOverflowChange={setIsRootFoldableBody}
@@ -2176,7 +2176,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
-                <AttachmentList attachments={entry.attachments} content={entry.content} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
+                <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
                 <CommentReplyActions
                   issueId={issueId}
                   entry={entry}
