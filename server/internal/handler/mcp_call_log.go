@@ -187,6 +187,18 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 		beforeID = id
 	}
 
+	// A comment_id filter only matches comments the reader can see.
+	if commentID != "" {
+		visible, ok := h.mcpCallLogCommentVisible(w, r, wsID, commentID)
+		if !ok {
+			return
+		}
+		if !visible {
+			writeJSON(w, http.StatusOK, ListMCPCallLogsResponse{Logs: []MCPCallLogResponse{}, Clients: []string{}, CanViewWorkspace: canViewWorkspace})
+			return
+		}
+	}
+
 	wsUUID := parseUUID(wsID)
 	var filterUserUUID pgtype.UUID
 	if scope == "me" {
@@ -219,6 +231,10 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 	logs := make([]MCPCallLogResponse, len(rows))
 	for i, row := range rows {
 		logs[i] = mcpCallLogToResponse(row)
+	}
+	// Hide targets the reader cannot see.
+	if !h.redactHiddenMCPCallLogTargets(w, r, wsID, rows, logs) {
+		return
 	}
 
 	var nextCursor string

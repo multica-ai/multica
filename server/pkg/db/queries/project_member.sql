@@ -233,3 +233,9 @@ JOIN project_member pm ON pm.project_id = p.id
 WHERE pm.workspace_id = sqlc.arg('workspace_id')
   AND pm.user_id = sqlc.arg('user_id')
   AND p.lead_type = 'agent' AND p.lead_id IS NOT NULL;
+
+-- name: ListIssueProjectIDsInWorkspace :many
+-- ListIssueProjectIDs limited to one workspace: ids from other workspaces
+-- (or deleted issues) are absent from the result.
+SELECT id, project_id FROM issue
+WHERE workspace_id = sqlc.arg('workspace_id') AND id = ANY(sqlc.arg('ids')::uuid[]);
