@@ -936,8 +936,8 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
     expect(todoCheckboxSlot).toHaveClass(
       "pointer-events-none",
       "[@media(hover:hover)]:group-hover/header:pointer-events-auto",
-      "focus-within:pointer-events-auto",
     );
+    expect(todoCheckboxSlot).not.toHaveClass("focus-within:pointer-events-auto");
     expect(todoCheckbox).not.toBeNull();
     expect(todoCheckbox).toHaveClass(
       "opacity-0",
@@ -1055,11 +1055,26 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
       expect(groupCheckbox).toHaveClass("opacity-100");
 
       // Toggling again deselects the whole group and restores resting state.
+      // Even while focus stays on the checkbox (as happens after a touch tap),
+      // the slot stays pointer-events-none so tapping the reappeared caret
+      // collapses the group instead of re-selecting all issues.
       await user.keyboard(" ");
       expect(
         container.querySelectorAll('[data-slot="issue-list-row"][data-selected="true"]'),
       ).toHaveLength(0);
+      expect(document.activeElement).toBe(groupCheckbox);
       expect(checkboxSlot).toHaveClass("pointer-events-none");
+      expect(checkboxSlot).not.toHaveClass("focus-within:pointer-events-auto");
+
+      const caret = container.querySelector<SVGElement>(
+        '[data-status="todo"] [data-slot="issue-group-caret"]',
+      );
+      expect(caret).not.toBeNull();
+      await user.click(caret!);
+      expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
+      expect(
+        container.querySelectorAll('[data-slot="issue-list-row"][data-selected="true"]'),
+      ).toHaveLength(0);
     },
   );
 });

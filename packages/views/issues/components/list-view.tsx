@@ -1003,16 +1003,17 @@ function StatusAccordionItem({
           }`}
         >
           {/* Left Track 1 (16px): group select-all checkbox sits over the caret
-              slot ONLY while visible (active selection, fine-pointer hover, or
-              keyboard focus) so tapping the caret on touch or on a collapsed
-              group always hits AccordionTrigger instead of an invisible checkbox. */}
+              slot ONLY while pointer-visible (active selection or fine-pointer
+              hover) so tapping the caret on touch — including right after
+              deselecting while the checkbox still holds focus — always hits
+              AccordionTrigger. Keyboard Space/Enter works without pointer-events. */}
           {canSelectGroup && (
             <div
               data-slot="issue-group-checkbox-slot"
               className={`absolute left-[var(--issue-row-padding-x,0.625rem)] top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center ${
                 someSelected
                   ? "pointer-events-auto"
-                  : "pointer-events-none [@media(hover:hover)]:group-hover/header:pointer-events-auto focus-within:pointer-events-auto"
+                  : "pointer-events-none [@media(hover:hover)]:group-hover/header:pointer-events-auto"
               }`}
             >
               <Checkbox
