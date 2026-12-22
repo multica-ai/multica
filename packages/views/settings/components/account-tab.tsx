@@ -185,8 +185,7 @@ export function AccountTab() {
             aria-invalid={descriptionTooLong}
             className="resize-y bg-surface shadow-surface"
           />
-          <div className="mt-1.5 flex items-center justify-between text-caption text-muted-foreground">
-            <span>{t(($) => $.layout.scope.account)}</span>
+          <div className="mt-1.5 flex items-center justify-end text-caption text-muted-foreground">
             <span
               className={
                 descriptionTooLong

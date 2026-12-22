@@ -81,10 +81,10 @@ export function ChannelsTab() {
               className="flex flex-wrap items-center gap-3 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
               <IntegrationChannelIcon channel={id} />
-              <span className="w-24 shrink-0 text-body font-medium">
+              <span className="min-w-24 shrink-0 text-body font-medium">
                 {t(($) => $[id].section_title)}
               </span>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2.5 gap-y-1 text-right">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"
@@ -112,6 +112,10 @@ export function ChannelsTab() {
                       <span className="max-w-32 truncate">{agent.name}</span>
                     </AppLink>
                   ))
+                ) : !query.data?.configured && isAdmin ? (
+                  <span className="text-caption text-muted-foreground">
+                    {t(($) => $.channels.unavailable)}
+                  </span>
                 ) : (
                   <span className="text-caption text-muted-foreground">
                     {t(($) => $.channels.disconnected)}
@@ -132,12 +136,13 @@ export function ChannelsTab() {
                     </Button>
                   </span>
                 ))}
-                {!query.isPending &&
+                {(connectedAgents.length > 0 || orphaned.length > 0) &&
+                !query.isPending &&
                 !query.isError &&
                 !query.data?.configured &&
                 isAdmin ? (
                   <span className="text-caption text-muted-foreground">
-                    {t(($) => $.channels.unavailable)}
+                    · {t(($) => $.channels.unavailable)}
                   </span>
                 ) : null}
               </div>

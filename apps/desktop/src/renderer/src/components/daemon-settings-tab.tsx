@@ -274,7 +274,7 @@ export function DaemonSettingsTab() {
                 : t(($) => $.desktop.daemon.cli_missing)
           }
         >
-          {cliInstalled === false && (
+          {cliInstalled === false ? (
             <Button
               variant="outline"
               size="sm"
@@ -286,8 +286,14 @@ export function DaemonSettingsTab() {
             >
               {t(($) => $.desktop.daemon.installation_guide)}
             </Button>
+          ) : cliInstalled === true ? (
+            <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-success/10 px-2.5 text-caption font-medium text-success">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+              {t(($) => $.appearance.store.installed)}
+            </span>
+          ) : (
+            <span />
           )}
-          {cliInstalled !== false && <span />}
         </SettingsRow>
       </SettingsCard>
 

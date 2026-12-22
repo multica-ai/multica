@@ -8,10 +8,10 @@ export type {
   ExtraSettingsTab,
 } from "./components";
 export {
+  SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
   SettingsInfoNote,
   SettingsInsetBlock,
-  SettingsOptionTile,
   SettingsRow,
   SettingsSaveState,
   SettingsSection,

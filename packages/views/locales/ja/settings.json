@@ -929,7 +929,7 @@
     },
     "usage_count": "{{count}} 件で使用",
     "loading": "ラベルを読み込み中...",
-    "empty": "{{scope}} ラベルはまだありません",
+    "empty": "ラベルはまだありません",
     "no_results": "一致するラベルがありません",
     "save_failed": "ラベルを保存できませんでした",
     "actions": {

@@ -364,6 +364,7 @@ export function StorageSettingsTab() {
 
                 <Button
                   size="sm"
+                  variant={safeReclaimable > 0 ? "default" : "outline"}
                   onClick={() => void handleOpenCleanupDialog()}
                   disabled={loading || cleaning || isDaemonOffline}
                 >

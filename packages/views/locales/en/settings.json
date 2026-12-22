@@ -938,7 +938,7 @@
     },
     "usage_count": "{{count}} used",
     "loading": "Loading labels...",
-    "empty": "No {{scope}} labels yet",
+    "empty": "No labels yet",
     "no_results": "No matching labels",
     "save_failed": "Couldn't save label",
     "actions": {
@@ -1070,7 +1070,7 @@
   },
   "notifications": {
     "title": "Inbox",
-    "description": "Choose which events reach the Inbox in the Work sidebar. A turned-off event creates no notification, and turning it back on doesn't bring back what you missed.",
+    "description": "Choose which events reach your Inbox.",
     "categories": {
       "direct": "About you",
       "issues": "Issues you subscribe to",
@@ -1079,7 +1079,7 @@
     },
     "others_issues": {
       "label": "Other people's issues",
-      "description": "Issues assigned to someone else or their agent that you follow because you created, commented on, or were mentioned in them. Key updates include @mentions, replies in threads you joined, and—when Status changes is on—statuses that need attention (In Review, Blocked, Done).",
+      "description": "@mentions, replies in threads you joined, and statuses that need attention.",
       "key_updates": "Key updates only",
       "all": "All activity"
     },
@@ -1226,7 +1226,7 @@
     "toast_logo_failed": "Failed to upload workspace logo",
     "name_label": "Name",
     "description_label": "Description",
-    "description_placeholder": "What does this workspace focus on?",
+    "description_placeholder": "What this workspace is for",
     "context_label": "Agent context",
     "context_placeholder": "Background information and context for AI agents working in this workspace",
     "slug_label": "Slug",
@@ -1288,7 +1288,7 @@
     "disconnect_confirm_description": "Disconnect {{login}} from this workspace? Updates for this account will stop. Existing PR records and links are kept; other connections are unaffected.",
     "disconnect_confirm_cancel": "Cancel",
     "disconnect_confirm_action": "Disconnect",
-    "not_configured": "GitHub integration is not configured for this deployment. Operators must set",
+    "not_configured": "GitHub integration is not configured for this deployment.",
     "not_configured_and": "and",
     "contact_admin_to_connect": "GitHub is not connected for this workspace. Ask an admin or owner to set up the GitHub App.",
     "connected_by": "Connected by {{name}}",
@@ -1318,7 +1318,7 @@
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
     },
-    "feature_co_author_bot_description": "In Managed Bot mode, this applies only to non-managed repositories (unconnected repos or self-hosted Git). Connected GitHub repos attribute the human triggerer from Settings → Profile independently.",
+    "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
     "permissions_update_needed": "Permissions update needed",
     "permissions_update_action": "Update permissions",
     "permissions_missing_workflows": "Missing CI workflow permission; approve on GitHub so agents can update CI config",
@@ -2465,7 +2465,7 @@
     "model_hint": "Models run on this computer. Download one, or switch between the ones you have.",
     "engine_unavailable": "On-device transcription isn't available for this computer.",
     "enabled": {
-      "title": "Voice input",
+      "title": "Enable voice input",
       "hint": "Show the mic in chat, comments and replies, and turn on the voice shortcut."
     },
     "input_title": "Input",

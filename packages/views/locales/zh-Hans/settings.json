@@ -929,7 +929,7 @@
     },
     "usage_count": "已使用 {{count}} 次",
     "loading": "正在加载标签...",
-    "empty": "暂无 {{scope}} 标签",
+    "empty": "暂无标签",
     "no_results": "没有匹配的标签",
     "save_failed": "无法保存标签",
     "actions": {
@@ -1060,7 +1060,7 @@
   },
   "notifications": {
     "title": "收件箱",
-    "description": "决定哪些动态会进入\"工作\"侧边栏的收件箱。关闭后不再产生这类通知，重新打开也找不回关闭期间的通知。",
+    "description": "选择哪些动态会进入收件箱。",
     "categories": {
       "direct": "与你直接相关",
       "issues": "你订阅的任务",
@@ -1069,7 +1069,7 @@
     },
     "others_issues": {
       "label": "别人的任务",
-      "description": "分配给他人或他人智能体、你仅因创建、评论或被 @ 而订阅的任务。关键更新包括 @你、你参与讨论的新回复，以及（开启状态变更时）审核中、已阻塞、已完成等需要人工关注的状态。",
+      "description": "@你、参与讨论的新回复，以及审核中、已阻塞、已完成等关键状态。",
       "key_updates": "仅关键更新",
       "all": "全部动态"
     },
@@ -1278,7 +1278,7 @@
     "disconnect_confirm_description": "要从此工作区断开 {{login}} 吗？此账号的更新将停止，已有 PR 记录与关联会保留，其他连接不受影响。",
     "disconnect_confirm_cancel": "取消",
     "disconnect_confirm_action": "断开",
-    "not_configured": "当前部署没有配置 GitHub 集成。运维需要设置",
+    "not_configured": "当前部署尚未配置 GitHub 集成。",
     "not_configured_and": "和",
     "contact_admin_to_connect": "当前工作区尚未连接 GitHub。请让管理员或所有者完成 GitHub App 的配置。",
     "connected_by": "由 {{name}} 连接",
@@ -1308,7 +1308,7 @@
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
       "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
     },
-    "feature_co_author_bot_description": "托管 Bot 模式下，此开关仅作用于非托管仓库（未连接 GitHub App 或自托管 Git）；已连接 GitHub 仓库独立使用成员在设置 → 个人资料中配置的触发者身份。",
+    "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
     "permissions_update_action": "前往授权",
     "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",
@@ -2442,7 +2442,7 @@
     "model_hint": "模型在这台电脑上运行。下载一个，或在已下载的模型之间切换。",
     "engine_unavailable": "这台电脑暂不支持本地语音转写。",
     "enabled": {
-      "title": "语音输入",
+      "title": "启用语音输入",
       "hint": "在对话、评论和回复中显示麦克风按钮，并启用语音快捷键。"
     },
     "input_title": "输入",

@@ -938,7 +938,7 @@
     },
     "usage_count": "{{count}} usos",
     "loading": "Cargando etiquetas...",
-    "empty": "Aún no hay etiquetas de {{scope}}",
+    "empty": "Aún no hay etiquetas",
     "no_results": "Ninguna etiqueta coincide",
     "save_failed": "No se ha podido guardar la etiqueta",
     "actions": {

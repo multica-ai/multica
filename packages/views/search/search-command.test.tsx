@@ -2843,6 +2843,11 @@ describe("SearchCommand", () => {
       await user.clear(zhInput);
       await user.type(zhInput, "kuaijiejian");
       expect(renderedValues()).toContain("setting:shortcuts");
+
+      // English keywords also find localized settings entries in non-English locales.
+      await user.clear(zhInput);
+      await user.type(zhInput, "shortcut");
+      expect(renderedValues()).toContain("setting:shortcuts");
     });
   });
 });

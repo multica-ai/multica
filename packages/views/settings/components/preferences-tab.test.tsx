@@ -351,12 +351,12 @@ describe("PreferencesTab — Comments & chat", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    const sticky = screen.getByRole("checkbox", { name: /Pin comment bar to bottom/ });
+    const sticky = screen.getByRole("switch", { name: "Pin comment bar to bottom" });
     expect(sticky).toHaveAttribute("aria-checked", "true");
     await user.click(sticky);
     expect(useCommentComposerStore.getState().sticky).toBe(false);
 
-    const autoFold = screen.getByRole("checkbox", { name: /Auto-fold long comments/ });
+    const autoFold = screen.getByRole("switch", { name: "Auto-fold long comments" });
     expect(autoFold).toHaveAttribute("aria-checked", "false");
     await user.click(autoFold);
     expect(useCommentComposerStore.getState().autoFoldLongComments).toBe(true);

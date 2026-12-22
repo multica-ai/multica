@@ -938,7 +938,7 @@
     },
     "usage_count": "{{count}} utilisations",
     "loading": "Chargement des étiquettes...",
-    "empty": "Aucune étiquette {{scope}} pour l'instant",
+    "empty": "Aucune étiquette pour le moment",
     "no_results": "Aucune étiquette correspondante",
     "save_failed": "Impossible d'enregistrer l'étiquette",
     "actions": {

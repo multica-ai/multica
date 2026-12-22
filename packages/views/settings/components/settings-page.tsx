@@ -1,14 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
 import { Lock, Search, X } from "@multica/ui/icons";
-import { prefersReducedMotion, useReducedMotion } from "@multica/core/appearance";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { isImeComposing } from "@multica/core/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { movedAppsHref, resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { AppLink, useNavigation } from "../../navigation";
@@ -128,7 +126,6 @@ export function SettingsPage({
   extraDeviceTabs = EMPTY_EXTRA_DEVICE_TABS,
 }: SettingsPageProps = {}) {
   const { t } = useT("settings");
-  const reduceMotion = useReducedMotion();
   const workspace = useCurrentWorkspace();
   const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
   const isMember = role === "member";
@@ -245,7 +242,7 @@ export function SettingsPage({
           data-active={isActive ? "true" : "false"}
           aria-current={isActive ? "page" : undefined}
           className={cn(
-            "flex min-h-8 items-center gap-2.5 rounded-nav-item px-2.5 py-1.5 text-label transition-[background-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
+            "flex min-h-7 items-center gap-2.5 rounded-nav-item px-2.5 py-1 text-label transition-[background-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
             isActive
               ? "bg-surface font-medium text-foreground shadow-surface ring-1 ring-surface-border"
               : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
@@ -386,7 +383,7 @@ export function SettingsPage({
             placeholder={t(($) => $.page.search)}
             aria-label={t(($) => $.page.search)}
             aria-controls={query ? "settings-search-results" : undefined}
-            className="h-8 w-full rounded-lg border border-surface-border bg-surface pl-8 pr-7 text-label shadow-surface outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-transparent bg-muted/65 pl-8 pr-7 text-label outline-none transition-[background-color,border-color] duration-150 ease-ui-out placeholder:text-muted-foreground/80 hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <TooltipHint label={t(($) => $.page.search_clear)}>
@@ -412,7 +409,7 @@ export function SettingsPage({
               <div
                 key={group.key}
                 className={cn(
-                  groupIndex > 0 && "mt-4 border-t border-surface-border pt-3.5",
+                  groupIndex > 0 && "mt-4 border-t border-surface-border pt-4",
                 )}
               >
                 {group.subgroups.map((subgroup, subgroupIndex) => {
@@ -426,11 +423,11 @@ export function SettingsPage({
                     <section
                       key={id}
                       aria-labelledby={id}
-                      className={cn(subgroupIndex > 0 && "mt-3")}
+                      className={cn(subgroupIndex > 0 && "mt-3.5")}
                     >
                       <div
                         className={cn(
-                          "flex h-6 min-w-0 items-center px-2.5",
+                          "mb-1 flex h-5 min-w-0 items-center px-2.5",
                           isWorkspaceHead ? "gap-2.5" : "gap-1.5",
                         )}
                       >
@@ -461,7 +458,7 @@ export function SettingsPage({
                           {headingLabel}
                         </h2>
                       </div>
-                      <ul className="mt-0.5 space-y-0.5">{subgroup.entries.map(navItem)}</ul>
+                      <ul className="space-y-px">{subgroup.entries.map(navItem)}</ul>
                     </section>
                   );
                 })}
@@ -526,20 +523,11 @@ export function SettingsPage({
             }}
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
-            <motion.div
-              initial={reduceMotion ? false : { opacity: 0, y: 3 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                reduceMotion
-                  ? { duration: 0 }
-                  : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
-              }
-              className="mx-auto w-full max-w-(--settings-column) px-4 pb-12 pt-3 sm:px-6 md:px-10 md:pb-14 md:pt-4"
-            >
+            <div className="mx-auto w-full max-w-(--settings-column) px-4 pb-12 pt-3 sm:px-6 md:px-10 md:pb-14 md:pt-4">
               {roleLoading && active.scopeKey === "workspace"
                 ? null
                 : renderTabContent(active.value, extraDeviceTabs)}
-            </motion.div>
+            </div>
           </div>
         </SettingsHeaderContext.Provider>
       </div>

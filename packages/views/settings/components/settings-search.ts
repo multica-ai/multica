@@ -13,6 +13,11 @@ export interface SettingsSearchEntry {
   integration?: string;
   title: string;
   description?: string;
+  /**
+   * Canonical English titles and common aliases so users in any UI language
+   * can still find settings by English keywords while seeing localized results.
+   */
+  keywords?: readonly string[];
 }
 
 export interface SettingsSearchResult extends SettingsSearchEntry {
@@ -56,10 +61,13 @@ export function searchSettings(
     const key = `${entry.tab}#${entry.anchor ?? ""}#${entry.integration ?? ""}`;
     if (seen.has(key)) continue;
     const inTitle = entry.title.toLocaleLowerCase().includes(needle);
+    const inKeywords =
+      !inTitle &&
+      !!entry.keywords?.some((kw) => kw.toLocaleLowerCase().includes(needle));
     const inDescription =
       !!entry.description &&
       entry.description.toLocaleLowerCase().includes(needle);
-    if (!inTitle && !inDescription) continue;
+    if (!inTitle && !inKeywords && !inDescription) continue;
     seen.add(key);
     const result: SettingsSearchResult = {
       ...entry,
@@ -69,7 +77,7 @@ export function searchSettings(
           : entry.description
         : undefined,
     };
-    (inTitle ? titleHits : descriptionHits).push(result);
+    (inTitle || inKeywords ? titleHits : descriptionHits).push(result);
   }
   return [...titleHits, ...descriptionHits];
 }

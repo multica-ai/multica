@@ -929,7 +929,7 @@
     },
     "usage_count": "已使用 {{count}} 次",
     "loading": "正在載入標籤...",
-    "empty": "暫無 {{scope}} 標籤",
+    "empty": "尚無標籤",
     "no_results": "沒有匹配的標籤",
     "save_failed": "無法儲存標籤",
     "actions": {

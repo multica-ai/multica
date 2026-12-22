@@ -174,14 +174,19 @@ export function CodeTab() {
     </>
   ) : !configured ? (
     <>
-      {t(($) => $.github.not_configured)}{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_SLUG</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_ID</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_SECRET</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_ID</code>{" "}
-      {t(($) => $.github.not_configured_and)}{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_PRIVATE_KEY</code>
+      <details className="group">
+        <summary className="cursor-pointer list-none text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
+          <span>{t(($) => $.github.not_configured)}</span>
+        </summary>
+        <span className="mt-1.5 flex flex-wrap gap-1">
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_SLUG</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_ID</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_SECRET</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_ID</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_PRIVATE_KEY</code>
+        </span>
+      </details>
       {pausedNote}
     </>
   ) : (

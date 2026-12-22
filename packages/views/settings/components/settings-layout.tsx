@@ -335,69 +335,9 @@ export function SettingsInfoNote({
   );
 }
 
-/**
- * Compact checkable card tile for a small group of related boolean toggles
- * (rendered in a 3-column grid on desktop, stacking cleanly on narrow widths).
- */
-export function SettingsOptionTile({
-  icon: Icon,
-  label,
-  description,
-  checked,
-  onCheckedChange,
-  anchor,
-  disabled,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  description?: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  anchor?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-      {...(anchor ? { [SETTINGS_ANCHOR_ATTR]: anchor } : {})}
-      className={cn(
-        "group flex scroll-mt-6 flex-col rounded-card border border-surface-border bg-surface px-3.5 pb-3.5 pt-3 text-left shadow-surface transition-[border-color,box-shadow,background-color] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none [@media(hover:hover)]:hover:border-foreground/15 data-[flash=true]:bg-surface-selected disabled:cursor-not-allowed disabled:opacity-50",
-        checked && "border-foreground/15",
-      )}
-    >
-      <span className="mb-2.5 flex items-center justify-between">
-        <Icon
-          aria-hidden="true"
-          className={cn(
-            "size-4 transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
-            checked ? "text-foreground" : "text-muted-foreground",
-          )}
-        />
-        <span
-          aria-hidden="true"
-          className={cn(
-            "flex size-4 items-center justify-center rounded-sm transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
-            checked
-              ? "bg-primary text-primary-foreground"
-              : "border border-input bg-background",
-          )}
-        >
-          {checked ? <Check className="size-2.5" /> : null}
-        </span>
-      </span>
-      <span className="text-label font-medium leading-5 text-foreground">{label}</span>
-      {description ? (
-        <span className="mt-0.5 text-caption leading-4 text-muted-foreground">
-          {description}
-        </span>
-      ) : null}
-    </button>
-  );
-}
+/** Recessed search input styling shared across settings pages so search fields read as inputs, not raised buttons. */
+export const SETTINGS_SEARCH_INPUT_CLASS =
+  "border-transparent bg-muted/65 shadow-none placeholder:text-muted-foreground/80 hover:bg-muted/85 focus-visible:border-ring focus-visible:bg-surface focus-visible:ring-1 focus-visible:ring-ring";
 
 /**
  * Width tiers for the control column. Within a card, every text-entry

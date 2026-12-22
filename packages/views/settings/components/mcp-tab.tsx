@@ -207,31 +207,28 @@ export function McpTab() {
       title={t(($) => $.page.tabs.mcp)}
       description={t(($) => $.mcp.description)}
       scope="workspace"
+      actions={
+        canManage ? (
+          <Button
+            size="sm"
+            disabled={renamePending}
+            onClick={() => {
+              cancelRename();
+              setEditingServer(null);
+              setEditorOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            {t(($) => $.mcp.add_server)}
+          </Button>
+        ) : undefined
+      }
     >
       {!canManage && !currentMember.isLoading ? (
         <SettingsReadOnlyNotice wsId={wsId} />
       ) : null}
       <ToolSourcesOverview />
-      <SettingsSection
-        title={t(($) => $.mcp.servers_title)}
-        description={t(($) => $.mcp.write_only_note)}
-        action={
-          canManage ? (
-            <Button
-              size="sm"
-              disabled={renamePending}
-              onClick={() => {
-                cancelRename();
-                setEditingServer(null);
-                setEditorOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              {t(($) => $.mcp.add_server)}
-            </Button>
-          ) : null
-        }
-      >
+      <SettingsSection title={t(($) => $.mcp.servers_title)}>
         <SettingsCard>
           {serversQuery.isLoading ? (
             <div className="flex items-center justify-center py-8 text-muted-foreground">

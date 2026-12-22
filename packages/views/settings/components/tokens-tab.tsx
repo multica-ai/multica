@@ -455,27 +455,12 @@ export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const content = (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SettingsSection description={t(($) => $.tokens.security_note)} anchor="tokens">
-        <Collapsible>
-          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1.5 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <ChevronRight
-              aria-hidden="true"
-              className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
-            />
-            <span>{t(($) => $.tokens.usage_help)}</span>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <p className="pb-1 pl-5 text-caption text-muted-foreground">
-              {t(($) => $.tokens.description)}
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-
-        <Card>
-          <CardContent className="space-y-3">
+        <Card className="py-0 shadow-surface">
+          <CardContent className="space-y-2.5 px-4 py-3.5">
             <form
-              className="grid gap-3 sm:grid-cols-[1fr_120px_auto]"
+              className="grid gap-2.5 sm:grid-cols-[1fr_120px_auto]"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleCreateToken();
@@ -508,10 +493,24 @@ export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
                   ))}
                 </SelectContent>
               </Select>
-              <Button type="submit" disabled={tokenCreating || !tokenName.trim()}>
+              <Button type="submit" size="sm" className="h-8" disabled={tokenCreating || !tokenName.trim()}>
                 {tokenCreating ? t(($) => $.tokens.creating) : t(($) => $.tokens.create)}
               </Button>
             </form>
+            <Collapsible>
+              <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                />
+                <span>{t(($) => $.tokens.usage_help)}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <p className="pt-1.5 pl-4 text-caption text-muted-foreground">
+                  {t(($) => $.tokens.description)}
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
           </CardContent>
         </Card>
 

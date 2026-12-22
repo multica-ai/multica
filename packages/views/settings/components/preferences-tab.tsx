@@ -10,9 +10,6 @@ import {
   Flag,
   Folder,
   Globe,
-  MessageSquare,
-  MessagesSquare,
-  Sparkles,
   Tag,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -65,7 +62,6 @@ import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
   SettingsCard,
-  SettingsOptionTile,
   SettingsRow,
   SettingsSection,
   SettingsTab,
@@ -122,8 +118,10 @@ export function PreferencesTab() {
       <SettingsSection title={t(($) => $.preferences.comments_title)} anchor="comments">
         <SettingsCard>
           <CommentImageLayoutRow />
+          <AutoFoldAgentHandoffsRow />
+          <AutoFoldLongCommentsRow />
+          <StickyCommentBarRow />
         </SettingsCard>
-        <CommentBehaviorTiles />
       </SettingsSection>
 
       <SettingsSection
@@ -240,46 +238,66 @@ function CommentImageLayoutRow() {
   );
 }
 
-function CommentBehaviorTiles() {
+function AutoFoldAgentHandoffsRow() {
   const { t } = useT("settings");
-  const autoFoldHandoffs = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
-  const setAutoFoldHandoffs = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
-  const autoFoldLong = useCommentComposerStore((s) => s.autoFoldLongComments);
-  const setAutoFoldLong = useCommentComposerStore((s) => s.setAutoFoldLongComments);
-  const sticky = useCommentComposerStore((s) => s.sticky);
-  const toggleSticky = useCommentComposerStore((s) => s.toggleSticky);
+  const enabled = useCommentComposerStore((s) => s.autoFoldAgentHandoffs);
+  const setEnabled = useCommentComposerStore((s) => s.setAutoFoldAgentHandoffs);
+  const label = t(($) => $.preferences.auto_fold_agent_handoffs.title);
 
   return (
-    <div
-      role="group"
-      aria-label={t(($) => $.preferences.comments_title)}
-      className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+    <SettingsRow
+      anchor="auto-fold-agent-handoffs"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_agent_handoffs.short_hint)}
     >
-      <SettingsOptionTile
-        anchor="auto-fold-agent-handoffs"
-        icon={MessagesSquare}
-        label={t(($) => $.preferences.auto_fold_agent_handoffs.title)}
-        description={t(($) => $.preferences.auto_fold_agent_handoffs.short_hint)}
-        checked={autoFoldHandoffs}
-        onCheckedChange={setAutoFoldHandoffs}
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
       />
-      <SettingsOptionTile
-        anchor="auto-fold-comments"
-        icon={MessageSquare}
-        label={t(($) => $.preferences.auto_fold_comments.title)}
-        description={t(($) => $.preferences.auto_fold_comments.short_hint)}
-        checked={autoFoldLong}
-        onCheckedChange={setAutoFoldLong}
+    </SettingsRow>
+  );
+}
+
+function AutoFoldLongCommentsRow() {
+  const { t } = useT("settings");
+  const enabled = useCommentComposerStore((s) => s.autoFoldLongComments);
+  const setEnabled = useCommentComposerStore((s) => s.setAutoFoldLongComments);
+  const label = t(($) => $.preferences.auto_fold_comments.title);
+
+  return (
+    <SettingsRow
+      anchor="auto-fold-comments"
+      label={label}
+      description={t(($) => $.preferences.auto_fold_comments.short_hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
       />
-      <SettingsOptionTile
-        anchor="sticky-comment-bar"
-        icon={Sparkles}
-        label={t(($) => $.preferences.sticky_comment_bar.title)}
-        description={t(($) => $.preferences.sticky_comment_bar.short_hint)}
+    </SettingsRow>
+  );
+}
+
+function StickyCommentBarRow() {
+  const { t } = useT("settings");
+  const sticky = useCommentComposerStore((s) => s.sticky);
+  const toggleSticky = useCommentComposerStore((s) => s.toggleSticky);
+  const label = t(($) => $.preferences.sticky_comment_bar.title);
+
+  return (
+    <SettingsRow
+      anchor="sticky-comment-bar"
+      label={label}
+      description={t(($) => $.preferences.sticky_comment_bar.short_hint)}
+    >
+      <Switch
         checked={sticky}
         onCheckedChange={() => toggleSticky()}
+        aria-label={label}
       />
-    </div>
+    </SettingsRow>
   );
 }
 

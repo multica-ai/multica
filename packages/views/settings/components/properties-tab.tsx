@@ -78,7 +78,7 @@ import {
   PropertyIconPicker,
 } from "../../common/property-icon";
 import { useLocale, useT } from "../../i18n";
-import { SettingsReadOnlyNotice, SettingsTab } from "./settings-layout";
+import { SETTINGS_SEARCH_INPUT_CLASS, SettingsReadOnlyNotice, SettingsTab } from "./settings-layout";
 import { CatalogHeader, CatalogRow, CatalogRows, CatalogTable } from "./catalog-table";
 import { cn } from "@multica/ui/lib/utils";
 import { paletteColor } from "@multica/core/appearance";
@@ -146,21 +146,21 @@ export function PropertiesTab({ embedded = false }: { embedded?: boolean } = {})
       {currentMember && !canManage ? <SettingsReadOnlyNotice wsId={wsId} /> : null}
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm">
+          <div className="relative min-w-0 flex-1 sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t(($) => $.properties.search_placeholder)}
-              className="pl-9"
+              className={cn("pl-9", SETTINGS_SEARCH_INPUT_CLASS)}
             />
           </div>
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <label className="flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground">
               <Switch checked={showArchived} onCheckedChange={setShowArchived} />
               {t(($) => $.properties.show_archived)}
             </label>
-            <span className="text-caption tabular-nums text-muted-foreground">
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
               {t(($) => $.properties.limit_hint, {
                 count: activeCount,
                 max: MAX_ACTIVE_PROPERTIES,
@@ -168,7 +168,8 @@ export function PropertiesTab({ embedded = false }: { embedded?: boolean } = {})
             </span>
             {canManage && (
               <Button
-                className="gap-2"
+                size="sm"
+                className="shrink-0 gap-1.5 whitespace-nowrap"
                 onClick={() => setCreateOpen(true)}
                 disabled={activeCount >= MAX_ACTIVE_PROPERTIES}
               >
