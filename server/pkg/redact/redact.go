@@ -17,8 +17,10 @@ import (
 // the whole match when there is none, and placeholder (replacement when empty)
 // replaces that span. literals (case-sensitive) and foldLiteral (ASCII
 // case-insensitive) skip the regex when no required substring is present.
+// proseRe, when set, replaces re in Prose.
 type secretPattern struct {
 	re          *regexp.Regexp
+	proseRe     *regexp.Regexp
 	replacement string
 	rule        string
 	placeholder string
@@ -153,15 +155,20 @@ var patterns = []secretPattern{
 		replacement: "[REDACTED JWT]",
 	},
 
-	// Generic "Bearer <token>" in output
+	// Generic "Bearer <token>" in output. It runs before the rules below so a
+	// known token inside an opaque one does not split it. Prose wants 20
+	// characters on the same line, so "a Bearer token" stays readable.
 	{
 		re:          regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b`),
+		proseRe:     regexp.MustCompile(`(?i)\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}=*`),
 		replacement: "Bearer [REDACTED]",
 	},
 
-	// Connection strings with embedded passwords
+	// Connection strings with embedded passwords, with or without a user name
+	// (rediss://:password@host). A password may contain "/", but not "?" or "#"
+	// after it: postgres://localhost:5432/app?email=a@example.com has none.
 	{
-		re:          regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?://[^:\s]+:(?P<secret>[^@\s]+)@`),
+		re:          regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:/\s]*:(?P<secret>[^@/\s]+(?:/[^@?#\s]*)?|/[^@?#\s]*)@`),
 		replacement: "[REDACTED CONNECTION STRING]@",
 		rule:        RuleConnectionPassword,
 		placeholder: "[REDACTED PASSWORD]",
@@ -521,6 +528,10 @@ func Mask(m Match) string {
 	return prefix + "••••••••" + string(rest[len(rest)-4:])
 }
 
+// credentialNames are the variable names, or endings of names, whose value is
+// masked whatever it looks like.
+const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN`
+
 // The generic rule runs last so specific rules can label credentials first.
 // Keep this in sync with packages/core/security/redact-secrets.ts: transcripts
 // may pass through both implementations.
@@ -529,7 +540,7 @@ func Mask(m Match) string {
 // its exact case: a looser match such as `\[REDACTED[^\]]*\]` would pass
 // `PASSWORD=[REDACTED hunter2]` through untouched.
 var credentialAssignment = regexp.MustCompile(
-	`(?i)(\b[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*)` +
+	`(?i)(\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*)` +
 		`(?:(["']?)(?-i:(` + Marker + `))(\S*)|\S+)`,
 )
 
@@ -634,14 +645,35 @@ func redactValue(v any, depth int) any {
 // running the agent. Transcript visibility is an authorization concern and is
 // handled at that layer, not by string replacement here.
 func Text(s string) string {
-	return redactText(s, 0)
+	return redactText(s, 0, false)
 }
 
-func redactText(s string, depth int) string {
+func redactText(s string, depth int, prose bool) string {
 	for _, p := range patterns {
-		s = p.re.ReplaceAllString(s, p.replacement)
+		re := p.re
+		if prose && p.proseRe != nil {
+			re = p.proseRe
+		}
+		s = re.ReplaceAllString(s, p.replacement)
 	}
-	s = credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
+	if prose {
+		s = maskProseAssignments(s)
+	} else {
+		s = maskAssignments(s)
+	}
+	if depth >= maxBase64Depth {
+		return s
+	}
+	return base64Run.ReplaceAllStringFunc(s, func(run string) string {
+		if base64HidesSecret(run, depth, prose) {
+			return base64Placeholder
+		}
+		return run
+	})
+}
+
+func maskAssignments(s string) string {
+	return credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
 		parts := credentialAssignment.FindStringSubmatch(match)
 		assignment, quote, marker, suffix := parts[1], parts[2], parts[3], parts[4]
 		// Preserve a complete marker only when it is the whole value.
@@ -649,15 +681,6 @@ func redactText(s string, depth int) string {
 			return match
 		}
 		return assignment + "[REDACTED CREDENTIAL]"
-	})
-	if depth >= maxBase64Depth {
-		return s
-	}
-	return base64Run.ReplaceAllStringFunc(s, func(run string) string {
-		if base64HidesSecret(run, depth) {
-			return base64Placeholder
-		}
-		return run
 	})
 }
 
@@ -691,7 +714,7 @@ var (
 	base64URLAlphabet = strings.NewReplacer("-", "+", "_", "/")
 )
 
-func base64HidesSecret(run string, depth int) bool {
+func base64HidesSecret(run string, depth int, prose bool) bool {
 	compact := strings.TrimRight(base64LineBreaks.Replace(run), "=")
 	if len(compact) < minBase64Run || len(compact) > maxBase64Run || !mixedCase(compact) {
 		return false
@@ -707,7 +730,7 @@ func base64HidesSecret(run string, depth int) bool {
 		if err != nil {
 			continue
 		}
-		if textHidesSecret(decoded, depth) {
+		if textHidesSecret(decoded, depth, prose) {
 			return true
 		}
 	}
@@ -738,7 +761,7 @@ const minBase64Text = 12
 // lines swallowed with it decode to junk bytes around the real text, so the
 // junk splits the stretches rather than disqualifying the run; binary rarely
 // holds a stretch long enough to scan, and never one that matches a secret.
-func textHidesSecret(b []byte, depth int) bool {
+func textHidesSecret(b []byte, depth int, prose bool) bool {
 	start := 0
 	for i := 0; i <= len(b); {
 		size := 1
@@ -752,7 +775,7 @@ func textHidesSecret(b []byte, depth int) bool {
 		}
 		if i-start >= minBase64Text {
 			text := string(b[start:i])
-			if redactText(text, depth+1) != text {
+			if redactText(text, depth+1, prose) != text {
 				return true
 			}
 		}
