@@ -7,7 +7,7 @@
  * inline appear as standalone cards. Long-press actions highlight the target
  * without adding a border that would shift the layout.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
@@ -74,6 +74,8 @@ interface Props {
   /** Resolved availability — drives the StatusPill's "Offline" /
    *  "Reconnecting" stages. Pass `undefined` while loading. */
   availability?: AgentAvailability;
+  /** Optional custom empty state (e.g. Project Chat origin header & starters). */
+  emptyState?: ReactNode;
 }
 
 export function ChatMessageList({
@@ -88,6 +90,7 @@ export function ChatMessageList({
   liveTaskMessages,
   queuedMessages = [],
   availability,
+  emptyState,
 }: Props) {
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
@@ -134,6 +137,9 @@ export function ChatMessageList({
   }
 
   if (messages.length === 0) {
+    if (emptyState) {
+      return <>{emptyState}</>;
+    }
     // Empty new-chat state. Lives here (rather than the parent screen) so
     // the empty state and the rendered list share spacing/layout rules.
     return (
@@ -312,6 +318,16 @@ function MessageRow({
     (s) => s.selectingId === message.id,
   );
   const longPress = useChatMessageLongPress(message);
+
+  if (message.message_kind === "project_notice") {
+    return (
+      <View className="items-center px-6 py-1.5">
+        <Text className="text-xs text-muted-foreground text-center">
+          {message.content}
+        </Text>
+      </View>
+    );
+  }
 
   if (isFailure) {
     return (
