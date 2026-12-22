@@ -21,7 +21,8 @@
     "locked": "현재 요금제에 포함되지 않음",
     "plan": {
       "pro": "Pro",
-      "business": "Business"
+      "business": "Business",
+      "scale": "Scale"
     }
   },
   "kpi": {

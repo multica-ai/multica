@@ -439,6 +439,37 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutInjectsAuthoritativeWorkspaceAn
 	}
 }
 
+func TestCreateCloudWorkspaceSubscriptionCheckoutAllowsScale(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	proxy := &fakeCloudProxy{
+		enabled: true,
+		resp: &cloudclient.Response{
+			StatusCode: http.StatusCreated,
+			Body:       []byte(`{"url":"https://checkout.stripe.test/scale-session"}`),
+		},
+	}
+	useCloudProxy(t, proxy)
+
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{
+		"plan":            "scale",
+		"interval":        "year",
+		"idempotency_key": "checkout-scale-1",
+	}), "owner")
+	w := httptest.NewRecorder()
+	testHandler.CreateCloudWorkspaceSubscriptionCheckout(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var body cloudSubscriptionCheckoutUpstreamRequest
+	if err := json.Unmarshal(proxy.req.Body, &body); err != nil {
+		t.Fatalf("decode upstream body: %v", err)
+	}
+	if body.Plan != "scale" || body.Interval != "year" || body.WorkspaceID != testWorkspaceID {
+		t.Fatalf("upstream body = %+v", body)
+	}
+}
+
 // An upgrade started from a full invite dialog buys a seat for the invitation
 // it holds back (MUL-9488). The count is forwarded within bounds; a plain
 // checkout sends none.
@@ -708,6 +739,17 @@ func TestCloudWorkspacePlanChangePreviewForwardsOnlyTargetPlan(t *testing.T) {
 	if string(proxy.req.Body) != `{"plan":"business"}` {
 		t.Fatalf("upstream body=%s", proxy.req.Body)
 	}
+
+	proxy.called = false
+	proxy.resp = &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"target_plan":"scale"}`)}
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/plan-changes/preview", map[string]any{
+		"plan": "scale",
+	}), "owner")
+	w = httptest.NewRecorder()
+	testHandler.PreviewCloudWorkspaceSubscriptionPlanChange(w, req)
+	if w.Code != http.StatusOK || string(proxy.req.Body) != `{"plan":"scale"}` {
+		t.Fatalf("scale preview: status=%d body=%s upstream=%s", w.Code, w.Body.String(), proxy.req.Body)
+	}
 }
 
 func TestCloudWorkspacePlanChangeForwardsOnlyConfirmedQuote(t *testing.T) {
@@ -953,21 +995,21 @@ func TestCloudWorkspaceSubscriptionMutationsValidateLocally(t *testing.T) {
 			name:      "checkout missing plan",
 			path:      "/api/cloud-subscriptions/checkout-sessions",
 			body:      map[string]any{"interval": "month", "idempotency_key": "checkout-request-1"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.CreateCloudWorkspaceSubscriptionCheckout,
 		},
 		{
 			name:      "checkout cannot buy free",
 			path:      "/api/cloud-subscriptions/checkout-sessions",
 			body:      map[string]any{"plan": "free", "interval": "month", "idempotency_key": "checkout-request-1"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.CreateCloudWorkspaceSubscriptionCheckout,
 		},
 		{
 			name:      "plan change preview invalid plan",
 			path:      "/api/cloud-subscriptions/plan-changes/preview",
 			body:      map[string]any{"plan": "enterprise"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.PreviewCloudWorkspaceSubscriptionPlanChange,
 		},
 		{

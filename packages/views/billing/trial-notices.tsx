@@ -7,10 +7,15 @@ import { Bot, Hourglass, Lock, Sparkles, Users, X } from "@multica/ui/icons";
 import { autopilotQuotaUsageOptions } from "@multica/core/autopilots";
 import {
   hasSeenTrialNotice,
+  planMonthlyTotalMinorAmount,
+  planTotalMinorAmount,
+  recommendedFeaturedPlan,
   trialNoticeKey,
   useTrialNoticeStore,
   useWorkspaceTrial,
   workspaceFeaturesOptions,
+  workspaceSubscriptionPricesOptions,
+  workspaceSubscriptionSummaryOptions,
   type TrialNotice,
   type WorkspaceTrialView,
 } from "@multica/core/billing";
@@ -33,6 +38,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
+import { formatStripeMinorAmount } from "../settings/components/billing-format";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -119,7 +125,7 @@ export function WorkspaceTrialNotices() {
 function useOpenBilling() {
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
-  return () => navigation.push(`${paths.settings()}?tab=billing`);
+  return (query = "") => navigation.push(`${paths.settings()}?tab=billing${query}`);
 }
 
 function TrialReminderBanner({
@@ -288,6 +294,14 @@ function TrialEndedDialog({
     enabled: !seen,
     refetchOnMount: "always",
   });
+  const summaryQuery = useQuery({
+    ...workspaceSubscriptionSummaryOptions(wsId),
+    enabled: !seen,
+  });
+  const pricesQuery = useQuery({
+    ...workspaceSubscriptionPricesOptions(wsId),
+    enabled: !seen,
+  });
   const current = (query: { isPending: boolean; dataUpdatedAt: number }) =>
     !query.isPending && query.dataUpdatedAt >= settledAt;
   // Cloud has confirmed the downgrade; the details only add to it. A detail
@@ -314,6 +328,38 @@ function TrialEndedDialog({
   const usage = current(usageQuery) ? usageQuery.data : undefined;
   const autopilotEnforced =
     usage?.action === "enforce" && usage.limit !== null && usage.used !== null;
+
+  // Show actual headcount totals and recommend Scale when it beats Business
+  // (MUL-11754). Non-blocking: missing summary or prices fall back cleanly.
+  const humanMembers = summaryQuery.data?.humanMembers;
+  const prices = pricesQuery.data;
+  const formatYearlyPrice = (plan: "pro" | "business" | "scale", seats: number): string | null => {
+    const monthly = planMonthlyTotalMinorAmount(plan, prices, "year", seats);
+    const amt = monthly ?? planTotalMinorAmount(plan, prices, "year", seats);
+    if (!amt) return null;
+    const formatted = formatStripeMinorAmount(amt.amount, amt.currency, locale);
+    if (!formatted) return null;
+    return monthly
+      ? t(($) => $.workspace.upgrade.flat_price_year_monthly, { price: formatted })
+      : t(($) => $.workspace.upgrade.flat_price_year, { price: formatted });
+  };
+  const pricingRecommendation = (() => {
+    if (typeof humanMembers !== "number" || humanMembers <= 0 || !prices?.pro || !prices?.business) {
+      return null;
+    }
+    const recommended = recommendedFeaturedPlan(prices, "year", humanMembers);
+    const proPrice = formatYearlyPrice("pro", humanMembers);
+    const businessPrice = formatYearlyPrice("business", humanMembers);
+    const scalePrice = prices.scale ? formatYearlyPrice("scale", humanMembers) : null;
+    if (!proPrice || !businessPrice) return null;
+    return {
+      recommended,
+      members: t(($) => $.workspace.current.member_count, { count: humanMembers }),
+      proPrice,
+      businessPrice,
+      scalePrice,
+    };
+  })();
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : markSeen())}>
@@ -355,6 +401,45 @@ function TrialEndedDialog({
             </li>
           ) : null}
         </ul>
+        {pricingRecommendation ? (
+          pricingRecommendation.recommended === "scale" && pricingRecommendation.scalePrice ? (
+            <div
+              data-slot="trial-ended-scale-recommendation"
+              className="space-y-1 rounded-lg border border-brand/30 bg-brand/5 p-3 text-label tabular-nums"
+            >
+              <p className="font-semibold text-foreground">
+                {t(($) => $.trial.ended.scale_recommended_title, {
+                  members: pricingRecommendation.members,
+                  scalePrice: pricingRecommendation.scalePrice,
+                })}
+              </p>
+              <p className="text-muted-foreground">
+                {t(($) => $.trial.ended.scale_recommended_body, {
+                  members: pricingRecommendation.members,
+                  businessPrice: pricingRecommendation.businessPrice,
+                })}
+              </p>
+            </div>
+          ) : (
+            <p
+              data-slot="trial-ended-team-prices"
+              className="rounded-lg border border-surface-border bg-muted/35 px-3 py-2 text-caption text-muted-foreground tabular-nums"
+            >
+              {pricingRecommendation.scalePrice
+                ? t(($) => $.trial.ended.team_prices_summary_with_scale, {
+                    members: pricingRecommendation.members,
+                    businessPrice: pricingRecommendation.businessPrice,
+                    proPrice: pricingRecommendation.proPrice,
+                    scalePrice: pricingRecommendation.scalePrice,
+                  })
+                : t(($) => $.trial.ended.team_prices_summary, {
+                    members: pricingRecommendation.members,
+                    businessPrice: pricingRecommendation.businessPrice,
+                    proPrice: pricingRecommendation.proPrice,
+                  })}
+            </p>
+          )
+        ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={markSeen}>
             {t(($) => $.trial.ended.keep_free)}
@@ -362,10 +447,20 @@ function TrialEndedDialog({
           <Button
             onClick={() => {
               markSeen();
-              openBilling();
+              openBilling(
+                pricingRecommendation?.recommended === "scale"
+                  ? "&upgrade=scale&interval=year"
+                  : pricingRecommendation
+                    ? "&interval=year"
+                    : "",
+              );
             }}
           >
-            {t(($) => $.trial.ended.upgrade)}
+            {pricingRecommendation?.recommended === "scale"
+              ? t(($) => $.trial.ended.upgrade_to, {
+                  plan: t(($) => $.workspace.plan.scale),
+                })
+              : t(($) => $.trial.ended.upgrade)}
           </Button>
         </DialogFooter>
       </DialogContent>

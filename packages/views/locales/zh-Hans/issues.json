@@ -498,6 +498,7 @@
     "open": "预览",
     "click_key": "点击",
     "conversation_scope": "本对话的任务",
+    "issue_scope": "本单提及",
     "resize": "调整预览宽度"
   },
   "detail": {

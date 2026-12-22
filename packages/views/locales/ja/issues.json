@@ -498,6 +498,7 @@
     "open": "プレビュー",
     "click_key": "クリック",
     "conversation_scope": "このチャットのタスク",
+    "issue_scope": "このタスク内",
     "resize": "プレビューの幅を変更"
   },
   "detail": {

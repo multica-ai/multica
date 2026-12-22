@@ -162,7 +162,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 `issue comment add`가 시간 초과되거나 연결이 끊겨도 댓글은 이미 저장되었을 수 있습니다. 에이전트 실행 안에서는 같은 명령을 그대로 다시 실행해도 안전합니다. CLI가 실행, 태스크, 상위 댓글, 내용, `--steer` 및 `--steer-active` 설정, 첨부 파일 경로와 내용으로 멱등 키를 만들고, 서버는 저장된 댓글을 돌려줄 뿐 다시 게시하지 않습니다. 그 밖의 경우에는 시도할 때마다 같은 `--idempotency-key <key>`를 넘기면 같은 보호를 받습니다. 이전 버전 서버는 이 키를 무시합니다.
 
-사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--parent`는 `issue comment add`와 같습니다. 질문이 그 스레드에 대한 답글이므로 에이전트는 바로 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
+사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>

@@ -261,7 +261,7 @@ func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {
 // repeated boilerplate. Resumed turns with unchanged apps omit this block
 // entirely (see BuildConnectedAppsDeltaBlock). Returns "" when no app resolves.
 func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
-	entries, hasNotConnectedMCP, hasUnreachable, noGateway := formatConnectedAppEntries(apps)
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntries(apps)
 	if len(entries) == 0 {
 		return ""
 	}
@@ -273,7 +273,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	if hasUnreachable {
 		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
 	}
-	if hasNotConnectedMCP && !noGateway {
+	if hasNotConnected && !noGateway {
 		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	b.WriteString("\n")
@@ -331,7 +331,7 @@ func BuildConnectedAppsDeltaBlock(prev, cur []runtimeapps.ConnectedApp) string {
 		return ""
 	}
 
-	entries, hasNotConnectedMCP, hasUnreachable, noGateway := formatConnectedAppEntriesWithHints(changed, changedHints)
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntriesWithHints(changed, changedHints)
 	var b strings.Builder
 	b.WriteString("## Connected Apps\n\nUpdated: ")
 	var parts []string
@@ -346,7 +346,7 @@ func BuildConnectedAppsDeltaBlock(prev, cur []runtimeapps.ConnectedApp) string {
 	if hasUnreachable {
 		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
 	}
-	if hasNotConnectedMCP && !noGateway {
+	if hasNotConnected && !noGateway {
 		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	b.WriteString("\n")
@@ -407,11 +407,11 @@ func normalizedCLIDomains(raw []string) []string {
 	return slices.Compact(out)
 }
 
-func formatConnectedAppEntries(apps []runtimeapps.ConnectedApp) (entries []string, hasNotConnectedMCP, hasUnreachable, noGateway bool) {
+func formatConnectedAppEntries(apps []runtimeapps.ConnectedApp) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
 	return formatConnectedAppEntriesWithHints(apps, nil)
 }
 
-func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHints map[string]string) (entries []string, hasNotConnectedMCP, hasUnreachable, noGateway bool) {
+func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHints map[string]string) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
 	if len(apps) == 0 {
 		return nil, false, false, false
 	}
@@ -457,9 +457,10 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 		case "multica_cli":
 			switch {
 			case app.AccountStatus == "not_connected" && app.MCPUnavailable:
-				attrs = append(attrs, "not connected — ask triggerer to connect in Multica if needed")
+				attrs = append(attrs, "not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn")
 			case app.AccountStatus == "not_connected":
-				attrs = append(attrs, "not connected — call `apps_request_connection` on `multica_apps` if needed")
+				hasNotConnected = true
+				attrs = append(attrs, "not connected")
 			case app.CLIProxyUnavailable:
 				attrs = append(attrs, "CLI proxy unavailable — do not run raw `lark-cli` from `PATH`")
 			case app.CLIBinaryMissing:
@@ -469,7 +470,7 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 			}
 		case "multica", "multica_remote":
 			if app.AccountStatus == "not_connected" {
-				hasNotConnectedMCP = true
+				hasNotConnected = true
 				attrs = append(attrs, "not connected")
 			}
 			attrs = append(attrs, "MCP `"+serverName+"`")
@@ -483,7 +484,7 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 
 		entries = append(entries, fmt.Sprintf("%s (%s)", name, strings.Join(attrs, ", ")))
 	}
-	return entries, hasNotConnectedMCP, hasUnreachable, noGateway
+	return entries, hasNotConnected, hasUnreachable, noGateway
 }
 
 func sanitizeBriefCodeToken(s string) string {
@@ -930,7 +931,7 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
 		b.WriteString("  - Multiple issues (all of them, or the key subset you want first): `multica chat wakeup create --until-issues <id1>,<id2>,... --state ready --wake-on-blocked --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
 		b.WriteString("  - State briefly in your reply which issues you are waiting on and when you will report back. Skip creating a wakeup for low-priority or FYI issues that do not need follow-up.\n")
-		b.WriteString("- When woken by a `[PROJECT CHECK-IN]`, inspect only what changed, summarize actionable findings with clickable issue links, and propose next steps without batch-creating issues or overwriting Overview unasked. If nothing warrants interrupting the user, run `multica project checkin-silent <project-id> --note \"<reason>\"` and end without replying.\n")
+		b.WriteString("- When woken by a `[PROJECT CHECK-IN]`, follow the scope that turn gives: manual checks include unchanged issues when checking blockers, pending reviews and decisions, and stalled work; scheduled checks inspect only the changed issues and comments identified in that turn. Summarize actionable findings with clickable issue links and propose next steps; do not create issues or edit the Overview during either check. If nothing warrants interrupting the user, run `multica project checkin-silent <project-id> --note \"<reason>\"` and end without replying.\n")
 		b.WriteString("- To update the Project Overview without overwriting human edits, prefer targeted partial edits (`multica project edit-description <project-id> --old \"...\" --new \"...\"`) or propose the exact update in chat first.\n\n")
 	}
 }

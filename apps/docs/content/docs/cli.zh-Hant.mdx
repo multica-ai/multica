@@ -162,7 +162,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在智慧體執行中，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容、`--steer` 和 `--steer-active` 參數、附件路徑和檔案內容產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
-智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--parent` 的用法和 `issue comment add` 相同。提問就是這一輪在該討論裡的回覆：智能體隨即結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
+智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>

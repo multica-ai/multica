@@ -498,6 +498,7 @@
     "open": "미리보기",
     "click_key": "클릭",
     "conversation_scope": "이 채팅의 태스크",
+    "issue_scope": "이 태스크 내",
     "resize": "미리보기 너비 조절"
   },
   "detail": {
