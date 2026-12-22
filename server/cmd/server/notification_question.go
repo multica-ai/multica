@@ -2,8 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -11,21 +17,16 @@ import (
 )
 
 // agentQuestionInboxType is the action item an agent question (MUL-7067)
-// leaves for the person it is addressed to.
+// leaves for each person it is addressed to.
 const agentQuestionInboxType = "agent_question"
 
-// deliverAgentQuestion sends an agent question to the one member who should
-// answer it and returns that member's user id alongside whether an
-// agent_question inbox item was inserted. Keeping recipient identification
-// separate from insertion success ensures a question addressed to a departed
-// or ineligible member still stays directed instead of spilling into quiet
-// bystanders' inboxes (MUL-11687).
+// deliverAgentQuestion sends an agent question to each member who should answer
+// it. It returns those members and, separately, the ones an agent_question
+// inbox item was inserted for: a question addressed to a departed or ineligible
+// member still stays directed instead of spilling into quiet bystanders'
+// inboxes (MUL-11687).
 //
-// The recipient is whoever the agent is working for, in this order: the
-// member whose comment started the run (the question replies under it), the
-// run's originator, then the issue's member assignee, then its member
-// creator. One person gets the action item; everyone else subscribed sees the
-// comment as usual and can answer it too.
+// Everyone else subscribed sees the comment as usual and can answer it too.
 func deliverAgentQuestion(
 	ctx context.Context,
 	queries *db.Queries,
@@ -33,51 +34,81 @@ func deliverAgentQuestion(
 	e events.Event,
 	issueID, issueTitle, issueStatus, body string,
 	details []byte,
+	targeted map[string]bool,
 	parentID, sourceTaskID string,
-) (recipient string, delivered bool) {
-	recipient = agentQuestionRecipient(ctx, queries, e.WorkspaceID, issueID, parentID, sourceTaskID)
-	if recipient == "" {
-		return "", false
+) (recipients []string, delivered map[string]bool) {
+	recipients = agentQuestionRecipients(ctx, queries, e.WorkspaceID, issueID, targeted, parentID, sourceTaskID)
+	delivered = map[string]bool{}
+	for _, recipient := range recipients {
+		_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipient,
+			e.WorkspaceID, issueID, issueStatus, agentQuestionInboxType, "action_required", issueTitle, body,
+			details, nil))
+		if err != nil {
+			slog.Error("agent question inbox creation failed", "issue_id", issueID, "recipient_id", recipient, "error", err)
+			continue
+		}
+		if inserted {
+			delivered[recipient] = true
+		}
 	}
-	_, inserted, err := inbox.Deliver(ctx, queries, bus, issueNotification(e, "member", recipient,
-		e.WorkspaceID, issueID, issueStatus, agentQuestionInboxType, "action_required", issueTitle, body,
-		details, nil))
-	if err != nil {
-		slog.Error("agent question inbox creation failed", "issue_id", issueID, "recipient_id", recipient, "error", err)
-		return recipient, false
-	}
-	return recipient, inserted
+	return recipients, delivered
 }
 
-func agentQuestionRecipient(ctx context.Context, queries *db.Queries, workspaceID, issueID, parentID, sourceTaskID string) string {
+// agentQuestionRecipients resolves who an agent question is for. The first rule
+// that names someone wins:
+//
+//  1. every member the question @mentions, passed as targeted (@all names
+//     nobody in particular);
+//  2. the member whose comment it replies to;
+//  3. the member who asked for the asking run's work, across agent handoffs and
+//     wakeups. An autopilot's run carries its trigger creator only as
+//     authorization, so it has no such member;
+//  4. the issue's member assignee, then its member creator;
+//  5. whoever the run acts as, so an autopilot's question is not lost when
+//     nobody else can be named.
+func agentQuestionRecipients(ctx context.Context, queries *db.Queries, workspaceID, issueID string, targeted map[string]bool, parentID, sourceTaskID string) []string {
+	if len(targeted) > 0 {
+		return slices.Sorted(maps.Keys(targeted))
+	}
 	ws := parseUUID(workspaceID)
 	if parentID != "" {
 		if parent, err := queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 			ID: parseUUID(parentID), WorkspaceID: ws,
 		}); err == nil && parent.AuthorType == "member" && !parent.DeletedAt.Valid {
-			return util.UUIDToString(parent.AuthorID)
+			return []string{util.UUIDToString(parent.AuthorID)}
 		}
 	}
+	var runsAs pgtype.UUID
 	if sourceTaskID != "" {
-		if task, err := queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
-			ID: parseUUID(sourceTaskID), WorkspaceID: ws,
-		}); err == nil && task.OriginatorUserID.Valid {
-			return util.UUIDToString(task.OriginatorUserID)
+		facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
+			OriginTaskID: parseUUID(sourceTaskID), WorkspaceID: ws, ThroughWakeups: true,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("agent question: resolve requester failed", "issue_id", issueID, "task_id", sourceTaskID, "error", err)
 		}
+		if requester, ok := attribution.HumanRequester(attribution.RequesterFacts{
+			Originator:       facts.OriginatorUserID,
+			RootSource:       attribution.Source(facts.RootSource.String),
+			RootMemberWakeup: facts.RootMemberWakeup,
+		}); ok {
+			return []string{util.UUIDToString(requester)}
+		}
+		runsAs = facts.OriginatorUserID
 	}
 	issue, err := queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 		ID: parseUUID(issueID), WorkspaceID: ws,
 	})
-	if err != nil {
-		return ""
+	switch {
+	case err != nil:
+		return nil
+	case issue.AssigneeType.String == "member" && issue.AssigneeID.Valid:
+		return []string{util.UUIDToString(issue.AssigneeID)}
+	case issue.CreatorType == "member" && issue.CreatorID.Valid:
+		return []string{util.UUIDToString(issue.CreatorID)}
+	case runsAs.Valid:
+		return []string{util.UUIDToString(runsAs)}
 	}
-	if issue.AssigneeType.String == "member" && issue.AssigneeID.Valid {
-		return util.UUIDToString(issue.AssigneeID)
-	}
-	if issue.CreatorType == "member" && issue.CreatorID.Valid {
-		return util.UUIDToString(issue.CreatorID)
-	}
-	return ""
+	return nil
 }
 
 // archiveAnsweredQuestionInbox retires the agent_question items of one

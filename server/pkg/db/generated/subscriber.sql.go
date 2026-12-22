@@ -172,7 +172,11 @@ func (q *Queries) DeleteSubscriptionsByMember(ctx context.Context, arg DeleteSub
 
 const getDelegatedSubscriptionFacts = `-- name: GetDelegatedSubscriptionFacts :one
 WITH RECURSIVE lineage AS (
-    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id, 0 AS depth
+    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id,
+           (atq.originator_source = 'trigger_owner'
+            AND atq.trigger_evidence_kind = 'issue_wakeup'
+            AND atq.context->>'wakeup_system' IS NULL) AS registered_wakeup,
+           0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
     WHERE atq.id = $1 AND a.workspace_id = $2
@@ -180,31 +184,40 @@ WITH RECURSIVE lineage AS (
     UNION ALL
 
     SELECT parent.id, parent.originator_user_id, parent.originator_source,
-           parent.delegated_from_task_id, child.depth + 1
+           parent.delegated_from_task_id,
+           (parent.originator_source = 'trigger_owner'
+            AND parent.trigger_evidence_kind = 'issue_wakeup'
+            AND parent.context->>'wakeup_system' IS NULL),
+           child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
-    WHERE child.originator_source IN ('delegation', 'comment_source')
+    WHERE (child.originator_source IN ('delegation', 'comment_source')
+           OR ($3::bool AND child.registered_wakeup))
       AND parent_agent.workspace_id = $2
-      AND child.depth < 32
+      AND child.depth < CASE WHEN $3::bool THEN 1000 ELSE 32 END
 ),
 chain_root AS (
-    SELECT originator_source FROM lineage ORDER BY depth DESC LIMIT 1
+    SELECT originator_source, registered_wakeup, delegated_from_task_id
+    FROM lineage ORDER BY depth DESC LIMIT 1
 )
-SELECT origin.originator_user_id, chain_root.originator_source AS root_source
+SELECT origin.originator_user_id, chain_root.originator_source AS root_source,
+       COALESCE(chain_root.registered_wakeup AND chain_root.delegated_from_task_id IS NULL, false)::bool AS root_member_wakeup
 FROM lineage origin
 CROSS JOIN chain_root
 WHERE origin.depth = 0
 `
 
 type GetDelegatedSubscriptionFactsParams struct {
-	OriginTaskID pgtype.UUID `json:"origin_task_id"`
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	OriginTaskID   pgtype.UUID `json:"origin_task_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	ThroughWakeups bool        `json:"through_wakeups"`
 }
 
 type GetDelegatedSubscriptionFactsRow struct {
 	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
 	RootSource       pgtype.Text `json:"root_source"`
+	RootMemberWakeup bool        `json:"root_member_wakeup"`
 }
 
 // Loads the two facts the delegated-subscriber rule needs about the run that
@@ -245,10 +258,22 @@ type GetDelegatedSubscriptionFactsRow struct {
 // A lineage truncated by a deleted ancestor, or by that limit, reports the hop
 // label it stopped on, never a root label, so the caller reads it as "not
 // proven" instead of assuming a human asked.
+//
+// ISSUE WAKEUPS (MUL-11905). A run started by a wakeup somebody registered is
+// labelled trigger_owner like an autopilot's, and its delegated_from_task_id is
+// the run that registered the wakeup, or NULL when a member did it directly.
+// through_wakeups continues the walk past such a run; without it the walk stops
+// there and reports trigger_owner. root_member_wakeup is true when the root is a
+// wakeup a member registered. A platform rule (child_done, blockers_done) also
+// writes issue_wakeup evidence, but its label comes from the issue's own
+// provenance: on an autopilot's issue that is a real trigger_owner, told apart
+// only by context.wakeup_system.
+// An agent that sets its next wakeup every time it wakes adds a hop per wake, so
+// hourly polling outgrows 32 within two days; this walk stops at 1000 instead.
 func (q *Queries) GetDelegatedSubscriptionFacts(ctx context.Context, arg GetDelegatedSubscriptionFactsParams) (GetDelegatedSubscriptionFactsRow, error) {
-	row := q.db.QueryRow(ctx, getDelegatedSubscriptionFacts, arg.OriginTaskID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, getDelegatedSubscriptionFacts, arg.OriginTaskID, arg.WorkspaceID, arg.ThroughWakeups)
 	var i GetDelegatedSubscriptionFactsRow
-	err := row.Scan(&i.OriginatorUserID, &i.RootSource)
+	err := row.Scan(&i.OriginatorUserID, &i.RootSource, &i.RootMemberWakeup)
 	return i, err
 }
 
