@@ -1,16 +1,51 @@
 import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { useV1SidebarStore } from "@multica/core/navigation";
 import type { InboxItem } from "@multica/core/types";
 import { RESOURCES } from "../../locales";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
 const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+const prefState = vi.hoisted(() => ({
+  userId: "u-1",
+  remoteByUserWs: new Map<string, Record<string, unknown>>(),
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (s: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: prefState.userId } }),
+}));
+
+vi.mock("@multica/core/issue-views/preferences", () => ({
+  issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
+    queryKey: ["issue-view-prefs", wsId, scope.scope_type, prefState.userId],
+    queryFn: async () => {
+      const saved = prefState.remoteByUserWs.get(`${prefState.userId}:${wsId}`);
+      return {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs: saved ?? { hidden: [], order: [] },
+        updated_at: saved ? "2026-12-23T00:00:00Z" : "",
+      };
+    },
+  }),
+  useUpdateIssueViewPreference: (wsId: string, scope: { scope_type: string }) => {
+    const qc = useQueryClient();
+    return (prefs: Record<string, unknown>) => {
+      prefState.remoteByUserWs.set(`${prefState.userId}:${wsId}`, prefs);
+      qc.setQueryData(["issue-view-prefs", wsId, scope.scope_type, prefState.userId], {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs,
+        updated_at: "2026-12-23T00:00:00Z",
+      });
+    };
+  },
+}));
 
 vi.mock("./inbox-list", () => ({
   InboxList: ({
@@ -125,8 +160,7 @@ function makeItem(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
-function wrap(ui: ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function wrap(ui: ReactNode, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
@@ -138,11 +172,12 @@ function wrap(ui: ReactNode) {
 
 describe("V1InboxSplitList", () => {
   beforeEach(() => {
-    useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+    prefState.userId = "u-1";
+    prefState.remoteByUserWs.clear();
     virtuosoScrollIntoView.mockClear();
   });
 
-  it("renders Needs me items on top and both inbox + subscribed queued issues in collapsible Working shelf", () => {
+  it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {
     const onSelect = vi.fn();
     const onSelectIssue = vi.fn();
     const needsMe = [makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" })];
@@ -159,7 +194,8 @@ describe("V1InboxSplitList", () => {
       },
     ];
 
-    render(
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = render(
       wrap(
         <V1InboxSplitList
           wsId="ws-1"
@@ -170,6 +206,13 @@ describe("V1InboxSplitList", () => {
           onSelectIssue={onSelectIssue}
           onAction={vi.fn()}
         />,
+        qc1,
+      ),
+    );
+
+    await waitFor(() =>
+      expect(qc1.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
       ),
     );
 
@@ -184,14 +227,66 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByText("Queued after auto-archive"));
     expect(onSelectIssue).toHaveBeenCalledWith("iss-queued");
 
-    // Collapse Working shelf
+    // Manual collapse writes to u-1's personal preference doc
     fireEvent.click(screen.getByRole("button", { name: /Working/ }));
+    await waitFor(() => expect(screen.queryByTestId("working-row-wk-1")).toBeNull());
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
+
+    // Full reload (unmount + fresh QueryClient) for u-1 restores the collapsed state
+    first.unmount();
+    const qcReload = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const reloaded = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+          onAction={vi.fn()}
+        />,
+        qcReload,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+        "false",
+      ),
+    );
     expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
-    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.inboxWorkingCollapsed).toBe(true);
+    reloaded.unmount();
+
+    // Switching to another account u-2 on the same workspace does NOT inherit u-1's collapse
+    prefState.userId = "u-2";
+    const qcOtherUser = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMe}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+          onAction={vi.fn()}
+        />,
+        qcOtherUser,
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        qcOtherUser.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-2"])?.status,
+      ).toBe("success"),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
   });
 
-  it("auto-expands Working when entering a selected Working row, then allows manual collapse while selected", () => {
-    useV1SidebarStore.getState().setInboxWorkingCollapsed("ws-1", true);
+  it("auto-expands Working when entering a selected Working row, then allows manual collapse while selected", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingCollapsed: true });
     const workingEntries: V1InboxWorkingEntry[] = [
       {
         kind: "inbox",
@@ -211,6 +306,7 @@ describe("V1InboxSplitList", () => {
       },
     ];
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { rerender } = render(
       wrap(
         <V1InboxSplitList
@@ -222,6 +318,12 @@ describe("V1InboxSplitList", () => {
           onSelectIssue={vi.fn()}
           onAction={vi.fn()}
         />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
       ),
     );
 
@@ -231,11 +333,11 @@ describe("V1InboxSplitList", () => {
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
     expect(screen.getByTestId("working-row-wk-1").getAttribute("data-selected")).toBe("true");
 
-    // Clicking the header while a Working row is selected must collapse the shelf.
+    // Clicking the header while a Working row is selected must collapse the shelf and persist it.
     fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
     expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
-    expect(useV1SidebarStore.getState().byWorkspace["ws-1"]?.inboxWorkingCollapsed).toBe(true);
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
 
     // Navigating to another Working row re-expands the shelf automatically.
     rerender(
@@ -249,6 +351,7 @@ describe("V1InboxSplitList", () => {
           onSelectIssue={vi.fn()}
           onAction={vi.fn()}
         />,
+        qc,
       ),
     );
     expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe("true");

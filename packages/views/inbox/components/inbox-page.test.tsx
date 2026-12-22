@@ -44,11 +44,14 @@ const queryClient = vi.hoisted(() => ({ setQueryData: vi.fn(), getQueryData: vi.
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
+  useMutation: () => ({ mutate: vi.fn() }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
     return ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
+      : options.queryKey.includes("issue-view-prefs")
+        ? { scope_type: "v1_sidebar", scope_id: null, prefs: {}, updated_at: "" }
       : options.queryKey.includes("agent-task-snapshot") ? listData.tasks
       : options.queryKey.includes("issue-subscribed") ? listData.subscribed
       : options.queryKey.includes("working-agents") ? []
