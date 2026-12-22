@@ -734,7 +734,7 @@ test("a live reader follows a second member's edits and can resume editing", asy
     }, colleague.getToken());
     const peer = await context.newPage();
     await peer.goto(page.url());
-    await expect(peer.getByRole("status").getByText("Live", { exact: true })).toBeVisible();
+    expect(await docMode(peer)).toBe("live");
     const writer = peer.locator(".ProseMirror").first();
     await writer.fill("Clear skies at dusk.");
     await expect(reader).toContainText("Clear skies at dusk.");
