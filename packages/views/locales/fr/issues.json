@@ -2372,6 +2372,7 @@
     "picker_hint": "Sélectionnez une tâche qui doit se terminer avant celle-ci.",
     "restricted": "{{count}} prérequis à accès restreint",
     "ended": "Les tâches attendues sont terminées",
+    "marker_label": "En attente de tâches",
     "marker_title": "Bloquée par {{count}} tâches",
     "marker_title_one": "Bloquée par {{count}} tâche",
     "marker_title_other": "Bloquée par {{count}} tâches",

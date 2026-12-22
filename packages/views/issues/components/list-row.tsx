@@ -350,7 +350,6 @@ function ListRowContent({
 
     const trailingMarkers = (
       <>
-        <IssueBlockedMarker issue={issue} className="relative z-10" />
         <IssueParkedMarker issue={issue} className="relative z-10" />
         <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         {showChildProgress && (
@@ -570,7 +569,7 @@ function ListRowContent({
             <span className="truncate text-label font-medium">{issue.title}</span>
             {/* Keep custom names visible when this row appears outside a status section. */}
             <CustomStatusChip status={issue.status} className="shrink-0" />
-            <IssueBlockedMarker issue={issue} className="relative z-10" />
+            <IssueBlockedMarker issue={issue} className="relative z-10 shrink-0" />
             <IssueParkedMarker issue={issue} className="relative z-10" />
             <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
             {showChildProgress && (

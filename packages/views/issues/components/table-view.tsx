@@ -783,74 +783,61 @@ export function InlineTitle({
         />
       ) : (
         <>
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate text-left hover:underline"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(event);
-            }}
-          >
-            {row.issue.title}
-          </button>
-          <IssueBlockedMarker issue={row.issue} />
-          <IssueDuplicateOfMarker issue={row.issue} />
-          {/* Lifted out of the flex flow, the way SidebarMenuAction is. Laid
-            * out inline these two reserved ~40px of the title column for
-            * buttons that are invisible until hovered — and title is the
-            * column with the least room to spare. The gradient fades the text
-            * running underneath rather than letting the icons sit on top of
-            * it; the sidebar has no need for one because its labels are short,
-            * but a title runs to the cell's edge. focus-within keeps them
-            * reachable by keyboard, where hover never fires. */}
-          {/* The fade has to be whatever the cell is painted with at the
-            * moment the actions show, and a hovered row is not the resting
-            * background — pinned cells switch to the muted mix on hover, so
-            * the gradient follows. */}
-          {/* Keyed to the title cell, not the row: these act on the title,
-            * and offering them from anywhere along a row puts them under the
-            * pointer while it is somewhere else entirely. The fade still
-            * follows the row's hover colour, since that is what the cell is
-            * painted with when they appear. */}
-          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-            {onCreateSubIssue && (
+          <div className="relative flex min-w-0 flex-1 basis-20 items-center">
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate text-left hover:underline"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen(event);
+              }}
+            >
+              {row.issue.title}
+            </button>
+            {/* Limit the action fade to the title. Covering the trailing markers
+              * here would intercept their hover and click targets. */}
+            <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+              {onCreateSubIssue && (
+                <DeferredTooltip
+                  content={createSubIssueLabel}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={createSubIssueLabel}
+                      className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCreateSubIssue();
+                      }}
+                      onAuxClick={stopRowNavigation}
+                    >
+                      <Plus className="size-3" />
+                    </button>
+                  }
+                />
+              )}
               <DeferredTooltip
-                content={createSubIssueLabel}
+                content={renameLabel}
                 trigger={
                   <button
                     type="button"
-                    aria-label={createSubIssueLabel}
+                    aria-label={renameLabel}
                     className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
-                      onCreateSubIssue();
+                      setDraft(row.issue.title);
+                      onEditingChange(true);
                     }}
                     onAuxClick={stopRowNavigation}
                   >
-                    <Plus className="size-3" />
+                    <Pencil className="size-3" />
                   </button>
                 }
               />
-            )}
-            <DeferredTooltip
-              content={renameLabel}
-              trigger={
-                <button
-                  type="button"
-                  aria-label={renameLabel}
-                  className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setDraft(row.issue.title);
-                    onEditingChange(true);
-                  }}
-                  onAuxClick={stopRowNavigation}
-                >
-                  <Pencil className="size-3" />
-                </button>
-              }
-            />
-          </span>
+            </span>
+          </div>
+          <IssueBlockedMarker issue={row.issue} />
+          <IssueDuplicateOfMarker issue={row.issue} />
         </>
       )}
     </div>
