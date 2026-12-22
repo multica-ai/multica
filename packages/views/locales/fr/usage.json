@@ -21,7 +21,8 @@
     "locked": "Non inclus dans votre forfait",
     "plan": {
       "pro": "Pro",
-      "business": "Business"
+      "business": "Business",
+      "scale": "Scale"
     }
   },
   "kpi": {

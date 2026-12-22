@@ -9,8 +9,10 @@ import type {
 import {
   discountedMinorAmount,
   hasActiveWorkspaceSeatCapacity,
+  isPlanUpgrade,
   resolveAutopilotUsage,
   resolvePlanChangeTarget,
+  resolvePlanChangeTargets,
   yearlyPriceMonthlyEquivalent,
 } from "./billing-state";
 import { formatLaunchDiscountLabel } from "../../billing/launch-offer";
@@ -233,6 +235,49 @@ describe("resolvePlanChangeTarget", () => {
     expect(resolvePlanChangeTarget(summary("free", true))).toBeNull();
     expect(resolvePlanChangeTarget(summary("enterprise", true))).toBeNull();
     expect(resolvePlanChangeTarget(null)).toBeNull();
+  });
+
+  it("lists all valid switch targets across Pro, Business, and Scale", () => {
+    const pricesWithScale = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year" as const, intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year" as const, intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month" as const, intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year" as const, intervalCount: 1 },
+      },
+      autopilotAddon: null,
+    };
+
+    expect(resolvePlanChangeTargets(summary("pro", true), pricesWithScale)).toEqual([
+      "business",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("business", true), pricesWithScale)).toEqual([
+      "pro",
+      "scale",
+    ]);
+    expect(resolvePlanChangeTargets(summary("scale", true), pricesWithScale)).toEqual([
+      "pro",
+      "business",
+    ]);
+    // Without Scale configured on Cloud, Pro/Business only switch between each other.
+    expect(
+      resolvePlanChangeTargets(summary("pro", true), { ...pricesWithScale, scale: null }),
+    ).toEqual(["business"]);
+    expect(resolvePlanChangeTargets(summary("scale", true), null)).toEqual([
+      "pro",
+      "business",
+    ]);
+    expect(isPlanUpgrade("pro", "scale")).toBe(true);
+    expect(isPlanUpgrade("business", "scale")).toBe(true);
+    expect(isPlanUpgrade("scale", "business")).toBe(false);
+    expect(isPlanUpgrade("scale", "pro")).toBe(false);
   });
 });
 

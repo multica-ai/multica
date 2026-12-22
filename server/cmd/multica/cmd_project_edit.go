@@ -30,15 +30,16 @@ func init() {
 	projectEditDescriptionCmd.Flags().String("output", "table", "Output format: table or json")
 
 	projectCmd.AddCommand(projectCheckinSilentCmd)
-	projectCheckinSilentCmd.Flags().String("note", "", "Brief note on what the check-in saw (required, up to 500 chars)")
-	projectCheckinSilentCmd.Flags().String("output", "table", "Output format: table or json")
+	registerProjectCheckinSilentFlags(projectCheckinSilentCmd)
 }
 
 var projectCheckinSilentCmd = &cobra.Command{
 	Use:   "checkin-silent <id>",
-	Short: "End a Project proactive check-in turn quietly with no chat message",
+	Short: "End a Project proactive check-in turn quietly with no chat message (alias for `project checkin silent`)",
 	Long: `Run this from a [PROJECT CHECK-IN] turn when nothing warrants interrupting the user.
-Records the brief note on the Project's check-in history and suppresses this turn's reply.`,
+Records the brief note on the Project's check-in history and suppresses this turn's reply.
+
+This command is kept for backward compatibility; prefer ` + "`multica project checkin silent <id>`" + `.`,
 	Args: exactArgs(1),
 	RunE: runProjectCheckinSilent,
 }

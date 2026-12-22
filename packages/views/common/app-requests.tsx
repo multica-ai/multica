@@ -2,14 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { Building2, Loader2, Pencil, Plug, ShieldCheck } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError, api } from "@multica/core/api";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
@@ -104,6 +107,46 @@ export function IssueAppRequests({
   return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
 }
 
+function ApprovalSettleMotion({
+  children,
+  className,
+  "data-slot": dataSlot,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  "data-slot"?: string;
+}) {
+  const isPresent = useIsPresent();
+  const reducedMotion = useReducedMotion();
+  const duration = reducedMotion ? 0 : UI_MOTION_DURATION.narrative;
+
+  return (
+    <motion.div
+      data-slot={dataSlot}
+      data-motion-tier="narrative"
+      inert={!isPresent}
+      initial={false}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        scale: 1,
+        transition: { duration, ease: UI_EASE_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        height: 0,
+        scale: reducedMotion ? 1 : 0.98,
+        marginTop: 0,
+        marginBottom: 0,
+        transition: { duration, ease: UI_EASE_OUT },
+      }}
+      className={cn(!isPresent && "overflow-hidden", className)}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 /**
  * Pending app confirmations of a chat, shown above its input. Sits in the same
  * gutter + reading column as the messages and composer so its edges line up.
@@ -114,13 +157,20 @@ export function ChatAppRequests({ sessionId }: { sessionId: string | null | unde
   const { data } = useQuery({ ...chatAppRequestsOptions(wsId, sessionId ?? ""), enabled });
   useConnectReturn();
   const pending = (data ?? []).filter((r) => r.status === "pending");
-  if (pending.length === 0) return null;
   return (
-    <div data-slot="chat-app-requests" className={CHAT_GUTTER}>
-      <div className={CHAT_COLUMN}>
-        <AppRequestList requests={pending} />
-      </div>
-    </div>
+    <AnimatePresence initial={false}>
+      {pending.length > 0 ? (
+        <ApprovalSettleMotion
+          key="chat-app-requests"
+          data-slot="chat-app-requests"
+          className={CHAT_GUTTER}
+        >
+          <div className={CHAT_COLUMN}>
+            <AppRequestList requests={pending} />
+          </div>
+        </ApprovalSettleMotion>
+      ) : null}
+    </AnimatePresence>
   );
 }
 
@@ -249,7 +299,6 @@ function AppRequestList({
   const viewerId = useAuthStore((s) => s.user?.id);
   const decide = useDecideAppRequest();
   const visible = showDecided ? requests : requests.filter((r) => r.status === "pending");
-  if (visible.length === 0) return null;
 
   const batch = visible.filter(
     (r) => r.status === "pending" && r.kind === "action" && r.approver_user_id === viewerId,
@@ -278,24 +327,33 @@ function AppRequestList({
   };
 
   return (
-    <section className="my-3 space-y-2" aria-label={t(($) => $.connected_apps.request.pending_count, { count: visible.length })}>
-      {batch.length > 1 && (
-        <div className="flex items-center justify-between gap-3 text-caption text-muted-foreground">
-          <span>{t(($) => $.connected_apps.request.pending_count, { count: batch.length })}</span>
-          <Button size="xs" variant="outline" disabled={decide.isPending} onClick={approveAll}>
-            {t(($) => $.connected_apps.request.approve_all)}
-          </Button>
-        </div>
-      )}
-      {visible.map((request) => (
-        <AppRequestCard
-          key={request.id}
-          request={request}
-          isApprover={request.approver_user_id === viewerId}
-          highlightToken={request.id === highlightId ? (highlightToken ?? 0) : undefined}
-        />
-      ))}
-    </section>
+    <AnimatePresence initial={false}>
+      {visible.length > 0 ? (
+        <ApprovalSettleMotion key="app-request-list">
+          <section className="my-3 space-y-2" aria-label={t(($) => $.connected_apps.request.pending_count, { count: visible.length })}>
+            {batch.length > 1 && (
+              <div className="flex items-center justify-between gap-3 text-caption text-muted-foreground">
+                <span>{t(($) => $.connected_apps.request.pending_count, { count: batch.length })}</span>
+                <Button size="xs" variant="outline" disabled={decide.isPending} onClick={approveAll}>
+                  {t(($) => $.connected_apps.request.approve_all)}
+                </Button>
+              </div>
+            )}
+            <AnimatePresence initial={false}>
+              {visible.map((request) => (
+                <ApprovalSettleMotion key={request.id}>
+                  <AppRequestCard
+                    request={request}
+                    isApprover={request.approver_user_id === viewerId}
+                    highlightToken={request.id === highlightId ? (highlightToken ?? 0) : undefined}
+                  />
+                </ApprovalSettleMotion>
+              ))}
+            </AnimatePresence>
+          </section>
+        </ApprovalSettleMotion>
+      ) : null}
+    </AnimatePresence>
   );
 }
 
@@ -434,7 +492,7 @@ function AppRequestCard({
       ref={ref}
       data-app-request={request.id}
       className={cn(
-        "rounded-lg border border-brand/40 bg-brand/5 p-3 transition-shadow duration-300",
+        "rounded-lg border border-brand/40 bg-brand/5 p-3 transition-shadow duration-260 ease-ui-out motion-reduce:transition-none",
         highlighted && "ring-2 ring-brand/60",
       )}
     >

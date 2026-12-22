@@ -3081,24 +3081,25 @@ func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Iss
 
 // mentionTargetsAllRefused reports whether every explicit mention was refused
 // while resolving it. A deferred target (a self-suppressed leader whose active
-// run will pick the comment up) still covers the comment.
+// run will pick the comment up) still covers the comment. An author naming only
+// itself handed the work to nobody, so that is not a refused hand-off.
 func mentionTargetsAllRefused(targets []commentMentionTarget) bool {
-	if len(targets) == 0 {
-		return false
-	}
+	refused := false
 	for _, t := range targets {
 		if t.ExecAgentID != "" || t.Status != DispatchBlocked {
 			return false
 		}
+		refused = refused || t.ReasonCode != ReasonSelfTriggerSuppressed
 	}
-	return true
+	return refused
 }
 
 // commentMentionsAllRefused reports whether every explicit mention of a
 // submitted comment ended with a refusal and nothing else ran: no run queued,
 // coalesced, deferred or steered, for a named target or for a guard redirect
 // to the leader. A target the author suppressed has no outcome; it is a
-// choice, not a refusal, so it keeps the comment from falling back.
+// choice, not a refusal, so it keeps the comment from falling back. Mentions of
+// the author itself do not count as refusals either (mentionTargetsAllRefused).
 func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
 	if len(targets) == 0 || len(outcomes) != len(targets) {
 		return false
@@ -3108,12 +3109,14 @@ func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []Commen
 			return false
 		}
 	}
+	refused := false
 	for _, o := range outcomes {
 		if o.Status != DispatchBlocked {
 			return false
 		}
+		refused = refused || o.ReasonCode != ReasonSelfTriggerSuppressed
 	}
-	return true
+	return refused
 }
 
 // replayAcceptedAgentFallback keeps a replayed agent comment with the agent

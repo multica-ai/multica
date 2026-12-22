@@ -728,8 +728,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 
 		turn.confirmInjected(supplements, transcript, streamSessionID)
 		supplements.end()
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		// Remove the managed hooks before the result is reported, so a
 		// follow-up run never observes them. The MCP directory goes too: it
 		// holds credentials and agy has exited.

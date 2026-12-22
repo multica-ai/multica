@@ -136,7 +136,10 @@
   },
   "bottom_bar": {
     "label": "상태 표시줄",
-    "working_other": "에이전트 {{count}}개 작업 중"
+    "working_other": "에이전트 {{count}}개 작업 중",
+    "realtime_paused": "실시간 업데이트 일시 중지됨",
+    "realtime_reconnect": "다시 연결",
+    "realtime_paused_hint": "실시간 연결이 끊어졌습니다. 주기적으로 새로고침하는 중이며, 클릭하면 지금 바로 다시 연결하고 새로고침합니다."
   },
   "panels": {
     "work": {

@@ -140,7 +140,10 @@
   "bottom_bar": {
     "label": "Status bar",
     "working_one": "{{count}} agent working",
-    "working_other": "{{count}} agents working"
+    "working_other": "{{count}} agents working",
+    "realtime_paused": "Live updates paused",
+    "realtime_reconnect": "Reconnect",
+    "realtime_paused_hint": "Realtime connection lost. Refreshing periodically — click to reconnect and refresh now."
   },
   "panels": {
     "work": {

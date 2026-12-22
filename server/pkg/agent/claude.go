@@ -388,6 +388,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			// Attach the already-unbound slot before publishing proc to WarmPool
 			// so an immediate follow-up turn sees the slot ready without racing.
 			if mcpBinding != nil && mcpBinding.Finish != nil {

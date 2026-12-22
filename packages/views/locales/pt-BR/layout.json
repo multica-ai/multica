@@ -140,7 +140,10 @@
   "bottom_bar": {
     "label": "Barra de status",
     "working_one": "{{count}} agente trabalhando",
-    "working_other": "{{count}} agentes trabalhando"
+    "working_other": "{{count}} agentes trabalhando",
+    "realtime_paused": "Atualizações ao vivo pausadas",
+    "realtime_reconnect": "Reconectar",
+    "realtime_paused_hint": "Conexão em tempo real perdida. Atualizando periodicamente — clique para reconectar e atualizar agora."
   },
   "panels": {
     "work": {

@@ -234,6 +234,16 @@ Un cache n'est supprimé que si les trois conditions sont réunies : aucun espac
 
 Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
 
+### Processus lancés par une exécution [#run-processes]
+
+Quand une exécution se termine, le daemon arrête tous les processus qu'elle a lancés, y compris ceux détachés avec `&`, `nohup` ou `setsid` et les commandes qu'un outil a lancées dans leur propre groupe de processus. Ils reçoivent `SIGTERM` et deux secondes pour se terminer avant `SIGKILL` ; une exécution annulée ou expirée saute ces deux secondes. Le résultat de l'exécution ne change pas. Un processus encore actif après dix secondes est journalisé et arrêté de nouveau au prochain démarrage du daemon. Sous Windows, le Job Object dans lequel démarre chaque exécution termine déjà tous ses processus.
+
+Pour qu'un serveur de développement ou un autre service continue de tourner après l'exécution, déclarez-le dans `.multica/environments.toml` et lancez-le avec `multica env start`. Le daemon le supervise en dehors de l'exécution ; voir [Environnements](/environments).
+
+Un processus Claude Code ou Codex gardé au chaud pour l'exécution suivante survit à l'exécution. Quand le daemon le garde, il arrête ce que l'exécution a laissé derrière elle et laisse tourner les enfants propres du processus, comme les serveurs MCP, jusqu'à sa sortie. Les terminaux ACP qu'un agent n'a jamais libérés sont arrêtés à la fin de sa session.
+
+Sous Linux et macOS, le daemon reconnaît les processus d'une exécution à leur groupe de processus du runtime et à une valeur `MULTICA_RUN_SCOPE` qu'ils héritent. macOS masque l'environnement de ses propres programmes, comme `/bin/sh` et `sleep` ; le daemon y suit donc aussi les processus qu'une exécution lance, au moment où ils démarrent. Un processus peut encore s'échapper s'il quitte le groupe de processus et vide son environnement, ou, sous macOS, s'il s'agit d'un programme système dont le parent se termine avant que le daemon le voie. Pour n'arrêter que le groupe de processus du runtime, comme les versions précédentes, définissez `MULTICA_AGENT_PROCESS_CLEANUP=group` pour le daemon.
+
 ### Sessions, mémoire et répertoires temporaires
 
 | Donnée | Emplacement | Conservation |

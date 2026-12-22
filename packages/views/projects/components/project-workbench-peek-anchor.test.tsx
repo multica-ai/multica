@@ -28,7 +28,9 @@ vi.mock("react-resizable-panels", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/resizable", () => ({
-  ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ResizablePanelGroup: ({ children }: { children: ReactNode }) => (
+    <div data-testid="mock-resizable-group">{children}</div>
+  ),
   ResizablePanel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => null,
 }));
@@ -135,8 +137,16 @@ vi.mock("./project-workbench-overview", () => ({
   ProjectWorkbenchOverview: () => <div data-testid="mock-overview" />,
 }));
 
+vi.mock("../../issue-views/view-header", () => ({
+  IssueViewHeader: ({ trailing }: { trailing?: ReactNode }) => (
+    <div data-testid="mock-expanded-header">{trailing}</div>
+  ),
+}));
+
 vi.mock("../../issues/surface/issue-surface", () => ({
-  IssueSurface: () => <div data-testid="mock-full-surface" />,
+  IssueSurface: ({ renderHeader }: { renderHeader?: (args: { controller: unknown }) => ReactNode }) => (
+    <div data-testid="mock-full-surface">{renderHeader?.({ controller: {} })}</div>
+  ),
   IssueSurfaceWithStore: () => {
     const peek = useIssuePeekActions();
     return (
@@ -187,7 +197,12 @@ const ISSUES = [
   },
 ] as unknown as Issue[];
 
-function renderWorkbench() {
+function renderWorkbench(options?: {
+  isMobile?: boolean;
+  adopted?: boolean;
+  initialRightTab?: "overview" | "issues";
+  initialCompactRightOpen?: boolean;
+}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
     byStatus: {
@@ -200,6 +215,10 @@ function renderWorkbench() {
         <NavigationProvider value={navigation}>
           <ProjectWorkbench
             project={PROJECT}
+            isMobile={options?.isMobile}
+            adopted={options?.adopted}
+            initialRightTab={options?.initialRightTab}
+            initialCompactRightOpen={options?.initialCompactRightOpen}
             onUpdate={vi.fn()}
             onStatusChange={vi.fn()}
             onOpenWorkflow={vi.fn()}
@@ -335,5 +354,52 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     rerenderWorkbench();
     fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
     expect(chip2).not.toHaveAttribute("data-peeked");
+  });
+
+  it("renders a touch-safe single-pane stack without ResizablePanelGroup on mobile viewports", () => {
+    renderWorkbench({ isMobile: true });
+
+    expect(screen.getByTestId("project-workbench-mobile-stack")).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-resizable-group")).toBeNull();
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.className).not.toContain("border-l");
+
+    // Chat is shown by default; toggling opens right pane with back-to-chat button.
+    const backBtn = screen.getByTestId("project-workbench-back-chat");
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+
+    fireEvent.click(screen.getByTestId("project-workbench-toggle-right-btn"));
+    expect(rightPane.parentElement).not.toHaveAttribute("inert");
+
+    fireEvent.click(backBtn);
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("lands directly on Chat when clicking Open project chat after adopting a legacy project on mobile", () => {
+    window.localStorage.setItem("multica_project_workbench_expanded:proj-1", "true");
+    renderWorkbench({ isMobile: true, adopted: true });
+
+    const openChatBtn = screen.getByTestId("project-workbench-restore-split-btn");
+    fireEvent.click(openChatBtn);
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("opens the requested Overview or Issues right pane directly on mobile while keeping Back-to-Chat", () => {
+    renderWorkbench({
+      isMobile: true,
+      initialRightTab: "overview",
+      initialCompactRightOpen: true,
+    });
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
+
+    // Clicking Back-to-Chat switches back to Chat cleanly.
+    fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
+    expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 });

@@ -8,15 +8,17 @@
 
 | Token | 取值 | 用途 |
 | --- | --- | --- |
-| `UI_MOTION_DURATION.micro` | 100ms | 退场、图标切换、悬停和按压反馈 |
-| `UI_MOTION_DURATION.fast` | 150ms | 进场、增删行、小幅尺寸变化 |
-| `UI_MOTION_DURATION.standard` | 200ms | 指示器、展开折叠、容器尺寸变化 |
+| `UI_MOTION_DURATION.micro` / `duration-100` / `--duration-ui-micro` | 100ms | 退场、悬停和按压反馈 |
+| `UI_MOTION_DURATION.fast` / `duration-150` / `--duration-ui-fast` | 150ms | 进场、增删行、图标切换、紧凑收起 |
+| `UI_MOTION_DURATION.standard` / `duration-200` / `--duration-ui-standard` | 200ms | 指示器、展开折叠、侧栏/抽屉、容器尺寸变化 |
+| `UI_MOTION_DURATION.narrative` / `duration-260` / `--duration-ui-narrative` | 260ms | 智能体工具调用折叠与审批结算变形 |
 | `UI_EASE_OUT` / `UI_EASE_OUT_CSS` | `cubic-bezier(0.23, 1, 0.32, 1)` | 进场、移动和尺寸变化 |
-| `UI_EASE_IN` | `cubic-bezier(0.4, 0, 1, 1)` | 退场 |
+| `UI_EASE_IN` / `UI_EASE_IN_CSS` | `cubic-bezier(0.4, 0, 1, 1)` | 退场 |
+| `UI_EASE_SPRING_CSS` / `ease-ui-spring` | `cubic-bezier(0.34, 1.56, 0.64, 1)` | 仅用于微确认弹起，不用于大面积布局 |
 
-- 界面动效不超过 200ms。退场比进场短。
+- 工作台界面动效不超过 200ms；260ms 的 `narrative` 档仅用于智能体过程与审批结算态。退场比进场短。
 - 不阻塞输入。动画过程中的点击按终点状态生效，动画从当前位置转向新目标。
-- 在 class 中写成 `ease-ui-out` / `ease-ui-in`（定义在 `packages/ui/styles/tokens.css`）；在 JavaScript 中使用常量。
+- 在 Tailwind class 中写成 `ease-ui-out` / `ease-ui-in` / `ease-ui-spring` 与四档数字时长（`duration-0` / `duration-100` / `duration-150` / `duration-200` / `duration-260`）；在 CSS 样式表中引用 `--duration-ui-*` 与 `--ease-ui-*`（定义在 `packages/ui/styles/tokens.css`）；在 JavaScript 中使用 `UI_MOTION_DURATION` 与 `UI_EASE_*` 常量。CI 中的 `pnpm check:ui-motion` 会自动校验 `packages/ui`、`packages/views`、`apps/web` 与 `apps/desktop` 中的 Tailwind 时长与缓动类名（含 `duration-*`、`ease-*`、任意值 `ease-[...]` 及 `[transition:...]` / `[animation:...]` 简写；CSS 文件与 JS 常量通过评审与 `packages/ui/lib/motion.ts` 约束）。
 - Tailwind v4 中，`translate-*`、`scale-*` 和 `rotate-*` 写的是独立的 `translate`、`scale`、`rotate` 属性，不是 `transform`。手写过渡时要写出这些属性名，比如 `transition-[translate,opacity]`；写成 `transition-[transform,opacity]` 时它们会直接跳变。`transition` 和 `transition-transform` 已经包含这四个属性。3D 的 `rotate-x/y/z-*` 仍然走 `transform`。`pnpm check:ui-transitions` 会报出这类写错。
 
 ## 按交互类型的规则
@@ -26,10 +28,10 @@
 Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、HoverCard、Tooltip。
 
 - 进场：淡入，并朝触发元素从 95% 缩放到 100%（Sheet 从所在边滑入），100–150ms，`UI_EASE_OUT`。退场反向，时长不超过进场。
-- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog 的时长和曲线在 `--dialog-*` token 中（见 `packages/ui/styles/tokens.css`）；不要在调用处覆盖浮层动画。
+- 直接使用 `packages/ui/components/ui/` 中的组件。Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、HoverCard 与 Tooltip 均采用可随时打断的 `data-starting-style` / `data-ending-style` 过渡；需要动态缩放尺寸的弹窗在 `DialogContent` 传 `animateSize`，不要在调用处覆盖浮层动画。DropdownMenu、ContextMenu、Select 与共享属性选择器 `PickerPanel` 内置 `MenuHighlight` 悬停/键盘滑行高亮。
 - 退场结束前保持内容挂载。不要用 `{open && …}` 包住弹层内容，也不要在关闭时卸载根组件；Base UI 的 Portal 会在退场后卸载。一次只渲染一个弹窗的宿主，要保留上一个弹窗及其数据，直到 `onOpenChangeComplete(false)`。
 - 退场期间，内容和数据也要保持不变。`open` 在退场第一帧就变为 false：不要把它传给数据 hook、查询的 `enabled` 或会重置状态的 effect，否则列表会被清空，面板在淡出过程中变矮。`open` 只用来停掉输入，比如键盘监听。`packages/views/search/search-command.tsx` 中的命令面板调用 `useRootModel(…, { active: true })`，由 Portal 在退场后卸载它。
-- 指针扫过工具栏时立即打开的 Tooltip 把动画时长归零来跳过动画（`data-[instant]:animation-duration-0`）。不要在退场动画播放中移除它（在可能于退场中途生效的状态上用 `animate-none`）：Base UI 会因此永远不卸载弹层，弹层一直留在屏幕上。
+- 指针扫过工具栏时立即打开或切换的 Tooltip 通过归零时长跳过过渡（`data-[instant]:duration-0!`），避免相邻提示条重叠。不要在退场过渡播放中移除过渡（在可能于退场中途生效的状态上用 `transition-none`）：Base UI 会因此永远不卸载弹层，弹层一直留在屏幕上。
 
 ### 展开折叠
 
@@ -126,8 +128,9 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`、`UI_SPRING_SNAPPY`、`UI_SPRING_PANEL`、`UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
 | `@multica/ui` 内的减少动态效果 | `ReducedMotionProvider`、`useUIReducedMotion`（由 `MotionProvider` 注入） | `packages/ui/lib/reduced-motion.tsx` |
 | 浮层进退场 | 浮层组件；Dialog 的 `--dialog-*` token | `packages/ui/components/ui/`、`packages/ui/styles/tokens.css` |
+| 菜单与属性选择器滑行高亮 | `MenuHighlight`（内置于 `DropdownMenu`、`ContextMenu`、`Select`、`PickerPanel`） | `packages/ui/components/ui/menu-highlight.tsx` |
 | `Collapsible` 中的展开折叠 | `CollapsibleContent` | `packages/ui/components/ui/collapsible.tsx` |
-| `Accordion` 中的展开折叠 | `AccordionPanel`（虚拟列表传 `animated={false}`） | `packages/ui/components/ui/accordion.tsx` |
+| `Accordion` 中的展开折叠 | `AccordionPanel`（虚拟列表传 `maxTransitionHeight` 限制可视区高度） | `packages/ui/components/ui/accordion.tsx` |
 | 平滑容器高度（多步弹窗、异步提示条） | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | 由 `open` prop 控制的展开折叠（面板区块、树节点、对象页分组） | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue 拖拽抬起和放下落位（看板、列表、泳道） | `ISSUE_DRAG_OVERLAY_CLASS`、`createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |

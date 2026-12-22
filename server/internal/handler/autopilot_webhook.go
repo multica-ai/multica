@@ -465,10 +465,11 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// its final available_at and no worker can claim it early. Only requests
 	// that steps 8-10 would admit consume the trigger's budget (MUL-4502:
 	// valid deliveries queue, they are not refused while the queue has room).
+	inactiveReason := webhookInactiveReason(trigRow.Enabled, autopilot.Status)
 	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
 	var slot WebhookDispatchSlot
 	if sigStatus != sigStatusInvalid && sigStatus != sigStatusMissing &&
-		trigRow.Enabled && autopilot.Status == "active" && scope.Allowed {
+		inactiveReason == "" && scope.Allowed {
 		slot = h.webhookDispatchSlot(r.Context(), trigRow.ID, true)
 		if slot.Full {
 			writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
@@ -558,21 +559,9 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	//     200 so the sender's webhook-retry machinery doesn't keep hammering
 	//     us; the "ignored" status + delivery row makes the no-op visible if
 	//     the operator inspects the delivery log.
-	if !trigRow.Enabled {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "trigger_disabled"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "trigger_disabled")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status == "archived" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_archived"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_archived")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status != "active" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_paused"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_paused")
+	if inactiveReason != "" {
+		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": inactiveReason}
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, inactiveReason)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -660,6 +649,21 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		h.WebhookDeliveryWorker.Notify()
 	}
 	writeJSON(w, http.StatusOK, respBody)
+}
+
+// webhookInactiveReason says why a trigger or its autopilot accepts no webhook
+// work, or "" when it does. Ingress applies it to new requests and the worker
+// to queued deliveries, so both stop on the same states.
+func webhookInactiveReason(triggerEnabled bool, autopilotStatus string) string {
+	switch {
+	case !triggerEnabled:
+		return "trigger_disabled"
+	case autopilotStatus == "archived":
+		return "autopilot_archived"
+	case autopilotStatus != "active":
+		return "autopilot_paused"
+	}
+	return ""
 }
 
 // ── Event filter helpers ────────────────────────────────────────────────────
