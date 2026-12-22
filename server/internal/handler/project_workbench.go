@@ -28,7 +28,7 @@ var (
 	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
 )
 
-func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+func (h *Handler) multicaV1EnabledForRequest(r *http.Request) bool {
 	ctx := r.Context()
 	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
 		if wsID := h.resolveWorkspaceID(r); wsID != "" {
@@ -42,7 +42,7 @@ func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
 }
 
 func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
-	if !h.projectWorkbenchEnabledForRequest(r) {
+	if !h.multicaV1EnabledForRequest(r) {
 		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "project workbench is not enabled for this workspace")
 		return false
 	}
