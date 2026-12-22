@@ -1510,6 +1510,8 @@ func (s *ChatWakeupService) Retry(ctx context.Context, sessionID, id pgtype.UUID
 	switch {
 	case w.Status == "expired":
 		reason = ChatWakeupReasonExpired
+	case w.EndReason.Valid && w.EndReason.String == ChatWakeupReasonManual:
+		reason = ChatWakeupReasonManual
 	case w.Kind == "at":
 		reason = ChatWakeupReasonTime
 	case w.Kind == "check":

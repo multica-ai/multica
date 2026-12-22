@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,52 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+func TestChatWakeupRetryPreservesTrigger(t *testing.T) {
+	for _, trigger := range []string{"manual condition", "manual reminder", "manual check", "scheduled reminder"} {
+		t.Run(trigger, func(t *testing.T) {
+			ctx := t.Context()
+			f := newChatWakeupFixture(t)
+			var in ChatWakeupInput
+			switch trigger {
+			case "manual condition":
+				issue := f.fx.Issue(t, "Ship the release")
+				in.Condition, _ = json.Marshal(map[string]any{"type": "issue", "issue_id": issue, "state": "done"})
+			case "manual check":
+				in.IntervalSeconds = 600
+				in.ExpiresInSeconds = 3600
+			default:
+				in.AfterSeconds = 3600
+			}
+			w := f.create(t, in)
+			want := "the user manually triggered this wakeup early"
+			if trigger == "scheduled reminder" {
+				f.at(w.FireAt.Time)
+				w = f.process(t, w.ID)
+				want = "the time you set has come"
+			} else {
+				var err error
+				w, err = f.svc.WakeNow(ctx, w.ChatSessionID, w.ID, w.RequesterID)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			for _, status := range []string{"failed", "cancelled"} {
+				f.fx.Exec(t, "UPDATE agent_task_queue SET status = $2, completed_at = now() WHERE id = $1", w.LastTaskID, status)
+				var err error
+				w, err = f.svc.Retry(ctx, w.ChatSessionID, w.ID)
+				if err != nil {
+					t.Fatalf("retry after %s: %v", status, err)
+				}
+				_, input := f.turn(t, w)
+				if !strings.Contains(input.Content, "Why you are awake: "+want) || !strings.Contains(input.Content, "retries that report") {
+					t.Fatalf("retry after %s: want %q and a retry notice, got:\n%s", status, want, input.Content)
+				}
+			}
+		})
+	}
+}
 
 func TestChatWakeupAutoRetryAfterCheckIn(t *testing.T) {
 	const report = "The release shipped."
