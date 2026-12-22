@@ -261,7 +261,7 @@ func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {
 // repeated boilerplate. Resumed turns with unchanged apps omit this block
 // entirely (see BuildConnectedAppsDeltaBlock). Returns "" when no app resolves.
 func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
-	entries, hasNotConnectedMCP, hasUnreachable, noGateway := formatConnectedAppEntries(apps)
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntries(apps)
 	if len(entries) == 0 {
 		return ""
 	}
@@ -273,7 +273,7 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 	if hasUnreachable {
 		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
 	}
-	if hasNotConnectedMCP && !noGateway {
+	if hasNotConnected && !noGateway {
 		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	b.WriteString("\n")
@@ -331,7 +331,7 @@ func BuildConnectedAppsDeltaBlock(prev, cur []runtimeapps.ConnectedApp) string {
 		return ""
 	}
 
-	entries, hasNotConnectedMCP, hasUnreachable, noGateway := formatConnectedAppEntriesWithHints(changed, changedHints)
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntriesWithHints(changed, changedHints)
 	var b strings.Builder
 	b.WriteString("## Connected Apps\n\nUpdated: ")
 	var parts []string
@@ -346,7 +346,7 @@ func BuildConnectedAppsDeltaBlock(prev, cur []runtimeapps.ConnectedApp) string {
 	if hasUnreachable {
 		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
 	}
-	if hasNotConnectedMCP && !noGateway {
+	if hasNotConnected && !noGateway {
 		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
 	}
 	b.WriteString("\n")
@@ -407,11 +407,11 @@ func normalizedCLIDomains(raw []string) []string {
 	return slices.Compact(out)
 }
 
-func formatConnectedAppEntries(apps []runtimeapps.ConnectedApp) (entries []string, hasNotConnectedMCP, hasUnreachable, noGateway bool) {
+func formatConnectedAppEntries(apps []runtimeapps.ConnectedApp) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
 	return formatConnectedAppEntriesWithHints(apps, nil)
 }
 
-func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHints map[string]string) (entries []string, hasNotConnectedMCP, hasUnreachable, noGateway bool) {
+func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHints map[string]string) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
 	if len(apps) == 0 {
 		return nil, false, false, false
 	}
@@ -457,9 +457,10 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 		case "multica_cli":
 			switch {
 			case app.AccountStatus == "not_connected" && app.MCPUnavailable:
-				attrs = append(attrs, "not connected — ask triggerer to connect in Multica if needed")
+				attrs = append(attrs, "not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn")
 			case app.AccountStatus == "not_connected":
-				attrs = append(attrs, "not connected — call `apps_request_connection` on `multica_apps` if needed")
+				hasNotConnected = true
+				attrs = append(attrs, "not connected")
 			case app.CLIProxyUnavailable:
 				attrs = append(attrs, "CLI proxy unavailable — do not run raw `lark-cli` from `PATH`")
 			case app.CLIBinaryMissing:
@@ -469,7 +470,7 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 			}
 		case "multica", "multica_remote":
 			if app.AccountStatus == "not_connected" {
-				hasNotConnectedMCP = true
+				hasNotConnected = true
 				attrs = append(attrs, "not connected")
 			}
 			attrs = append(attrs, "MCP `"+serverName+"`")
@@ -483,7 +484,7 @@ func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHi
 
 		entries = append(entries, fmt.Sprintf("%s (%s)", name, strings.Join(attrs, ", ")))
 	}
-	return entries, hasNotConnectedMCP, hasUnreachable, noGateway
+	return entries, hasNotConnected, hasUnreachable, noGateway
 }
 
 func sanitizeBriefCodeToken(s string) string {
