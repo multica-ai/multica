@@ -1,12 +1,17 @@
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "../locales";
 import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
-import { useV1SidebarStore } from "@multica/core/navigation";
+import {
+  DEFAULT_V1_SIDEBAR_PREFS,
+  useV1SidebarStore,
+  v1SidebarPrefsToDoc,
+  type V1WorkspaceSidebarPrefs,
+} from "@multica/core/navigation";
 
 const navState = vi.hoisted(() => ({
   pathname: "/acme/issues",
@@ -53,8 +58,10 @@ const navState = vi.hoisted(() => ({
       is_project_main: false,
       created_at: "2026-06-01T00:00:00Z",
       updated_at: "2026-06-01T01:00:00Z",
+      last_message: { created_at: "2026-06-01T01:00:00Z" },
     },
   ] as Array<Record<string, unknown>>,
+  v1Prefs: null as Partial<V1WorkspaceSidebarPrefs> | null,
   projects: [
     {
       id: "p-1",
@@ -102,6 +109,7 @@ vi.mock("@multica/core/hooks", () => ({
 }));
 
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { identifier?: string; id: string }) => issue.identifier ?? issue.id,
   useCurrentWorkspace: () => ({
     id: "ws-1",
     slug: "acme",
@@ -119,6 +127,7 @@ vi.mock("@multica/core/paths", () => ({
     projects: () => "/acme/projects",
     projectDetail: (id: string) => `/acme/projects/${id}`,
     issues: () => "/acme/issues",
+    issueDetail: (ref: string) => `/acme/issues/${ref}`,
     myIssues: () => "/acme/my-issues",
     views: () => "/acme/views",
     docs: () => "/acme/docs",
@@ -166,14 +175,46 @@ vi.mock("@multica/core/shortcuts", async (importOriginal) => {
 vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type],
+    queryFn: async () => {
+      if (scope.scope_type === "v1_sidebar" && navState.v1Prefs) {
+        return {
+          scope_type: scope.scope_type,
+          scope_id: null,
+          prefs: v1SidebarPrefsToDoc({ ...DEFAULT_V1_SIDEBAR_PREFS, ...navState.v1Prefs }),
+          updated_at: "2026-12-23T00:00:00Z",
+        };
+      }
+      return {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs: { hidden: [], order: [] },
+        updated_at: "",
+      };
+    },
+  }),
+  useUpdateIssueViewPreference: (wsId: string, scope: { scope_type: string }) => {
+    const qc = useQueryClient();
+    return (prefs: Record<string, unknown>) => {
+      qc.setQueryData(["issue-view-prefs", wsId, scope.scope_type], {
+        scope_type: scope.scope_type,
+        scope_id: null,
+        prefs,
+        updated_at: "2026-12-23T00:00:00Z",
+      });
+    };
+  },
+}));
+
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: (_wsId: string, issueId: string) => ({
+    queryKey: ["issue-detail", issueId],
     queryFn: async () => ({
-      scope_type: scope.scope_type,
-      scope_id: null,
-      prefs: { hidden: [], order: [] },
-      updated_at: "",
+      id: issueId,
+      identifier: "ACM-1",
+      title: `Pinned Issue ${issueId}`,
+      status: "in_progress",
     }),
   }),
-  useUpdateIssueViewPreference: () => vi.fn(),
 }));
 
 vi.mock("@multica/core/issue-views/queries", () => ({
@@ -497,7 +538,7 @@ vi.mock("../settings/components/use-settings-tabs", () => ({
 
 function renderV1Sidebar(defaultOpen = true) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
         <SidebarProvider defaultOpen={defaultOpen}>
@@ -506,6 +547,7 @@ function renderV1Sidebar(defaultOpen = true) {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return { ...result, qc };
 }
 
 describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues section)", () => {
@@ -555,8 +597,12 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         is_project_main: false,
         created_at: "2026-06-01T00:00:00Z",
         updated_at: "2026-06-01T01:00:00Z",
+        last_message: { created_at: "2026-06-01T01:00:00Z" },
       },
     ];
+    navState.v1Prefs = {
+      pinnedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+    };
     navState.projects = [
       {
         id: "p-1",
@@ -591,7 +637,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         visibility: "private",
       },
     ];
-    useV1SidebarStore.setState({ byWorkspace: {}, lastWorkspacePath: {} });
+    useV1SidebarStore.setState({ lastWorkspacePath: {} });
   });
 
   it("renders Agents (dynamic), Projects (static), and independent Issues section with standalone Docs/Automation and no Workbench heading", async () => {
@@ -633,8 +679,11 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("supports Plan A sidebar customization: toggling top entries, hiding & reordering sections, resetting, and syncing 52px rail", async () => {
-    const { container, unmount } = renderV1Sidebar();
+    const { container, unmount, qc } = renderV1Sidebar();
     await screen.findByText("Lambda");
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
 
     // Open Customize Sidebar from Workspace menu hook
     fireEvent.click(screen.getByTestId("open-customize-sidebar"));
@@ -644,40 +693,57 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     // Toggle Docs & Automation off
     fireEvent.click(screen.getByRole("switch", { name: "Toggle Docs" }));
     fireEvent.click(screen.getByRole("switch", { name: "Toggle Automation" }));
-    expect(
-      Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
-        el.textContent?.trim(),
-      ),
-    ).toEqual(["Inbox"]);
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+          el.textContent?.trim(),
+        ),
+      ).toEqual(["Inbox"]),
+    );
 
     // Hide Issues section via switch
     fireEvent.click(screen.getByRole("switch", { name: "Toggle Issues" }));
-    expect(
-      Array.from(container.querySelectorAll("nav section")).map((el) =>
-        el.getAttribute("aria-label"),
-      ),
-    ).toEqual(["Agents", "Projects"]);
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("nav section")).map((el) =>
+          el.getAttribute("aria-label"),
+        ),
+      ).toEqual(["Agents", "Projects"]),
+    );
 
-    // Reorder sections via store (simulating drag reorder) and re-enable Issues at the top
+    // Reorder sections via cloud preference doc update (simulating drag reorder) and re-enable Issues at the top
     act(() => {
-      useV1SidebarStore.getState().setSectionVisible("ws-1", "issues", true);
-      useV1SidebarStore
-        .getState()
-        .reorderSections("ws-1", ["issues", "projects", "agents", "pinned"]);
+      qc.setQueryData(["issue-view-prefs", "ws-1", "v1_sidebar"], {
+        scope_type: "v1_sidebar",
+        scope_id: null,
+        prefs: v1SidebarPrefsToDoc({
+          ...DEFAULT_V1_SIDEBAR_PREFS,
+          pinnedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+          showDocs: false,
+          showAutomation: false,
+          hiddenSections: [],
+          sectionOrder: ["issues", "projects", "agents", "pinned"],
+        }),
+        updated_at: "2026-12-23T00:00:01Z",
+      });
     });
-    expect(
-      Array.from(container.querySelectorAll("nav section")).map((el) =>
-        el.getAttribute("aria-label"),
-      ),
-    ).toEqual(["Issues", "Projects", "Agents"]);
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll("nav section")).map((el) =>
+          el.getAttribute("aria-label"),
+        ),
+      ).toEqual(["Issues", "Projects", "Agents"]),
+    );
 
     // Reset restores top entries & default section order
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(
-      Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
-        el.textContent?.trim(),
-      ),
-    ).toEqual(["Inbox", "Docs", "Automation"]);
+    await waitFor(() =>
+      expect(
+        Array.from(container.querySelectorAll('[data-slot="v1-top-global-nav"] a')).map((el) =>
+          el.textContent?.trim(),
+        ),
+      ).toEqual(["Inbox", "Docs", "Automation"]),
+    );
     expect(
       Array.from(container.querySelectorAll("nav section")).map((el) =>
         el.getAttribute("aria-label"),
@@ -685,14 +751,13 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     ).toEqual(["Agents", "Projects", "Issues"]);
     unmount();
 
-    // Verify 52px collapsed rail mirrors top-block toggles, hidden sections, and custom section order
-    act(() => {
-      useV1SidebarStore.getState().setTopItemVisible("ws-1", "docs", false);
-      useV1SidebarStore.getState().setSectionVisible("ws-1", "agents", false);
-      useV1SidebarStore
-        .getState()
-        .reorderSections("ws-1", ["issues", "projects", "agents", "pinned"]);
-    });
+    // Verify 52px collapsed rail mirrors top-block toggles, hidden sections, pinned items, and custom section order
+    navState.globalPins = [{ id: "pin-1", item_type: "issue", item_id: "iss-1" }];
+    navState.v1Prefs = {
+      showDocs: false,
+      hiddenSections: ["agents"],
+      sectionOrder: ["issues", "pinned", "projects", "agents"],
+    };
 
     const collapsed = renderV1Sidebar(false);
     await screen.findByLabelText("Working (2)");
@@ -704,7 +769,22 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const railSectionSlots = Array.from(
       rail.querySelectorAll('[data-slot^="v1-rail-section-"]'),
     ).map((el) => el.getAttribute("data-slot"));
-    expect(railSectionSlots).toEqual(["v1-rail-section-issues", "v1-rail-section-projects"]);
+    expect(railSectionSlots).toEqual([
+      "v1-rail-section-issues",
+      "v1-rail-section-pinned",
+      "v1-rail-section-projects",
+    ]);
+    collapsed.unmount();
+
+    // Hiding pinned hides the pinned rail block too
+    navState.v1Prefs = {
+      hiddenSections: ["pinned"],
+      sectionOrder: ["issues", "pinned", "projects", "agents"],
+    };
+    const collapsedHiddenPin = renderV1Sidebar(false);
+    await screen.findByLabelText("Working (2)");
+    const railHiddenPin = collapsedHiddenPin.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
   });
 
   it("assigns every section + button strictly to creation (New agent / New project / New issue)", async () => {
@@ -722,8 +802,11 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   });
 
   it("removes a dynamic agent via its hover × button without deleting chat history", async () => {
-    renderV1Sidebar();
+    const { qc } = renderV1Sidebar();
     expect(await screen.findByText("Lambda")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
 
     const removeButtons = screen.getAllByRole("button", { name: "Remove from list" });
     // Lambda is the first/latest chatted or after squads — find the button inside Lambda's row
@@ -732,17 +815,22 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(removeButtons.length).toBeGreaterThan(0);
     fireEvent.click(removeLambdaBtn);
 
-    expect(screen.queryByText("Lambda")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Lambda")).toBeNull());
   });
 
   it("collapses Issues section cleanly and shows the compact working count next to the header", async () => {
-    const { container } = renderV1Sidebar();
+    const { container, qc } = renderV1Sidebar();
     await screen.findByText("Working");
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Issues" }));
-    expect(
-      container.querySelector('[data-slot="v1-issues-collapsed-working-count"]'),
-    ).toHaveTextContent("2");
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-slot="v1-issues-collapsed-working-count"]'),
+      ).toHaveTextContent("2"),
+    );
   });
 
   it("shows distinct empty states for cold-start empty workspace vs populated workspace with empty personal lists", async () => {
@@ -796,7 +884,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(rail.querySelector('a[aria-label="All issues"]')).not.toBeNull();
     first.unmount();
 
-    useV1SidebarStore.getState().setSectionCollapsed("ws-1", "issues", true);
+    navState.v1Prefs = { issuesCollapsed: true };
     const second = renderV1Sidebar(false);
     await screen.findByLabelText("Issues · 2 working");
     const railCollapsed = second.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
@@ -871,13 +959,14 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
   });
 
-  it("restricts guests to Inbox, Shared Projects, core Issues views, and Personal Settings", async () => {
+  it("restricts guests to Inbox, Shared Projects (without destructive remove), core Issues views, and Personal Settings", async () => {
     navState.isGuest = true;
     navState.role = "guest";
     navState.stuckCount = 3;
+    navState.v1Prefs = { removedProjectIds: ["p-1"] };
     const { container } = renderV1Sidebar();
 
-    expect(await screen.findByText("Multica 1.0")).toBeInTheDocument();
+    const projectLink = (await screen.findByText("Multica 1.0")).closest("a")!;
     expect(screen.queryByText("JSquad")).toBeNull();
     expect(screen.queryByText("Automation")).toBeNull();
     expect(screen.queryByText("Docs")).toBeNull();
@@ -885,12 +974,16 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(screen.queryByText("All views")).toBeNull();
     expect(screen.getByText("All issues")).toBeInTheDocument();
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
+
+    // Right-clicking a shared project as a guest opens Open project only — never Remove from sidebar
+    fireEvent.contextMenu(projectLink);
+    expect(await screen.findByRole("menuitem", { name: "Open project" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
   });
 
   it("transforms in place into the Settings sidebar on consolidated infrastructure routes (3A)", async () => {
     navState.pathname = "/acme/runtimes";
     useV1SidebarStore.setState({
-      byWorkspace: {},
       lastWorkspacePath: { "ws-1": "/acme/projects/p-1" },
     });
 

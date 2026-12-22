@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useAuthStore } from "../auth";
 import {
   issueViewPreferenceOptions,
   useUpdateIssueViewPreference,
@@ -19,8 +20,6 @@ import {
   computeSectionCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
-  normalizeV1SidebarPrefs,
-  useV1SidebarStore,
   v1SidebarPrefsFromDoc,
   v1SidebarPrefsToDoc,
   type V1AgentEntryKey,
@@ -33,48 +32,58 @@ export const V1_SIDEBAR_PREFS_SCOPE = { scope_type: "v1_sidebar" } as const;
 
 /**
  * Cross-device cloud-synced Multica 1.0 sidebar preferences.
- * Reads from `issue_view_preference` (`scope_type: "v1_sidebar"`) with instant
- * fallback to the device-local `useV1SidebarStore` until the first server
- * save (or while running against an older backend that predates `v1_sidebar`).
+ * Single source of truth in React Query (`issue_view_preference`, `scope_type: "v1_sidebar"`):
+ * no device-local localStorage mirror, so switching accounts on a shared browser
+ * can never leak one user's sidebar state into another user's cloud document.
  */
 export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loaded: boolean } {
   const { data, isSuccess } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
     retry: false,
   });
-  const localRaw = useV1SidebarStore((s) => (wsId ? s.byWorkspace[wsId] : undefined));
-  const local = useMemo(
-    () => (localRaw ? normalizeV1SidebarPrefs(localRaw) : DEFAULT_V1_SIDEBAR_PREFS),
-    [localRaw],
-  );
   const saved = data?.updated_at ? data.prefs : null;
   const prefs = useMemo(
-    () => (saved ? v1SidebarPrefsFromDoc(saved) : local),
-    [saved, local],
+    () => (saved ? v1SidebarPrefsFromDoc(saved) : DEFAULT_V1_SIDEBAR_PREFS),
+    [saved],
   );
   return { ...prefs, loaded: isSuccess };
 }
 
 /**
- * Mutations for Multica 1.0 sidebar preferences. Every action mirrors locally
- * for instant resilience and persists wholesale to `v1_sidebar` so Web and
- * Desktop stay in sync in real time via `issue_view_preference:changed`.
+ * Mutations for Multica 1.0 sidebar preferences. Writes go directly through
+ * `useUpdateIssueViewPreference` (optimistic React Query patch + rollback on
+ * failure + real-time WebSocket sync via `issue_view_preference:changed`).
  */
 export function useV1SidebarActions(wsId: string) {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const { loaded, ...prefs } = useV1SidebarPrefs(wsId);
-  const setLocal = useV1SidebarStore((s) => s.setWorkspacePrefs);
   const saveRemote = useUpdateIssueViewPreference(wsId, V1_SIDEBAR_PREFS_SCOPE);
+
+  // Tracks the latest pending optimistic document within the active (wsId, userId)
+  // session so back-to-back clicks before React Query flushes compose cleanly
+  // without ever bleeding across accounts or workspaces.
+  const latestRef = useRef<{
+    wsId: string;
+    userId: string | null;
+    prefs: V1WorkspaceSidebarPrefs;
+  }>({ wsId, userId, prefs });
+
+  useEffect(() => {
+    latestRef.current = { wsId, userId, prefs };
+  }, [wsId, userId, prefs]);
 
   const commit = useCallback(
     (updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs) => {
-      if (!wsId) return;
-      const next = updater(prefs);
-      setLocal(wsId, next);
-      if (loaded) {
-        saveRemote(v1SidebarPrefsToDoc(next));
-      }
+      if (!wsId || !loaded) return;
+      const base =
+        latestRef.current.wsId === wsId && latestRef.current.userId === userId
+          ? latestRef.current.prefs
+          : prefs;
+      const next = updater(base);
+      latestRef.current = { wsId, userId, prefs: next };
+      saveRemote(v1SidebarPrefsToDoc(next));
     },
-    [wsId, prefs, setLocal, loaded, saveRemote],
+    [wsId, userId, loaded, prefs, saveRemote],
   );
 
   return useMemo(

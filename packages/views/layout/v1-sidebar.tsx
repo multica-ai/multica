@@ -82,13 +82,13 @@ import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useModalStore } from "@multica/core/modals";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { squadListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import type { IssueView } from "@multica/core/api/schemas";
-import type { ChatSession, Project, Squad } from "@multica/core/types";
+import type { ChatSession, PinnedItem, Project, Squad } from "@multica/core/types";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
@@ -139,6 +139,7 @@ import {
   isV1IssuesPath,
   isV1SettingsPath,
   isV1SidebarLayoutDefault,
+  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -167,31 +168,12 @@ function extractWorkingIssueIds(agents: readonly { issue_ids: readonly string[] 
   return [...new Set(agents.flatMap((agent) => agent.issue_ids))];
 }
 
-function latestSessionForAgent(
-  sessions: readonly ChatSession[],
-  agentId: string,
-): ChatSession | null {
-  let latest: ChatSession | null = null;
-  let latestTs = -1;
-  for (const session of sessions) {
-    if (session.status === "archived" || session.is_project_main || session.agent_id !== agentId) {
-      continue;
-    }
-    const ts = Date.parse(session.updated_at || session.created_at) || 0;
-    if (ts >= latestTs) {
-      latest = session;
-      latestTs = ts;
-    }
-  }
-  return latest;
-}
-
 function chatHrefForAgent(
   chatBase: string,
   sessions: readonly ChatSession[],
   agentId: string,
 ): string {
-  const existing = latestSessionForAgent(sessions, agentId);
+  const existing = resolveLatestV1ChatSession(sessions, agentId);
   return existing
     ? `${chatBase}?session=${encodeURIComponent(existing.id)}`
     : `${chatBase}?agent=${encodeURIComponent(agentId)}`;
@@ -338,7 +320,7 @@ function ProjectSidebarRow({
 }: {
   entry: V1SidebarProjectEntry;
   href: string;
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
   const { t } = useT("layout");
   const { push } = useNavigation();
@@ -393,11 +375,15 @@ function ProjectSidebarRow({
               <Folder />
               {t(($) => $.v1.open_project)}
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onRemove}>
-              <EyeOff />
-              {t(($) => $.v1.remove_from_sidebar)}
-            </DropdownMenuItem>
+            {onRemove ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onRemove}>
+                  <EyeOff />
+                  {t(($) => $.v1.remove_from_sidebar)}
+                </DropdownMenuItem>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -695,7 +681,7 @@ function V1CustomizeSidebarPopover({
             className={cn(
               "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-micro transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
               isDefault
-                ? "cursor-default text-faint-foreground opacity-55"
+                ? "cursor-default text-faint-foreground"
                 : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
             )}
           >
@@ -1181,7 +1167,7 @@ function V1WorkspaceSidebarContent({
                     "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                     onAllAgents
                       ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                      : "bg-sidebar-accent/45 font-medium text-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
+                      : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
                   )}
                 >
                   <span className="flex size-4 shrink-0 items-center justify-center">
@@ -1329,7 +1315,7 @@ function V1WorkspaceSidebarContent({
                         "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
                         onAllProjects
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                          : "bg-sidebar-accent/45 font-medium text-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
+                          : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
                       )}
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
@@ -1370,7 +1356,7 @@ function V1WorkspaceSidebarContent({
                         key={entry.project.id}
                         entry={entry}
                         href={p.projectDetail(entry.project.id)}
-                        onRemove={() => v1Actions.removeProject(entry.project.id)}
+                        onRemove={guest ? undefined : () => v1Actions.removeProject(entry.project.id)}
                       />
                     ))}
                     {!guest ? (
@@ -1829,6 +1815,70 @@ function V1WorkspaceSidebarContent({
   );
 }
 
+function V1CollapsedPinItem({
+  pin,
+  wsId,
+  projects,
+  active,
+  className,
+}: {
+  pin: PinnedItem;
+  wsId: string;
+  projects: readonly Project[];
+  active: boolean;
+  className: string;
+}) {
+  const { t } = useT("layout");
+  const p = useWorkspacePaths();
+  const isIssue = pin.item_type === "issue";
+  const { data: issue } = useQuery({
+    ...issueDetailOptions(wsId, pin.item_id),
+    enabled: isIssue && !!wsId,
+  });
+
+  if (isIssue) {
+    const label = issue?.title ?? t(($) => $.sidebar.pinned_label);
+    const href = p.issueDetail(
+      issue ? issueRouteRef(issue) : issueRouteRef({ id: pin.item_id, identifier: null }),
+    );
+    return (
+      <TooltipHint label={label} side="right">
+        <AppLink
+          href={href}
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          className={className}
+        >
+          <Pin aria-hidden="true" className="size-[15px]" />
+        </AppLink>
+      </TooltipHint>
+    );
+  }
+
+  const project = projects.find((entry) => entry.id === pin.item_id);
+  const label = project?.title ?? t(($) => $.nav.projects);
+  return (
+    <TooltipHint label={label} side="right">
+      <AppLink
+        href={p.projectDetail(pin.item_id)}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        className={className}
+      >
+        {project ? (
+          <ProjectIcon
+            project={project}
+            size="sm"
+            className={cn(active ? "text-foreground" : "text-muted-foreground")}
+          />
+        ) : (
+          <Folder aria-hidden="true" className="size-[16px]" />
+        )}
+      </AppLink>
+    </TooltipHint>
+  );
+}
+
 /**
  * Compact 52px icon-only state rendered inside `V1Sidebar` when collapsed (`>= 901px`),
  * shared identically by Web and Desktop. Mirrors the dynamic Agents list, static
@@ -1899,6 +1949,26 @@ function V1CollapsedRailContent({
   }, [pathname, p, activeSessionId, activeAgentParam, sessions]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
+  const issueSegment = routeSegmentAfter(pathname, p.issues());
+  const { data: currentIssue } = useQuery({
+    ...issueDetailOptions(wsId, issueSegment ?? ""),
+    enabled: false,
+  });
+  const currentIssueId = issueSegment
+    ? (currentIssue?.id ?? (isIssueUuid(issueSegment) ? issueSegment : null))
+    : null;
+  const pins = usePanelPins(wsId || undefined, userId ?? undefined, pathname, currentIssueId);
+
+  const hiddenSectionSet = useMemo(
+    () => new Set<V1SidebarSectionKey>(guest ? [] : prefs.hiddenSections),
+    [guest, prefs.hiddenSections],
+  );
+  const orderedRailSections = useMemo<readonly V1SidebarSectionKey[]>(
+    () => (guest ? ["projects", "issues"] : prefs.sectionOrder),
+    [guest, prefs.sectionOrder],
+  );
+  const effectiveActivePinnedRoute = !hiddenSectionSet.has("pinned") && pins.isActivePinnedRoute;
+
   const { visible: visibleAgents, totalCount: totalAgentCount } = useMemo(
     () =>
       resolveV1SidebarAgents({
@@ -1916,12 +1986,12 @@ function V1CollapsedRailContent({
     () =>
       resolveV1SidebarProjects({
         projects,
-        activeProjectId,
+        activeProjectId: effectiveActivePinnedRoute ? null : activeProjectId,
         userId,
         guest,
         prefs,
       }),
-    [projects, activeProjectId, userId, guest, prefs],
+    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
   );
 
   const onInbox = isPathWithin(pathname, p.inbox());
@@ -1932,6 +2002,7 @@ function V1CollapsedRailContent({
   const onAutomation = isPathWithin(pathname, p.autopilots());
 
   const isBuiltinActive = (key: BuiltinViewKey) => {
+    if (effectiveActivePinnedRoute) return false;
     if (key === "working") return pathname === p.issues() && activeWorkspaceView === "working";
     if (key === "my_work") {
       return (
@@ -1958,17 +2029,31 @@ function V1CollapsedRailContent({
       ? t(($) => $.v1.issues_working_summary, { count: workingCount })
       : t(($) => $.nav.issues);
 
-  const hiddenSectionSet = useMemo(
-    () => new Set<V1SidebarSectionKey>(guest ? [] : prefs.hiddenSections),
-    [guest, prefs.hiddenSections],
-  );
-  const orderedRailSections = useMemo<readonly V1SidebarSectionKey[]>(
-    () => (guest ? ["projects", "issues"] : prefs.sectionOrder),
-    [guest, prefs.sectionOrder],
-  );
-
   const renderRailSection = (sectionKey: V1SidebarSectionKey): ReactNode => {
-    if (sectionKey === "pinned" || hiddenSectionSet.has(sectionKey)) return null;
+    if (hiddenSectionSet.has(sectionKey)) return null;
+
+    if (sectionKey === "pinned") {
+      if (!wsId || pins.visible.length === 0) return null;
+      return (
+        <div
+          key="pinned"
+          data-slot="v1-rail-section-pinned"
+          className="flex flex-col items-center gap-0.5"
+        >
+          <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
+          {pins.displayed.map((pin) => (
+            <V1CollapsedPinItem
+              key={pin.id}
+              pin={pin}
+              wsId={wsId}
+              projects={projects}
+              active={pins.isPinActive(pin)}
+              className={railItemClass(pins.isPinActive(pin))}
+            />
+          ))}
+        </div>
+      );
+    }
 
     if (sectionKey === "agents") {
       if (guest || !wsId) return null;

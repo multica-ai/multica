@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
 import { parseWithFallback } from "../api/schema";
 import { V1SidebarPrefsDocSchema, type V1SidebarPrefsDoc } from "../api/schemas";
 import type { IssueViewPreferenceDoc } from "../issue-views/preferences";
@@ -401,107 +400,24 @@ export function computeResetSidebarLayout(
 }
 
 interface V1SidebarState {
-  byWorkspace: Record<string, V1WorkspaceSidebarPrefs>;
   /** Session-only return target for "Back to workspace" from Settings. */
   lastWorkspacePath: Record<string, string>;
-  setWorkspacePrefs: (wsId: string, prefs: V1WorkspaceSidebarPrefs) => void;
-  setAgentPinned: (wsId: string, key: V1AgentEntryKey, pinned: boolean) => void;
-  reorderPinnedAgents: (wsId: string, orderedKeys: V1AgentEntryKey[]) => void;
-  dismissAgent: (wsId: string, key: V1AgentEntryKey, dismissedAt?: number) => void;
-  addProject: (wsId: string, projectId: string) => void;
-  removeProject: (wsId: string, projectId: string) => void;
-  reorderProjects: (wsId: string, orderedIds: string[]) => void;
-  setSectionCollapsed: (
-    wsId: string,
-    section: "agents" | "projects" | "issues",
-    collapsed: boolean,
-  ) => void;
-  setTopItemVisible: (wsId: string, item: V1TopGlobalItemKey, visible: boolean) => void;
-  setSectionVisible: (wsId: string, section: V1SidebarSectionKey, visible: boolean) => void;
-  reorderSections: (wsId: string, orderedSections: V1SidebarSectionKey[]) => void;
-  resetSidebarLayout: (wsId: string) => void;
   rememberWorkspacePath: (wsId: string, path: string) => void;
 }
 
-function updatePrefs(
-  state: V1SidebarState,
-  wsId: string,
-  updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs,
-): Pick<V1SidebarState, "byWorkspace"> {
-  const prev = normalizeV1SidebarPrefs(state.byWorkspace[wsId]);
-  return {
-    byWorkspace: {
-      ...state.byWorkspace,
-      [wsId]: updater(prev),
-    },
-  };
-}
-
-export const useV1SidebarStore = create<V1SidebarState>()(
-  persist(
-    (set) => ({
-      byWorkspace: {},
-      lastWorkspacePath: {},
-      setWorkspacePrefs: (wsId, prefs) =>
-        set((state) => ({
-          byWorkspace: {
-            ...state.byWorkspace,
-            [wsId]: normalizeV1SidebarPrefs(prefs),
-          },
-        })),
-      setAgentPinned: (wsId, key, pinned) =>
-        set((state) => updatePrefs(state, wsId, (prev) => computePinAgent(prev, key, pinned))),
-      reorderPinnedAgents: (wsId, orderedKeys) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeReorderPinnedAgents(prev, orderedKeys)),
-        ),
-      dismissAgent: (wsId, key, dismissedAt = Date.now()) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeDismissAgent(prev, key, dismissedAt)),
-        ),
-      addProject: (wsId, projectId) =>
-        set((state) => updatePrefs(state, wsId, (prev) => computeAddProject(prev, projectId))),
-      removeProject: (wsId, projectId) =>
-        set((state) => updatePrefs(state, wsId, (prev) => computeRemoveProject(prev, projectId))),
-      reorderProjects: (wsId, orderedIds) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeReorderProjects(prev, orderedIds)),
-        ),
-      setSectionCollapsed: (wsId, section, collapsed) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeSectionCollapsed(prev, section, collapsed)),
-        ),
-      setTopItemVisible: (wsId, item, visible) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeSetTopItemVisible(prev, item, visible)),
-        ),
-      setSectionVisible: (wsId, section, visible) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeSetSectionVisible(prev, section, visible)),
-        ),
-      reorderSections: (wsId, orderedSections) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => computeReorderSections(prev, orderedSections)),
-        ),
-      resetSidebarLayout: (wsId) =>
-        set((state) => updatePrefs(state, wsId, (prev) => computeResetSidebarLayout(prev))),
-      rememberWorkspacePath: (wsId, path) =>
-        set((state) => {
-          if (state.lastWorkspacePath[wsId] === path) return state;
-          return {
-            lastWorkspacePath: {
-              ...state.lastWorkspacePath,
-              [wsId]: path,
-            },
-          };
-        }),
+export const useV1SidebarStore = create<V1SidebarState>()((set) => ({
+  lastWorkspacePath: {},
+  rememberWorkspacePath: (wsId, path) =>
+    set((state) => {
+      if (state.lastWorkspacePath[wsId] === path) return state;
+      return {
+        lastWorkspacePath: {
+          ...state.lastWorkspacePath,
+          [wsId]: path,
+        },
+      };
     }),
-    {
-      name: "multica_v1_sidebar_prefs",
-      partialize: (state) => ({ byWorkspace: state.byWorkspace }),
-    },
-  ),
-);
+}));
 
 function pathWithin(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(href + "/");
@@ -547,13 +463,46 @@ function parseTimestamp(value: string | null | undefined): number {
 }
 
 /**
+ * Real last-message timestamp for a 1:1 DM session. Returns 0 for archived
+ * sessions, canonical project-main sessions, and empty sessions with no
+ * messages so empty drafts and session renames never spoof chat activity.
+ */
+export function getV1SessionMessageTimestamp(session: ChatSession): number {
+  if (session.status === "archived" || session.is_project_main) return 0;
+  return parseTimestamp(session.last_message?.created_at);
+}
+
+/**
+ * Picks the 1:1 DM session for an agent with the most recent real message,
+ * matching the exact timestamp used to include and order dynamic Agents rows.
+ */
+export function resolveLatestV1ChatSession(
+  sessions: readonly ChatSession[],
+  agentId: string,
+): ChatSession | null {
+  let latest: ChatSession | null = null;
+  let latestTs = 0;
+  for (const session of sessions) {
+    if (session.agent_id !== agentId) continue;
+    const ts = getV1SessionMessageTimestamp(session);
+    if (ts > latestTs) {
+      latest = session;
+      latestTs = ts;
+    }
+  }
+  return latest;
+}
+
+/**
  * Resolves the dynamic recent-chats Agents list (with Squads merged in):
- * - Pinned entries sit locked at the top in pinned order.
- * - Unpinned Agents appear ONLY if the user has actually had a 1:1 chat with
- *   them (excluding canonical Project Lead chats) after any manual removal,
- *   sorted strictly by most recent chat activity (capped at V1_DYNAMIC_AGENT_LIMIT).
- * - Unpinned Squads appear if the user created or belongs to them and has not
- *   dismissed them.
+ * - Pinned entries (agents or squads) sit locked at the top in pinned order.
+ * - Unpinned Agents appear ONLY if the user has exchanged a real message in a
+ *   1:1 chat with them (excluding archived, empty, and project-main sessions)
+ *   after any manual dismissal, sorted strictly by latest real message time
+ *   (capped at V1_DYNAMIC_AGENT_LIMIT).
+ * - Unpinned Squads do not currently carry 1:1 chat message history, so they
+ *   stay discoverable in All agents and appear in the sidebar only when
+ *   explicitly pinned (or while actively viewed).
  * - While viewing an agent/squad outside the list, keep it visible as the active
  *   row so navigation highlight never disappears.
  */
@@ -569,19 +518,16 @@ export function resolveV1SidebarAgents(input: {
   visible: V1SidebarAgentEntry[];
   totalCount: number;
 } {
-  const { agents, squads, sessions, byAgent, activeKey, userId, prefs } = input;
+  const { agents, squads, sessions, byAgent, activeKey, prefs } = input;
   const normalized = normalizeV1SidebarPrefs(prefs);
   const pinnedOrder = new Map<V1AgentEntryKey, number>();
   normalized.pinnedAgentKeys.forEach((key, index) => pinnedOrder.set(key, index));
 
-  // Track latest 1:1 DM timestamp per agent (excluding archived & project-main sessions).
+  // Track latest real 1:1 DM message timestamp per agent (never updated_at/created_at).
   const latestChatByAgent = new Map<string, number>();
   for (const session of sessions) {
-    if (session.status === "archived" || session.is_project_main) continue;
-    const ts = Math.max(
-      parseTimestamp(session.last_message?.created_at),
-      parseTimestamp(session.updated_at || session.created_at),
-    );
+    const ts = getV1SessionMessageTimestamp(session);
+    if (ts <= 0) continue;
     const prev = latestChatByAgent.get(session.agent_id) ?? 0;
     if (ts > prev) latestChatByAgent.set(session.agent_id, ts);
   }
@@ -598,15 +544,6 @@ export function resolveV1SidebarAgents(input: {
     const key = squadEntryKey(squad.id);
     const pinned = pinnedOrder.has(key);
     const leaderPresence = squad.leader_id ? byAgent.get(squad.leader_id) : undefined;
-    const isMemberOrCreator = Boolean(
-      userId &&
-        (squad.creator_id === userId ||
-          squad.member_preview?.some(
-            (m) => m.member_type === "member" && m.member_id === userId,
-          )),
-    );
-    const dismissedAt = normalized.dismissedAgents[key] ?? 0;
-    const squadActivityAt = parseTimestamp(squad.updated_at || squad.created_at);
     const entry: V1SidebarAgentEntry = {
       kind: "squad",
       key,
@@ -614,13 +551,11 @@ export function resolveV1SidebarAgents(input: {
       active: key === activeKey,
       pinned,
       running: leaderPresence?.workload === "working",
-      recentAt: squadActivityAt,
+      recentAt: 0,
     };
     byKey.set(key, entry);
     if (pinned) {
       pinnedEntries.push(entry);
-    } else if (isMemberOrCreator && dismissedAt === 0) {
-      dynamicEntries.push(entry);
     }
   }
 
@@ -680,10 +615,12 @@ export function isV1ProjectInSidebar(
   guest = false,
 ): boolean {
   if (project.archived_at) return false;
+  // Guests have no All Projects directory to re-add removed projects, so every
+  // live shared project stays listed in their sidebar regardless of prefs.
+  if (guest) return true;
   const normalized = normalizeV1SidebarPrefs(prefs);
   if (normalized.addedProjectIds.includes(project.id)) return true;
   if (normalized.removedProjectIds.includes(project.id)) return false;
-  if (guest) return true;
   if (!userId) return false;
   return (
     project.creator_id === userId ||
