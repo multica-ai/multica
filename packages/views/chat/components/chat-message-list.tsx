@@ -1004,7 +1004,7 @@ function ContextCompactedDivider() {
   return (
     <div
       data-testid="project-chat-context-compacted"
-      className="flex items-center gap-3 py-1.5 text-micro text-muted-foreground/80 select-none"
+      className="flex items-center gap-3 py-1.5 text-micro text-muted-foreground select-none"
     >
       <div className="h-px flex-1 bg-border/60" />
       <span className="shrink-0">{t(($) => $.message_list.context_compacted_notice)}</span>

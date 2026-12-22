@@ -1050,18 +1050,28 @@ func (q *Queries) DetachTasksFromChatSession(ctx context.Context, chatSessionID 
 }
 
 const forceRotateChatSession = `-- name: ForceRotateChatSession :one
-UPDATE chat_session
+UPDATE chat_session cs
 SET session_id = NULL,
     runtime_id = NULL,
-    session_rollover_at = now(),
+    session_rollover_at = GREATEST(
+      now(),
+      COALESCE(
+        (SELECT MAX(m.created_at) FROM chat_message m WHERE m.chat_session_id = cs.id),
+        '-infinity'::timestamptz
+      )
+    ),
     updated_at = now()
-WHERE id = $1
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at
+WHERE cs.id = $1
+RETURNING cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.rolling_summary, cs.rolling_summary_cursor_at, cs.rolling_summary_cursor_id, cs.rolling_summary_updated_at, cs.session_rollover_at
 `
 
-// Rotates the session pointer for an explicit user-triggered "Organize
-// context" action after the caller has locked chat_session and verified there
-// are no active tasks.
+// Atomically clears the active provider session pointer and advances
+// session_rollover_at after the caller has locked chat_session
+// (LockChatSessionForEnqueue) and verified no active tasks exist in a
+// subsequent statement so READ COMMITTED sees concurrent enqueues.
+// Clamps session_rollover_at to at least the newest existing message timestamp
+// so sub-millisecond clock skew never makes an already-rotated message look
+// newer than the rollover cutoff.
 func (q *Queries) ForceRotateChatSession(ctx context.Context, id pgtype.UUID) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, forceRotateChatSession, id)
 	var i ChatSession
@@ -3088,17 +3098,21 @@ WITH last_main AS (
     AND q.agent_id = $2
     AND q.status = 'completed'
     AND NOT COALESCE((q.context->>'isolated_session')::boolean, FALSE)
+), recent_briefs AS (
+  SELECT m.id, m.content, m.created_at
+  FROM chat_message m
+  JOIN agent_task_queue t ON t.id = m.task_id
+  WHERE m.chat_session_id = $1
+    AND m.role = 'assistant'
+    AND m.message_kind = 'message'
+    AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
+    AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
+  ORDER BY m.created_at DESC, m.id DESC
+  LIMIT 3
 )
-SELECT m.id, m.content, m.created_at
-FROM chat_message m
-JOIN agent_task_queue t ON t.id = m.task_id
-WHERE m.chat_session_id = $1
-  AND m.role = 'assistant'
-  AND m.message_kind = 'message'
-  AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
-  AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
-ORDER BY m.created_at ASC, m.id ASC
-LIMIT 3
+SELECT id, content, created_at
+FROM recent_briefs
+ORDER BY created_at ASC, id ASC
 `
 
 type ListIsolatedCheckinMessagesSinceLastMainTaskParams struct {
@@ -4364,64 +4378,6 @@ type ReplaceImplicitChatSessionTitleParams struct {
 // title deliberately prepares a media-only first turn for attachment naming.
 func (q *Queries) ReplaceImplicitChatSessionTitle(ctx context.Context, arg ReplaceImplicitChatSessionTitleParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, replaceImplicitChatSessionTitle, arg.Title, arg.ID)
-	var i ChatSession
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.AgentID,
-		&i.CreatorID,
-		&i.Title,
-		&i.SessionID,
-		&i.WorkDir,
-		&i.Status,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.UnreadSince,
-		&i.RuntimeID,
-		&i.LastReadAt,
-		&i.IsAgentIntro,
-		&i.PinnedAt,
-		&i.ProjectID,
-		&i.ExplicitlyCreatedAt,
-		&i.IsProjectMain,
-		&i.RollingSummary,
-		&i.RollingSummaryCursorAt,
-		&i.RollingSummaryCursorID,
-		&i.RollingSummaryUpdatedAt,
-		&i.SessionRolloverAt,
-	)
-	return i, err
-}
-
-const rotateChatSessionIfMatches = `-- name: RotateChatSessionIfMatches :one
-UPDATE chat_session cs
-SET session_id = NULL,
-    runtime_id = NULL,
-    session_rollover_at = now(),
-    updated_at = now()
-WHERE cs.id = $1
-  AND cs.agent_id = $2
-  AND cs.session_id = $3
-  AND NOT EXISTS (
-    SELECT 1 FROM agent_task_queue active_t
-    WHERE active_t.chat_session_id = cs.id
-      AND active_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-  )
-RETURNING cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.rolling_summary, cs.rolling_summary_cursor_at, cs.rolling_summary_cursor_id, cs.rolling_summary_updated_at, cs.session_rollover_at
-`
-
-type RotateChatSessionIfMatchesParams struct {
-	ID        pgtype.UUID `json:"id"`
-	AgentID   pgtype.UUID `json:"agent_id"`
-	SessionID pgtype.Text `json:"session_id"`
-}
-
-// Atomically clears the active provider session pointer and advances
-// session_rollover_at during an idle automatic rollover. Guards on exact
-// agent_id + session_id + no active tasks so a concurrent turn or Lead swap
-// is never disrupted.
-func (q *Queries) RotateChatSessionIfMatches(ctx context.Context, arg RotateChatSessionIfMatchesParams) (ChatSession, error) {
-	row := q.db.QueryRow(ctx, rotateChatSessionIfMatches, arg.ID, arg.AgentID, arg.SessionID)
 	var i ChatSession
 	err := row.Scan(
 		&i.ID,

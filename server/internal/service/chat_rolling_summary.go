@@ -28,14 +28,18 @@ const (
 	// Minimum newly-foldable messages required before spending a background LLM
 	// call to refresh the rolling summary.
 	rollingSummaryMinDeltaMessages = 4
-	// Maximum delta messages folded in a single summarization pass.
+	// Maximum delta messages folded in a single summarization LLM call.
 	rollingSummaryMaxDeltaMessages = 80
+	// Maximum consecutive summarization batches per pass (5 * 80 = 400 messages)
+	// so large historical backlogs catch up contiguously to the verbatim tail
+	// before any session rollover rotates away a live provider session.
+	rollingSummaryMaxBatchesPerPass = 5
 	// Hard cap on the persisted rolling summary so cold-start injection stays
 	// compact across arbitrary project lifetimes.
 	rollingSummaryMaxRunes = 3500
 	// Per-message excerpt budget fed into the summarizer.
 	rollingSummaryMsgMaxRunes = 1500
-	// Bounded timeout for one summary pass (background or manual).
+	// Bounded timeout for one summary LLM call.
 	rollingSummaryTimeout = 15 * time.Second
 	// Process-wide concurrency ceiling for detached rolling summary passes.
 	rollingSummaryMaxConcurrent = 8
@@ -60,6 +64,10 @@ var (
 	// ErrProjectChatUnavailable is returned when the project has no active main
 	// chat session to compact.
 	ErrProjectChatUnavailable = errors.New("project chat is not active")
+	// ErrProjectChatSummaryIncomplete is returned when the assist LLM is enabled
+	// and older messages beyond the verbatim tail could not be summarized
+	// contiguously before rotating the session.
+	ErrProjectChatSummaryIncomplete = errors.New("could not summarize earlier messages completely; keeping current session")
 )
 
 // ChatRollingSummaryLLM is the narrow LLM seam used to maintain platform-level
@@ -79,8 +87,8 @@ type CompactProjectChatResult struct {
 }
 
 // IsIsolatedProjectCheckinTask reports whether task runs in an isolated
-// one-shot session (scheduled Project check-in) that must neither resume nor
-// overwrite the main chat's warm provider session pointer.
+// one-shot session (Project check-in) that must neither resume nor overwrite
+// the main chat's warm provider session pointer.
 func IsIsolatedProjectCheckinTask(task db.AgentTaskQueue) bool {
 	if len(task.Context) == 0 {
 		return false
@@ -139,7 +147,7 @@ func (s *TaskService) MaintainProjectChatContextAsync(task db.AgentTaskQueue, co
 			s.rollingSummaryInFlight.Delete(sessionKey)
 		}()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*rollingSummaryTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rollingSummaryMaxBatchesPerPass+1)*rollingSummaryTimeout)
 		defer cancel()
 
 		if err := s.MaintainProjectChatContext(ctx, task, completedSessionID); err != nil {
@@ -175,48 +183,66 @@ func (s *TaskService) MaintainProjectChatContext(ctx context.Context, task db.Ag
 		return err
 	}
 
-	// Step 1: incrementally fold settled messages older than the verbatim tail
-	// into rolling_summary whenever the assist LLM is enabled.
-	minDelta := rollingSummaryMinDeltaMessages
-	if shouldRollover {
-		// When we are about to rotate to a fresh underlying session, fold even
-		// a single newly-eligible message so nothing before the verbatim tail
-		// is left behind.
-		minDelta = 1
-	}
-	if _, err := s.refreshRollingSummary(ctx, cs, rollingSummaryKeepRecentMessages, minDelta, false); err != nil {
-		slog.Warn("project chat rolling summary generation failed; continuing rollover check",
-			"chat_session_id", util.UUIDToString(cs.ID),
-			"error", err,
-		)
-	}
-
-	if !shouldRollover {
+	// Automatic idle rollover requires the assist LLM to fold all messages older
+	// than the verbatim tail into rolling_summary before discarding a healthy
+	// warm session. Without an enabled LLM, keep the healthy provider session
+	// intact rather than proactively downgrading it to a truncated tail.
+	if s.RollingSummary == nil || !s.RollingSummary.Enabled() {
 		return nil
 	}
 
-	// Step 2: atomically rotate the underlying provider session ONLY if the
-	// session is still idle and still pointing at completedSessionID.
+	minDelta := rollingSummaryMinDeltaMessages
+	if shouldRollover {
+		minDelta = 1
+	}
+	caughtUp, _, summaryErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, minDelta, false)
+	if summaryErr != nil {
+		slog.Warn("project chat rolling summary generation failed; keeping current session",
+			"chat_session_id", util.UUIDToString(cs.ID),
+			"error", summaryErr,
+		)
+		return nil
+	}
+	if !shouldRollover || !caughtUp {
+		// Never discard a healthy warm session while unsummarized messages
+		// older than the verbatim tail remain. Any completed batches are
+		// already persisted, so the next turn will finish catching up.
+		return nil
+	}
+
+	// Step 2: acquire the chat_session row lock FIRST, then check active tasks
+	// in a separate statement so READ COMMITTED is guaranteed to observe any
+	// concurrent SendChatMessage enqueue that held the lock before us.
 	var notice *db.ChatMessage
 	var rotatedSession db.ChatSession
 	rotated := false
 
 	txErr := s.runInTx(ctx, func(qtx *db.Queries) error {
-		updated, err := qtx.RotateChatSessionIfMatches(ctx, db.RotateChatSessionIfMatchesParams{
-			ID:        cs.ID,
-			AgentID:   task.AgentID,
-			SessionID: pgtype.Text{String: completedSessionID, Valid: true},
-		})
+		locked, err := qtx.LockChatSessionForEnqueue(ctx, cs.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			// A new turn already started, the Lead swapped, or another pass
-			// already rotated the session. Leave it untouched.
 			return nil
 		}
+		if err != nil {
+			return fmt.Errorf("lock chat session for idle rollover: %w", err)
+		}
+		if !locked.IsProjectMain || locked.Status != "active" ||
+			locked.AgentID != task.AgentID ||
+			!locked.SessionID.Valid || locked.SessionID.String != completedSessionID {
+			return nil
+		}
+		activeNow, err := qtx.HasActiveChatTaskForSession(ctx, locked.ID)
+		if err != nil {
+			return fmt.Errorf("recheck active chat tasks for idle rollover: %w", err)
+		}
+		if activeNow {
+			return nil
+		}
+		updated, err := qtx.ForceRotateChatSession(ctx, locked.ID)
 		if err != nil {
 			return fmt.Errorf("rotate chat session: %w", err)
 		}
 		if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-			ChatSessionID: cs.ID,
+			ChatSessionID: locked.ID,
 			AgentID:       task.AgentID,
 			SessionID:     pgtype.Text{String: completedSessionID, Valid: true},
 			RuntimeID:     task.RuntimeID,
@@ -225,7 +251,7 @@ func (s *TaskService) MaintainProjectChatContext(ctx context.Context, task db.Ag
 		}
 		msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
 			ID:            dbid.NewV7(),
-			ChatSessionID: cs.ID,
+			ChatSessionID: locked.ID,
 			Role:          "assistant",
 			Content:       protocol.ChatContextCompactedNoticeText,
 			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindProjectNotice, Valid: true},
@@ -248,8 +274,8 @@ func (s *TaskService) MaintainProjectChatContext(ctx context.Context, task db.Ag
 }
 
 // CompactProjectChat performs an explicit user-triggered "Organize context"
-// action on a Project's main chat: folds eligible settled messages into the
-// rolling summary (best-effort if the assist LLM is configured), rotates the
+// action on a Project's main chat: folds eligible settled messages contiguously
+// into the rolling summary (when the assist LLM is configured), rotates the
 // underlying provider session to start fresh on the next turn, and appends a
 // subtle divider notice to the timeline.
 func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgtype.UUID) (CompactProjectChatResult, error) {
@@ -273,48 +299,40 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 		return out, ErrProjectChatBusy
 	}
 
-	// Check whether there is any uncompacted work or live provider session.
-	pendingMsgs, err := s.Queries.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
-		ChatSessionID: cs.ID,
-		CursorAt:      cs.RollingSummaryCursorAt,
-		CursorID:      cs.RollingSummaryCursorID,
-		RowLimit:      rollingSummaryMaxDeltaMessages + rollingSummaryKeepRecentMessages,
-	})
+	// Fast-path idempotency check: if no live provider session exists AND no
+	// settled messages arrived since the last rollover, there is nothing to
+	// organize (even when the assist LLM is unconfigured).
+	preStats, err := s.Queries.GetChatSessionSegmentStats(ctx, cs.ID)
 	if err != nil {
-		return out, fmt.Errorf("list settled chat messages: %w", err)
+		return out, fmt.Errorf("get chat segment stats: %w", err)
 	}
-	if !cs.SessionID.Valid && len(pendingMsgs) == 0 {
+	if !cs.SessionID.Valid && preStats.MessageCount == 0 {
 		out.AlreadyCompact = true
 		return out, nil
 	}
 
-	// Compute the updated rolling summary OUTSIDE any DB row lock so slow
-	// upstream LLM calls never block concurrent readers or writers.
-	var (
-		computedSummary  string
-		computedCursorAt pgtype.Timestamptz
-		computedCursorID pgtype.UUID
-		hasSummaryUpdate bool
-	)
-	if s.RollingSummary != nil && s.RollingSummary.Enabled() && len(pendingMsgs) > 0 {
-		toFold := pendingMsgs
-		if len(toFold) > rollingSummaryMaxDeltaMessages {
-			toFold = toFold[:rollingSummaryMaxDeltaMessages]
+	// Fold older messages OUTSIDE any DB row lock so slow upstream LLM calls
+	// never block concurrent readers or writers. Every batch persists via
+	// monotonic CAS.
+	if s.RollingSummary != nil && s.RollingSummary.Enabled() {
+		caughtUp, updated, foldErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, 1, false)
+		if foldErr != nil || !caughtUp {
+			// Refuse to discard the live provider session while older messages
+			// beyond the verbatim tail remain unsummarized.
+			if foldErr != nil {
+				return out, fmt.Errorf("%w: %v", ErrProjectChatSummaryIncomplete, foldErr)
+			}
+			return out, ErrProjectChatSummaryIncomplete
 		}
-		summaryCtx, cancel := context.WithTimeout(ctx, rollingSummaryTimeout)
-		generated, genErr := s.generateRollingSummary(summaryCtx, cs.RollingSummary.String, toFold)
-		cancel()
-		if genErr != nil {
-			slog.Warn("manual project chat compact: summary generation failed; proceeding with rotation",
-				"chat_session_id", util.UUIDToString(cs.ID),
-				"error", genErr,
-			)
-		} else if generated != "" {
-			last := toFold[len(toFold)-1]
-			computedSummary = generated
-			computedCursorAt = last.CreatedAt
-			computedCursorID = last.ID
-			hasSummaryUpdate = true
+		out.SummaryUpdated = updated
+
+		// For short chats (<= rollingSummaryKeepRecentMessages total), all
+		// messages already fit inside the verbatim tail, so a failure here is
+		// non-fatal, while a successful pass still seeds rolling_summary cleanly.
+		if !updated {
+			if _, shortUpdated, shortErr := s.foldRollingSummaryBatches(ctx, cs, 0, 1, true); shortErr == nil && shortUpdated {
+				out.SummaryUpdated = true
+			}
 		}
 	}
 
@@ -338,16 +356,16 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 		if activeNow {
 			return ErrProjectChatBusy
 		}
-		if hasSummaryUpdate {
-			if err := qtx.UpdateChatSessionRollingSummary(ctx, db.UpdateChatSessionRollingSummaryParams{
-				ID:             locked.ID,
-				RollingSummary: pgtype.Text{String: computedSummary, Valid: true},
-				CursorAt:       computedCursorAt,
-				CursorID:       computedCursorID,
-			}); err != nil {
-				return fmt.Errorf("update rolling summary: %w", err)
-			}
-			out.SummaryUpdated = true
+		// Re-check idempotency INSIDE the row lock using segment stats after
+		// session_rollover_at so back-to-back or concurrent clicks never emit
+		// duplicate dividers, regardless of whether an assist LLM is enabled.
+		lockedStats, err := qtx.GetChatSessionSegmentStats(ctx, locked.ID)
+		if err != nil {
+			return fmt.Errorf("recheck chat segment stats: %w", err)
+		}
+		if !locked.SessionID.Valid && lockedStats.MessageCount == 0 {
+			out.AlreadyCompact = true
+			return nil
 		}
 		updated, err := qtx.ForceRotateChatSession(ctx, locked.ID)
 		if err != nil {
@@ -372,6 +390,9 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 	})
 	if txErr != nil {
 		return out, txErr
+	}
+	if out.AlreadyCompact {
+		return out, nil
 	}
 
 	out.Compacted = true
@@ -405,59 +426,92 @@ func (s *TaskService) shouldAutoRolloverProjectChat(ctx context.Context, cs db.C
 	return usage.MaxModelInputTokens >= rolloverTokenThreshold, nil
 }
 
-func (s *TaskService) refreshRollingSummary(
+// foldRollingSummaryBatches incrementally folds settled messages older than
+// keepRecent (or all settled messages when foldAll=true) into rolling_summary
+// across up to rollingSummaryMaxBatchesPerPass consecutive batches.
+//
+// It returns caughtUp=true only when ZERO foldable messages remain beyond the
+// verbatim tail, guaranteeing contiguous coverage across summary + recent turns.
+func (s *TaskService) foldRollingSummaryBatches(
 	ctx context.Context,
 	cs db.ChatSession,
 	keepRecent int,
 	minDelta int,
 	foldAll bool,
-) (bool, error) {
+) (caughtUp bool, summaryUpdated bool, err error) {
 	if s.RollingSummary == nil || !s.RollingSummary.Enabled() {
-		return false, nil
+		return false, false, nil
 	}
-	rows, err := s.Queries.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
-		ChatSessionID: cs.ID,
-		CursorAt:      cs.RollingSummaryCursorAt,
-		CursorID:      cs.RollingSummaryCursorID,
-		RowLimit:      int32(rollingSummaryMaxDeltaMessages + keepRecent),
-	})
-	if err != nil {
-		return false, fmt.Errorf("list settled messages after cursor: %w", err)
-	}
-	foldable := rows
-	if !foldAll {
-		if len(rows) <= keepRecent {
-			return false, nil
+
+	curSummary := cs.RollingSummary.String
+	cursorAt := cs.RollingSummaryCursorAt
+	cursorID := cs.RollingSummaryCursorID
+	fetchLimit := int32(rollingSummaryMaxDeltaMessages + keepRecent + 1)
+
+	for batchIdx := 0; batchIdx < rollingSummaryMaxBatchesPerPass; batchIdx++ {
+		rows, listErr := s.Queries.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
+			ChatSessionID: cs.ID,
+			CursorAt:      cursorAt,
+			CursorID:      cursorID,
+			RowLimit:      fetchLimit,
+		})
+		if listErr != nil {
+			return false, summaryUpdated, fmt.Errorf("list settled messages after cursor: %w", listErr)
 		}
-		foldable = rows[:len(rows)-keepRecent]
-	}
-	if len(foldable) < minDelta {
-		return false, nil
-	}
-	if len(foldable) > rollingSummaryMaxDeltaMessages {
-		foldable = foldable[:rollingSummaryMaxDeltaMessages]
+
+		moreRowsExist := len(rows) >= int(fetchLimit)
+		foldable := rows
+		if !foldAll {
+			if len(rows) <= keepRecent {
+				return true, summaryUpdated, nil
+			}
+			foldable = rows[:len(rows)-keepRecent]
+		}
+		if len(foldable) == 0 {
+			return true, summaryUpdated, nil
+		}
+		if batchIdx == 0 && len(foldable) < minDelta {
+			// Below the background batch threshold; no gap if not rotating,
+			// but report caughtUp=false so callers know foldable turns remain.
+			return false, summaryUpdated, nil
+		}
+
+		batch := foldable
+		if len(batch) > rollingSummaryMaxDeltaMessages {
+			batch = batch[:rollingSummaryMaxDeltaMessages]
+		}
+
+		summaryCtx, cancel := context.WithTimeout(ctx, rollingSummaryTimeout)
+		updated, genErr := s.generateRollingSummary(summaryCtx, curSummary, batch)
+		cancel()
+		if genErr != nil {
+			return false, summaryUpdated, genErr
+		}
+		if updated == "" {
+			return false, summaryUpdated, errors.New("empty rolling summary response")
+		}
+
+		last := batch[len(batch)-1]
+		if err := s.Queries.UpdateChatSessionRollingSummary(ctx, db.UpdateChatSessionRollingSummaryParams{
+			ID:             cs.ID,
+			RollingSummary: pgtype.Text{String: updated, Valid: true},
+			CursorAt:       last.CreatedAt,
+			CursorID:       last.ID,
+		}); err != nil {
+			return false, summaryUpdated, fmt.Errorf("persist rolling summary: %w", err)
+		}
+		curSummary = updated
+		cursorAt = last.CreatedAt
+		cursorID = last.ID
+		summaryUpdated = true
+
+		if !moreRowsExist && len(batch) == len(foldable) {
+			return true, summaryUpdated, nil
+		}
 	}
 
-	summaryCtx, cancel := context.WithTimeout(ctx, rollingSummaryTimeout)
-	defer cancel()
-
-	updated, err := s.generateRollingSummary(summaryCtx, cs.RollingSummary.String, foldable)
-	if err != nil {
-		return false, err
-	}
-	if updated == "" {
-		return false, nil
-	}
-	last := foldable[len(foldable)-1]
-	if err := s.Queries.UpdateChatSessionRollingSummary(ctx, db.UpdateChatSessionRollingSummaryParams{
-		ID:             cs.ID,
-		RollingSummary: pgtype.Text{String: updated, Valid: true},
-		CursorAt:       last.CreatedAt,
-		CursorID:       last.ID,
-	}); err != nil {
-		return false, fmt.Errorf("persist rolling summary: %w", err)
-	}
-	return true, nil
+	// Exhausted the per-pass batch budget with more foldable rows still ahead.
+	return false, summaryUpdated, nil
 }
 
 func (s *TaskService) generateRollingSummary(

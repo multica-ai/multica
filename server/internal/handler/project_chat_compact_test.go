@@ -116,3 +116,143 @@ func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 		t.Fatalf("expected isolated check-in and pre-rollover tasks excluded from resume, got %q", prior.SessionID.String)
 	}
 }
+
+func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	rt := dbfx.Runtime(t, "Handoff runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
+	lead := dbfx.Agent(t, "Handoff Lead", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Handoff Order Test", "lead_agent_id": lead,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	agentUUID := parseUUID(lead)
+	rtUUID := parseUUID(rt)
+	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary='Earlier decisions preserved.' WHERE id=$1`, sessUUID)
+
+	// Review #1B: 6 alternating turns of ~1,600 chars each (~9,600 chars total)
+	// must all be preserved (especially turns 5 & 6!), and even under tighter
+	// no-summary budget (12 msgs, 6,000 chars) the newest turns must survive.
+	base := time.Now().UTC().Add(-10 * time.Minute)
+	for i := 1; i <= 3; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*2) * time.Second)
+		t2 := t1.Add(time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t1)
+		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 1600))
+		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 1600))
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, uBody, tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, aBody, tid, t2)
+	}
+
+	cs, err := h.Queries.GetChatSession(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffWithSummary := h.buildProjectLeadHandoffPrefix(t.Context(), cs, nil)
+	for i := 1; i <= 3; i++ {
+		if !strings.Contains(handoffWithSummary, fmt.Sprintf("USER_LONG_%d", i)) ||
+			!strings.Contains(handoffWithSummary, fmt.Sprintf("LEAD_LONG_%d", i)) {
+			t.Fatalf("rolling summary handoff dropped turn %d:\n%s", i, handoffWithSummary)
+		}
+	}
+	// Verify chronological ordering (turn 1 before turn 3).
+	if strings.Index(handoffWithSummary, "USER_LONG_1") > strings.Index(handoffWithSummary, "LEAD_LONG_3") {
+		t.Fatalf("handoff turns are out of chronological order")
+	}
+
+	// Without rolling summary (tighter 6,000 char cap on 12 messages), seed
+	// 5 more long exchanges and verify the NEWEST turn (USER_LONG_8 / LEAD_LONG_8)
+	// is always retained instead of being truncated away after older turns.
+	for i := 4; i <= 8; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*2) * time.Second)
+		t2 := t1.Add(time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t1)
+		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 780))
+		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 780))
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, uBody, tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, aBody, tid, t2)
+	}
+	csNoSummary := cs
+	csNoSummary.RollingSummary.Valid = false
+	csNoSummary.RollingSummary.String = ""
+	fallbackHandoff := h.buildProjectLeadHandoffPrefix(t.Context(), csNoSummary, nil)
+	if !strings.Contains(fallbackHandoff, "USER_LONG_8") || !strings.Contains(fallbackHandoff, "LEAD_LONG_8") {
+		t.Fatalf("fallback handoff dropped newest turns when hitting char cap:\n%s", fallbackHandoff)
+	}
+	if strings.Contains(fallbackHandoff, "USER_LONG_1") {
+		t.Fatalf("expected oldest turns trimmed first under 6,000-char cap")
+	}
+
+	// Review #3B: 4 consecutive isolated check-in briefs -> must return the
+	// NEWEST 3 (#2, #3, #4) in chronological order, never dropping #4.
+	for i := 1; i <= 4; i++ {
+		tid := dbid.NewV7()
+		ts := time.Now().UTC().Add(time.Duration(i) * time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, context, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, '{"project_checkin":true,"isolated_session":true}'::jsonb, $5, $5)`,
+			tid, agentUUID, rtUUID, sessUUID, ts)
+		dbfx.Exec(t, `
+			INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
+			VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, fmt.Sprintf("CHECKIN_BRIEF_%d", i), tid, ts)
+	}
+	briefPrefix := h.buildProjectIsolatedCheckinPrefix(t.Context(), sessUUID, agentUUID)
+	if strings.Contains(briefPrefix, "CHECKIN_BRIEF_1") {
+		t.Fatalf("expected oldest brief #1 dropped when capped to 3:\n%s", briefPrefix)
+	}
+	i2 := strings.Index(briefPrefix, "CHECKIN_BRIEF_2")
+	i3 := strings.Index(briefPrefix, "CHECKIN_BRIEF_3")
+	i4 := strings.Index(briefPrefix, "CHECKIN_BRIEF_4")
+	if i2 < 0 || i3 < 0 || i4 < 0 || !(i2 < i3 && i3 < i4) {
+		t.Fatalf("expected briefs #2, #3, #4 in chronological order:\n%s", briefPrefix)
+	}
+
+	// Review #3A defense-in-depth at claim boundary: an isolated check-in task
+	// (even with force_fresh_session=false on a legacy retry row) must NEVER
+	// claim the warm main chat's provider session.
+	dbfx.Exec(t, `UPDATE chat_session SET session_id='warm-main-keep', runtime_id=$2 WHERE id=$1`, sessUUID, rtUUID)
+	legacyRetryID := dbid.NewV7()
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (
+			id, agent_id, runtime_id, status, priority, chat_session_id,
+			chat_input_task_id, force_fresh_session, context, created_at
+		) VALUES ($1, $2, $3, 'queued', 1, $4, $1, FALSE, '{"project_checkin":true,"isolated_session":true}'::jsonb, now())`,
+		legacyRetryID, agentUUID, rtUUID, sessUUID,
+	)
+	dbfx.Exec(t, `
+		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
+		VALUES ($1, $2, 'user', '[PROJECT CHECK-IN] scan', $3, 'project_checkin', now())`,
+		dbid.NewV7(), sessUUID, legacyRetryID,
+	)
+	claimReq := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+rt+"/tasks/claim", nil), "runtimeId", rt)
+	var claimed struct {
+		Task *struct {
+			ID             string `json:"id"`
+			PriorSessionID string `json:"prior_session_id"`
+		} `json:"task"`
+	}
+	testutil.Call(t, h.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimed)
+	if claimed.Task == nil || claimed.Task.ID != uuidToString(legacyRetryID) {
+		t.Fatalf("expected to claim isolated check-in task %s, got %+v", uuidToString(legacyRetryID), claimed.Task)
+	}
+	if claimed.Task.PriorSessionID != "" {
+		t.Fatalf("isolated check-in claim must never inherit main chat PriorSessionID, got %q", claimed.Task.PriorSessionID)
+	}
+}

@@ -49,6 +49,7 @@ type rollingSummaryFixture struct {
 	session    pgtype.UUID
 	llm        *stubRollingSummaryLLM
 	eventsSeen []events.Event
+	msgClock   time.Time
 }
 
 func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rollingSummaryFixture {
@@ -94,9 +95,10 @@ func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rol
 		owner:   util.MustParseUUID(owner),
 		runtime: util.MustParseUUID(rt),
 		agent:   util.MustParseUUID(agent),
-		project: util.MustParseUUID(p),
-		session: util.MustParseUUID(sid),
-		llm:     llmStub,
+		project:  util.MustParseUUID(p),
+		session:  util.MustParseUUID(sid),
+		llm:      llmStub,
+		msgClock: time.Now().UTC().Add(-1 * time.Hour),
 	}
 	bus.Subscribe(protocol.EventChatMessage, func(ev events.Event) {
 		if ev.ChatSessionID == sid {
@@ -109,22 +111,25 @@ func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rol
 func (f *rollingSummaryFixture) addCompletedExchange(t *testing.T, userText, assistantText, provSession string) db.AgentTaskQueue {
 	t.Helper()
 	taskID := dbid.NewV7()
+	f.msgClock = f.msgClock.Add(2 * time.Second)
+	uTime := f.msgClock
+	aTime := f.msgClock.Add(1 * time.Second)
 	f.fx.Exec(t, `
 		INSERT INTO agent_task_queue (
 			id, agent_id, runtime_id, status, priority, chat_session_id,
 			chat_input_task_id, session_id, completed_at, created_at
-		) VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, now(), now())`,
-		taskID, f.agent, f.runtime, f.session, provSession,
+		) VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $6, $6)`,
+		taskID, f.agent, f.runtime, f.session, provSession, aTime,
 	)
 	f.fx.Exec(t, `
 		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
-		VALUES ($1, $2, 'user', $3, $4, 'message', now())`,
-		dbid.NewV7(), f.session, userText, taskID,
+		VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+		dbid.NewV7(), f.session, userText, taskID, uTime,
 	)
 	f.fx.Exec(t, `
 		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
-		VALUES ($1, $2, 'assistant', $3, $4, 'message', now() + interval '1 millisecond')`,
-		dbid.NewV7(), f.session, assistantText, taskID,
+		VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+		dbid.NewV7(), f.session, assistantText, taskID, aTime,
 	)
 	task, err := f.svc.Queries.GetAgentTask(t.Context(), taskID)
 	if err != nil {
@@ -304,6 +309,26 @@ func TestCompactProjectChat_DegradesCleanlyWithoutLLM(t *testing.T) {
 	if f.llm.calls != 0 {
 		t.Fatalf("disabled LLM must make 0 calls, got %d", f.llm.calls)
 	}
+
+	// Review #2B: clicking Organize context a second time with no LLM and no
+	// new messages must return AlreadyCompact and never emit a second divider.
+	res2, err := f.svc.CompactProjectChat(t.Context(), f.session)
+	if err != nil {
+		t.Fatalf("second CompactProjectChat without LLM failed: %v", err)
+	}
+	if res2.Compacted || !res2.AlreadyCompact {
+		t.Fatalf("expected AlreadyCompact on second no-LLM click, got %+v", res2)
+	}
+	var noticeCount int
+	if err := sharedTestPool(t).QueryRow(t.Context(),
+		`SELECT COUNT(*) FROM chat_message WHERE chat_session_id=$1 AND message_kind='project_notice' AND content=$2`,
+		f.session, protocol.ChatContextCompactedNoticeText,
+	).Scan(&noticeCount); err != nil {
+		t.Fatal(err)
+	}
+	if noticeCount != 1 {
+		t.Fatalf("expected exactly 1 divider notice after repeated no-LLM compact, got %d", noticeCount)
+	}
 }
 
 func TestContextOverflowStampsRolloverCutoffPreventingBackwardFallback(t *testing.T) {
@@ -386,5 +411,173 @@ func TestProjectCheckinIsolationPreservesMainSessionAndSurfacesBrief(t *testing.
 	}
 	if len(briefs) != 1 || !strings.Contains(briefs[0].Content, "DEV-9 is blocked") {
 		t.Fatalf("expected isolated check-in brief surfaced, got %+v", briefs)
+	}
+}
+
+func TestMaintainProjectChatContext_100MessageBacklogFoldsContiguouslyAndPreservesOnLLMError(t *testing.T) {
+	// Review #1A: 100 settled messages on first auto-rollover must fold all
+	// 94 messages older than the 6-message verbatim tail across 2 batches
+	// (1..80, 81..94) instead of dropping 81..94.
+	llmStub := &stubRollingSummaryLLM{enabled: true, reply: "Merged backlog summary."}
+	f := newRollingSummaryFixture(t, llmStub)
+
+	var lastTask db.AgentTaskQueue
+	for i := 1; i <= 50; i++ {
+		lastTask = f.addCompletedExchange(t,
+			fmt.Sprintf("Backlog user %03d", i),
+			fmt.Sprintf("Backlog reply %03d", i),
+			"prov-sess-1",
+		)
+	}
+
+	if err := f.svc.MaintainProjectChatContext(t.Context(), lastTask, "prov-sess-1"); err != nil {
+		t.Fatalf("MaintainProjectChatContext on 100-msg backlog failed: %v", err)
+	}
+	if llmStub.calls != 2 {
+		t.Fatalf("expected 2 contiguous batches (80 + 14 = 94), got %d calls", llmStub.calls)
+	}
+	if !strings.Contains(llmStub.prompts[1], "Backlog reply 047") || strings.Contains(llmStub.prompts[1], "Backlog user 048") {
+		t.Fatalf("second batch should end right at message 94 (reply 047) and leave 95..100 verbatim:\n%s", llmStub.prompts[1])
+	}
+	cs, err := f.svc.Queries.GetChatSession(t.Context(), f.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.SessionID.Valid {
+		t.Fatalf("expected rollover after contiguous catch-up, got session_id=%q", cs.SessionID.String)
+	}
+
+	// LLM failure during auto-rollover OR manual compact must keep the live
+	// session intact rather than discarding it with an unsummarized gap.
+	failLLM := &stubRollingSummaryLLM{enabled: true, err: errors.New("upstream 503")}
+	f2 := newRollingSummaryFixture(t, failLLM)
+	for i := 1; i <= 12; i++ {
+		lastTask = f2.addCompletedExchange(t, fmt.Sprintf("U%d", i), fmt.Sprintf("A%d", i), "prov-sess-1")
+	}
+	if err := f2.svc.MaintainProjectChatContext(t.Context(), lastTask, "prov-sess-1"); err != nil {
+		t.Fatalf("auto maintenance should swallow LLM error gracefully, got %v", err)
+	}
+	cs2, _ := f2.svc.Queries.GetChatSession(t.Context(), f2.session)
+	if !cs2.SessionID.Valid || cs2.SessionID.String != "prov-sess-1" {
+		t.Fatalf("auto rollover must preserve healthy session when summary fails, got %+v", cs2.SessionID)
+	}
+	if _, err := f2.svc.CompactProjectChat(t.Context(), f2.session); !errors.Is(err, ErrProjectChatSummaryIncomplete) {
+		t.Fatalf("manual compact must fail closed with ErrProjectChatSummaryIncomplete when older turns fail to summarize, got %v", err)
+	}
+	cs2After, _ := f2.svc.Queries.GetChatSession(t.Context(), f2.session)
+	if !cs2After.SessionID.Valid || cs2After.SessionID.String != "prov-sess-1" {
+		t.Fatalf("manual compact failure must preserve healthy session, got %+v", cs2After.SessionID)
+	}
+}
+
+func TestMaintainProjectChatContext_ConcurrentEnqueueBlocksIdleRollover(t *testing.T) {
+	// Review #2A: when a concurrent enqueue holds the chat_session row lock
+	// and inserts a queued task before committing, idle rollover waiting on
+	// that lock must observe the newly-committed queued task and abort rotation.
+	llmStub := &stubRollingSummaryLLM{enabled: true, reply: "Summary ok."}
+	f := newRollingSummaryFixture(t, llmStub)
+
+	var lastTask db.AgentTaskQueue
+	for i := 1; i <= 12; i++ {
+		lastTask = f.addCompletedExchange(t, fmt.Sprintf("U%d", i), fmt.Sprintf("A%d", i), "prov-sess-1")
+	}
+
+	pool := sharedTestPool(t)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	qtx := db.New(tx)
+
+	// Hold FOR UPDATE lock on chat_session and insert a queued turn.
+	if _, err := qtx.LockChatSessionForEnqueue(t.Context(), f.session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `
+		INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id)
+		VALUES ($1, $2, $3, 'queued', 1, $4)`,
+		dbid.NewV7(), f.agent, f.runtime, f.session,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- f.svc.MaintainProjectChatContext(t.Context(), lastTask, "prov-sess-1")
+	}()
+
+	// Give MaintainProjectChatContext time to finish LLM stub + block on lock.
+	time.Sleep(150 * time.Millisecond)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("MaintainProjectChatContext returned error: %v", err)
+	}
+
+	cs, err := f.svc.Queries.GetChatSession(t.Context(), f.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cs.SessionID.Valid || cs.SessionID.String != "prov-sess-1" {
+		t.Fatalf("idle rollover clobbered session_id despite concurrent enqueue: %+v", cs.SessionID)
+	}
+	var noticeCount int
+	if err := pool.QueryRow(t.Context(),
+		`SELECT COUNT(*) FROM chat_message WHERE chat_session_id=$1 AND message_kind='project_notice' AND content=$2`,
+		f.session, protocol.ChatContextCompactedNoticeText,
+	).Scan(&noticeCount); err != nil {
+		t.Fatal(err)
+	}
+	if noticeCount != 0 {
+		t.Fatalf("expected 0 divider notices when concurrent enqueue won, got %d", noticeCount)
+	}
+}
+
+func TestIsolatedProjectCheckinRetryPreservesForceFreshSession(t *testing.T) {
+	// Review #3A: when an isolated Project check-in fails with a retryable
+	// provider_network error, the automatic retry child MUST keep
+	// force_fresh_session=true, isolated_session=true, and NULL session_id so
+	// it can never resume the main chat's warm provider session.
+	f := newManualCheckin(t)
+	f.fx.Exec(t, `UPDATE chat_session SET session_id='warm-main-sess', runtime_id=$2 WHERE id=$1`, f.session, f.runtime)
+
+	f.check(t, true, "running")
+	checkinTaskID := f.load(t).CheckinLastTaskID
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1`, checkinTaskID)
+
+	if _, err := f.Tasks.FailTask(t.Context(), checkinTaskID, "dial tcp: connection reset by peer", taskfailure.ReasonAgentProviderNetwork.String(), "ephemeral-checkin-1", "", "", false, "", ""); err != nil {
+		t.Fatalf("FailTask on isolated check-in failed: %v", err)
+	}
+
+	var retryID pgtype.UUID
+	var forceFresh bool
+	var retrySessionID pgtype.Text
+	var retryContext []byte
+	if err := sharedTestPool(t).QueryRow(t.Context(), `
+		SELECT id, force_fresh_session, session_id, context
+		FROM agent_task_queue
+		WHERE retry_of_task_id = $1`, checkinTaskID,
+	).Scan(&retryID, &forceFresh, &retrySessionID, &retryContext); err != nil {
+		t.Fatalf("expected auto-retry row for isolated check-in: %v", err)
+	}
+	if !forceFresh {
+		t.Fatalf("isolated check-in retry dropped force_fresh_session=true")
+	}
+	if retrySessionID.Valid {
+		t.Fatalf("isolated check-in retry should have NULL session_id, got %q", retrySessionID.String)
+	}
+	if !IsIsolatedProjectCheckinTask(db.AgentTaskQueue{Context: retryContext}) {
+		t.Fatalf("isolated check-in retry lost isolated_session context flag: %s", string(retryContext))
+	}
+
+	// Main chat session pointer must remain untouched.
+	cs, err := f.Tasks.Queries.GetChatSession(t.Context(), f.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cs.SessionID.Valid || cs.SessionID.String != "warm-main-sess" {
+		t.Fatalf("failed isolated check-in touched main session pointer: %+v", cs.SessionID)
 	}
 }

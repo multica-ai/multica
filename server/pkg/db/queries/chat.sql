@@ -73,37 +73,27 @@ WHERE id = sqlc.arg('id')
     OR (rolling_summary_cursor_at, rolling_summary_cursor_id) < (sqlc.arg('cursor_at'), sqlc.arg('cursor_id'))
   );
 
--- name: RotateChatSessionIfMatches :one
+-- name: ForceRotateChatSession :one
 -- Atomically clears the active provider session pointer and advances
--- session_rollover_at during an idle automatic rollover. Guards on exact
--- agent_id + session_id + no active tasks so a concurrent turn or Lead swap
--- is never disrupted.
+-- session_rollover_at after the caller has locked chat_session
+-- (LockChatSessionForEnqueue) and verified no active tasks exist in a
+-- subsequent statement so READ COMMITTED sees concurrent enqueues.
+-- Clamps session_rollover_at to at least the newest existing message timestamp
+-- so sub-millisecond clock skew never makes an already-rotated message look
+-- newer than the rollover cutoff.
 UPDATE chat_session cs
 SET session_id = NULL,
     runtime_id = NULL,
-    session_rollover_at = now(),
+    session_rollover_at = GREATEST(
+      now(),
+      COALESCE(
+        (SELECT MAX(m.created_at) FROM chat_message m WHERE m.chat_session_id = cs.id),
+        '-infinity'::timestamptz
+      )
+    ),
     updated_at = now()
 WHERE cs.id = sqlc.arg('id')
-  AND cs.agent_id = sqlc.arg('agent_id')
-  AND cs.session_id = sqlc.arg('session_id')
-  AND NOT EXISTS (
-    SELECT 1 FROM agent_task_queue active_t
-    WHERE active_t.chat_session_id = cs.id
-      AND active_t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
-  )
 RETURNING cs.*;
-
--- name: ForceRotateChatSession :one
--- Rotates the session pointer for an explicit user-triggered "Organize
--- context" action after the caller has locked chat_session and verified there
--- are no active tasks.
-UPDATE chat_session
-SET session_id = NULL,
-    runtime_id = NULL,
-    session_rollover_at = now(),
-    updated_at = now()
-WHERE id = sqlc.arg('id')
-RETURNING *;
 
 -- name: StampChatSessionRolloverAt :exec
 -- Advances session_rollover_at after a terminal context_overflow failure so
@@ -204,17 +194,21 @@ WITH last_main AS (
     AND q.agent_id = sqlc.arg('agent_id')
     AND q.status = 'completed'
     AND NOT COALESCE((q.context->>'isolated_session')::boolean, FALSE)
+), recent_briefs AS (
+  SELECT m.id, m.content, m.created_at
+  FROM chat_message m
+  JOIN agent_task_queue t ON t.id = m.task_id
+  WHERE m.chat_session_id = sqlc.arg('chat_session_id')
+    AND m.role = 'assistant'
+    AND m.message_kind = 'message'
+    AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
+    AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
+  ORDER BY m.created_at DESC, m.id DESC
+  LIMIT 3
 )
-SELECT m.id, m.content, m.created_at
-FROM chat_message m
-JOIN agent_task_queue t ON t.id = m.task_id
-WHERE m.chat_session_id = sqlc.arg('chat_session_id')
-  AND m.role = 'assistant'
-  AND m.message_kind = 'message'
-  AND COALESCE((t.context->>'isolated_session')::boolean, FALSE) = TRUE
-  AND ((SELECT at FROM last_main) IS NULL OR m.created_at > (SELECT at FROM last_main))
-ORDER BY m.created_at ASC, m.id ASC
-LIMIT 3;
+SELECT id, content, created_at
+FROM recent_briefs
+ORDER BY created_at ASC, id ASC;
 
 -- name: ClearChatSessionAgentStateIfMatches :exec
 UPDATE chat_session_agent_state

@@ -823,6 +823,8 @@ func (h *Handler) CompactProjectChat(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusConflict, "chat_busy", err.Error())
 	case errors.Is(err, service.ErrProjectChatUnavailable):
 		writeErrorCode(w, http.StatusConflict, "chat_unavailable", err.Error())
+	case errors.Is(err, service.ErrProjectChatSummaryIncomplete):
+		writeErrorCode(w, http.StatusServiceUnavailable, "summary_incomplete", err.Error())
 	default:
 		slog.Error("project chat compact failed", "project_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to organize project chat context")
@@ -867,7 +869,7 @@ const (
 	projectLeadHandoffMaxChars           = 6000
 	projectLeadHandoffMsgMaxRunes        = 800
 	projectLeadRollingRecentMessageLimit = 6
-	projectLeadRollingRecentMaxChars     = 8000
+	projectLeadRollingRecentMaxChars     = 12500
 	projectLeadRollingRecentMsgMaxRunes  = 2000
 	projectIsolatedCheckinMsgMaxRunes    = 1500
 )
@@ -933,9 +935,34 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 	if !hasRollingSummary && len(filtered) == 0 {
 		return ""
 	}
-	// Rows came newest-first; reverse to chronological order.
-	for i, j := 0, len(filtered)-1; i < j; i, j = i+1, j-1 {
-		filtered[i], filtered[j] = filtered[j], filtered[i]
+
+	// Build candidate lines newest-first so character budgets always preserve
+	// the latest turns (the immediate follow-up context) rather than keeping
+	// older turns and dropping the most recent ones (MUL-11913 review #1).
+	selectedLines := make([]string, 0, len(filtered))
+	totalRunes := 0
+	for _, row := range filtered {
+		label := "User"
+		if row.MessageKind == protocol.ChatMessageKindProjectNotice {
+			label = "System"
+		} else if row.Role == "assistant" {
+			label = "Lead Agent"
+			if !hasRollingSummary {
+				label = "Previous Lead"
+			}
+		}
+		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), perMsgMax)
+		line := fmt.Sprintf("- %s: %s\n", label, snippet)
+		lineRunes := utf8.RuneCountInString(line)
+		if len(selectedLines) > 0 && totalRunes+lineRunes > recentMaxChars {
+			break
+		}
+		selectedLines = append(selectedLines, line)
+		totalRunes += lineRunes
+	}
+	// Reverse selected lines to chronological order.
+	for i, j := 0, len(selectedLines)-1; i < j; i, j = i+1, j-1 {
+		selectedLines[i], selectedLines[j] = selectedLines[j], selectedLines[i]
 	}
 
 	var b strings.Builder
@@ -943,35 +970,18 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		b.WriteString("[Project Conversation Rolling Summary — earlier decisions and context]\n")
 		b.WriteString(rollingSummary)
 		b.WriteString("\n[End Rolling Summary]")
-		if len(filtered) > 0 {
+		if len(selectedLines) > 0 {
 			b.WriteString("\n\n")
 		}
 	}
-	if len(filtered) > 0 {
+	if len(selectedLines) > 0 {
 		if hasRollingSummary {
 			b.WriteString("[Recent Conversation — latest turns verbatim]\n")
 		} else {
 			b.WriteString("[Project Lead Handoff Context — recent conversation in this Project before you took over]\n")
 		}
-		totalRunes := 0
-		for _, row := range filtered {
-			label := "User"
-			if row.MessageKind == protocol.ChatMessageKindProjectNotice {
-				label = "System"
-			} else if row.Role == "assistant" {
-				label = "Lead Agent"
-				if !hasRollingSummary {
-					label = "Previous Lead"
-				}
-			}
-			snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), perMsgMax)
-			line := fmt.Sprintf("- %s: %s\n", label, snippet)
-			lineRunes := utf8.RuneCountInString(line)
-			if totalRunes+lineRunes > recentMaxChars {
-				break
-			}
+		for _, line := range selectedLines {
 			b.WriteString(line)
-			totalRunes += lineRunes
 		}
 		if hasRollingSummary {
 			b.WriteString("[End Recent Conversation]")
