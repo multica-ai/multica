@@ -101,6 +101,7 @@ import { toast } from "sonner";
 import type { Issue, Squad, SquadHandoffMode, SquadMember, SquadMemberStatus, Agent, MemberWithUser } from "@multica/core/types";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { SquadBriefsSection, SquadHandoffSection } from "./squad-handoff-sections";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 
 const RECENT_WORK_LIMIT = 5;
 
@@ -361,6 +362,7 @@ export function SquadDetailPage() {
               <MoreHorizontal />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-44">
+              <V1AgentSidebarMenuItem entry={{ kind: "squad", squad }} />
               <DropdownMenuItem onClick={copyLink}>
                 <Link2 className="size-3.5" />
                 {t(($) => $.detail.copy_link)}

@@ -8,11 +8,11 @@ import {
 } from "../issue-views/preferences";
 import {
   DEFAULT_V1_SIDEBAR_PREFS,
+  computeAddAgent,
   computeAddProject,
-  computeDismissAgent,
-  computePinAgent,
+  computeRemoveAgent,
   computeRemoveProject,
-  computeReorderPinnedAgents,
+  computeReorderAgents,
   computeReorderProjects,
   computeReorderSections,
   computeResetSidebarLayout,
@@ -95,12 +95,12 @@ export function useV1SidebarActions(wsId: string) {
 
   return useMemo(
     () => ({
-      setAgentPinned: (key: V1AgentEntryKey, pinned: boolean) =>
-        commit((prev) => computePinAgent(prev, key, pinned)),
-      reorderPinnedAgents: (orderedKeys: V1AgentEntryKey[]) =>
-        commit((prev) => computeReorderPinnedAgents(prev, orderedKeys)),
-      dismissAgent: (key: V1AgentEntryKey, dismissedAt = Date.now()) =>
-        commit((prev) => computeDismissAgent(prev, key, dismissedAt)),
+      addAgent: (key: V1AgentEntryKey) =>
+        commit((prev) => computeAddAgent(prev, key)),
+      removeAgent: (key: V1AgentEntryKey, removedAt = Date.now()) =>
+        commit((prev) => computeRemoveAgent(prev, key, removedAt)),
+      reorderAgents: (orderedKeys: V1AgentEntryKey[]) =>
+        commit((prev) => computeReorderAgents(prev, orderedKeys)),
       addProject: (projectId: string) =>
         commit((prev) => computeAddProject(prev, projectId)),
       removeProject: (projectId: string) =>

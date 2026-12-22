@@ -602,8 +602,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.workingIssueIds = ["iss-w1", "iss-w2"];
     navState.activeWorkspaceView = null;
     navState.agents = [
-      { id: "ag-1", name: "Lambda", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
-      { id: "ag-2", name: "ColleagueBot", avatar_url: null, updated_at: "2026-06-02T00:00:00Z", archived_at: null },
+      { id: "ag-1", name: "Lambda", owner_id: "u-1", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+      { id: "ag-2", name: "ColleagueBot", owner_id: "u-2", avatar_url: null, created_at: "2026-06-02T00:00:00Z", updated_at: "2026-06-02T00:00:00Z", archived_at: null },
     ];
     navState.squads = [
       {
@@ -612,6 +612,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         leader_id: "ag-1",
         creator_id: "u-1",
         avatar_url: null,
+        created_at: "2026-06-01T00:00:00Z",
         updated_at: "2026-06-01T00:00:00Z",
         archived_at: null,
       },
@@ -621,7 +622,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         leader_id: "ag-1",
         creator_id: "u-1",
         avatar_url: null,
-        updated_at: "2026-06-01T00:00:00Z",
+        created_at: "2026-06-02T00:00:00Z",
+        updated_at: "2026-06-02T00:00:00Z",
         archived_at: null,
       },
     ];
@@ -637,7 +639,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       },
     ];
     navState.v1Prefs = {
-      pinnedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+      addedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+      agentOrder: ["squad:sq-1", "squad:sq-2"],
     };
     navState.projects = [
       {
@@ -679,9 +682,9 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
   it("renders Agents (dynamic), Projects (static), and independent Issues section with standalone Docs/Automation and no Workbench heading", async () => {
     const { container } = renderV1Sidebar();
 
-    // Dynamic Agents: shows chatted Lambda & member squads, hides unrelated ColleagueBot
+    // Unified Agents: shows owned/chatted Lambda & squads, hides unrelated ColleagueBot
     expect(await screen.findByText("Lambda")).toBeInTheDocument();
-    expect(screen.getByText("JSquad")).toBeInTheDocument();
+    expect(await screen.findByText("JSquad")).toBeInTheDocument();
     expect(screen.queryByText("ColleagueBot")).toBeNull();
 
     // Static Projects: shows user's Multica 1.0, hides unrelated Other Team Project
@@ -754,7 +757,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         scope_id: null,
         prefs: v1SidebarPrefsToDoc({
           ...DEFAULT_V1_SIDEBAR_PREFS,
-          pinnedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+          addedAgentKeys: ["squad:sq-1", "squad:sq-2"],
+          agentOrder: ["squad:sq-1", "squad:sq-2"],
           showDocs: false,
           showAutomation: false,
           hiddenSections: [],
@@ -837,21 +841,37 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     expect(navState.openModal).toHaveBeenCalledWith("create-issue");
   });
 
-  it("removes a dynamic agent via its hover × button without deleting chat history", async () => {
+  it("removes an agent or squad via context menu immediately even while active, with no pin/unpin or hover × controls", async () => {
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams("session=sess-ag-1");
     const { qc } = renderV1Sidebar();
-    expect(await screen.findByText("Lambda")).toBeInTheDocument();
+    const lambdaLink = (await screen.findByText("Lambda")).closest("a")!;
+    await waitFor(() => expect(lambdaLink).toHaveAttribute("aria-current", "page"));
     await waitFor(() =>
       expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar"])?.status).toBe("success"),
     );
+    const jsquadLink = (await screen.findByText("JSquad")).closest("a")!;
 
-    const removeButtons = screen.getAllByRole("button", { name: "Remove from list" });
-    // Lambda is the first/latest chatted or after squads — find the button inside Lambda's row
-    const lambdaRow = screen.getByText("Lambda").closest("li")!;
-    const removeLambdaBtn = lambdaRow.querySelector('button[aria-label="Remove from list"]')!;
-    expect(removeButtons.length).toBeGreaterThan(0);
-    fireEvent.click(removeLambdaBtn);
+    // No hover × button on agent/squad rows (consistent with Projects)
+    expect(screen.queryByRole("button", { name: "Remove from list" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove from sidebar" })).toBeNull();
 
+    // Right-click menu offers Open chat, Open profile, and Remove from sidebar — no Pin/Unpin
+    fireEvent.contextMenu(lambdaLink);
+    expect(await screen.findByRole("menuitem", { name: "Open chat" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Open profile" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Pin|Unpin/i })).toBeNull();
+
+    // Removing the actively viewed agent takes effect immediately
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from sidebar" }));
     await waitFor(() => expect(screen.queryByText("Lambda")).toBeNull());
+
+    // Squad row also removes cleanly via context menu
+    fireEvent.contextMenu(jsquadLink);
+    expect(await screen.findByRole("menuitem", { name: "Open squad" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Pin|Unpin/i })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from sidebar" }));
+    await waitFor(() => expect(screen.queryByText("JSquad")).toBeNull());
   });
 
   it("collapses Issues section cleanly and shows the compact working count next to the header", async () => {
@@ -888,7 +908,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
 
     // 2. Populated workspace, empty personal lists
     navState.agents = [
-      { id: "ag-other", name: "ColleagueBot", avatar_url: null, updated_at: "2026-06-01T00:00:00Z", archived_at: null },
+      { id: "ag-other", name: "ColleagueBot", owner_id: "u-2", avatar_url: null, created_at: "2026-06-01T00:00:00Z", updated_at: "2026-06-01T00:00:00Z", archived_at: null },
     ];
     navState.projects = [
       {
@@ -905,7 +925,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     ];
     renderV1Sidebar();
 
-    expect(await screen.findByText("No recent chats yet")).toBeInTheDocument();
+    expect(await screen.findByText("No agents in sidebar yet")).toBeInTheDocument();
     expect(screen.getByText("Browse all agents (1)")).toBeInTheDocument();
     expect(await screen.findByText("No projects in sidebar yet")).toBeInTheDocument();
     expect(screen.getByText("Browse all projects (1)")).toBeInTheDocument();

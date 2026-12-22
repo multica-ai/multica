@@ -5,18 +5,19 @@ import type { AgentPresenceDetail } from "../agents";
 import {
   DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
-  V1_DYNAMIC_AGENT_LIMIT,
   agentEntryKey,
+  computeAddAgent,
   computeAddProject,
-  computeDismissAgent,
-  computePinAgent,
+  computeRemoveAgent,
   computeRemoveProject,
+  computeReorderAgents,
   computeReorderProjects,
   computeReorderSections,
   computeResetSidebarLayout,
   computeSetInboxWorkingCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
+  isV1AgentInSidebar,
   isV1IssuesPath,
   isV1ProjectInSidebar,
   isV1SettingsPath,
@@ -32,14 +33,21 @@ import {
 function makeAgent(
   id: string,
   name: string,
-  updatedAt = "2026-01-01T00:00:00Z",
-  archived = false,
+  opts: {
+    ownerId?: string | null;
+    createdAt?: string;
+    updatedAt?: string;
+    archived?: boolean;
+  } = {},
 ): Agent {
+  const createdAt = opts.createdAt ?? opts.updatedAt ?? "2026-01-01T00:00:00Z";
   return {
     id,
     name,
-    updated_at: updatedAt,
-    archived_at: archived ? "2026-01-02T00:00:00Z" : null,
+    owner_id: opts.ownerId ?? "other-user",
+    created_at: createdAt,
+    updated_at: opts.updatedAt ?? createdAt,
+    archived_at: opts.archived ? "2026-01-02T00:00:00Z" : null,
   } as unknown as Agent;
 }
 
@@ -149,33 +157,43 @@ describe("v1-sidebar-store route helpers", () => {
   });
 });
 
-describe("resolveV1SidebarAgents (dynamic recent chats)", () => {
-  it("shows only chatted agents with real messages and pinned entries — never empty sessions, unpinned squads, or unrelated agents", () => {
+describe("resolveV1SidebarAgents (unified curated list)", () => {
+  it("shows owned agents, created squads, chatted agents, and explicitly added entries — never empty sessions, project-main chats, or unrelated agents/squads", () => {
     const agents = [
-      makeAgent("a-chatted-old", "OldChat", "2026-12-01T00:00:00Z"),
-      makeAgent("a-chatted-new", "NewChat", "2026-01-01T00:00:00Z"),
-      makeAgent("a-empty-session", "EmptyDraftBot", "2026-12-30T00:00:00Z"),
-      makeAgent("a-stranger", "ColleagueBot", "2026-12-30T00:00:00Z"),
-      makeAgent("a-project-lead", "ProjectLeadBot", "2026-12-30T00:00:00Z"),
-      makeAgent("a-pinned", "PinnedBot", "2026-01-01T00:00:00Z"),
-      makeAgent("a-archived", "ArchivedBot", "2026-12-30T00:00:00Z", true),
+      makeAgent("a-owned", "MyBot", { ownerId: "u-1", createdAt: "2026-01-01T00:00:00Z" }),
+      makeAgent("a-chatted-old", "OldChat", { createdAt: "2026-01-02T00:00:00Z" }),
+      makeAgent("a-chatted-new", "NewChat", { createdAt: "2026-01-03T00:00:00Z" }),
+      makeAgent("a-empty-session", "EmptyDraftBot", { createdAt: "2026-01-04T00:00:00Z" }),
+      makeAgent("a-stranger", "ColleagueBot", { createdAt: "2026-01-05T00:00:00Z" }),
+      makeAgent("a-project-lead", "ProjectLeadBot", { createdAt: "2026-01-06T00:00:00Z" }),
+      makeAgent("a-added", "AddedBot", { createdAt: "2026-01-07T00:00:00Z" }),
+      makeAgent("a-archived", "ArchivedBot", { ownerId: "u-1", archived: true }),
     ];
     const squads = [
-      makeSquad("s-pinned", "PinnedSquad", "a-pinned", { memberIds: ["u-1"], updatedAt: "2026-05-01T00:00:00Z" }),
-      makeSquad("s-unpinned-mine", "MyUnpinnedSquad", "a-pinned", {
+      makeSquad("s-added", "AddedSquad", "a-added", { updatedAt: "2026-05-01T00:00:00Z" }),
+      makeSquad("s-mine", "MySquad", "a-owned", {
         creatorId: "u-1",
-        memberIds: ["u-1"],
-        updatedAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-01-08T00:00:00Z",
+      }),
+      makeSquad("s-other", "OtherSquad", "a-stranger", {
+        creatorId: "other-user",
+        updatedAt: "2026-01-09T00:00:00Z",
       }),
     ];
     const sessions = [
       makeSession("a-chatted-old", "2026-12-01T00:00:00Z", { lastMessageAt: "2026-04-01T00:00:00Z" }),
       makeSession("a-chatted-new", "2026-06-01T00:00:00Z", { lastMessageAt: "2026-06-01T00:00:00Z" }),
-      // Empty draft session with no last_message must NOT enter the recent list.
+      // Empty draft session with no last_message must NOT enter the list.
       makeSession("a-empty-session", "2026-12-30T00:00:00Z", { lastMessageAt: null }),
-      // Canonical project Lead chats must NOT pollute the 1:1 Agents DM list.
+      // Canonical project Lead chats must NOT pollute the 1:1 Agents list.
       makeSession("a-project-lead", "2026-07-01T00:00:00Z", { isProjectMain: true }),
     ];
+
+    const prefs = {
+      ...DEFAULT_V1_SIDEBAR_PREFS,
+      addedAgentKeys: [agentEntryKey("a-added"), squadEntryKey("s-added")],
+      agentOrder: [squadEntryKey("s-added"), agentEntryKey("a-added")],
+    };
 
     const result = resolveV1SidebarAgents({
       agents,
@@ -184,48 +202,62 @@ describe("resolveV1SidebarAgents (dynamic recent chats)", () => {
       byAgent: new Map<string, AgentPresenceDetail>(),
       activeKey: null,
       userId: "u-1",
-      prefs: {
-        ...DEFAULT_V1_SIDEBAR_PREFS,
-        pinnedAgentKeys: [agentEntryKey("a-pinned"), squadEntryKey("s-pinned")],
-      },
+      prefs,
     });
 
-    expect(result.totalCount).toBe(8);
+    expect(result.totalCount).toBe(10);
+    // Ordered entries first in manual order, then unordered eligible entries in stable creation order
     expect(result.visible.map((e) => e.key)).toEqual([
-      "agent:a-pinned",
-      "squad:s-pinned",
-      "agent:a-chatted-new",
+      "squad:s-added",
+      "agent:a-added",
+      "agent:a-owned",
       "agent:a-chatted-old",
+      "agent:a-chatted-new",
+      "squad:s-mine",
     ]);
-    expect(result.visible[0]?.pinned).toBe(true);
-    expect(result.visible[1]?.pinned).toBe(true);
     expect(result.visible.some((e) => e.key === "agent:a-empty-session")).toBe(false);
     expect(result.visible.some((e) => e.key === "agent:a-stranger")).toBe(false);
     expect(result.visible.some((e) => e.key === "agent:a-project-lead")).toBe(false);
-    expect(result.visible.some((e) => e.key === "squad:s-unpinned-mine")).toBe(false);
+    expect(result.visible.some((e) => e.key === "squad:s-other")).toBe(false);
+
+    // Shared membership predicate agrees with resolver
+    expect(
+      isV1AgentInSidebar({ entry: { kind: "agent", agent: agents[0]! }, prefs, userId: "u-1" }),
+    ).toBe(true);
+    expect(
+      isV1AgentInSidebar({ entry: { kind: "agent", agent: agents[4]! }, prefs, userId: "u-1" }),
+    ).toBe(false);
+    expect(
+      isV1AgentInSidebar({ entry: { kind: "squad", squad: squads[1]! }, prefs, userId: "u-1" }),
+    ).toBe(true);
+    expect(
+      isV1AgentInSidebar({ entry: { kind: "squad", squad: squads[2]! }, prefs, userId: "u-1" }),
+    ).toBe(false);
   });
 
-  it("hides a dismissed agent even if its session is renamed, returning only when a newer real message arrives", () => {
-    const agents = [makeAgent("a-1", "Mika")];
+  it("hides a removed agent immediately even while actively viewed or owned, returning only on manual re-add or a strictly newer real message", () => {
+    const agents = [makeAgent("a-1", "Mika", { ownerId: "u-1" })];
     const dismissedAt = Date.parse("2026-06-01T01:00:00Z");
 
-    // Session was renamed at 03:00 (bumping updated_at) but last_message stayed at 00:30
-    const renamedOnly = resolveV1SidebarAgents({
+    // Session was renamed at 03:00 (bumping updated_at) but last_message stayed at 00:30;
+    // even with activeKey pointing to agent:a-1, removal takes effect immediately.
+    const renamedWhileActive = resolveV1SidebarAgents({
       agents,
       squads: [],
       sessions: [
         makeSession("a-1", "2026-06-01T03:00:00Z", { lastMessageAt: "2026-06-01T00:30:00Z" }),
       ],
       byAgent: new Map(),
-      activeKey: null,
+      activeKey: agentEntryKey("a-1"),
       userId: "u-1",
       prefs: {
         ...DEFAULT_V1_SIDEBAR_PREFS,
         dismissedAgents: { "agent:a-1": dismissedAt },
       },
     });
-    expect(renamedOnly.visible).toHaveLength(0);
+    expect(renamedWhileActive.visible).toHaveLength(0);
 
+    // Strictly newer real DM message auto-appends the agent back
     const cameBack = resolveV1SidebarAgents({
       agents,
       squads: [],
@@ -241,6 +273,43 @@ describe("resolveV1SidebarAgents (dynamic recent chats)", () => {
       },
     });
     expect(cameBack.visible.map((e) => e.key)).toEqual(["agent:a-1"]);
+  });
+
+  it("never jumps order when new chat messages arrive", () => {
+    const agents = [
+      makeAgent("a-1", "Alpha", { ownerId: "u-1", createdAt: "2026-01-01T00:00:00Z" }),
+      makeAgent("a-2", "Beta", { ownerId: "u-1", createdAt: "2026-01-02T00:00:00Z" }),
+      makeAgent("a-3", "Gamma", { ownerId: "u-1", createdAt: "2026-01-03T00:00:00Z" }),
+    ];
+    const prefs = {
+      ...DEFAULT_V1_SIDEBAR_PREFS,
+      agentOrder: [agentEntryKey("a-2"), agentEntryKey("a-1"), agentEntryKey("a-3")],
+    };
+
+    const before = resolveV1SidebarAgents({
+      agents,
+      squads: [],
+      sessions: [makeSession("a-1", "2026-06-01T00:00:00Z")],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs,
+    });
+    const after = resolveV1SidebarAgents({
+      agents,
+      squads: [],
+      sessions: [
+        makeSession("a-1", "2026-06-01T00:00:00Z"),
+        makeSession("a-3", "2026-12-01T00:00:00Z"),
+      ],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs,
+    });
+
+    expect(before.visible.map((e) => e.key)).toEqual(["agent:a-2", "agent:a-1", "agent:a-3"]);
+    expect(after.visible.map((e) => e.key)).toEqual(["agent:a-2", "agent:a-1", "agent:a-3"]);
   });
 
   it("picks the session with the latest real message for navigation, ignoring newer renames and empty drafts", () => {
@@ -259,29 +328,20 @@ describe("resolveV1SidebarAgents (dynamic recent chats)", () => {
     expect(resolveLatestV1ChatSession([sessions[0]!], "a-1")).toBeNull();
   });
 
-  it("caps unpinned dynamic chats at V1_DYNAMIC_AGENT_LIMIT while keeping pinned and active entries visible", () => {
-    const agents = Array.from({ length: 12 }, (_, idx) => makeAgent(`a-${idx}`, `Agent ${idx}`));
-    const sessions = agents.map((a, idx) =>
-      makeSession(a.id, `2026-06-${String(idx + 1).padStart(2, "0")}T00:00:00Z`),
-    );
-
-    const result = resolveV1SidebarAgents({
-      agents,
-      squads: [],
-      sessions,
-      byAgent: new Map(),
-      activeKey: agentEntryKey("a-0"),
-      userId: "u-1",
-      prefs: {
-        ...DEFAULT_V1_SIDEBAR_PREFS,
-        pinnedAgentKeys: [agentEntryKey("a-1")],
-      },
+  it("migrates legacy pinnedAgentKeys cleanly into addedAgentKeys and agentOrder without losing order", () => {
+    const legacy = v1SidebarPrefsFromDoc({
+      pinnedAgentKeys: ["squad:s-1", "agent:a-1"],
+      dismissedAgents: { "agent:a-2": 1700000000000 },
     });
+    expect(legacy.addedAgentKeys).toEqual(["squad:s-1", "agent:a-1"]);
+    expect(legacy.agentOrder).toEqual(["squad:s-1", "agent:a-1"]);
 
-    // 1 pinned + V1_DYNAMIC_AGENT_LIMIT unpinned + 1 active overflow entry
-    expect(result.visible).toHaveLength(1 + V1_DYNAMIC_AGENT_LIMIT + 1);
-    expect(result.visible[0]?.key).toBe("agent:a-1");
-    expect(result.visible.at(-1)).toMatchObject({ key: "agent:a-0", active: true });
+    // Once saved by the unified client and later removed, legacy pinnedAgentKeys does not resurrect them
+    const afterRemove = computeRemoveAgent(legacy, "squad:s-1", 1700000005000);
+    const reloaded = v1SidebarPrefsFromDoc(v1SidebarPrefsToDoc(afterRemove));
+    expect(reloaded.addedAgentKeys).toEqual(["agent:a-1"]);
+    expect(reloaded.agentOrder).toEqual(["agent:a-1"]);
+    expect(reloaded.dismissedAgents["squad:s-1"]).toBe(1700000005000);
   });
 });
 
@@ -391,7 +451,8 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
 describe("v1 sidebar preference mutators & cloud doc serialization", () => {
   it("round-trips cloud preference docs cleanly and tolerates malformed remote fields", () => {
     const original = {
-      pinnedAgentKeys: [squadEntryKey("s-1"), agentEntryKey("a-1")],
+      addedAgentKeys: [squadEntryKey("s-1"), agentEntryKey("a-1")],
+      agentOrder: [squadEntryKey("s-1"), agentEntryKey("a-1")],
       dismissedAgents: { "agent:a-2": 1700000000000 },
       addedProjectIds: ["p-3"],
       removedProjectIds: ["p-4"],
@@ -409,7 +470,8 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(roundTripped).toEqual(original);
 
     const resilient = v1SidebarPrefsFromDoc({
-      pinnedAgentKeys: ["agent:a-1", "bogus", 123],
+      addedAgentKeys: ["agent:a-1", "bogus", 123],
+      agentOrder: ["agent:a-1", "bogus", 123],
       dismissedAgents: { "agent:a-2": 42, "bad-key": 100, "agent:nan": "nope" },
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
@@ -417,7 +479,8 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       hiddenSections: ["agents", "unknown", 42],
       sectionOrder: ["issues", "issues", "bogus"],
     });
-    expect(resilient.pinnedAgentKeys).toEqual(["agent:a-1"]);
+    expect(resilient.addedAgentKeys).toEqual(["agent:a-1"]);
+    expect(resilient.agentOrder).toEqual(["agent:a-1"]);
     expect(resilient.dismissedAgents).toEqual({ "agent:a-2": 42 });
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
@@ -430,7 +493,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
 
   it("toggles top items, hides/reorders sections, and resets only layout without erasing curated items", () => {
     let prefs = DEFAULT_V1_SIDEBAR_PREFS;
-    prefs = computePinAgent(prefs, "agent:a-1", true);
+    prefs = computeAddAgent(prefs, "agent:a-1");
     prefs = computeAddProject(prefs, "p-1");
     expect(isV1SidebarLayoutDefault(prefs)).toBe(true);
 
@@ -452,19 +515,30 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(isV1SidebarLayoutDefault(prefs)).toBe(true);
     expect(prefs.sectionOrder).toEqual([...DEFAULT_V1_SECTION_ORDER]);
     // Preserves curated sidebar membership
-    expect(prefs.pinnedAgentKeys).toEqual(["agent:a-1"]);
+    expect(prefs.addedAgentKeys).toEqual(["agent:a-1"]);
     expect(prefs.addedProjectIds).toEqual(["p-1"]);
   });
 
-  it("updates pin, dismiss, add/remove project, and reorder deterministically", () => {
+  it("updates add/remove/reorder for agents and projects deterministically", () => {
     let prefs = DEFAULT_V1_SIDEBAR_PREFS;
-    prefs = computePinAgent(prefs, "agent:a-1", true);
-    prefs = computePinAgent(prefs, "squad:s-1", true);
-    expect(prefs.pinnedAgentKeys).toEqual(["squad:s-1", "agent:a-1"]);
+    prefs = computeAddAgent(prefs, "agent:a-1");
+    prefs = computeAddAgent(prefs, "squad:s-1");
+    expect(prefs.addedAgentKeys).toEqual(["agent:a-1", "squad:s-1"]);
+    expect(prefs.agentOrder).toEqual(["agent:a-1", "squad:s-1"]);
 
-    prefs = computeDismissAgent(prefs, "agent:a-1", 1000);
-    expect(prefs.pinnedAgentKeys).toEqual(["squad:s-1"]);
+    prefs = computeReorderAgents(prefs, ["squad:s-1", "agent:a-1"]);
+    expect(prefs.agentOrder).toEqual(["squad:s-1", "agent:a-1"]);
+
+    prefs = computeRemoveAgent(prefs, "agent:a-1", 1000);
+    expect(prefs.addedAgentKeys).toEqual(["squad:s-1"]);
+    expect(prefs.agentOrder).toEqual(["squad:s-1"]);
     expect(prefs.dismissedAgents["agent:a-1"]).toBe(1000);
+
+    // Re-adding clears dismissedAgents entry
+    prefs = computeAddAgent(prefs, "agent:a-1");
+    expect(prefs.dismissedAgents["agent:a-1"]).toBeUndefined();
+    expect(prefs.addedAgentKeys).toEqual(["squad:s-1", "agent:a-1"]);
+    expect(prefs.agentOrder).toEqual(["squad:s-1", "agent:a-1"]);
 
     prefs = computeAddProject(prefs, "p-2");
     prefs = computeAddProject(prefs, "p-1");
