@@ -11,8 +11,8 @@ import {
   renderIssueDetail,
   renderIssueDetailWithStatusCatalog,
   renderIssueDetailWithHighlight,
-  highlightedCommentBackgroundClass,
-  hasHighlightedCommentBackground,
+  COMMENT_HIGHLIGHTED_ATTR,
+  hasHighlightedComment,
   threadRow,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
@@ -1000,7 +1000,7 @@ describe("IssueDetail (inbox and activity)", () => {
     const quote = within(review).getByRole("button", { name: "Replying to Test User: Review the code" });
     expect(within(container.querySelector("#comment-steve-fixed") as HTMLElement).queryByText(/Replying to/)).toBeNull();
     fireEvent.click(quote);
-    expect(container.querySelector("#comment-ask-elon")?.className).toContain(highlightedCommentBackgroundClass);
+    expect(container.querySelector("#comment-ask-elon")).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
   });
 
   it.each(["failed", "cancelled"] as const)("keeps a %s run outside the user reply that triggered it", async (status) => {
@@ -1038,13 +1038,13 @@ describe("IssueDetail (inbox and activity)", () => {
     const { container } = renderIssueDetail();
     await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${task.id}"]`)).not.toBeNull());
     const block = container.querySelector(`[data-run-slot-id="${task.id}"]`)!;
-    expect(block.className).not.toContain(highlightedCommentBackgroundClass);
+    expect(block).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
     expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
-    await waitFor(() => expect(block.className).toContain(highlightedCommentBackgroundClass));
+    await waitFor(() => expect(block).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
   });
 
   describe("jumping from a pinned row (MUL-10636)", () => {
@@ -1166,7 +1166,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(target);
 
         await waitFor(() => expect(container.querySelector("#comment-failure-notice [data-run-id]")).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector("#comment-failure-notice"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector("#comment-failure-notice"))).toBe(true));
       });
 
       it("in a thread without a notice, through the task id", async () => {
@@ -1177,7 +1177,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-${task.id}`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector(`#comment-${task.id}`))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector(`#comment-${task.id}`))).toBe(true));
       });
 
       it("at the top level with a notice, through the task id", async () => {
@@ -1187,7 +1187,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-failure-notice [data-run-comment-id="${task.id}"]`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector("#comment-failure-notice"))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector("#comment-failure-notice"))).toBe(true));
       });
 
       it("at the top level without a notice, through the task id", async () => {
@@ -1196,7 +1196,7 @@ describe("IssueDetail (inbox and activity)", () => {
         const { container } = renderIssueDetailWithHighlight(task.id);
 
         await waitFor(() => expect(container.querySelector(`#comment-${task.id}`)).not.toBeNull());
-        await waitFor(() => expect(hasHighlightedCommentBackground(container.querySelector(`#comment-${task.id}`))).toBe(true));
+        await waitFor(() => expect(hasHighlightedComment(container.querySelector(`#comment-${task.id}`))).toBe(true));
       });
     });
   });

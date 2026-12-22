@@ -86,6 +86,7 @@ import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type Co
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { anchorCommentTopOnCollapse, CollapsibleCommentBody } from "./collapsible-comment-body";
+import { commentHighlightClass, commentHighlightCompactClass } from "./comment-highlight";
 import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
@@ -121,28 +122,20 @@ const ROOT_BODY_INDENT = "pl-0 @[48rem]:pl-[var(--comment-body-indent,2rem)]";
 const REPLY_BODY_INSET =
   "px-3 @[48rem]:pl-[calc(var(--comment-card-padding-x,1rem)+var(--comment-body-indent,2rem))] @[48rem]:pr-[var(--comment-card-padding-x,1rem)]";
 
-const highlightedCommentBackgroundClass =
-  "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
 
 function StickyHeaderShell({
   className,
   sticky = true,
-  highlighted,
   children,
 }: {
   className?: string;
   sticky?: boolean;
-  highlighted?: boolean;
   children: ReactNode;
 }) {
   if (!sticky) {
-    return (
-      <div className={cn(highlighted && highlightedCommentBackgroundClass, className)}>
-        {children}
-      </div>
-    );
+    return <div className={className}>{children}</div>;
   }
 
   // `mb-1` reserves room for the fade's `h-1` below the header, so at rest the
@@ -152,9 +145,8 @@ function StickyHeaderShell({
     <div
       data-comment-sticky-header=""
       className={cn(
-        "sticky top-0 z-10 mb-1 transition-colors duration-700",
-        !highlighted && stickyHeaderFadeClass,
-        highlighted ? highlightedCommentBackgroundClass : "bg-card",
+        "sticky top-0 z-10 mb-1 bg-card",
+        stickyHeaderFadeClass,
         className,
       )}
     >
@@ -929,7 +921,6 @@ function CommentRow({
   currentUserId,
   canModerate = false,
   isResolution = false,
-  isHighlighted = false,
   hasReplies = false,
   onEdit,
   onDelete,
@@ -956,8 +947,6 @@ function CommentRow({
   isResolution?: boolean;
   /** True when other replies answer this one; they are kept when it is deleted. */
   hasReplies?: boolean;
-  /** True when this row is the deep-link target currently being highlighted. */
-  isHighlighted?: boolean;
   onEdit: (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => Promise<void>;
   onDelete: (commentId: string) => void;
   onToggleReaction: (commentId: string, emoji: string) => void;
@@ -1053,12 +1042,9 @@ function CommentRow({
       }}
     >
       {/* Header pins to the timeline's scroll parent within this reply's own
-          row box, so a LONG reply keeps its
-          author + actions visible while you scroll its body, then releases once
-          this reply ends. The header stays opaque and matches this comment's
-          highlight state while it occludes the body scrolling underneath. */}
+          row box, so a LONG reply keeps its author + actions visible while you
+          scroll its body, then releases once this reply ends. */}
       <StickyHeaderShell
-        highlighted={isHighlighted}
         className={cn("flex items-center gap-2.5 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
       >
         <ActorAvatar
@@ -1269,7 +1255,6 @@ function CommentRow({
           <CollapsibleCommentBody
             commentId={entry.id}
             content={entry.content ?? ""}
-            highlighted={isHighlighted}
             hasDraftAnnotations={hasDraftAnnotations}
             exemptFromAutoFold={exemptFromAutoFold || isOpenQuestion(entry)}
             onOverflowChange={setIsFoldableBody}
@@ -1394,17 +1379,22 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
   const slotEntry = reply ?? notice;
   const motionRef = useRunCommentMotion(entering, reply?.id, run.task.status);
   const highlighted = (highlightedId ?? commentProps?.highlightedCommentId) === (slotEntry?.id ?? run.task.id);
+  const highlightWrapper = highlighted && !(standalone && reply);
   return (
     <div ref={motionRef} data-run-slot-id={run.task.id}
       data-run-comment-id={!reply ? run.task.id : undefined}
+      data-comment-highlighted={highlightWrapper ? "true" : undefined}
       id={!standalone && !managedAnchor ? `comment-${slotEntry?.id ?? run.task.id}` : undefined}
-      className={cn("transition-colors duration-700", standalone ? !reply && "rounded-xl border" : "border-t border-border/50", !reply && "py-1.5",
-        highlighted ? highlightedCommentBackgroundClass : standalone && !reply && "bg-card")}>
+      className={cn(
+        standalone
+          ? !reply && cn("overflow-clip rounded-xl border bg-card", commentHighlightCompactClass)
+          : cn("border-t border-border/50", reply ? commentHighlightClass : commentHighlightCompactClass),
+        !reply && "py-1.5",
+      )}>
       {commentProps && reply ? standalone ? (
         <CommentCard {...commentProps} runs={commentProps.runs ?? [run]} runViewState={viewState} />
       ) : (
         <CommentRow {...commentProps}
-          isHighlighted={commentProps.highlightedCommentId === reply?.id}
           isResolution={!!reply?.resolved_at}
           replyTo={replyTo}
           hasDraftAnnotations={hasDraftAnnotations}
@@ -1627,11 +1617,9 @@ function CommentCardImpl({
         <div
           data-mc="comment-reply"
           data-author-type={reply.actor_type}
+          data-comment-highlighted={highlightedCommentId === reply.id ? "true" : undefined}
           id={managedAnchor ? undefined : `comment-${reply.id}`}
-          className={cn(
-            "border-t border-border/50 transition-colors duration-700",
-            highlightedCommentId === reply.id && highlightedCommentBackgroundClass,
-          )}
+          className={cn("border-t border-border/50", commentHighlightClass)}
         >
           <CommentRow
             issueId={issueId}
@@ -1641,7 +1629,6 @@ function CommentCardImpl({
             currentUserId={currentUserId}
             canModerate={canModerate}
             isResolution={reply.id === replyResolutionId}
-            isHighlighted={highlightedCommentId === reply.id}
             hasReplies={repliedToIds.has(reply.id)}
             onEdit={onEdit}
             onDelete={onDelete}
@@ -1849,7 +1836,7 @@ function CommentCardImpl({
       ref={cardRef}
       {...annotation.captureProps}
       className={cn(
-        "!py-0 !gap-0 overflow-clip transition-colors duration-700",
+        "!py-0 !gap-0 overflow-clip",
         // Leave the sticky author row (h-7), pb-1 and its h-1 fade clear
         // when collapsing a preview scrolls its toolbar back into view.
         "[&_[data-dynamic-block-header]]:scroll-mt-[calc(var(--comment-card-padding-y,0.75rem)+2.25rem)]",
@@ -1879,7 +1866,8 @@ function CommentCardImpl({
         <div
           ref={rootScopeRef}
           data-comment-block
-          className={cn("transition-colors duration-700", isHighlighted && highlightedCommentBackgroundClass)}
+          data-comment-highlighted={isHighlighted ? "true" : undefined}
+          className={commentHighlightClass}
           // Same right-click as a reply's; only while the thread is open, since
           // the menu lives in the open header.
           onContextMenu={(e) => {
@@ -1890,7 +1878,6 @@ function CommentCardImpl({
           {/* Keep the author aligned with replies; thread controls sit on the right. */}
           <StickyHeaderShell
             sticky={stickyHeader}
-            highlighted={isHighlighted}
             className={cn(
               COMMENT_CARD_PX,
               !open
@@ -2149,7 +2136,6 @@ function CommentCardImpl({
                 <CollapsibleCommentBody
                   commentId={entry.id}
                   content={entry.content ?? ""}
-                  highlighted={isHighlighted}
                   hasDraftAnnotations={rootHasDraftAnnotations}
                   exemptFromAutoFold={rootExemptFromAutoFold || isOpenQuestion(entry)}
                   onOverflowChange={setIsRootFoldableBody}
