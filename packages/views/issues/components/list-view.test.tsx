@@ -871,3 +871,83 @@ describe("ListView live motion transitions", () => {
     }
   });
 });
+
+describe("ListView vertical status ordering and header polish (MUL-11896)", () => {
+  beforeEach(() => {
+    mockViewState.sortBy = "position";
+    mockViewState.sortDirection = "asc";
+    mockViewState.listCollapsedStatuses = [];
+    mockViewState.cardProperties = { priority: true, assignee: true };
+  });
+
+  it("orders started and unstarted groups actionability-first while keeping done and closed at the bottom", () => {
+    const customStatuses = [
+      { key: "backlog", name: "Backlog", category: "unstarted", position: 1, is_system: true },
+      { key: "todo", name: "Todo", category: "unstarted", position: 2, is_system: true },
+      { key: "in_progress", name: "In Progress", category: "started", position: 1, is_system: true },
+      { key: "in_review", name: "In Review", category: "started", position: 2, is_system: true },
+      { key: "awaiting_decision", name: "Awaiting Decision", category: "started", position: 3, is_system: false },
+      { key: "done", name: "Done", category: "done", position: 1, is_system: true },
+      { key: "cancelled", name: "Cancelled", category: "closed", position: 1, is_system: true },
+    ] as IssueStatusEntry[];
+
+    const { container } = renderListView(
+      [],
+      ["backlog", "todo", "in_progress", "in_review", "awaiting_decision", "done", "cancelled"],
+      vi.fn(),
+      customStatuses,
+    );
+
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="issue-group-header"]'),
+    ).map((el) => el.dataset.status);
+
+    expect(headers).toEqual([
+      "awaiting_decision",
+      "in_review",
+      "in_progress",
+      "todo",
+      "backlog",
+      "done",
+      "cancelled",
+    ]);
+  });
+
+  it("hides group select-all checkboxes at rest, omits them on empty groups, and keeps rounded headers in compact mode", () => {
+    const { container } = renderListView(
+      ISSUES,
+      ["todo", "in_progress"],
+      vi.fn(),
+      [],
+      { get: () => undefined },
+      vi.fn(),
+      false,
+      {
+        todo: { ...emptyPage, total: 2, loaded: 2 },
+        in_progress: { ...emptyPage, total: 0, loaded: 0 },
+      } as unknown as IssueStatusPagination,
+    );
+
+    const todoHeader = container.querySelector('[data-slot="issue-group-header"][data-status="todo"]');
+    const emptyHeader = container.querySelector('[data-slot="issue-group-header"][data-status="in_progress"]');
+
+    const todoCheckbox = todoHeader?.querySelector('[data-slot="checkbox"]');
+    expect(todoCheckbox).not.toBeNull();
+    expect(todoCheckbox).toHaveClass("opacity-0", "group-hover/header:opacity-100");
+    expect(emptyHeader?.querySelector('[data-slot="checkbox"]')).toBeNull();
+
+    // Compact mode uses the same inset rounded group header styling.
+    const compactView = renderListView(
+      ISSUES,
+      ["todo"],
+      vi.fn(),
+      [],
+      { get: () => undefined },
+      vi.fn(),
+      true,
+      { todo: { ...emptyPage, total: 2, loaded: 2 } } as unknown as IssueStatusPagination,
+    );
+    const compactHeader = compactView.container.querySelector('[data-slot="issue-group-header"]');
+    expect(compactHeader).toHaveClass("rounded-issue-group-header", "bg-issue-group-header");
+  });
+});
