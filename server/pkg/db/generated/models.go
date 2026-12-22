@@ -677,24 +677,29 @@ type ChatPinnedAgent struct {
 }
 
 type ChatSession struct {
-	ID                  pgtype.UUID        `json:"id"`
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	AgentID             pgtype.UUID        `json:"agent_id"`
-	CreatorID           pgtype.UUID        `json:"creator_id"`
-	Title               string             `json:"title"`
-	SessionID           pgtype.Text        `json:"session_id"`
-	WorkDir             pgtype.Text        `json:"work_dir"`
-	Status              string             `json:"status"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	UnreadSince         pgtype.Timestamptz `json:"unread_since"`
-	RuntimeID           pgtype.UUID        `json:"runtime_id"`
-	LastReadAt          pgtype.Timestamptz `json:"last_read_at"`
-	IsAgentIntro        bool               `json:"is_agent_intro"`
-	PinnedAt            pgtype.Timestamptz `json:"pinned_at"`
-	ProjectID           pgtype.UUID        `json:"project_id"`
-	ExplicitlyCreatedAt pgtype.Timestamptz `json:"explicitly_created_at"`
-	IsProjectMain       bool               `json:"is_project_main"`
+	ID                      pgtype.UUID        `json:"id"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	AgentID                 pgtype.UUID        `json:"agent_id"`
+	CreatorID               pgtype.UUID        `json:"creator_id"`
+	Title                   string             `json:"title"`
+	SessionID               pgtype.Text        `json:"session_id"`
+	WorkDir                 pgtype.Text        `json:"work_dir"`
+	Status                  string             `json:"status"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	UnreadSince             pgtype.Timestamptz `json:"unread_since"`
+	RuntimeID               pgtype.UUID        `json:"runtime_id"`
+	LastReadAt              pgtype.Timestamptz `json:"last_read_at"`
+	IsAgentIntro            bool               `json:"is_agent_intro"`
+	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
+	ProjectID               pgtype.UUID        `json:"project_id"`
+	ExplicitlyCreatedAt     pgtype.Timestamptz `json:"explicitly_created_at"`
+	IsProjectMain           bool               `json:"is_project_main"`
+	RollingSummary          pgtype.Text        `json:"rolling_summary"`
+	RollingSummaryCursorAt  pgtype.Timestamptz `json:"rolling_summary_cursor_at"`
+	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
+	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
+	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
 }
 
 type ChatSessionAgentState struct {
