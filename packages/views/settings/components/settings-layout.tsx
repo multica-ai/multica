@@ -241,7 +241,7 @@ export function SettingsSection({
       {...(anchor ? { [SETTINGS_ANCHOR_ATTR]: anchor } : {})}
     >
       {title || description || action ? (
-        <div className="flex min-w-0 items-end justify-between gap-4 px-0.5">
+        <div className="flex min-w-0 items-end justify-between gap-4">
           <div className="min-w-0">
             {title ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -295,7 +295,7 @@ export function SettingsInsetBlock({
   return (
     <div
       className={cn(
-        "mx-3 mb-3 flex items-center justify-between gap-4 rounded-lg bg-muted/55 px-3.5 py-2.5",
+        "mx-4 mb-3.5 flex items-center justify-between gap-4 rounded-lg bg-muted/55 px-3.5 py-2.5",
         className,
       )}
     >

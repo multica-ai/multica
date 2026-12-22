@@ -294,7 +294,7 @@ export function DaemonSettingsTab() {
       {/* Diagnostics — collapsed by default so everyday toggles stay clean. */}
       <SettingsSection>
         <Collapsible>
-          <div className="flex items-center justify-between gap-3 px-0.5">
+          <div className="flex items-center justify-between gap-3">
             <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-label font-medium text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
               <ChevronRight
                 aria-hidden="true"
@@ -304,7 +304,7 @@ export function DaemonSettingsTab() {
             </CollapsibleTrigger>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => void handleCopyDiagnostics()}
             >

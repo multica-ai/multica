@@ -200,7 +200,7 @@ export function SettingsPage({
     (el: HTMLDivElement | null) => {
       contentRef.current = el;
       restoreScrollRef(el);
-      setScrolled((el?.scrollTop ?? 0) > 48);
+      setScrolled((el?.scrollTop ?? 0) > 28);
     },
     [restoreScrollRef],
   );
@@ -353,7 +353,7 @@ export function SettingsPage({
             )}
           </select>
         </div>
-        <div className="relative mx-2.5 mb-3 hidden shrink-0 md:block">
+        <div className="relative mx-2 mb-3 hidden shrink-0 md:block">
           <Search
             aria-hidden="true"
             className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -428,21 +428,29 @@ export function SettingsPage({
                       aria-labelledby={id}
                       className={cn(subgroupIndex > 0 && "mt-3")}
                     >
-                      <div className="flex h-6 min-w-0 items-center gap-1.5 px-2.5">
+                      <div
+                        className={cn(
+                          "flex h-6 min-w-0 items-center px-2.5",
+                          isWorkspaceHead ? "gap-2.5" : "gap-1.5",
+                        )}
+                      >
                         {isWorkspaceHead ? (
-                          <span aria-hidden="true" className="shrink-0">
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex size-4 shrink-0 items-center justify-center"
+                          >
                             <WorkspaceAvatar
                               name={group.label}
                               avatarUrl={workspace?.avatar_url}
                               radius="xs"
-                              className="size-4 border-0 text-micro"
+                              className="size-4 border-0 text-micro leading-none"
                             />
                           </span>
                         ) : null}
                         <h2
                           id={id}
                           className={cn(
-                            "min-w-0 truncate font-sans text-caption",
+                            "min-w-0 truncate font-sans text-caption leading-4",
                             isWorkspaceHead
                               ? "font-semibold text-foreground"
                               : subgroup.label
@@ -471,7 +479,7 @@ export function SettingsPage({
             scrolled past the in-page display heading. */}
         <PageHeader
           className={cn(
-            "group/settings-header h-11 transition-[border-color] duration-150 ease-ui-out motion-reduce:transition-none",
+            "group/settings-header transition-[border-color] duration-150 ease-ui-out motion-reduce:transition-none",
             showTopChromeTitle ? "border-surface-border" : "border-transparent",
           )}
           leading={listCollapsed ? <CollapsedNavTrigger /> : false}
@@ -513,7 +521,7 @@ export function SettingsPage({
             key={contentKey}
             data-tab-scroll-root={`settings:${contentKey}`}
             onScroll={(event) => {
-              const nextScrolled = event.currentTarget.scrollTop > 48;
+              const nextScrolled = event.currentTarget.scrollTop > 28;
               if (nextScrolled !== scrolled) setScrolled(nextScrolled);
             }}
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
