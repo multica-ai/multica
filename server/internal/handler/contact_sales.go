@@ -9,10 +9,12 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -260,11 +262,21 @@ func requireTrimmedField(w http.ResponseWriter, raw, field string, max int) (str
 	return v, true
 }
 
+// truncateString bounds a stored User-Agent at max bytes. The User-Agent is a
+// raw request header, so unlike the JSON body fields it can carry invalid
+// UTF-8, and a byte cut can split a multi-byte rune. Either makes PostgreSQL
+// reject the INSERT, so the value is sanitized first and then cut on a rune
+// boundary.
 func truncateString(s string, max int) string {
+	s = util.SanitizeTextForPostgres(s)
 	if len(s) <= max {
 		return s
 	}
-	return s[:max]
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // canonicalBusinessEmail parses raw user input with net/mail and returns the
