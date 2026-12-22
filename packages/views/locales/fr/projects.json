@@ -441,6 +441,11 @@
     "expand_project": "Agrandir",
     "expand_project_tooltip": "Afficher les tickets en plein écran",
     "restore_split": "Rétablir la vue scindée",
-    "restore_split_tooltip": "Revenir à la vue scindée avec le chat du Lead Agent"
+    "restore_split_tooltip": "Revenir à la vue scindée avec le chat du Lead Agent",
+    "running_agents_pill_one": "{{count}} agent actif",
+    "running_agents_pill_other": "{{count}} agents actifs",
+    "running_agents_title": "En cours dans ce projet",
+    "running_agents_issues_one": "{{count}} ticket",
+    "running_agents_issues_other": "{{count}} tickets"
   }
 }

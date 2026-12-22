@@ -24,6 +24,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
 import { ProjectIcon } from "./project-icon";
+import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
 import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
@@ -324,6 +325,12 @@ export function ProjectWorkbenchChat({
       <ChatConversationBody
         conversation={conversation}
         hideWakeupCards
+        beforeQueueSlot={
+          <ProjectRunningAgentsPill
+            projectId={project.id}
+            visible={visible && present}
+          />
+        }
         listHeader={
           <ProjectConversationHeader
             project={project}
