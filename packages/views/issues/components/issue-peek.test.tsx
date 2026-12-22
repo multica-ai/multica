@@ -545,6 +545,88 @@ describe("IssuePeekHost docked", () => {
     expect(panel()).toHaveTextContent("In this issue1 / 2");
   });
 
+  it("highlights only the first matching mention when stepping via keyboard or arrows with highlightStepMention enabled", () => {
+    function MentionHost() {
+      const peek = useIssuePeekActions();
+      useEffect(() => {
+        peek?.publishColumns([["i-1", "i-2"]]);
+      }, [peek]);
+      return (
+        <div>
+          <IssuePeekAnchorScope scope="description">
+            <IssueMentionCard issueId="i-1" fallbackLabel="MUL-1" anchorKey="0" />
+            <IssueMentionCard issueId="i-2" fallbackLabel="MUL-2" anchorKey="20" />
+          </IssuePeekAnchorScope>
+          <IssuePeekAnchorScope scope="comment-1">
+            <IssueMentionCard issueId="i-2" fallbackLabel="MUL-2" anchorKey="5" />
+          </IssuePeekAnchorScope>
+        </div>
+      );
+    }
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost scopeLabel="In this issue" highlightStepMention>
+            <MentionHost />
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+
+    const links = screen.getAllByRole("link");
+    const firstM1 = links[0]!;
+    const firstM2 = links[1]!;
+    const duplicateM2 = links[2]!;
+
+    // Shift+Click first mention -> highlights firstM1.
+    fireEvent.click(firstM1, { shiftKey: true });
+    expect(firstM1).toHaveAttribute("data-peeked");
+    expect(firstM2).not.toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step with keyboard J -> highlights ONLY the first mention of i-2, not the duplicate.
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
+    expect(firstM1).not.toHaveAttribute("data-peeked");
+    expect(firstM2).toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step back with header Previous button -> highlights firstM1 again.
+    fireEvent.click(screen.getByRole("button", { name: "Previous issue" }));
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+    expect(firstM1).toHaveAttribute("data-peeked");
+    expect(firstM2).not.toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step forward with header Next button -> highlights ONLY firstM2 again.
+    fireEvent.click(screen.getByRole("button", { name: "Next issue" }));
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
+    expect(firstM1).not.toHaveAttribute("data-peeked");
+    expect(firstM2).toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+  });
+
+  it("uses flush overlay drawer below the 768px compact breakpoint even when the host is >= 740px wide", () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 760, configurable: true, writable: true });
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-peek-layout") ? 760 : 0;
+        return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    try {
+      renderDocked();
+      openCard("i-2");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("drawer");
+      expect(screen.getByTestId("issue-peek-backdrop")).toBeInTheDocument();
+    } finally {
+      measured.mockRestore();
+      Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true, writable: true });
+    }
+  });
+
   it("resizes from the divider with the arrow keys and remembers the width", () => {
     renderDocked();
     openCard("i-1");

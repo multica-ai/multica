@@ -23,6 +23,7 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
+import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useModalStore } from "@multica/core/modals";
@@ -105,15 +106,17 @@ const ARROW_STEPS: Record<string, Step> = {
  */
 export function IssuePeekHost({
   children,
-  compact = false,
   scopeLabel,
   scopeIcon,
+  highlightStepMention = false,
 }: {
   children: ReactNode;
-  compact?: boolean;
   scopeLabel?: string;
   scopeIcon?: ReactNode;
+  /** When true, stepping via J / K or the header arrows highlights the target issue's first mention chip in the host content. */
+  highlightStepMention?: boolean;
 }) {
+  const isCompact = useIsCompact();
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
   const peekId = peek?.issueId ?? null;
   const peekAnchorId = peek?.anchorId ?? null;
@@ -121,10 +124,11 @@ export function IssuePeekHost({
   const [hostReturnFile, setHostReturnFile] = useState<string | null>(null);
   // Where the next opening grows from; consumed by the panel as it mounts.
   const originRef = useRef<IssuePeekOrigin | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const dock = usePreviewDock(!!peekId, {
     observeHost: true,
-    compact,
+    compact: isCompact,
     renderBack: peekId ? (close) => <BackToPeek issueId={peekId} onBack={close} /> : undefined,
   });
   const peekHidden = dock.collapsed || (dock.active && !dock.details);
@@ -171,6 +175,23 @@ export function IssuePeekHost({
   const position = useMemo(() => locateInColumns(columns, openId), [columns, openId]);
   const hasNav = (!!position && position.total >= 2) || (columns !== null && columns.length > 1);
   const returnFile = dock.details ? dock.filename : hostReturnFile;
+  const stepTo = useCallback(
+    (targetId: string) => {
+      if (highlightStepMention && contentRef.current) {
+        const match = contentRef.current.querySelector<HTMLElement>(
+          `[data-peek-mention="${CSS.escape(targetId)}"][data-peek-anchor]`,
+        );
+        const anchorId = match?.getAttribute("data-peek-anchor") ?? undefined;
+        if (anchorId) {
+          actions.open(targetId, { anchorId });
+          match?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          return;
+        }
+      }
+      actions.open(targetId);
+    },
+    [actions, highlightStepMention],
+  );
 
   // Keep the latest columns and last known neighbours for the open issue so
   // deleting it can land on the next (or previous) surviving item even when
@@ -266,6 +287,7 @@ export function IssuePeekHost({
                     {/* The content gives up the panel's width, easing along with the
                         panel's entry; it follows the divider without easing. */}
                     <div
+                      ref={contentRef}
                       data-resizing={dragWidth !== null ? "" : undefined}
                       className="flex min-h-0 min-w-0 flex-1 flex-col group-data-[preview-resizing]/peek:transition-none transition-[margin] duration-200 ease-ui-out motion-reduce:transition-none data-[resizing]:transition-none"
                       style={{ marginRight: docked && !dock.collapsed ? reserved : "0px" }}
@@ -288,6 +310,7 @@ export function IssuePeekHost({
                           key="issue-peek"
                           issueId={openId}
                           onDelete={handleDelete}
+                          onStep={stepTo}
                           takeOrigin={takeOrigin}
                           hidden={peekHidden}
                           hasNav={hasNav}
@@ -341,6 +364,7 @@ function IssuePeekDrawerBackdrop({ onClose }: { onClose: () => void }) {
 const IssuePeekPanel = memo(function IssuePeekPanel({
   issueId,
   onDelete,
+  onStep,
   takeOrigin,
   docked,
   hidden,
@@ -352,6 +376,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
 }: {
   issueId: string;
   onDelete: (issueId: string) => void;
+  onStep: (targetId: string) => void;
   takeOrigin: () => IssuePeekOrigin | null;
   /** Docks beside the content when wide; becomes a flush overlay drawer when narrow. */
   docked: boolean;
@@ -417,7 +442,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
         transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
       }}
     >
-      {isPresent && !hidden && <IssuePeekFollow issueId={issueId} panelRef={panelRef} />}
+      {isPresent && !hidden && <IssuePeekFollow issueId={issueId} panelRef={panelRef} onStep={onStep} />}
       {docked && isPresent && <PeekDivider panelRef={panelRef} onDrag={onDockDrag} />}
       <WindowTitleBarProvider value={null}>
         <ErrorBoundary
@@ -442,7 +467,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
               issueId={issueId}
               variant="peek"
               defaultSidebarOpen={false}
-              leadingAction={<>{back}<IssuePeekNav scopeLabel={back ? undefined : scopeLabel} scopeIcon={scopeIcon} /></>}
+              leadingAction={<>{back}<IssuePeekNav onStep={onStep} scopeLabel={back ? undefined : scopeLabel} scopeIcon={scopeIcon} /></>}
               trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
               onDelete={handleDelete}
             />
@@ -467,9 +492,11 @@ function PeekDivider({ panelRef, onDrag }: {
 function IssuePeekFollow({
   issueId,
   panelRef,
+  onStep,
 }: {
   issueId: string;
   panelRef: RefObject<HTMLElement | null>;
+  onStep: (targetId: string) => void;
 }) {
   const actions = useIssuePeekActions()!;
   const position = useIssuePeekPosition();
@@ -520,7 +547,7 @@ function IssuePeekFollow({
         return;
       }
       event.preventDefault();
-      actions.open(target);
+      onStep(target);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
@@ -528,7 +555,7 @@ function IssuePeekFollow({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [actions, panelRef]);
+  }, [actions, onStep, panelRef]);
 
   // Keep the peeked issue in sight: scroll it into its column, then scroll the
   // board sideways if the panel covers it (the board reserves room for this
@@ -636,9 +663,16 @@ function BackToPeek({ issueId, onBack }: { issueId: string; onBack: () => void }
 }
 
 /** Previous / next issue in the active context; hidden when there is nothing to step through. */
-function IssuePeekNav({ scopeLabel, scopeIcon }: { scopeLabel?: string; scopeIcon?: ReactNode }) {
+function IssuePeekNav({
+  onStep,
+  scopeLabel,
+  scopeIcon,
+}: {
+  onStep: (targetId: string) => void;
+  scopeLabel?: string;
+  scopeIcon?: ReactNode;
+}) {
   const { t } = useT("issues");
-  const actions = useIssuePeekActions()!;
   const position = useIssuePeekPosition();
   if (!position || position.total < 2) return null;
 
@@ -659,7 +693,7 @@ function IssuePeekNav({ scopeLabel, scopeIcon }: { scopeLabel?: string; scopeIco
                 className="text-muted-foreground"
                 aria-label={label}
                 disabled={!target}
-                onClick={() => target && actions.open(target)}
+                onClick={() => target && onStep(target)}
               >
                 <Icon />
               </Button>

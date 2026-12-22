@@ -1195,8 +1195,8 @@ export function InboxPage() {
       {/* Shift+Click on an issue mention docks it beside the detail pane. */}
       <IssuePeekHost
         key={detailIssueId}
-        compact={isCompact}
         scopeLabel={tIssues(($) => $.peek.issue_scope)}
+        highlightStepMention
       >
         <IssueDetail
           key={detailIssueId}

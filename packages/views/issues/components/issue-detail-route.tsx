@@ -133,7 +133,11 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   // the description or comments opens it beside the page. Keyed so moving to
   // another issue closes the preview.
   return (
-    <IssuePeekHost key={canonicalId} scopeLabel={t(($) => $.peek.issue_scope)}>
+    <IssuePeekHost
+      key={canonicalId}
+      scopeLabel={t(($) => $.peek.issue_scope)}
+      highlightStepMention
+    >
       <IssueDetail
         issueId={canonicalId}
         skipInitialRefetch={hasLoaded}

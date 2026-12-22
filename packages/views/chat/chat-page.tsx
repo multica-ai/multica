@@ -346,7 +346,6 @@ export function ChatPage() {
   // overlay drawer instead.
   const conversationWithPeek = (
     <IssuePeekHost
-      compact={isCompact}
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
       scopeIcon={<MessageSquare className="size-3 shrink-0" aria-hidden="true" />}
     >
