@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { undoArchiveInboxBatch, useArchiveInbox, useUnarchiveInbox } from "@multica/core/inbox/mutations";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
-import { inboxKeys } from "@multica/core/inbox/queries";
+import { deduplicateInboxItems, inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -82,20 +82,120 @@ export function runInboxUndoOnce(token: string, work: () => Promise<void>): Prom
   });
 }
 
+function hasLiveInboxRow(qc: QueryClient, wsId: string, key: string): boolean {
+  const items = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+  if (!items) return false;
+  return deduplicateInboxItems(items).some((item) => inboxRowKey(item) === key);
+}
+
+function waitForInboxQueryToSettle(
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  startDataUpdates: number,
+  startErrorUpdates: number,
+): Promise<"updated" | "errored" | "idle"> {
+  const check = (): "updated" | "errored" | "idle" | null => {
+    const query = qc.getQueryCache().find({ queryKey, exact: true });
+    if (!query) return "idle";
+    if (query.state.fetchStatus === "fetching") return null;
+    if (query.state.dataUpdateCount > startDataUpdates) return "updated";
+    if (query.state.errorUpdateCount > startErrorUpdates) return "errored";
+    return "idle";
+  };
+
+  const immediate = check();
+  if (immediate !== null) return Promise.resolve(immediate);
+
+  return new Promise((resolve) => {
+    const unsubscribe = qc.getQueryCache().subscribe(() => {
+      const result = check();
+      if (result === null) return;
+      unsubscribe();
+      resolve(result);
+    });
+    const afterSub = check();
+    if (afterSub !== null) {
+      unsubscribe();
+      resolve(afterSub);
+    }
+  });
+}
+
 /**
  * Wait for the live Inbox list cache to reflect a server-side restore before
  * navigating back to the restored row: `InboxPage` drops or redirects a
  * `?issue=` selection it cannot find in the list cache.
+ *
+ * Handles both:
+ * 1. An in-flight refresh cancelled and replaced by a concurrent
+ *    `onInboxListsInvalidate` (such as the undo's own `inbox:unarchived` WS
+ *    event), where the initial `invalidateQueries` promise resolves early while
+ *    the replacement fetch is still in flight;
+ * 2. Leaving `/inbox` while disabled (`enabled: false`) observers stay mounted,
+ *    where `getObserversCount() > 0` yet `isActive()` is false so `invalidateQueries`
+ *    and `refetchQueries` both skip the query as disabled (`fetchQuery` fetches it).
+ *
+ * Returns `true` only when it is safe to navigate back (the refreshed live list
+ * actually contains `targetKey`, or an isolated test cache has no `queryFn`).
  */
-export async function refreshInboxListForReturn(qc: QueryClient, wsId: string): Promise<void> {
+export async function refreshInboxListForReturn(
+  qc: QueryClient,
+  wsId: string,
+  targetKey?: string | null,
+): Promise<boolean> {
   const queryKey = inboxKeys.list(wsId);
-  await qc.cancelQueries({ queryKey });
-  const query = qc.getQueryCache().find({ queryKey, exact: true });
-  if (query && query.getObserversCount() === 0 && query.options.queryFn) {
-    await qc.refetchQueries({ queryKey, exact: true, type: "inactive" });
-  } else {
+  const existing = qc.getQueryCache().find({ queryKey, exact: true });
+  if (!existing?.options.queryFn) {
+    await qc.cancelQueries({ queryKey });
     await qc.invalidateQueries({ queryKey });
+    return true;
   }
+
+  await qc.cancelQueries({ queryKey });
+  const afterCancel = qc.getQueryCache().find({ queryKey, exact: true });
+  const startDataUpdates = afterCancel?.state.dataUpdateCount ?? existing.state.dataUpdateCount;
+  const startErrorUpdates = afterCancel?.state.errorUpdateCount ?? existing.state.errorUpdateCount;
+
+  const triggerRefresh = async (cancelFirst: boolean) => {
+    if (cancelFirst) await qc.cancelQueries({ queryKey });
+    const current = qc.getQueryCache().find({ queryKey, exact: true });
+    if (current && !current.isActive()) {
+      try {
+        await qc.fetchQuery({ ...inboxListOptions(wsId), staleTime: 0 });
+      } catch {
+        // A concurrent `cancelQueries` rejects `fetchQuery` with CancelledError
+        // without incrementing `errorUpdateCount`; real failures increment it
+        // and are handled by `waitForInboxQueryToSettle` below.
+      }
+      return;
+    }
+    await qc.invalidateQueries({ queryKey });
+  };
+
+  await triggerRefresh(false);
+
+  const MAX_RETRIES = 3;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    let outcome = await waitForInboxQueryToSettle(qc, queryKey, startDataUpdates, startErrorUpdates);
+    if (outcome === "idle") {
+      // `onInboxListsInvalidate` awaits `cancelQueries` before calling
+      // `invalidateQueries`, leaving a brief microtask gap before the
+      // replacement fetch begins.
+      await Promise.resolve();
+      await Promise.resolve();
+      outcome = await waitForInboxQueryToSettle(qc, queryKey, startDataUpdates, startErrorUpdates);
+    }
+    if (outcome === "updated") {
+      return targetKey ? hasLiveInboxRow(qc, wsId, targetKey) : true;
+    }
+    if (outcome === "errored") {
+      return false;
+    }
+    if (attempt < MAX_RETRIES) {
+      await triggerRefresh(true);
+    }
+  }
+  return targetKey ? hasLiveInboxRow(qc, wsId, targetKey) : false;
 }
 
 export interface InboxUndoReturnTarget {
@@ -138,12 +238,12 @@ export async function completeInboxUndoReturn(
   }: InboxUndoReturnTarget,
 ): Promise<void> {
   const shouldNavigate = Boolean(returnHref && push && (turn === undefined || isLatestInboxUndoAction(turn)));
-  let refreshed = true;
+  let canNavigate = shouldNavigate;
   if (refreshList && shouldNavigate) {
     try {
-      await refreshInboxListForReturn(qc, wsId);
+      canNavigate = await refreshInboxListForReturn(qc, wsId, key);
     } catch {
-      refreshed = false;
+      canNavigate = false;
     }
   }
   const store = useInboxSelectionStore.getState();
@@ -155,7 +255,7 @@ export async function completeInboxUndoReturn(
   } else if (key) {
     store.clearLastCleared(wsId, key);
   }
-  if (refreshed && returnHref && push && (turn === undefined || isLatestInboxUndoAction(turn))) {
+  if (canNavigate && returnHref && push && (turn === undefined || isLatestInboxUndoAction(turn))) {
     if (key) store.recordTransition(wsId, key, "prev");
     push(returnHref);
   }

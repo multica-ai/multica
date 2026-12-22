@@ -20,7 +20,7 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 const api = {
   archiveInbox: vi.fn(async (id: string) => ({ id })),
   unarchiveInbox: vi.fn(async (id: string) => ({ id })),
-  listInbox: vi.fn(async () => []),
+  listInbox: vi.fn(async (): Promise<InboxItem[]> => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
 
@@ -129,12 +129,30 @@ describe("useArchiveInboxWithUndo", () => {
     // Populate an inactive query entry with a real queryFn (e.g. user left /inbox before clicking Undo).
     await qc.fetchQuery({ ...inboxListOptions("ws"), staleTime: 0 });
     api.listInbox.mockClear();
+    api.listInbox.mockResolvedValueOnce([item("n-a", { issue_id: "issue-a" })]);
 
     await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
     await act(async () => undoOf().onClick());
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a"));
     expect(api.listInbox).toHaveBeenCalledTimes(1);
     expect(api.listInbox.mock.invocationCallOrder[0]!).toBeLessThan(nav.push.mock.invocationCallOrder[0]!);
+  });
+
+  it("does not navigate back when the refreshed live inbox list still omits the target row", async () => {
+    const { result: archive, qc, nav } = setup(useArchiveInboxWithUndo);
+    await qc.fetchQuery({ ...inboxListOptions("ws"), staleTime: 0 });
+    api.listInbox.mockClear();
+    api.listInbox.mockResolvedValueOnce([item("n-b", { issue_id: "issue-b" })]);
+
+    await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
+    await act(async () => undoOf().onClick());
+    await waitFor(() => expect(api.listInbox).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(left()).toBeUndefined();
   });
 
   it("does not navigate back when unarchive fails", async () => {

@@ -779,13 +779,12 @@ describe("InboxSection", () => {
   });
 
   it("refocuses the undone row only when archiving from the sidebar took the open row", async () => {
-    const { nav } = renderSection(
-      [
-        item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
-        item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
-      ],
-      "issue-a",
-    );
+    const initial = [
+      item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
+      item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
+    ];
+    apiMock.listInbox.mockResolvedValue(initial);
+    const { nav } = renderSection(initial, "issue-a");
 
     try {
       // 1. Archive non-open row B -> Undo (Z) must NOT yank focus off A.
