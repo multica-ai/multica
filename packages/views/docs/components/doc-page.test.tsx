@@ -17,7 +17,7 @@ import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
 // Until an editor shows the doc, the page stands in a readonly copy of it.
-const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditingOff, toastError, composerFocusCalls } = vi.hoisted(() => {
+const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditingOff, toastError, composerFocusCalls, navMock } = vi.hoisted(() => {
   class ApiError extends Error {
     constructor(
       message: string,
@@ -35,8 +35,20 @@ const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditi
     liveEditingOff: new Set<string>(),
     toastError: vi.fn(),
     composerFocusCalls: [] as string[],
+    navMock: {
+      pathname: "/review/docs/runbook",
+      push: vi.fn(),
+      getShareableUrl: (path: string) => `https://app.multica.ai${path}`,
+      searchParams: new URLSearchParams(),
+      openInNewTab: undefined as
+        | undefined
+        | ((path: string, title?: string, opts?: { activate?: boolean }) => void),
+      openDocInNewWindow: undefined as
+        | undefined
+        | ((path: string, title: string) => void),
+    },
     apiMock: {
-      getDoc: vi.fn(), updateDoc: vi.fn(), listDocTree: vi.fn(),
+      getDoc: vi.fn(), updateDoc: vi.fn(), deleteDoc: vi.fn(), listDocTree: vi.fn(),
       listDocVersions: vi.fn(), getDocVersion: vi.fn(),
       listDocComments: vi.fn(), createDocComment: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
     },
@@ -52,7 +64,12 @@ vi.mock("@multica/core/platform", async (original) => ({
   ...await original<object>(), getCurrentWsId: () => "review-ws",
 }));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: Object.assign(vi.fn(), { getState: () => ({ user: { id: "reviewer" } }) }),
+  useAuthStore: Object.assign(
+    vi.fn((selector?: (state: { user: { id: string } }) => unknown) =>
+      typeof selector === "function" ? selector({ user: { id: "reviewer" } }) : undefined,
+    ),
+    { getState: () => ({ user: { id: "reviewer" } }) },
+  ),
 }));
 vi.mock("@multica/core/paths", async (original) => ({
   ...await original<object>(), useWorkspacePaths: () => ({
@@ -65,7 +82,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Reviewer" }),
 }));
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path, searchParams: new URLSearchParams() }),
+  useNavigation: () => navMock,
   AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => (
     <a href={href} className={className}>{children}</a>
   ),
@@ -176,6 +193,9 @@ const doc: Doc = {
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
+  navMock.pathname = "/review/docs/runbook";
+  navMock.openInNewTab = undefined;
+  navMock.openDocInNewWindow = undefined;
   composerFocusCalls.length = 0;
   editorMode.buffered = false;
   editorMode.consumeLiveAnswerOnCollab = false;
@@ -717,5 +737,74 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalledTimes(2));
+  });
+
+  it("adapts Open in new tab / Open in new window actions across web, desktop main, and dedicated doc window", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    live.answer = { enabled: false };
+    collabState.value = { mode: "solo" };
+
+    // Web: Open in new tab via window.open, no Open in new window.
+    const webView = mount(doc.content);
+    await screen.findByDisplayValue("Release runbook");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.queryByRole("menuitem", { name: "Open in new window" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://app.multica.ai/review/docs/runbook",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    webView.unmount();
+
+    // Desktop main window: both actions available.
+    const openInNewTab = vi.fn();
+    const openDocInNewWindow = vi.fn();
+    navMock.openInNewTab = openInNewTab;
+    navMock.openDocInNewWindow = openDocInNewWindow;
+
+    const desktopView = mount(doc.content);
+    await screen.findByDisplayValue("Release runbook");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+    expect(openInNewTab).toHaveBeenCalledWith("/review/docs/runbook", "Release runbook", {
+      activate: true,
+      allowDuplicate: true,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new window" }));
+    expect(openDocInNewWindow).toHaveBeenCalledWith("/review/docs/runbook", "Release runbook");
+    desktopView.unmount();
+
+    // Dedicated doc window: openInNewTab exists for child links, openDocInNewWindow is omitted -> both hidden.
+    navMock.openInNewTab = vi.fn();
+    navMock.openDocInNewWindow = undefined;
+
+    mount(doc.content);
+    await screen.findByDisplayValue("Release runbook");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: "Open in new tab" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Open in new window" })).toBeNull();
+
+    openSpy.mockRestore();
+  });
+
+  it("calls onDelete instead of navigating to docs home when deleting inside a dedicated window", async () => {
+    live.answer = { enabled: false };
+    collabState.value = { mode: "solo" };
+    apiMock.listMembers.mockResolvedValue([{ user_id: "reviewer", role: "member" }]);
+    apiMock.deleteDoc.mockResolvedValue(undefined);
+    const onDelete = vi.fn();
+
+    mount(doc.content, <DocPage docId={doc.id} onDelete={onDelete} />);
+    await screen.findByDisplayValue("Release runbook");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(onDelete).toHaveBeenCalledOnce());
+    expect(navMock.push).not.toHaveBeenCalled();
   });
 });

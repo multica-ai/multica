@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
+  AppWindow,
+  ExternalLink,
   Globe,
   History,
   Link as LinkIcon,
@@ -135,9 +137,11 @@ function useLiveInfoSettled(docId: string): boolean {
 export function DocPage({
   docId,
   restoreScroll = false,
+  onDelete,
 }: {
   docId: string;
   restoreScroll?: boolean;
+  onDelete?: () => void;
 }) {
   const wsId = useWorkspaceId();
   const { t } = useT("docs");
@@ -160,7 +164,14 @@ export function DocPage({
         ) : null}
       </DocPageSkeleton>
     );
-  return <DocEditor key={`${wsId}:${docId}`} doc={query.data} restoreScroll={restoreScroll} />;
+  return (
+    <DocEditor
+      key={`${wsId}:${docId}`}
+      doc={query.data}
+      restoreScroll={restoreScroll}
+      onDelete={onDelete}
+    />
+  );
 }
 
 const DOC_TITLE_CLASS = "text-display-sm font-semibold leading-snug wrap-anywhere";
@@ -323,7 +334,15 @@ function overLiveLimit(text: string) {
   return false;
 }
 
-function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean }) {
+function DocEditor({
+  doc,
+  restoreScroll,
+  onDelete,
+}: {
+  doc: Doc;
+  restoreScroll: boolean;
+  onDelete?: () => void;
+}) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -399,7 +418,8 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   const isPrivate = doc.visibility === "private";
   const ancestors = folderAncestry(tree?.folders ?? [], doc.folderId);
   const author = getActorName(doc.updatedByType, doc.updatedById);
-  const { getShareableUrl, searchParams } = useNavigation();
+  const navigation = useNavigation();
+  const { getShareableUrl, searchParams } = navigation;
   const copyLink = () => {
     void copyText(getShareableUrl(p.docDetail(doc.id))).then((ok) => {
       if (ok) toast.success(t(($) => $.link_copied));
@@ -548,6 +568,30 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
   };
   const titleValue = solo ? draft.title : liveTitle.value;
   const headerTitle = titleValue.trim() || t(($) => $.untitled);
+  // Hide open-elsewhere entries when already inside a dedicated doc window
+  // (where `openInNewTab` is defined for child links, while `openDocInNewWindow`
+  // is omitted). On Web (`openInNewTab` undefined) and Desktop main windows
+  // (`openDocInNewWindow` defined), the matching actions stay available.
+  const showOpenInNewTab =
+    !navigation.openInNewTab || Boolean(navigation.openDocInNewWindow);
+  const openInNewTab = () => {
+    const path = p.docDetail(doc.id);
+    if (navigation.openInNewTab) {
+      navigation.openInNewTab(path, headerTitle, {
+        activate: true,
+        allowDuplicate: true,
+      });
+      return;
+    }
+    window.open(
+      getShareableUrl(path),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+  const openInNewWindow = navigation.openDocInNewWindow
+    ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
+    : undefined;
   const docIssueCreate = useMemo(
     () => ({ docId: doc.id, docTitle: headerTitle }),
     [doc.id, headerTitle],
@@ -656,6 +700,23 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {(showOpenInNewTab || openInNewWindow) && (
+                  <>
+                    {showOpenInNewTab && (
+                      <DropdownMenuItem onClick={openInNewTab}>
+                        <ExternalLink />
+                        {t(($) => $.actions.open_in_new_tab)}
+                      </DropdownMenuItem>
+                    )}
+                    {openInNewWindow && (
+                      <DropdownMenuItem onClick={openInNewWindow}>
+                        <AppWindow />
+                        {t(($) => $.actions.open_in_new_window)}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem onClick={copyLink}>
                   <LinkIcon />
                   {t(($) => $.actions.copy_link)}
@@ -922,6 +983,7 @@ function DocEditor({ doc, restoreScroll }: { doc: Doc; restoreScroll: boolean })
       <DeleteDocDialog
         target={deleting ? { kind: "doc", item: doc } : null}
         onOpenChange={setDeleting}
+        onDeleted={onDelete}
       />
     </div>
   );

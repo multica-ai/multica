@@ -38,6 +38,12 @@ const navMock = vi.hoisted(() => ({
   pathname: "/review/docs",
   push: vi.fn(),
   getShareableUrl: (href: string) => `https://app.multica.ai${href}`,
+  openInNewTab: undefined as
+    | undefined
+    | ((path: string, title?: string, opts?: { activate?: boolean }) => void),
+  openDocInNewWindow: undefined as
+    | undefined
+    | ((path: string, title: string) => void),
 }));
 const copyMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const apiMock = vi.hoisted(() => ({
@@ -703,5 +709,77 @@ it.each([
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   deleteQc.clear();
   expect(shown).toBe(expected);
+});
+
+it("offers Open in new tab on web and both Open in new tab + Open in new window on desktop for docs (not folders)", async () => {
+  const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  navMock.openInNewTab = undefined;
+  navMock.openDocInNewWindow = undefined;
+
+  const menuQc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  menuQc.setQueryData(docKeys.tree(workspaceRef.id), {
+    folders: [makeFolder("f1", "Specs", null)],
+    docs: [makeDoc("d1", "Runbook", null)],
+  });
+  menuQc.setQueryData(workspaceKeys.members(workspaceRef.id), [{ user_id: "me", role: "member" }]);
+  menuQc.setQueryData(workspaceKeys.agents(workspaceRef.id), []);
+
+  const { unmount } = render(
+    <QueryClientProvider client={menuQc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocTree />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  // Web doc menu: Open in new tab via window.open, no Open in new window.
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Runbook" }), { button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Runbook" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in new window" })).toBeNull();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+  expect(openSpy).toHaveBeenCalledWith(
+    `https://app.multica.ai${workspaceRef.prefix}/d1`,
+    "_blank",
+    "noopener,noreferrer",
+  );
+
+  // Folder menu omits both doc-open items.
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Specs" }), { button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Specs" }));
+  expect(screen.queryByRole("menuitem", { name: "Open in new tab" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Open in new window" })).toBeNull();
+  unmount();
+
+  // Desktop main window: both Open in new tab (foreground) and Open in new window.
+  const openInNewTab = vi.fn();
+  const openDocInNewWindow = vi.fn();
+  navMock.openInNewTab = openInNewTab;
+  navMock.openDocInNewWindow = openDocInNewWindow;
+
+  render(
+    <QueryClientProvider client={menuQc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocTree />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Runbook" }), { button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Runbook" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+  expect(openInNewTab).toHaveBeenCalledWith(`${workspaceRef.prefix}/d1`, "Runbook", {
+    activate: true,
+    allowDuplicate: true,
+  });
+
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Runbook" }), { button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Runbook" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open in new window" }));
+  expect(openDocInNewWindow).toHaveBeenCalledWith(`${workspaceRef.prefix}/d1`, "Runbook");
+
+  navMock.openInNewTab = undefined;
+  navMock.openDocInNewWindow = undefined;
+  openSpy.mockRestore();
+  menuQc.clear();
 });
 });
