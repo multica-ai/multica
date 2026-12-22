@@ -913,7 +913,7 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
     ]);
   });
 
-  it("hides group select-all checkboxes at rest, omits them on empty groups, and keeps rounded headers in compact mode", () => {
+  it("hides group select-all checkboxes at rest, omits them on empty groups, and keeps themed group headers in compact mode", () => {
     const { container } = renderListView(
       ISSUES,
       ["todo", "in_progress"],
