@@ -432,8 +432,8 @@
     "expand_project_tooltip": "Issues をフルビューに拡大",
     "restore_split": "分割表示に戻す",
     "restore_split_tooltip": "Lead Agent チャットとの分割表示に戻る",
-    "running_agents_pill_other": "{{count}} 件のエージェントが実行中",
+    "running_agents_pill_other": "{{count}} 件のタスクが実行中",
     "running_agents_title": "このプロジェクトで実行中",
-    "running_agents_issues_other": "{{count}} 件の課題"
+    "running_agents_agents_other": "{{count}} 件のエージェント"
   }
 }

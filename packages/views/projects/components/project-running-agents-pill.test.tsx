@@ -12,6 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import agents from "../../locales/en/agents.json";
 import common from "../../locales/en/common.json";
 import projects from "../../locales/en/projects.json";
+import zhAgents from "../../locales/zh-Hans/agents.json";
+import zhCommon from "../../locales/zh-Hans/common.json";
+import zhProjects from "../../locales/zh-Hans/projects.json";
 import {
   IssuePeekActionsContext,
   IssuePeekPreferPlainClickContext,
@@ -145,6 +148,7 @@ function renderPill(
     visible?: boolean;
     peek?: IssuePeekActions | null;
     preferPlainClick?: boolean;
+    locale?: "en" | "zh-Hans";
   } = {},
 ) {
   const {
@@ -152,6 +156,7 @@ function renderPill(
     visible = true,
     peek = null,
     preferPlainClick = true,
+    locale = "en",
   } = options;
 
   let content: ReactNode = (
@@ -169,7 +174,13 @@ function renderPill(
 
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { common, agents, projects } }}>
+      <I18nProvider
+        locale={locale}
+        resources={{
+          en: { common, agents, projects },
+          "zh-Hans": { common: zhCommon, agents: zhAgents, projects: zhProjects },
+        }}
+      >
         {content}
       </I18nProvider>
     </QueryClientProvider>,
@@ -196,7 +207,7 @@ describe("buildRunningAgentIssueEntries", () => {
         name: "Nova",
         avatar_url: null,
         running_task_count: 2,
-        issue_ids: ["issue-1", "issue-2"],
+        issue_ids: ["issue-1", "issue-2", "issue-1"],
       },
       {
         id: "agent-2",
@@ -263,7 +274,47 @@ describe("ProjectRunningAgentsPill", () => {
     expect(screen.queryByTestId("project-running-agents-trigger")).toBeNull();
   });
 
-  it("shows unique agent count on the pill, expands into per-issue rows, and opens in-place peek on click", async () => {
+  it("shows singular running issue count when 1 agent runs 1 issue", async () => {
+    const qc = makeClient();
+    qc.setQueryData(
+      workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-1"),
+      [
+        {
+          id: "agent-1",
+          name: "Nova",
+          avatar_url: null,
+          running_task_count: 1,
+          issue_ids: ["issue-1"],
+        },
+      ],
+    );
+    qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), []);
+    qc.setQueryData(issueKeys.listSorted("ws-1"), {
+      byStatus: {
+        started: {
+          issues: [makeIssue({ id: "issue-1", identifier: "SYN-412", title: "Rebuild index" })],
+          total: 1,
+        },
+      },
+    });
+
+    renderPill(qc);
+
+    const trigger = screen.getByTestId("project-running-agents-trigger");
+    expect(trigger).toHaveTextContent("1 issue running");
+    expect(trigger).toHaveAttribute("aria-label", "1 issue running");
+
+    fireEvent.click(trigger);
+
+    const popover = await screen.findByTestId("project-running-agents-popover");
+    expect(popover).toHaveTextContent("Running in this project");
+    expect(popover).toHaveTextContent("1 agent");
+    expect(popover).toHaveTextContent("Rebuild index");
+    expect(popover).toHaveTextContent("SYN-412");
+    expect(popover).toHaveTextContent("Nova");
+  });
+
+  it("shows unique issue count on the pill when 1 agent runs multiple issues, expands into per-issue rows, and opens in-place peek on click", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-12-22T11:00:00Z"));
 
@@ -316,9 +367,9 @@ describe("ProjectRunningAgentsPill", () => {
 
     renderPill(qc, { peek });
 
-    // 1 unique agent running across 2 issues
+    // 1 unique agent running across 2 distinct issues
     const trigger = screen.getByTestId("project-running-agents-trigger");
-    expect(trigger).toHaveTextContent("1 agent running");
+    expect(trigger).toHaveTextContent("2 issues running");
     // No leading pulsing brand status dot before the avatar stack
     expect(trigger.querySelector(".bg-brand, .animate-pulse")).toBeNull();
     // No lazy detail fetches while collapsed
@@ -328,7 +379,7 @@ describe("ProjectRunningAgentsPill", () => {
 
     const popover = await screen.findByTestId("project-running-agents-popover");
     expect(popover).toHaveTextContent("Running in this project");
-    expect(popover).toHaveTextContent("2 issues");
+    expect(popover).toHaveTextContent("1 agent");
     expect(popover).toHaveTextContent("Nova");
     expect(popover).toHaveTextContent("SYN-412");
     expect(popover).toHaveTextContent("Rebuild search index pipeline");
@@ -461,7 +512,7 @@ describe("ProjectRunningAgentsPill", () => {
     });
   });
 
-  it("keeps separate rows when two agents run the same issue while deduplicating the header issue count", async () => {
+  it("deduplicates pill issue count to 1 when two agents run the same issue while showing both agents in the popover", async () => {
     const qc = makeClient();
     qc.setQueryData(
       workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-1"),
@@ -495,14 +546,77 @@ describe("ProjectRunningAgentsPill", () => {
     renderPill(qc);
 
     expect(screen.getByTestId("project-running-agents-trigger")).toHaveTextContent(
-      "2 agents running",
+      "1 issue running",
     );
     fireEvent.click(screen.getByTestId("project-running-agents-trigger"));
 
     const popover = await screen.findByTestId("project-running-agents-popover");
-    expect(popover).toHaveTextContent("1 issue");
+    expect(popover).toHaveTextContent("2 agents");
     expect(popover).toHaveTextContent("Nova");
     expect(popover).toHaveTextContent("Orion");
     expect(screen.getAllByTestId("project-running-agent-row-issue-1")).toHaveLength(2);
+  });
+
+  it("counts 3 unique issues when two agents run three issues (including overlap) and renders localized zh-Hans copy", async () => {
+    const qc = makeClient();
+    qc.setQueryData(
+      workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-1"),
+      [
+        {
+          id: "agent-1",
+          name: "Nova",
+          avatar_url: null,
+          running_task_count: 2,
+          issue_ids: ["issue-1", "issue-2"],
+        },
+        {
+          id: "agent-2",
+          name: "Orion",
+          avatar_url: null,
+          running_task_count: 2,
+          issue_ids: ["issue-2", "issue-3"],
+        },
+      ],
+    );
+    qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), []);
+    qc.setQueryData(issueKeys.listSorted("ws-1"), {
+      byStatus: {
+        started: {
+          issues: [
+            makeIssue({ id: "issue-1", identifier: "SYN-412", title: "Rebuild index" }),
+            makeIssue({ id: "issue-2", identifier: "SYN-418", title: "Shared migration" }),
+            makeIssue({ id: "issue-3", identifier: "SYN-420", title: "Webhook retry backoff" }),
+          ],
+          total: 3,
+        },
+      },
+    });
+
+    const { unmount } = renderPill(qc);
+
+    expect(screen.getByTestId("project-running-agents-trigger")).toHaveTextContent(
+      "3 issues running",
+    );
+    fireEvent.click(screen.getByTestId("project-running-agents-trigger"));
+
+    const popover = await screen.findByTestId("project-running-agents-popover");
+    expect(popover).toHaveTextContent("Running in this project");
+    expect(popover).toHaveTextContent("2 agents");
+    expect(screen.getAllByTestId("project-running-agent-row-issue-2")).toHaveLength(2);
+    expect(screen.getByTestId("project-running-agent-row-issue-1")).toBeTruthy();
+    expect(screen.getByTestId("project-running-agent-row-issue-3")).toBeTruthy();
+
+    unmount();
+
+    renderPill(qc, { locale: "zh-Hans" });
+
+    expect(screen.getByTestId("project-running-agents-trigger")).toHaveTextContent(
+      "3 个任务运行中",
+    );
+    fireEvent.click(screen.getByTestId("project-running-agents-trigger"));
+
+    const zhPopover = await screen.findByTestId("project-running-agents-popover");
+    expect(zhPopover).toHaveTextContent("当前项目运行中");
+    expect(zhPopover).toHaveTextContent("2 个智能体");
   });
 });

@@ -432,8 +432,8 @@
     "expand_project_tooltip": "이슈를 전체 보기로 확대",
     "restore_split": "분할 보기 복원",
     "restore_split_tooltip": "Lead Agent 채팅과의 분할 보기로 돌아가기",
-    "running_agents_pill_other": "에이전트 {{count}}개 실행 중",
+    "running_agents_pill_other": "태스크 {{count}}개 실행 중",
     "running_agents_title": "이 프로젝트에서 실행 중",
-    "running_agents_issues_other": "이슈 {{count}}개"
+    "running_agents_agents_other": "에이전트 {{count}}개"
   }
 }

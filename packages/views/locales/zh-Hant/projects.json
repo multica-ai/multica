@@ -432,8 +432,8 @@
     "expand_project_tooltip": "放大至完整任務檢視",
     "restore_split": "還原雙欄",
     "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視",
-    "running_agents_pill_other": "{{count}} 個 AI 代理執行中",
+    "running_agents_pill_other": "{{count}} 個任務執行中",
     "running_agents_title": "目前專案執行中",
-    "running_agents_issues_other": "{{count}} 個任務"
+    "running_agents_agents_other": "{{count}} 個 AI 代理"
   }
 }
