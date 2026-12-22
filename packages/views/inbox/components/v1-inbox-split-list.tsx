@@ -431,16 +431,11 @@ export function V1InboxSplitList({
 
         <CollapsibleContent
           data-slot="v1-inbox-working-content"
-          className="min-h-0 shrink"
+          className="min-h-0 shrink data-settled:flex data-settled:flex-col"
         >
           <div
             ref={workingScrollRef}
-            className={cn(
-              "overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-1.5",
-              hideNeedsMePane || needsMeItems.length === 0
-                ? "max-h-[calc(100dvh-7rem)]"
-                : "max-h-[calc(45dvh-2rem)]",
-            )}
+            className="min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-1.5"
           >
             {workingEntries.map((entry) => (
               <div
