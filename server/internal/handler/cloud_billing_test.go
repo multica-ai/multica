@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -436,6 +439,37 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutInjectsAuthoritativeWorkspaceAn
 	}
 }
 
+func TestCreateCloudWorkspaceSubscriptionCheckoutAllowsScale(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	proxy := &fakeCloudProxy{
+		enabled: true,
+		resp: &cloudclient.Response{
+			StatusCode: http.StatusCreated,
+			Body:       []byte(`{"url":"https://checkout.stripe.test/scale-session"}`),
+		},
+	}
+	useCloudProxy(t, proxy)
+
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/checkout-sessions", map[string]any{
+		"plan":            "scale",
+		"interval":        "year",
+		"idempotency_key": "checkout-scale-1",
+	}), "owner")
+	w := httptest.NewRecorder()
+	testHandler.CreateCloudWorkspaceSubscriptionCheckout(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var body cloudSubscriptionCheckoutUpstreamRequest
+	if err := json.Unmarshal(proxy.req.Body, &body); err != nil {
+		t.Fatalf("decode upstream body: %v", err)
+	}
+	if body.Plan != "scale" || body.Interval != "year" || body.WorkspaceID != testWorkspaceID {
+		t.Fatalf("upstream body = %+v", body)
+	}
+}
+
 // An upgrade started from a full invite dialog buys a seat for the invitation
 // it holds back (MUL-9488). The count is forwarded within bounds; a plain
 // checkout sends none.
@@ -463,13 +497,16 @@ func TestCreateCloudWorkspaceSubscriptionCheckoutForwardsAdditionalSeats(t *test
 		return body
 	}
 
-	w, proxy := checkout(base(map[string]any{"additional_seats": 1}))
+	w, proxy := checkout(base(map[string]any{"additional_seats": 1, "expected_storage_bytes": 20_000_000_000}))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 	var upstream map[string]any
 	if err := json.Unmarshal(proxy.req.Body, &upstream); err != nil {
 		t.Fatalf("decode upstream body: %v", err)
+	}
+	if upstream["expected_storage_bytes"] != float64(20_000_000_000) {
+		t.Fatalf("storage precondition missing: %v", upstream)
 	}
 	if upstream["additional_seats"] != float64(1) {
 		t.Fatalf("upstream additional_seats = %v, want 1", upstream["additional_seats"])
@@ -702,6 +739,17 @@ func TestCloudWorkspacePlanChangePreviewForwardsOnlyTargetPlan(t *testing.T) {
 	if string(proxy.req.Body) != `{"plan":"business"}` {
 		t.Fatalf("upstream body=%s", proxy.req.Body)
 	}
+
+	proxy.called = false
+	proxy.resp = &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"target_plan":"scale"}`)}
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/plan-changes/preview", map[string]any{
+		"plan": "scale",
+	}), "owner")
+	w = httptest.NewRecorder()
+	testHandler.PreviewCloudWorkspaceSubscriptionPlanChange(w, req)
+	if w.Code != http.StatusOK || string(proxy.req.Body) != `{"plan":"scale"}` {
+		t.Fatalf("scale preview: status=%d body=%s upstream=%s", w.Code, w.Body.String(), proxy.req.Body)
+	}
 }
 
 func TestCloudWorkspacePlanChangeForwardsOnlyConfirmedQuote(t *testing.T) {
@@ -837,6 +885,60 @@ func TestCloudWorkspaceSubscriptionTrialRequiresManagerAndPassesCloudRefusalThro
 	}
 }
 
+// policyRefreshSpy records RefreshPolicy calls, and whether the client had
+// already been answered when each one ran.
+type policyRefreshSpy struct {
+	entitlement.Provider
+	w         *httptest.ResponseRecorder
+	refreshed []uuid.UUID
+	answered  []bool
+}
+
+func (s *policyRefreshSpy) RefreshPolicy(_ context.Context, workspaceID uuid.UUID) {
+	s.refreshed = append(s.refreshed, workspaceID)
+	s.answered = append(s.answered, s.w.Code != http.StatusOK || s.w.Body.Len() > 0)
+}
+
+func TestCloudWorkspaceSubscriptionTrialRefreshesPolicyBeforeAnswering(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	spy := &policyRefreshSpy{Provider: entitlementtest.New()}
+	prior := testHandler.Entitlements
+	testHandler.Entitlements = spy
+	t.Cleanup(func() { testHandler.Entitlements = prior })
+
+	refusal := `{"error":"this workspace cannot start a trial","code":"trial_unavailable"}`
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{
+		StatusCode: http.StatusConflict,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(refusal),
+	}}
+	useCloudProxy(t, proxy)
+	spy.w = httptest.NewRecorder()
+	req := withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial", nil), "owner")
+	testHandler.StartCloudWorkspaceSubscriptionTrial(spy.w, req)
+	if spy.w.Code != http.StatusConflict || len(spy.refreshed) != 0 {
+		t.Fatalf("refusal: status = %d, refreshed = %v; a refused trial changes no plan", spy.w.Code, spy.refreshed)
+	}
+
+	proxy.resp = &cloudclient.Response{
+		StatusCode: http.StatusCreated,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       []byte(`{"trial":{"plan":"business","state":"active"}}`),
+	}
+	spy.w = httptest.NewRecorder()
+	req = withCloudSubscriptionWorkspace(newRequest(http.MethodPost, "/api/cloud-subscriptions/trial?trigger_source=member_limit", nil), "owner")
+	testHandler.StartCloudWorkspaceSubscriptionTrial(spy.w, req)
+	if spy.w.Code != http.StatusCreated || !strings.Contains(spy.w.Body.String(), `"state":"active"`) {
+		t.Fatalf("started: status = %d, body = %s", spy.w.Code, spy.w.Body.String())
+	}
+	if len(spy.refreshed) != 1 || spy.refreshed[0] != uuid.MustParse(testWorkspaceID) || spy.answered[0] {
+		t.Fatalf("refreshed = %v, answered first = %v; want one refresh of the workspace before the answer", spy.refreshed, spy.answered)
+	}
+	if proxy.req.Path != "/api/v1/subscriptions/"+testWorkspaceID+"/trial" {
+		t.Fatalf("upstream path = %q; the trigger source stays in Multica", proxy.req.Path)
+	}
+}
+
 func TestCloudWorkspaceSubscriptionsRejectMachineActorsAtHandler(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 
@@ -893,21 +995,21 @@ func TestCloudWorkspaceSubscriptionMutationsValidateLocally(t *testing.T) {
 			name:      "checkout missing plan",
 			path:      "/api/cloud-subscriptions/checkout-sessions",
 			body:      map[string]any{"interval": "month", "idempotency_key": "checkout-request-1"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.CreateCloudWorkspaceSubscriptionCheckout,
 		},
 		{
 			name:      "checkout cannot buy free",
 			path:      "/api/cloud-subscriptions/checkout-sessions",
 			body:      map[string]any{"plan": "free", "interval": "month", "idempotency_key": "checkout-request-1"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.CreateCloudWorkspaceSubscriptionCheckout,
 		},
 		{
 			name:      "plan change preview invalid plan",
 			path:      "/api/cloud-subscriptions/plan-changes/preview",
 			body:      map[string]any{"plan": "enterprise"},
-			wantError: "plan must be pro or business",
+			wantError: "plan must be pro, business, or scale",
 			invoke:    testHandler.PreviewCloudWorkspaceSubscriptionPlanChange,
 		},
 		{

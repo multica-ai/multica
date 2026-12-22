@@ -24,6 +24,7 @@ import {
   projectLastActivityAt,
   useProjectsPagePrefsSync,
   projectListOptions,
+  useShowsProjectActivity,
   useUpdateProject,
   useProjectViewStore,
   type ProjectColumnKey,
@@ -350,6 +351,8 @@ export function ProjectsPage() {
   const updateProject = useUpdateProject();
 
   const { data: projects = [], isLoading } = useQuery(projectListOptions(wsId));
+  // Rows sort by and show each project's recent activity.
+  useShowsProjectActivity(wsId);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: pins = [] } = useQuery({

@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // MembershipChecker verifies a user belongs to a workspace.
@@ -251,6 +253,12 @@ type Client struct {
 	// subscriptions is guarded by hub.mu. Tracks the scopes this client is
 	// currently in. Used to clean up rooms on disconnect.
 	subscriptions map[scopeKey]bool
+
+	// subscribedTaskMessages is set for a client that asked, at connect time,
+	// to receive an issue run's task:message frames only while it is
+	// subscribed to that run's task scope (MUL-11279). Every other client
+	// keeps receiving them wherever the event is routed.
+	subscribedTaskMessages bool
 
 	// lastSeenEventIDs is used by the dual-write broadcaster (and any
 	// future deliverer) to dedup messages that arrived first via the local
@@ -493,6 +501,13 @@ func (h *Hub) HasLocalSubscribers(scopeType, scopeID string) bool {
 	return ok
 }
 
+// HasLocalClients reports whether at least one local client is connected.
+func (h *Hub) HasLocalClients() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients) > 0
+}
+
 // LocalScopes returns the set of scopes currently active on this node.
 // Snapshot only — callers must not assume thread-stability.
 func (h *Hub) LocalScopes() []scopeKey {
@@ -533,9 +548,20 @@ func (h *Hub) broadcastToScope(scopeType, scopeID string, message []byte, eventI
 	clients := h.rooms[key]
 	var slow []*Client
 	var sent int64
+	// Read lazily: only a client that asked for subscription filtering needs
+	// to know which run the frame streams.
+	frameTask, frameTaskRead := "", false
 	for client := range clients {
 		if excludeUserID != "" && client.userID == excludeUserID {
 			continue
+		}
+		if client.subscribedTaskMessages {
+			if !frameTaskRead {
+				frameTask, frameTaskRead = issueTaskMessageTask(message), true
+			}
+			if frameTask != "" && !client.subscriptions[sk(ScopeTask, frameTask)] {
+				continue
+			}
 		}
 		if !client.markSeen(eventID) {
 			continue
@@ -554,6 +580,31 @@ func (h *Hub) broadcastToScope(scopeType, scopeID string, message []byte, eventI
 	if len(slow) > 0 {
 		h.evictSlow(slow)
 	}
+}
+
+// taskMessageMarker prefilters frames before issueTaskMessageTask parses
+// them. Inside a JSON string the quotes would be escaped, so this exact byte
+// sequence appears only as JSON structure.
+var taskMessageMarker = []byte(`"type":"` + protocol.EventTaskMessage + `"`)
+
+// issueTaskMessageTask returns the run an issue run's task:message frame
+// streams, or "" for any other frame. A chat run's transcript is not
+// filtered: it already reaches only the chat's creator.
+func issueTaskMessageTask(message []byte) string {
+	if !bytes.Contains(message, taskMessageMarker) {
+		return ""
+	}
+	var probe struct {
+		Type    string `json:"type"`
+		Payload struct {
+			TaskID  string `json:"task_id"`
+			IssueID string `json:"issue_id"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(message, &probe) != nil || probe.Type != protocol.EventTaskMessage || probe.Payload.IssueID == "" {
+		return ""
+	}
+	return probe.Payload.TaskID
 }
 
 // fanoutAll delivers message to every connected client. If excludeWorkspace
@@ -981,8 +1032,13 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 		send:        make(chan []byte, 256),
 		userID:      userID,
 		workspaceID: workspaceID,
+		// Older clients never subscribe, so they keep the workspace stream.
+		subscribedTaskMessages: r.URL.Query().Get("task_messages") == "subscribed",
 	}
-	hub.register <- client
+	// Registered here rather than through the Run loop, so the client is in
+	// the hub before readPump can handle its first subscribe frame; a frame
+	// handled earlier would be acknowledged without taking effect.
+	hub.registerClient(client)
 
 	go client.writePump()
 	go client.readPump()
@@ -1067,6 +1123,10 @@ func (c *Client) handleFrame(raw []byte) {
 	}
 }
 
+// scopeAuthorizeTimeout bounds a subscribe frame's authorization lookup. A
+// lookup that runs out replies lookup_failed, which clients retry.
+const scopeAuthorizeTimeout = membershipLookupTimeout
+
 func (c *Client) handleSubscribe(scope, id string) {
 	switch scope {
 	case ScopeWorkspace, ScopeUser:
@@ -1088,7 +1148,11 @@ func (c *Client) handleSubscribe(scope, id string) {
 	case ScopeTask, ScopeChat:
 		auth := c.hub.authorizer
 		if auth != nil {
-			ok, err := auth.AuthorizeScope(context.Background(), c.userID, c.workspaceID, scope, id)
+			// Bounded like the membership check: this runs on readPump, so a
+			// stalled database would otherwise stop the connection's pings too.
+			ctx, cancel := context.WithTimeout(context.Background(), scopeAuthorizeTimeout)
+			ok, err := auth.AuthorizeScope(ctx, c.userID, c.workspaceID, scope, id)
+			cancel()
 			if err != nil || !ok {
 				M.SubscribeDeniedTotal(scope).Add(1)
 				reason := "forbidden"

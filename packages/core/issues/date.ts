@@ -36,6 +36,17 @@ export function addDaysDateOnly(days: number): string {
 }
 
 /**
+ * "YYYY-MM-DD" of the start of next week (next Monday), mirroring Snooze's
+ * "Next week" preset: on Sunday, skips Monday (already "Tomorrow") to the
+ * following Monday.
+ */
+export function nextWeekDateOnly(now = new Date()): string {
+  const monday = (1 - now.getDay() + 7) % 7;
+  const offset = monday < 2 ? monday + 7 : monday;
+  return toDateOnly(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
+}
+
+/**
  * Parse a date-only string into [year, month, day], tolerating a legacy full
  * ISO timestamp by reading its UTC calendar day. Returns null when unparseable.
  */

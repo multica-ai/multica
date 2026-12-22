@@ -310,8 +310,7 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -348,7 +347,8 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		// advertise. See the matching comment in hermes.go for why
 		// unconditionally sending http/sse to a stdio-only ACP runtime
 		// tanks the whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "kiro", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "kiro", b.cfg)
 
 		cwd := opts.Cwd
 		if cwd == "" {
@@ -468,7 +468,7 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		}
 
 		promptBlocks := []map[string]any{
-			{"type": "text", "text": userText},
+			{"type": "text", "text": userText + mcpDropNotice},
 		}
 		// Kiro's published docs use `content`, while Kiro CLI 2.1.1 still
 		// requires the standard ACP `prompt` field. Send both so either wire

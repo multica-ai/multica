@@ -7,7 +7,8 @@ import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/mot
 import { useChatStore } from "@multica/core/chat";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useIsMobile, useIsTouchWeb, isDesktopApp } from "@multica/ui/hooks/use-mobile";
+import { cn } from "@multica/ui/lib/utils";
 import { TrialStatus } from "../billing/trial-status";
 import { ChatBar } from "../chat/components/chat-bar";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
@@ -15,6 +16,7 @@ import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { useAppShell } from "./app-shell-context";
 import { useTeamAgentStatus } from "./panels/team-status";
+import { RealtimeConnectionStatus } from "./realtime-status";
 
 function StuckTasksPill({
   href,
@@ -89,15 +91,21 @@ function TeamStatus({ wsId }: { wsId: string }) {
 }
 
 /**
- * The bar under the content card: workspace status (the plan trial, then
- * stuck work) on the left, quick chat on the right. It sits on the app shell, in the strip the card's bottom margin
- * used to take. Below `md` there is no bar and quick chat is the floating
- * launcher.
+ * The bar under the content card: workspace status (realtime connection, the
+ * plan trial, and stuck work) on the left, quick chat on the right. It sits on
+ * the app shell, in the strip the card's bottom margin used to take.
+ * Below `md` there is no bar and quick chat is the floating launcher; on
+ * touch-primary (`pointer: coarse`) web viewports from `md` up (foldables,
+ * landscape phones, tablets) the bar stays hidden to preserve vertical space
+ * and the permanent left rail carries the Chat tab instead. The Electron
+ * Desktop app keeps the bar from `md` up regardless of pointer type.
  */
 export function AppBottomBar() {
   const { t } = useT("layout");
   const wsId = useCurrentWorkspace()?.id;
   const isMobile = useIsMobile();
+  const touchWeb = useIsTouchWeb();
+  const desktopApp = isDesktopApp();
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
@@ -105,7 +113,7 @@ export function AppBottomBar() {
   // of which a guest (MUL-9420) has access to.
   const guest = useIsGuest(wsId);
 
-  if (!wsId || isMobile) return null;
+  if (!wsId || isMobile || touchWeb) return null;
   // Same gates as the floating window: the Settings preference, and the Chat
   // tab, which already shows the conversation full-page.
   const showChat = floatingChatEnabled && !isFloatingChatRouteSuppressed(pathname, chatPath);
@@ -117,9 +125,13 @@ export function AppBottomBar() {
       data-mc="bottom-bar"
       // pr: the card's mr-2 plus a gutter that puts the last icon on the same
       // column as the page header's trailing action.
-      className="hidden h-8 shrink-0 items-center justify-between gap-4 pr-[18px] pl-3 md:flex"
+      className={cn(
+        "hidden h-8 shrink-0 items-center justify-between gap-4 pr-[18px] pl-3 md:flex",
+        !desktopApp && "pointer-coarse:hidden",
+      )}
     >
       <div className="flex min-w-0 items-center gap-1">
+        {!guest && <RealtimeConnectionStatus />}
         {!guest && <TrialStatus wsId={wsId} />}
         {!guest && <TeamStatus wsId={wsId} />}
       </div>

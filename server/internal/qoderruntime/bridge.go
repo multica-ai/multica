@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,6 +45,20 @@ type Config struct {
 	RunTimeout        time.Duration                                                        `json:"-"`
 	SubmissionTimeout time.Duration                                                        `json:"-"`
 	PollInterval      time.Duration                                                        `json:"-"`
+	// HeartbeatInterval spaces runtime heartbeats (default 30 seconds, well
+	// inside the server's 90-second liveness window).
+	HeartbeatInterval time.Duration `json:"-"`
+	// TaskSignals, when set, subscribes to "task available" hints for the
+	// registered runtime. An idle bridge then steps (and claims) only on a
+	// hint or every IdleClaimInterval, instead of on every poll. Without it,
+	// every poll claims.
+	TaskSignals func(runtimeID string) (signals <-chan struct{}, stop func()) `json:"-"`
+	// IdleClaimInterval is the fallback claim cadence of an idle bridge with
+	// TaskSignals, jittered by ±25% (default 1 minute). It covers lost hints
+	// and deferred retries that come due without one.
+	IdleClaimInterval time.Duration `json:"-"`
+	// ClientPlatform is sent as X-Client-Platform on Multica requests.
+	ClientPlatform string `json:"-"`
 	// MaxConcurrency bounds simultaneous remote sessions; extra tasks stay queued in Multica.
 	MaxConcurrency int `json:"max_concurrency,omitempty"`
 }
@@ -80,8 +95,14 @@ func New(cfg Config, log *slog.Logger) (*Bridge, error) {
 	if cfg.PollInterval == 0 {
 		cfg.PollInterval = 3 * time.Second
 	}
-	if cfg.PollInterval < time.Millisecond {
-		return nil, fmt.Errorf("poll interval must be positive")
+	if cfg.HeartbeatInterval == 0 {
+		cfg.HeartbeatInterval = 30 * time.Second
+	}
+	if cfg.IdleClaimInterval == 0 {
+		cfg.IdleClaimInterval = time.Minute
+	}
+	if cfg.PollInterval < time.Millisecond || cfg.HeartbeatInterval < time.Millisecond || cfg.IdleClaimInterval < time.Millisecond {
+		return nil, fmt.Errorf("poll, heartbeat and idle claim intervals must be positive")
 	}
 	if cfg.RunTimeout == 0 {
 		cfg.RunTimeout = time.Hour
@@ -105,6 +126,7 @@ func New(cfg Config, log *slog.Logger) (*Bridge, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Multica: %w", err)
 	}
+	m.platform = cfg.ClientPlatform
 	q, err := newAPI(cfg.QoderURL, cfg.QoderToken, "")
 	if err != nil {
 		return nil, fmt.Errorf("Qoder: %w", err)
@@ -170,44 +192,82 @@ func (b *Bridge) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(b.cfg.PollInterval)
 	defer ticker.Stop()
+	var signals <-chan struct{}
+	if b.cfg.TaskSignals != nil {
+		var stop func()
+		signals, stop = b.cfg.TaskSignals(b.state.RuntimeID)
+		defer stop()
+	}
+	// The first pass heartbeats and claims at once, so a task queued before
+	// the subscription above is not missed.
+	var nextHeartbeat, nextClaim time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
 		b.cleanup(ctx)
-		// Heartbeats run even while event delivery or submission reconciliation is failing.
-		if err := b.multica.call(ctx, http.MethodPost, "/api/daemon/heartbeat", map[string]any{"runtime_id": b.state.RuntimeID}, nil); err != nil {
-			b.log.WarnContext(ctx, "runtime heartbeat failed", "error", err)
-			var denied *apiError
-			if errors.As(err, &denied) && (denied.Status == 401 || denied.Status == 403 || denied.Status == 404) {
-				if cancelErr := b.cancelActive(ctx); cancelErr != nil {
-					b.log.WarnContext(ctx, "waiting to stop remote work after runtime access was lost", "error", cancelErr)
-					select {
-					case <-ctx.Done():
-						return nil
-					case <-ticker.C:
-						continue
+		// Heartbeats run even while event delivery or submission reconciliation
+		// is failing. A failed heartbeat is retried on the next poll and holds
+		// back the step until it succeeds.
+		alive := true
+		if !time.Now().Before(nextHeartbeat) {
+			if err := b.multica.call(ctx, http.MethodPost, "/api/daemon/heartbeat", map[string]any{"runtime_id": b.state.RuntimeID}, nil); err != nil {
+				alive = false
+				b.log.WarnContext(ctx, "runtime heartbeat failed", "error", err)
+				var denied *apiError
+				if errors.As(err, &denied) && (denied.Status == 401 || denied.Status == 403 || denied.Status == 404) {
+					if cancelErr := b.cancelActive(ctx); cancelErr != nil {
+						b.log.WarnContext(ctx, "waiting to stop remote work after runtime access was lost", "error", cancelErr)
+						select {
+						case <-ctx.Done():
+							return nil
+						case <-ticker.C:
+							continue
+						}
 					}
+					return fmt.Errorf("runtime access lost: %w", err)
 				}
-				return fmt.Errorf("runtime access lost: %w", err)
+			} else {
+				nextHeartbeat = time.Now().Add(b.cfg.HeartbeatInterval)
 			}
-		} else if err := b.guardedStep(ctx); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil
+		}
+		// Without task signals every poll steps. With them an idle bridge
+		// steps only to claim: on a signal, at the fallback interval, or on
+		// the poll after a step that failed or freed capacity.
+		if alive && (b.cfg.TaskSignals == nil || len(b.state.Runs) > 0 || !time.Now().Before(nextClaim)) {
+			active := len(b.state.Runs)
+			nextClaim = time.Now().Add(jittered(b.cfg.IdleClaimInterval))
+			err := b.guardedStep(ctx)
+			if err != nil || len(b.state.Runs) < active {
+				nextClaim = time.Time{}
 			}
-			var diskErr *persistenceError
-			if errors.As(err, &diskErr) {
-				return err
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return nil
+				}
+				var diskErr *persistenceError
+				if errors.As(err, &diskErr) {
+					return err
+				}
+				b.log.WarnContext(ctx, "Qoder bridge will retry reconciliation", "error", err)
 			}
-			b.log.WarnContext(ctx, "Qoder bridge will retry reconciliation", "error", err)
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+		case <-signals:
+			nextClaim = time.Time{}
 		}
 	}
 }
+
+// jittered spreads d by ±25% so bridges started together do not claim in
+// lockstep.
+func jittered(d time.Duration) time.Duration {
+	return d - d/4 + rand.N(d/2+1)
+}
+
 func (b *Bridge) register(ctx context.Context, binding string) error {
 	daemonID := b.cfg.DaemonID
 	if daemonID == "" {

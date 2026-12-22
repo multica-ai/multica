@@ -30,6 +30,7 @@ import {
   isRuntimeUsableForUser,
   runtimeProfileListOptions,
   runtimeUsageOptions,
+  workspaceRuntimeRateLimitsOptions,
 } from "@multica/core/runtimes";
 import { useWorkspacePaths } from "@multica/core/paths";
 import {
@@ -46,6 +47,7 @@ import {
 } from "../../layout/collection-list";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { ProviderLogo } from "./provider-logo";
 import { RateLimitCell } from "./rate-limit-section";
 import { HealthIcon, useHealthLabel } from "./shared";
@@ -170,17 +172,11 @@ function RuntimeKindBadge({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
   const isCustom = !!runtime.profile_id;
   return (
-    <span
-      className={
-        isCustom
-          ? "inline-flex shrink-0 items-center rounded-xs bg-info/10 px-1 text-micro font-medium text-info"
-          : "inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground"
-      }
-    >
+    <Badge variant={isCustom ? "info" : "neutral"} size="sm">
       {isCustom
         ? t(($) => $.list.badge_custom)
         : t(($) => $.list.badge_builtin)}
-    </span>
+    </Badge>
   );
 }
 
@@ -189,15 +185,15 @@ function PendingRuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
   if (!isPendingCustomRuntime(runtime)) return null;
   if (isDisabledCustomRuntime(runtime)) {
     return (
-      <span className="inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground">
+      <Badge variant="neutral" size="sm">
         {t(($) => $.list.badge_disabled)}
-      </span>
+      </Badge>
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center rounded-xs bg-warning/10 px-1 text-micro font-medium text-warning">
+    <Badge variant="warning" size="sm">
       {t(($) => $.list.badge_registering)}
-    </span>
+    </Badge>
   );
 }
 
@@ -541,6 +537,7 @@ export function RuntimeList({
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: profiles = [] } = useQuery(runtimeProfileListOptions(wsId));
+  const { data: workspaceRateLimits } = useQuery(workspaceRuntimeRateLimitsOptions(wsId));
 
   const currentMember = user
     ? members.find((m) => m.user_id === user.id)
@@ -654,7 +651,7 @@ export function RuntimeList({
     {
       key: "rate_limits",
       header: t(($) => $.list.col_rate_limits),
-      width: 88,
+      width: 116,
       cell: (row) =>
         isPendingCustomRuntime(row.runtime) ? (
           <CollectionEmptyValue />
@@ -662,6 +659,7 @@ export function RuntimeList({
           <RateLimitCell
             runtime={row.runtime}
             enabled={canReadRuntimeUsage(row.runtime, user?.id ?? null)}
+            rateLimits={workspaceRateLimits?.rate_limits[row.runtime.id] ?? null}
           />
         ),
     },

@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "sonner";
 import { ChevronRight } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -47,7 +48,7 @@ export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
           <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <ChevronRight
               aria-hidden
-              className="size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+              className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
             />
             {t(($) => $.detail.technical_details)}
           </CollapsibleTrigger>
@@ -126,7 +127,7 @@ export function QuickCreateResubmitButton({ item }: { item: InboxItem }) {
       size="sm"
       data-testid="quick-create-resubmit"
       onClick={() => {
-        void resubmitQuickCreate(item);
+        resubmitQuickCreate(item, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
       }}
     >
       {t(($) => $.detail.resubmit)}

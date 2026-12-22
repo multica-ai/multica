@@ -427,30 +427,78 @@ func (q *Queries) DeletePluginSecretsByInstallation(ctx context.Context, install
 	return err
 }
 
-const deletePluginSkillsByInstallation = `-- name: DeletePluginSkillsByInstallation :exec
-DELETE FROM skill WHERE plugin_installation_id = $1
+const deletePluginSkillsByInstallation = `-- name: DeletePluginSkillsByInstallation :many
+DELETE FROM skill
+WHERE workspace_id = $1 AND plugin_installation_id = $2
+RETURNING id
 `
 
-func (q *Queries) DeletePluginSkillsByInstallation(ctx context.Context, pluginInstallationID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deletePluginSkillsByInstallation, pluginInstallationID)
-	return err
+type DeletePluginSkillsByInstallationParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	PluginInstallationID pgtype.UUID `json:"plugin_installation_id"`
 }
 
-const deletePluginSkillsNotIn = `-- name: DeletePluginSkillsNotIn :exec
+// Returns the deleted ids for DeleteSkillDependents (MUL-11572).
+// skill has no index on plugin_installation_id. UpsertPluginSkill writes these
+// rows into the installation's own workspace, so workspace_id reaches them
+// through skill_workspace_id_name_key instead of a read of every workspace's
+// skills (MUL-11712).
+func (q *Queries) DeletePluginSkillsByInstallation(ctx context.Context, arg DeletePluginSkillsByInstallationParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deletePluginSkillsByInstallation, arg.WorkspaceID, arg.PluginInstallationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deletePluginSkillsNotIn = `-- name: DeletePluginSkillsNotIn :many
 DELETE FROM skill
-WHERE plugin_installation_id = $1 AND name <> ALL($2::text[])
+WHERE workspace_id = $1
+  AND plugin_installation_id = $2
+  AND name <> ALL($3::text[])
+RETURNING id
 `
 
 type DeletePluginSkillsNotInParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
 	PluginInstallationID pgtype.UUID `json:"plugin_installation_id"`
 	KeepNames            []string    `json:"keep_names"`
 }
 
 // Upgrade pruning: a skill this installation used to contribute but no longer
 // declares must go, or a renamed skill leaves its predecessor behind forever.
-func (q *Queries) DeletePluginSkillsNotIn(ctx context.Context, arg DeletePluginSkillsNotInParams) error {
-	_, err := q.db.Exec(ctx, deletePluginSkillsNotIn, arg.PluginInstallationID, arg.KeepNames)
-	return err
+// Returns the deleted ids for DeleteSkillDependents (MUL-11572). Scoped by
+// workspace_id for the reason given on DeletePluginSkillsByInstallation.
+func (q *Queries) DeletePluginSkillsNotIn(ctx context.Context, arg DeletePluginSkillsNotInParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, deletePluginSkillsNotIn, arg.WorkspaceID, arg.PluginInstallationID, arg.KeepNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deletePluginStorageByInstallation = `-- name: DeletePluginStorageByInstallation :exec
@@ -1503,13 +1551,14 @@ func (q *Queries) UpsertPluginSecret(ctx context.Context, arg UpsertPluginSecret
 
 const upsertPluginSkill = `-- name: UpsertPluginSkill :one
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, plugin_installation_id)
-VALUES ($1, $2, $3, $4, '{}'::jsonb, $6, $5)
+SELECT $1, $2, $3, $4, '{}'::jsonb, $6, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, name) DO UPDATE SET
     description = EXCLUDED.description,
     content = EXCLUDED.content,
     updated_at = now()
 WHERE skill.plugin_installation_id = EXCLUDED.plugin_installation_id
-RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision
+RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to
 `
 
 type UpsertPluginSkillParams struct {
@@ -1528,6 +1577,8 @@ type UpsertPluginSkillParams struct {
 // important half: it refuses to overwrite a skill a PERSON created, or one
 // another installation owns. A plugin claiming a name someone already used must
 // fail the install loudly, not silently replace their work.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) UpsertPluginSkill(ctx context.Context, arg UpsertPluginSkillParams) (Skill, error) {
 	row := q.db.QueryRow(ctx, upsertPluginSkill,
 		arg.WorkspaceID,
@@ -1550,6 +1601,8 @@ func (q *Queries) UpsertPluginSkill(ctx context.Context, arg UpsertPluginSkillPa
 		&i.UpdatedAt,
 		&i.PluginInstallationID,
 		&i.Revision,
+		&i.Visibility,
+		&i.VisibleTo,
 	)
 	return i, err
 }

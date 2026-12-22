@@ -398,6 +398,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
   wakeupText: ReturnType<typeof useWakeupText>;
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -415,6 +416,7 @@ export function ProcessActivityBlock({
   wakeupText,
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
@@ -434,6 +436,7 @@ export function ProcessActivityBlock({
   const display = resolveProcessGroupDisplay({
     events,
     isTrailing,
+    preserveExpanded,
     manuallyExpanded,
     manuallyCollapsed,
     showOlder,
@@ -511,38 +514,11 @@ export function ProcessActivityBlock({
   };
 
   const showSpine = display.visibleEvents.length >= 2;
-  const indentList = display.showHeader && display.expanded;
+  const indentList = display.showHeader;
 
-  return (
-    <div
-      className={cn("pb-3 px-4 max-md:px-3", display.expanded && "flex flex-col gap-2")}
-      data-process-group
-      data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
-    >
-      {display.showHeader && (
-        <button
-          type="button"
-          aria-expanded={display.expanded}
-          onClick={() => onToggle(display.expanded)}
-          className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-              display.expanded && "rotate-90",
-            )}
-          />
-          <SummaryActorStack actors={summary.actors} />
-          <span className="min-w-0 flex-1 truncate">{renderSummaryLabel()}</span>
-          {timeSpan && (
-            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-              {timeSpan}
-            </span>
-          )}
-        </button>
-      )}
-
-      {display.expanded && display.hiddenOlderCount > 0 && (
+  const eventBody = (
+    <>
+      {display.hiddenOlderCount > 0 && (
         <button
           type="button"
           onClick={onToggleShowOlder}
@@ -553,7 +529,7 @@ export function ProcessActivityBlock({
         </button>
       )}
 
-      {display.expanded && display.visibleEvents.length > 0 && (
+      {display.visibleEvents.length > 0 && (
         <div
           className={cn(
             "relative flex flex-col gap-2.5",
@@ -582,6 +558,48 @@ export function ProcessActivityBlock({
             />
           ))}
         </div>
+      )}
+    </>
+  );
+
+  return (
+    <div
+      className={cn(
+        "pb-3 px-4 max-md:px-3",
+        !display.showHeader && display.expanded && "flex flex-col gap-2",
+      )}
+      data-process-group
+      data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
+    >
+      {display.showHeader && (
+        <button
+          type="button"
+          aria-expanded={display.expanded}
+          onClick={() => onToggle(display.expanded)}
+          className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            className={cn(
+              "h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              display.expanded && "rotate-90",
+            )}
+          />
+          <SummaryActorStack actors={summary.actors} />
+          <span className="min-w-0 flex-1 truncate">{renderSummaryLabel()}</span>
+          {timeSpan && (
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
+              {timeSpan}
+            </span>
+          )}
+        </button>
+      )}
+
+      {display.showHeader ? (
+        <PanelDisclosure open={display.expanded}>
+          <div className="flex flex-col gap-2 pt-2">{eventBody}</div>
+        </PanelDisclosure>
+      ) : (
+        display.expanded && eventBody
       )}
     </div>
   );

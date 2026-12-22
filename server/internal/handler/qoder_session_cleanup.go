@@ -22,37 +22,12 @@ const (
 	qoderCleanupBatchSize    = 5
 	qoderCleanupDrainBatches = 8
 	qoderCleanupDrainBudget  = 15 * time.Second
-	// A short grace period lets a cancelled run reach the bridge before the
-	// session is archived.
-	qoderCleanupGrace       = time.Minute
-	qoderCleanupMaxAttempts = 10
+	qoderCleanupMaxAttempts  = 10
 )
 
 type qoderCleanupConfig struct {
 	baseURL string
 	token   string
-}
-
-// enqueueQoderSessionCleanup records one archive request per distinct session.
-// It runs inside the caller's delete transaction: a failure rolls the delete
-// back instead of silently losing the remote session mapping.
-func enqueueQoderSessionCleanup(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID, reason string, sessionIDs []string) error {
-	nextAttempt := pgtype.Timestamptz{Time: time.Now().Add(qoderCleanupGrace), Valid: true}
-	for _, sessionID := range sessionIDs {
-		if sessionID == "" {
-			continue
-		}
-		if err := qtx.EnqueueQoderSessionCleanup(ctx, db.EnqueueQoderSessionCleanupParams{
-			WorkspaceID:   workspaceID,
-			SessionID:     sessionID,
-			Action:        "archive",
-			Reason:        reason,
-			NextAttemptAt: nextAttempt,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // drainQoderSessionCleanup archives due sessions. It runs on the supervisor

@@ -191,7 +191,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			// Cancel before Wait: the child may ignore EOF. Wait closes our pipe
 			// ends, releasing readers even if an escaped descendant holds them.
 			cancel()
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			<-readerDone
 			<-stderrDone
 			releaseProcessGroup(cmd)
@@ -230,7 +230,8 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Drop MCP entries whose remote transport the runtime didn't advertise
 		// in its initialize response. See hermes.go for why sending an
 		// unsupported transport tanks the whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "devin", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "devin", b.cfg)
 
 		// ACP authentication is optional: the CLI reads the environment or its
 		// stored login. Never guess a method or preempt session/new's auth error.
@@ -321,7 +322,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": userText},
+				{"type": "text", "text": userText + mcpDropNotice},
 			},
 		})
 		if err != nil {

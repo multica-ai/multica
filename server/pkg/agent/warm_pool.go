@@ -27,6 +27,14 @@ const (
 	warmPoolEnvMaxIdle = "MULTICA_WARM_POOL_MAX_IDLE"
 )
 
+// SupportsWarmPool reports whether provider implements WarmSessionPool process
+// reuse (including prepareWarmSessionDir / prepareWarmGHShim). Providers that
+// return false always launch cold and must use cold per-task preparation even
+// when the daemon has a warm pool enabled.
+func SupportsWarmPool(provider string) bool {
+	return provider == "claude" || provider == "codex"
+}
+
 type warmPoolKey struct {
 	provider  string
 	sessionID string
@@ -50,6 +58,10 @@ type WarmSessionPoolConfig struct {
 	IdleTTL time.Duration
 	MaxIdle int
 	Logger  *slog.Logger
+	// OnEvict is called whenever a parked session is removed from the pool
+	// (idle TTL, capacity eviction, stale/dead eviction on acquire, explicit
+	// Evict, or pool Close). Always invoked outside the pool lock.
+	OnEvict func(provider, sessionID string)
 }
 
 // WarmSessionPool keeps recently completed Codex app-server and Claude Code
@@ -75,6 +87,7 @@ type WarmSessionPool struct {
 
 	mu      sync.Mutex
 	closed  bool
+	onEvict func(provider, sessionID string)
 	entries map[warmPoolKey]*warmPoolEntry
 }
 
@@ -96,7 +109,30 @@ func NewWarmSessionPool(cfg WarmSessionPoolConfig) *WarmSessionPool {
 		idleTTL: idleTTL,
 		maxIdle: maxIdle,
 		logger:  logger,
+		onEvict: cfg.OnEvict,
 		entries: make(map[warmPoolKey]*warmPoolEntry),
+	}
+}
+
+// SetOnEvict installs or replaces the pool's eviction callback.
+func (p *WarmSessionPool) SetOnEvict(fn func(provider, sessionID string)) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.onEvict = fn
+	p.mu.Unlock()
+}
+
+func (p *WarmSessionPool) notifyEvict(provider, sessionID string) {
+	if p == nil || provider == "" || sessionID == "" {
+		return
+	}
+	p.mu.Lock()
+	fn := p.onEvict
+	p.mu.Unlock()
+	if fn != nil {
+		fn(provider, sessionID)
 	}
 }
 
@@ -160,11 +196,13 @@ func (p *WarmSessionPool) Acquire(provider, sessionID, fingerprint string) warmP
 	if !entry.proc.Alive() {
 		p.logger.Debug("warm pool: evicted dead process on acquire", "provider", provider, "session_id", sessionID)
 		entry.proc.Close()
+		p.notifyEvict(provider, sessionID)
 		return nil
 	}
 	if entry.proc.Fingerprint() != fingerprint {
 		p.logger.Info("warm pool: config changed; evicting stale process", "provider", provider, "session_id", sessionID)
 		entry.proc.Close()
+		p.notifyEvict(provider, sessionID)
 		return nil
 	}
 	p.logger.Info("warm pool: session hit", "provider", provider, "session_id", sessionID)
@@ -184,7 +222,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 	}
 	key := warmPoolKey{provider: provider, sessionID: sessionID}
 
-	var toClose []warmPoolProcess
+	var toClose []*warmPoolEntry
 
 	p.mu.Lock()
 	if p.closed {
@@ -197,7 +235,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 		if existing.timer != nil {
 			existing.timer.Stop()
 		}
-		toClose = append(toClose, existing.proc)
+		toClose = append(toClose, existing)
 	}
 	for len(p.entries) >= p.maxIdle {
 		var oldestKey warmPoolKey
@@ -215,7 +253,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 		if oldest.timer != nil {
 			oldest.timer.Stop()
 		}
-		toClose = append(toClose, oldest.proc)
+		toClose = append(toClose, oldest)
 	}
 
 	entry := &warmPoolEntry{
@@ -230,7 +268,12 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 	p.mu.Unlock()
 
 	for _, stale := range toClose {
-		stale.Close()
+		stale.proc.Close()
+		// Only notify eviction when a different session was evicted; replacing
+		// the same key is handled by the caller attaching the new process.
+		if stale.key != key {
+			p.notifyEvict(stale.key.provider, stale.key.sessionID)
+		}
 	}
 	p.logger.Info("warm pool: parked session", "provider", provider, "session_id", sessionID, "idle_ttl", p.idleTTL.String())
 	return true
@@ -248,6 +291,7 @@ func (p *WarmSessionPool) evictExact(key warmPoolKey, target *warmPoolEntry) {
 
 	p.logger.Info("warm pool: evicting idle session", "provider", key.provider, "session_id", key.sessionID)
 	target.proc.Close()
+	p.notifyEvict(key.provider, key.sessionID)
 }
 
 // Evict removes and closes any parked process for (provider, sessionID).
@@ -267,6 +311,7 @@ func (p *WarmSessionPool) Evict(provider, sessionID string) {
 	p.mu.Unlock()
 	if ok {
 		entry.proc.Close()
+		p.notifyEvict(provider, sessionID)
 	}
 }
 
@@ -320,6 +365,7 @@ func (p *WarmSessionPool) Close() bool {
 				allClean = false
 				mu.Unlock()
 			}
+			p.notifyEvict(e.key.provider, e.key.sessionID)
 		}(entry)
 	}
 	wg.Wait()
@@ -398,10 +444,13 @@ func computeWarmSessionFingerprint(in WarmSessionFingerprintInput) string {
 
 	// Hash all non-volatile environment variables (excluding temp dirs and the
 	// dynamic overlay path itself) so workspace, agent, CODEX_HOME, custom_env,
-	// proxy URLs, and auth overrides all participate in isolation.
+	// proxy URLs, and auth overrides all participate in isolation. Managed Bot
+	// GH_TOKEN rotates every turn and travels via MULTICA_TASK_ENV_FILE + the
+	// per-session gh relay shim, while MULTICA_MANAGED_GH_AUTH stays hashed.
+	managedGH := isManagedGHEnv(in.Env)
 	keys := make([]string, 0, len(in.Env))
 	for k := range in.Env {
-		if isWarmPoolIgnoredEnvKey(k) {
+		if isWarmPoolIgnoredEnvKey(k) || (managedGH && k == "GH_TOKEN") {
 			continue
 		}
 		keys = append(keys, k)

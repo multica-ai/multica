@@ -96,12 +96,20 @@ export interface ProcessGroupDisplayState {
 export function resolveProcessGroupDisplay({
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
 }: {
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  /**
+   * True when this block was trailing right before the user posted a comment
+   * below it in the current viewing session: keep its expanded state and
+   * visible window instead of collapsing on send, while still exposing the
+   * summary header on 3–4 event blocks so the user can manually fold/reopen it.
+   */
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -132,10 +140,12 @@ export function resolveProcessGroupDisplay({
     };
   }
 
-  if (isTrailing) {
-    // A short trailing block (3–4 events) renders directly on the spine with no
-    // redundant header; only blocks exceeding the visible limit fold older rows.
-    if (events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
+  if (isTrailing || preserveExpanded) {
+    // A short truly-trailing block (3–4 events) renders directly on the spine
+    // with no redundant header. Once a comment lands below it (`preserveExpanded`
+    // without `isTrailing`), fall through so the block stays expanded with its
+    // summary header visible and remains manually collapsible/re-expandable.
+    if (isTrailing && events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
       return {
         collapsible: false,
         expanded: true,
@@ -156,7 +166,10 @@ export function resolveProcessGroupDisplay({
       };
     }
 
-    const hiddenOlderCount = showOlder ? 0 : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
+    const hiddenOlderCount =
+      showOlder || events.length <= TRAILING_PROCESS_VISIBLE_LIMIT
+        ? 0
+        : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
     return {
       collapsible: true,
       expanded: true,

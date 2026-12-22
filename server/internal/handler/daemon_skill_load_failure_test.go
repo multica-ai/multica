@@ -81,7 +81,7 @@ func seedSkillLoadFixture(t *testing.T, ctx context.Context, name string) (runti
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM agent_skill WHERE skill_id = $1`, skillID)
 		testPool.Exec(ctx, `DELETE FROM skill_file WHERE skill_id = $1`, skillID)
-		testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, skillID)
+		testPool.Exec(ctx, testutil.DeleteSkillByID, skillID)
 	})
 	dbfx.Exec(t, `INSERT INTO skill_file (skill_id, path, content) VALUES ($1, 'rules.md', 'rules content')`, skillID)
 	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id) VALUES ($1, $2)`, agentID, skillID)

@@ -640,7 +640,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		waitOnce.Do(func() {
 			go func() {
 				defer close(waitDone)
-				_ = cmd.Wait()
+				_ = waitOwnedProcessLeader(cmd)
 			}()
 		})
 		<-waitDone
@@ -715,7 +715,8 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// agentCapabilities.mcpCapabilities; sending an http/sse entry to
 		// a runtime that says it only supports stdio reliably rejects the
 		// whole session/new request.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -917,7 +918,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice)},
+				{"type": "text", "text": hermesTurnTextWithFallback(prompt, opts.FreshFallbackPrompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -1291,9 +1292,13 @@ type hermesClient struct {
 	terminalCtx     context.Context
 	terminalCwd     string
 	terminalEnv     []string
-	terminalMu      sync.Mutex
-	terminals       map[string]*acpTerminal
-	nextTerminalID  int
+	// terminalOwner is the runtime the terminals run for. Its run scope
+	// covers them, so the session's end stops a terminal the agent never
+	// released, and whatever a terminal left behind.
+	terminalOwner  *exec.Cmd
+	terminalMu     sync.Mutex
+	terminals      map[string]*acpTerminal
+	nextTerminalID int
 }
 
 // pendingToolCall buffers state for a tool call while its arguments
@@ -1761,6 +1766,38 @@ func (e *acpRPCError) Error() string {
 	return fmt.Sprintf("%s: %s (code=%d)", e.Method, e.Message, e.Code)
 }
 
+// acpErrorDataDetail renders a JSON-RPC error `data` value for acpRPCError.
+// `data` carries the provider-specific reason (e.g. Kiro returns "No session
+// found with id" for code=-32603), so it is surfaced to show *why* the agent
+// failed instead of a bare "Internal error". Strings render unquoted, other
+// values as raw JSON. An object's `_meta` member is dropped: ACP reserves
+// `_meta` for extension metadata, not the error itself, and Qoder fills it
+// with account usage (`_meta.quota`) that the task failure classifier would
+// otherwise read as quota exhaustion. An object left empty renders nothing.
+func acpErrorDataDetail(data json.RawMessage) string {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || string(data) == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		return s
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err == nil {
+		if _, ok := obj["_meta"]; ok {
+			delete(obj, "_meta")
+			if len(obj) == 0 {
+				return ""
+			}
+			if out, err := json.Marshal(obj); err == nil {
+				return string(out)
+			}
+		}
+	}
+	return string(data)
+}
+
 // isACPSessionErrorCode reports whether a JSON-RPC error code is one the ACP
 // runtimes have been observed to report a lost session under. It is a guard,
 // not the decision: -32000 and -32603 are generic, so the wording checks in
@@ -1877,22 +1914,7 @@ func (c *hermesClient) handleResponse(raw map[string]json.RawMessage) {
 			Data    json.RawMessage `json:"data"`
 		}
 		_ = json.Unmarshal(errData, &rpcErr)
-		// JSON-RPC `data` carries the provider-specific reason (e.g. Kiro
-		// returns "No session found with id" for code=-32603). Surface it
-		// in the wrapped error so daemon logs / UI can show *why* the
-		// agent failed instead of a bare "Internal error". `data` may be
-		// any JSON value: render strings unquoted, everything else as raw
-		// JSON.
-		detail := ""
-		if len(rpcErr.Data) > 0 && string(rpcErr.Data) != "null" {
-			var s string
-			if err := json.Unmarshal(rpcErr.Data, &s); err == nil {
-				detail = s
-			} else {
-				detail = string(rpcErr.Data)
-			}
-		}
-		pr.ch <- rpcResult{err: &acpRPCError{Method: pr.method, Code: rpcErr.Code, Message: rpcErr.Message, Data: detail}}
+		pr.ch <- rpcResult{err: &acpRPCError{Method: pr.method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}}
 	} else {
 		// If this is a prompt response, extract usage and stop reason.
 		if pr.method == "session/prompt" && !pr.command {
@@ -2797,8 +2819,16 @@ func extractACPProvenanceSessionID(result json.RawMessage) string {
 // the daemon's own prompt already carries it, so a turn can never pay for the
 // paragraph twice.
 func hermesTurnText(prompt string, resumeExpected, resumeLanded bool, notice string) string {
+	return hermesTurnTextWithFallback(prompt, "", resumeExpected, resumeLanded, notice)
+}
+
+func hermesTurnTextWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumeLanded bool, notice string) string {
 	if resumeExpected && !resumeLanded {
-		return notice + prompt
+		base := prompt
+		if freshFallbackPrompt != "" {
+			base = freshFallbackPrompt
+		}
+		return notice + base
 	}
 	return prompt
 }

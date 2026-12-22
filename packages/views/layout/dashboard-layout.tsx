@@ -28,13 +28,16 @@ interface DashboardLayoutProps {
 
 /**
  * The content card: the space panel and the page share one surface on the
- * app shell, split by a single hairline. From `md` up the bottom bar sits
- * under it, in place of a bottom margin; below `md` the card is the whole
- * window. Desktop builds the same card in its own layout, under the tab bar.
+ * app shell, split by a single hairline. From `md` up on fine-pointer
+ * windows the bottom bar sits under it, in place of a bottom margin; on
+ * coarse-pointer touch screens (`>= md`) the bottom bar is hidden so the card
+ * restores `mb-2` to match its top and right framing. Below `md` the card is
+ * the whole window. Desktop builds the same card in its own layout, under the
+ * tab bar.
  */
 export function AppShellCard({ children }: { children: ReactNode }) {
   return (
-    <main data-mc="page" className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-1 md:ring-page-border">
+    <main data-mc="page" className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas md:mt-2 md:mr-2 md:pointer-coarse:mb-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border">
       <SpacePanel />
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </main>

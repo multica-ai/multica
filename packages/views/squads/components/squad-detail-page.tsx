@@ -30,6 +30,7 @@ import {
   Bot,
   ChevronDown,
   Crown,
+  Download,
   FileQuestion,
   Globe,
   Link2,
@@ -86,7 +87,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
-import { ContentEditor } from "../../editor/content-editor";
+import { ContentEditor, type ContentEditorRef } from "../../editor/content-editor";
 import { TitleEditor } from "../../editor/title-editor";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -364,6 +365,19 @@ export function SquadDetailPage() {
                 <Link2 className="size-3.5" />
                 {t(($) => $.detail.copy_link)}
               </DropdownMenuItem>
+              {!archived && myRole !== "guest" && (
+                <DropdownMenuItem
+                  onClick={() =>
+                    useModalStore.getState().open("export-squad", {
+                      squadId: squad.id,
+                      squadName: squad.name,
+                    })
+                  }
+                >
+                  <Download className="size-3.5" />
+                  {t(($) => $.page.export_action)}
+                </DropdownMenuItem>
+              )}
               {canManage && !archived && (
                 <>
                   <DropdownMenuItem onClick={() => push(createAgentHref)}>
@@ -395,7 +409,7 @@ export function SquadDetailPage() {
         </ObjectPanelSection>
       }
     >
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className={OBJECT_PAGE_BODY}>
         <ObjectIdentity
           media={
             canManage ? (
@@ -529,7 +543,7 @@ export function SquadDetailPage() {
 
 function SquadBodySkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-full" />
         <div className="space-y-2">
@@ -790,6 +804,7 @@ function SquadInstructionsSection({
   onSave: (instructions: string) => Promise<void>;
 }) {
   const { t } = useT("squads");
+  const editorRef = useRef<ContentEditorRef>(null);
   const saved = squad.instructions ?? "";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(saved);
@@ -801,9 +816,12 @@ function SquadInstructionsSection({
   }, [saved, editing]);
 
   const handleSave = async () => {
+    // A paste or deletion can still be inside the editor debounce.
+    const pending = editorRef.current?.flushPendingUpdate();
+    if (pending != null) setValue(pending);
     setSaving(true);
     try {
-      await onSave(value);
+      await onSave(pending ?? value);
       setEditing(false);
     } catch {
       // toast handled by parent
@@ -830,6 +848,7 @@ function SquadInstructionsSection({
           </p>
           <div className="rounded-lg border bg-card px-3 py-2.5 transition-colors focus-within:border-input">
             <ContentEditor
+              ref={editorRef}
               key={squad.id}
               value={value}
               onUpdate={setValue}
@@ -1304,12 +1323,13 @@ function SquadDescriptionEditor({
         }}
         onBlur={finish}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Escape") {
             discardRef.current = true;
             e.currentTarget.blur();
             return;
           }
-          if (e.defaultPrevented || e.repeat || isImeComposing(e)) return;
+          if (e.defaultPrevented || e.repeat) return;
           if (shortcutMatchesEvent(getShortcut("send"), e.nativeEvent)) {
             e.preventDefault();
             e.currentTarget.blur();

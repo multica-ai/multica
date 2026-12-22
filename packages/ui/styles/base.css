@@ -37,6 +37,35 @@
   bottom: calc(var(--chat-launcher-clearance) + var(--chat-launcher-inset));
 }
 
+/* Crisp 1-physical-pixel outer hairline on 2x+ Retina displays, falling back
+ * to 1px on standard-DPI screens so the line never drops below a device pixel.
+ * Composes with Tailwind's shadow utilities (`--tw-shadow`) so themes setting
+ * `--page-shadow` still paint their shadow beside the hairline. */
+@utility ring-hairline {
+  --tw-ring-shadow: 0 0 0 1px var(--tw-ring-color, currentcolor);
+  box-shadow:
+    var(--tw-inset-shadow),
+    var(--tw-inset-ring-shadow),
+    var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow),
+    var(--tw-shadow);
+  @media (min-resolution: 2dppx) {
+    --tw-ring-shadow: 0 0 0 0.5px var(--tw-ring-color, currentcolor);
+  }
+}
+
+/* Crisp 1-physical-pixel structural dividers on 2x+ Retina displays for the
+ * main shell boundaries (sidebar/list column edge, page header rule). */
+@media (min-resolution: 2dppx) {
+  [data-mc="sidebar"] > div,
+  [data-slot="list-column"] > div {
+    border-right-width: 0.5px;
+  }
+  [data-mc="page-header"] {
+    border-bottom-width: 0.5px;
+  }
+}
+
 /* Z-index layer tokens from packages/ui/styles/tokens.css. */
 @utility z-sticky {
   z-index: var(--z-sticky);
@@ -67,6 +96,31 @@
   syntax: "<color>";
   inherits: true;
   initial-value: transparent;
+}
+
+/* Stable vertical scrollbar gutter with inline-end inset compensation for
+ * scrollable panels and lists whose visual edge padding is `--sb-pad` (default
+ * 0.5rem / 8px). On fine-pointer WebKit/Blink, `*::-webkit-scrollbar` allocates
+ * a classic 10px track (`--sb-gutter`) even while the thumb rests transparent;
+ * without `scrollbar-gutter: stable`, toggling collapsible sections across the
+ * overflow boundary shifts content width by 10px. Trimming inline-end padding
+ * down to a 2px floor keeps focus rings unclipped inside the scrollport, leaves
+ * 4px clear of the 6px capsule thumb, and avoids a lopsided 18px right gap. On
+ * coarse-pointer / overlay-scrollbar platforms (`--sb-gutter: 0px`), padding
+ * stays symmetric at `--sb-pad`. */
+@utility scrollbar-gutter-panel {
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--sb-pad, 0.5rem);
+  padding-inline-end: max(0.125rem, calc(var(--sb-pad, 0.5rem) - var(--sb-gutter)));
+}
+
+/* Matches `PanelHeader`'s 28px trailing action centre to a 24px `PanelSection`
+ * action inside `scrollbar-gutter-panel` for standard overlay (`--sb-gutter:
+ * 0px` → 24px) and fine-pointer WebKit/Blink (`--sb-gutter: 10px` → 28px)
+ * scrollbars. Under `forced-colors: active`, the OS restores native `thin`
+ * scrollbars whose width is platform-defined, so `--sb-gutter` stays `0px`. */
+@utility pe-panel-header {
+  padding-inline-end: calc(0.625rem + max(0px, var(--sb-gutter) - 0.375rem));
 }
 
 /* Shiki dual themes: CSS-only light/dark switching via CSS variables */
@@ -189,7 +243,7 @@
 }
 
 .animate-inbox-enter-fade {
-  animation: inbox-enter-fade 130ms ease-out backwards;
+  animation: inbox-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -245,7 +299,7 @@
 }
 
 .animate-chat-enter-fade {
-  animation: chat-enter-fade 130ms ease-out backwards;
+  animation: chat-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -268,12 +322,12 @@
   }
 }
 
-[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+[data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
   animation: streaming-block-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper) {
+  [data-rich-content][data-phase="streaming"] > :is(p, ul, ol, blockquote, h1, h2, h3, h4, table, .code-block-wrapper, [data-rich-block-shell]) {
     animation: none;
   }
 }
@@ -294,6 +348,40 @@
 
 .animate-chat-impulse {
   animation: chat-impulse 1.6s ease-in-out infinite;
+}
+
+/* Checkbox self-drawing check stroke: subtle tactile draw-in over 150ms. */
+@keyframes checkbox-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-checkbox-draw path,
+.animate-checkbox-draw polyline {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: checkbox-draw var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
+}
+
+/* Status badge live indicator: a soft halo expands from the leading dot and
+ * fades out while an activity is running. Stopped under reduced motion below. */
+@keyframes badge-live {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70%, 100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.animate-badge-live {
+  animation: badge-live 1.8s var(--ease-ui-out) infinite;
 }
 
 /* ShimmerText keeps the base glyphs still and moves a masked highlight over
@@ -389,113 +477,6 @@
     skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-/* Border beam: a brand-tinted highlight sweeps continuously around the
- * host's rounded border, drawing the eye to a CTA that would otherwise blend
- * into the chrome (e.g. the "switch to agent" affordance in manual create).
- * Rendered by <BorderBeam /> inside a positioned host. The ring is a static
- * mask that carves a 1px band out of the host's border box and inherits its
- * radius; inside it, a square conic gradient rotates via transform. Rotating
- * the gradient about the host's center looks the same as sweeping its start
- * angle, but the compositor can run it without repainting the ring every
- * frame. Pair with a subtle background tint on the host so the highlight has
- * something to ride on at low contrast. */
-@keyframes border-beam-rotate {
-  from { transform: translate(-50%, -50%) rotate(0turn); }
-  to { transform: translate(-50%, -50%) rotate(1turn); }
-}
-
-.border-beam-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: var(--border-beam-width, 1px);
-  overflow: hidden;
-  pointer-events: none;
-  container-type: size;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-          mask-composite: exclude;
-}
-
-.border-beam-light {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  /* Width + height is at least the diagonal, so the square covers the ring at
-   * every angle. */
-  width: calc(100cqw + 100cqh);
-  aspect-ratio: 1;
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 220deg,
-    #ffbe7b 245deg,
-    #ff777f 270deg,
-    #ff8ab4 295deg,
-    #a07cfe 320deg,
-    #5b9dff 345deg,
-    transparent 360deg
-  );
-  animation: border-beam-rotate 3.2s linear infinite;
-}
-
-.border-beam-ring[data-variant="brand"] {
-  background: color-mix(in oklch, var(--brand) 10%, transparent);
-}
-
-.dark .border-beam-ring[data-variant="brand"] {
-  background: color-mix(in oklch, var(--brand) 14%, transparent);
-}
-
-.border-beam-ring[data-variant="brand"] .border-beam-light {
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 225deg,
-    color-mix(in oklch, var(--brand) 28%, transparent) 265deg,
-    color-mix(in oklch, var(--brand) 85%, transparent) 305deg,
-    var(--brand) 335deg,
-    transparent 360deg
-  );
-  animation-duration: 4.5s;
-}
-
-.dark .border-beam-ring[data-variant="brand"] .border-beam-light {
-  background: conic-gradient(
-    transparent 0deg,
-    transparent 225deg,
-    color-mix(in oklch, var(--brand) 35%, transparent) 265deg,
-    var(--brand) 305deg,
-    color-mix(in oklch, var(--brand) 55%, var(--foreground)) 335deg,
-    transparent 360deg
-  );
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .border-beam-ring {
-    background: linear-gradient(
-      90deg,
-      #ffbe7b,
-      #ff777f,
-      #ff8ab4,
-      #a07cfe,
-      #5b9dff
-    );
-  }
-
-  .border-beam-ring[data-variant="brand"] {
-    background: color-mix(in oklch, var(--brand) 28%, transparent);
-  }
-
-  .dark .border-beam-ring[data-variant="brand"] {
-    background: color-mix(in oklch, var(--brand) 38%, transparent);
-  }
-
-  .border-beam-light {
-    display: none;
-  }
-}
-
 /* Sidebar: open triggers (dropdown/popover) get active background */
 [data-sidebar="menu-button"][data-popup-open] {
   background-color: var(--sidebar-accent);
@@ -550,8 +531,8 @@ html[data-sidebar-resizing="true"] {
  * directly to the final state. */
 [data-right-sidebar-panel][data-right-sidebar-motion="enabled"] {
   transition-property: flex-grow;
-  transition-duration: 220ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: var(--duration-ui-standard, 200ms);
+  transition-timing-function: var(--ease-ui-out);
 }
 
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
@@ -573,7 +554,7 @@ html[data-resizing] [data-right-sidebar-panel] {
  * Keep space reserved and keyboard access intact when mouse actions fade out.
  * Portaled menus hold their trigger visible even after focus leaves the block. */
 [data-comment-actions] {
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -597,6 +578,10 @@ html[data-resizing] [data-right-sidebar-panel] {
   .multica-star-enter,
   .animate-onboarding-enter,
   .animate-chat-impulse,
+  .animate-badge-live,
+  .animate-checkbox-draw,
+  .animate-checkbox-draw path,
+  .animate-checkbox-draw polyline,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {
@@ -640,16 +625,23 @@ html[data-resizing] [data-right-sidebar-panel] {
   * {
     scrollbar-width: thin;
     scrollbar-color: auto;
+    --sb-gutter: 0px;
   }
 }
 
-/* Sonner toast: align icon to first line of text, not vertically centered */
-[data-sonner-toast] {
-  align-items: flex-start !important;
+/* A docked preview keeps its PDF frame inside the page when expanded.
+   Raise that page over the desktop toolbar even under backdrop isolation.
+   The viewer can then cover in-page floating windows while its menus and
+   tooltips, portaled later to the body at z-50, stay above the page. */
+[data-mc="page"]:has([data-preview-fullscreen]) {
+  z-index: 50;
 }
 
-[data-sonner-toast] [data-icon] {
-  margin-top: 2.5px;
+/* Sonner toast: keep single-line icon, title, and action vertically centered;
+   when a description is present, align the icon to the title's first line. */
+[data-sonner-toast]:has([data-description]) [data-icon] {
+  align-self: flex-start;
+  margin-top: 1.75px;
 }
 
 /* Sonner's phone layout sizes a toast with the left offset on both sides.
@@ -666,6 +658,7 @@ html[data-resizing] [data-right-sidebar-panel] {
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    --sb-gutter: 0px;
   }
   /* Unified quiet slim-capsule scrollbar for fine-pointer WebKit/Blink
    * (Chrome, Electron, Safari). Setting standard `scrollbar-width` /
@@ -679,10 +672,11 @@ html[data-resizing] [data-right-sidebar-panel] {
         scrollbar-width: auto;
         scrollbar-color: auto;
         --sb-thumb: transparent;
+        --sb-gutter: 10px;
       }
       *::-webkit-scrollbar {
-        width: 10px;
-        height: 10px;
+        width: var(--sb-gutter);
+        height: var(--sb-gutter);
       }
       *::-webkit-scrollbar-track {
         background: var(--scrollbar-track);
@@ -714,6 +708,12 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
   html {
     @apply font-sans;
+    /* Let macOS CoreText keep its native optical stroke fullness on light
+     * surfaces so both Inter and PingFang SC stay steady and legible. Dark
+     * mode turns grayscale antialiasing back on below so white-on-dark glyphs
+     * do not bloom from irradiation. */
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
     /* Auto-insert 1/4em space between CJK ideographs and Latin letters/numerals.
      * Native CSS text-autospace (Chrome 119+, Electron recent versions).
      * Progressive enhancement: browsers that don't support it simply ignore the rule. */
@@ -736,6 +736,10 @@ html[data-resizing] [data-right-sidebar-panel] {
      * visual carrier. Forbidding it would silently flatten every Chinese <em>,
      * every editor italic mark, and every hljs comment to upright. */
     font-synthesis: style;
+  }
+  html.dark {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   code,
   kbd,

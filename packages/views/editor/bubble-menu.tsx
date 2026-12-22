@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import { useCreateIssue } from "@multica/core/issues/mutations";
 import { useT } from "../i18n";
 import { createShortcutChord, type ShortcutChord } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
 import { Toggle, toggleVariants } from "@multica/ui/components/ui/toggle";
@@ -215,6 +216,7 @@ function LinkEditBar({
         aria-label={t(($) => $.bubble_menu.url_aria_label)}
         className="h-7 flex-1 text-caption"
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Enter") { e.preventDefault(); apply(); }
           if (e.key === "Escape") { e.preventDefault(); onClose(); editor.commands.focus(); }
         }}
@@ -640,7 +642,7 @@ function EditorBubbleMenu({
         key={mode}
         className={
           modeChanged && !reduceMotion
-            ? "animate-in fade-in duration-[120ms] ease-ui-out motion-reduce:animate-none"
+            ? "animate-in fade-in duration-150 ease-ui-out motion-reduce:animate-none"
             : undefined
         }
       >

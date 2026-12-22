@@ -1,5 +1,6 @@
 export { canDeleteProject } from "./deletion-permissions";
 export { projectLastActivityAt } from "./activity";
+export { isProjectActivityShown, useShowsProjectActivity } from "./activity-refresh";
 export {
   PROJECTS_PAGE_SCOPE,
   projectsPagePrefsFromDoc,
@@ -17,6 +18,7 @@ export {
   ProjectDeletionOfflineError,
 } from "./mutations";
 export { isProjectArchived, selectableProjects } from "./archive";
+export { createOverviewDraft } from "./overview-draft";
 export { useProjectDraftStore } from "./draft-store";
 export {
   useProjectViewStore,

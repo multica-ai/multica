@@ -32,7 +32,7 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/issues/stores/view-store-context", () => ({
   useViewStore: (selector: (state: unknown) => unknown) =>
-    selector({ cardProperties: {}, cardPropertyIds: [] }),
+    selector({ cardProperties: { labels: true }, cardPropertyIds: [] }),
 }));
 
 vi.mock("../../i18n", () => ({
@@ -75,7 +75,7 @@ const issue = {
   title: "Peekable row",
   status: "todo",
   priority: "none",
-  labels: [],
+  labels: [{ id: "bug", name: "Bug", color: "#cc0000" }],
   properties: {},
 } as unknown as Issue;
 
@@ -106,6 +106,16 @@ describe("ListRow side peek", () => {
 
     fireEvent.click(screen.getByRole("link"));
     expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
+  });
+
+  it("opens the issue from a label and previews it on Shift+click", () => {
+    renderRow();
+    const label = screen.getByText("Bug");
+    fireEvent.click(label);
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
+    fireEvent.click(label, { shiftKey: true });
+    expect(peek.toggle).toHaveBeenCalledWith("issue-1");
+    expect(navigation.push).toHaveBeenCalledTimes(1);
   });
 
   it("opens on a plain click when side preview is preferred", () => {
