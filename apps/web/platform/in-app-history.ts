@@ -72,7 +72,74 @@ function entryKey(): string {
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
     traversedTo = entryKey();
+    dropPendingSeed();
   });
+}
+
+// Browsers flag an entry that `pushState` adds without the person's
+// activation, and their own Back and back swipe skip flagged entries: Safari
+// walks back past them to the first unflagged entry and one further, so the
+// list pushed under a conversation by a page load is skipped along with it.
+// The seed is therefore written with an activation: at once when the page has
+// one, else inside the person's first tap, click or key on that same entry.
+
+/** Minimal shape of `navigator.userActivation`, which older DOM libs lack. */
+type UserActivation = { isActive: boolean };
+
+function userActivation(): UserActivation | undefined {
+  return (navigator as { userActivation?: UserActivation }).userActivation;
+}
+
+// Activation-triggering input: a key (not Escape), a mouse press, and a touch
+// or pen lifting off; the click that follows a tap as well, for an engine
+// that grants a touch its activation there.
+const ACTIVATION_EVENTS = ["keydown", "pointerdown", "pointerup", "touchend", "click"] as const;
+
+function triggersActivation(event: Event): boolean {
+  if (!event.isTrusted) return false;
+  switch (event.type) {
+    case "keydown":
+      return (event as KeyboardEvent).key !== "Escape";
+    case "pointerdown":
+      return (event as PointerEvent).pointerType === "mouse";
+    case "pointerup":
+      return (event as PointerEvent).pointerType !== "mouse";
+    default:
+      return true;
+  }
+}
+
+type PendingSeed = { from: string; key: string; href: string; length: number };
+let pendingSeed: PendingSeed | null = null;
+
+function writeSeed(from: string): void {
+  const to = window.location.href;
+  // Both writes land in one task, so the router commits only the final URL.
+  window.history.replaceState(null, "", from);
+  window.history.pushState({ multicaReturnPath: { from, to } }, "", to);
+}
+
+function onActivation(event: Event): void {
+  const seed = pendingSeed;
+  if (!seed || !triggersActivation(event)) return;
+  // Activation is granted before the event is dispatched. Input the browser
+  // does not count (the touch that ends a scroll) leaves the seed waiting.
+  if (userActivation()?.isActive === false) return;
+  dropPendingSeed();
+  const sameEntry =
+    entryKey() === seed.key &&
+    window.location.href === seed.href &&
+    window.history.length === seed.length;
+  if (!sameEntry || currentMarker() || traversedTo === entryKey()) return;
+  writeSeed(seed.from);
+}
+
+function dropPendingSeed(): void {
+  if (!pendingSeed) return;
+  pendingSeed = null;
+  for (const type of ACTIVATION_EVENTS) {
+    window.removeEventListener(type, onActivation, { capture: true });
+  }
 }
 
 /**
@@ -80,13 +147,32 @@ if (typeof window !== "undefined") {
  * from it: a page opened straight onto a detail (a link, a notification, a
  * new tab) gets its list as the step back. No-op when the current entry
  * already has a return path or was reached by Back or Forward.
+ *
+ * Without the person's activation the write waits for their first tap, click
+ * or key, and happens only if the page is still on the same entry; a detail
+ * left untouched steps back as it would without a seed. Returns a function
+ * that drops a seed still waiting.
  */
-export function seedReturnPath(from: string): void {
-  if (currentMarker() || traversedTo === entryKey()) return;
-  const to = window.location.href;
-  // Both writes land in one task, so the router commits only the final URL.
-  window.history.replaceState(null, "", from);
-  window.history.pushState({ multicaReturnPath: { from, to } }, "", to);
+export function seedReturnPath(from: string): () => void {
+  dropPendingSeed();
+  if (currentMarker() || traversedTo === entryKey()) return () => {};
+  if (userActivation()?.isActive) {
+    writeSeed(from);
+    return () => {};
+  }
+  const seed: PendingSeed = {
+    from,
+    key: entryKey(),
+    href: window.location.href,
+    length: window.history.length,
+  };
+  pendingSeed = seed;
+  for (const type of ACTIVATION_EVENTS) {
+    window.addEventListener(type, onActivation, { capture: true, passive: true });
+  }
+  return () => {
+    if (pendingSeed === seed) dropPendingSeed();
+  };
 }
 
 /**
