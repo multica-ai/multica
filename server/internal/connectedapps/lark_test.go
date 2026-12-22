@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestAllowedLarkTarget(t *testing.T) {
@@ -554,6 +556,74 @@ func TestLarkProxyAuthMessagesLeaveNextStepToBrief(t *testing.T) {
 		}
 		if !strings.Contains(message, "instructions under Connected Apps") {
 			t.Errorf("proxy message does not point at the brief: %q", message)
+		}
+	}
+}
+
+// MUL-11839: when MULTICA_APPS_SECRET_KEY is not configured, built-in apps
+// (feishu, mobbin) remain in curatedApps for display metadata when enabled,
+// but must not be accepted by knownToolkit or apps_request_connection.
+func TestDisabledBuiltinApps_RejectedWithoutSecretBox(t *testing.T) {
+	disabled := &Service{}
+	for _, slug := range []string{"feishu", "FEISHU", "mobbin", "Mobbin"} {
+		if !disabled.IsDisabledBuiltinApp(slug) {
+			t.Fatalf("IsDisabledBuiltinApp(%q) = false, want true when SecretBox is unset", slug)
+		}
+		known, err := disabled.knownToolkit(context.Background(), slug)
+		if err != nil || known {
+			t.Fatalf("knownToolkit(%q) = (%v, %v), want (false, nil) when disabled", slug, known, err)
+		}
+	}
+	for _, slug := range []string{"gmail", "notion", "slack"} {
+		if disabled.IsDisabledBuiltinApp(slug) {
+			t.Fatalf("IsDisabledBuiltinApp(%q) = true, want false for Composio app", slug)
+		}
+	}
+	if known, err := disabled.knownToolkit(context.Background(), "gmail"); err != nil || !known {
+		t.Fatalf("knownToolkit(gmail) = (%v, %v), want (true, nil)", known, err)
+	}
+
+	// Both unattached and already-attached disabled built-in apps must refuse
+	// apps_request_connection without creating a dead-end connect card.
+	for _, tc := range []struct {
+		slug     string
+		attached bool
+		wantName string
+	}{
+		{"feishu", false, "Feishu / Lark"},
+		{"feishu", true, "Feishu / Lark"},
+		{"mobbin", false, "Mobbin"},
+		{"mobbin", true, "Mobbin"},
+	} {
+		rn := &run{
+			catalog: Catalog{Mode: CatalogAll},
+			apps:    map[string]db.AgentApp{},
+		}
+		if tc.attached {
+			rn.apps[tc.slug] = db.AgentApp{ToolkitSlug: tc.slug, AccountScope: ScopePersonal}
+		}
+		res := disabled.toolRequestConnection(context.Background(), rn, tc.slug, "need it", "")
+		isErr, _ := res["isError"].(bool)
+		text := res["content"].([]map[string]any)[0]["text"].(string)
+		if !isErr || !strings.Contains(text, tc.wantName) || !strings.Contains(text, "not configured on this server") {
+			t.Fatalf("toolRequestConnection(%q, attached=%v) = (isErr=%v, %q), want error mentioning %q and not configured", tc.slug, tc.attached, isErr, text, tc.wantName)
+		}
+	}
+
+	// When SecretBox enables native apps, they are no longer disabled and are
+	// recognized by knownToolkit.
+	enabled := &Service{
+		lark: &larkSupport{},
+		remote: &remoteSupport{
+			apps: map[string]RemoteApp{"mobbin": {Slug: "mobbin", Name: "Mobbin"}},
+		},
+	}
+	for _, slug := range []string{"feishu", "mobbin"} {
+		if enabled.IsDisabledBuiltinApp(slug) {
+			t.Fatalf("IsDisabledBuiltinApp(%q) = true when enabled, want false", slug)
+		}
+		if known, err := enabled.knownToolkit(context.Background(), slug); err != nil || !known {
+			t.Fatalf("knownToolkit(%q) when enabled = (%v, %v), want (true, nil)", slug, known, err)
 		}
 	}
 }
