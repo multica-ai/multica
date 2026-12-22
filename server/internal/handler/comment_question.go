@@ -629,7 +629,9 @@ func (h *Handler) questionCommentResponse(r *http.Request, c db.Comment) Comment
 	cid := uuidToString(c.ID)
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
-	return commentToResponse(c, reactions[cid], attachments[cid])
+	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
+	return resp
 }
 
 // writeQuestionAlreadyAnswered answers 409 with the question as it stands, so

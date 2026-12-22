@@ -1376,12 +1376,47 @@ const AgentQuestionAnswerSchema = z.object({
   })),
 }).nullable().optional().catch(undefined);
 
+const CommentReplyActionItemSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("set_status"), status: z.string().min(1) }),
+  z.object({
+    type: z.literal("mark_duplicate"),
+    duplicate_of_issue_id: z.string().min(1),
+    duplicate_of_identifier: z.string().optional().catch(undefined),
+  }),
+  z.object({
+    type: z.literal("assign"),
+    assignee_type: z.string().optional().catch(undefined),
+    assignee_id: z.string().optional().catch(undefined),
+  }),
+  z.object({
+    type: z.literal("set_priority"),
+    priority: z.enum(["urgent", "high", "medium", "low", "none"]),
+  }),
+  z.object({ type: z.literal("resolve_thread") }),
+]);
+
+// Lenient per-item parse: a future action type from a newer server drops just
+// that item instead of blanking the whole comment or timeline.
+const CommentReplyActionsSchema = z
+  .array(z.unknown())
+  .transform((items) =>
+    items.flatMap((item) => {
+      const parsed = CommentReplyActionItemSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  )
+  .nullable()
+  .optional()
+  .catch(undefined);
+
 const agentQuestionFields = {
   question: AgentQuestionSchema,
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
   question_dismissed: z.boolean().optional().catch(undefined),
+  reply_actions: CommentReplyActionsSchema,
+  reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
 const TimelineEntrySchema = z.object({
