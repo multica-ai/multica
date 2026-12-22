@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, PanelRight, Sparkles } from "@multica/ui/icons";
+import { MoreHorizontal, Sparkles } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -317,16 +318,17 @@ export function ProjectWorkbenchChat({
               <TooltipTrigger
                 render={
                   <Button
-                    variant={rightPanelOpen ? "secondary" : "ghost"}
+                    variant="ghost"
                     size="icon-sm"
                     ref={toggleRef}
                     data-testid="project-workbench-toggle-right-btn"
                     aria-label={t(($) => $.detail.sidebar_tooltip)}
                     aria-pressed={rightPanelOpen}
-                    className={rightPanelOpen ? "" : "text-muted-foreground"}
+                    data-sidebar-open={rightPanelOpen ? "true" : "false"}
+                    className={rightPanelOpen ? "text-foreground" : "text-muted-foreground"}
                     onClick={onToggleRightPanel}
                   >
-                    <PanelRight />
+                    <SidebarToggleIcon side="right" open={rightPanelOpen} />
                   </Button>
                 }
               />
