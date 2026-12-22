@@ -13,6 +13,15 @@ interface HighlightRect {
 }
 
 const HIGHLIGHTED_SELECTOR = "[data-highlighted]"
+const HOST_ATTR = "data-menu-highlight-host"
+
+function findOwnedHighlighted(container: HTMLElement): HTMLElement | null {
+  const items = container.querySelectorAll<HTMLElement>(HIGHLIGHTED_SELECTOR)
+  for (const item of items) {
+    if (item.closest(`[${HOST_ATTR}]`) === container) return item
+  }
+  return null
+}
 
 function measureHighlighted(
   container: HTMLElement,
@@ -43,6 +52,10 @@ function measureHighlighted(
  * and keyboard navigation. Snaps to the first highlighted item before arming
  * transitions on the next animation frame so the pill never flies in from
  * (0, 0), and disables gliding under reduced motion.
+ *
+ * Host containers should establish a stacking context (`relative isolate`) so
+ * the `-z-10` pill paints above the container surface and strictly behind all
+ * sibling rows, labels, and separators — even non-positioned (`static`) ones.
  */
 function MenuHighlight() {
   const reducedMotion = useUIReducedMotion()
@@ -62,12 +75,15 @@ function MenuHighlight() {
       setRect(null)
       setVisible(false)
       setGliding(false)
+      container?.removeAttribute(HOST_ATTR)
       container?.removeAttribute("data-menu-gliding")
       return
     }
 
+    container.setAttribute(HOST_ATTR, "")
+
     const sync = () => {
-      const item = container.querySelector<HTMLElement>(HIGHLIGHTED_SELECTOR)
+      const item = findOwnedHighlighted(container)
       if (!item) {
         setVisible(false)
         container.removeAttribute("data-menu-gliding")
@@ -109,6 +125,7 @@ function MenuHighlight() {
       if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
       armRafRef.current = null
       armedRef.current = false
+      container.removeAttribute(HOST_ATTR)
       container.removeAttribute("data-menu-gliding")
     }
   }, [reducedMotion])
@@ -124,7 +141,7 @@ function MenuHighlight() {
       data-gliding={gliding ? "" : undefined}
       data-variant={rect?.destructive ? "destructive" : "default"}
       className={cn(
-        "pointer-events-none absolute top-0 left-0 rounded-menu-item motion-reduce:transition-none",
+        "pointer-events-none absolute top-0 left-0 -z-10 rounded-menu-item motion-reduce:transition-none",
         visible ? "opacity-100" : "opacity-0",
         rect?.destructive
           ? "bg-destructive/10 dark:bg-destructive/20"
