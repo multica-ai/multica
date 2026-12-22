@@ -7,7 +7,6 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
-  useState,
   type ComponentType,
   type RefObject,
 } from "react";
@@ -40,7 +39,11 @@ import {
   isPickerAcceptKey,
   pickerNavigationDirection,
 } from "../../common/picker-keys";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
 import { matchesPinyin } from "./pinyin-match";
 import { insertBlock, type InsertBlockKind, type UploadHandler } from "./block-commands";
@@ -119,15 +122,21 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
       () => filterBlockMenuItems(items, query, labelOf),
       [items, query, labelOf],
     );
-    const [selectedIndex, setSelectedIndex] = useState(0);
+    const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+    const handleRowMouseMove = usePointerHoverGuard();
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-    useEffect(() => {
-      setSelectedIndex(0);
-    }, [visible]);
+    const selectedIndex = useMemo(() => {
+      if (visible.length === 0) return -1;
+      if (selectedKey === null) return 0;
+      const idx = visible.findIndex((item) => item.kind === selectedKey);
+      return idx === -1 ? 0 : idx;
+    }, [visible, selectedKey]);
 
     useEffect(() => {
-      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      if (selectedIndex >= 0) {
+        itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+      }
     }, [selectedIndex]);
 
     useImperativeHandle(ref, () => ({
@@ -138,8 +147,10 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
         if (current.length === 0) return false;
         const direction = pickerNavigationDirection(event);
         if (direction !== null) {
+          const base = stale || selectedIndex < 0 ? 0 : selectedIndex;
           const delta = direction === "next" ? 1 : current.length - 1;
-          setSelectedIndex((i) => (i + delta) % current.length);
+          const next = (base + delta) % current.length;
+          setSelectedKey(current[next]!.kind);
           return true;
         }
         if (isPickerAcceptKey(event)) {
@@ -178,7 +189,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
                 "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body transition-colors",
                 selectedIndex === index ? "bg-accent" : "hover:bg-accent/50",
               )}
-              onMouseEnter={() => setSelectedIndex(index)}
+              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.kind))}
               onClick={() => command(item)}
             >
               <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border bg-background text-muted-foreground">

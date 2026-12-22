@@ -23,7 +23,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 ## 触发来源
 
-以下操作会触发一次执行：
+以下操作或事件都可能启动一次运行。
 
 - 把任务分配给智能体或小队。
 - 在评论中提及智能体。
@@ -31,7 +31,9 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 - 由自动化按计划或外部事件触发。
 - [任务唤醒](/issue-wakeups)的事件、时间或条件到了。
 
-入口不同，智能体拿到的上下文也不同，执行方式则是一样的：Multica 创建运行，运行时领取它，再调用智能体配置的 AI 编程工具。
+智能体正在工作时，[任务评论](/mentioning-agents)或[聊天消息](/chat)也可以加入当前运行。聊天时选**插话**，智能体会在本轮读取消息。选**排队**，则等当前回复结束后再启动新一轮运行。
+
+每次新运行的上下文取决于触发来源。运行时领取后，会调用智能体配置的 AI 编程工具。
 
 ## 执行过程
 

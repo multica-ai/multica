@@ -241,7 +241,7 @@ func (h *Handler) workflowStatusCatalog(ctx context.Context, q *db.Queries, wsUU
 			Name:       row.Name,
 			Category:   category,
 			Archived:   row.ArchivedAt.Valid,
-			ParksAgent: row.ParksAgent,
+			ParksAgent: issuestatus.ParksAgent(row),
 		}
 	}
 	return out, nil

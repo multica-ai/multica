@@ -664,14 +664,11 @@ func TestWebhookHandler_RunOnlyDedupeOnGitHubDelivery(t *testing.T) {
 	}
 }
 
-func TestWebhookDeliveryWorker_PerTriggerLimitDefersWithoutDropping(t *testing.T) {
+func TestWebhookDeliveryWorker_PacedDeliveryWaitsWithoutRewrite(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WorkerPacing Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
 	trig := createWebhookTriggerViaHandler(t, apID)
-
-	prev := testHandler.WebhookRateLimiter
-	testHandler.WebhookRateLimiter = NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 1, Window: time.Minute})
-	t.Cleanup(func() { testHandler.WebhookRateLimiter = prev })
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute, MaxDelay: 5 * time.Minute})
 
 	firstID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, map[string]string{
 		"Idempotency-Key": "worker-pacing-1",
@@ -679,41 +676,32 @@ func TestWebhookDeliveryWorker_PerTriggerLimitDefersWithoutDropping(t *testing.T
 	secondID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 2}, map[string]string{
 		"Idempotency-Key": "worker-pacing-2",
 	}))
+	paced := requireDeliveryAvailableIn(t, secondID, time.Minute)
 
-	worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(context.Background())
-	if err != nil || !worked {
-		t.Fatalf("first dispatch: worked=%v err=%v", worked, err)
+	if first := processQueuedWebhookDelivery(t, firstID); first.Status != deliveryStatusDispatched {
+		t.Fatalf("first delivery: status=%s", first.Status)
 	}
-	deliveries := make([]db.WebhookDelivery, 2)
-	for i, id := range []string{firstID, secondID} {
-		deliveries[i], err = testHandler.Queries.GetWebhookDelivery(context.Background(), parseUUID(id))
+	// Drain whatever else is due; the paced delivery is not, so the worker
+	// must go idle instead of claiming and deferring it (MUL-11679).
+	for i := 0; ; i++ {
+		worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(context.Background())
 		if err != nil {
-			t.Fatalf("load delivery %s: %v", id, err)
+			t.Fatalf("process: %v", err)
+		}
+		if !worked {
+			break
+		}
+		if i == 20 {
+			t.Fatal("worker never went idle")
 		}
 	}
-	queuedIndex := -1
-	for i, delivery := range deliveries {
-		if delivery.Status == deliveryStatusQueued {
-			queuedIndex = i
-		}
-	}
-	if queuedIndex < 0 {
-		t.Fatalf("expected one delivery to remain queued: %#v", deliveries)
-	}
-
-	worked, err = testHandler.WebhookDeliveryWorker.ProcessNext(context.Background())
-	if err != nil || !worked {
-		t.Fatalf("defer paced delivery: worked=%v err=%v", worked, err)
-	}
-	deferred, err := testHandler.Queries.GetWebhookDelivery(context.Background(), deliveries[queuedIndex].ID)
+	after, err := testHandler.Queries.GetWebhookDelivery(context.Background(), paced.ID)
 	if err != nil {
-		t.Fatalf("load deferred delivery: %v", err)
+		t.Fatalf("load paced delivery: %v", err)
 	}
-	if deferred.Status != deliveryStatusQueued || deferred.DispatchAttempts != 0 {
-		t.Fatalf("pacing must preserve queued work without counting an attempt: status=%s attempts=%d", deferred.Status, deferred.DispatchAttempts)
-	}
-	if deferred.LeaseToken.Valid || deferred.LeaseExpiresAt.Valid || !deferred.AvailableAt.Valid || !deferred.AvailableAt.Time.After(time.Now()) {
-		t.Fatalf("paced delivery was not released with a future availability: %#v", deferred)
+	if after.Status != deliveryStatusQueued || after.DispatchAttempts != 0 || after.LeaseToken.Valid ||
+		!after.AvailableAt.Time.Equal(paced.AvailableAt.Time) {
+		t.Fatalf("paced delivery was claimed or rewritten: before=%v after=%#v", paced.AvailableAt.Time, after)
 	}
 
 	var runCount, dispatchedRunCount int
@@ -726,6 +714,27 @@ func TestWebhookDeliveryWorker_PerTriggerLimitDefersWithoutDropping(t *testing.T
 	}
 	if runCount != 2 || dispatchedRunCount != 1 {
 		t.Fatalf("pacing should admit both runs but dispatch only one: runs=%d dispatched=%d", runCount, dispatchedRunCount)
+	}
+}
+
+func TestReplay_FullTriggerQueueReturns429(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "ReplayQueueFull Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	// Exactly one slot, taken by the original delivery.
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute})
+	originalID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	processQueuedWebhookDelivery(t, originalID)
+
+	w := httptest.NewRecorder()
+	req := newRequest("POST", fmt.Sprintf("/api/autopilots/%s/deliveries/%s/replay", apID, originalID), nil)
+	req = withURLParams(req, "id", apID, "deliveryId", originalID)
+	testHandler.ReplayAutopilotDelivery(w, req)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("replay on a full queue: %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if got := len(listDeliveries(t, apID)); got != 1 {
+		t.Fatalf("refused replay must not persist a delivery, got %d rows", got)
 	}
 }
 

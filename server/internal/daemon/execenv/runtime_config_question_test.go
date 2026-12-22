@@ -23,7 +23,11 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 		for _, want := range []string{
 			askQuestionCommandLine,
 			askQuestionSectionHeading,
+			askQuestionStep4Line,
+			"belongs on a card",
 			"A posted question IS your reply for that thread",
+			// A multi-thread run must not end at the first card (MUL-11802).
+			"in a run that answers several threads, once every thread has its reply in the listed order",
 			"it replaces the `blocked` route",
 		} {
 			if !strings.Contains(brief, want) {
@@ -33,6 +37,19 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 		// The section follows the issue workflow it amends.
 		if strings.Index(brief, "\n"+askQuestionSectionHeading+"\n") < strings.Index(brief, "4. **Post your final results as a comment") {
 			t.Errorf("%s: question guidance must come after workflow step 4", provider)
+		}
+		// Step 4 points at the card before the agent settles on a plain comment.
+		step4 := strings.Index(brief, "4. **Post your final results as a comment")
+		hook := strings.Index(brief, askQuestionStep4Line)
+		step5 := step4 + strings.Index(brief[step4:], "\n5. ")
+		if !(step4 < hook && hook < step5) {
+			t.Errorf("%s: step 4 question pointer must sit between steps 4 and 5", provider)
+		}
+		// Being able to decide or undo a choice must not talk the agent out of asking.
+		for _, gone := range []string{"safe and reversible default", "a question interrupts someone", "use it only as"} {
+			if strings.Contains(brief, gone) {
+				t.Errorf("%s: brief still discourages questions with %q", provider, gone)
+			}
 		}
 	}
 }

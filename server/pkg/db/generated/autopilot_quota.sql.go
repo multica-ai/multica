@@ -296,6 +296,48 @@ WHERE r.state = 'reserved'
           AND (ar.id IS NULL OR ar.status IN ('completed', 'failed', 'skipped'))
       )
       OR (
+          -- Task-backed runs (run_only / chat_turn) whose linked task already
+          -- reached a terminal state past the grace window while the run row
+          -- stayed non-terminal (e.g. a missed sync or pre-fix bulk cancel).
+          -- create_issue runs (issue_id IS NOT NULL) are excluded because
+          -- their quota is consumed at issue creation, not task completion.
+          -- Unlaunched schedule/webhook runs (no task yet) stay untouched.
+          ar.id IS NOT NULL
+          AND ar.issue_id IS NULL
+          AND ar.status NOT IN ('completed', 'failed', 'skipped')
+          AND (
+              (
+                  ar.task_id IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM agent_task_queue task
+                      WHERE task.id = ar.task_id
+                        AND task.status IN ('completed', 'failed', 'cancelled')
+                        AND COALESCE(task.completed_at, r.created_at) < $1
+                  )
+              )
+              OR (
+                  ar.task_id IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM agent_task_queue task
+                      WHERE task.autopilot_run_id = ar.id
+                        AND task.status IN ('completed', 'failed', 'cancelled')
+                        AND COALESCE(task.completed_at, r.created_at) < $1
+                  )
+              )
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM agent_task_queue other
+              WHERE other.autopilot_run_id = ar.id
+                AND (
+                    other.status NOT IN ('completed', 'failed', 'cancelled')
+                    OR COALESCE(other.completed_at, r.created_at) >= $1
+                )
+          )
+      )
+      OR (
           -- Manual/API requests have no durable retry owner. Reclaim only an
           -- hours-old partial run with neither a linked side effect nor even
           -- an unlinked task row; schedule and webhook retries repair their

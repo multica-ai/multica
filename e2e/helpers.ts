@@ -69,17 +69,6 @@ export async function createTestApi(): Promise<TestApiClient> {
   return api;
 }
 
-export async function preferManualCreateMode(page: Page) {
-  await page.evaluate(() => {
-    localStorage.setItem(
-      "multica_create_mode",
-      JSON.stringify({ state: { lastMode: "manual" }, version: 0 }),
-    );
-  });
-  await reloadAppPage(page);
-  await waitForIssuesPage(page);
-}
-
 /** The app rail: workspace tiles, spaces, and the account menu. */
 export function appRail(page: Page) {
   return page.getByRole("navigation", { name: "App navigation" });

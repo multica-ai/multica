@@ -148,6 +148,7 @@ export function InboxPage() {
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
+  const { t: tIssues } = useT("issues");
   const showAutopilotQuotaRecoveryPrompt = useLimitRecoveryPrompt(
     "autopilot_quota",
   );
@@ -760,7 +761,6 @@ export function InboxPage() {
       id: item.id,
       issueId: item.issue_id,
       prevStatus,
-      label,
       returnHref: wasSelected ? href : undefined,
     });
     advanceSelectionPast(id, listedItems, {
@@ -1192,8 +1192,12 @@ export function InboxPage() {
         </div>
       ) : undefined}
     >
-      {/* Shift+Click on an issue mention peeks it over the detail pane. */}
-      <IssuePeekHost key={detailIssueId}>
+      {/* Shift+Click on an issue mention docks it beside the detail pane. */}
+      <IssuePeekHost
+        key={detailIssueId}
+        scopeLabel={tIssues(($) => $.peek.issue_scope)}
+        highlightStepMention
+      >
         <IssueDetail
           key={detailIssueId}
           issueId={detailIssueId}

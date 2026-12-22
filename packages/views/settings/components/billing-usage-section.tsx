@@ -7,6 +7,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Trash2,
 } from "@multica/ui/icons";
 import {
   formatStorageBytes,
@@ -67,6 +68,7 @@ export function BillingUsageSection({
   onRetryStorage,
   onRetryAppCalls,
   onOpenAutopilotAddon,
+  onOpenStorageCleanup,
 }: {
   wsId: string;
   quotaUsage: AutopilotUsageView;
@@ -84,6 +86,8 @@ export function BillingUsageSection({
   onRetryStorage: () => void;
   onRetryAppCalls: () => void;
   onOpenAutopilotAddon: () => void;
+  /** Set only for workspace owners and admins, who may free storage. */
+  onOpenStorageCleanup?: () => void;
 }) {
   const { t } = useT("billing");
   const locale = useLocale();
@@ -408,6 +412,17 @@ export function BillingUsageSection({
                 <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.workspace.limits.storage)}
                 </span>
+                {onOpenStorageCleanup ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onOpenStorageCleanup}
+                  >
+                    <Trash2 />
+                    {t(($) => $.storage_cleanup.action)}
+                  </Button>
+                ) : null}
               </div>
 
               {storageRow.kind === "metered" ? (

@@ -529,7 +529,7 @@ describe("SettingsPage search", () => {
     fireEvent.change(input, { target: { value: "slack" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(push).toHaveBeenCalledWith(
-      "/acme/settings?tab=channels&integration=slack",
+      "/acme/settings?tab=channels&section=slack",
     );
 
     fireEvent.keyDown(input, { key: "Escape" });
@@ -558,6 +558,18 @@ describe("SettingsPage search", () => {
       { target: { value: "plugins" } },
     );
     expect(screen.getByText("No matching settings")).toBeInTheDocument();
+  });
+
+  it("hides owner-only and manager-only anchors from plain members", () => {
+    shell.role = "member";
+    renderWithI18n(<SettingsPage />);
+    const input = screen.getByRole("searchbox", { name: "Search settings" });
+    for (const query of ["Delete workspace", "Private projects", "Share links"]) {
+      fireEvent.change(input, { target: { value: query } });
+      expect(screen.getByText("No matching settings")).toBeInTheDocument();
+    }
+    fireEvent.change(input, { target: { value: "Pending invitations" } });
+    expect(screen.getByRole("option", { name: /Pending invitations/ })).toBeInTheDocument();
   });
 });
 

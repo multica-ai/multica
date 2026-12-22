@@ -685,7 +685,7 @@
 
 /* Strong / emphasis */
 .rich-text-editor strong {
-  font-weight: var(--bold-weight, 600);
+  font-weight: var(--bold-weight, 560);
   color: var(--bold-color, currentColor);
 }
 

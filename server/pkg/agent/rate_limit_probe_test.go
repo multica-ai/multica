@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
@@ -283,4 +285,135 @@ exit 1
 			t.Fatalf("1.5.22+ must use `usage` subcommand, not `-p`")
 		}
 	})
+}
+
+func TestParseAntigravityUsageStdout_TruncatesLabelsOnUTF8Boundary(t *testing.T) {
+	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	// Case 1: 62 ASCII bytes + " · " (middle dot is 0xc2 0xb7) puts byte 63 on
+	// the first byte of "·". Raw byte slicing label[:64] leaves invalid UTF-8
+	// that encoding/json replaces with U+FFFD (3 bytes), expanding the decoded
+	// label to 66 bytes and causing the server's maxRateLimitString (64) check
+	// to reject the entire snapshot with 400.
+	group62 := strings.Repeat("a", 62)
+	// Case 2: 61 or 60 ASCII bytes + " · " puts byte 64 right after "·" or its
+	// trailing space; truncation should drop the dangling separator too.
+	group61 := strings.Repeat("b", 61)
+	group60 := strings.Repeat("c", 60)
+	// Case 3: 59 ASCII bytes + " · " + multi-byte bucket drops the partial
+	// leading rune of the bucket name; drop the dangling separator as well.
+	group59 := strings.Repeat("d", 59)
+	// Case 4: truncation landing mid-bucket on a CJK bucket keeps the valid
+	// prefix without dropping the bucket entirely.
+	group50 := strings.Repeat("e", 50)
+	// Case 5: 22 3-byte CJK characters (66 bytes) straddles byte 64.
+	groupCJK := strings.Repeat("模", 22)
+
+	payload, err := json.Marshal(map[string]any{
+		"status": "SUCCESS",
+		"command": map[string]any{
+			"name": "usage",
+			"data": map[string]any{
+				"groups": []map[string]any{
+					{
+						"name": group62,
+						"buckets": []map[string]any{
+							{"id": "b1", "name": "5h", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b2", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": group61,
+						"buckets": []map[string]any{
+							{"id": "b3", "name": "5h", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b4", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": group60,
+						"buckets": []map[string]any{
+							{"id": "b5", "name": "5h", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b6", "name": "Weekly", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": group59,
+						"buckets": []map[string]any{
+							{"id": "b7", "name": "五小时", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b8", "name": "每周", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": group50,
+						"buckets": []map[string]any{
+							{"id": "b9", "name": "五小时限额剩余", "window": "5h", "remaining_fraction": 0.75},
+							{"id": "b10", "name": "每周限额剩余", "window": "weekly", "remaining_fraction": 0.50},
+						},
+					},
+					{
+						"name": groupCJK,
+						"buckets": []map[string]any{
+							{"id": "c1", "window": "5h", "remaining_fraction": 0.80},
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+
+	wantWindows := []struct {
+		kind  string
+		label string
+	}{
+		{RateLimitWindowSession, group62},
+		{RateLimitWindowSession, group61},
+		{RateLimitWindowSession, group60},
+		{RateLimitWindowSession, group59},
+		{RateLimitWindowSession, group50 + " · 五小时"},
+		{RateLimitWindowSession, strings.Repeat("模", 21)},
+		{RateLimitWindowWeekly, group62},
+		{RateLimitWindowWeekly, group61},
+		{RateLimitWindowWeekly, group60},
+		{RateLimitWindowWeekly, group59},
+		{RateLimitWindowWeekly, group50 + " · 每周限"},
+	}
+
+	snap, ranTurn, err := parseAntigravityUsageStdout(payload, now)
+	if err != nil || ranTurn || snap == nil || len(snap.Windows) != len(wantWindows) {
+		t.Fatalf("parseAntigravityUsageStdout = (%+v, ranTurn=%v, err=%v), want %d windows", snap, ranTurn, err, len(wantWindows))
+	}
+
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var roundTripped RateLimitSnapshot
+	if err := json.Unmarshal(raw, &roundTripped); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+
+	for i, w := range snap.Windows {
+		want := wantWindows[i]
+		if w.Kind != want.kind || w.Label != want.label {
+			t.Errorf("window[%d] = (%q, %q), want (%q, %q)", i, w.Kind, w.Label, want.kind, want.label)
+		}
+		if !utf8.ValidString(w.Label) {
+			t.Errorf("window[%d] raw label is invalid UTF-8: %q", i, w.Label)
+		}
+		if len(w.Label) > 64 {
+			t.Errorf("window[%d] raw label exceeds 64 bytes: %d (%q)", i, len(w.Label), w.Label)
+		}
+		rtLabel := roundTripped.Windows[i].Label
+		if rtLabel != want.label {
+			t.Errorf("window[%d] JSON round-tripped label = %q, want %q", i, rtLabel, want.label)
+		}
+		if len(rtLabel) > 64 {
+			t.Errorf("window[%d] JSON round-tripped label exceeds 64 bytes: %d (%q)", i, len(rtLabel), rtLabel)
+		}
+		if strings.ContainsRune(rtLabel, utf8.RuneError) {
+			t.Errorf("window[%d] JSON round-tripped label contains replacement rune: %q", i, rtLabel)
+		}
+	}
 }

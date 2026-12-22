@@ -433,7 +433,12 @@ function ReplyInput({
         <VoiceSetupDialog voice={voice} />
         <VoiceErrorRow voice={voice} className="mt-1" />
         {storageRefusal && (
-          <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mt-1" />
+          <StorageLimitNotice
+            refusal={storageRefusal}
+            onDismiss={dismissStorageRefusal}
+            onRetry={(file) => lazy.uploadOrQueue([file])}
+            className="mt-1"
+          />
         )}
         {expanded && <ComposerToolbar
           className="mt-1 animate-in fade-in slide-in-from-top-1 duration-150"

@@ -117,6 +117,11 @@ const (
 	// PendingWorkKindGithubStar requests for hardcoded multica-ai/multica
 	// 1-click GitHub star probe/write via the user's local gh CLI.
 	DaemonCapabilityGithubStarV1 = "github-star-v1"
+	// DaemonCapabilityFirstTurnIssueV1 advertises that the daemon renders the
+	// claim's first_turn_issue into the prompt in place of the opening issue
+	// read and comment scan (MUL-11514). The server only reads and renders the
+	// issue for daemons that say so; an older one would drop it unread.
+	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -141,7 +146,8 @@ const (
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
-// reply. Label is the concise chip text; Prompt is the full next user turn.
+// reply. Label is both the concise chip text and the exact message sent back
+// to the agent; Prompt mirrors Label for mixed-version client compatibility.
 type ChatQuickAction struct {
 	Label   string `json:"label"`
 	Prompt  string `json:"prompt"`
@@ -217,6 +223,7 @@ type WorkspacesChangedPayload struct{}
 // heartbeat, which claims whatever is queued) — so an unknown value from a
 // newer server stays safe on an older daemon.
 const (
+	PendingWorkKindRestart          = "restart"
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
@@ -422,6 +429,21 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
+	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
+	// notice when the hourly circuit breaker is tripped).
+	ChatMessageKindProjectNotice = "project_notice"
+	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
+	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
+	// of user-facing APIs and clients while kept in ListChatInputMessages so the
+	// runtime receives the immutable opening context cleanly.
+	ChatMessageKindProjectKickoff = "project_kickoff"
+	// ChatMessageKindProjectCheckin marks the server-authored input of a
+	// proactive Project check-in (or project chat_turn autopilot) turn. Its
+	// content is withheld on wire so internal prompts are never exposed, while
+	// the distinct kind lets clients render the Project check-in divider
+	// reliably across refreshes.
+	ChatMessageKindProjectCheckin = "project_checkin"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat
@@ -570,8 +592,9 @@ type ChatSessionUpdatedPayload struct {
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RuntimeID           string `json:"runtime_id"`
-	SupportsBatchImport bool   `json:"supports_batch_import,omitempty"`
+	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeID           string           `json:"runtime_id"`
+	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -590,6 +613,7 @@ type DaemonHeartbeatRequestPayload struct {
 // and re-registers; without it the dead UUID would keep heartbeating until the
 // daemon process restarts.
 type DaemonHeartbeatAckPayload struct {
+	PendingRestart          *PendingRestart                         `json:"pending_restart,omitempty"`
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`
 	ServerCapabilities      []string                                `json:"server_capabilities,omitempty"`
@@ -641,10 +665,11 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	RuntimeIDs           []string `json:"runtime_ids"`
-	Reason               string   `json:"reason,omitempty"`
-	SupportsBatchImport  bool     `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool     `json:"supports_queued_update,omitempty"`
+	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string         `json:"runtime_ids"`
+	Reason               string           `json:"reason,omitempty"`
+	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

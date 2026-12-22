@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -60,7 +61,7 @@ func seedWorkspace(t *testing.T, pool *pgxpool.Pool) pgtype.UUID {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id=$1`, wsID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	return wsID
 }
@@ -578,6 +579,24 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	watchPR(t, pool, conflictsOnly, "conflicts", true)
 	closedWatched := seed(9, "closed", "h9", "h9", stale)
 	watchPR(t, pool, closedWatched, "checks_finished", true)
+	// Watched from both sources: still one address.
+	issueAndChat := seed(10, "open", "h10", "h10", stale)
+	watchPR(t, pool, issueAndChat, "checks_finished", true)
+	watchPRInChat(t, pool, issueAndChat, "", "checks_finished", "active")
+	// Local-gh synced PRs (installation_id = 0) are refreshed by the owner's
+	// daemon poller, never by the GitHub App snapshot sweep.
+	localWatched := seedPRAt(t, pool, q, 0, repo, 11, "h11")
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request
+		SET state='open', snapshot_head_sha='h11', snapshot_fetched_at=$2,
+		    api_mergeable='MERGEABLE', checks_rollup_state='FAILURE'
+		WHERE id=$1`, localWatched.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, localWatched.ID)
+	})
+	watchPR(t, pool, localWatched, "checks_finished", true)
+	watchPRInChat(t, pool, localWatched, "", "checks_finished", "active")
 
 	rows, err := q.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan: tsFromTime(now.Add(-2 * time.Minute)),
@@ -586,19 +605,25 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[int32]bool{}
+	got := map[int32]int{}
 	for _, r := range rows {
-		if r.InstallationID == installationID && r.RepoName == repo {
-			got[r.PrNumber] = true
+		if r.RepoName != repo {
+			continue
+		}
+		if r.InstallationID == 0 {
+			t.Fatalf("checks-watched sweep returned local-gh PR %s#%d (installation_id=0)", r.RepoName, r.PrNumber)
+		}
+		if r.InstallationID == installationID {
+			got[r.PrNumber]++
 		}
 	}
-	want := map[int32]bool{1: true, 2: true, 4: true, 5: true}
+	want := map[int32]bool{1: true, 2: true, 4: true, 5: true, 10: true}
 	if len(got) != len(want) {
 		t.Fatalf("checks-watched sweep = %v, want %v", got, want)
 	}
 	for n := range want {
-		if !got[n] {
-			t.Fatalf("checks-watched sweep missing PR %d: got %v", n, got)
+		if got[n] != 1 {
+			t.Fatalf("checks-watched sweep returned PR %d %d times, want once: got %v", n, got[n], got)
 		}
 	}
 
@@ -607,7 +632,7 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	m := NewManager(enabledClient(t), q, pool, nil)
 	m.sweepMaxRows = 1
 	seen := map[int32]bool{}
-	for sweep := 0; sweep < 50 && !(seen[1] && seen[2] && seen[4] && seen[5]); sweep++ {
+	for sweep := 0; sweep < 50 && len(seen) < len(want); sweep++ {
 		m.sweepChecksWatched(ctx)
 		for len(m.queue) > 0 {
 			addr := <-m.queue

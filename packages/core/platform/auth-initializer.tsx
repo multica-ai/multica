@@ -123,6 +123,10 @@ export function AuthInitializer({
           .setIssueCreatePropertiesSupported(
             cfg.issue_create_properties_supported === true,
           );
+        configStore.getState().setIssueAutoTitleConfig({
+          supported: cfg.issue_auto_title_supported === true,
+          llmEnabled: cfg.issue_auto_title_llm_enabled === true,
+        });
         // Older servers delete a comment's replies with it; promise nothing
         // about replies unless the server declares otherwise.
         configStore

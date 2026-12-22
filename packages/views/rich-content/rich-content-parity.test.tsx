@@ -12,7 +12,7 @@
  * regression that reintroduces a Chat-only renderer fails here.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 
@@ -29,10 +29,19 @@ vi.mock("../issues/hooks", () => ({
 vi.mock("../i18n", async () => {
   const editor = (await import("../locales/en/editor.json")).default;
   const chat = (await import("../locales/en/chat.json")).default;
+  const agents = (await import("../locales/en/agents.json")).default;
   return {
     useT: (ns?: string) => ({
-      t: (select: (bundle: Record<string, unknown>) => string) =>
-        select((ns === "chat" ? chat : editor) as Record<string, unknown>),
+      t: (
+        select: (bundle: Record<string, unknown>) => string,
+        opts?: { count?: number },
+      ) => {
+        const bundle = ns === "chat" ? chat : ns === "agents" ? agents : editor;
+        const resolved = select(bundle as Record<string, unknown>);
+        if (resolved !== undefined) return resolved;
+        if (opts?.count != null) return `${opts.count} steps`;
+        return "";
+      },
     }),
     useTimeAgo: () => "just now",
     useLocale: () => "en",
@@ -279,10 +288,10 @@ describe("Mermaid parity across the five surfaces", () => {
 });
 
 describe("streaming fence gate in Chat", () => {
-  it("does not instantiate Mermaid while the fence is still open", async () => {
+  it("renders a quiet generating DynamicBlock instead of leaking raw Mermaid code while open", async () => {
     const client = makeClient();
     // Same content, closing fence not yet streamed.
-    seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n");
+    seedTimeline(client, '```mermaid title="Flow"\nflowchart LR\n  A --> B\n');
     const { container } = render(
       withClient(
         <ChatMessageList
@@ -294,15 +303,109 @@ describe("streaming fence gate in Chat", () => {
       ),
     );
 
-    // Source is shown as ordinary code; Mermaid is never called.
+    // Generating frame shows title + status; raw DSL is NOT dumped onto screen.
     await waitFor(() => {
-      expect(container.querySelector("code")).not.toBeNull();
+      const frame = container.querySelector('[data-dynamic-block="mermaid"]');
+      expect(frame).not.toBeNull();
+      expect(frame?.hasAttribute("data-dynamic-block-generating")).toBe(true);
     });
+    expect(screen.getByText("Flow")).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-dynamic-block="mermaid"]')?.textContent,
+    ).toContain("Generating Mermaid diagram...");
+    expect(container.textContent).not.toContain("flowchart LR");
     expect(mermaidRenderMock).not.toHaveBeenCalled();
     expect(mermaidLeaf(container)).toBeNull();
+
+    // Users who want to inspect live code can opt in via the Source button.
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    await waitFor(() => {
+      expect(container.textContent).toContain("flowchart LR");
+    });
   });
 
-  it("upgrades in place once the closing fence arrives", async () => {
+  it("renders a quiet generating DynamicBlock for open HTML fences without creating an iframe", async () => {
+    const client = makeClient();
+    seedTimeline(client, '```html title="Weekly p95"\n<div><h1>Secret draft</h1>');
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      const frame = container.querySelector('[data-dynamic-block="html"]');
+      expect(frame).not.toBeNull();
+      expect(frame?.hasAttribute("data-dynamic-block-generating")).toBe(true);
+    });
+    expect(screen.getByText("Weekly p95")).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-dynamic-block="html"]')?.textContent,
+    ).toContain("Generating HTML preview...");
+    expect(container.textContent).not.toContain("Secret draft");
+    expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("holds back incomplete trailing fence openers without blocking ordinary or nested code blocks", async () => {
+    const client = makeClient();
+    seedTimeline(client, 'Intro paragraph.\n\n```html title="Weekly');
+    const { container, rerender } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    expect(container.textContent).toContain("Intro paragraph.");
+    expect(container.textContent).not.toContain("```html");
+    expect(container.querySelector("pre")).toBeNull();
+    expect(container.querySelector("[data-dynamic-block]")).toBeNull();
+
+    // Ordinary code streams immediately.
+    seedTimeline(client, "```ts\nconst x = 1;");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector("code.hljs")).not.toBeNull();
+    });
+    expect(container.querySelector("[data-dynamic-block]")).toBeNull();
+
+    // Nested ```html inside ````md stays an ordinary markdown code block.
+    seedTimeline(client, "````md\n```html\n<b>example</b>\n");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("<b>example</b>");
+    });
+    expect(container.querySelector("[data-dynamic-block]")).toBeNull();
+  });
+
+  it("upgrades the same DynamicBlock frame in place once the closing fence arrives", async () => {
     const client = makeClient();
     seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n");
     const { container, rerender } = render(
@@ -315,6 +418,10 @@ describe("streaming fence gate in Chat", () => {
         client,
       ),
     );
+    await waitFor(() => {
+      expect(container.querySelector("[data-dynamic-block-generating]")).not.toBeNull();
+    });
+    const generatingFrame = container.querySelector('[data-dynamic-block="mermaid"]');
     expect(mermaidRenderMock).not.toHaveBeenCalled();
 
     // Closing fence streams in.
@@ -333,10 +440,52 @@ describe("streaming fence gate in Chat", () => {
     await waitFor(() => {
       expect(mermaidLeaf(container)).not.toBeNull();
     });
+    // Same DynamicBlock frame instance upgraded in place.
+    expect(container.querySelector('[data-dynamic-block="mermaid"]')).toBe(generatingFrame);
+    expect(generatingFrame?.hasAttribute("data-dynamic-block-generating")).toBe(false);
+  });
+
+  it("renders a closed earlier block while a later block in the same message is still generating", async () => {
+    const client = makeClient();
+    seedTimeline(
+      client,
+      [
+        '```mermaid title="Diagram 1"',
+        "flowchart LR",
+        "  A --> B",
+        "```",
+        "",
+        "Now building chart:",
+        "",
+        '```html title="Chart 2"',
+        "<div>raw html body",
+      ].join("\n"),
+    );
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(mermaidLeaf(container)).not.toBeNull();
+    });
+    const htmlFrame = container.querySelector('[data-dynamic-block="html"]');
+    expect(htmlFrame).not.toBeNull();
+    expect(htmlFrame?.hasAttribute("data-dynamic-block-generating")).toBe(true);
+    expect(container.textContent).toContain("Now building chart:");
+    expect(container.textContent).not.toContain("raw html body");
+    expect(htmlFrame?.querySelector("iframe")).toBeNull();
   });
 
   it("keeps a settled-but-unclosed fence as source", async () => {
-    // Task finished, fence still malformed: completion must not bypass the gate.
+    // Task finished/stopped, fence still malformed: completion must exit
+    // generating state immediately and fall back to source.
     const client = makeClient();
     const { container } = render(
       withClient(
@@ -351,7 +500,281 @@ describe("streaming fence gate in Chat", () => {
     await waitFor(() => {
       expect(container.querySelector("code")).not.toBeNull();
     });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
     expect(mermaidRenderMock).not.toHaveBeenCalled();
+  });
+
+  it("does not leave an unclosed fence in earlier preface text stuck generating while a later tool runs", async () => {
+    const client = makeClient();
+    client.setQueryData(taskMessagesOptions(TASK_ID).queryKey, [
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 1,
+        type: "text",
+        content: "```html\n<div>truncated before tool",
+      },
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 2,
+        type: "tool_use",
+        tool: "Bash",
+        input: { command: "ls" },
+      },
+    ] as never);
+
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("code")).not.toBeNull();
+    });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
+  });
+
+  it("renders an empty body (not literal undefined) when Source is opened right after the opener line", async () => {
+    const client = makeClient();
+    seedTimeline(client, '```html title="Chart"\n');
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-dynamic-block="html"][data-dynamic-block-generating]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Source" }));
+    await waitFor(() => {
+      expect(container.querySelector("pre")).not.toBeNull();
+    });
+    expect(container.textContent).not.toContain("undefined");
+  });
+
+  it("treats hyphenated html-template as ordinary code, rejects ``~ closers, and closes fences inside blockquotes and nested lists", async () => {
+    const client = makeClient();
+    // 1. Hyphenated language must stay ordinary code (not html dynamic block).
+    seedTimeline(client, "```html-template\n<div>{{name}}</div>\n```");
+    const { container, rerender } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => expect(container.querySelector("code.hljs")).not.toBeNull());
+    expect(container.querySelector("[data-dynamic-block]")).toBeNull();
+    expect(container.querySelector("iframe")).toBeNull();
+
+    // 2. Two backticks + tilde (``~) must NOT close an HTML block early.
+    seedTimeline(client, "```html\n<b>draft</b>\n``~");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector('[data-dynamic-block="html"][data-dynamic-block-generating]')).not.toBeNull();
+    });
+    expect(container.querySelector("iframe")).toBeNull();
+
+    // 3. Valid closed fences inside blockquotes and nested lists must render previews, not stay generating.
+    seedTimeline(
+      client,
+      [
+        "> ```html",
+        "> <b>quoted</b>",
+        "> ```",
+        "",
+        "- outer",
+        "  - inner",
+        "",
+        "    ```html",
+        "    <b>listed</b>",
+        "    ```",
+      ].join("\n"),
+    );
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll("iframe").length).toBe(2);
+    });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
+  });
+
+  it("preserves an unclosed streaming block as copyable source when stopped (persisted Stopped. row)", async () => {
+    const client = makeClient();
+    const partial = 'Intro line:\n\n```html title="Draft"\n<div>partial html content';
+    seedTimeline(client, partial);
+
+    // Simulate reload / persisted cancel: server wrote assistant content "Stopped."
+    // while task_message retains the streamed draft.
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[assistantMessage("Stopped.")] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("code.hljs")).not.toBeNull();
+    });
+    expect(container.querySelector("[data-dynamic-block-generating]")).toBeNull();
+    expect(container.textContent).toContain("partial html content");
+    expect(container.textContent).toContain("Stopped.");
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+  });
+
+  it("does not duplicate Stopped. or leak progress narration when a completed reply ends with Stopped.", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const client = makeClient();
+    client.setQueryData(taskMessagesOptions(TASK_ID).queryKey, [
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 1,
+        type: "text",
+        content: "Stopping the preview server.",
+      },
+      {
+        task_id: TASK_ID,
+        issue_id: null,
+        seq: 2,
+        type: "text",
+        content: "Stopped.",
+      },
+    ] as never);
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[assistantMessage("Stopped.")] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByText("Stopped.")).toHaveLength(1);
+    });
+    expect(container.textContent).not.toContain("Stopping the preview server.");
+    expect(container.querySelector("code")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("Stopped.");
+    });
+  });
+
+  it("buffers partial first-line fence openers inside blockquotes and lists without flashing raw markers", async () => {
+    const client = makeClient();
+    for (const prefix of ["> ", "- "]) {
+      for (const partial of ["`", "``", "```", "```ht", '```html title="Half']) {
+        seedTimeline(client, `${prefix}${partial}`);
+        const view = render(
+          withClient(
+            <ChatMessageList
+              messages={[]}
+              pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+              availability={undefined}
+            />,
+            client,
+          ),
+        );
+        expect(view.container.querySelector("pre")).toBeNull();
+        expect(view.container.querySelector("code")).toBeNull();
+        expect(view.container.querySelector("[data-dynamic-block]")).toBeNull();
+        expect(view.container.textContent).not.toContain("`");
+        expect(view.container.textContent).not.toContain("Half");
+        view.unmount();
+      }
+    }
+  });
+
+  it("holds the generating height while Mermaid renders after closing instead of jumping to 280px", async () => {
+    let resolveMermaid!: (value: { svg: string }) => void;
+    mermaidRenderMock.mockImplementation(
+      () => new Promise<{ svg: string }>((resolve) => { resolveMermaid = resolve; }),
+    );
+    const client = makeClient();
+    seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n");
+    const { container, rerender } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector("[data-dynamic-block-generating]")).not.toBeNull();
+    });
+
+    // Closing fence arrives while Mermaid render is still pending.
+    seedTimeline(client, "```mermaid\nflowchart LR\n  A --> B\n```");
+    rerender(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+
+    await waitFor(() => {
+      const diagram = container.querySelector<HTMLElement>(".mermaid-diagram");
+      expect(diagram).not.toBeNull();
+      // Must hold the generating body height (156px), NOT jump to 280px.
+      expect(diagram?.style.minHeight).toBe("156px");
+    });
+
+    resolveMermaid({ svg: '<svg viewBox="0 0 120 40"><g><text>done</text></g></svg>' });
+    await waitFor(() => {
+      const frame = mermaidLeaf(container)?.querySelector<HTMLIFrameElement>(".mermaid-diagram-frame");
+      expect(frame?.srcdoc).toContain("<svg");
+    });
   });
 });
 

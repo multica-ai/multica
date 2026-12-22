@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
+  GitHubInstallationSchema,
   IssueSchema,
+  IssueWaitingSummaryRowSchema,
   AppConfigSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
@@ -31,15 +33,19 @@ import {
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   CreateFeedbackResponseSchema,
   DuplicateIssueErrorBodySchema,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   EMPTY_INBOX_ITEMS,
   EMPTY_INBOX_UNREAD_SUMMARY,
@@ -62,10 +68,12 @@ import {
   RuntimeUsageListSchema,
   SendChatMessageResponseSchema,
   SquadBriefsResponseSchema,
+  SquadExportPreviewSchema,
   SquadListSchema,
   SquadSchema,
   SourceContextPreviewSchema,
   EMPTY_SQUAD_BRIEFS,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   TimelineEntriesSchema,
   UserSchema,
   PluginInstallationSchema,
@@ -1011,6 +1019,7 @@ describe("ChatPendingTaskSchema", () => {
       queued_tasks: [
         {
           task_id: "task-queued",
+          queue_after_task_id: "task-active",
           status: "queued",
           content: "Follow up after the current task",
           created_at: "2026-07-01T00:01:00Z",
@@ -1021,6 +1030,7 @@ describe("ChatPendingTaskSchema", () => {
     expect(parsed.queued_tasks).toEqual([
       expect.objectContaining({
         task_id: "task-queued",
+        queue_after_task_id: "task-active",
         content: "Follow up after the current task",
       }),
     ]);
@@ -1053,6 +1063,14 @@ describe("SendChatMessageResponseSchema", () => {
 
   it("parses the server-authoritative queue position", () => {
     expect(SendChatMessageResponseSchema.parse({ ...base, queued: false }).queued).toBe(false);
+  });
+
+  it("keeps the ordering head only when valid", () => {
+    const parse = (id: unknown) => SendChatMessageResponseSchema.parse({
+      ...base, queued: true, queue_after_task_id: id,
+    });
+    expect(parse("active").queue_after_task_id).toBe("active");
+    expect(parse(42)).toMatchObject({ ...base, queued: true, queue_after_task_id: undefined });
   });
 
   it("ignores a malformed additive queue position without losing the accepted send", () => {
@@ -1094,6 +1112,60 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
         ENDPOINT,
       ),
     ).toBe(EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE);
+  });
+});
+
+describe("ReorderQueuedChatTasksResponseSchema & ChatQueuedTaskSchema", () => {
+  it("parses reordered queued tasks and falls back on malformed payload", () => {
+    expect(
+      ReorderQueuedChatTasksResponseSchema.parse({
+        queued_tasks: [
+          { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+          { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+        ],
+      }),
+    ).toEqual({
+      queued_tasks: [
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    });
+    expect(
+      parseWithFallback(
+        { queued_tasks: "bad" },
+        ReorderQueuedChatTasksResponseSchema,
+        EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+        { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+      ),
+    ).toBe(EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE);
+  });
+
+  it("parses an updated queued task and falls back on malformed payload", () => {
+    expect(
+      ChatQueuedTaskSchema.parse({
+        task_id: "q1",
+        status: "queued",
+        message_id: "m1",
+        message_kind: "message",
+        content: "Revised",
+        created_at: "2026-07-01T00:00:01Z",
+      }),
+    ).toEqual({
+      task_id: "q1",
+      status: "queued",
+      message_id: "m1",
+      message_kind: "message",
+      content: "Revised",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    expect(
+      parseWithFallback(
+        { task_id: 99 },
+        ChatQueuedTaskSchema,
+        EMPTY_CHAT_QUEUED_TASK,
+        { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+      ),
+    ).toBe(EMPTY_CHAT_QUEUED_TASK);
   });
 });
 
@@ -1584,6 +1656,30 @@ describe("AppConfigSchema issue_create_properties_supported drift", () => {
       AppConfigSchema.parse({ issue_create_properties_supported: true })
         .issue_create_properties_supported,
     ).toBe(true);
+  });
+});
+
+describe("AppConfigSchema issue_auto_title flags drift", () => {
+  it("defaults both flags to false when omitted", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.issue_auto_title_supported).toBe(false);
+    expect(parsed.issue_auto_title_llm_enabled).toBe(false);
+  });
+
+  it("coerces malformed values to false and preserves booleans", () => {
+    const bad = AppConfigSchema.parse({
+      issue_auto_title_supported: "yes",
+      issue_auto_title_llm_enabled: 1,
+    });
+    expect(bad.issue_auto_title_supported).toBe(false);
+    expect(bad.issue_auto_title_llm_enabled).toBe(false);
+
+    const good = AppConfigSchema.parse({
+      issue_auto_title_supported: true,
+      issue_auto_title_llm_enabled: true,
+    });
+    expect(good.issue_auto_title_supported).toBe(true);
+    expect(good.issue_auto_title_llm_enabled).toBe(true);
   });
 });
 
@@ -2890,5 +2986,153 @@ describe("Issue requester compatibility", () => {
     expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
     expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
     expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("GitHubInstallationSchema permission health compatibility", () => {
+  const baseInstall = {
+    id: "inst-1",
+    workspace_id: "ws-1",
+    account_login: "multica-ai",
+    account_type: "Organization",
+    account_avatar_url: null,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("keeps valid permission fields and drops malformed values without throwing", () => {
+    const valid = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: ["workflows"],
+      permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+    });
+    expect(valid.missing_permissions).toEqual(["workflows"]);
+    expect(valid.permissions_url).toBe("https://github.com/organizations/multica-ai/settings/installations/1");
+
+    const malformed = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: "workflows",
+      permissions_url: 42,
+    });
+    expect(malformed.missing_permissions).toBeUndefined();
+    expect(malformed.permissions_url).toBeUndefined();
+  });
+});
+
+describe("SquadExportPreviewSchema", () => {
+  const endpoint = "GET /api/squads/sq-1/export-preview";
+
+  it("parses a full export preview payload and defaults omitted fields", () => {
+    const parsed = parseWithFallback(
+      {
+        squad: { id: "sq-1", name: "JSquad", handoff_mode: "direct" },
+        members: [
+          {
+            key: "agent:a-1",
+            member_type: "agent",
+            member_id: "a-1",
+            name: "Lambda",
+            is_leader: true,
+            accessible: true,
+          },
+        ],
+        skills: [
+          {
+            id: "sk-1",
+            name: "pr-review",
+            origin_type: "github",
+            source_url: "https://github.com/org/skills",
+            agent_ids: ["a-1"],
+          },
+        ],
+      },
+      SquadExportPreviewSchema,
+      EMPTY_SQUAD_EXPORT_PREVIEW,
+      { endpoint },
+    );
+
+    expect(parsed.squad.handoff_mode).toBe("direct");
+    expect(parsed.squad.description).toBe("");
+    expect(parsed.members).toHaveLength(1);
+    expect(parsed.members[0]?.role).toBe("");
+    expect(parsed.members[0]?.skill_ids).toEqual([]);
+    expect(parsed.skills[0]?.description).toBe("");
+  });
+
+  it("falls back to EMPTY_SQUAD_EXPORT_PREVIEW on malformed payloads", () => {
+    expect(
+      parseWithFallback(null, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, { endpoint }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
+    expect(
+      parseWithFallback({ squad: "bad" }, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+        endpoint,
+      }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
+  });
+});
+
+describe("IssueWaitingSummaryRowSchema", () => {
+  const baseRow = {
+    id: "w-1",
+    issue_id: "issue-1",
+    waiting_source: "self",
+    agent_id: "agent-1",
+    agent_name: "Agent A",
+    kind: "event",
+    mode: "once",
+    event_types: [],
+    filter_task_id: null,
+    filter_agent_name: null,
+    interval_seconds: null,
+    cron_expression: null,
+    timezone: "UTC",
+    next_fire_at: null,
+    expires_at: null,
+    condition: { type: "pull_request", event: "checks_finished" },
+    created_by_agent: true,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("accepts self, child_done, and blockers_done rows including null agent_id and system condition shapes", () => {
+    const selfRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: "2026-12-20T02:00:00Z",
+    });
+    expect(selfRow.waiting_source).toBe("self");
+    expect(selfRow.agent_id).toBe("agent-1");
+    expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+
+    const unboundedRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: null,
+    });
+    expect(unboundedRow.waiting_until).toBeNull();
+
+    const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
+    expect(legacyRow.waiting_until).toBeUndefined();
+
+    const childRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "child_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "children_done" },
+    });
+    expect(childRow.waiting_source).toBe("child_done");
+    expect(childRow.agent_id).toBe("");
+    expect(childRow.condition).toEqual({ type: "children_done" });
+
+    const blockerRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "blockers_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "blockers_done" },
+    });
+    expect(blockerRow.waiting_source).toBe("blockers_done");
+    expect(blockerRow.agent_id).toBe("");
+    // Unknown/system-only condition shapes catch cleanly to null while waiting_source drives the badge label.
+    expect(blockerRow.condition).toBeNull();
   });
 });

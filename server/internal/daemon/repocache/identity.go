@@ -232,6 +232,66 @@ func writeManagedCommitTrailer(gitDir, trailer string) error {
 	return os.Rename(tmp, path)
 }
 
+func hasActiveManagedTrailerValue(trailer string) bool {
+	trimmed := strings.TrimSpace(trailer)
+	return trimmed != "" && trimmed != CoAuthorTrailerNone
+}
+
+func hasActiveManagedCommitTrailer(gitID *GitIdentityConfig) bool {
+	return gitID != nil && hasActiveManagedTrailerValue(gitID.CoAuthorTrailer)
+}
+
+func gitDirHasManagedCommitTrailer(gitDir string) bool {
+	if gitDir == "" {
+		return false
+	}
+	contents, err := os.ReadFile(filepath.Join(gitDir, commitTrailerFileName))
+	if err != nil {
+		return false
+	}
+	line, _, _ := strings.Cut(string(contents), "\n")
+	return hasActiveManagedTrailerValue(line)
+}
+
+// bareHasManagedCommitTrailer reports whether any live linked worktree attached
+// to barePath carries an active Managed Bot human-triggerer Co-authored-by
+// trailer. Orphaned worktree metadata whose checkout directory no longer exists
+// on disk is ignored so deleted checkouts cannot keep the shared hook pinned.
+func bareHasManagedCommitTrailer(barePath string) bool {
+	if barePath == "" {
+		return false
+	}
+	worktreesDir := filepath.Join(barePath, "worktrees")
+	entries, err := os.ReadDir(worktreesDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		wtGitDir := filepath.Join(worktreesDir, entry.Name())
+		if !gitDirHasManagedCommitTrailer(wtGitDir) {
+			continue
+		}
+		rawGitDir, err := os.ReadFile(filepath.Join(wtGitDir, "gitdir"))
+		if err != nil {
+			continue
+		}
+		target := strings.TrimSpace(string(rawGitDir))
+		if target == "" {
+			continue
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(wtGitDir, target)
+		}
+		if _, err := os.Stat(target); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func writeManagedCredentialHelper(gitDir, endpointURL string) error {
 	script := fmt.Sprintf(`#!/bin/sh
 # Multica managed Bot credential helper. Fetches a short-lived repository token

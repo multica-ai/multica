@@ -145,10 +145,18 @@ describe("PinnedSection", () => {
 
     expect(lastPin()).toBeNull();
     expect(activePinnedRoute).toBe(false);
+    expect(screen.getByRole("button", { name: "Show 1 more..." }).parentElement).not.toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show 1 more..." }));
     expect(lastPin()).toHaveAttribute("aria-current", "page");
     expect(activePinnedRoute).toBe(true);
+    expect(screen.getByRole("button", { name: "Show fewer" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(lastPin()).toBeNull();

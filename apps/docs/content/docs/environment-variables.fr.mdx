@@ -50,7 +50,6 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (désactivé) | Si le champ des minutes du cron inclut 0 ou 30, chaque occurrence est décalée d’un délai fixe calculé à partir de l’ID du déclencheur. Ce délai est compris entre zéro inclus et la durée Go configurée exclue (par exemple `4m`). Les autres horaires ne sont pas décalés. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Le Web et le Desktop maintiennent un index de recherche local par espace de travail. Une tâche dont les commentaires dépassent 16 Mio au total est indexée sans eux : la recherche locale ne trouve pas le texte de ces commentaires. Définissez `off` pour renvoyer les recherches vers le serveur |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Active la plage de 365 jours sur la page Statistiques ; définissez `off` si les requêtes annuelles sont trop lentes pour votre base de données |
-| `FF_AGENT_QUESTIONS` | `on` | Ajoute aux consignes des nouvelles tâches la marche à suivre pour publier une carte de question avec `multica issue question ask`. La valeur `off` retire uniquement ces instructions. Les agents peuvent toujours poser des questions et les membres y répondre. |
 
 Lorsque vous définissez un délai de maintien avant arrêt sur Kubernetes, `terminationGracePeriodSeconds` doit dépasser ce délai plus le temps nécessaire à l'arrêt proprement dit.
 
@@ -239,6 +238,7 @@ Exécutez une seule instance de collab : chaque document ouvert vit dans la mém
 | GitHub | `GITHUB_APP_CLIENT_ID` | Client ID de l’App, requis pour vérifier que l’utilisateur peut accéder à l’installation |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client secret associé au Client ID, requis pour les nouvelles connexions |
 | GitHub | `GITHUB_APP_ID` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | Identifiant numérique du compte bot de la GitHub App pour l’attribution des commits (facultatif). Multica privilégie l’identifiant du bot vérifié auprès de GitHub. Renseignez ce champ uniquement en cas de besoin d’une valeur de secours. N’utilisez pas l’identifiant de l’application. |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | Requis pour vérifier le contrôle de l’installation lors des nouvelles connexions ; aussi utilisé par les cartes de PR et la liste des dépôts |
 | Lark | `MULTICA_LARK_SECRET_KEY` | Clé de chiffrement des identifiants de 32 octets, encodée en Base64 |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | Facultatif. URL d'un proxy HTTP CONNECT fixe, utilisée uniquement pour la poignée de main WebSocket du bot. Si elle n'est pas définie, la poignée de main suit les variables standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`, que les autres requêtes HTTP Lark utilisent toujours |
@@ -249,9 +249,9 @@ Exécutez une seule instance de collab : chaque document ouvert vit dans la mém
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Clé de 32 octets encodée en Base64 pour chiffrer les identifiants WeChat et l’état du QR code |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Étapes d'outils affichées dans la réponse diffusée : `auto` (par défaut : détails en conversation privée, type de travail dans les groupes), `off`, `summary` ou `detail` (les agents ayant activé **Restreindre les détails des outils** omettent toujours les arguments d'outils) |
 | Git auto-hébergé | `MULTICA_VCS_INTEGRATION_ENABLED` | Interrupteur de l'intégration Forgejo/Gitea/GitLab ; activé par défaut dans compose |
-| Git auto-hébergé | `MULTICA_VCS_SECRET_KEY` | Clé de chiffrement de 32 octets, encodée en Base64 (`openssl rand -base64 32`) ; sans elle, la fonctionnalité est entièrement indisponible |
+| Git auto-hébergé | `MULTICA_VCS_SECRET_KEY` | Clé de 32 octets encodée en Base64 (`openssl rand -base64 32`) pour les [connexions Git](/vcs-integration) et les webhooks. Sans clé valide, l’intégration peut apparaître avec le bouton **Connecter** grisé. |
 | Rotation de clés | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Ancienne clé optionnelle de 32 octets encodée en Base64 pour la rotation sans interruption de `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Les serveurs chiffrent avec la clé courante et déchiffrent les valeurs scellées avec l'une ou l'autre |
-| Boutique de thèmes | `MULTICA_THEME_REGISTRY_URL` | L'`index.json` d'un autre registre, par exemple un fork de l'officiel ; voir [Thèmes et apparence](/themes#auto-hébergement) |
+| Boutique de thèmes | `MULTICA_THEME_REGISTRY_URL` | URL HTTP ou HTTPS absolue du fichier `index.json` du registre. Une valeur vide utilise le registre officiel. Une URL mal formée désactive la boutique. Voir [Thèmes et apparence](/themes#auto-hébergement) |
 
 Pour faire tourner une clé d'intégration sans casser les connexions enregistrées, déployez la nouvelle clé dans `MULTICA_<NAME>_SECRET_KEY` avec l'ancienne dans `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, rechiffrez les lignes existantes avec `server/cmd/rekey_secrets` (voir `server/cmd/rekey_secrets/README.md`), puis retirez `*_PREVIOUS` une fois que la vérification retourne le code 0.
 
@@ -261,7 +261,7 @@ Pour les étapes de configuration, consultez [Intégration GitHub](/github-integ
 
 ## LLM côté serveur
 
-Ce groupe configure la génération d'assistance côté serveur, comme les titres des conversations ; il ne s'agit pas des identifiants des outils de codage IA que les agents utilisent pour réaliser les exécutions.
+Ce groupe configure la génération d'assistance côté serveur, comme les titres de discussions, les questions de suivi et les titres automatiques de tâches ; il ne s'agit pas des identifiants des outils de codage IA que les agents utilisent pour réaliser les exécutions.
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|
@@ -274,12 +274,13 @@ Ce groupe configure la génération d'assistance côté serveur, comme les titre
 
 L'API officielle de DeepSeek ne demande aucun réglage supplémentaire. Les modèles DeepSeek activent le mode de raisonnement (« thinking ») par défaut ; lorsque `MULTICA_LLM_BASE_URL` pointe vers `api.deepseek.com` (par exemple `https://api.deepseek.com`), le serveur ajoute donc de lui-même `thinking: {"type": "disabled"}` à chaque requête. Aucun autre amont — OpenAI compris — ne reçoit ce champ. Une passerelle ou un relais placé devant DeepSeek n'est pas détecté et conserve la forme actuelle de ses requêtes.
 
-Deux fonctionnalités utilisent cette couche, et chacune envoie du contenu de discussion au point de terminaison que vous configurez :
+Trois fonctionnalités utilisent cette couche, et chacune envoie du contenu de l'espace de travail au point de terminaison que vous configurez :
 
-- **Titre automatique des discussions** — le premier message de l'utilisateur dans une nouvelle session de discussion, envoyé tel quel. Les pièces jointes ne sont jamais incluses.
+- **Titre automatique des discussions** — le premier message de l'utilisateur dans une nouvelle session de discussion ; au-delà de 2000 caractères (runes), seuls les 1000 premiers et les 1000 derniers sont envoyés. Les pièces jointes ne sont jamais incluses.
 - **Questions de suivi** (les boutons de suggestion sous la réponse d'un agent) — la fin de la conversation : jusqu'à 6 messages, la réponse à laquelle les questions font suite étant tronquée à 3 000 caractères et chaque message plus ancien à 800.
+- **Titre automatique des tâches** — uniquement lorsqu'une tâche est créée sans titre mais avec une description non vide (un texte court sur une seule ligne de 60 caractères maximum devient directement le titre sans appeler le modèle). Envoie la description nettoyée de la tâche (tronquée aux 1000 premiers et 1000 derniers caractères au-delà de 2000) ; lors de la création d'une sous-tâche depuis un commentaire, ajoute jusqu'à 800 caractères de contexte en lecture seule provenant du titre nettoyé de la tâche parente et du commentaire d'origine. Les URL de pièces jointes, les URL signées de téléchargement et les UUID internes de mentions sont retirés avant l'envoi, et les fichiers joints ne sont jamais inclus.
 
-Lorsque la clé d'API et l'URL de base sont toutes deux vides, cette couche est désactivée et n'effectue aucune requête en amont — aucune des deux fonctionnalités ci-dessus n'envoie quoi que ce soit. C'est la configuration prise en charge lorsque votre politique n'autorise pas cette couche à envoyer du contenu de discussion hors du déploiement : les sessions de discussion conservent le titre que le client dérive du premier message, les boutons de questions de suivi n'apparaissent pas, et tout le reste fonctionne normalement.
+Lorsque la clé d'API et l'URL de base sont toutes deux vides, cette couche est désactivée et n'effectue aucune requête en amont — aucune des trois fonctionnalités ci-dessus n'envoie quoi que ce soit. C'est la configuration prise en charge lorsque votre politique n'autorise pas cette couche à envoyer du contenu de discussion, de tâche ou de commentaire hors du déploiement : les discussions conservent le titre dérivé par le client, les boutons de questions de suivi n'apparaissent pas, les tâches sans titre reprennent localement la première phrase de la description, et tout le reste fonctionne normalement.
 
 <Callout type="info">
 Ceci ne concerne que la couche d'assistance. L'exécution d'un agent suit un chemin de données distinct : lorsqu'un agent répond dans une discussion, votre daemon exécute l'outil de codage IA de cet agent avec les propres identifiants de l'outil, et ne lui transmet pas les paramètres `MULTICA_LLM_*` ci-dessus. (Les variables de connexion à Multica propres à l'exécution, dont l'agent a besoin, sont injectées séparément par le daemon.) Vider les variables ci-dessus n'a aucun effet sur ce chemin — contrôlez-le via la configuration du runtime de l'agent.

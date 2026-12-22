@@ -5,39 +5,39 @@ import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
   en: {
-    title: "Create an issue with an agent (C)",
-    chapters: ["Press C", "Describe the goal", "Create & start"],
-    caption: "Press C from anywhere in the workspace, write a plain-language goal, and let Multica draft and start the issue.",
+    title: "Create an issue (C)",
+    chapters: ["Press C", "Assign & describe", "Create & start"],
+    caption: "Press C from anywhere in the workspace, pick a member, agent, or squad, and describe the goal — leave the title blank to auto-generate one.",
   },
   zh: {
-    title: "按 C 快速通过智能体创建任务",
-    chapters: ["按 C 打开弹窗", "用自然语言描述目标", "创建并启动"],
-    caption: "在工作区任意位置按 C 呼出新建任务窗，直接描述目标即可自动生成结构化任务并交给智能体处理。",
+    title: "按 C 快速创建任务",
+    chapters: ["按 C 打开弹窗", "指派并描述目标", "创建并启动"],
+    caption: "在工作区任意位置按 C 呼出统一新建任务窗，选好成员、智能体或小队并直接描述目标，标题留空即可自动总结。",
   },
   "zh-Hant": {
-    title: "按 C 透過智能體快速建立任務",
-    chapters: ["按 C 開啟視窗", "以自然語言描述目標", "建立並啟動"],
-    caption: "在工作區任一位置按 C 呼出新建任務視窗，輸入目標即可自動建立並交給智能體執行。",
+    title: "按 C 快速建立任務",
+    chapters: ["按 C 開啟視窗", "指派並描述目標", "建立並啟動"],
+    caption: "在工作區任一位置按 C 呼出統一建立任務視窗，選好成員、AI 代理或小隊並直接描述目標，標題留空即可自動總結。",
   },
   ja: {
-    title: "エージェントと一緒にタスクを作成 (C)",
-    chapters: ["C キーで開く", "目的を自然文で入力", "作成して開始"],
-    caption: "ワークスペースのどこからでも C で作成ダイアログを開き、目的を書くだけでタスクを起票できます。",
+    title: "タスクをすばやく作成 (C)",
+    chapters: ["C キーで開く", "担当を選んで入力", "作成して開始"],
+    caption: "ワークスペースのどこからでも C で統一作成ダイアログを開き、メンバー・エージェント・スクワッドを選んで説明を書くだけで起票できます。",
   },
   ko: {
-    title: "에이전트로 태스크 빠르게 만들기 (C)",
-    chapters: ["C 키로 열기", "목표 설명 입력", "생성 및 시작"],
-    caption: "어디서나 C 키로 새 태스크 창을 열고 원하는 결과를 적으면 바로 생성하고 실행을 시작합니다.",
+    title: "태스크 빠르게 만들기 (C)",
+    chapters: ["C 키로 열기", "담당자 지정 및 설명 입력", "생성 및 시작"],
+    caption: "어디서나 C 키로 통합 생성 창을 열고 멤버·에이전트·스쿼드를 지정해 설명을 적으면 제목이 자동으로 채워집니다.",
   },
   fr: {
-    title: "Créer une tâche avec un agent (C)",
-    chapters: ["Appuyer sur C", "Décrire l'objectif", "Créer et démarrer"],
-    caption: "Appuyez sur C n'importe où dans l'espace, décrivez le besoin et créez la tâche en un geste.",
+    title: "Créer une tâche (C)",
+    chapters: ["Appuyer sur C", "Assigner et décrire", "Créer et démarrer"],
+    caption: "Appuyez sur C n'importe où dans l'espace, choisissez un membre, un agent ou un squad et décrivez le besoin — laissez le titre vide pour le générer automatiquement.",
   },
   "pt-BR": {
-    title: "Criar uma tarefa com um agente (C)",
-    chapters: ["Pressionar C", "Descrever o objetivo", "Criar e iniciar"],
-    caption: "Pressione C de qualquer lugar no espaço de trabalho, escreva o objetivo em linguagem natural e deixe o Multica rascunhar e iniciar a tarefa.",
+    title: "Criar uma tarefa (C)",
+    chapters: ["Pressionar C", "Atribuir e descrever", "Criar e iniciar"],
+    caption: "Pressione C de qualquer lugar no espaço de trabalho, escolha um membro, agente ou squad e descreva o objetivo — deixe o título em branco para gerá-lo automaticamente.",
   },
 };
 

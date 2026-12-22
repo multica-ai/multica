@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // These tests drive the REAL autopilot update handlers to prove the substantive /
@@ -27,7 +29,7 @@ func seedTransferMember(t *testing.T, label string) string {
 		label, fmt.Sprintf("%s-%d@multica.test", label, time.Now().UnixNano())).Scan(&uid); err != nil {
 		t.Fatalf("seed %s user: %v", label, err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, uid) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, uid) })
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		testWorkspaceID, uid); err != nil {
 		t.Fatalf("seed %s member: %v", label, err)

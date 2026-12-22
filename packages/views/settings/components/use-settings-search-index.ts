@@ -2,12 +2,22 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useConfigStore } from "@multica/core/config";
+import { dingtalkInstallationsOptions } from "@multica/core/dingtalk";
+import { larkInstallationsOptions } from "@multica/core/lark";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
+import { slackInstallationsOptions } from "@multica/core/slack";
+import { telegramInstallationsOptions } from "@multica/core/telegram";
+import type { MemberRole } from "@multica/core/types";
+import { useVoiceSettingsStore } from "@multica/core/voice";
+import { wecomInstallationsOptions } from "@multica/core/wecom";
+import { weixinInstallationsOptions } from "@multica/core/weixin";
 import { useT } from "../../i18n";
+import { localVoiceAPI } from "../../platform/local-voice";
 import type { SettingsSearchEntry } from "./settings-search";
-import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
+import { CHANNEL_INTEGRATIONS, type ChannelIntegration } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 const NOTIFICATION_GROUPS = [
@@ -28,27 +38,64 @@ export interface SettingsSearchPage {
 
 export type SettingsSearchIndexEntry = SettingsSearchEntry;
 
+export interface SettingsSearchIndexOptions {
+  /** Current workspace role when already resolved by the caller. */
+  role?: MemberRole | null;
+}
+
 /**
  * The searchable settings for the pages currently in the navigation. Anchors
  * here must match the `anchor` props on the corresponding `SettingsSection` /
- * `SettingsRow`; entries for hidden pages (feature flags, desktop-only) are
- * dropped so a result never lands on a page the user cannot open, and rows
- * that only render on some platforms are indexed under the same condition.
+ * `SettingsRow`; entries for hidden pages (feature flags, desktop-only),
+ * disabled deployment integrations (self-hosted Git), or role-gated rows
+ * (owner-only delete/private-projects, manager-only share links) are dropped
+ * so a result never lands on a missing control, while visible read-only items
+ * remain searchable.
  */
 export function useSettingsSearchIndex(
   pages: readonly SettingsSearchPage[],
+  options?: SettingsSearchIndexOptions,
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
-  // Reads what the Notifications tab loaded; never fetches on its own.
+  const wsId = workspace?.id ?? "";
+  const vcsAvailable = useConfigStore((s) => s.vcsIntegrationAvailable);
+  const voiceInputEnabled = useVoiceSettingsStore((s) => s.enabled);
+  const voiceHistoryAvailable = localVoiceAPI()?.history !== undefined;
+  const role: MemberRole | null = options?.role ?? null;
+  const isOwner = role === "owner";
+  const canManageWorkspace = role === "owner" || role === "admin";
+
+  // Reads what the Notifications and Channels tabs loaded; never fetches on its own.
   const { data: notificationPreferences } = useQuery({
-    ...notificationPreferenceOptions(workspace?.id ?? ""),
+    ...notificationPreferenceOptions(wsId),
     enabled: false,
   });
+  const larkCached = useQuery({ ...larkInstallationsOptions(wsId), enabled: false }).data;
+  const slackCached = useQuery({ ...slackInstallationsOptions(wsId), enabled: false }).data;
+  const dingtalkCached = useQuery({ ...dingtalkInstallationsOptions(wsId), enabled: false }).data;
+  const wecomCached = useQuery({ ...wecomInstallationsOptions(wsId), enabled: false }).data;
+  const telegramCached = useQuery({ ...telegramInstallationsOptions(wsId), enabled: false }).data;
+  const weixinCached = useQuery({ ...weixinInstallationsOptions(wsId), enabled: false }).data;
+  const channelConfigured: Record<ChannelIntegration, boolean | undefined> = {
+    lark: larkCached?.configured,
+    slack: slackCached?.configured,
+    dingtalk: dingtalkCached?.configured,
+    wecom: wecomCached?.configured,
+    telegram: telegramCached?.configured,
+    weixin: weixinCached?.configured,
+  };
+  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter(
+    (channel) => canManageWorkspace || channelConfigured[channel] !== false,
+  ).join(",");
+
   const commentsOn =
     notificationPreferenceValue(notificationPreferences?.preferences ?? {}, "comments") !== "muted";
   return useMemo(() => {
     const visible = new Set(pages.map((page) => page.value));
+    const visibleChannels = visibleChannelsKey
+      ? (visibleChannelsKey.split(",") as ChannelIntegration[])
+      : [];
     const rows: SettingsSearchIndexEntry[] = [
       // Personal
       { tab: "profile", anchor: "avatar", title: t(($) => $.account.avatar_label) },
@@ -181,6 +228,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "preferences",
+        anchor: "auto-fold-agent-handoffs",
+        title: t(($) => $.preferences.auto_fold_agent_handoffs.title),
+        description: t(($) => $.preferences.auto_fold_agent_handoffs.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "auto-fold-comments",
         title: t(($) => $.preferences.auto_fold_comments.title),
         description: t(($) => $.preferences.auto_fold_comments.hint),
@@ -284,56 +337,64 @@ export function useSettingsSearchIndex(
         title: t(($) => $.voice_input.enabled.title),
         description: t(($) => $.voice_input.enabled.hint),
       },
-      {
-        tab: "voice-input",
-        anchor: "voice-model",
-        title: t(($) => $.voice_input.model_title),
-        description: t(($) => $.voice_input.model_hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-shortcut",
-        title: t(($) => $.voice_input.shortcut.title),
-        description: t(($) => $.voice_input.shortcut.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-activation",
-        title: t(($) => $.voice_input.activation.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-language",
-        title: t(($) => $.voice_input.language.title),
-        description: t(($) => $.voice_input.language.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-fillers",
-        title: t(($) => $.voice_input.fillers.title),
-        description: t(($) => $.voice_input.fillers.hint),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-vocabulary",
-        title: t(($) => $.voice_input.vocabulary.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-device",
-        title: t(($) => $.voice_input.device.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-test",
-        title: t(($) => $.voice_input.test.title),
-      },
-      {
-        tab: "voice-input",
-        anchor: "voice-history",
-        title: t(($) => $.voice_input.history.title),
-        description: t(($) => $.voice_input.history.description),
-      },
+      ...(voiceInputEnabled
+        ? [
+            {
+              tab: "voice-input",
+              anchor: "voice-model",
+              title: t(($) => $.voice_input.model_title),
+              description: t(($) => $.voice_input.model_hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-shortcut",
+              title: t(($) => $.voice_input.shortcut.title),
+              description: t(($) => $.voice_input.shortcut.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-activation",
+              title: t(($) => $.voice_input.activation.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-language",
+              title: t(($) => $.voice_input.language.title),
+              description: t(($) => $.voice_input.language.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-fillers",
+              title: t(($) => $.voice_input.fillers.title),
+              description: t(($) => $.voice_input.fillers.hint),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-vocabulary",
+              title: t(($) => $.voice_input.vocabulary.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-device",
+              title: t(($) => $.voice_input.device.title),
+            },
+            {
+              tab: "voice-input",
+              anchor: "voice-test",
+              title: t(($) => $.voice_input.test.title),
+            },
+          ]
+        : []),
+      ...(voiceHistoryAvailable
+        ? [
+            {
+              tab: "voice-input",
+              anchor: "voice-history",
+              title: t(($) => $.voice_input.history.title),
+              description: t(($) => $.voice_input.history.description),
+            },
+          ]
+        : []),
       // Workspace
       { tab: "workspace", anchor: "name", title: t(($) => $.workspace.name_label) },
       { tab: "workspace", anchor: "description", title: t(($) => $.workspace.description_label) },
@@ -349,15 +410,23 @@ export function useSettingsSearchIndex(
         anchor: "issue-prefix",
         title: t(($) => $.workspace.issue_prefix_label),
       },
-      {
-        tab: "workspace",
-        anchor: "private-projects",
-        title: t(($) => $.private_projects.title),
-      },
+      ...(isOwner
+        ? [
+            {
+              tab: "workspace",
+              anchor: "private-projects",
+              title: t(($) => $.private_projects.title),
+            },
+          ]
+        : []),
       { tab: "workspace", anchor: "leave", title: t(($) => $.workspace.leave_title) },
-      { tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) },
+      ...(isOwner
+        ? [{ tab: "workspace", anchor: "delete", title: t(($) => $.workspace.delete_title) }]
+        : []),
       { tab: "members", anchor: "invitations", title: t(($) => $.members.pending_label) },
-      { tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) },
+      ...(canManageWorkspace
+        ? [{ tab: "members", anchor: "links", title: t(($) => $.members.share_links_label) }]
+        : []),
       {
         tab: "labels",
         title: t(($) => $.page.tabs.labels),
@@ -375,7 +444,9 @@ export function useSettingsSearchIndex(
       },
       { tab: "code", anchor: "code-hosting", title: t(($) => $.code.hosting_title) },
       { tab: "code", anchor: "github", title: t(($) => $.page.tabs.github) },
-      { tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) },
+      ...(vcsAvailable
+        ? [{ tab: "code", anchor: "vcs", title: t(($) => $.vcs.section_title) }]
+        : []),
       {
         tab: "code",
         anchor: "agent-git-identity",
@@ -414,9 +485,9 @@ export function useSettingsSearchIndex(
         title: t(($) => $.pr_merge_status.label),
         description: t(($) => $.pr_merge_status.description),
       },
-      ...CHANNEL_INTEGRATIONS.map((channel) => ({
+      ...visibleChannels.map((channel) => ({
         tab: "channels",
-        integration: channel,
+        anchor: channel,
         title: t(($) => $[channel].section_title),
         description: t(($) => $[channel].page_description),
       })),
@@ -429,6 +500,12 @@ export function useSettingsSearchIndex(
         tab: "multica-mcp",
         title: t(($) => $.page.tabs.multica_mcp),
         description: t(($) => $.multica_mcp.description),
+      },
+      // Device (desktop only; dropped on web when not in `pages`)
+      {
+        tab: "storage",
+        title: t(($) => $.desktop.storage.title),
+        description: t(($) => $.desktop.storage.description),
       },
     ];
     // Rows without an anchor describe a whole page: fold their copy into the
@@ -447,5 +524,15 @@ export function useSettingsSearchIndex(
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
     ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t, commentsOn]);
+  }, [
+    canManageWorkspace,
+    commentsOn,
+    isOwner,
+    pages,
+    t,
+    vcsAvailable,
+    visibleChannelsKey,
+    voiceHistoryAvailable,
+    voiceInputEnabled,
+  ]);
 }

@@ -1,7 +1,9 @@
 -- name: AddReaction :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 WITH inserted AS (
     INSERT INTO comment_reaction (comment_id, workspace_id, actor_type, actor_id, emoji)
-    VALUES ($1, $2, $3, $4, $5)
+    SELECT $1, $2, $3, $4, $5
+    WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
     ON CONFLICT (comment_id, actor_type, actor_id, emoji) DO NOTHING
     RETURNING *
 ), bumped AS (
@@ -42,6 +44,8 @@ WHERE comment_id = ANY($1::uuid[])
 ORDER BY created_at ASC;
 
 -- name: DeleteCommentReactions :exec
--- Part of the comment delete transaction: reactions go with the comment.
+-- Part of the comment delete transaction: reactions go with the comments it
+-- deleted or tombstoned. It replaces the ON DELETE CASCADE of
+-- comment_reaction.comment_id (MUL-11572).
 DELETE FROM comment_reaction
-WHERE comment_id = @comment_id AND workspace_id = @workspace_id;
+WHERE comment_id = ANY(@comment_ids::uuid[]) AND workspace_id = @workspace_id;

@@ -34,8 +34,9 @@ var issueQuestionAskCmd = &cobra.Command{
 	Long: "Post a question card on an issue. People answer it by choosing options, or by writing their own answer, " +
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
 		"naming each question and the chosen option ids.\n\n" +
-		"A posted question is your reply for the thread: after it succeeds, end your turn. Do not post another comment " +
-		"in that thread, change the issue status, wait for the answer, or continue on a guessed answer.\n\n" +
+		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
+		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
+		"wait for the answer, or continue on a guessed answer.\n\n" +
 		"--file is a UTF-8 JSON file inside the current working directory:\n\n" +
 		"  {\n" +
 		"    \"questions\": [\n" +
@@ -52,13 +53,14 @@ var issueQuestionAskCmd = &cobra.Command{
 		"      }\n" +
 		"    ]\n" +
 		"  }\n\n" +
-		fmt.Sprintf("Rules: 1 to %d questions per card; each has a unique id, a title, type \"single\" (default) or \"multiple\", "+
-			"and %d to %d options with unique ids and labels. Ids use letters, digits, '_', '.' or '-'. "+
+		fmt.Sprintf("Rules: 1 to %d questions per card; each has an id unique on the card, a title, type \"single\" (default) or \"multiple\", "+
+			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). "+
+			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
 			"\"allow_other\" (default true) offers a written answer.\n\n",
-			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions) +
-		"Put any explanation shown above the card in --content-file. Reply under the same --parent your comment would use: " +
-		"a comment-triggered run must ask under its trigger comment.",
+			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen) +
+		"Put any explanation shown above the card in --content-file. Ask under the same --parent your reply in that thread would use: " +
+		"a comment-triggered run asks under its trigger comment, or, when it answers several threads, under the --parent listed for that thread.",
 	Args: exactArgs(1),
 	RunE: runIssueQuestionAsk,
 }
@@ -73,7 +75,7 @@ func init() {
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
 	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory")
 	f.Bool("allow-external-file", false, "Allow --file / --content-file to read a path outside the current working directory (MUL-4252).")
-	f.String("parent", "", "Comment ID to ask under. A comment-triggered agent run must ask under its trigger comment")
+	f.String("parent", "", "Comment ID to ask under. A comment-triggered agent run asks under its trigger comment, or under the --parent listed for the thread when it answers several")
 	f.String("idempotency-key", "", "Key that makes resending this question safe. Inside an agent run the CLI derives one from the run, issue, parent, text and questions")
 	f.String("output", "json", "Output format: table or json")
 }
@@ -157,9 +159,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueRef.Display)
 	}
-	fmt.Fprintln(os.Stderr, "This question is your reply for the thread. End your turn now: the answer starts your next run.")
+	fmt.Fprintln(os.Stderr, questionPostedNextStep)
 	// Agents read stdout; the instruction rides along with the result.
-	result["next_action"] = "end_turn"
+	result["next_action"] = questionNextAction
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -167,6 +169,14 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	}
 	return cli.PrintJSON(os.Stdout, result)
 }
+
+// What the agent does after a card is posted. A run that answers several
+// threads still owes the threads after this one their replies (MUL-11802),
+// so the receipt never says "end your turn now".
+const (
+	questionPostedNextStep = "This question is your reply for its thread. Reply to any remaining threads this run lists, in order, then end your turn: the answer starts your next run."
+	questionNextAction     = "reply_remaining_threads_then_end_turn"
+)
 
 func readQuestionFile(cmd *cobra.Command, path string) (agentquestion.Payload, error) {
 	if err := ensureFileFlagWithinWorkdir(cmd, "file", "questions", path); err != nil {

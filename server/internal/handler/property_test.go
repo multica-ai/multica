@@ -1962,7 +1962,7 @@ func createPropertyTestMember(t *testing.T) string {
 		t.Fatalf("create second member user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(context.Background(), testutil.DeleteUserByEmail, email)
 	})
 	if _, err := testPool.Exec(ctx,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
