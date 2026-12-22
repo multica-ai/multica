@@ -35,6 +35,7 @@ var managedMcpSupport = map[string]bool{
 	"zcode":       true,
 
 	"amp":      false, // refuses to start with a managed set
+	"command":  false, // non-LLM script runner; has no MCP channel
 	"copilot":  false, // has no MCP channel; the set is dropped
 	"deveco":   false, // reads MCP only from DEVECO_CONFIG_CONTENT, not wired yet
 	"droid":    false, // refuses to start with a managed set

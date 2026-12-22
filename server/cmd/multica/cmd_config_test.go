@@ -530,6 +530,7 @@ func TestConfigSetHelpMatchesDaemonStartFlags(t *testing.T) {
 		"disable_auto_update":        "no-auto-update",
 		"auto_update_check_interval": "auto-update-interval",
 		"disable_auto_reload":        "no-auto-reload",
+		"disable_command":            "no-command",
 	}
 	for _, rawKey := range strings.Split(daemonKeysRest[:daemonKeysEnd], ",") {
 		key := strings.TrimSpace(rawKey)

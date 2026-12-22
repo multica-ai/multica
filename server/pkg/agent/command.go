@@ -282,7 +282,7 @@ func (b *commandBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	var terminalObserved atomic.Bool
 
 	waitCh := make(chan error, 1)
-	go func(done chan<- error) { done <- cmd.Wait() }(waitCh)
+	go func(done chan<- error) { done <- waitOwnedProcessLeader(cmd) }(waitCh)
 
 	inputCh := make(chan error, 1)
 	go func(done chan<- error) {
