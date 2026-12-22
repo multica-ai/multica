@@ -82,25 +82,28 @@ func gitEnvWithConfig(extra [][2]string) []string {
 	return env
 }
 
+// localeCategories are the locale variables LC_ALL overrides, except
+// LC_MESSAGES.
+var localeCategories = []string{
+	"LC_ADDRESS", "LC_COLLATE", "LC_CTYPE", "LC_IDENTIFICATION",
+	"LC_MEASUREMENT", "LC_MONETARY", "LC_NAME", "LC_NUMERIC",
+	"LC_PAPER", "LC_TELEPHONE", "LC_TIME",
+}
+
 // withCMessages pins git's messages to untranslated English, because the cache
 // matches git output to decide what to do next. Only LC_MESSAGES changes:
 // checkout hooks, smudge filters and credential helpers inherit this
 // environment, and LC_ALL=C would make them treat UTF-8 content as raw bytes.
 //
-// A non-empty LC_ALL overrides LC_MESSAGES, so it is replaced by an equivalent
-// LANG with no LC_* entries, which gives every other category the same value.
-func withCMessages(base []string) []string {
-	lcAll := os.Getenv("LC_ALL")
-	env := make([]string, 0, len(base)+2)
-	for _, kv := range base {
-		name, _, _ := strings.Cut(kv, "=")
-		if lcAll != "" && (name == "LANG" || strings.HasPrefix(name, "LC_")) {
-			continue
+// A non-empty LC_ALL overrides LC_MESSAGES, so it is emptied, which counts as
+// unset, and its value is given to every other category. Entries are appended
+// rather than replaced: os/exec keeps the last one, ignoring case on Windows.
+func withCMessages(env []string) []string {
+	if lcAll := os.Getenv("LC_ALL"); lcAll != "" {
+		env = append(env, "LC_ALL=", "LANG="+lcAll)
+		for _, name := range localeCategories {
+			env = append(env, name+"="+lcAll)
 		}
-		env = append(env, kv)
-	}
-	if lcAll != "" {
-		env = append(env, "LANG="+lcAll)
 	}
 	return append(env, "LC_MESSAGES=C")
 }

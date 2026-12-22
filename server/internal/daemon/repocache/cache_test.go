@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -3161,24 +3162,55 @@ func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
 
 func TestGitEnvForcesCMessagesOnly(t *testing.T) {
 	tests := []struct {
-		name                 string
-		lcAll, lang, lcCType string
-		wantLang, wantCType  string // wantCType is the effective LC_CTYPE
+		name      string
+		set       map[string]string
+		wantCType string
+		windows   bool // variable names are case-insensitive only on Windows
 	}{
-		{"LC_ALL set", "pt_BR.UTF-8", "en_US.UTF-8", "C", "pt_BR.UTF-8", "pt_BR.UTF-8"},
-		{"LC_ALL empty", "", "zh_CN.UTF-8", "", "zh_CN.UTF-8", "zh_CN.UTF-8"},
-		{"LC_CTYPE set", "", "zh_CN.UTF-8", "en_US.UTF-8", "zh_CN.UTF-8", "en_US.UTF-8"},
+		{
+			name:      "LC_ALL set",
+			set:       map[string]string{"LC_ALL": "pt_BR.UTF-8", "LANG": "en_US.UTF-8", "LC_CTYPE": "C"},
+			wantCType: "pt_BR.UTF-8",
+		},
+		{
+			name:      "LC_ALL empty",
+			set:       map[string]string{"LC_ALL": "", "LANG": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+		},
+		{
+			name:      "LC_CTYPE set",
+			set:       map[string]string{"LANG": "zh_CN.UTF-8", "LC_CTYPE": "en_US.UTF-8"},
+			wantCType: "en_US.UTF-8",
+		},
+		{
+			name:      "mixed-case names",
+			set:       map[string]string{"Lc_All": "zh_CN.UTF-8", "Lc_Ctype": "C", "Lc_Messages": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+			windows:   true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("LC_ALL", tt.lcAll)
-			t.Setenv("LANG", tt.lang)
-			t.Setenv("LC_CTYPE", tt.lcCType)
-			t.Setenv("LC_MESSAGES", "zh_CN.UTF-8")
+			if tt.windows && runtime.GOOS != "windows" {
+				t.Skip("Windows-only")
+			}
+			for _, name := range []string{"LC_ALL", "LANG", "LC_CTYPE", "LC_MESSAGES"} {
+				t.Setenv(name, "") // restores the host value when the test ends
+				os.Unsetenv(name)
+			}
+			t.Setenv("LC_TERMINAL", "keep")
+			for name, value := range tt.set {
+				t.Setenv(name, value)
+			}
 
+			// Environ is what the git process receives, after os/exec has
+			// dropped duplicate names.
 			env := map[string]string{}
-			for _, entry := range gitEnv() {
+			for _, entry := range newGitCommandContext(context.Background(), "version").Environ() {
 				name, value, _ := strings.Cut(entry, "=")
+				if runtime.GOOS == "windows" {
+					name = strings.ToUpper(name)
+				}
 				env[name] = value
 			}
 			// An empty locale variable counts as unset.
@@ -3196,8 +3228,8 @@ func TestGitEnvForcesCMessagesOnly(t *testing.T) {
 			if got := resolve("LC_CTYPE"); got != tt.wantCType {
 				t.Errorf("effective LC_CTYPE = %q, want %q", got, tt.wantCType)
 			}
-			if env["LANG"] != tt.wantLang {
-				t.Errorf("LANG = %q, want %q", env["LANG"], tt.wantLang)
+			if got := env["LC_TERMINAL"]; got != "keep" {
+				t.Errorf("LC_TERMINAL = %q, want it unchanged", got)
 			}
 		})
 	}
