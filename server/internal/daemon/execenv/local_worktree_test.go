@@ -2427,3 +2427,116 @@ func TestIsolatedPrepareKeepsTheReadOnlyBranchDrop(t *testing.T) {
 		t.Error("a turn that changed nothing left its branch behind")
 	}
 }
+
+func TestPrepareLocalWorktreeReuseEnvRoot(t *testing.T) {
+	repo := newTestRepo(t)
+	workspacesRoot := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	firstParams := PrepareParams{
+		WorkspacesRoot:  workspacesRoot,
+		WorkspaceID:     testBranchOwner.WorkspaceID,
+		TaskID:          turnOneTask,
+		IssueIdentifier: "MUL-12301",
+		Provider:        "claude",
+		AgentName:       "J",
+		Task: TaskContextForEnv{
+			IssueID: testBranchOwner.ConversationID,
+			AgentID: testBranchOwner.AgentID,
+		},
+		LocalWorktree: &LocalWorktreeParams{LocalPath: repo},
+	}
+	first, err := Prepare(firstParams, worktreeTestLogger())
+	if err != nil {
+		t.Fatalf("Prepare turn 1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(first.WorkDir, "turn1.txt"), []byte("from turn 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupRuntimeConfig(first.WorkDir, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanupSidecars(first.RootDir); err != nil {
+		t.Fatal(err)
+	}
+	outcome := finalizeOK(t, first.LocalWorktree)
+	first.ReleaseLock()
+	if outcome.Branch != "agent/j/mul-12301" {
+		t.Fatalf("turn 1 branch = %q, want agent/j/mul-12301", outcome.Branch)
+	}
+
+	prov, err := ReadManagedEnvProvenance(first.RootDir)
+	if err != nil {
+		t.Fatalf("ReadManagedEnvProvenance: %v", err)
+	}
+	if prov.LocalWorktreeSource == "" {
+		t.Fatal("expected LocalWorktreeSource in ManagedEnvProvenance for local worktree env")
+	}
+
+	// Reject ReuseEnvRoot without EnvRootPreclaimed or LocalWorktree.
+	if _, err := Prepare(PrepareParams{
+		WorkspacesRoot: workspacesRoot,
+		WorkspaceID:    testBranchOwner.WorkspaceID,
+		TaskID:         turnTwoTask,
+		ReuseEnvRoot:   first.RootDir,
+		LocalWorktree:  &LocalWorktreeParams{LocalPath: repo},
+	}, worktreeTestLogger()); err == nil {
+		t.Fatal("Prepare accepted ReuseEnvRoot without EnvRootPreclaimed")
+	}
+	if _, err := Prepare(PrepareParams{
+		WorkspacesRoot:    workspacesRoot,
+		WorkspaceID:       testBranchOwner.WorkspaceID,
+		TaskID:            turnTwoTask,
+		EnvRootPreclaimed: true,
+		ReuseEnvRoot:      first.RootDir,
+	}, worktreeTestLogger()); err == nil {
+		t.Fatal("Prepare accepted ReuseEnvRoot without LocalWorktree")
+	}
+
+	// Reuse the prior env root across PrepareIsolated and verify the exact same
+	// WorkDir is recreated and turn 1's work continues.
+	second, err := PrepareIsolated(ctx, preparationHelperTestCommand(), PrepareParams{
+		WorkspacesRoot:    workspacesRoot,
+		WorkspaceID:       testBranchOwner.WorkspaceID,
+		TaskID:            turnTwoTask,
+		IssueIdentifier:   "MUL-12301",
+		Provider:          "claude",
+		AgentName:         "J",
+		EnvRootPreclaimed: true,
+		ReuseEnvRoot:      first.RootDir,
+		Task: TaskContextForEnv{
+			IssueID: testBranchOwner.ConversationID,
+			AgentID: testBranchOwner.AgentID,
+		},
+		LocalWorktree: &LocalWorktreeParams{LocalPath: repo},
+	}, worktreeTestLogger())
+	if err != nil {
+		t.Fatalf("PrepareIsolated turn 2: %v", err)
+	}
+	defer second.LocalWorktree.Discard(worktreeTestLogger())
+
+	if second.RootDir != first.RootDir || second.WorkDir != first.WorkDir {
+		t.Fatalf("turn 2 paths = (%q, %q), want (%q, %q)", second.RootDir, second.WorkDir, first.RootDir, first.WorkDir)
+	}
+	if !second.LocalWorktree.Continued || second.LocalWorktree.Branch != outcome.Branch {
+		t.Fatalf("turn 2 worktree = (continued=%v branch=%q), want (true, %q)", second.LocalWorktree.Continued, second.LocalWorktree.Branch, outcome.Branch)
+	}
+	if _, err := os.Stat(filepath.Join(second.WorkDir, "turn1.txt")); err != nil {
+		t.Fatalf("turn 2 missing turn 1 file: %v", err)
+	}
+
+	// Missing ReuseEnvRoot surfaces ErrReuseEnvRootUnavailable across PrepareIsolated.
+	missingRoot := filepath.Join(workspacesRoot, "nonexistent-root")
+	_, err = PrepareIsolated(ctx, preparationHelperTestCommand(), PrepareParams{
+		WorkspacesRoot:    workspacesRoot,
+		WorkspaceID:       testBranchOwner.WorkspaceID,
+		TaskID:            turnTwoTask,
+		EnvRootPreclaimed: true,
+		ReuseEnvRoot:      missingRoot,
+		LocalWorktree:     &LocalWorktreeParams{LocalPath: repo},
+	}, worktreeTestLogger())
+	if !errors.Is(err, ErrReuseEnvRootUnavailable) {
+		t.Fatalf("missing ReuseEnvRoot err = %v, want errors.Is(ErrReuseEnvRootUnavailable)", err)
+	}
+}
