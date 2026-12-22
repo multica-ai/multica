@@ -353,7 +353,7 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 
 	// Quick-create tasks run without MCP servers.
 	if !opts.SkipUserMCP {
-		prepareCodexMcpAuth(codexHome, sharedHome, opts.McpAuthHome, opts.GOOS, logger)
+		prepareCodexMcpAuth(codexHome, sharedHome, opts.McpAuthHome, logger)
 	}
 
 	// Apply trust to the final task config after all managed edits.
@@ -793,17 +793,31 @@ func ensureCodexDirLink(dst, src string) error {
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		return fmt.Errorf("create shared codex dir %s: %w", src, err)
 	}
-	if fi, err := os.Lstat(dst); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			if target, rlErr := os.Readlink(dst); rlErr == nil && sameCodexPath(target, src) {
-				return nil
-			}
-		}
+	if sameCodexDir(dst, src) {
+		return nil
+	}
+	if _, err := os.Lstat(dst); err == nil {
 		if err := os.RemoveAll(dst); err != nil {
 			return fmt.Errorf("remove stale codex path %s: %w", dst, err)
 		}
 	}
-	return createDirLink(src, dst)
+	// Another daemon can have created the same link in the meantime.
+	if err := createDirLink(src, dst); err != nil && !sameCodexDir(dst, src) {
+		return err
+	}
+	return nil
+}
+
+// sameCodexDir reports whether both paths lead to the same directory. It follows
+// links rather than reading them, because a Windows junction is a link without
+// the ModeSymlink bit.
+func sameCodexDir(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
 }
 
 // codexRolloutGlobs returns the glob patterns that match a session's rollout

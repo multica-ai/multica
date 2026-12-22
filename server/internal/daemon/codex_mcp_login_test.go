@@ -62,10 +62,27 @@ func TestCodexMcpLoginNotice(t *testing.T) {
 		t.Fatalf("without a login home the notice should name the server and give no command:\n%s", got)
 	}
 
-	keyring := writeCodexLoginTask(t, "mcp_oauth_credentials_store = \"keyring\"\n"+canva)
-	keyring.GOOS = "windows"
-	if got := keyring.notice("canva"); !strings.Contains(got, `mcp_oauth_credentials_store = "keyring"`) || strings.Contains(got, "mcp login canva") {
-		t.Fatalf("a login that runs cannot use should not be offered:\n%s", got)
+	// Where Codex encrypts logins per home, sharing one is the user's choice and
+	// the notice says what it costs.
+	encrypted := writeCodexLoginTask(t, canva)
+	encrypted.GOOS = "windows"
+	shareCodexCredentials(t, encrypted)
+	got = encrypted.notice("canva")
+	setting := strings.Index(got, "\n    mcp_oauth_credentials_store = \"file\"\n")
+	command := strings.Index(got, encrypted.command("canva"))
+	if setting < 0 || command < setting || !strings.Contains(got, "unencrypted") {
+		t.Fatalf("notice should give the setting, its cost and then the command:\n%s", got)
+	}
+}
+
+func shareCodexCredentials(t *testing.T, l codexMcpLogin) {
+	t.Helper()
+	store := filepath.Join(l.AuthHome, ".credentials.json")
+	if err := os.WriteFile(store, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(store, filepath.Join(l.TaskCodexHome, ".credentials.json")); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -73,7 +90,7 @@ func TestCodexMcpLoginWindowsCommandRestoresCodexHome(t *testing.T) {
 	t.Parallel()
 
 	got := codexMcpLogin{AuthHome: `C:\Users\o'neil\auth`, GOOS: "windows"}.command("canva")
-	want := `$env:CODEX_HOME = 'C:\Users\o''neil\auth'; & 'codex' mcp login 'canva'; Remove-Item Env:CODEX_HOME`
+	want := `$codexHome = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\Users\o''neil\auth'; & 'codex' mcp login 'canva' } finally { $env:CODEX_HOME = $codexHome }`
 	if got != want {
 		t.Fatalf("command = %s\nwant      %s", got, want)
 	}

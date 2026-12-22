@@ -197,9 +197,10 @@ O login passa a valer a partir da próxima execução do agente, que o coleta da
 O local onde o Codex guarda um login OAuth de MCP depende do computador do runtime:
 
 - **Chaveiro do sistema** (macOS, e Linux com um chaveiro): as execuções usam o mesmo login do seu próprio Codex quando o servidor tem o mesmo nome e a mesma URL nos dois. Um único login vale para todos os agentes Codex naquele computador.
-- **Arquivo** (Windows, Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. O arquivo não é criptografado, então quem puder lê-lo pode usar o login; no Windows, o Codex sozinho o criptografaria.
+- **Arquivo** (Linux sem chaveiro ou `mcp_oauth_credentials_store = "file"` na sua configuração do Codex): o Codex vincula o login a um único diretório home do Codex, e cada execução tem o seu. Por isso, o daemon mantém um login por agente Codex em `.codex-mcp-auth/<agent-id>/`, na raiz dos workspaces, e todas as execuções desse agente o compartilham. Um login feito no seu próprio Codex não é aproveitado. O arquivo não é criptografado, então quem puder lê-lo pode usar o login.
+- **Arquivo criptografado** (Windows): o Codex criptografa cada login para um único diretório home do Codex, então as execuções não conseguem usá-lo. Para que elas compartilhem um, defina `mcp_oauth_credentials_store = "file"` no nível raiz do `config.toml` do seu próprio Codex e faça login como descrito abaixo. Os logins passam a ser guardados como descrito em **Arquivo**, sem criptografia. A configuração também vale para o seu próprio Codex, que precisará fazer login de novo nos servidores MCP dele.
 
-Nos dois casos, execuções disparadas por outros membros também usam o login.
+Execuções disparadas por outros membros também usam o login.
 
 Se um servidor da configuração do agente ainda precisar de login, a transcrição da execução informa qual servidor e fornece o comando para executar no computador do runtime, por exemplo:
 
@@ -207,7 +208,7 @@ Se um servidor da configuração do agente ainda precisar de login, a transcriç
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
-O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`. No Windows, `mcp_oauth_credentials_store = "keyring"` impede que as execuções compartilhem um login; remova essa configuração ou defina-a como `"file"`.
+O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`.
 
 ## Limpeza e retenção [#cleanup]
 

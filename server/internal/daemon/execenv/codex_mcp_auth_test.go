@@ -1,11 +1,14 @@
 package execenv
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
@@ -13,23 +16,40 @@ import (
 
 const canvaServerTOML = "[mcp_servers.canva]\nurl = \"https://mcp.canva.com/mcp\"\n"
 
-// codexRewriteCredentials saves the credentials file the way Codex does:
-// O_NOFOLLOW is emulated by refusing links, then truncate and write in place.
-func codexRewriteCredentials(t *testing.T, home, content string) {
+// codexSetCredential saves one login the way Codex does, or removes it when
+// token is empty: it refuses links, rewrites the file in place, and deletes the
+// file instead when no entry is left.
+func codexSetCredential(t *testing.T, home, key, token string) {
 	t.Helper()
 	path := filepath.Join(home, codexMcpCredentialsFile)
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		t.Fatalf("%s must be a regular file for Codex to write it, got %v", path, info.Mode())
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	info, err := os.Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if err := f.Truncate(0); err != nil {
+	if !info.Mode().IsRegular() {
+		t.Fatalf("%s must be a regular file for Codex to write it, got %v", path, info.Mode())
+	}
+	var entries map[string]map[string]any
+	if err := json.Unmarshal([]byte(readCredentials(t, home)), &entries); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(content); err != nil {
+	if token == "" {
+		delete(entries, key)
+	} else {
+		entries[key] = map[string]any{"access_token": token}
+	}
+	if len(entries) == 0 {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// O_TRUNC on the existing file: in place, like Codex.
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -59,18 +79,18 @@ func TestCodexMcpLoginIsSharedByAnAgentsTasks(t *testing.T) {
 	authHome := CodexMcpAuthHome(root, "agent-1")
 
 	first := prepareTestCodexHome(t, root, "task-1", authHome, "linux")
-	if got := readCredentials(t, first); got != "{}" {
-		t.Fatalf("a new agent should start with an empty login file, got %q", got)
+	if got := readCredentials(t, first); got != codexMcpCredentialsSeed {
+		t.Fatalf("a new agent should start without logins, got %q", got)
 	}
 
 	// A login from the login home reaches a task that already exists, a later
 	// task, and survives the first task's cleanup.
-	codexRewriteCredentials(t, authHome, `{"canva|1":{"access_token":"a"}}`)
+	codexSetCredential(t, authHome, "canva|1", "a")
 	if got := readCredentials(t, first); !strings.Contains(got, `"a"`) {
 		t.Fatalf("existing task does not see the login: %s", got)
 	}
 	second := prepareTestCodexHome(t, root, "task-2", authHome, "linux")
-	codexRewriteCredentials(t, second, `{"canva|1":{"access_token":"refreshed"}}`)
+	codexSetCredential(t, second, "canva|1", "refreshed")
 	if err := os.RemoveAll(filepath.Dir(first)); err != nil {
 		t.Fatal(err)
 	}
@@ -81,18 +101,53 @@ func TestCodexMcpLoginIsSharedByAnAgentsTasks(t *testing.T) {
 
 	// Another agent has its own logins.
 	other := prepareTestCodexHome(t, root, "task-4", CodexMcpAuthHome(root, "agent-2"), "linux")
-	if got := readCredentials(t, other); got != "{}" {
+	if got := readCredentials(t, other); got != codexMcpCredentialsSeed {
 		t.Fatalf("another agent sees the login: %s", got)
 	}
 
-	// Codex deletes the file with its last login. A reused task must not bring
-	// the old login back.
-	if err := os.Remove(filepath.Join(authHome, codexMcpCredentialsFile)); err != nil {
-		t.Fatal(err)
+	// Logging out of the last server clears the tokens in every task, including
+	// those nothing prepares again.
+	codexSetCredential(t, authHome, "canva|1", "")
+	for _, home := range []string{authHome, second, third} {
+		if got := readCredentials(t, home); strings.Contains(got, "canva") || strings.Contains(got, "refreshed") {
+			t.Fatalf("%s still holds the logged-out login: %s", home, got)
+		}
 	}
-	prepareTestCodexHome(t, root, "task-2", authHome, "linux")
-	if got := readCredentials(t, second); got != "{}" {
-		t.Fatalf("logout did not reach a reused task: %s", got)
+	codexSetCredential(t, authHome, "canva|1", "again")
+	if got := readCredentials(t, second); !strings.Contains(got, "again") {
+		t.Fatalf("a new login does not reach an existing task: %s", got)
+	}
+}
+
+// The first tasks of an agent can start together and all create its login home.
+func TestCodexMcpAuthConcurrentFirstTasks(t *testing.T) {
+	shared := t.TempDir()
+	t.Setenv("CODEX_HOME", shared)
+	locks := filepath.Join(shared, codexMcpOAuthLocksDir)
+	root := t.TempDir()
+	for round := range 50 {
+		authHome := CodexMcpAuthHome(root, fmt.Sprintf("agent-%d", round))
+		errs := make([]error, 4)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range errs {
+			home := filepath.Join(root, fmt.Sprintf("task-%d-%d", round, i))
+			if err := os.MkdirAll(home, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			wg.Go(func() {
+				<-start
+				errs[i] = linkCodexMcpCredentials(home, authHome, locks)
+				if errs[i] == nil && !codexMcpCredentialsLinked(home, authHome) {
+					errs[i] = errors.New("credentials not linked")
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
 	}
 }
 
@@ -128,46 +183,64 @@ func TestCodexMcpRefreshLocksAreShared(t *testing.T) {
 	}
 }
 
-func TestCodexMcpFileStoreReplacesOnlyThePerHomeStore(t *testing.T) {
+// Giving up Codex's encryption is the user's choice: the daemon leaves the
+// store alone and only says when it has to change for runs to share a login.
+func TestCodexMcpLoginNeedsOptInWhereCodexEncryptsPerHome(t *testing.T) {
 	cases := []struct {
-		name, goos, config, want string
+		name, goos, config string
+		optIn              bool
 	}{
-		{"windows default", "windows", canvaServerTOML, "file"},
-		{"windows explicit auto", "windows", "model = \"m\"\nmcp_oauth_credentials_store = \"auto\"\n" + canvaServerTOML, "file"},
-		{"windows without a config", "windows", "", "file"},
-		{"windows keyring is the user's choice", "windows", "mcp_oauth_credentials_store = \"keyring\"\n", "keyring"},
-		{"windows with encrypted storage off", "windows", "[features]\nsecret_auth_storage = false\n", ""},
-		{"macos default", "darwin", canvaServerTOML, ""},
-		{"linux default", "linux", canvaServerTOML, ""},
-		{"macos with encrypted storage on", "darwin", "[features]\nsecret_auth_storage = true\n", "file"},
+		{"windows default", "windows", "", true},
+		{"windows auto", "windows", "mcp_oauth_credentials_store = \"auto\"\n", true},
+		{"windows quoted auto", "windows", "\"mcp_oauth_credentials_store\" = \"auto\"\n", true},
+		{"windows keyring", "windows", "mcp_oauth_credentials_store = \"keyring\"\n", true},
+		{"windows file", "windows", "mcp_oauth_credentials_store = \"file\"\n", false},
+		{"windows with encrypted storage off", "windows", "features.secret_auth_storage = false\n", false},
+		{"macos default", "darwin", "", false},
+		{"linux default", "linux", "", false},
+		{"macos with encrypted storage on", "darwin", "features.secret_auth_storage = true\n", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			shared := t.TempDir()
 			t.Setenv("CODEX_HOME", shared)
-			if tc.config != "" {
-				if err := os.WriteFile(filepath.Join(shared, "config.toml"), []byte(tc.config), 0o600); err != nil {
+			userConfig := filepath.Join(shared, "config.toml")
+			if err := os.WriteFile(userConfig, []byte(tc.config+canvaServerTOML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store := func(path string) string {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil {
 					t.Fatal(err)
 				}
+				var cfg codexMcpOAuthConfig
+				if err := toml.Unmarshal(data, &cfg); err != nil {
+					t.Fatalf("invalid config: %v\n%s", err, data)
+				}
+				return cfg.Store
 			}
 			root := t.TempDir()
-			// Twice: the second run reuses the home.
-			prepareTestCodexHome(t, root, "task", CodexMcpAuthHome(root, "a"), tc.goos)
-			home := prepareTestCodexHome(t, root, "task", CodexMcpAuthHome(root, "a"), tc.goos)
+			authHome := CodexMcpAuthHome(root, "a")
+			home := prepareTestCodexHome(t, root, "task", authHome, tc.goos)
+			chosen := store(userConfig)
+			if got := store(filepath.Join(home, "config.toml")); got != chosen {
+				t.Fatalf("task store = %q, want the user's %q", got, chosen)
+			}
 
-			data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+			optInConfig, err := PrepareCodexMcpLogin(home, authHome, "canva", tc.goos)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got codexMcpOAuthConfig
-			if err := toml.Unmarshal(data, &got); err != nil {
-				t.Fatalf("invalid config: %v\n%s", err, data)
+			wantConfig, wantStore := "", chosen
+			if tc.optIn {
+				wantConfig, wantStore = userConfig, "file"
 			}
-			if got.Store != tc.want {
-				t.Fatalf("store = %q, want %q\n%s", got.Store, tc.want, data)
+			if optInConfig != wantConfig {
+				t.Fatalf("opt-in config = %q, want %q", optInConfig, wantConfig)
 			}
-			if source, _ := os.ReadFile(filepath.Join(shared, "config.toml")); string(source) != tc.config {
-				t.Fatalf("the user's own config changed:\n%s", source)
+			if got := store(filepath.Join(authHome, "config.toml")); got != wantStore {
+				t.Fatalf("login store = %q, want %q", got, wantStore)
 			}
 		})
 	}
@@ -211,7 +284,7 @@ env = { KEY = "stdio-secret" }
 `)
 
 	for _, name := range []string{"canva", "figma"} {
-		if err := PrepareCodexMcpLogin(home, authHome, name, "windows"); err != nil {
+		if _, err := PrepareCodexMcpLogin(home, authHome, name, "windows"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,7 +309,7 @@ env = { KEY = "stdio-secret" }
 	}
 
 	for _, name := range []string{"plugin-server", "header", "token", "local"} {
-		if err := PrepareCodexMcpLogin(home, authHome, name, "windows"); !errors.Is(err, ErrCodexMcpServerNotConfigured) {
+		if _, err := PrepareCodexMcpLogin(home, authHome, name, "windows"); !errors.Is(err, ErrCodexMcpServerNotConfigured) {
 			t.Fatalf("%s: err = %v, want ErrCodexMcpServerNotConfigured", name, err)
 		}
 	}
@@ -245,17 +318,7 @@ env = { KEY = "stdio-secret" }
 	if err := os.Remove(filepath.Join(home, codexMcpCredentialsFile)); err != nil {
 		t.Fatal(err)
 	}
-	if err := PrepareCodexMcpLogin(home, authHome, "canva", "windows"); err == nil {
+	if _, err := PrepareCodexMcpLogin(home, authHome, "canva", "windows"); err == nil {
 		t.Fatal("want an error when the task does not share the agent's credentials")
-	}
-
-	if err := os.WriteFile(config, []byte("mcp_oauth_credentials_store = \"keyring\"\n"+canvaServerTOML), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := PrepareCodexMcpLogin(home, authHome, "canva", "windows"); !errors.Is(err, ErrCodexMcpLoginNotShareable) {
-		t.Fatalf("windows keyring: err = %v, want ErrCodexMcpLoginNotShareable", err)
-	}
-	if err := PrepareCodexMcpLogin(home, authHome, "canva", "darwin"); err != nil {
-		t.Fatalf("the macOS keychain is shared across homes: %v", err)
 	}
 }

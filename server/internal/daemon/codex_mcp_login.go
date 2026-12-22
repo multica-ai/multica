@@ -31,21 +31,24 @@ func (l codexMcpLogin) notice(server string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Codex MCP login needed: %s. Its tools are unavailable to this agent until someone logs in on %s. ", server, machine)
 
-	err := execenv.PrepareCodexMcpLogin(l.TaskCodexHome, l.AuthHome, server, l.GOOS)
+	optInConfig, err := execenv.PrepareCodexMcpLogin(l.TaskCodexHome, l.AuthHome, server, l.GOOS)
 	switch {
 	case errors.Is(err, execenv.ErrCodexMcpServerNotConfigured):
 		// A Codex plugin's own server, or one with a static token: this login
 		// would not help. The daemon log has the failure.
 		return ""
-	case errors.Is(err, execenv.ErrCodexMcpLoginNotShareable):
-		b.WriteString("Codex's config.toml there sets `mcp_oauth_credentials_store = \"keyring\"`, which on that machine ties each login to a single Codex home, so runs cannot use it. Remove that setting or change it to \"file\", then run the agent again.")
-		return b.String()
 	case err != nil:
 		l.Log.Warn("codex mcp login unavailable", "server", server, "error", err)
 		b.WriteString("Multica could not set up a login for the agent's runs to share; the daemon log on that machine has the reason.")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "Run this there:\n\n    %s\n\nIf that machine has no browser, add `--no-browser`. The login is saved on that machine and the agent's next runs use it; the current run does not pick it up.", l.command(server))
+	if optInConfig != "" {
+		// The user's call, not the daemon's: it gives up Codex's encryption.
+		fmt.Fprintf(&b, "Codex encrypts MCP logins on that machine in a way that ties each one to a single Codex home, so runs cannot share them. To let them, first set this at the top level of `%s`:\n\n    mcp_oauth_credentials_store = \"file\"\n\nCodex then keeps MCP logins there unencrypted: anyone who can read its files can use them. This includes your own Codex, which will need to log in to its MCP servers again.\n\nThen run", optInConfig)
+	} else {
+		b.WriteString("Run")
+	}
+	fmt.Fprintf(&b, " this there:\n\n    %s\n\nIf that machine has no browser, add `--no-browser`. The login is saved on that machine and the agent's next runs use it; the current run does not pick it up.", l.command(server))
 	return b.String()
 }
 
@@ -55,9 +58,10 @@ func (l codexMcpLogin) command(server string) string {
 		exe = "codex"
 	}
 	if l.GOOS == "windows" {
-		// Unset it afterwards: a CODEX_HOME left in the session would redirect
-		// the user's own Codex.
-		return fmt.Sprintf("$env:CODEX_HOME = %s; & %s mcp login %s; Remove-Item Env:CODEX_HOME",
+		// PowerShell has no per-command environment, and a CODEX_HOME left in
+		// the session would redirect the user's own Codex. Assigning $null, the
+		// value of an unset variable, unsets it again.
+		return fmt.Sprintf("$codexHome = $env:CODEX_HOME; try { $env:CODEX_HOME = %s; & %s mcp login %s } finally { $env:CODEX_HOME = $codexHome }",
 			powerShellLiteral(l.AuthHome), powerShellLiteral(exe), powerShellLiteral(server))
 	}
 	return fmt.Sprintf("CODEX_HOME=%s %s mcp login %s",

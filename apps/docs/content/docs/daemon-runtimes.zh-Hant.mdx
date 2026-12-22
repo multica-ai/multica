@@ -198,9 +198,10 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 Codex 把 MCP 的 OAuth 登入存在哪裡，取決於執行環境所在電腦：
 
 - **系統鑰匙圈**（macOS，以及有鑰匙圈服務的 Linux）：只要服務的名稱和 URL 與你自己 Codex 裡的一致，執行就會使用同一份登入。登入一次，這台電腦上的所有 Codex AI 代理都能使用。
-- **檔案**（Windows、沒有鑰匙圈服務的 Linux，或在 Codex 設定裡設了 `mcp_oauth_credentials_store = "file"`）：Codex 把登入綁定在一個 Codex 主目錄上，而每次執行都有自己的主目錄。因此 daemon 會在工作區根目錄的 `.codex-mcp-auth/<agent-id>/` 下為每個 Codex AI 代理保留一份登入，由它的所有執行共用。你在自己 Codex 裡完成的登入不會帶過來。這個檔案沒有加密，能讀取它的人都能使用這份登入；在 Windows 上，Codex 自己預設會加密。
+- **檔案**（沒有鑰匙圈服務的 Linux，或在 Codex 設定裡設了 `mcp_oauth_credentials_store = "file"`）：Codex 把登入綁定在一個 Codex 主目錄上，而每次執行都有自己的主目錄。因此 daemon 會在工作區根目錄的 `.codex-mcp-auth/<agent-id>/` 下為每個 Codex AI 代理保留一份登入，由它的所有執行共用。你在自己 Codex 裡完成的登入不會帶過來。這個檔案沒有加密，能讀取它的人都能使用這份登入。
+- **加密檔案**（Windows）：Codex 加密的登入只能在一個 Codex 主目錄裡使用，所以執行無法使用。要讓執行共用登入，請在你自己 Codex 的 `config.toml` 最外層設定 `mcp_oauth_credentials_store = "file"`，再按下文登入。之後登入按上面「檔案」的方式儲存，不再加密。這項設定對你自己的 Codex 同樣生效，它的 MCP 服務需要重新登入。
 
-兩種情況下，其他成員觸發的執行也會使用這份登入。
+其他成員觸發的執行也會使用這份登入。
 
 如果 AI 代理設定裡的某個服務仍需登入，執行紀錄裡會寫明是哪個服務，並提供要在執行環境所在電腦上執行的指令，例如：
 
@@ -208,7 +209,7 @@ Codex 把 MCP 的 OAuth 登入存在哪裡，取決於執行環境所在電腦�
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
-登入從這個 AI 代理的下一次執行開始生效，目前這次執行用不上。電腦上沒有瀏覽器時，加上 `--no-browser`。要登出，把同一條指令裡的 `login` 換成 `logout`。在 Windows 上，`mcp_oauth_credentials_store = "keyring"` 會讓執行無法共用登入，請刪掉這項設定或改成 `"file"`。
+登入從這個 AI 代理的下一次執行開始生效，目前這次執行用不上。電腦上沒有瀏覽器時，加上 `--no-browser`。要登出，把同一條指令裡的 `login` 換成 `logout`。
 
 ## 清理與保留 [#cleanup]
 

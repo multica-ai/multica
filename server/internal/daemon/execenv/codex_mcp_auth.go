@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -24,7 +23,8 @@ import (
 //   - Where there is no keyring, logins live in CODEX_HOME/.credentials.json,
 //     which a new task home does not have.
 //   - On Windows they live in CODEX_HOME/secrets, encrypted with a key derived
-//     from the CODEX_HOME path, so sharing the file would not help either.
+//     from the CODEX_HOME path, so sharing the file would not help either. Runs
+//     share a login there only once the user selects the unencrypted file store.
 //
 // The locks that serialize token refreshes are in CODEX_HOME too, so tasks
 // sharing one login, whichever store holds it, spend the same single-use
@@ -33,6 +33,10 @@ import (
 // Tasks therefore share one credentials file per agent and one lock directory
 // per machine. Codex opens the credentials file with O_NOFOLLOW and rewrites it
 // in place, which rules out a symlink and makes a hard link work.
+//
+// The file always holds a placeholder entry. Codex deletes the file when its
+// last entry goes, which would leave the logged-out tokens readable through the
+// links of existing tasks; with an entry left it rewrites the file they share.
 const (
 	// codexMcpAuthRoot holds one Codex home per agent for MCP logins. It lives
 	// under WorkspacesRoot, on the same volume as the task homes, so they can
@@ -40,17 +44,15 @@ const (
 	codexMcpAuthRoot        = ".codex-mcp-auth"
 	codexMcpCredentialsFile = ".credentials.json"
 	codexMcpOAuthLocksDir   = "mcp-oauth-locks"
+	// codexMcpCredentialsSeed has the fields Codex requires of an entry. Its
+	// empty URL matches no server.
+	codexMcpCredentialsSeed = `{"multica-placeholder":{"server_name":"multica-placeholder","server_url":"","client_id":"","access_token":""}}`
 )
 
-var (
-	// ErrCodexMcpServerNotConfigured means the task's config.toml has no server
-	// of that name an OAuth login applies to: a Codex plugin brought it, or it
-	// authenticates with a static token.
-	ErrCodexMcpServerNotConfigured = errors.New("no MCP server of that name takes a login in the task's Codex config")
-	// ErrCodexMcpLoginNotShareable means the user pinned the keyring store on a
-	// machine where Codex ties keyring logins to one CODEX_HOME.
-	ErrCodexMcpLoginNotShareable = errors.New(`mcp_oauth_credentials_store = "keyring" ties MCP logins to one CODEX_HOME`)
-)
+// ErrCodexMcpServerNotConfigured means the task's config.toml has no server of
+// that name an OAuth login applies to: a Codex plugin brought it, or it
+// authenticates with a static token.
+var ErrCodexMcpServerNotConfigured = errors.New("no MCP server of that name takes a login in the task's Codex config")
 
 // CodexMcpAuthHome returns the agent's Codex home for MCP logins on this
 // machine, or "" when there is no agent to key on.
@@ -71,9 +73,12 @@ type codexMcpOAuthConfig struct {
 	} `toml:"features"`
 }
 
-// encryptsPerHome reports whether Codex's keyring store is the encrypted file
-// tied to one CODEX_HOME rather than the OS keyring itself.
+// encryptsPerHome reports whether Codex keeps logins in the encrypted store tied
+// to one CODEX_HOME rather than in the OS keyring itself or the plain file.
 func (c codexMcpOAuthConfig) encryptsPerHome(goos string) bool {
+	if c.Store == "file" {
+		return false
+	}
 	if c.Features.SecretAuthStorage != nil {
 		return *c.Features.SecretAuthStorage
 	}
@@ -82,7 +87,7 @@ func (c codexMcpOAuthConfig) encryptsPerHome(goos string) bool {
 
 // prepareCodexMcpAuth joins a task's Codex home to the agent's MCP logins and
 // to the machine's refresh locks. Failures leave the logins task-local.
-func prepareCodexMcpAuth(codexHome, sharedHome, authHome, goos string, logger *slog.Logger) {
+func prepareCodexMcpAuth(codexHome, sharedHome, authHome string, logger *slog.Logger) {
 	locks := filepath.Join(sharedHome, codexMcpOAuthLocksDir)
 	if err := ensureCodexDirLink(filepath.Join(codexHome, codexMcpOAuthLocksDir), locks); err != nil {
 		logger.Warn("execenv: share codex mcp refresh locks failed; concurrent runs may sign each other out", "error", err)
@@ -92,14 +97,16 @@ func prepareCodexMcpAuth(codexHome, sharedHome, authHome, goos string, logger *s
 	}
 	if err := linkCodexMcpCredentials(codexHome, authHome, locks); err != nil {
 		logger.Warn("execenv: share codex mcp logins failed; MCP logins stay task-local", "auth_home", authHome, "error", err)
-		return
-	}
-	if err := ensureCodexMcpFileStore(filepath.Join(codexHome, "config.toml"), goos); err != nil {
-		logger.Warn("execenv: select codex mcp file store failed; MCP logins stay task-local", "error", err)
 	}
 }
 
+// codexMcpAuthMu serializes changes to the login homes between this daemon's
+// tasks: an agent's first tasks can start together and all create its home.
+var codexMcpAuthMu sync.Mutex
+
 func linkCodexMcpCredentials(codexHome, authHome, locks string) error {
+	codexMcpAuthMu.Lock()
+	defer codexMcpAuthMu.Unlock()
 	if err := os.MkdirAll(authHome, 0o700); err != nil {
 		return fmt.Errorf("create codex mcp auth home: %w", err)
 	}
@@ -123,10 +130,8 @@ func linkCodexMcpCredentials(codexHome, authHome, locks string) error {
 	return nil
 }
 
-// ensureCodexMcpCredentials creates an empty credentials file. Codex deletes
-// the file with its last login, so a logout starts a new one here and the next
-// run drops its link to the old one. The file appears with its content in
-// place: Codex fails to parse an empty one.
+// ensureCodexMcpCredentials creates a credentials file without logins. It
+// appears with its content in place: Codex fails to parse an empty one.
 func ensureCodexMcpCredentials(store string) error {
 	if _, err := os.Lstat(store); err == nil {
 		return nil
@@ -136,7 +141,7 @@ func ensureCodexMcpCredentials(store string) error {
 		return fmt.Errorf("create codex mcp credentials: %w", err)
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.WriteString("{}")
+	_, err = tmp.WriteString(codexMcpCredentialsSeed)
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
@@ -158,72 +163,47 @@ func codexMcpCredentialsLinked(codexHome, authHome string) bool {
 	return err == nil && os.SameFile(task, store)
 }
 
-var codexMcpOAuthStoreLineRe = regexp.MustCompile(`(?m)^[ \t]*mcp_oauth_credentials_store[ \t]*=.*(?:\n|\z)`)
-
-// ensureCodexMcpFileStore moves a task off Codex's per-home encrypted store,
-// which no other home can read, onto the credentials file it shares with the
-// agent's other tasks. A store the user chose is left alone.
-func ensureCodexMcpFileStore(configPath, goos string) error {
-	data, err := os.ReadFile(configPath)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("read config.toml: %w", err)
-	}
-	var cfg codexMcpOAuthConfig
-	if err := toml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("parse config.toml: %w", err)
-	}
-	if (cfg.Store != "" && cfg.Store != "auto") || !cfg.encryptsPerHome(goos) {
-		return nil
-	}
-	const setting = "# Set by the Multica daemon: Codex's encrypted MCP login store is tied to one CODEX_HOME.\n" +
-		"mcp_oauth_credentials_store = \"file\"\n"
-	updated := setting + codexMcpOAuthStoreLineRe.ReplaceAllString(string(data), "")
-	if err := os.WriteFile(configPath, []byte(updated), 0o600); err != nil {
-		return fmt.Errorf("write config.toml: %w", err)
-	}
-	return nil
-}
-
-// codexMcpLoginConfigMu serializes the read-modify-write of a login home's
-// config.toml between concurrent runs of one agent.
-var codexMcpLoginConfigMu sync.Mutex
-
 // PrepareCodexMcpLogin makes authHome a Codex home from which `codex mcp login
 // <server>` saves a login the agent's runs read. A task's own home is no place
 // to log in from: it is removed with the task. Only the servers a run asked a
 // login for are carried over: the task's other servers can hold credentials
 // that must not outlive it, such as the token in a session proxy URL.
-func PrepareCodexMcpLogin(codexHome, authHome, server, goos string) error {
+//
+// Where Codex encrypts logins per CODEX_HOME, runs read the login only once the
+// user selects the unencrypted file store. optInConfig is then the config.toml
+// to select it in, and is empty when nothing has to change.
+func PrepareCodexMcpLogin(codexHome, authHome, server, goos string) (optInConfig string, err error) {
 	data, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
 	if err != nil {
-		return fmt.Errorf("read codex config: %w", err)
+		return "", fmt.Errorf("read codex config: %w", err)
 	}
 	var task map[string]any
 	if err := toml.Unmarshal(data, &task); err != nil {
-		return fmt.Errorf("parse codex config: %w", err)
+		return "", fmt.Errorf("parse codex config: %w", err)
 	}
 	var oauth codexMcpOAuthConfig
 	if err := toml.Unmarshal(data, &oauth); err != nil {
-		return fmt.Errorf("parse codex config: %w", err)
+		return "", fmt.Errorf("parse codex config: %w", err)
 	}
 
 	all, _ := task["mcp_servers"].(map[string]any)
 	serverConfig, _ := all[server].(map[string]any)
 	if !codexMcpServerTakesLogin(serverConfig) {
-		return ErrCodexMcpServerNotConfigured
+		return "", ErrCodexMcpServerNotConfigured
 	}
 	if authHome == "" {
-		return errors.New("no codex mcp auth home for this agent")
+		return "", errors.New("no codex mcp auth home for this agent")
 	}
-	if oauth.Store == "keyring" && oauth.encryptsPerHome(goos) {
-		return ErrCodexMcpLoginNotShareable
+	store := task["mcp_oauth_credentials_store"]
+	if oauth.encryptsPerHome(goos) {
+		optInConfig, store = filepath.Join(resolveSharedCodexHome(), "config.toml"), "file"
 	}
-	if oauth.Store == "file" && !codexMcpCredentialsLinked(codexHome, authHome) {
-		return errors.New("the task does not share the agent's codex mcp credentials")
+	if store == "file" && !codexMcpCredentialsLinked(codexHome, authHome) {
+		return "", errors.New("the task does not share the agent's codex mcp credentials")
 	}
 
-	codexMcpLoginConfigMu.Lock()
-	defer codexMcpLoginConfigMu.Unlock()
+	codexMcpAuthMu.Lock()
+	defer codexMcpAuthMu.Unlock()
 	loginConfig := filepath.Join(authHome, "config.toml")
 	// Keep the servers of earlier notices, whose commands are still valid. An
 	// unreadable file is simply replaced.
@@ -238,7 +218,10 @@ func PrepareCodexMcpLogin(codexHome, authHome, server, goos string) error {
 	servers[server] = serverConfig
 
 	login := map[string]any{"mcp_servers": servers}
-	for _, key := range []string{"mcp_oauth_credentials_store", "mcp_oauth_callback_port", "mcp_oauth_callback_url"} {
+	if store != nil {
+		login["mcp_oauth_credentials_store"] = store
+	}
+	for _, key := range []string{"mcp_oauth_callback_port", "mcp_oauth_callback_url"} {
 		if v, ok := task[key]; ok {
 			login[key] = v
 		}
@@ -248,9 +231,9 @@ func PrepareCodexMcpLogin(codexHome, authHome, server, goos string) error {
 	}
 	out, err := toml.Marshal(login)
 	if err != nil {
-		return fmt.Errorf("render codex mcp login config: %w", err)
+		return "", fmt.Errorf("render codex mcp login config: %w", err)
 	}
-	return writeFileAtomic(loginConfig, out, 0o600)
+	return optInConfig, writeFileAtomic(loginConfig, out, 0o600)
 }
 
 // codexMcpServerTakesLogin reports whether Codex would use an OAuth login for a

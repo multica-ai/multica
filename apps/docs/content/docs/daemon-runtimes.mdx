@@ -197,9 +197,10 @@ The login applies from the agent's next run, which collects it from the login fo
 Where Codex keeps an MCP OAuth login depends on the runtime's computer:
 
 - **System keychain** (macOS, and Linux with a keyring): runs use the same login as your own Codex when the server has the same name and URL in both. One login covers every Codex agent on that computer.
-- **File** (Windows, Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is not encrypted, so anyone who can read it can use the login; on Windows, Codex on its own would encrypt it.
+- **File** (Linux without a keyring, or `mcp_oauth_credentials_store = "file"` in your Codex configuration): Codex ties the login to one Codex home, and every run has its own. The daemon therefore keeps one login per Codex agent in `.codex-mcp-auth/<agent-id>/` in the workspaces root, and all of that agent's runs share it. A login made in your own Codex does not carry over. The file is not encrypted, so anyone who can read it can use the login.
+- **Encrypted file** (Windows): Codex encrypts each login for a single Codex home, so runs cannot use it. To let them share one, set `mcp_oauth_credentials_store = "file"` at the top level of your own Codex `config.toml` and log in as described below. Logins are then kept as described under **File**, without encryption. The setting also applies to your own Codex, which will need to log in to its MCP servers again.
 
-Either way, runs that other members trigger use the login too.
+Runs that other members trigger use the login too.
 
 If a server in the agent's configuration still needs a login, the run's transcript says which one and gives the command to run on the runtime's computer, for example:
 
@@ -207,7 +208,7 @@ If a server in the agent's configuration still needs a login, the run's transcri
 CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
-The login applies from the agent's next run; the current run does not pick it up. Add `--no-browser` on a computer without a browser. To log out, run the same command with `logout` instead of `login`. On Windows, `mcp_oauth_credentials_store = "keyring"` prevents runs from sharing a login; remove it or set it to `"file"`.
+The login applies from the agent's next run; the current run does not pick it up. Add `--no-browser` on a computer without a browser. To log out, run the same command with `logout` instead of `login`.
 
 ## Cleanup and retention [#cleanup]
 
