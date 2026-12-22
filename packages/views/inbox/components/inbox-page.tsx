@@ -1137,6 +1137,11 @@ export function InboxPage() {
     />
   );
 
+  const v1MotionScopeKey = useMemo(
+    () => `${wsId}:${JSON.stringify(effectiveFilters)}`,
+    [wsId, effectiveFilters],
+  );
+
   const list = isSnoozedView ? (
     snoozed.load === "failed" ? (
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -1187,6 +1192,8 @@ export function InboxPage() {
           onSelectIssue={openFromList}
           onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
+          isHydrating={v1WorkingLoading}
+          motionScopeKey={v1MotionScopeKey}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)
@@ -1687,7 +1694,13 @@ export function InboxPage() {
         <InboxEmptyState
           wsId={wsId}
           tab={tab}
-          visibleCount={isSnoozedView ? snoozed.rows.length : visibleItems.length}
+          visibleCount={
+            isSnoozedView
+              ? snoozed.rows.length
+              : v1LiveSplit
+                ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+                : visibleItems.length
+          }
           totalActiveCount={items.length}
           hasActiveFilters={hasActiveFilters}
           inboxZeroRises={inboxZeroRises}

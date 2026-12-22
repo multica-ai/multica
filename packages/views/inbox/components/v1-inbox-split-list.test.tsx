@@ -51,16 +51,33 @@ vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
     onSelect,
+    emptyLabel,
+    emptyAction,
+    emptyContent,
     virtuosoRef,
   }: {
     items: InboxItem[];
     onSelect: (item: InboxItem) => void;
+    emptyLabel?: string;
+    emptyAction?: ReactNode;
+    emptyContent?: ReactNode;
     virtuosoRef?: RefObject<VirtuosoHandle | null>;
   }) => {
     if (virtuosoRef) {
       (virtuosoRef as { current: VirtuosoHandle | null }).current = {
         scrollIntoView: virtuosoScrollIntoView,
       } as unknown as VirtuosoHandle;
+    }
+    if (items.length === 0 && emptyContent) {
+      return <div data-testid="mock-needs-me-list">{emptyContent}</div>;
+    }
+    if (items.length === 0 && (emptyLabel || emptyAction)) {
+      return (
+        <div data-testid="mock-needs-me-list">
+          {emptyLabel && <p>{emptyLabel}</p>}
+          {emptyAction}
+        </div>
+      );
     }
     return (
       <div data-testid="mock-needs-me-list">
@@ -441,10 +458,66 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
-  it("hides the Working shelf when there are no active working entries", () => {
+  it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "issue",
+        key: "iss-queued",
+        issueId: "iss-queued",
+        agentId: "agent-1",
+        status: "running",
+        createdAt: "2026-12-22T01:00:00Z",
+        issueTitle: "Background task",
+        issueIdentifier: "DEV-5",
+      },
+    ];
+
+    const { container, rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+    const workingPresence = container.querySelector('[data-slot="v1-inbox-working-presence"]') as HTMLElement;
+    expect(needsMePane.className).toContain("flex-1");
+    expect(workingPresence.className).toContain("shrink-0");
+    expect(workingPresence.className).not.toContain("flex-1");
+    expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
+    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+
+    // Explicit running-only filter hides Needs me and lets Working fill the list.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          workingOnlyFilter
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-needs-me"]')).toBeNull();
+    const filteredWorking = container.querySelector('[data-slot="v1-inbox-working-presence"]') as HTMLElement;
+    expect(filteredWorking.className).toContain("flex-1");
+  });
+
+  it("hides the Working shelf when there are no active working entries without unmounting the split shell", () => {
     const needsMe = [makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" })];
 
-    render(
+    const { container } = render(
       wrap(
         <V1InboxSplitList
           wsId="ws-1"
@@ -458,7 +531,256 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
+    expect(container.querySelector('[data-slot="v1-inbox-split-list"]')).not.toBeNull();
     expect(screen.getByText("Needs review")).toBeTruthy();
     expect(screen.queryByText("Working")).toBeNull();
+  });
+
+  it("unmounts all exiting Working rows cleanly on a burst clear without leaving stuck presence nodes", async () => {
+    const workingEntries: V1InboxWorkingEntry[] = Array.from({ length: 7 }, (_, idx) => ({
+      kind: "inbox",
+      key: `iss-${idx + 1}`,
+      issueId: `iss-${idx + 1}`,
+      item: makeItem({ id: `wk-${idx + 1}`, issue_id: `iss-${idx + 1}`, title: `Task ${idx + 1}` }),
+    }));
+
+    const { rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(screen.getByTestId("working-row-wk-1")).toBeTruthy();
+    expect(screen.getByTestId("working-row-wk-7")).toBeTruthy();
+
+    // Clearing >5 items in one snapshot hits the burst guard (allowExit=false).
+    // Every exiting row must still unmount cleanly via useEffect safeToRemove.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[]}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("working-row-wk-1")).toBeNull();
+      expect(screen.queryByTestId("working-row-wk-7")).toBeNull();
+      expect(screen.queryByText("Working")).toBeNull();
+    });
+  });
+
+  it("preserves emptyLabel and Clear filters action when running-only filter matches zero rows", () => {
+    const onClear = vi.fn();
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[]}
+          selectedKey=""
+          workingOnlyFilter
+          emptyLabel="No notifications match your filters"
+          emptyAction={
+            <button type="button" onClick={onClear}>
+              Clear filters
+            </button>
+          }
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(screen.getByText("No notifications match your filters")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Working collapsed when the currently selected Needs me issue moves into Working, while deep-link hydration still expands", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingCollapsed: true });
+    const needsMeItem = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Active triage" });
+    const existingWorking: V1InboxWorkingEntry = {
+      kind: "issue",
+      key: "iss-2",
+      issueId: "iss-2",
+      agentId: "agent-1",
+      status: "running",
+      createdAt: "2026-12-22T01:00:00Z",
+      issueTitle: "Already working",
+      issueIdentifier: "DEV-2",
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[needsMeItem]}
+          workingEntries={[existingWorking]}
+          selectedKey="iss-1"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    const toggle = screen.getByRole("button", { name: /Working/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    // The already-selected issue iss-1 moves from Needs me into Working:
+    // the collapsed shelf must NOT pop open and interrupt the user.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[
+            { kind: "inbox", key: "iss-1", issueId: "iss-1", item: needsMeItem },
+            existingWorking,
+          ]}
+          selectedKey="iss-1"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+
+    // Switching selection explicitly to another Working row (e.g. keyboard nav) auto-expands.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[
+            { kind: "inbox", key: "iss-1", issueId: "iss-1", item: needsMeItem },
+            existingWorking,
+          ]}
+          selectedKey="iss-2"
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+
+    // Deep-linking to a Working row whose snapshot hydrates asynchronously still auto-expands.
+    const qcDeepLink = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const deepLink = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[]}
+          selectedKey="iss-2"
+          isHydrating
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qcDeepLink,
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        qcDeepLink.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status,
+      ).toBe("success"),
+    );
+    deepLink.rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[existingWorking]}
+          selectedKey="iss-2"
+          isHydrating={false}
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+        qcDeepLink,
+      ),
+    );
+    const deepLinkToggles = screen.getAllByRole("button", { name: /Working/ });
+    expect(deepLinkToggles[deepLinkToggles.length - 1]?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("does not trigger Working shelf entrance or arrival highlights while initial working data hydrates", () => {
+    const needsMeItem = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Needs review" });
+    const existingWorking: V1InboxWorkingEntry = {
+      kind: "issue",
+      key: "iss-2",
+      issueId: "iss-2",
+      agentId: "agent-1",
+      status: "running",
+      createdAt: "2026-12-22T01:00:00Z",
+      issueTitle: "Already running",
+      issueIdentifier: "DEV-2",
+    };
+
+    const { container, rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[needsMeItem]}
+          workingEntries={[]}
+          selectedKey=""
+          isHydrating
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    // Initial working snapshot finishes loading -> must settle silently with no arrival wash.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[needsMeItem]}
+          workingEntries={[existingWorking]}
+          selectedKey=""
+          isHydrating={false}
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onAction={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(container.querySelector('[data-slot="v1-inbox-arrival-highlight"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-inbox-working-pulse"]')).toBeNull();
   });
 });

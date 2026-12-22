@@ -65,7 +65,8 @@
     "retry": "Réessayer",
     "needs_me_title": "À traiter",
     "working_title": "En cours",
-    "needs_me_caught_up": "Rien en attente de votre part"
+    "needs_me_caught_up": "Rien en attente de votre part",
+    "needs_me_caught_up_hint": "Les tickets reviendront ici une fois les agents terminés"
   },
   "detail": {
     "select_prompt": "Sélectionnez une notification pour afficher les détails",

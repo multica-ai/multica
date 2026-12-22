@@ -63,7 +63,8 @@
     "retry": "再試行",
     "needs_me_title": "要対応",
     "working_title": "実行中",
-    "needs_me_caught_up": "対応待ちの項目はありません"
+    "needs_me_caught_up": "対応待ちの項目はありません",
+    "needs_me_caught_up_hint": "エージェントが完了するとここに戻ります"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",

@@ -10,14 +10,17 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence } from "motion/react";
 import type { VirtuosoHandle } from "react-virtuoso";
-import { ChevronRight } from "@multica/ui/icons";
+import { Check, ChevronRight } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@multica/ui/components/ui/collapsible";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
+import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
@@ -31,8 +34,15 @@ import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
-import { InboxList } from "./inbox-list";
+import { InboxList, type InboxListLiveMotion } from "./inbox-list";
 import { InboxListItem, useTimeAgo } from "./inbox-list-item";
+import {
+  V1AnimatedInboxRow,
+  V1CollapsedWorkingPulse,
+  V1RowArrivalHighlight,
+  V1WorkingShelfPresence,
+  useV1InboxMotion,
+} from "./v1-inbox-motion";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
 type SplitNavigationTarget =
@@ -147,9 +157,10 @@ function V1WorkingIssueRow({
 
 /**
  * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
- * collapsible `Working` shelf below whenever any inbox or subscribed issue has
- * an active agent run (running or queued). Clicking any row opens the standard
- * issue detail view.
+ * bottom-docked collapsible `Working` shelf below whenever any inbox or
+ * subscribed issue has an active agent run (running or queued). Keeping the
+ * split shell mounted across `0 ↔ 1` Working transitions keeps `Needs me`
+ * scroll state intact and lets rows and the bottom shelf animate smoothly.
  */
 export function V1InboxSplitList({
   wsId,
@@ -162,6 +173,8 @@ export function V1InboxSplitList({
   emptyLabel,
   emptyAction,
   workingOnlyFilter = false,
+  isHydrating = false,
+  motionScopeKey,
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
@@ -174,8 +187,13 @@ export function V1InboxSplitList({
   emptyAction?: ReactNode;
   /** True when the user explicitly filtered the Inbox to agent=running. */
   workingOnlyFilter?: boolean;
+  /** True while initial Working snapshot / subscriptions are still loading. */
+  isHydrating?: boolean;
+  /** Stable key identifying the active workspace + filter state so filter changes settle silently. */
+  motionScopeKey?: string;
 }) {
   const { t } = useT("inbox");
+  const reducedMotion = useReducedMotion();
   const { inboxWorkingCollapsed: persistedCollapsed } = useV1SidebarPrefs(wsId);
   const { setInboxWorkingCollapsed } = useV1SidebarActions(wsId);
 
@@ -188,9 +206,10 @@ export function V1InboxSplitList({
     Boolean(selectedKey) &&
     workingEntries.some((entry) => entry.key === selectedKey);
 
-  // Auto-expand the Working shelf when entering a Working selection (or
-  // enabling the running-only filter), then respect manual collapse clicks
-  // even while that row remains selected.
+  // Auto-expand the Working shelf when the user navigates/deep-links to a
+  // Working selection (including right as initial data hydrates) or enables
+  // the running-only filter, while keeping a manually collapsed shelf closed
+  // when the already-selected issue transitions from `Needs me` into `Working`.
   const [autoExpandedForKey, setAutoExpandedForKey] = useState<string | null>(
     () => (selectionInWorking ? selectedKey : null),
   );
@@ -201,21 +220,25 @@ export function V1InboxSplitList({
     key: selectedKey,
     inWorking: selectionInWorking,
     workingOnlyFilter,
+    hydrating: isHydrating,
   });
   if (
     selectedKey !== prevSelection.key ||
     selectionInWorking !== prevSelection.inWorking ||
-    workingOnlyFilter !== prevSelection.workingOnlyFilter
+    workingOnlyFilter !== prevSelection.workingOnlyFilter ||
+    isHydrating !== prevSelection.hydrating
   ) {
     const enteredWorkingSelection =
       selectionInWorking &&
-      (!prevSelection.inWorking || selectedKey !== prevSelection.key);
+      (selectedKey !== prevSelection.key ||
+        (prevSelection.hydrating && !prevSelection.inWorking));
     const enteredWorkingFilter =
       workingOnlyFilter && !prevSelection.workingOnlyFilter;
     setPrevSelection({
       key: selectedKey,
       inWorking: selectionInWorking,
       workingOnlyFilter,
+      hydrating: isHydrating,
     });
     if (enteredWorkingSelection) {
       setAutoExpandedForKey(selectedKey);
@@ -268,7 +291,40 @@ export function V1InboxSplitList({
     scrollWorkingRowIntoView(selectedKey);
   }, [workingOpen, selectionInWorking, selectedKey, scrollWorkingRowIntoView]);
 
-  const hideNeedsMePane = workingOnlyFilter && needsMeItems.length === 0;
+  const hasWorking = workingEntries.length > 0;
+  // Only hide the upper pane under the running-only filter when there are
+  // Working rows to show; otherwise keep `InboxList` mounted so the empty
+  // filter state and its "Clear filters" action remain reachable.
+  const hideNeedsMePane =
+    workingOnlyFilter && needsMeItems.length === 0 && hasWorking;
+
+  const needsMeKeys = useMemo(
+    () => needsMeItems.map((item) => item.issue_id ?? item.id),
+    [needsMeItems],
+  );
+  const workingKeys = useMemo(
+    () => workingEntries.map((entry) => entry.key),
+    [workingEntries],
+  );
+  const motionState = useV1InboxMotion({
+    scopeKey: motionScopeKey ?? `${wsId}:${workingOnlyFilter ? "running" : "all"}`,
+    isHydrating,
+    needsMeKeys,
+    workingKeys,
+    workingOpen,
+    reducedMotion,
+  });
+  const allowExitRef = useRef(motionState.allowExit);
+  allowExitRef.current = motionState.allowExit;
+
+  const needsMeLiveMotion = useMemo<InboxListLiveMotion>(
+    () => ({
+      allowExitRef,
+      enterKeys: motionState.enterNeedsMeKeys,
+      arrivals: motionState.needsMeArrivals,
+    }),
+    [motionState.enterNeedsMeKeys, motionState.needsMeArrivals],
+  );
 
   const navigationTargets = useMemo((): readonly SplitNavigationTarget[] => {
     const needsMeTargets: SplitNavigationTarget[] = hideNeedsMePane
@@ -336,21 +392,25 @@ export function V1InboxSplitList({
     }
   };
 
-  // When nothing is actively running or queued, delegate directly to the
-  // standard list so empty states and virtualization behave identically to V0.
-  if (workingEntries.length === 0) {
-    return (
-      <InboxList
-        items={needsMeItems}
-        view="inbox"
-        selectedKey={selectedKey}
-        onSelect={onSelect}
-        onAction={onAction}
-        emptyLabel={emptyLabel}
-        emptyAction={emptyAction}
-      />
-    );
-  }
+  const caughtUpEmptyContent = hasWorking ? (
+    <div
+      data-slot="v1-inbox-needs-me-empty"
+      className="flex flex-1 flex-col items-center justify-center px-6 py-8 text-center"
+    >
+      <span
+        aria-hidden="true"
+        className="mb-2.5 flex size-9 items-center justify-center rounded-xl border border-border bg-page-canvas text-success"
+      >
+        <Check className="size-4" />
+      </span>
+      <p className="text-body font-medium text-foreground">
+        {t(($) => $.list.needs_me_caught_up)}
+      </p>
+      <p className="mt-1 text-caption text-muted-foreground">
+        {t(($) => $.list.needs_me_caught_up_hint)}
+      </p>
+    </div>
+  ) : undefined;
 
   return (
     <div
@@ -363,104 +423,123 @@ export function V1InboxSplitList({
       {!hideNeedsMePane && (
         <div
           data-slot="v1-inbox-needs-me"
-          className={cn(
-            "flex min-h-0 flex-col overflow-hidden",
-            needsMeItems.length > 0 ? "flex-1" : "shrink-0",
-          )}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          {needsMeItems.length > 0 ? (
-            <InboxList
-              items={needsMeItems}
-              view="inbox"
-              selectedKey={selectedKey}
-              onSelect={onSelect}
-              onAction={onAction}
-              emptyLabel={emptyLabel}
-              emptyAction={emptyAction}
-              disableArrowKeys
-              virtuosoRef={needsMeVirtuosoRef}
-            />
-          ) : (
-            <div className="px-4 py-3 text-caption text-muted-foreground">
-              {t(($) => $.list.needs_me_caught_up)}
-            </div>
-          )}
+          <InboxList
+            items={needsMeItems}
+            view="inbox"
+            selectedKey={selectedKey}
+            onSelect={onSelect}
+            onAction={onAction}
+            emptyLabel={emptyLabel}
+            emptyAction={emptyAction}
+            emptyContent={caughtUpEmptyContent}
+            liveMotion={needsMeLiveMotion}
+            disableArrowKeys
+            virtuosoRef={needsMeVirtuosoRef}
+          />
         </div>
       )}
 
-      <Collapsible
-        open={workingOpen}
-        onOpenChange={handleWorkingOpenChange}
-        render={<section aria-label={t(($) => $.list.working_title)} />}
-        data-slot="v1-inbox-working"
-        className={cn(
-          "flex min-h-0 flex-col bg-sidebar",
-          !hideNeedsMePane && "border-t border-border",
-          hideNeedsMePane || needsMeItems.length === 0
-            ? "flex-1"
-            : "max-h-[45%] shrink-0",
-        )}
-      >
-        <CollapsibleTrigger
-          data-slot="v1-inbox-working-toggle"
-          className="flex h-8 w-full shrink-0 items-center justify-between px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-info"
-            />
-            <span className="text-info">{t(($) => $.list.working_title)}</span>
-            <span className="tabular-nums text-faint-foreground">
-              {workingEntries.length}
-            </span>
-          </span>
-          <ChevronRight
-            aria-hidden="true"
+      <AnimatePresence initial={false}>
+        {hasWorking && (
+          <V1WorkingShelfPresence
+            key="working-shelf"
+            enterAnimated={motionState.workingShelfEntering}
+            allowExitRef={allowExitRef}
             className={cn(
-              "size-3 text-faint-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
-              workingOpen && "rotate-90",
+              "flex min-h-0 flex-col bg-sidebar",
+              !hideNeedsMePane && "border-t border-border",
+              hideNeedsMePane
+                ? "flex-1"
+                : needsMeItems.length === 0
+                  ? "max-h-[65%] shrink-0"
+                  : "max-h-[45%] shrink-0",
             )}
-          />
-        </CollapsibleTrigger>
-
-        <CollapsibleContent
-          data-slot="v1-inbox-working-content"
-          className="min-h-0 shrink data-settled:flex data-settled:flex-col"
-        >
-          <div
-            ref={workingScrollRef}
-            className="min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-1.5"
           >
-            {workingEntries.map((entry) => (
-              <div
-                key={entry.kind === "inbox" ? entry.item.id : entry.key}
-                ref={(el) => {
-                  if (el) workingRowRefs.current.set(entry.key, el);
-                  else workingRowRefs.current.delete(entry.key);
-                }}
+            <Collapsible
+              open={workingOpen}
+              onOpenChange={handleWorkingOpenChange}
+              render={<section aria-label={t(($) => $.list.working_title)} />}
+              data-slot="v1-inbox-working"
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <CollapsibleTrigger
+                data-slot="v1-inbox-working-toggle"
+                className="relative flex h-9 w-full shrink-0 items-center justify-between overflow-hidden px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
               >
-                {entry.kind === "inbox" ? (
-                  <InboxListItem
-                    item={entry.item}
-                    view="inbox"
-                    isSelected={entry.key === selectedKey}
-                    onClick={() => selectWorkingEntry(entry)}
-                    onAction={() => onAction(entry.item.id)}
+                <V1CollapsedWorkingPulse pulseToken={motionState.collapsedPulseToken} />
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-info"
                   />
-                ) : (
-                  <V1WorkingIssueRow
-                    wsId={wsId}
-                    entry={entry}
-                    isSelected={entry.key === selectedKey}
-                    onSelect={() => selectWorkingEntry(entry)}
+                  <span className="text-info">{t(($) => $.list.working_title)}</span>
+                  <NumberFlow
+                    value={workingEntries.length}
+                    format={{ maximumFractionDigits: 0 }}
+                    className="tabular-nums text-faint-foreground"
                   />
-                )}
-              </div>
-            ))}
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+                </span>
+                <ChevronRight
+                  aria-hidden="true"
+                  className={cn(
+                    "relative z-10 size-3 text-faint-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
+                    workingOpen && "rotate-90",
+                  )}
+                />
+              </CollapsibleTrigger>
+
+              <CollapsibleContent
+                data-slot="v1-inbox-working-content"
+                className="min-h-0 shrink data-settled:flex data-settled:flex-col"
+              >
+                <div
+                  ref={workingScrollRef}
+                  className="min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel px-1 pb-1.5"
+                >
+                  <AnimatePresence initial={false}>
+                    {workingEntries.map((entry) => (
+                      <V1AnimatedInboxRow
+                        key={entry.key}
+                        enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
+                        allowExitRef={allowExitRef}
+                        enterSlideY={-4}
+                        exitSlideY={-4}
+                        rowRef={(el) => {
+                          if (el) workingRowRefs.current.set(entry.key, el);
+                          else workingRowRefs.current.delete(entry.key);
+                        }}
+                      >
+                        {entry.kind === "inbox" ? (
+                          <InboxListItem
+                            item={entry.item}
+                            view="inbox"
+                            isSelected={entry.key === selectedKey}
+                            onClick={() => selectWorkingEntry(entry)}
+                            onAction={() => onAction(entry.item.id)}
+                          />
+                        ) : (
+                          <V1WorkingIssueRow
+                            wsId={wsId}
+                            entry={entry}
+                            isSelected={entry.key === selectedKey}
+                            onSelect={() => selectWorkingEntry(entry)}
+                          />
+                        )}
+                        <V1RowArrivalHighlight
+                          arrival={motionState.workingArrivals.get(entry.key)}
+                          tone="info"
+                        />
+                      </V1AnimatedInboxRow>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </V1WorkingShelfPresence>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
