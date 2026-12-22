@@ -124,7 +124,7 @@ Hidden body.`,
 		{AutopilotRunID: ctx.AutopilotRunID, AgentName: ctx.AgentName, AgentID: ctx.AgentID, AgentSkills: ctx.AgentSkills},
 		{ChatSessionID: "c-1", AgentName: ctx.AgentName, AgentID: ctx.AgentID, AgentSkills: ctx.AgentSkills},
 	} {
-		out := buildMetaSkillContent("codex", kind)
+		out := buildMetaSkillContent("some-unknown-provider", kind)
 		// Listings carry the on-disk slug, not the display name (MUL-5529).
 		if !strings.Contains(out, "visible-skill") {
 			t.Errorf("brief missing visible skill:\n%s", out)
@@ -244,7 +244,7 @@ Hidden body.`,
 		},
 	}
 
-	runtimeConfig := buildMetaSkillContent("codex", ctx)
+	runtimeConfig := buildMetaSkillContent("some-unknown-provider", ctx)
 	if strings.Contains(runtimeConfig, "## Skills") {
 		t.Errorf("runtime config should omit Skills section when every skill disables model invocation:\n%s", runtimeConfig)
 	}

@@ -464,6 +464,22 @@ func skillsDirPath(workDir, provider string) string {
 	}
 }
 
+// providerDiscoversSkillsNatively reports whether the runtime scans its own
+// skill directory, so the cached brief does not need to list every installed
+// skill. TRAE CLI is excluded because its task-local skill paths still have to
+// be spelled out for the model (see writeSkills).
+func providerDiscoversSkillsNatively(provider string) bool {
+	switch provider {
+	case "traecli":
+		return false
+	case "codex", "hermes":
+		// These seed their own per-task home skills directory instead of a
+		// workdir path, and the runtime scans it natively.
+		return true
+	}
+	return skillsDirPath("", provider) != filepath.Join("", ".agent_context", "skills")
+}
+
 var nonAlphaNum = regexp.MustCompile(`[^a-z0-9]+`)
 
 // ensureSkillFrontmatter returns SKILL.md content guaranteed to lead with a

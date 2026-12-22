@@ -48,7 +48,11 @@ func TestBriefByteIdenticalWithEphemeralSkill(t *testing.T) {
 						t.Errorf("brief names ephemeral skill %q", leaked)
 					}
 				}
-				if !strings.Contains(got, "pr-review") {
+				if providerDiscoversSkillsNatively(provider) {
+					if strings.Contains(got, "**pr-review**") {
+						t.Errorf("native-discovery brief should not list resident skills")
+					}
+				} else if !strings.Contains(got, "pr-review") {
 					t.Errorf("brief lost the resident skill")
 				}
 			})
