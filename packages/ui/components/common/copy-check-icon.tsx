@@ -6,7 +6,7 @@ import { cn } from "@multica/ui/lib/utils";
 
 /**
  * Shared Copy ↔ Check micro-feedback icon. Cross-scales between the two glyphs
- * over 140ms using the shared ease-out curve and tints the check with `text-success`.
+ * over 150ms using the shared ease-out curve and tints the check with `text-success`.
  * Only the active icon is mounted so DOM assertions on `.icon-check` stay accurate,
  * and initial mount stays static until `copied` actually flips.
  */
@@ -30,7 +30,7 @@ export function CopyCheckIcon({
   }
 
   const enterAnimation = hasFlipped
-    ? "animate-in fade-in-0 zoom-in-50 duration-[140ms] ease-ui-out motion-reduce:animate-none!"
+    ? "animate-in fade-in-0 zoom-in-50 duration-150 ease-ui-out motion-reduce:animate-none!"
     : undefined;
 
   return (

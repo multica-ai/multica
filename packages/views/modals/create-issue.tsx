@@ -1567,7 +1567,6 @@ export function createIssueDialogContentClass(isExpanded: boolean) {
   return cn(
     "p-0 gap-0 flex flex-col overflow-hidden",
     "!top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2",
-    "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
     "!w-full !max-w-[calc(100%-1.5rem)]",
     isExpanded ? "!h-5/6 sm:!max-w-4xl" : "!h-[26rem] sm:!max-w-2xl",
   );
@@ -1588,6 +1587,7 @@ export function CreateIssueModal(props: {
       }}
     >
       <DialogContent
+        animateSize
         finalFocus={finalFocus}
         showCloseButton={false}
         className={createIssueDialogContentClass(isExpanded)}

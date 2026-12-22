@@ -312,10 +312,54 @@ describe("ListView status header collapse", () => {
     const user = userEvent.setup();
     renderListView();
 
+    const panel = document.querySelector("[data-slot='accordion-panel']");
+    expect(panel?.className).toContain("transition-[height,opacity]");
+    expect(panel?.className).toContain("duration-200");
+    expect(panel?.className).toContain("data-ending-style:duration-150");
+
     const trigger = screen.getByRole("button", { expanded: true });
     await user.click(trigger);
 
     expect(mockViewState.listCollapsedStatuses).toEqual(["todo"]);
+  });
+
+  it("animates large virtualized status groups with a viewport-sized curtain height so tall viewports never jump on settle", () => {
+    const origClientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return this.getAttribute?.("data-tab-scroll-root") === "list" ? 940 : 0;
+      },
+    });
+    try {
+      const manyIssues = Array.from({ length: 50 }, (_, index) => ({
+        ...ISSUES[0]!,
+        id: `issue-virt-${index}`,
+        identifier: `MUL-${index + 100}`,
+        position: index,
+      }));
+      renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
+        todo: { ...emptyPage, total: 50 },
+      } as unknown as IssueStatusPagination);
+
+      const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      expect(panel).not.toBeNull();
+      expect(panel?.className).toContain("transition-[height,opacity]");
+      expect(panel?.className).toContain(
+        "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]",
+      );
+      // 940px visible scroll container at 36px rows => ceil(940/36) + 1 = 28 rows = 1008px (> 940px).
+      expect(panel?.style.getPropertyValue("--accordion-panel-max-height")).toBe("1008px");
+    } finally {
+      if (origClientHeight) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+      } else {
+        delete (HTMLElement.prototype as { clientHeight?: unknown }).clientHeight;
+      }
+    }
   });
 
   it("keeps collapsed non-empty groups visible in compact mode even when their rows are unloaded (MUL-11612)", async () => {
