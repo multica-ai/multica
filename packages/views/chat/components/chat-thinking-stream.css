@@ -54,7 +54,7 @@
 }
 
 .chat-think__item--live {
-  animation: chat-think-in 180ms var(--ease-ui-out) both;
+  animation: chat-think-in var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
 }
 
 /* Symmetrical rail centered between consecutive 5px dots (centers at y=10). */
@@ -78,7 +78,7 @@
 }
 
 .chat-think__item--live:not(:last-child)::before {
-  animation: chat-think-rail 200ms var(--ease-ui-out) both;
+  animation: chat-think-rail var(--duration-ui-standard, 200ms) var(--ease-ui-out) both;
 }
 
 .chat-think__item--done {
@@ -92,7 +92,7 @@
   border-radius: 9999px;
   background: var(--faint-foreground);
   opacity: 0.75;
-  transition: background-color 180ms ease, transform 180ms ease;
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), transform var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 .chat-think__dot--active {
@@ -120,7 +120,7 @@
     0 1px 2px 0 rgb(15 23 42 / 0.05);
   color: var(--foreground);
   text-decoration: none;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), color var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 .dark .chat-think__chip {
@@ -130,7 +130,7 @@
 }
 
 .chat-think__chip--live {
-  animation: chat-think-chip 180ms var(--ease-ui-out) both;
+  animation: chat-think-chip var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
 }
 
 a.chat-think__chip:hover,
@@ -147,7 +147,7 @@ button.chat-think__chip:hover {
   background: transparent;
   box-shadow: inset 0 0 0 0.5px var(--input);
   color: var(--muted-foreground);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--duration-ui-fast, 150ms) var(--ease-ui-out), color var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 .chat-think__more:hover {
@@ -167,7 +167,7 @@ button.chat-think__chip:hover {
 }
 
 .chat-think__check--live {
-  animation: chat-think-pop 200ms var(--ease-ui-out) both;
+  animation: chat-think-pop var(--duration-ui-narrative, 260ms) var(--ease-ui-spring) both;
 }
 
 .chat-think__check-path {
@@ -181,7 +181,7 @@ button.chat-think__chip:hover {
 .chat-think__check-path--live {
   stroke-dasharray: 10;
   stroke-dashoffset: 10;
-  animation: chat-think-draw 200ms var(--ease-ui-out) 60ms forwards;
+  animation: chat-think-draw var(--duration-ui-narrative, 260ms) var(--ease-ui-out) 60ms forwards;
 }
 
 /* Multi-line safe shimmer sweep for the currently active step label. */

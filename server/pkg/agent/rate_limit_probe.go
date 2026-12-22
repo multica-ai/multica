@@ -280,10 +280,7 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 		stopWatch()
 		_ = stdinW.Close()
 		_ = stdoutR.Close()
-		reapProcessTree(proc)
-		_ = waitProcessGroupGone(proc, collectReapWindow)
-		_ = proc.Wait()
-		releaseProcessGroup(proc)
+		killOwnedProcessTree(proc)
 	}()
 
 	writeRPC := func(msg any) error {
@@ -558,7 +555,7 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 	}
 	defer cleanup()
 
-	env := append([]string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}, miseEnv...)
+	env := append([]string{antigravityDisableAutoUpdateEnv}, miseEnv...)
 	verOut, _, err := runProbeCommand(probeCtx, antigravityVersionTimeout, env, probeCmd, "--version")
 	if err != nil {
 		return nil, err

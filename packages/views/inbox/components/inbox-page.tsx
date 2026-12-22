@@ -700,8 +700,11 @@ export function InboxPage() {
   ) => {
     const open = listedItems.find((i) => inboxRowKey(i) === selectedKey);
     const takesOpen = !!open && archives(open);
+    const openHref = takesOpen && open ? inboxRowHref(wsPaths, open) : undefined;
     const takenIds = takesOpen ? collectBatchArchiveIds(queryClient, wsId, archives) : [];
-    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null);
+    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null, {
+      returnHref: openHref,
+    });
     if (!takesOpen) return;
     leaveRow(wsId, selectedKey);
     const next = nextInboxRow(listedItems, selectedKey, archives);
@@ -711,6 +714,7 @@ export function InboxPage() {
         count: takenIds.length,
         itemIds: takenIds,
         key: selectedKey,
+        href: openHref,
         clearedAt: Date.now(),
       });
     }
@@ -720,20 +724,23 @@ export function InboxPage() {
   // Toasts live in these shared handlers so every archive surface confirms alike.
   const handleArchive = (id: string) => {
     const target = listedItems.find((i) => i.id === id);
+    const key = target ? inboxRowKey(target) : id;
+    const href = target ? inboxRowHref(wsPaths, target) : undefined;
+    const wasSelected = !!target && key === selectedKey;
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
           itemId: target.id,
-          key: inboxRowKey(target),
+          key,
           label: clearedLabelForItem(target),
-          href: inboxRowHref(wsPaths, target),
+          href: href!,
           clearedAt: Date.now(),
         }
       : undefined;
     advanceSelectionPast(id, listedItems, cleared);
     // Archived already: moving on is all that is left.
     if (settledRow?.item.id === id) return;
-    archiveWithUndo(id, target ? inboxRowKey(target) : id);
+    archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
   const handleUnarchive = (id: string) => {
@@ -781,17 +788,23 @@ export function InboxPage() {
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
     const item = listedItems.find((i) => i.id === id);
     if (!item?.issue_id) return;
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
     advanceSelectionPast(id, listedItems, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
-      key: inboxRowKey(item),
+      key,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(wsPaths, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
-    unsubscribeArchive({ id, issueId: item.issue_id }, scope);
+    unsubscribeArchive(
+      { id, issueId: item.issue_id, returnHref: wasSelected ? href : undefined },
+      scope,
+    );
   };
 
   // An open issue's E belongs to its bar (`IssueInboxBar`).

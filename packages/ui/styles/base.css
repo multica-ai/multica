@@ -243,7 +243,7 @@
 }
 
 .animate-inbox-enter-fade {
-  animation: inbox-enter-fade 130ms ease-out backwards;
+  animation: inbox-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -299,7 +299,7 @@
 }
 
 .animate-chat-enter-fade {
-  animation: chat-enter-fade 130ms ease-out backwards;
+  animation: chat-enter-fade var(--duration-ui-fast, 150ms) var(--ease-ui-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -348,6 +348,23 @@
 
 .animate-chat-impulse {
   animation: chat-impulse 1.6s ease-in-out infinite;
+}
+
+/* Checkbox self-drawing check stroke: subtle tactile draw-in over 150ms. */
+@keyframes checkbox-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-checkbox-draw path,
+.animate-checkbox-draw polyline {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: checkbox-draw var(--duration-ui-fast, 150ms) var(--ease-ui-out) both;
 }
 
 /* Status badge live indicator: a soft halo expands from the leading dot and
@@ -514,8 +531,8 @@ html[data-sidebar-resizing="true"] {
  * directly to the final state. */
 [data-right-sidebar-panel][data-right-sidebar-motion="enabled"] {
   transition-property: flex-grow;
-  transition-duration: 220ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: var(--duration-ui-standard, 200ms);
+  transition-timing-function: var(--ease-ui-out);
 }
 
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
@@ -537,7 +554,7 @@ html[data-resizing] [data-right-sidebar-panel] {
  * Keep space reserved and keyboard access intact when mouse actions fade out.
  * Portaled menus hold their trigger visible even after focus leaves the block. */
 [data-comment-actions] {
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--duration-ui-fast, 150ms) var(--ease-ui-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -562,6 +579,9 @@ html[data-resizing] [data-right-sidebar-panel] {
   .animate-onboarding-enter,
   .animate-chat-impulse,
   .animate-badge-live,
+  .animate-checkbox-draw,
+  .animate-checkbox-draw path,
+  .animate-checkbox-draw polyline,
   .shimmer-text-window,
   .shimmer-text-copy,
   .animate-nav-progress-sweep {

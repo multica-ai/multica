@@ -5,9 +5,7 @@ import { ApiError, errorCode } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { projectCheckinOptions } from "@multica/core/projects/queries";
-import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { toast } from "sonner";
@@ -17,10 +15,9 @@ import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/co
 import { TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
-import { CalendarClock, Clock, Moon } from "@multica/ui/icons";
+import { Clock, Moon } from "@multica/ui/icons";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { formatDeadlineClock } from "../../chat/components/chat-wakeups";
 import { failureReasonLabel, FAILURE_REASON_I18N_KEYS } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
@@ -43,32 +40,6 @@ export function useCheckinLabel(project: Project) {
   return seconds === 86400
     ? t(($) => $.wakeup.daily_checkin)
     : t(($) => $.wakeup.cadence, { interval: t(($) => $.wakeup.intervals[seconds]) });
-}
-
-// The compact project page has no workbench header. Keep the dialog outside
-// the menu so closing the menu cannot unmount an in-flight request.
-export function ProjectCheckinMenuItem({ disabled, onOpen }: { disabled: boolean; onOpen: () => void }) {
-  const { t } = useT("projects");
-  return (
-    <DropdownMenuItem disabled={disabled} data-testid="project-checkin-menu" onClick={onOpen}>
-      <CalendarClock className="size-3.5" />
-      {t(($) => $.wakeup.project)}
-    </DropdownMenuItem>
-  );
-}
-
-export function ProjectCheckinDialog({ project, open, onOpenChange }: {
-  project: Project;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0">
-        <ProjectCheckinSection project={project} dialog />
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknown) {
@@ -101,7 +72,7 @@ function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknow
   }
 }
 
-export function ProjectCheckinSection({ project, dialog = false }: { project: Project; dialog?: boolean }) {
+export function ProjectCheckinSection({ project }: { project: Project }) {
   const { t } = useT("projects");
   const reduceMotion = useReducedMotion();
   const locale = useLocale();
@@ -129,7 +100,6 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
     : formatDeadlineClock(run?.next_at, locale);
   const next = otherZone && run?.next_at ? formatInTimeZone(run.next_at, hours.timezone, locale) : localNext;
   const overdue = !update.isPending && run?.overdue;
-  const Title = dialog ? DialogTitle : "h3";
   const lastScheduled = project.checkin_last_outcome;
   const checkedAt = formatDeadlineClock(project.checkin_last_checked_at, locale);
   const lastSkip = lastScheduled === "skipped_offline" || lastScheduled === "skipped_no_change"
@@ -146,9 +116,9 @@ export function ProjectCheckinSection({ project, dialog = false }: { project: Pr
   }
 
   return (
-    <section className={cn("shrink-0 p-3.5", !dialog && "border-t border-surface-border")}>
-      <div className={cn("flex items-center justify-between gap-2", dialog && "pr-8")}>
-        <Title className="text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</Title>
+    <section className="shrink-0 border-t border-surface-border p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
         {!closed && !forbidden && (
           <Button
             data-testid="project-checkin-run"

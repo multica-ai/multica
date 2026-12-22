@@ -706,7 +706,6 @@
     "reset_since": "Restablecido desde el último informe",
     "verdict_ahead": "{{pct}} % por delante del ritmo · se agota en unos {{duration}}",
     "verdict_on_pace": "Al ritmo actual dura hasta el restablecimiento",
-    "verdict_limited": "Se reanuda tras el restablecimiento",
     "credits": "Créditos",
     "credits_balance": "Quedan {{balance}}",
     "credits_unlimited": "Ilimitados",
@@ -719,15 +718,17 @@
     "remaining": "{{pct}}% restante",
     "remaining_short": "{{pct}}% rest.",
     "reset_short": "Reiniciado",
-    "bar_trigger": "Cuota",
-    "bar_aria": "Cuota restante del entorno",
-    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
-    "bar_provider_limited": "{{provider}} al límite",
     "tab_my_online": "Mis en línea",
     "tab_others": "Otros",
     "group_my_offline": "Mis entornos sin conexión",
     "group_shared": "Compartidos en el espacio",
     "empty_my_online": "No hay entornos personales en línea",
-    "manage_runtimes": "Gestionar entornos"
+    "manage_runtimes": "Gestionar entornos",
+    "rail_trigger": "Cuota de entornos",
+    "online_count": "{{count}} en línea",
+    "short_session_hours": "{{hours}} h",
+    "partial_limit": "Límite parcial",
+    "synced_ago": "Sincronizado {{ago}}",
+    "verdict_ahead_short": "Por encima del ritmo · se agota en ~{{duration}}"
   }
 }

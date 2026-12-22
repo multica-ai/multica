@@ -315,7 +315,7 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 			cancel()
 			stdin.Close()
 			waitDone := make(chan struct{})
-			go func() { _ = cmd.Wait(); close(waitDone) }()
+			go func() { _ = waitOwnedProcessLeader(cmd); close(waitDone) }()
 			select {
 			case <-waitDone:
 			case <-time.After(dimProcessWaitTimeout):

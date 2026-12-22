@@ -136,7 +136,10 @@
   },
   "bottom_bar": {
     "label": "ステータスバー",
-    "working_other": "{{count}} 体のエージェントが作業中"
+    "working_other": "{{count}} 体のエージェントが作業中",
+    "realtime_paused": "リアルタイム更新を一時停止中",
+    "realtime_reconnect": "再接続",
+    "realtime_paused_hint": "リアルタイム接続が切れました。定期的に自動更新しています。クリックして今すぐ再接続・更新します。"
   },
   "panels": {
     "work": {

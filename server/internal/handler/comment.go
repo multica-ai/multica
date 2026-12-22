@@ -3081,24 +3081,25 @@ func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Iss
 
 // mentionTargetsAllRefused reports whether every explicit mention was refused
 // while resolving it. A deferred target (a self-suppressed leader whose active
-// run will pick the comment up) still covers the comment.
+// run will pick the comment up) still covers the comment. An author naming only
+// itself handed the work to nobody, so that is not a refused hand-off.
 func mentionTargetsAllRefused(targets []commentMentionTarget) bool {
-	if len(targets) == 0 {
-		return false
-	}
+	refused := false
 	for _, t := range targets {
 		if t.ExecAgentID != "" || t.Status != DispatchBlocked {
 			return false
 		}
+		refused = refused || t.ReasonCode != ReasonSelfTriggerSuppressed
 	}
-	return true
+	return refused
 }
 
 // commentMentionsAllRefused reports whether every explicit mention of a
 // submitted comment ended with a refusal and nothing else ran: no run queued,
 // coalesced, deferred or steered, for a named target or for a guard redirect
 // to the leader. A target the author suppressed has no outcome; it is a
-// choice, not a refusal, so it keeps the comment from falling back.
+// choice, not a refusal, so it keeps the comment from falling back. Mentions of
+// the author itself do not count as refusals either (mentionTargetsAllRefused).
 func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []CommentTriggerOutcome, enqueued map[string]commentEnqueueResult) bool {
 	if len(targets) == 0 || len(outcomes) != len(targets) {
 		return false
@@ -3108,12 +3109,14 @@ func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []Commen
 			return false
 		}
 	}
+	refused := false
 	for _, o := range outcomes {
 		if o.Status != DispatchBlocked {
 			return false
 		}
+		refused = refused || o.ReasonCode != ReasonSelfTriggerSuppressed
 	}
-	return true
+	return refused
 }
 
 // replayAcceptedAgentFallback keeps a replayed agent comment with the agent
@@ -4340,6 +4343,9 @@ type commentDeletion struct {
 	// RestoredReminders are the reopened questions' "Waiting for your answer"
 	// inbox items, brought back in the same transaction.
 	RestoredReminders []restoredQuestionReminder
+	// UndeliveredReminders are those of an unannounced answer, brought back in
+	// the same transaction. Their recipients have not heard of them yet.
+	UndeliveredReminders []db.InboxItem
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4442,11 +4448,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 // member deleting a comment.
 type commentDeleteOptions struct {
 	guards []commentDeleteGuard
-	// leaveQuestionReminders reopens an answered question without touching
-	// its inbox reminders. Taking back an answer nobody was told about
-	// (withdrawQuestionAnswer) never retired them, so any archived reminder
-	// was archived by its recipient and stays that way.
-	leaveQuestionReminders bool
+	// unannouncedAnswer marks the comment as an answer nobody was told about
+	// (withdrawQuestionAnswer). It never retired the question's reminders, so
+	// one its recipient archived stays archived. The only reminders to bring
+	// back are those written while this answer held the question closed.
+	unannouncedAnswer bool
 }
 
 func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID pgtype.UUID, opts commentDeleteOptions) (commentDeletion, error) {
@@ -4593,20 +4599,31 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		// The reminder comes back in the same commit, under the question
 		// row's lock, so a dismissal that follows this delete retires it
 		// again instead of being undone by a late restore (MUL-11760).
-		if !opts.leaveQuestionReminders {
-			for _, question := range reopened {
-				rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
-					WorkspaceID: question.WorkspaceID,
-					IssueID:     question.IssueID,
-					Type:        agentQuestionInboxType,
-					CommentID:   uuidToString(question.ID),
+		for _, question := range reopened {
+			if opts.unannouncedAnswer {
+				items, err := qtx.RestoreQuestionCardsClosedByAnswer(ctx, db.RestoreQuestionCardsClosedByAnswerParams{
+					WorkspaceID:     question.WorkspaceID,
+					IssueID:         question.IssueID,
+					CommentID:       uuidToString(question.ID),
+					AnswerCommentID: uuidToString(target.ID),
 				})
 				if err != nil {
 					return out, err
 				}
-				for _, row := range rows {
-					out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
-				}
+				out.UndeliveredReminders = append(out.UndeliveredReminders, items...)
+				continue
+			}
+			rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
+				WorkspaceID: question.WorkspaceID,
+				IssueID:     question.IssueID,
+				Type:        agentQuestionInboxType,
+				CommentID:   uuidToString(question.ID),
+			})
+			if err != nil {
+				return out, err
+			}
+			for _, row := range rows {
+				out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
 			}
 		}
 	}

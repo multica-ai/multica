@@ -144,7 +144,10 @@ import {
   type ProcessEvent,
   type UnifiedTimelineGroup,
 } from "../utils/process-timeline";
-import { issueTasksOptions } from "@multica/core/issues/queries";
+import {
+  issueTasksOptions,
+  useIssueRealtimeFallbackPolling,
+} from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { AutopilotDescriptionBlock } from "./autopilot-description-block";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -1812,7 +1815,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const expandAllHandoffs = useHandoffExpandStore((s) => s.expandAll);
   const collapseAllHandoffs = useHandoffExpandStore((s) => s.collapseAll);
   const handleHandoffExpandChange = useCallback(
-    (commentIds: readonly string[], expand: boolean) => {
+    (commentIds: readonly string[], expand: boolean, topLevelGroupId?: string) => {
+      if (topLevelGroupId) {
+        recentResolvedToggleRef.current.add(topLevelGroupId);
+        if (expand) {
+          for (const cid of commentIds) recentResolvedToggleRef.current.add(cid);
+        }
+      }
       setHandoffsExpanded(id, commentIds, expand);
     },
     [id, setHandoffsExpanded],
@@ -2117,6 +2126,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   );
 
   const { data: fetchedTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
+  // Keep open issue views (full page, inbox detail, docked side preview)
+  // advancing when the realtime socket is unavailable; zero cost while connected.
+  useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
@@ -4565,23 +4577,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       </div>;
     }
     if (item.kind === "handoff-fold-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-3" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-3" domId={item.id}>
           <TopLevelHandoffFoldBar
             summary={item.summary}
-            onExpand={() => handleHandoffExpandChange(item.commentIds, true)}
+            onExpand={() => handleHandoffExpandChange(item.commentIds, true, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "handoff-collapse-bar") {
+      const groupId = item.commentIds[0] ?? item.id;
       return (
-        <div className="pb-2" id={item.id}>
+        <ResolvedToggleReveal id={`handoff-top:${groupId}`} toggledRef={recentResolvedToggleRef} className="pb-2" domId={item.id}>
           <TopLevelHandoffCollapseBar
             summary={item.summary}
-            onCollapse={() => handleHandoffExpandChange(item.commentIds, false)}
+            onCollapse={() => handleHandoffExpandChange(item.commentIds, false, `handoff-top:${groupId}`)}
           />
-        </div>
+        </ResolvedToggleReveal>
       );
     }
     if (item.kind === "resolved-bar") {

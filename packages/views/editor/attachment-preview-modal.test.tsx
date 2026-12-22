@@ -517,7 +517,12 @@ describe("AttachmentPreviewModal — dispatch", () => {
       );
     }
     render(<DialogWithPreview />);
-    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    // Wait for Base UI Dialog's initial focus rAF to settle on the dialog's
+    // trigger before clicking Preview, otherwise it fires after the viewer
+    // mounts and steals focus back to the button.
+    const previewBtn = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previewBtn).toHaveFocus());
+    fireEvent.click(previewBtn);
 
     const viewer = await screen.findByRole("dialog", { name: att.filename });
     await waitFor(() => expect(viewer).toHaveFocus());

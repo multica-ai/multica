@@ -147,6 +147,10 @@ describe("ChatThinkingStream", () => {
     expect(detail).not.toBeNull();
     expect(detail).toHaveTextContent("maxRetries = 3");
     expect(detail).toHaveTextContent("maxRetries = 5");
+    // Tool-call disclosure runs on the 260ms narrative tier.
+    const collapsiblePanel = detail?.closest<HTMLElement>('[data-slot="collapsible-content"]');
+    expect(collapsiblePanel?.className).toContain("duration-260");
+    expect(collapsiblePanel?.className).toContain("data-ending-style:duration-200");
   });
 
   it("caps long live runs to the newest 6 steps with a Show earlier steps toggle", () => {

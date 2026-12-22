@@ -313,6 +313,7 @@ export function ChatPage() {
         conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
+        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
         emptyState={
           <div
@@ -326,6 +327,7 @@ export function ChatPage() {
             />
           </div>
         }
+        hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
             <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />

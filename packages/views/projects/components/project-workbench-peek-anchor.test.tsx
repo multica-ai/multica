@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueListOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
 import type { Issue, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import common from "../../locales/en/common.json";
@@ -28,7 +28,9 @@ vi.mock("react-resizable-panels", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/resizable", () => ({
-  ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ResizablePanelGroup: ({ children }: { children: ReactNode }) => (
+    <div data-testid="mock-resizable-group">{children}</div>
+  ),
   ResizablePanel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => null,
 }));
@@ -87,9 +89,11 @@ vi.mock("../../issues/components/issue-detail", () => ({
   IssueDetail: ({
     issueId,
     leadingAction,
+    trailingActions,
   }: {
     issueId: string;
     leadingAction?: ReactNode;
+    trailingActions?: ReactNode;
   }) => {
     useEffect(() => {
       detailMounts(issueId);
@@ -97,6 +101,7 @@ vi.mock("../../issues/components/issue-detail", () => ({
     return (
       <div data-testid="workbench-detail-body" data-issue-id={issueId}>
         {leadingAction}
+        {trailingActions}
         <CurrentIssueRenderContextProvider value={{ id: issueId, identifier: "DEV-26" }}>
           <IssuePeekAnchorScope scope="detail">
             <IssueMentionCard issueId={issueId} fallbackLabel="DEV-26" anchorKey="0" />
@@ -135,8 +140,16 @@ vi.mock("./project-workbench-overview", () => ({
   ProjectWorkbenchOverview: () => <div data-testid="mock-overview" />,
 }));
 
+vi.mock("../../issue-views/view-header", () => ({
+  IssueViewHeader: ({ trailing }: { trailing?: ReactNode }) => (
+    <div data-testid="mock-expanded-header">{trailing}</div>
+  ),
+}));
+
 vi.mock("../../issues/surface/issue-surface", () => ({
-  IssueSurface: () => <div data-testid="mock-full-surface" />,
+  IssueSurface: ({ renderHeader }: { renderHeader?: (args: { controller: unknown }) => ReactNode }) => (
+    <div data-testid="mock-full-surface">{renderHeader?.({ controller: {} })}</div>
+  ),
   IssueSurfaceWithStore: () => {
     const peek = useIssuePeekActions();
     return (
@@ -187,7 +200,12 @@ const ISSUES = [
   },
 ] as unknown as Issue[];
 
-function renderWorkbench() {
+function renderWorkbench(options?: {
+  isMobile?: boolean;
+  adopted?: boolean;
+  initialRightTab?: "overview" | "issues";
+  initialCompactRightOpen?: boolean;
+}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
     byStatus: {
@@ -200,6 +218,10 @@ function renderWorkbench() {
         <NavigationProvider value={navigation}>
           <ProjectWorkbench
             project={PROJECT}
+            isMobile={options?.isMobile}
+            adopted={options?.adopted}
+            initialRightTab={options?.initialRightTab}
+            initialCompactRightOpen={options?.initialCompactRightOpen}
             onUpdate={vi.fn()}
             onStatusChange={vi.fn()}
             onOpenWorkflow={vi.fn()}
@@ -209,7 +231,7 @@ function renderWorkbench() {
     </QueryClientProvider>
   );
   const rendered = render(ui());
-  return { ...rendered, rerenderWorkbench: () => rendered.rerender(ui()) };
+  return { ...rendered, qc, rerenderWorkbench: () => rendered.rerender(ui()) };
 }
 
 describe("ProjectWorkbench single-point mention highlight", () => {
@@ -335,5 +357,73 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     rerenderWorkbench();
     fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
     expect(chip2).not.toHaveAttribute("data-peeked");
+  });
+
+  it("renders a touch-safe single-pane stack without ResizablePanelGroup on mobile viewports", () => {
+    renderWorkbench({ isMobile: true });
+
+    expect(screen.getByTestId("project-workbench-mobile-stack")).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-resizable-group")).toBeNull();
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.className).not.toContain("border-l");
+
+    // Chat is shown by default; toggling opens right pane with back-to-chat button.
+    const backBtn = screen.getByTestId("project-workbench-back-chat");
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+
+    fireEvent.click(screen.getByTestId("project-workbench-toggle-right-btn"));
+    expect(rightPane.parentElement).not.toHaveAttribute("inert");
+
+    fireEvent.click(backBtn);
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("lands directly on Chat when clicking Open project chat after adopting a legacy project on mobile", () => {
+    window.localStorage.setItem("multica_project_workbench_expanded:proj-1", "true");
+    renderWorkbench({ isMobile: true, adopted: true });
+
+    const openChatBtn = screen.getByTestId("project-workbench-restore-split-btn");
+    fireEvent.click(openChatBtn);
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("opens the requested Overview or Issues right pane directly on mobile while keeping Back-to-Chat", () => {
+    renderWorkbench({
+      isMobile: true,
+      initialRightTab: "overview",
+      initialCompactRightOpen: true,
+    });
+
+    const rightPane = screen.getByTestId("project-workbench-right");
+    expect(rightPane.parentElement).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
+
+    // Clicking Back-to-Chat switches back to Chat cleanly.
+    fireEvent.click(screen.getByTestId("project-workbench-back-chat"));
+    expect(rightPane.parentElement).toHaveAttribute("inert");
+  });
+
+  it("renders the Open full page link from the issue detail cache when the peeked issue is outside the list cache", () => {
+    const { qc } = renderWorkbench();
+    // Clear the list cache so issue-26 is only present in the detail cache.
+    act(() => {
+      qc.setQueryData(issueListOptions("ws-1").queryKey, { byStatus: {} });
+      qc.setQueryData(issueDetailOptions("ws-1", "issue-26").queryKey, {
+        id: "issue-26",
+        identifier: "DEV-26",
+        title: "Uncached peek issue",
+        project_id: "proj-1",
+      } as unknown as Issue);
+    });
+
+    const chatPane = screen.getByTestId("mock-chat-pane");
+    const [chip1] = Array.from(chatPane.querySelectorAll("a.issue-mention"));
+    fireEvent.click(chip1!);
+
+    const fullPageLink = screen.getByRole("link", { name: projects.workbench.open_full_page });
+    expect(fullPageLink).toHaveAttribute("href", "/dev/issues/DEV-26");
   });
 });

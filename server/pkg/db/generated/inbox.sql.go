@@ -1659,6 +1659,69 @@ func (q *Queries) NormalizeInboxReturns(ctx context.Context, arg NormalizeInboxR
 	return result.RowsAffected(), nil
 }
 
+const restoreQuestionCardsClosedByAnswer = `-- name: RestoreQuestionCardsClosedByAnswer :many
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND type = 'agent_question' AND archived = true
+  AND details->>'comment_id' = $3::text
+  AND details->>'closed_by_answer' = $4::text
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+`
+
+type RestoreQuestionCardsClosedByAnswerParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentID       string      `json:"comment_id"`
+	AnswerCommentID string      `json:"answer_comment_id"`
+}
+
+// Brings back the cards of one agent question that were written already
+// archived because this answer had closed it (inbox.ClosedByAnswerDetail). A
+// card its recipient archived does not carry the answer and stays archived.
+func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg RestoreQuestionCardsClosedByAnswerParams) ([]InboxItem, error) {
+	rows, err := q.db.Query(ctx, restoreQuestionCardsClosedByAnswer,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.AnswerCommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InboxItem{}
+	for rows.Next() {
+		var i InboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.Type,
+			&i.Severity,
+			&i.IssueID,
+			&i.Title,
+			&i.Body,
+			&i.Read,
+			&i.Archived,
+			&i.CreatedAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Details,
+			&i.Section,
+			&i.SnoozedUntil,
+			&i.SnoozedAt,
+			&i.ReturnedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const snoozeInboxByIssue = `-- name: SnoozeInboxByIssue :many
 WITH newest AS (
     SELECT n.id
