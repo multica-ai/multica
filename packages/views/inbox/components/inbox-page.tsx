@@ -109,6 +109,8 @@ import {
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
+import { countV1NeedsMeUnread, partitionV1InboxItems } from "./v1-inbox-sections";
+import { V1InboxSplitList } from "./v1-inbox-split-list";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
@@ -356,6 +358,13 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
+  const v1LiveSplit = useMemo(
+    () =>
+      v1Enabled && tab === "inbox"
+        ? partitionV1InboxItems(visibleItems, activeIssueIds)
+        : null,
+    [v1Enabled, tab, visibleItems, activeIssueIds],
+  );
 
   // Inbox zero: the bleeding m rises once, at the moment the last notification
   // leaves; opening an already-empty inbox shows it at rest. Archived and
@@ -492,6 +501,13 @@ export function InboxPage() {
   ]);
 
   const unreadCount = useInboxUnreadCount(wsId);
+  const v1NeedsMeUnread = useMemo(
+    () =>
+      v1Enabled && inboxQuery.data !== undefined
+        ? countV1NeedsMeUnread(items, activeIssueIds)
+        : unreadCount,
+    [v1Enabled, inboxQuery.data, items, activeIssueIds, unreadCount],
+  );
 
   const markReadMutation = useMarkInboxRead();
   const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
@@ -677,7 +693,15 @@ export function InboxPage() {
   // unarchive.
   // The rows in the order the user sees them: on desktop the Work panel
   // section's, which applies the same filters.
-  const listedItems = opensAnyLiveRow ? sectionList.rows : selectionItems;
+  const listedItems = useMemo(
+    () =>
+      opensAnyLiveRow
+        ? sectionList.rows
+        : v1LiveSplit
+          ? [...v1LiveSplit.needsMe, ...v1LiveSplit.working]
+          : selectionItems,
+    [opensAnyLiveRow, sectionList.rows, v1LiveSplit, selectionItems],
+  );
   // Warm the next two rows around the active selection on Archived & compact
   // lists so unarchive/archive auto-advance renders from cache without flashing.
   useInboxIssuePrefetch(
@@ -940,7 +964,7 @@ export function InboxPage() {
   // -- Shared sub-components --------------------------------------------------
 
   const tabLabel = {
-    inbox: t(($) => $.page.title),
+    inbox: v1Enabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   }[tab];
@@ -954,9 +978,10 @@ export function InboxPage() {
           tab={tab}
           onSelect={setTab}
           onPrefetch={prefetchTab}
-          unread={unreadCount}
+          unread={v1Enabled ? v1NeedsMeUnread : unreadCount}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
+          inboxLabel={v1Enabled ? t(($) => $.list.needs_me_title) : undefined}
           className="text-body font-medium"
         />
       }
@@ -1062,32 +1087,60 @@ export function InboxPage() {
         canUnsubscribe: unsubscribable,
       }}
     >
-      <InboxList
-        items={visibleItems}
-        view={view}
-        selectedKey={selectedKey}
-        onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
-        loadingMore={archiveQuery.isFetchingNextPage}
-        loadMoreError={archiveQuery.isFetchNextPageError}
-        onSelect={handleSelect}
-        onAction={isArchivedView ? handleUnarchive : handleArchive}
-        emptyLabel={
-          hasActiveFilters && visibleItems.length === 0
-            ? t(($) => $.filters.empty)
-            : undefined
-        }
-        emptyAction={
-          hasActiveFilters && visibleItems.length === 0 ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => clearFilters(wsId)}
-            >
-              {t(($) => $.filters.clear)}
-            </Button>
-          ) : undefined
-        }
-      />
+      {v1LiveSplit ? (
+        <V1InboxSplitList
+          wsId={wsId}
+          needsMeItems={v1LiveSplit.needsMe}
+          workingItems={v1LiveSplit.working}
+          selectedKey={selectedKey}
+          onSelect={handleSelect}
+          onAction={handleArchive}
+          workingOnlyFilter={effectiveFilters.agent === "running"}
+          emptyLabel={
+            hasActiveFilters && visibleItems.length === 0
+              ? t(($) => $.filters.empty)
+              : undefined
+          }
+          emptyAction={
+            hasActiveFilters && visibleItems.length === 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => clearFilters(wsId)}
+              >
+                {t(($) => $.filters.clear)}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <InboxList
+          items={visibleItems}
+          view={view}
+          selectedKey={selectedKey}
+          onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
+          loadingMore={archiveQuery.isFetchingNextPage}
+          loadMoreError={archiveQuery.isFetchNextPageError}
+          onSelect={handleSelect}
+          onAction={isArchivedView ? handleUnarchive : handleArchive}
+          emptyLabel={
+            hasActiveFilters && visibleItems.length === 0
+              ? t(($) => $.filters.empty)
+              : undefined
+          }
+          emptyAction={
+            hasActiveFilters && visibleItems.length === 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => clearFilters(wsId)}
+              >
+                {t(($) => $.filters.clear)}
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {activeDeleteTarget && (
         <InboxDeleteDialog
           key={activeDeleteTarget.id}
