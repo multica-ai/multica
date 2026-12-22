@@ -152,6 +152,12 @@ interface ProjectWorkbenchProps {
   onOpenWorkflow: () => void;
   menu?: ReactNode;
   adopted?: boolean;
+  /** Mobile viewport (<768px): single-pane stack without ResizablePanelGroup so touch scrolling is never intercepted. */
+  isMobile?: boolean;
+  /** Explicit tab requested via URL (e.g. clicking Overview/Issues from Activity). */
+  initialRightTab?: WorkbenchRightTab;
+  /** Open the right pane immediately in compact/mobile mode when an explicit right-pane tab was selected. */
+  initialCompactRightOpen?: boolean;
 }
 
 /**
@@ -256,6 +262,9 @@ export function ProjectWorkbench({
   onOpenWorkflow,
   menu,
   adopted = false,
+  isMobile = false,
+  initialRightTab,
+  initialCompactRightOpen = false,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -265,8 +274,8 @@ export function ProjectWorkbench({
   const openModal = useModalStore((s) => s.open);
   const statusCatalog = useIssueStatuses(wsId);
 
-  const [rightTab, setRightTab] = useState<WorkbenchRightTab>(() =>
-    readSavedWorkbenchTab(project.id),
+  const [rightTab, setRightTab] = useState<WorkbenchRightTab>(
+    () => initialRightTab ?? readSavedWorkbenchTab(project.id),
   );
   const [expanded, setExpanded] = useState<boolean>(() =>
     readSavedWorkbenchExpanded(project.id),
@@ -278,11 +287,12 @@ export function ProjectWorkbench({
   const [swappingLead, setSwappingLead] = useState(false);
 
   const { frame, narrow } = useWorkbenchWidth();
+  const compact = isMobile || narrow;
   const rightRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const backChatRef = useRef<HTMLButtonElement>(null);
-  const [narrowRight, setNarrowRight] = useState(false);
-  const showRight = narrow ? narrowRight : rightPanelOpen;
+  const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
+  const showRight = compact ? narrowRight : rightPanelOpen;
   const [openChatHint, setOpenChatHint] = useState(adopted);
   const [edge, setEdge] = useState(48);
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
@@ -370,7 +380,9 @@ export function ProjectWorkbench({
   const handleRestoreSplit = useCallback(() => {
     const fullStore = getIssueSurfaceViewStore(fullScopeKey);
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(frame.current) : null);
-    setNarrowRight(true);
+    // When adopting a legacy project from a non-list view, clicking "Open project chat"
+    // on a compact/mobile viewport should land directly on Chat rather than Issues.
+    setNarrowRight(!openChatHint);
     setOpenChatHint(false);
     workbenchIssueStore.setState(extractFilterSnapshot(fullStore.getState()));
     setRightTab("issues");
@@ -378,7 +390,7 @@ export function ProjectWorkbench({
     setRightPanelOpen(true);
     setExpanded(false);
     saveWorkbenchExpanded(project.id, false);
-  }, [frame, fullScopeKey, project.id, workbenchIssueStore]);
+  }, [frame, fullScopeKey, openChatHint, project.id, workbenchIssueStore]);
 
   const handleBreakdownFilter = useCallback(
     (filter: BreakdownFilter) => {
@@ -611,7 +623,10 @@ export function ProjectWorkbench({
       aria-label={t(($) => $.workbench.tabs_aria)}
       ref={rightRef}
       data-testid="project-workbench-right"
-      className="@container/workbench-right relative flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-page-canvas"
+      className={cn(
+        "@container/workbench-right relative flex h-full min-h-0 min-w-0 flex-col bg-page-canvas",
+        !compact && "border-l border-border",
+      )}
     >
       {/* In-place IssueDetail Peek — overlays right pane at z-20 so the Issues
           list keeps its measured Virtuoso viewport, filters, and scroll position underneath. */}
@@ -672,7 +687,7 @@ export function ProjectWorkbench({
       >
         {/* 48px Header — Overview + Issues | + New issue (+ Expand on Issues tab only) */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
-          {narrow && (
+          {compact && (
             <Button
               variant="ghost"
               size="icon-sm"
@@ -803,11 +818,42 @@ export function ProjectWorkbench({
   // Keep both panes mounted across toggles — including Expand Issues — so the
   // left Lead Agent chat retains its Virtuoso scroll position, open WorkLogs,
   // and live composer state with zero remount cost.
-  const single = !showRight || narrow;
+  const single = !showRight || compact;
   const visiblePeekId = !expanded && showRight ? selectedIssueId : null;
   const visibleAnchorId = !expanded && showRight ? (peek?.anchorId ?? null) : null;
+
+  const chatLayer = (
+    <div inert={expanded || (compact && showRight)} className={cn("h-full", single && "absolute inset-0")}>
+      <ProjectWorkbenchChat
+        project={project}
+        sessionId={sessionId}
+        onSwapLeadAgent={handleSwapLeadAgent}
+        projectIssueStatusKey={projectIssueStatusKey}
+        swappingLead={swappingLead}
+        menu={menu}
+        visible={!expanded && (!compact || !showRight)}
+        rightPanelOpen={showRight}
+        toggleRef={toggleRef}
+        onToggleRightPanel={() => compact ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
+      />
+    </div>
+  );
+
+  const workspaceLayer = (
+    <div
+      inert={expanded || !showRight}
+      className={cn(
+        "z-10 h-full transition-[translate,visibility] duration-200 ease-ui-out motion-reduce:transition-none",
+        compact ? "absolute inset-0" : "relative",
+        !showRight && "invisible translate-x-full",
+      )}
+    >
+      {rightPane}
+    </div>
+  );
+
   return (
-    <div ref={frame} className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
+    <div ref={frame} data-testid="project-workbench" className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
       <div
         aria-hidden={expanded || undefined}
         inert={expanded || undefined}
@@ -818,43 +864,34 @@ export function ProjectWorkbench({
             <IssuePeekIdContext.Provider value={visiblePeekId}>
               <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
                 <IssuePeekPreferPlainClickContext.Provider value={true}>
-                  <ResizablePanelGroup
-                    orientation="horizontal"
-                    className="relative isolate min-h-0 flex-1 overflow-hidden"
-                    defaultLayout={defaultLayout}
-                    disabled={single}
-                    onLayoutChanged={single ? undefined : onLayoutChanged}
-                  >
-                    <ResizablePanel id="chat" defaultSize="48%" minSize={narrow ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
-                      <div inert={expanded || (narrow && showRight)} className={cn("h-full", single && "absolute inset-0")}>
-                        <ProjectWorkbenchChat
-                          project={project}
-                          sessionId={sessionId}
-                          onSwapLeadAgent={handleSwapLeadAgent}
-                          projectIssueStatusKey={projectIssueStatusKey}
-                          swappingLead={swappingLead}
-                          menu={menu}
-                          visible={!expanded && (!narrow || !showRight)}
-                          rightPanelOpen={showRight}
-                          toggleRef={toggleRef}
-                          onToggleRightPanel={() => narrow ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
-                        />
-                      </div>
-                    </ResizablePanel>
-                    <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
-                    <ResizablePanel id="workspace" defaultSize="52%" minSize={narrow ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
-                      <div
-                        inert={expanded || !showRight}
-                        className={cn(
-                          "z-10 h-full transition-[translate,visibility] duration-200 ease-ui-out motion-reduce:transition-none",
-                          narrow ? "absolute inset-0" : "relative",
-                          !showRight && "invisible translate-x-full",
-                        )}
-                      >
-                        {rightPane}
-                      </div>
-                    </ResizablePanel>
-                  </ResizablePanelGroup>
+                  {isMobile ? (
+                    // Skip ResizablePanelGroup on mobile viewports so touch
+                    // scrolling is never intercepted and desktop split storage
+                    // is never overwritten.
+                    <div
+                      data-testid="project-workbench-mobile-stack"
+                      className="relative isolate min-h-0 flex-1 overflow-hidden"
+                    >
+                      {chatLayer}
+                      {workspaceLayer}
+                    </div>
+                  ) : (
+                    <ResizablePanelGroup
+                      orientation="horizontal"
+                      className="relative isolate min-h-0 flex-1 overflow-hidden"
+                      defaultLayout={defaultLayout}
+                      disabled={single}
+                      onLayoutChanged={single ? undefined : onLayoutChanged}
+                    >
+                      <ResizablePanel id="chat" defaultSize="48%" minSize={compact ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+                        {chatLayer}
+                      </ResizablePanel>
+                      <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
+                      <ResizablePanel id="workspace" defaultSize="52%" minSize={compact ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+                        {workspaceLayer}
+                      </ResizablePanel>
+                    </ResizablePanelGroup>
+                  )}
                 </IssuePeekPreferPlainClickContext.Provider>
               </IssuePeekAnchorContext.Provider>
             </IssuePeekIdContext.Provider>

@@ -64,11 +64,11 @@ export function ProjectWakeupControl({
         </span>
         <span className={cn(
           "hidden max-w-[46cqw] truncate tabular-nums",
-          zh ? "@min-[355px]:block @min-[525px]:hidden" : "@min-[425px]:block @min-[620px]:hidden",
+          zh ? "@min-[440px]:block @min-[525px]:hidden" : "@min-[460px]:block @min-[620px]:hidden",
         )}>
           {compact}
         </span>
-        <ChevronDown aria-hidden className="hidden size-3 text-faint-foreground @min-[355px]:inline" />
+        <ChevronDown aria-hidden className={cn("hidden size-3 text-faint-foreground", zh ? "@min-[440px]:inline" : "@min-[460px]:inline")} />
       </PopoverTrigger>
       <PopoverContent
         anchor={anchor}

@@ -76,8 +76,8 @@ func multicaGHCommand() string {
 // not supply that requirement.
 //
 // Keep the explicit watch/poll restriction and its foreground-watch exception
-// together. User-requested persistent services require a separate lifecycle,
-// readiness verification, durable logs, and a cleanup handle.
+// together. A user-requested persistent service has to be a supervised
+// environment: the daemon stops everything else a run started when it ends.
 func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	if provider == "antigravity" {
@@ -94,7 +94,7 @@ func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 		b.WriteString("Multica marks the task terminal the moment your top-level turn exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	}
 	b.WriteString("External systems triggered by your completed actions — CI, GitHub Actions after a successful push — are not run-owned: do not wait for them, and do not run `gh pr checks --watch`, `gh run watch`, or sleep/retry polls. A repo's merge gate (\"CI must be green before merge\") is NOT your delivery acceptance criteria. Deliver what you have — \"Local tests pass; CI running: <PR link>\" is a complete hand-off. The one exception: when the trigger comment or the issue's acceptance criteria explicitly ask for the CI result, collect it as ONE foreground blocking call (`gh pr checks <pr> --watch`) inside this same turn.\n\n")
-	b.WriteString("A user explicitly asking for a local service to stay available after the turn is a persistent service handoff, not background-and-yield — allowed only when the running service itself is the requested deliverable. Detach its lifecycle from this run first (durable logs, a recorded cleanup handle such as PID/profile), verify readiness, and reply with the URL, logs, and stop instructions. Without a supervisor, describe survival as best-effort, not guaranteed. When the repository declares the service in `.multica/environments.toml`, start it with `multica env start <name>` instead: the daemon supervises it, keeps its log, stops it at its TTL, and shows it in the issue sidebar.\n\n")
+	b.WriteString("A user explicitly asking for a local service to stay available after the turn is a persistent service handoff, not background-and-yield — allowed only when the running service itself is the requested deliverable. When the run ends, the daemon stops every process it started, including ones detached with `&`, `nohup`, or `setsid`. Only a service started with `multica env start <name>` from the repository's `.multica/environments.toml` keeps running: the daemon supervises it, keeps its log, stops it at its TTL, and shows it in the issue sidebar. Start it that way, verify readiness, and reply with the URL, logs, and stop instructions. When the repository declares no such environment, say the service stops when the run ends and that declaring it in `.multica/environments.toml` keeps it running.\n\n")
 	b.WriteString("Never terminate `multica` or `multica.exe` by executable name: a long-lived matching process may be the workspace daemon. Cancel only the exact child PID you started, and before terminating it compare that PID with `multica daemon status --output json`; never kill it if it is the reported daemon PID.\n\n")
 }
 

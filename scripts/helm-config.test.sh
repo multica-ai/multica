@@ -93,6 +93,23 @@ require_rendered_value "$extra_ca_backend" 'mountPath: /etc/multica/ca-certs'
 require_rendered_value "$extra_ca_backend" 'name: internal-ca'
 require_rendered_value "$extra_ca_backend" 'mountPath: /app/data/uploads'
 
+# One replica keeps the in-memory realtime hub, so the backend is not told
+# about replicas. Above one, it gets the count and then requires REDIS_URL.
+reject_rendered_value "$default_backend" 'MULTICA_BACKEND_REPLICAS'
+# External Postgres with no other env must still render no empty env block.
+reject_rendered_value "$(helm template multica "$CHART_DIR" --show-only templates/backend.yaml \
+  --set postgres.external.enabled=true)" 'env:'
+replicas_backend="$(
+  helm template multica "$CHART_DIR" \
+    --show-only templates/backend.yaml \
+    --set backend.replicas=2 \
+    --set postgres.external.enabled=true \
+    --set existingSecret=prebuilt
+)"
+require_rendered_value "$replicas_backend" 'replicas: 2'
+require_rendered_value "$(grep -F -A1 'name: MULTICA_BACKEND_REPLICAS' <<<"$replicas_backend")" 'value: "2"'
+require_rendered_value "$replicas_backend" 'name: prebuilt'
+
 disabled_config="$(
   helm template multica "$CHART_DIR" \
     --show-only templates/configmap.yaml \

@@ -280,10 +280,7 @@ func probeCodexRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot,
 		stopWatch()
 		_ = stdinW.Close()
 		_ = stdoutR.Close()
-		reapProcessTree(proc)
-		_ = waitProcessGroupGone(proc, collectReapWindow)
-		_ = proc.Wait()
-		releaseProcessGroup(proc)
+		killOwnedProcessTree(proc)
 	}()
 
 	writeRPC := func(msg any) error {

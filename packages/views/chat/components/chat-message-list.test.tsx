@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
@@ -797,7 +798,7 @@ describe("ChatMessageList quick actions", () => {
     });
   });
 
-  it("disables suggestions while another reply is running", async () => {
+  it("hides suggestions while another reply is running or chat is read-only", () => {
     const qc = new QueryClient();
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -821,11 +822,228 @@ describe("ChatMessageList quick actions", () => {
       </I18nProvider>,
     );
 
-    expect(await screen.findByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.queryByText("Follow-up questions")).toBeNull();
+  });
+
+  it("renders suggestions only on the trailing assistant turn and retires older turns", async () => {
+    const qc = new QueryClient();
+    const { rerender } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[
+              {
+                id: "assistant-1",
+                chat_session_id: "session-1",
+                role: "assistant",
+                content: "First reply.",
+                task_id: "task-1",
+                created_at: "2026-07-22T00:00:00Z",
+                quick_actions: [{ label: "Old suggestion", prompt: "Old suggestion" }],
+              },
+              {
+                id: "user-2",
+                chat_session_id: "session-1",
+                role: "user",
+                content: "Next prompt",
+                task_id: "task-2",
+                created_at: "2026-07-22T00:01:00Z",
+              },
+              {
+                id: "assistant-2",
+                chat_session_id: "session-1",
+                role: "assistant",
+                content: "Second reply.",
+                task_id: "task-2",
+                created_at: "2026-07-22T00:02:00Z",
+                quick_actions: [{ label: "Latest suggestion", prompt: "Latest suggestion" }],
+              },
+            ]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("button", { name: "Latest suggestion" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Old suggestion" })).toBeNull();
+
+    // Once the user sends another message, the latest assistant turn's suggestions retire immediately.
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[
+              {
+                id: "assistant-1",
+                chat_session_id: "session-1",
+                role: "assistant",
+                content: "First reply.",
+                task_id: "task-1",
+                created_at: "2026-07-22T00:00:00Z",
+                quick_actions: [{ label: "Old suggestion", prompt: "Old suggestion" }],
+              },
+              {
+                id: "user-2",
+                chat_session_id: "session-1",
+                role: "user",
+                content: "Next prompt",
+                task_id: "task-2",
+                created_at: "2026-07-22T00:01:00Z",
+              },
+              {
+                id: "assistant-2",
+                chat_session_id: "session-1",
+                role: "assistant",
+                content: "Second reply.",
+                task_id: "task-2",
+                created_at: "2026-07-22T00:02:00Z",
+                quick_actions: [{ label: "Latest suggestion", prompt: "Latest suggestion" }],
+              },
+              {
+                id: "user-3",
+                chat_session_id: "session-1",
+                role: "user",
+                content: "Another prompt",
+                task_id: null,
+                created_at: "2026-07-22T00:03:00Z",
+              },
+            ]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Latest suggestion" })).toBeNull();
+    });
+    expect(screen.queryByText("Follow-up questions")).toBeNull();
+  });
+
+  it("retires suggestions immediately without animation under reduced motion", async () => {
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    try {
+      const qc = new QueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "assistant-1",
+                  chat_session_id: "session-1",
+                  role: "assistant",
+                  content: "Ready.",
+                  task_id: "task-1",
+                  created_at: "2026-07-22T00:00:00Z",
+                  quick_actions: [{ label: "Ship it", prompt: "Ship it" }],
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onQuickAction={vi.fn()}
+            />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      expect(await screen.findByRole("button", { name: "Ship it" })).toBeEnabled();
+
+      rerender(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "assistant-1",
+                  chat_session_id: "session-1",
+                  role: "assistant",
+                  content: "Ready.",
+                  task_id: "task-1",
+                  created_at: "2026-07-22T00:00:00Z",
+                  quick_actions: [{ label: "Ship it", prompt: "Ship it" }],
+                },
+                {
+                  id: "user-2",
+                  chat_session_id: "session-1",
+                  role: "user",
+                  content: "Ship it",
+                  task_id: null,
+                  created_at: "2026-07-22T00:01:00Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onQuickAction={vi.fn()}
+            />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      expect(screen.queryByRole("button", { name: "Ship it" })).toBeNull();
+    } finally {
+      useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
+    }
+  });
+
+  it("regenerates suggestions from the fixed header button and dims rows while pending", async () => {
+    const qc = new QueryClient();
+    const onRegenerate = vi.fn();
+    const message = {
+      id: "assistant-1",
+      chat_session_id: "session-1",
+      role: "assistant" as const,
+      content: "Ready.",
+      task_id: "task-1",
+      created_at: "2026-07-22T00:00:00Z",
+      quick_actions: [{ label: "Continue", prompt: "Continue" }],
+    };
+
+    const { rerender } = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[message]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            onRegenerateQuickActions={onRegenerate}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const refreshBtn = await screen.findByRole("button", { name: "Regenerate suggestions" });
+    fireEvent.click(refreshBtn);
+    expect(onRegenerate).toHaveBeenCalledWith(message);
+
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={[message]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            onRegenerateQuickActions={onRegenerate}
+            quickActionsPendingMessageId="assistant-1"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regenerate suggestions" })).toBeDisabled();
   });
 });
 
-describe("ChatMessageList quick action direct send & shift-click edit", () => {
+describe("ChatMessageList quick action direct send, inline insert & shift-click edit", () => {
   const legacyAction = {
     label: "Implement it",
     prompt: "Help me implement this approach with extra invented scope",
@@ -874,25 +1092,67 @@ describe("ChatMessageList quick action direct send & shift-click edit", () => {
     expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   });
 
+  it("inserts the visible label into the composer via the inline Insert button without sending", async () => {
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    renderWithAction({ onQuickAction, onEditQuickAction });
+
+    const insertBtn = await screen.findByRole("button", { name: "Insert into input (Shift+Click)" });
+    expect(insertBtn.className).toContain("pointer-events-auto");
+    expect(insertBtn.parentElement?.className).toContain("pointer-events-none");
+    fireEvent.click(insertBtn);
+    expect(onEditQuickAction).toHaveBeenCalledWith(expectedAction);
+    expect(onQuickAction).not.toHaveBeenCalled();
+  });
+
+  it("wraps unbroken long labels cleanly without overflowing narrow panes", async () => {
+    const longLabel = "Review getLatestAssistantMessageWithQuickActionsForConversation";
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[{
+              id: "assistant-1",
+              chat_session_id: "session-1",
+              role: "assistant",
+              content: "Done.",
+              task_id: null,
+              created_at: "2026-07-22T00:00:00Z",
+              quick_actions: [{ label: longLabel, prompt: longLabel }],
+            }]}
+            pendingTask={null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            onEditQuickAction={vi.fn()}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const textNode = await screen.findByText(longLabel);
+    expect(textNode.className).toContain("wrap-anywhere");
+  });
+
   it("sends the visible label on plain click and puts it in the composer on shift-click", async () => {
     const onQuickAction = vi.fn();
     const onEditQuickAction = vi.fn();
     renderWithAction({ onQuickAction, onEditQuickAction });
 
-    const pill = await screen.findByRole("button", { name: "Implement it" });
-    fireEvent.click(pill, { shiftKey: true });
+    const rowBtn = await screen.findByRole("button", { name: "Implement it" });
+    fireEvent.click(rowBtn, { shiftKey: true });
     expect(onEditQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onQuickAction).not.toHaveBeenCalled();
 
-    fireEvent.click(pill);
+    fireEvent.click(rowBtn);
     expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
     expect(onEditQuickAction).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to sending the visible label on shift-click where there is no composer", async () => {
+  it("falls back to sending the visible label on shift-click and hides Insert where there is no composer", async () => {
     const onQuickAction = vi.fn();
     renderWithAction({ onQuickAction });
 
+    expect(screen.queryByRole("button", { name: "Insert into input (Shift+Click)" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Implement it" }), { shiftKey: true });
     expect(onQuickAction).toHaveBeenCalledWith(expectedAction);
   });

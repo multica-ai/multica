@@ -140,7 +140,10 @@
   "bottom_bar": {
     "label": "Barre d'état",
     "working_one": "{{count}} agent au travail",
-    "working_other": "{{count}} agents au travail"
+    "working_other": "{{count}} agents au travail",
+    "realtime_paused": "Mises à jour en direct en pause",
+    "realtime_reconnect": "Reconnecter",
+    "realtime_paused_hint": "Connexion temps réel perdue. Actualisation périodique en cours — cliquez pour reconnecter et actualiser maintenant."
   },
   "panels": {
     "work": {

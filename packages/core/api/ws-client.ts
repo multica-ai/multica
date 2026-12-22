@@ -310,10 +310,13 @@ export class WSClient {
    */
   probe(options?: { force?: boolean }) {
     if (this.disconnected) return;
-    if (this.status === "reconnecting") {
+    if (
+      this.status === "reconnecting" ||
+      (this.status === "connecting" && options?.force)
+    ) {
       // Do not tear down an in-flight reconnect handshake when visibilitychange
       // and focus fire back-to-back on the same activation. Explicit network
-      // recovery (`online`, force: true) still replaces the socket.
+      // recovery (`online`, force: true) or manual retry still replaces the socket.
       if (!options?.force && !this.reconnectTimer && this.ws) return;
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
