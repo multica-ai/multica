@@ -334,7 +334,7 @@ const DISCLOSURE_INITIAL = { height: 0, opacity: 0 };
 const DISCLOSURE_OPEN = {
   height: "auto",
   opacity: 1,
-  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+  transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
 };
 const DISCLOSURE_EXIT = {
   height: 0,

@@ -689,7 +689,6 @@
     "reset_since": "마지막 보고 이후 초기화됨",
     "verdict_ahead": "예상보다 {{pct}}% 빠름 · 약 {{duration}} 후 소진",
     "verdict_on_pace": "현재 속도면 초기화까지 충분합니다",
-    "verdict_limited": "초기화 후 재개",
     "credits": "크레딧",
     "credits_balance": "잔액 {{balance}}",
     "credits_unlimited": "무제한",
@@ -702,15 +701,17 @@
     "remaining": "{{pct}}% 남음",
     "remaining_short": "{{pct}}% 남음",
     "reset_short": "초기화됨",
-    "bar_trigger": "잔여량",
-    "bar_aria": "런타임 잔여 사용량",
-    "bar_provider_remaining": "{{provider}} {{pct}}% 남음",
-    "bar_provider_limited": "{{provider}} 한도 도달",
     "tab_my_online": "내 온라인",
     "tab_others": "기타",
     "group_my_offline": "내 오프라인 런타임",
     "group_shared": "워크스페이스 공유",
     "empty_my_online": "온라인 개인 런타임이 없습니다",
-    "manage_runtimes": "런타임 관리"
+    "manage_runtimes": "런타임 관리",
+    "rail_trigger": "런타임 잔여량",
+    "online_count": "{{count}}개 온라인",
+    "short_session_hours": "{{hours}}시간",
+    "partial_limit": "일부 한도",
+    "synced_ago": "{{ago}} 동기화",
+    "verdict_ahead_short": "속도 초과 · 약 {{duration}} 후 소진"
   }
 }

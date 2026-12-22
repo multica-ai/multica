@@ -14,7 +14,6 @@ import { ChatBar } from "../chat/components/chat-bar";
 import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
-import { RuntimeQuotaStatus } from "../runtimes/components/bottom-bar-quota";
 import { useAppShell } from "./app-shell-context";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RealtimeConnectionStatus } from "./realtime-status";
@@ -92,9 +91,9 @@ function TeamStatus({ wsId }: { wsId: string }) {
 }
 
 /**
- * The bar under the content card: workspace status (the plan trial, then
- * stuck work, then runtime quota) on the left, quick chat on the right. It
- * sits on the app shell, in the strip the card's bottom margin used to take.
+ * The bar under the content card: workspace status (realtime connection, the
+ * plan trial, and stuck work) on the left, quick chat on the right. It sits on
+ * the app shell, in the strip the card's bottom margin used to take.
  * Below `md` there is no bar and quick chat is the floating launcher; on
  * touch-primary (`pointer: coarse`) web viewports from `md` up (foldables,
  * landscape phones, tablets) the bar stays hidden to preserve vertical space
@@ -135,7 +134,6 @@ export function AppBottomBar() {
         {!guest && <RealtimeConnectionStatus />}
         {!guest && <TrialStatus wsId={wsId} />}
         {!guest && <TeamStatus wsId={wsId} />}
-        {!guest && <RuntimeQuotaStatus wsId={wsId} />}
       </div>
       {!guest && showChat && <ChatBar />}
     </footer>

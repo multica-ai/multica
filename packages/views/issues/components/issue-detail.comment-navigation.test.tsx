@@ -15,6 +15,7 @@ import {
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -392,6 +393,55 @@ describe("IssueDetail (comment navigation)", () => {
       });
     });
 
+    it("clears the landed comment highlight after COMMENT_HIGHLIGHT_DURATION_MS", async () => {
+      const client = createTestQueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={client}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.getElementById("comment-comment-2")).not.toBeNull();
+      });
+
+      vi.useFakeTimers();
+      try {
+        rerender(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={client}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+
+        await act(async () => {
+          vi.advanceTimersByTime(16);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(COMMENT_HIGHLIGHT_DURATION_MS - 1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("highlights only the target root comment, not the whole thread", async () => {
       mockApiObj.listTimeline.mockResolvedValue([
         {
@@ -432,6 +482,41 @@ describe("IssueDetail (comment navigation)", () => {
       const reply = document.getElementById("comment-reply-under-root");
       expect(reply).not.toBeNull();
       expect(hasHighlightedComment(reply)).toBe(false);
+
+      // Multi-reply thread highlights only the root block, not the whole Card.
+      const rootWrap = document.getElementById("comment-comment-root")!;
+      const card = rootWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = rootWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+    });
+
+    it("highlights the whole Card for a standalone single comment with no replies", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          type: "comment",
+          id: "comment-solo",
+          actor_type: "member",
+          actor_id: "user-1",
+          content: "Standalone comment",
+          parent_id: null,
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+          comment_type: "comment",
+        } as TimelineEntry,
+      ]);
+
+      renderIssueDetailWithHighlight("comment-solo");
+
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-solo"))).toBe(true);
+      });
+
+      const soloWrap = document.getElementById("comment-comment-solo")!;
+      const card = soloWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = soloWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
     });
 
     it("lands on a run that left no comment by its task id", async () => {

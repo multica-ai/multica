@@ -40,10 +40,16 @@ export function ChatWindowMessages({
   onPromptHistoryChange,
   annotations,
   hideWakeupCards,
+  hideActiveWakeupCards,
   listHeader,
   kickoffStatusLabels,
   queue,
   onResendMessage,
+  agentId,
+  onNewChat,
+  freshContextMode,
+  onRetryWakeup,
+  onRetryProjectCheckin,
   sendScrollNonce,
   scrollHandleRef,
   showMinimap = false,
@@ -69,12 +75,18 @@ export function ChatWindowMessages({
   onPromptHistoryChange?: (prompts: string[]) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   hideWakeupCards?: boolean;
+  hideActiveWakeupCards?: boolean;
   /** Optional permanent conversation-start header placed at the top of the message list. */
   listHeader?: ReactNode;
   /** Optional stage label overrides applied to the native status row during a project kickoff turn. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   queue?: ComponentProps<typeof ChatMessageList>["queue"];
   onResendMessage?: ComponentProps<typeof ChatMessageList>["onResendMessage"];
+  agentId?: ComponentProps<typeof ChatMessageList>["agentId"];
+  onNewChat?: ComponentProps<typeof ChatMessageList>["onNewChat"];
+  freshContextMode?: ComponentProps<typeof ChatMessageList>["freshContextMode"];
+  onRetryWakeup?: ComponentProps<typeof ChatMessageList>["onRetryWakeup"];
+  onRetryProjectCheckin?: ComponentProps<typeof ChatMessageList>["onRetryProjectCheckin"];
   sendScrollNonce?: ComponentProps<typeof ChatMessageList>["sendScrollNonce"];
   scrollHandleRef?: ComponentProps<typeof ChatMessageList>["scrollHandleRef"];
   showMinimap?: boolean;
@@ -210,10 +222,16 @@ export function ChatWindowMessages({
           annotations={annotations}
           wakeups={wakeups}
           hideWakeupCards={hideWakeupCards}
+          hideActiveWakeupCards={hideActiveWakeupCards}
           listHeader={listHeader}
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
           queue={queue}
           onResendMessage={onResendMessage}
+          agentId={agentId}
+          onNewChat={onNewChat}
+          freshContextMode={freshContextMode}
+          onRetryWakeup={onRetryWakeup}
+          onRetryProjectCheckin={onRetryProjectCheckin}
           sendScrollNonce={sendScrollNonce}
           scrollHandleRef={scrollHandleRef}
           showMinimap={showMinimap}

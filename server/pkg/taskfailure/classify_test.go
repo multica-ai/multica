@@ -143,6 +143,8 @@ func TestClassifyRules(t *testing.T) {
 		{"model not found phrase", "the model was not found in this account", ReasonAgentModelNotFoundOrUnavailable},
 		{"unknown model", "unknown model 'foo-1.0'", ReasonAgentModelNotFoundOrUnavailable},
 		{"selected model", "the selected model is no longer supported", ReasonAgentModelNotFoundOrUnavailable},
+		{"agy invalid model selection", `invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings; agy stderr: error: invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings`, ReasonAgentModelNotFoundOrUnavailable},
+		{"unsupported model", "unsupported model: foo-bar", ReasonAgentModelNotFoundOrUnavailable},
 		{"http 404", "HTTP 404: model endpoint not registered", ReasonAgentModelNotFoundOrUnavailable},
 		{"404 page not found", "404 page not found", ReasonAgentModelNotFoundOrUnavailable},
 
@@ -882,5 +884,131 @@ func TestNormalizeDaemonReasonUpgradesTokenSubstringQuota(t *testing.T) {
 		if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), raw); got != ReasonAgentContextOverflow {
 			t.Errorf("NormalizeDaemonReason(context_overflow, %q) = %q, want unchanged", raw, got)
 		}
+	}
+}
+
+// TestClassifyClaudeLoginExpiryIsAuth covers GH #12753: Claude Code's terminal
+// sign-in expiry is an auth failure. Rule 3 matches the expiry phrase, so it
+// follows the usual auth precedence: an explicit context overflow in the same
+// stderr still wins, exactly as for the other auth rules.
+func TestClassifyClaudeLoginExpiryIsAuth(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	cases := []struct {
+		name string
+		in   string
+		want Reason
+	}{
+		{"claude login expiry", expiry, ReasonAgentProviderAuthOrAccess},
+		{"claude login expiry wrapped by the daemon", "claude exited with error: exit status 1: " + expiry, ReasonAgentProviderAuthOrAccess},
+		// Mixed stderr: explicit context overflow takes precedence over auth,
+		// in both orders, consistent with the other rule 3 auth witnesses.
+		{"expiry before context_length_exceeded", expiry + "\ncontext_length_exceeded", ReasonAgentContextOverflow},
+		{"context_length_exceeded before expiry", "API Error: context_length_exceeded\n" + expiry, ReasonAgentContextOverflow},
+		{"genuine prompt overflow", "prompt is too long: 210000 tokens > 200000 maximum", ReasonAgentContextOverflow},
+		{"genuine token limit", "Hit the token limit for this conversation", ReasonAgentContextOverflow},
+		{"subscription session limit stays quota", "You've hit your session limit \u00b7 resets 2pm (UTC)", ReasonAgentProviderQuotaLimit},
+		{"time limit without renewal wording", "the session time limit was reached", ReasonAgentUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(tc.in); got != tc.want {
+				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry covers stale daemon
+// reports of the sign-in expiry: context_overflow or the coarse "agent_error"
+// from older daemons, and agent_error.unknown / agent_error.process_failure
+// from daemons built after #12740.
+func TestNormalizeDaemonReasonUpgradesClaudeLoginExpiry(t *testing.T) {
+	t.Parallel()
+
+	expiry := "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	wrapped := "claude exited with error: exit status 1: " + expiry
+	for _, reason := range []string{
+		string(ReasonAgentContextOverflow),
+		string(ReasonAgentProcessFailure),
+		string(ReasonAgentUnknown),
+		"agent_error",
+	} {
+		for _, raw := range []string{expiry, wrapped} {
+			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderAuthOrAccess {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderAuthOrAccess)
+			}
+		}
+		// Mixed with an explicit overflow witness, the current rules decide
+		// context_overflow, so the reported label is left alone unless it is
+		// already context_overflow.
+		mixed := expiry + "\n{\"error\":{\"code\":\"context_length_exceeded\"}}"
+		if got := NormalizeDaemonReason(reason, mixed); got == ReasonAgentProviderAuthOrAccess {
+			t.Errorf("NormalizeDaemonReason(%q, mixed expiry+overflow) = auth; explicit overflow must win", reason)
+		}
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentContextOverflow), "prompt is too long: 210000 tokens > 200000 maximum"); got != ReasonAgentContextOverflow {
+		t.Errorf("genuine overflow relabelled to %q", got)
+	}
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderNetwork), expiry); got != ReasonAgentProviderNetwork {
+		t.Errorf("unrelated reported reason changed to %q", got)
+	}
+}
+
+// Claude Code's subscription windows carry no HTTP status. Classify and
+// NormalizeDaemonReason must agree on them: a daemon predating the hourly form
+// reports a catchall, while a more specific reason stays as reported.
+func TestClaudeSubscriptionLimits(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		"You've hit your 5-hour limit · resets 2pm (UTC)",
+		"You\u2019ve hit your 24-hour limit",
+		"You've hit your session limit · resets 2pm (UTC)",
+		"You've hit your weekly limit",
+		"claude exited with error: exit status 1\nYou've hit your 5-hour limit",
+	} {
+		if got := Classify(raw); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("Classify(%q) = %q, want %q", raw, got, ReasonAgentProviderQuotaLimit)
+		}
+		for _, reason := range []string{string(ReasonAgentUnknown), string(ReasonAgentProcessFailure), "agent_error"} {
+			if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentProviderQuotaLimit {
+				t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want %q", reason, raw, got, ReasonAgentProviderQuotaLimit)
+			}
+		}
+	}
+	for raw, want := range map[string]Reason{
+		"prompt is too long: You've hit your 5-hour limit": ReasonAgentContextOverflow,
+		"API Error: 403 You've hit your 5-hour limit":      ReasonAgentProviderAuthOrAccess,
+		"hit your 5-hour token limit":                      ReasonAgentContextOverflow,
+		"hit your 5-hour limitation":                       ReasonAgentUnknown,
+	} {
+		if got := Classify(raw); got != want {
+			t.Errorf("Classify(%q) = %q, want %q", raw, got, want)
+		}
+		if got := NormalizeDaemonReason(want.String(), raw); got != want {
+			t.Errorf("NormalizeDaemonReason(%q, %q) = %q, want unchanged", want, raw, got)
+		}
+	}
+}
+
+func TestNormalizeDaemonReasonUpgradesInvalidModelSelection(t *testing.T) {
+	t.Parallel()
+
+	raw := `invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings; agy stderr: error: invalid model selection (--model "gemini-4-neon-high" --effort ""): model gemini-4-neon-high is not recognized as a known model or custom model in settings`
+	for _, reason := range []string{
+		string(ReasonAgentUnknown),
+		string(ReasonAgentProcessFailure),
+		"agent_error",
+	} {
+		if got := NormalizeDaemonReason(reason, raw); got != ReasonAgentModelNotFoundOrUnavailable {
+			t.Errorf("NormalizeDaemonReason(%q, raw) = %q, want %q", reason, got, ReasonAgentModelNotFoundOrUnavailable)
+		}
+	}
+	// Specific non-catchall reasons stay intact.
+	if got := NormalizeDaemonReason(string(ReasonAgentProviderAuthOrAccess), raw); got != ReasonAgentProviderAuthOrAccess {
+		t.Errorf("NormalizeDaemonReason(auth, raw) = %q, want auth unchanged", got)
 	}
 }

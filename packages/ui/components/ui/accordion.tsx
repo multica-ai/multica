@@ -60,12 +60,20 @@ function observeSettled(panel: HTMLDivElement) {
 function AccordionPanel({
   className,
   animated = true,
+  maxTransitionHeight,
+  style,
   ref,
   render,
   ...props
 }: AccordionPrimitive.Panel.Props & {
-  /** Disable height animation for virtualized lists (see `motion.md`). */
+  /** Disable height animation (e.g. reduced motion). */
   animated?: boolean
+  /**
+   * Cap the transitioning height (e.g. `"720px"`) for large virtualized panels
+   * so opening/closing animates a smooth viewport-sized curtain while resting
+   * open (`data-settled`) still releases to `height: auto`.
+   */
+  maxTransitionHeight?: string
 }) {
   const panelRef = React.useCallback(
     (panel: HTMLDivElement | null) => {
@@ -81,13 +89,31 @@ function AccordionPanel({
     },
     [ref, animated]
   )
+  const mergedStyle: AccordionPrimitive.Panel.Props["style"] = maxTransitionHeight
+    ? typeof style === "function"
+      ? (state) =>
+          ({
+            "--accordion-panel-max-height": maxTransitionHeight,
+            ...style(state),
+          }) as React.CSSProperties
+      : ({
+          "--accordion-panel-max-height": maxTransitionHeight,
+          ...style,
+        } as React.CSSProperties)
+    : style
+
   return (
     <AccordionPrimitive.Panel
       ref={panelRef}
       data-slot="accordion-panel"
+      style={mergedStyle}
       className={cn(
         animated &&
-          "flow-root h-(--accordion-panel-height) overflow-hidden transition-[height,opacity] duration-[180ms] ease-ui-out data-settled:overflow-visible data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 motion-reduce:transition-none",
+          "flow-root overflow-hidden transition-[height,opacity] duration-200 ease-ui-out data-settled:h-auto data-settled:overflow-visible data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 data-ending-style:duration-150 motion-reduce:transition-none",
+        animated &&
+          (maxTransitionHeight
+            ? "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]"
+            : "h-(--accordion-panel-height)"),
         className
       )}
       render={

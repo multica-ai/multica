@@ -32,7 +32,7 @@ export const LIST_PLAIN_ROW_BUDGET = 120;
  */
 export const LIST_MOTION_BURST_LIMIT = 5;
 
-export const LIST_GROUP_MOTION_DURATION = 0.18;
+export const LIST_GROUP_MOTION_DURATION = UI_MOTION_DURATION.standard;
 export const LIST_ARRIVAL_HIGHLIGHT_DURATION_MS = 900;
 const ARRIVAL_FRESHNESS_WINDOW_MS = 450;
 
@@ -714,7 +714,7 @@ export function ListRowArrivalHighlight({
       ],
       {
         duration: LIST_ARRIVAL_HIGHLIGHT_DURATION_MS,
-        easing: "ease-out",
+        easing: UI_EASE_OUT_CSS,
         fill: "forwards",
       },
     );

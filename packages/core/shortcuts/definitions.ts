@@ -390,16 +390,15 @@ export function isShortcutModifierKey(key: unknown): boolean {
   return typeof key === "string" && MODIFIER_KEYS.has(key);
 }
 
-function chordFromEvent(
+function chordWithEventModifiers(
+  key: string | null,
   event: KeyboardEvent,
   platform: ShortcutPlatform,
-  physicalOption: boolean,
 ): ShortcutChord | null {
   const mac = platform === "macos";
   // Firefox on macOS reports Option as AltGraph; elsewhere AltGraph means the
   // key is typing a character, not forming a chord.
   if (!mac && event.getModifierState?.("AltGraph")) return null;
-  const key = eventKey(event, platform, physicalOption);
   if (!key) return null;
   return createShortcutChord(key, {
     primary: mac ? event.metaKey : event.ctrlKey,
@@ -410,12 +409,21 @@ function chordFromEvent(
   });
 }
 
+/** Match the held modifiers before the action key is pressed. */
+export function shortcutModifiersMatchEvent(
+  shortcut: ShortcutChord,
+  event: KeyboardEvent,
+  platform: ShortcutPlatform = getShortcutPlatform(),
+): boolean {
+  return shortcutChordEquals(shortcut, chordWithEventModifiers(shortcut.key, event, platform));
+}
+
 /** Convert a key event into a platform-aware, structured chord. */
 export function shortcutFromEvent(
   event: KeyboardEvent,
   platform: ShortcutPlatform = getShortcutPlatform(),
 ): ShortcutChord | null {
-  return chordFromEvent(event, platform, true);
+  return chordWithEventModifiers(eventKey(event, platform, true), event, platform);
 }
 
 export function shortcutChordEquals(
@@ -461,7 +469,7 @@ export function shortcutMatchesEvent(
   }
   // Option chords recorded before they were named by physical key persisted
   // the composed symbol (⌘⌥G as "©") and must keep firing.
-  const composedShortcut = chordFromEvent(event, platform, false);
+  const composedShortcut = chordWithEventModifiers(eventKey(event, platform, false), event, platform);
   return composedShortcut !== null && shortcutChordEquals(shortcut, composedShortcut);
 }
 

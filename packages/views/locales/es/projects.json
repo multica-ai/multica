@@ -441,6 +441,11 @@
     "expand_project": "Expandir",
     "expand_project_tooltip": "Expandir issues a vista completa",
     "restore_split": "Restaurar vista dividida",
-    "restore_split_tooltip": "Volver a la vista dividida con el chat del Lead Agent"
+    "restore_split_tooltip": "Volver a la vista dividida con el chat del Lead Agent",
+    "running_agents_pill_one": "{{count}} agente ejecutándose",
+    "running_agents_pill_other": "{{count}} agentes ejecutándose",
+    "running_agents_title": "En ejecución en este proyecto",
+    "running_agents_issues_one": "{{count}} issue",
+    "running_agents_issues_other": "{{count}} issues"
   }
 }

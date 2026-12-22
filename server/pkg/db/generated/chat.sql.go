@@ -2852,6 +2852,42 @@ func (q *Queries) ListChatSessionsByCreator(ctx context.Context, arg ListChatSes
 	return items, nil
 }
 
+const listChatTaskInputOwnersByTaskIDs = `-- name: ListChatTaskInputOwnersByTaskIDs :many
+SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
+FROM agent_task_queue
+WHERE id = ANY($1::uuid[])
+`
+
+type ListChatTaskInputOwnersByTaskIDsRow struct {
+	ID          pgtype.UUID `json:"id"`
+	InputTaskID pgtype.UUID `json:"input_task_id"`
+}
+
+// Resolves the input-owner task ID (chat_input_task_id, defaulting to id)
+// for a batch of chat task IDs so failed auto-retry assistant messages can
+// link back to their originating user / wakeup / project_checkin input row
+// without changing chat_message.task_id (which identifies the attempt's
+// execution transcript).
+func (q *Queries) ListChatTaskInputOwnersByTaskIDs(ctx context.Context, taskIds []pgtype.UUID) ([]ListChatTaskInputOwnersByTaskIDsRow, error) {
+	rows, err := q.db.Query(ctx, listChatTaskInputOwnersByTaskIDs, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatTaskInputOwnersByTaskIDsRow{}
+	for rows.Next() {
+		var i ListChatTaskInputOwnersByTaskIDsRow
+		if err := rows.Scan(&i.ID, &i.InputTaskID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingChatTasksByCreator = `-- name: ListPendingChatTasksByCreator :many
 SELECT atq.id AS task_id, atq.status, atq.chat_session_id, cs.agent_id
 FROM agent_task_queue atq

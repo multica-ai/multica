@@ -42,7 +42,6 @@ vi.mock("./panels/team-status", () => ({ useTeamAgentStatus: () => h.team }));
 vi.mock("./app-shell-context", () => ({ useAppShell: () => null }));
 vi.mock("../chat/components/chat-bar", () => ({ ChatBar: () => <div data-testid="chat-bar" /> }));
 vi.mock("../billing/trial-status", () => ({ TrialStatus: () => null }));
-vi.mock("../runtimes/components/bottom-bar-quota", () => ({ RuntimeQuotaStatus: () => null }));
 vi.mock("./realtime-status", () => ({ RealtimeConnectionStatus: () => null }));
 
 function renderBar(pathname = "/acme/issues") {
