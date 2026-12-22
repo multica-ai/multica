@@ -110,6 +110,12 @@ func (f *delegatedFailureFixture) requireStopped(t *testing.T, svc *TaskService,
 	if len(notices) != 1 || !strings.Contains(notices[0], want) {
 		t.Fatalf("stop notices = %q, want one containing %q", notices, want)
 	}
+	// Clients show a recovery signal again once anything replies to it.
+	if exposed := f.texts(t, `SELECT DISTINCT signal.content FROM comment signal
+		JOIN comment reply ON reply.parent_id = signal.id
+		WHERE signal.issue_id = $1 AND signal.author_type = 'system' AND signal.type = 'progress_update'`, f.issueID); len(exposed) != 0 {
+		t.Fatalf("hidden recovery signals exposed by replies: %q", exposed)
+	}
 	return notices[0]
 }
 
@@ -152,6 +158,52 @@ func TestDelegatedRecoveryStopsOnThirdFailure(t *testing.T) {
 			f.requireWoken(t, f.failWorker(t, svc, reason))
 			f.requireWoken(t, f.failWorker(t, svc, reason))
 			f.requireStopped(t, svc, f.failWorker(t, svc, reason), "failed 3 times")
+		})
+	}
+}
+
+// Later rounds are triggered by the previous hidden signal. The notice must land
+// in the discussion that started the work, or at the top level when the
+// coordinator was assigned directly, including behind signals an older server
+// nested under each other.
+func TestDelegatedRecoveryStopNoticeStaysInOriginalDiscussion(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		assigned, nested bool
+	}{
+		{name: "comment"},
+		{name: "direct_assignment", assigned: true},
+		{name: "nested_legacy_signals", nested: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, svc := seedDelegatedFailureFixture(t)
+			want := f.sourceTrigger
+			if tc.assigned {
+				want = ""
+				if _, err := f.pool.Exec(t.Context(), `UPDATE agent_task_queue SET trigger_comment_id = NULL WHERE id = $1`, f.sourceTask); err != nil {
+					t.Fatal(err)
+				}
+			}
+			firstID := f.failWorker(t, svc, processFailure)
+			f.requireWoken(t, firstID)
+			secondID := f.failWorker(t, svc, processFailure)
+			f.requireWoken(t, secondID)
+			if tc.nested {
+				if _, err := f.pool.Exec(t.Context(), `
+					UPDATE comment SET parent_id = (SELECT id FROM comment WHERE source_task_id = $2 AND type = 'progress_update')
+					WHERE source_task_id = $1 AND type = 'progress_update'`, secondID, firstID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lastID := f.failWorker(t, svc, processFailure)
+			if notices := f.stopNotices(t, lastID); len(notices) != 1 {
+				t.Fatalf("stop notices = %q, want one", notices)
+			}
+			parents := f.texts(t, `SELECT COALESCE(parent_id::text, '') FROM comment
+				WHERE issue_id = $1 AND source_task_id = $2 AND author_type = 'system' ORDER BY type`, f.issueID, lastID)
+			if len(parents) != 2 || parents[0] != want || parents[1] != want {
+				t.Fatalf("signal and notice parents = %q, want both %q", parents, want)
+			}
 		})
 	}
 }

@@ -92,6 +92,7 @@ func DelegatedFailureRecoveryPromptContent(failed, source db.AgentTaskQueue) str
 }
 
 func delegatedFailureRecoveryParentID(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) pgtype.UUID {
+	parentID := target.source.TriggerCommentID
 	// For same-issue delegation, keep the recovery signal inside the failed
 	// task's discussion thread so the coordinator resumes directly under the
 	// failed run instead of splitting off a new top-level thread.
@@ -100,10 +101,28 @@ func delegatedFailureRecoveryParentID(ctx context.Context, q *db.Queries, target
 			ID:          target.failed.TriggerCommentID,
 			WorkspaceID: target.issue.WorkspaceID,
 		}); err == nil && c.IssueID == target.issue.ID {
-			return c.ID
+			parentID = c.ID
 		}
 	}
-	return target.source.TriggerCommentID
+	// From the second round on, the coordinator's own trigger is the previous
+	// recovery signal. Clients hide a signal only while it has no replies, so
+	// attach to the discussion that signal belongs to instead. Signals from an
+	// older server can be nested; past the bound, start a new thread.
+	const maxNestedSignals = 50
+	for range maxNestedSignals {
+		if !parentID.Valid {
+			return parentID
+		}
+		parent, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+			ID:          parentID,
+			WorkspaceID: target.issue.WorkspaceID,
+		})
+		if err != nil || !IsDelegatedFailureRecoveryComment(parent) {
+			return parentID
+		}
+		parentID = parent.ParentID
+	}
+	return pgtype.UUID{}
 }
 
 // resolveDelegatedFailureFallbackNames returns broadcast-safe names for the
