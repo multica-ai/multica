@@ -9,6 +9,7 @@ import {
   memberListOptions,
 } from "@multica/core/workspace/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -22,6 +23,7 @@ interface SquadProfileCardProps {
 export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
   const { t } = useT("squads");
   const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
   const p = useWorkspacePaths();
   const { data: squads = [], isLoading: squadsLoading } = useQuery(
     squadListOptions(wsId),
@@ -82,7 +84,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
             )}
           </div>
         </div>
-        {!isArchived && (
+        {!isArchived && !isGuest && (
           <AppLink
             href={p.squadDetail(squad.id)}
             className="mr-1 mt-0.5 shrink-0 text-caption font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100"
@@ -105,6 +107,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
           leaderId={squad.leader_id}
           agents={agents}
           wsMembers={wsMembers}
+          guest={isGuest}
         />
       )}
     </div>
@@ -117,12 +120,14 @@ function MembersList({
   leaderId,
   agents,
   wsMembers,
+  guest,
 }: {
   members: SquadMemberPreview[];
   memberCount: number;
   leaderId: string;
   agents: { id: string; name: string }[];
   wsMembers: { user_id: string; name: string; role: string }[];
+  guest: boolean;
 }) {
   const { t } = useT("squads");
   const p = useWorkspacePaths();
@@ -154,12 +159,8 @@ function MembersList({
               ? wsMembers.find((u) => u.user_id === m.member_id)?.role ?? null
               : null;
 
-          return (
-            <AppLink
-              key={`${m.member_type}-${m.member_id}`}
-              href={href}
-              className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/60"
-            >
+          const rowContent = (
+            <>
               <ActorAvatar
                 actorType={m.member_type}
                 actorId={m.member_id}
@@ -178,6 +179,27 @@ function MembersList({
                   {memberRole}
                 </span>
               )}
+            </>
+          );
+
+          if (guest) {
+            return (
+              <div
+                key={`${m.member_type}-${m.member_id}`}
+                className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5"
+              >
+                {rowContent}
+              </div>
+            );
+          }
+
+          return (
+            <AppLink
+              key={`${m.member_type}-${m.member_id}`}
+              href={href}
+              className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/60"
+            >
+              {rowContent}
             </AppLink>
           );
         })}

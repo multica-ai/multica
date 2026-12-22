@@ -45,6 +45,12 @@ vi.mock("../../navigation", () => ({
 const mockAgents = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockMembers = vi.hoisted(() => ({ current: [] as unknown[] }));
 const mockRuntimes = vi.hoisted(() => ({ current: [] as unknown[] }));
+const mockViewer = vi.hoisted(() => ({ guest: false }));
+const seenQueryOptions = vi.hoisted(() => ({ runtimesEnabled: undefined as boolean | undefined }));
+
+vi.mock("@multica/core/permissions", () => ({
+  useIsGuest: () => mockViewer.guest,
+}));
 
 // Distinguish the three list queries the card spreads into useQuery by their
 // query-key shape:
@@ -57,7 +63,7 @@ vi.mock("@tanstack/react-query", async () => {
   );
   return {
     ...actual,
-    useQuery: (opts: { queryKey: readonly unknown[] }) => {
+    useQuery: (opts: { queryKey: readonly unknown[]; enabled?: boolean }) => {
       const key = opts.queryKey;
       if (key[0] === "workspaces" && key[2] === "agents") {
         return { data: mockAgents.current, isLoading: false };
@@ -66,6 +72,7 @@ vi.mock("@tanstack/react-query", async () => {
         return { data: mockMembers.current, isLoading: false };
       }
       if (key[0] === "runtimes") {
+        seenQueryOptions.runtimesEnabled = opts.enabled;
         return { data: mockRuntimes.current, isLoading: false };
       }
       return { data: undefined, isLoading: false };
@@ -134,6 +141,8 @@ function renderCard() {
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
+  mockViewer.guest = false;
+  seenQueryOptions.runtimesEnabled = undefined;
   mockMembers.current = [];
   mockRuntimes.current = [];
   mockAgents.current = [makeAgent()];
@@ -207,5 +216,15 @@ describe("AgentProfileCard — Settings", () => {
     mockAgents.current = [makeAgent({ archived_at: "2026-06-01T00:00:00Z" })];
     renderCard();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+  });
+
+  it("hides agent detail and settings links and skips runtime queries for guests", () => {
+    mockViewer.guest = true;
+    renderCard();
+
+    expect(screen.getByText("Lambda")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
+    expect(seenQueryOptions.runtimesEnabled).toBe(false);
   });
 });

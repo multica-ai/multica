@@ -12,6 +12,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import { AgentProfileCard } from "../agents/components/agent-profile-card";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
@@ -73,8 +74,10 @@ interface ActorAvatarProps {
    */
   hoverCardVariant?: AgentHoverCardVariant;
   /**
-   * Make the avatar click through to the actor page. Defaults on for members
-   * and agents, while picker/menu controls keep their own click behavior.
+   * Make the avatar click through to the actor page. Defaults on for members,
+   * agents, and squads, while picker/menu controls keep their own click
+   * behavior. Always disabled for workspace guests, who cannot open actor
+   * directory pages.
    */
   profileLink?: boolean;
 }
@@ -103,6 +106,8 @@ export function ActorAvatar({
     getActorAvatarUrl,
     hasActor,
   } = useActorName();
+  const ws = useCurrentWorkspace();
+  const isGuest = useIsGuest(ws?.id);
   const paths = useWorkspacePaths();
   const resolvedName = name ?? getActorName(actorType, actorId);
   const resolvedAvatarUrl =
@@ -140,6 +145,7 @@ export function ActorAvatar({
   const profileAvailable =
     !profileRequiresDirectoryEntry || hasActor(actorType, actorId) !== false;
   const shouldLinkToProfile =
+    !isGuest &&
     profileAvailable &&
     (profileLink ??
       (actorType === "member" ||

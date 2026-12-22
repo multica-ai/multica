@@ -17,6 +17,11 @@ import { CardControl } from "./card-control";
 import { DeferredPopup } from "./deferred-popup";
 
 const actorDirectory = vi.hoisted(() => ({ known: true as boolean | undefined }));
+const viewer = vi.hoisted(() => ({ guest: false }));
+
+vi.mock("@multica/core/permissions", () => ({
+  useIsGuest: () => viewer.guest,
+}));
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -111,6 +116,7 @@ function renderCardPicker(adapter: NavigationAdapter) {
 describe("ActorAvatar profile link", () => {
   afterEach(() => {
     actorDirectory.known = true;
+    viewer.guest = false;
     vi.restoreAllMocks();
   });
 
@@ -224,6 +230,52 @@ describe("ActorAvatar profile link", () => {
       "_blank",
       "noopener,noreferrer",
     );
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { actorType: "member", actorId: MEMBER_ID },
+    { actorType: "agent", actorId: "agent-1" },
+    { actorType: "squad", actorId: "squad-1" },
+  ] as const)(
+    "disables profile navigation for a guest clicking a $actorType avatar",
+    ({ actorType, actorId }) => {
+      viewer.guest = true;
+      const push = vi.fn();
+      const openInNewTab = vi.fn();
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+
+      const { container } = render(
+        <NavigationProvider value={makeAdapter({ push, openInNewTab })}>
+          <ActorAvatar actorType={actorType} actorId={actorId} />
+        </NavigationProvider>,
+      );
+
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      const avatar = container.querySelector('[data-slot="avatar"]');
+      expect(avatar).not.toBeNull();
+
+      fireEvent.click(avatar!);
+      fireEvent.click(avatar!, { metaKey: true });
+
+      expect(push).not.toHaveBeenCalled();
+      expect(openInNewTab).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps profile navigation disabled for guests even when profileLink={true} is passed", () => {
+    viewer.guest = true;
+    const push = vi.fn();
+
+    const { container } = render(
+      <NavigationProvider value={makeAdapter({ push })}>
+        <ActorAvatar actorType="member" actorId={MEMBER_ID} profileLink />
+      </NavigationProvider>,
+    );
+
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(container.querySelector('[data-slot="avatar"]')!);
     expect(push).not.toHaveBeenCalled();
   });
 });
