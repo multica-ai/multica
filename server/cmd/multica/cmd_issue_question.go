@@ -159,9 +159,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueRef.Display)
 	}
-	fmt.Fprintln(os.Stderr, "This question is your reply for the thread. End your turn now: the answer starts your next run.")
+	fmt.Fprintln(os.Stderr, questionPostedNextStep)
 	// Agents read stdout; the instruction rides along with the result.
-	result["next_action"] = "end_turn"
+	result["next_action"] = questionNextAction
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -169,6 +169,14 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	}
 	return cli.PrintJSON(os.Stdout, result)
 }
+
+// What the agent does after a card is posted. A run that answers several
+// threads still owes the threads after this one their replies (MUL-11802),
+// so the receipt never says "end your turn now".
+const (
+	questionPostedNextStep = "This question is your reply for its thread. Reply to any remaining threads this run lists, in order, then end your turn: the answer starts your next run."
+	questionNextAction     = "reply_remaining_threads_then_end_turn"
+)
 
 func readQuestionFile(cmd *cobra.Command, path string) (agentquestion.Payload, error) {
 	if err := ensureFileFlagWithinWorkdir(cmd, "file", "questions", path); err != nil {
