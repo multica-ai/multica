@@ -126,8 +126,6 @@
     "loading_older": "Chargement des messages plus anciens…",
     "quick_actions_heading": "Questions de suivi",
     "quick_actions_aria": "Suggestions pour continuer",
-    "quick_actions_insert": "Insérer",
-    "quick_actions_insert_tooltip": "Insérer dans le champ (Maj+clic)",
     "quick_actions_regenerate": "Régénérer les suggestions",
     "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer.",
     "replying": "Réponse en cours",

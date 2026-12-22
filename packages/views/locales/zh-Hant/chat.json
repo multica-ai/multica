@@ -121,8 +121,6 @@
     "loading_older": "正在載入更早的訊息…",
     "quick_actions_heading": "後續提問",
     "quick_actions_aria": "後續提問建議",
-    "quick_actions_insert": "填入",
-    "quick_actions_insert_tooltip": "填入輸入框（Shift+點擊）",
     "quick_actions_regenerate": "重新生成建議",
     "quick_actions_regenerate_failed": "無法重新生成建議，請重試。",
     "replying": "正在回覆",
