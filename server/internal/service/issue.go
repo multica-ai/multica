@@ -219,6 +219,10 @@ type IssueCreateResult struct {
 	DuplicateIssue *db.Issue
 }
 
+// issueCreateFollowUpTimeout bounds what Create still does once the issue is
+// committed: linking files, telling clients and starting the assigned agent.
+const issueCreateFollowUpTimeout = 2 * time.Minute
+
 // Create is the entry point every creator shares. It runs the pipeline below and
 // reacts to exactly one failure: a collision on uq_issue_workspace_number, which
 // proves workspace.issue_counter trails MAX(issue.number). On that collision it
@@ -627,6 +631,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	if err := tx.Commit(ctx); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
 	}
+
+	// The issue is committed. From here the work must finish even if the
+	// caller goes away, or its files stay unlinked and its agent never starts.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), issueCreateFollowUpTimeout)
+	defer cancel()
 
 	attachments := s.linkAttachments(ctx, issue, p.AttachmentIDs)
 
