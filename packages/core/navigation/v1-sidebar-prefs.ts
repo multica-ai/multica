@@ -36,9 +36,14 @@ export const V1_SIDEBAR_PREFS_SCOPE = { scope_type: "v1_sidebar" } as const;
  * no device-local localStorage mirror, so switching accounts on a shared browser
  * can never leak one user's sidebar state into another user's cloud document.
  */
-export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loaded: boolean } {
+export function useV1SidebarPrefs(
+  wsId: string,
+  options?: { enabled?: boolean },
+): V1WorkspaceSidebarPrefs & { loaded: boolean } {
+  const enabled = (options?.enabled ?? true) && !!wsId;
   const { data, isSuccess } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
     retry: false,
   });
   const saved = data?.updated_at ? data.prefs : null;
@@ -54,9 +59,14 @@ export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loa
  * `useUpdateIssueViewPreference` (optimistic React Query patch + rollback on
  * failure + real-time WebSocket sync via `issue_view_preference:changed`).
  */
-export function useV1SidebarActions(wsId: string) {
+export function useV1SidebarActions(
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  const enabled = (options?.enabled ?? true) && !!wsId;
   const { data, isSuccess: loaded, dataUpdatedAt } = useQuery({
     ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    enabled,
     retry: false,
   });
   const saved = data?.updated_at ? data.prefs : null;
@@ -95,8 +105,8 @@ export function useV1SidebarActions(wsId: string) {
 
   return useMemo(
     () => ({
-      addAgent: (key: V1AgentEntryKey) =>
-        commit((prev) => computeAddAgent(prev, key)),
+      addAgent: (key: V1AgentEntryKey, visibleKeys?: readonly V1AgentEntryKey[]) =>
+        commit((prev) => computeAddAgent(prev, key, visibleKeys)),
       removeAgent: (key: V1AgentEntryKey, removedAt = Date.now()) =>
         commit((prev) => computeRemoveAgent(prev, key, removedAt)),
       reorderAgents: (orderedKeys: V1AgentEntryKey[]) =>

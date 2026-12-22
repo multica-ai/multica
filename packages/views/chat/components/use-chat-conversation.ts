@@ -276,6 +276,7 @@ export interface ChatCommitInputOptions {
 export interface SendAcceptedContext {
   sessionId: string;
   sentFromSessionId: string | null;
+  agentId: string;
   stillInSourceWorkspace: boolean;
   commitInput?: (options?: ChatCommitInputOptions) => void;
 }
@@ -1323,6 +1324,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
           onSendAccepted({
             sessionId: targetSessionId,
             sentFromSessionId: sessionId,
+            agentId: agent.id,
             stillInSourceWorkspace,
             commitInput,
           });

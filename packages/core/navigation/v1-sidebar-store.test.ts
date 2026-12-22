@@ -206,14 +206,14 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     });
 
     expect(result.totalCount).toBe(10);
-    // Ordered entries first in manual order, then unordered eligible entries in stable creation order
+    // Ordered entries first in manual order, then unordered eligible entries in sidebar-entry order
     expect(result.visible.map((e) => e.key)).toEqual([
       "squad:s-added",
       "agent:a-added",
       "agent:a-owned",
+      "squad:s-mine",
       "agent:a-chatted-old",
       "agent:a-chatted-new",
-      "squad:s-mine",
     ]);
     expect(result.visible.some((e) => e.key === "agent:a-empty-session")).toBe(false);
     expect(result.visible.some((e) => e.key === "agent:a-stranger")).toBe(false);
@@ -235,13 +235,12 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     ).toBe(false);
   });
 
-  it("hides a removed agent immediately even while actively viewed or owned, returning only on manual re-add or a strictly newer real message", () => {
+  it("hides a removed agent immediately even while actively viewed or owned, and never revives it on an incoming assistant reply in the old session", () => {
     const agents = [makeAgent("a-1", "Mika", { ownerId: "u-1" })];
     const dismissedAt = Date.parse("2026-06-01T01:00:00Z");
 
-    // Session was renamed at 03:00 (bumping updated_at) but last_message stayed at 00:30;
-    // even with activeKey pointing to agent:a-1, removal takes effect immediately.
-    const renamedWhileActive = resolveV1SidebarAgents({
+    // Removing while actively viewed hides immediately
+    const removedWhileActive = resolveV1SidebarAgents({
       agents,
       squads: [],
       sessions: [
@@ -255,10 +254,37 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
         dismissedAgents: { "agent:a-1": dismissedAt },
       },
     });
-    expect(renamedWhileActive.visible).toHaveLength(0);
+    expect(removedWhileActive.visible).toHaveLength(0);
 
-    // Strictly newer real DM message auto-appends the agent back
-    const cameBack = resolveV1SidebarAgents({
+    // Assistant reply arriving AFTER removal on the same session must NOT undo removal
+    const prefsAfterRemove = computeRemoveAgent(DEFAULT_V1_SIDEBAR_PREFS, "agent:a-1", dismissedAt);
+    const afterAssistantReply = resolveV1SidebarAgents({
+      agents,
+      squads: [],
+      sessions: [
+        {
+          ...makeSession("a-1", "2026-06-01T02:00:00Z", { lastMessageAt: "2026-06-01T02:00:00Z" }),
+          last_message: { role: "assistant", content: "Done!", created_at: "2026-06-01T02:00:00Z" },
+        } as unknown as ChatSession,
+      ],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs: prefsAfterRemove,
+    });
+    expect(afterAssistantReply.visible).toHaveLength(0);
+    expect(
+      isV1AgentInSidebar({
+        entry: { kind: "agent", agent: agents[0]! },
+        prefs: prefsAfterRemove,
+        lastChatAt: Date.parse("2026-06-01T02:00:00Z"),
+        userId: "u-1",
+      }),
+    ).toBe(false);
+
+    // Explicit re-add (manual star or successful user 1:1 DM send) brings the agent back
+    const prefsReadded = computeAddAgent(prefsAfterRemove, "agent:a-1");
+    const afterReadd = resolveV1SidebarAgents({
       agents,
       squads: [],
       sessions: [
@@ -267,12 +293,87 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
       byAgent: new Map(),
       activeKey: null,
       userId: "u-1",
-      prefs: {
-        ...DEFAULT_V1_SIDEBAR_PREFS,
-        dismissedAgents: { "agent:a-1": dismissedAt },
-      },
+      prefs: prefsReadded,
     });
-    expect(cameBack.visible.map((e) => e.key)).toEqual(["agent:a-1"]);
+    expect(afterReadd.visible.map((e) => e.key)).toEqual(["agent:a-1"]);
+  });
+
+  it("appends a newly chatted older agent after existing sidebar entries in both undragged and dragged states", () => {
+    const agentA = makeAgent("a-new", "AgentA", {
+      ownerId: "u-1",
+      createdAt: "2026-02-10T00:00:00Z",
+    });
+    const agentA2 = makeAgent("a-new-2", "AgentA2", {
+      ownerId: "u-1",
+      createdAt: "2026-02-12T00:00:00Z",
+    });
+    // Colleague's agent created MUCH earlier than AgentA
+    const agentBOlder = makeAgent("a-older", "AgentB", {
+      ownerId: "u-2",
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    const firstChatWithB = makeSession("a-older", "2026-03-01T00:00:00Z", {
+      lastMessageAt: "2026-03-01T00:00:00Z",
+    });
+
+    // 1. Undragged (agentOrder: []): auto-included A comes first, newly chatted older B appends after A
+    const undragged = resolveV1SidebarAgents({
+      agents: [agentA, agentBOlder],
+      squads: [],
+      sessions: [firstChatWithB],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs: DEFAULT_V1_SIDEBAR_PREFS,
+    });
+    expect(undragged.visible.map((e) => e.key)).toEqual(["agent:a-new", "agent:a-older"]);
+
+    // Explicit add (via star or 1:1 DM send) with visibleKeys snapshot also appends B after A
+    const prefsAfterAddUndragged = computeAddAgent(
+      DEFAULT_V1_SIDEBAR_PREFS,
+      "agent:a-older",
+      ["agent:a-new"],
+    );
+    const undraggedExplicit = resolveV1SidebarAgents({
+      agents: [agentA, agentBOlder],
+      squads: [],
+      sessions: [firstChatWithB],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs: prefsAfterAddUndragged,
+    });
+    expect(undraggedExplicit.visible.map((e) => e.key)).toEqual(["agent:a-new", "agent:a-older"]);
+
+    // 2. Dragged (agentOrder: [A2, A]): newly chatted older B appends at the end [A2, A, B]
+    const draggedPrefs = {
+      ...DEFAULT_V1_SIDEBAR_PREFS,
+      agentOrder: [agentEntryKey("a-new-2"), agentEntryKey("a-new")],
+    };
+    const dragged = resolveV1SidebarAgents({
+      agents: [agentA, agentA2, agentBOlder],
+      squads: [],
+      sessions: [firstChatWithB],
+      byAgent: new Map(),
+      activeKey: null,
+      userId: "u-1",
+      prefs: draggedPrefs,
+    });
+    expect(dragged.visible.map((e) => e.key)).toEqual([
+      "agent:a-new-2",
+      "agent:a-new",
+      "agent:a-older",
+    ]);
+
+    const draggedExplicit = computeAddAgent(draggedPrefs, "agent:a-older", [
+      "agent:a-new-2",
+      "agent:a-new",
+    ]);
+    expect(draggedExplicit.agentOrder).toEqual([
+      "agent:a-new-2",
+      "agent:a-new",
+      "agent:a-older",
+    ]);
   });
 
   it("never jumps order when new chat messages arrive", () => {
@@ -328,20 +429,58 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     expect(resolveLatestV1ChatSession([sessions[0]!], "a-1")).toBeNull();
   });
 
-  it("migrates legacy pinnedAgentKeys cleanly into addedAgentKeys and agentOrder without losing order", () => {
-    const legacy = v1SidebarPrefsFromDoc({
-      pinnedAgentKeys: ["squad:s-1", "agent:a-1"],
-      dismissedAgents: { "agent:a-2": 1700000000000 },
-    });
-    expect(legacy.addedAgentKeys).toEqual(["squad:s-1", "agent:a-1"]);
-    expect(legacy.agentOrder).toEqual(["squad:s-1", "agent:a-1"]);
+  it("migrates legacy pinnedAgentKeys and survives mixed-version old/new client writebacks without losing starred entries or order", () => {
+    // 1. Old Desktop pinned squad S (no addedAgentKeys / agentOrder fields)
+    const oldDesktopInitialDoc = {
+      pinnedAgentKeys: ["squad:s-1"],
+      dismissedAgents: { "agent:a-old": 1700000000000 },
+      addedProjectIds: [],
+      removedProjectIds: [],
+      projectOrder: [],
+      projectsCollapsed: false,
+    };
+    const newWebLoaded = v1SidebarPrefsFromDoc(oldDesktopInitialDoc);
+    expect(newWebLoaded.addedAgentKeys).toEqual(["squad:s-1"]);
+    expect(newWebLoaded.agentOrder).toEqual(["squad:s-1"]);
 
-    // Once saved by the unified client and later removed, legacy pinnedAgentKeys does not resurrect them
-    const afterRemove = computeRemoveAgent(legacy, "squad:s-1", 1700000005000);
-    const reloaded = v1SidebarPrefsFromDoc(v1SidebarPrefsToDoc(afterRemove));
-    expect(reloaded.addedAgentKeys).toEqual(["agent:a-1"]);
-    expect(reloaded.agentOrder).toEqual(["agent:a-1"]);
-    expect(reloaded.dismissedAgents["squad:s-1"]).toBe(1700000005000);
+    // 2. New Web stars agent B and reorders [B, S], then writes the cloud doc
+    let newWebUpdated = computeAddAgent(newWebLoaded, "agent:b-1", ["squad:s-1"]);
+    newWebUpdated = computeReorderAgents(newWebUpdated, ["agent:b-1", "squad:s-1"]);
+    const docFromNewWeb = v1SidebarPrefsToDoc(newWebUpdated);
+    expect(docFromNewWeb.pinnedAgentKeys).toEqual(["agent:b-1", "squad:s-1"]);
+
+    // 3. Old Desktop reads docFromNewWeb (stripping unknown addedAgentKeys & agentOrder),
+    // toggles only projectsCollapsed, and writes back its whole legacy document
+    const docWrittenBackByOldDesktop = {
+      pinnedAgentKeys: docFromNewWeb.pinnedAgentKeys,
+      dismissedAgents: docFromNewWeb.dismissedAgents,
+      addedProjectIds: docFromNewWeb.addedProjectIds,
+      removedProjectIds: docFromNewWeb.removedProjectIds,
+      projectOrder: docFromNewWeb.projectOrder,
+      projectsCollapsed: true,
+    };
+
+    // 4. New Web reloads after old Desktop writeback — BOTH S and B and their exact order [B, S] survive!
+    const newWebReloaded = v1SidebarPrefsFromDoc(docWrittenBackByOldDesktop);
+    expect(newWebReloaded.projectsCollapsed).toBe(true);
+    expect(newWebReloaded.addedAgentKeys).toEqual(["agent:b-1", "squad:s-1"]);
+    expect(newWebReloaded.agentOrder).toEqual(["agent:b-1", "squad:s-1"]);
+
+    // 5. Removing S on New Web also survives an Old Desktop writeback without resurrecting S
+    const afterRemoveS = computeRemoveAgent(newWebReloaded, "squad:s-1", 1700000005000);
+    const docAfterRemove = v1SidebarPrefsToDoc(afterRemoveS);
+    expect(docAfterRemove.pinnedAgentKeys).toEqual(["agent:b-1"]);
+    const oldWritebackAfterRemove = {
+      pinnedAgentKeys: docAfterRemove.pinnedAgentKeys,
+      dismissedAgents: docAfterRemove.dismissedAgents,
+      addedProjectIds: docAfterRemove.addedProjectIds,
+      removedProjectIds: docAfterRemove.removedProjectIds,
+      projectOrder: docAfterRemove.projectOrder,
+    };
+    const reloadedAfterRemove = v1SidebarPrefsFromDoc(oldWritebackAfterRemove);
+    expect(reloadedAfterRemove.addedAgentKeys).toEqual(["agent:b-1"]);
+    expect(reloadedAfterRemove.agentOrder).toEqual(["agent:b-1"]);
+    expect(reloadedAfterRemove.dismissedAgents["squad:s-1"]).toBe(1700000005000);
   });
 });
 

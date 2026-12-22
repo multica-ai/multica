@@ -232,8 +232,12 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
 }
 
 export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPreferenceDoc {
+  // Mirror curated membership and order into legacy `pinnedAgentKeys` so an
+  // older Web/Desktop client that strips `addedAgentKeys`/`agentOrder` on
+  // writeback never erases starred agents/squads or their order.
+  const legacyPinned = dedupeStrings([...prefs.agentOrder, ...prefs.addedAgentKeys]);
   return {
-    pinnedAgentKeys: [],
+    pinnedAgentKeys: legacyPinned,
     addedAgentKeys: prefs.addedAgentKeys,
     agentOrder: prefs.agentOrder,
     dismissedAgents: prefs.dismissedAgents,
@@ -254,18 +258,20 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
 export function computeAddAgent(
   prev: V1WorkspaceSidebarPrefs,
   key: V1AgentEntryKey,
+  visibleKeys?: readonly V1AgentEntryKey[],
 ): V1WorkspaceSidebarPrefs {
   const nextDismissed = { ...prev.dismissedAgents };
   delete nextDismissed[key];
+  const baseOrder = visibleKeys?.length
+    ? dedupeStrings([...prev.agentOrder, ...visibleKeys])
+    : prev.agentOrder;
   return {
     ...prev,
     addedAgentKeys: prev.addedAgentKeys.includes(key)
       ? prev.addedAgentKeys
       : [...prev.addedAgentKeys, key],
     dismissedAgents: nextDismissed,
-    agentOrder: prev.agentOrder.includes(key)
-      ? prev.agentOrder
-      : [...prev.agentOrder, key],
+    agentOrder: baseOrder.includes(key) ? baseOrder : [...baseOrder, key],
   };
 }
 
@@ -536,16 +542,40 @@ export function getV1LatestChatByAgent(
 }
 
 /**
+ * Builds a map from agent_id to the earliest real 1:1 DM session timestamp (ms),
+ * used as an immutable sidebar entry timestamp for unordered colleague agents
+ * so initiating a first chat with an older agent appends it after existing
+ * sidebar entries and subsequent messages never reshuffle the list.
+ */
+export function getV1FirstChatByAgent(
+  sessions: readonly ChatSession[],
+): Map<string, number> {
+  const firstChatByAgent = new Map<string, number>();
+  for (const session of sessions) {
+    const msgTs = getV1SessionMessageTimestamp(session);
+    if (msgTs <= 0) continue;
+    const createdTs = parseTimestamp(session.created_at);
+    const entryTs = createdTs > 0 ? Math.min(createdTs, msgTs) : msgTs;
+    const prev = firstChatByAgent.get(session.agent_id);
+    if (prev === undefined || entryTs < prev) {
+      firstChatByAgent.set(session.agent_id, entryTs);
+    }
+  }
+  return firstChatByAgent;
+}
+
+/**
  * Whether a single live agent or squad belongs in the user's unified V1 sidebar
  * Agents list. Shared by V1Sidebar, V1CollapsedRailContent, All Agents / Squads
  * directory stars, detail pages, and chat headers so every surface agrees.
  *
  * Precedence (mirroring `isV1ProjectInSidebar`):
  * 1. Archived entries are never shown.
- * 2. Explicitly added entries (`addedAgentKeys`, including migrated legacy pins)
- *    are always shown.
- * 3. Explicitly removed entries (`dismissedAgents[key]`) stay hidden unless a
- *    strictly newer real 1:1 DM message arrives for that agent after removal.
+ * 2. Explicitly added entries (`addedAgentKeys`, including migrated legacy pins
+ *    and agents added when the user sends a 1:1 DM) are always shown.
+ * 3. Explicitly removed entries (`dismissedAgents[key]`) stay hidden until
+ *    explicitly re-added via star/menu or a newly accepted user 1:1 DM send —
+ *    incoming assistant replies on an existing session never undo removal.
  * 4. Otherwise, agents the user owns or has exchanged real 1:1 DM messages with,
  *    and squads the user created, appear by default.
  */
@@ -572,9 +602,8 @@ export function isV1AgentInSidebar(input: {
 
   if (normalized.addedAgentKeys.includes(key)) return true;
 
-  const dismissedAt = normalized.dismissedAgents[key];
-  if (dismissedAt !== undefined) {
-    return entry.kind === "agent" && lastChatAt > 0 && lastChatAt > dismissedAt;
+  if (normalized.dismissedAgents[key] !== undefined) {
+    return false;
   }
 
   if (entry.kind === "agent") {
@@ -591,8 +620,9 @@ export function isV1AgentInSidebar(input: {
  * - Binary membership via `isV1AgentInSidebar` (no separate Pin/Unpin zone and
  *   no forced active-route re-injection that blocks immediate removal).
  * - Order is locked by `agentOrder` (drag-and-drop across the whole list);
- *   newly eligible entries append in stable creation/name order and NEVER jump
- *   around when new chat messages arrive.
+ *   newly eligible entries append in stable sidebar-entry order (creation time
+ *   for owned agents/squads, earliest real 1:1 DM session time for colleague
+ *   agents) and NEVER jump around when new chat messages arrive.
  */
 export function resolveV1SidebarAgents(input: {
   agents: readonly Agent[];
@@ -612,11 +642,12 @@ export function resolveV1SidebarAgents(input: {
   normalized.agentOrder.forEach((key, index) => customOrder.set(key, index));
 
   const latestChatByAgent = getV1LatestChatByAgent(sessions);
+  const firstChatByAgent = getV1FirstChatByAgent(sessions);
   const liveAgents = agents.filter((a) => !a.archived_at);
   const liveSquads = squads.filter((s) => !s.archived_at);
   const totalCount = liveAgents.length + liveSquads.length;
 
-  const eligible: V1SidebarAgentEntry[] = [];
+  const eligible: Array<{ entry: V1SidebarAgentEntry; joinedAt: number }> = [];
 
   for (const squad of liveSquads) {
     if (!isV1AgentInSidebar({ entry: { kind: "squad", squad }, prefs: normalized, userId })) {
@@ -625,12 +656,15 @@ export function resolveV1SidebarAgents(input: {
     const key = squadEntryKey(squad.id);
     const leaderPresence = squad.leader_id ? byAgent.get(squad.leader_id) : undefined;
     eligible.push({
-      kind: "squad",
-      key,
-      squad,
-      active: key === activeKey,
-      running: leaderPresence?.workload === "working",
-      recentAt: 0,
+      entry: {
+        kind: "squad",
+        key,
+        squad,
+        active: key === activeKey,
+        running: leaderPresence?.workload === "working",
+        recentAt: 0,
+      },
+      joinedAt: parseTimestamp(squad.created_at),
     });
   }
 
@@ -648,36 +682,40 @@ export function resolveV1SidebarAgents(input: {
     }
     const key = agentEntryKey(agent.id);
     const presence = byAgent.get(agent.id);
+    const isOwned = Boolean(userId && agent.owner_id === userId);
+    const firstChatAt = firstChatByAgent.get(agent.id) ?? 0;
+    const joinedAt = isOwned
+      ? parseTimestamp(agent.created_at)
+      : firstChatAt || parseTimestamp(agent.created_at);
     eligible.push({
-      kind: "agent",
-      key,
-      agent,
-      presence,
-      active: key === activeKey,
-      running: presence?.workload === "working",
-      stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
-      recentAt: lastChatAt,
+      entry: {
+        kind: "agent",
+        key,
+        agent,
+        presence,
+        active: key === activeKey,
+        running: presence?.workload === "working",
+        stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
+        recentAt: lastChatAt,
+      },
+      joinedAt,
     });
   }
 
   const ordered = eligible
-    .filter((entry) => customOrder.has(entry.key))
-    .sort((a, b) => (customOrder.get(a.key) ?? 0) - (customOrder.get(b.key) ?? 0));
+    .filter(({ entry }) => customOrder.has(entry.key))
+    .sort((a, b) => (customOrder.get(a.entry.key) ?? 0) - (customOrder.get(b.entry.key) ?? 0))
+    .map(({ entry }) => entry);
 
   const unordered = eligible
-    .filter((entry) => !customOrder.has(entry.key))
+    .filter(({ entry }) => !customOrder.has(entry.key))
     .sort((a, b) => {
-      const aCreated = parseTimestamp(
-        a.kind === "squad" ? a.squad.created_at : a.agent.created_at,
-      );
-      const bCreated = parseTimestamp(
-        b.kind === "squad" ? b.squad.created_at : b.agent.created_at,
-      );
-      if (aCreated !== bCreated) return aCreated - bCreated;
-      const aName = a.kind === "squad" ? a.squad.name : a.agent.name;
-      const bName = b.kind === "squad" ? b.squad.name : b.agent.name;
+      if (a.joinedAt !== b.joinedAt) return a.joinedAt - b.joinedAt;
+      const aName = a.entry.kind === "squad" ? a.entry.squad.name : a.entry.agent.name;
+      const bName = b.entry.kind === "squad" ? b.entry.squad.name : b.entry.agent.name;
       return aName.localeCompare(bName);
-    });
+    })
+    .map(({ entry }) => entry);
 
   return { visible: [...ordered, ...unordered], totalCount };
 }

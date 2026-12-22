@@ -1,18 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Star } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
+import type { AgentPresenceDetail } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
-import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   agentEntryKey,
   getV1LatestChatByAgent,
   isV1AgentInSidebar,
+  resolveV1SidebarAgents,
   squadEntryKey,
   useV1SidebarActions,
   useV1SidebarPrefs,
@@ -22,7 +24,10 @@ import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { useT } from "../i18n";
 import { useAppShell } from "./app-shell-context";
 
+const EMPTY_AGENTS: Agent[] = [];
+const EMPTY_SQUADS: Squad[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
+const EMPTY_PRESENCE_MAP: ReadonlyMap<string, AgentPresenceDetail> = new Map();
 
 export type V1AgentSidebarTarget =
   | { kind: "agent"; agent: Pick<Agent, "id" | "owner_id" | "archived_at"> }
@@ -33,6 +38,7 @@ function useV1AgentSidebarState(
   entry: V1AgentSidebarTarget,
   lastChatAtOverride?: number,
 ) {
+  const qc = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const v1SidebarPrefs = useV1SidebarPrefs(wsId);
   const v1SidebarActions = useV1SidebarActions(wsId);
@@ -65,7 +71,25 @@ function useV1AgentSidebarState(
     if (inSidebar) {
       v1SidebarActions.removeAgent(key, Math.max(Date.now(), lastChatAt));
     } else {
-      v1SidebarActions.addAgent(key);
+      const cachedAgents =
+        qc.getQueryData<Agent[]>(["workspaces", wsId, "agents"]) ?? EMPTY_AGENTS;
+      const cachedSquads =
+        qc.getQueryData<Squad[]>(["workspaces", wsId, "squads"]) ?? EMPTY_SQUADS;
+      const cachedSessions =
+        qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId)) ?? sessions;
+      const { visible } = resolveV1SidebarAgents({
+        agents: cachedAgents,
+        squads: cachedSquads,
+        sessions: cachedSessions,
+        byAgent: EMPTY_PRESENCE_MAP,
+        activeKey: null,
+        userId,
+        prefs: v1SidebarPrefs,
+      });
+      v1SidebarActions.addAgent(
+        key,
+        visible.map((item) => item.key),
+      );
     }
   };
 

@@ -16,6 +16,7 @@ export {
   computeSetInboxWorkingCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
+  getV1FirstChatByAgent,
   getV1LatestChatByAgent,
   getV1SessionMessageTimestamp,
   isV1AgentInSidebar,

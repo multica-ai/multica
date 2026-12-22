@@ -50,8 +50,11 @@ vi.mock("./app-shell-context", () => ({
 }));
 
 vi.mock("@multica/core/chat/queries", () => ({
+  chatKeys: {
+    sessions: (wsId: string) => ["chat", wsId, "sessions"],
+  },
   chatSessionsOptions: () => ({
-    queryKey: ["chat-sessions", state.wsId],
+    queryKey: ["chat", state.wsId, "sessions"],
     queryFn: async () => state.sessions,
   }),
 }));
@@ -67,7 +70,8 @@ vi.mock("@multica/core/navigation", async () => {
       loaded: true,
     }),
     useV1SidebarActions: () => ({
-      addAgent: (key: V1AgentEntryKey) => state.addAgent(key),
+      addAgent: (key: V1AgentEntryKey, visibleKeys?: readonly V1AgentEntryKey[]) =>
+        state.addAgent(key, visibleKeys),
       removeAgent: (key: V1AgentEntryKey, removedAt?: number) =>
         state.removeAgent(key, removedAt),
     }),
@@ -97,25 +101,32 @@ describe("V1AgentSidebarStarCell & V1AgentSidebarMenuItem", () => {
     state.sessions = [];
   });
 
-  it("toggles an agent in and out of the sidebar via the directory star button and passes a clock-skew-safe timestamp", () => {
-    const colleagueAgent = { id: "ag-other", owner_id: "u-2", archived_at: null };
-    const { rerender } = renderWithProviders(
-      <V1AgentSidebarStarCell
-        wsId="ws-1"
-        entry={{ kind: "agent", agent: colleagueAgent }}
-        lastChatAt={0}
-      />,
+  it("toggles an agent in and out of the sidebar via the directory star button and passes visible keys to append cleanly", () => {
+    const ownedAgent = { id: "ag-mine", name: "Mine", owner_id: "u-1", created_at: "2026-02-10T00:00:00Z", archived_at: null };
+    const colleagueAgent = { id: "ag-other", name: "Older", owner_id: "u-2", created_at: "2026-01-01T00:00:00Z", archived_at: null };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["workspaces", "ws-1", "agents"], [ownedAgent, colleagueAgent]);
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={RESOURCES}>
+          <V1AgentSidebarStarCell
+            wsId="ws-1"
+            entry={{ kind: "agent", agent: colleagueAgent }}
+            lastChatAt={0}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
     );
 
     const addBtn = screen.getByRole("button", { name: "Add to sidebar" });
     expect(addBtn).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(addBtn);
-    expect(state.addAgent).toHaveBeenCalledWith("agent:ag-other");
+    expect(state.addAgent).toHaveBeenCalledWith("agent:ag-other", ["agent:ag-mine"]);
 
     // Once in sidebar via chat with a future server timestamp, removing passes >= lastChatAt
     const futureChatAt = Date.now() + 60_000;
     rerender(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={qc}>
         <I18nProvider locale="en" resources={RESOURCES}>
           <V1AgentSidebarStarCell
             wsId="ws-1"
@@ -144,7 +155,7 @@ describe("V1AgentSidebarStarCell & V1AgentSidebarMenuItem", () => {
     const addBtn = screen.getByRole("button", { name: "Add to sidebar" });
     expect(addBtn).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(addBtn);
-    expect(state.addAgent).toHaveBeenCalledWith("squad:sq-other");
+    expect(state.addAgent).toHaveBeenCalledWith("squad:sq-other", []);
     unmount();
 
     state.prefs = { ...DEFAULT_V1_SIDEBAR_PREFS, addedAgentKeys: ["squad:sq-other"] };
