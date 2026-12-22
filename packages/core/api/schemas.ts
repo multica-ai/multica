@@ -913,6 +913,45 @@ export const SidebarProjectPrefsDocSchema = z.object({
 
 export type SidebarProjectPrefsDoc = z.infer<typeof SidebarProjectPrefsDocSchema>;
 
+/**
+ * The `v1_sidebar` preference document (Multica 1.0 single sidebar). Lenient
+ * on unknown/missing fields so older and newer Web/Desktop clients coexist
+ * cleanly across rolling deploys.
+ */
+export const V1SidebarPrefsDocSchema = z.object({
+  pinnedAgentKeys: z
+    .array(z.unknown())
+    .catch([])
+    .transform((keys) => keys.filter((k): k is string => typeof k === "string")),
+  dismissedAgents: z
+    .record(z.string(), z.unknown())
+    .catch({})
+    .transform((map) => {
+      const clean: Record<string, number> = {};
+      for (const [key, value] of Object.entries(map)) {
+        if (typeof value === "number" && Number.isFinite(value)) clean[key] = value;
+      }
+      return clean;
+    }),
+  addedProjectIds: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  removedProjectIds: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  projectOrder: z
+    .array(z.unknown())
+    .catch([])
+    .transform((ids) => ids.filter((id): id is string => typeof id === "string")),
+  agentsCollapsed: z.boolean().optional().catch(undefined),
+  projectsCollapsed: z.boolean().optional().catch(undefined),
+  issuesCollapsed: z.boolean().optional().catch(undefined),
+});
+
+export type V1SidebarPrefsDoc = z.infer<typeof V1SidebarPrefsDocSchema>;
+
 export interface CreateIssueViewRequest {
   name: string;
   scope_type: "workspace" | "my" | "project";

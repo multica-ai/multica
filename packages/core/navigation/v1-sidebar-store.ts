@@ -1,13 +1,14 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { parseWithFallback } from "../api/schema";
+import { V1SidebarPrefsDocSchema, type V1SidebarPrefsDoc } from "../api/schemas";
+import type { IssueViewPreferenceDoc } from "../issue-views/preferences";
 import type { Agent, ChatSession, Project, Squad } from "../types";
 import type { AgentPresenceDetail } from "../agents";
 import type { WorkspacePaths } from "../paths";
 
-export const V1_DEFAULT_AGENT_LIMIT = 6;
-export const V1_DEFAULT_PROJECT_LIMIT = 5;
-export const V1_AGENT_LIMIT_OPTIONS = [5, 6, 8, 12] as const;
-export const V1_PROJECT_LIMIT_OPTIONS = [4, 5, 8, 12] as const;
+/** Max unpinned recent-chat entries shown in the dynamic Agents section. */
+export const V1_DYNAMIC_AGENT_LIMIT = 8;
 
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
 
@@ -19,12 +20,17 @@ export function squadEntryKey(id: string): `squad:${string}` {
   return `squad:${id}`;
 }
 
+export function isV1AgentEntryKey(value: string): value is V1AgentEntryKey {
+  return value.startsWith("agent:") || value.startsWith("squad:");
+}
+
 export type V1SidebarAgentEntry =
   | {
       kind: "squad";
       key: `squad:${string}`;
       squad: Squad;
       active: boolean;
+      pinned: boolean;
       running: boolean;
       recentAt: number;
     }
@@ -34,6 +40,7 @@ export type V1SidebarAgentEntry =
       agent: Agent;
       presence: AgentPresenceDetail | undefined;
       active: boolean;
+      pinned: boolean;
       running: boolean;
       stuck: boolean;
       recentAt: number;
@@ -45,68 +52,252 @@ export interface V1SidebarProjectEntry {
 }
 
 export interface V1WorkspaceSidebarPrefs {
-  agentOrder: V1AgentEntryKey[];
-  hiddenAgentKeys: V1AgentEntryKey[];
-  agentLimit: number;
+  /** Explicitly pinned agents/squads locked at the top of the dynamic Agents list. */
+  pinnedAgentKeys: V1AgentEntryKey[];
+  /**
+   * Dynamic Agents/Squads removed from the recent list, keyed to the epoch ms
+   * when removed. They stay hidden until a newer chat message arrives after
+   * that timestamp (or the user re-pins them).
+   */
+  dismissedAgents: Record<string, number>;
+  /** Projects explicitly added to the static Projects list via the directory or menu. */
+  addedProjectIds: string[];
+  /** Created/led projects explicitly removed from the static Projects list. */
+  removedProjectIds: string[];
+  /** Manual drag order locking the static Projects list. */
   projectOrder: string[];
-  hiddenProjectIds: string[];
-  projectLimit: number;
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
-  workbenchCollapsed: boolean;
+  issuesCollapsed: boolean;
 }
 
 export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
-  agentOrder: [],
-  hiddenAgentKeys: [],
-  agentLimit: V1_DEFAULT_AGENT_LIMIT,
+  pinnedAgentKeys: [],
+  dismissedAgents: {},
+  addedProjectIds: [],
+  removedProjectIds: [],
   projectOrder: [],
-  hiddenProjectIds: [],
-  projectLimit: V1_DEFAULT_PROJECT_LIMIT,
   agentsCollapsed: false,
   projectsCollapsed: false,
-  workbenchCollapsed: false,
+  issuesCollapsed: false,
 };
+
+const EMPTY_DOC: V1SidebarPrefsDoc = {
+  pinnedAgentKeys: [],
+  dismissedAgents: {},
+  addedProjectIds: [],
+  removedProjectIds: [],
+  projectOrder: [],
+};
+
+function dedupeStrings<T extends string>(items: readonly T[]): T[] {
+  const seen = new Set<T>();
+  const out: T[] = [];
+  for (const item of items) {
+    if (!seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function normalizeV1SidebarPrefs(
+  raw:
+    | (Partial<V1WorkspaceSidebarPrefs> & {
+        workbenchCollapsed?: boolean;
+      })
+    | undefined,
+): V1WorkspaceSidebarPrefs {
+  if (!raw) return DEFAULT_V1_SIDEBAR_PREFS;
+  const pinnedAgentKeys = dedupeStrings(
+    (raw.pinnedAgentKeys ?? []).filter(isV1AgentEntryKey),
+  );
+  const dismissedAgents: Record<string, number> = {};
+  if (raw.dismissedAgents && typeof raw.dismissedAgents === "object") {
+    for (const [k, v] of Object.entries(raw.dismissedAgents)) {
+      if (isV1AgentEntryKey(k) && typeof v === "number" && Number.isFinite(v)) {
+        dismissedAgents[k] = v;
+      }
+    }
+  }
+  return {
+    pinnedAgentKeys,
+    dismissedAgents,
+    addedProjectIds: dedupeStrings(raw.addedProjectIds ?? []),
+    removedProjectIds: dedupeStrings(raw.removedProjectIds ?? []),
+    projectOrder: dedupeStrings(raw.projectOrder ?? []),
+    agentsCollapsed: raw.agentsCollapsed ?? false,
+    projectsCollapsed: raw.projectsCollapsed ?? false,
+    issuesCollapsed: raw.issuesCollapsed ?? false,
+  };
+}
+
+export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1WorkspaceSidebarPrefs {
+  const parsed = parseWithFallback(doc, V1SidebarPrefsDocSchema, EMPTY_DOC, {
+    endpoint: "issue-view-preferences:v1_sidebar",
+  });
+  return normalizeV1SidebarPrefs({
+    pinnedAgentKeys: parsed.pinnedAgentKeys.filter(isV1AgentEntryKey),
+    dismissedAgents: parsed.dismissedAgents,
+    addedProjectIds: parsed.addedProjectIds,
+    removedProjectIds: parsed.removedProjectIds,
+    projectOrder: parsed.projectOrder,
+    agentsCollapsed: parsed.agentsCollapsed,
+    projectsCollapsed: parsed.projectsCollapsed,
+    issuesCollapsed: parsed.issuesCollapsed,
+  });
+}
+
+export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPreferenceDoc {
+  return {
+    pinnedAgentKeys: prefs.pinnedAgentKeys,
+    dismissedAgents: prefs.dismissedAgents,
+    addedProjectIds: prefs.addedProjectIds,
+    removedProjectIds: prefs.removedProjectIds,
+    projectOrder: prefs.projectOrder,
+    agentsCollapsed: prefs.agentsCollapsed,
+    projectsCollapsed: prefs.projectsCollapsed,
+    issuesCollapsed: prefs.issuesCollapsed,
+  };
+}
+
+export function computePinAgent(
+  prev: V1WorkspaceSidebarPrefs,
+  key: V1AgentEntryKey,
+  pinned: boolean,
+): V1WorkspaceSidebarPrefs {
+  if (pinned) {
+    const nextDismissed = { ...prev.dismissedAgents };
+    delete nextDismissed[key];
+    return {
+      ...prev,
+      pinnedAgentKeys: prev.pinnedAgentKeys.includes(key)
+        ? prev.pinnedAgentKeys
+        : [key, ...prev.pinnedAgentKeys],
+      dismissedAgents: nextDismissed,
+    };
+  }
+  return {
+    ...prev,
+    pinnedAgentKeys: prev.pinnedAgentKeys.filter((k) => k !== key),
+  };
+}
+
+export function computeReorderPinnedAgents(
+  prev: V1WorkspaceSidebarPrefs,
+  orderedKeys: readonly V1AgentEntryKey[],
+): V1WorkspaceSidebarPrefs {
+  const seen = new Set<V1AgentEntryKey>();
+  const next: V1AgentEntryKey[] = [];
+  for (const key of orderedKeys) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(key);
+    }
+  }
+  for (const key of prev.pinnedAgentKeys) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(key);
+    }
+  }
+  return { ...prev, pinnedAgentKeys: next };
+}
+
+export function computeDismissAgent(
+  prev: V1WorkspaceSidebarPrefs,
+  key: V1AgentEntryKey,
+  dismissedAt: number,
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    pinnedAgentKeys: prev.pinnedAgentKeys.filter((k) => k !== key),
+    dismissedAgents: {
+      ...prev.dismissedAgents,
+      [key]: dismissedAt,
+    },
+  };
+}
+
+export function computeAddProject(
+  prev: V1WorkspaceSidebarPrefs,
+  projectId: string,
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    addedProjectIds: prev.addedProjectIds.includes(projectId)
+      ? prev.addedProjectIds
+      : [...prev.addedProjectIds, projectId],
+    removedProjectIds: prev.removedProjectIds.filter((id) => id !== projectId),
+    projectOrder: prev.projectOrder.includes(projectId)
+      ? prev.projectOrder
+      : [...prev.projectOrder, projectId],
+  };
+}
+
+export function computeRemoveProject(
+  prev: V1WorkspaceSidebarPrefs,
+  projectId: string,
+): V1WorkspaceSidebarPrefs {
+  return {
+    ...prev,
+    addedProjectIds: prev.addedProjectIds.filter((id) => id !== projectId),
+    removedProjectIds: prev.removedProjectIds.includes(projectId)
+      ? prev.removedProjectIds
+      : [...prev.removedProjectIds, projectId],
+    projectOrder: prev.projectOrder.filter((id) => id !== projectId),
+  };
+}
+
+export function computeReorderProjects(
+  prev: V1WorkspaceSidebarPrefs,
+  orderedIds: readonly string[],
+): V1WorkspaceSidebarPrefs {
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const id of orderedIds) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      next.push(id);
+    }
+  }
+  for (const id of prev.projectOrder) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      next.push(id);
+    }
+  }
+  return { ...prev, projectOrder: next };
+}
+
+export function computeSectionCollapsed(
+  prev: V1WorkspaceSidebarPrefs,
+  section: "agents" | "projects" | "issues",
+  collapsed: boolean,
+): V1WorkspaceSidebarPrefs {
+  if (section === "agents") return { ...prev, agentsCollapsed: collapsed };
+  if (section === "projects") return { ...prev, projectsCollapsed: collapsed };
+  return { ...prev, issuesCollapsed: collapsed };
+}
 
 interface V1SidebarState {
   byWorkspace: Record<string, V1WorkspaceSidebarPrefs>;
   /** Session-only return target for "Back to workspace" from Settings. */
   lastWorkspacePath: Record<string, string>;
-  reorderAgents: (wsId: string, orderedKeys: V1AgentEntryKey[]) => void;
-  toggleHideAgent: (wsId: string, key: V1AgentEntryKey) => void;
-  setAgentLimit: (wsId: string, limit: number) => void;
+  setWorkspacePrefs: (wsId: string, prefs: V1WorkspaceSidebarPrefs) => void;
+  setAgentPinned: (wsId: string, key: V1AgentEntryKey, pinned: boolean) => void;
+  reorderPinnedAgents: (wsId: string, orderedKeys: V1AgentEntryKey[]) => void;
+  dismissAgent: (wsId: string, key: V1AgentEntryKey, dismissedAt?: number) => void;
+  addProject: (wsId: string, projectId: string) => void;
+  removeProject: (wsId: string, projectId: string) => void;
   reorderProjects: (wsId: string, orderedIds: string[]) => void;
-  toggleHideProject: (wsId: string, projectId: string) => void;
-  setProjectLimit: (wsId: string, limit: number) => void;
   setSectionCollapsed: (
     wsId: string,
-    section: "agents" | "projects" | "workbench",
+    section: "agents" | "projects" | "issues",
     collapsed: boolean,
   ) => void;
-  resetAgents: (wsId: string) => void;
-  resetProjects: (wsId: string) => void;
   rememberWorkspacePath: (wsId: string, path: string) => void;
-}
-
-function getPrefs(
-  byWorkspace: Record<string, V1WorkspaceSidebarPrefs>,
-  wsId: string,
-): V1WorkspaceSidebarPrefs {
-  const raw = byWorkspace[wsId] as
-    | (Partial<V1WorkspaceSidebarPrefs> & {
-        pinnedAgentKeys?: V1AgentEntryKey[];
-        pinnedProjectIds?: string[];
-      })
-    | undefined;
-  if (!raw) return DEFAULT_V1_SIDEBAR_PREFS;
-  return {
-    ...DEFAULT_V1_SIDEBAR_PREFS,
-    ...raw,
-    agentOrder: raw.agentOrder ?? raw.pinnedAgentKeys ?? [],
-    projectOrder: raw.projectOrder ?? raw.pinnedProjectIds ?? [],
-    hiddenAgentKeys: raw.hiddenAgentKeys ?? [],
-    hiddenProjectIds: raw.hiddenProjectIds ?? [],
-  };
 }
 
 function updatePrefs(
@@ -114,7 +305,7 @@ function updatePrefs(
   wsId: string,
   updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs,
 ): Pick<V1SidebarState, "byWorkspace"> {
-  const prev = getPrefs(state.byWorkspace, wsId);
+  const prev = normalizeV1SidebarPrefs(state.byWorkspace[wsId]);
   return {
     byWorkspace: {
       ...state.byWorkspace,
@@ -128,115 +319,34 @@ export const useV1SidebarStore = create<V1SidebarState>()(
     (set) => ({
       byWorkspace: {},
       lastWorkspacePath: {},
-      reorderAgents: (wsId, orderedKeys) =>
+      setWorkspacePrefs: (wsId, prefs) =>
+        set((state) => ({
+          byWorkspace: {
+            ...state.byWorkspace,
+            [wsId]: normalizeV1SidebarPrefs(prefs),
+          },
+        })),
+      setAgentPinned: (wsId, key, pinned) =>
+        set((state) => updatePrefs(state, wsId, (prev) => computePinAgent(prev, key, pinned))),
+      reorderPinnedAgents: (wsId, orderedKeys) =>
         set((state) =>
-          updatePrefs(state, wsId, (prev) => {
-            const seen = new Set<V1AgentEntryKey>();
-            const nextOrder: V1AgentEntryKey[] = [];
-            for (const key of orderedKeys) {
-              if (!seen.has(key)) {
-                seen.add(key);
-                nextOrder.push(key);
-              }
-            }
-            for (const key of prev.agentOrder) {
-              if (!seen.has(key)) {
-                seen.add(key);
-                nextOrder.push(key);
-              }
-            }
-            return { ...prev, agentOrder: nextOrder };
-          }),
+          updatePrefs(state, wsId, (prev) => computeReorderPinnedAgents(prev, orderedKeys)),
         ),
-      toggleHideAgent: (wsId, key) =>
+      dismissAgent: (wsId, key, dismissedAt = Date.now()) =>
         set((state) =>
-          updatePrefs(state, wsId, (prev) => {
-            const exists = prev.hiddenAgentKeys.includes(key);
-            return {
-              ...prev,
-              hiddenAgentKeys: exists
-                ? prev.hiddenAgentKeys.filter((k) => k !== key)
-                : [...prev.hiddenAgentKeys, key],
-              agentOrder: exists
-                ? prev.agentOrder
-                : prev.agentOrder.filter((k) => k !== key),
-            };
-          }),
+          updatePrefs(state, wsId, (prev) => computeDismissAgent(prev, key, dismissedAt)),
         ),
-      setAgentLimit: (wsId, limit) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => ({
-            ...prev,
-            agentLimit: Math.max(1, Math.min(20, Math.round(limit))),
-          })),
-        ),
+      addProject: (wsId, projectId) =>
+        set((state) => updatePrefs(state, wsId, (prev) => computeAddProject(prev, projectId))),
+      removeProject: (wsId, projectId) =>
+        set((state) => updatePrefs(state, wsId, (prev) => computeRemoveProject(prev, projectId))),
       reorderProjects: (wsId, orderedIds) =>
         set((state) =>
-          updatePrefs(state, wsId, (prev) => {
-            const seen = new Set<string>();
-            const nextOrder: string[] = [];
-            for (const id of orderedIds) {
-              if (!seen.has(id)) {
-                seen.add(id);
-                nextOrder.push(id);
-              }
-            }
-            for (const id of prev.projectOrder) {
-              if (!seen.has(id)) {
-                seen.add(id);
-                nextOrder.push(id);
-              }
-            }
-            return { ...prev, projectOrder: nextOrder };
-          }),
-        ),
-      toggleHideProject: (wsId, projectId) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => {
-            const exists = prev.hiddenProjectIds.includes(projectId);
-            return {
-              ...prev,
-              hiddenProjectIds: exists
-                ? prev.hiddenProjectIds.filter((id) => id !== projectId)
-                : [...prev.hiddenProjectIds, projectId],
-              projectOrder: exists
-                ? prev.projectOrder
-                : prev.projectOrder.filter((id) => id !== projectId),
-            };
-          }),
-        ),
-      setProjectLimit: (wsId, limit) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => ({
-            ...prev,
-            projectLimit: Math.max(1, Math.min(20, Math.round(limit))),
-          })),
+          updatePrefs(state, wsId, (prev) => computeReorderProjects(prev, orderedIds)),
         ),
       setSectionCollapsed: (wsId, section, collapsed) =>
         set((state) =>
-          updatePrefs(state, wsId, (prev) => {
-            if (section === "agents") return { ...prev, agentsCollapsed: collapsed };
-            if (section === "projects") return { ...prev, projectsCollapsed: collapsed };
-            return { ...prev, workbenchCollapsed: collapsed };
-          }),
-        ),
-      resetAgents: (wsId) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => ({
-            ...prev,
-            agentOrder: [],
-            hiddenAgentKeys: [],
-            agentLimit: V1_DEFAULT_AGENT_LIMIT,
-          })),
-        ),
-      resetProjects: (wsId) =>
-        set((state) =>
-          updatePrefs(state, wsId, (prev) => ({
-            ...prev,
-            projectOrder: [],
-            hiddenProjectIds: [],
-            projectLimit: V1_DEFAULT_PROJECT_LIMIT,
-          })),
+          updatePrefs(state, wsId, (prev) => computeSectionCollapsed(prev, section, collapsed)),
         ),
       rememberWorkspacePath: (wsId, path) =>
         set((state) => {
@@ -279,7 +389,7 @@ export function isV1SettingsPath(
 }
 
 /**
- * Routes grouped under the single Issues base entry in Multica 1.0:
+ * Routes grouped under the Issues section in Multica 1.0:
  * All issues, My issues, and Saved views.
  */
 export function isV1IssuesPath(
@@ -300,10 +410,15 @@ function parseTimestamp(value: string | null | undefined): number {
 }
 
 /**
- * Resolves the curated list of Agents (with live Squads merged in) for the
- * single V1 sidebar. User-ordered items appear first in their dragged order,
- * followed by remaining active/recent entries up to `agentLimit`; the currently
- * open item stays visible while selected so navigation never loses highlight.
+ * Resolves the dynamic recent-chats Agents list (with Squads merged in):
+ * - Pinned entries sit locked at the top in pinned order.
+ * - Unpinned Agents appear ONLY if the user has actually had a 1:1 chat with
+ *   them (excluding canonical Project Lead chats) after any manual removal,
+ *   sorted strictly by most recent chat activity (capped at V1_DYNAMIC_AGENT_LIMIT).
+ * - Unpinned Squads appear if the user created or belongs to them and has not
+ *   dismissed them.
+ * - While viewing an agent/squad outside the list, keep it visible as the active
+ *   row so navigation highlight never disappears.
  */
 export function resolveV1SidebarAgents(input: {
   agents: readonly Agent[];
@@ -311,22 +426,25 @@ export function resolveV1SidebarAgents(input: {
   sessions: readonly ChatSession[];
   byAgent: ReadonlyMap<string, AgentPresenceDetail>;
   activeKey: V1AgentEntryKey | null;
+  userId?: string | null;
   prefs: V1WorkspaceSidebarPrefs;
 }): {
   visible: V1SidebarAgentEntry[];
   totalCount: number;
 } {
-  const { agents, squads, sessions, byAgent, activeKey, prefs } = input;
-  const legacyOrder = (prefs as { pinnedAgentKeys?: V1AgentEntryKey[] }).pinnedAgentKeys;
-  const rawOrder = prefs.agentOrder ?? legacyOrder ?? [];
-  const customOrder = new Map<V1AgentEntryKey, number>();
-  rawOrder.forEach((key, index) => customOrder.set(key, index));
-  const hiddenSet = new Set<V1AgentEntryKey>(prefs.hiddenAgentKeys ?? []);
+  const { agents, squads, sessions, byAgent, activeKey, userId, prefs } = input;
+  const normalized = normalizeV1SidebarPrefs(prefs);
+  const pinnedOrder = new Map<V1AgentEntryKey, number>();
+  normalized.pinnedAgentKeys.forEach((key, index) => pinnedOrder.set(key, index));
 
+  // Track latest 1:1 DM timestamp per agent (excluding archived & project-main sessions).
   const latestChatByAgent = new Map<string, number>();
   for (const session of sessions) {
-    if (session.status === "archived") continue;
-    const ts = parseTimestamp(session.updated_at || session.created_at);
+    if (session.status === "archived" || session.is_project_main) continue;
+    const ts = Math.max(
+      parseTimestamp(session.last_message?.created_at),
+      parseTimestamp(session.updated_at || session.created_at),
+    );
     const prev = latestChatByAgent.get(session.agent_id) ?? 0;
     if (ts > prev) latestChatByAgent.set(session.agent_id, ts);
   }
@@ -335,64 +453,78 @@ export function resolveV1SidebarAgents(input: {
   const liveSquads = squads.filter((s) => !s.archived_at);
   const totalCount = liveAgents.length + liveSquads.length;
 
-  const entries: V1SidebarAgentEntry[] = [];
+  const byKey = new Map<V1AgentEntryKey, V1SidebarAgentEntry>();
+  const pinnedEntries: V1SidebarAgentEntry[] = [];
+  const dynamicEntries: V1SidebarAgentEntry[] = [];
 
   for (const squad of liveSquads) {
     const key = squadEntryKey(squad.id);
-    if (hiddenSet.has(key) && key !== activeKey) continue;
+    const pinned = pinnedOrder.has(key);
     const leaderPresence = squad.leader_id ? byAgent.get(squad.leader_id) : undefined;
-    const recentAt = Math.max(
-      squad.leader_id ? (latestChatByAgent.get(squad.leader_id) ?? 0) : 0,
-      parseTimestamp(squad.updated_at),
+    const isMemberOrCreator = Boolean(
+      userId &&
+        (squad.creator_id === userId ||
+          squad.member_preview?.some(
+            (m) => m.member_type === "member" && m.member_id === userId,
+          )),
     );
-    entries.push({
+    const dismissedAt = normalized.dismissedAgents[key] ?? 0;
+    const squadActivityAt = parseTimestamp(squad.updated_at || squad.created_at);
+    const entry: V1SidebarAgentEntry = {
       kind: "squad",
       key,
       squad,
       active: key === activeKey,
+      pinned,
       running: leaderPresence?.workload === "working",
-      recentAt,
-    });
+      recentAt: squadActivityAt,
+    };
+    byKey.set(key, entry);
+    if (pinned) {
+      pinnedEntries.push(entry);
+    } else if (isMemberOrCreator && dismissedAt === 0) {
+      dynamicEntries.push(entry);
+    }
   }
 
   for (const agent of liveAgents) {
     const key = agentEntryKey(agent.id);
-    if (hiddenSet.has(key) && key !== activeKey) continue;
+    const pinned = pinnedOrder.has(key);
     const presence = byAgent.get(agent.id);
-    const recentAt = Math.max(
-      latestChatByAgent.get(agent.id) ?? 0,
-      parseTimestamp(agent.updated_at),
-    );
-    entries.push({
+    const lastChatAt = latestChatByAgent.get(agent.id) ?? 0;
+    const dismissedAt = normalized.dismissedAgents[key] ?? 0;
+    const entry: V1SidebarAgentEntry = {
       kind: "agent",
       key,
       agent,
       presence,
       active: key === activeKey,
+      pinned,
       running: presence?.workload === "working",
       stuck: Boolean(presence && presence.availability !== "online" && presence.queuedCount > 0),
-      recentAt,
-    });
+      recentAt: lastChatAt,
+    };
+    byKey.set(key, entry);
+    if (pinned) {
+      pinnedEntries.push(entry);
+    } else if (lastChatAt > 0 && lastChatAt > dismissedAt) {
+      dynamicEntries.push(entry);
+    }
   }
 
-  const ordered = entries
-    .filter((entry) => customOrder.has(entry.key))
-    .sort((a, b) => (customOrder.get(a.key) ?? 0) - (customOrder.get(b.key) ?? 0));
+  pinnedEntries.sort((a, b) => (pinnedOrder.get(a.key) ?? 0) - (pinnedOrder.get(b.key) ?? 0));
 
-  const unordered = entries
-    .filter((entry) => !customOrder.has(entry.key))
-    .sort((a, b) => {
-      if (a.running !== b.running) return a.running ? -1 : 1;
-      if (a.recentAt !== b.recentAt) return b.recentAt - a.recentAt;
-      const aName = a.kind === "squad" ? a.squad.name : a.agent.name;
-      const bName = b.kind === "squad" ? b.squad.name : b.agent.name;
-      return aName.localeCompare(bName);
-    });
+  dynamicEntries.sort((a, b) => {
+    if (a.recentAt !== b.recentAt) return b.recentAt - a.recentAt;
+    const aName = a.kind === "squad" ? a.squad.name : a.agent.name;
+    const bName = b.kind === "squad" ? b.squad.name : b.agent.name;
+    return aName.localeCompare(bName);
+  });
 
-  const visible = [...ordered, ...unordered].slice(0, prefs.agentLimit);
+  const visible = [...pinnedEntries, ...dynamicEntries.slice(0, V1_DYNAMIC_AGENT_LIMIT)];
 
   if (activeKey && !visible.some((entry) => entry.key === activeKey)) {
-    const activeEntry = entries.find((entry) => entry.key === activeKey);
+    const activeEntry = byKey.get(activeKey);
     if (activeEntry) visible.push(activeEntry);
   }
 
@@ -400,31 +532,55 @@ export function resolveV1SidebarAgents(input: {
 }
 
 /**
- * Resolves the curated list of Projects for the single V1 sidebar.
- * User-ordered projects appear first in their dragged order, followed by
- * remaining active projects up to `projectLimit`; an open project stays visible
- * while active.
+ * Whether a single live project belongs in the user's static Projects list.
+ * Shared by both V1Sidebar and the All Projects directory toggle so both
+ * surfaces always agree on membership.
+ */
+export function isV1ProjectInSidebar(
+  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at">,
+  prefs: V1WorkspaceSidebarPrefs,
+  userId?: string | null,
+  guest = false,
+): boolean {
+  if (project.archived_at) return false;
+  const normalized = normalizeV1SidebarPrefs(prefs);
+  if (normalized.addedProjectIds.includes(project.id)) return true;
+  if (normalized.removedProjectIds.includes(project.id)) return false;
+  if (guest) return true;
+  if (!userId) return false;
+  return (
+    project.creator_id === userId ||
+    (project.lead_type === "member" && project.lead_id === userId)
+  );
+}
+
+/**
+ * Resolves the static, manually maintained Projects list:
+ * - Includes projects the user explicitly added, plus projects they created or
+ *   lead (unless explicitly removed).
+ * - Order is locked by `projectOrder` (drag-and-drop); newly eligible projects
+ *   append in stable creation/title order and NEVER jump around on updates.
  */
 export function resolveV1SidebarProjects(input: {
   projects: readonly Project[];
   activeProjectId: string | null;
+  userId?: string | null;
+  guest?: boolean;
   prefs: V1WorkspaceSidebarPrefs;
 }): {
   visible: V1SidebarProjectEntry[];
   totalCount: number;
 } {
-  const { projects, activeProjectId, prefs } = input;
-  const legacyOrder = (prefs as { pinnedProjectIds?: string[] }).pinnedProjectIds;
-  const rawOrder = prefs.projectOrder ?? legacyOrder ?? [];
+  const { projects, activeProjectId, userId, guest = false, prefs } = input;
+  const normalized = normalizeV1SidebarPrefs(prefs);
   const customOrder = new Map<string, number>();
-  rawOrder.forEach((id, index) => customOrder.set(id, index));
-  const hiddenSet = new Set<string>(prefs.hiddenProjectIds ?? []);
+  normalized.projectOrder.forEach((id, index) => customOrder.set(id, index));
 
   const live = projects.filter((p) => !p.archived_at);
   const totalCount = live.length;
 
-  const eligible = live.filter(
-    (project) => !hiddenSet.has(project.id) || project.id === activeProjectId,
+  const eligible = live.filter((project) =>
+    isV1ProjectInSidebar(project, normalized, userId, guest),
   );
 
   const ordered = eligible
@@ -434,20 +590,13 @@ export function resolveV1SidebarProjects(input: {
   const unordered = eligible
     .filter((p) => !customOrder.has(p.id))
     .sort((a, b) => {
-      const diff = parseTimestamp(b.updated_at) - parseTimestamp(a.updated_at);
+      const diff = parseTimestamp(a.created_at) - parseTimestamp(b.created_at);
       if (diff !== 0) return diff;
       return a.title.localeCompare(b.title);
     });
 
-  const chosen = [...ordered, ...unordered].slice(0, prefs.projectLimit);
-
-  if (activeProjectId && !chosen.some((p) => p.id === activeProjectId)) {
-    const activeProject = live.find((p) => p.id === activeProjectId);
-    if (activeProject) chosen.push(activeProject);
-  }
-
   return {
-    visible: chosen.map((project) => ({
+    visible: [...ordered, ...unordered].map((project) => ({
       project,
       active: project.id === activeProjectId,
     })),

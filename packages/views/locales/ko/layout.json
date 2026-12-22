@@ -319,6 +319,18 @@
     "collapse_sidebar": "사이드바 접기",
     "directory_all": "전체",
     "open_squad": "스쿼드 열기",
-    "quota_attention": "런타임 할당량 부족"
+    "quota_attention": "런타임 할당량 부족",
+    "pin_to_top": "상단에 고정",
+    "remove_from_list": "목록에서 제거",
+    "add_to_sidebar": "사이드바에 추가",
+    "remove_from_sidebar": "사이드바에서 제거",
+    "open_project": "프로젝트 열기",
+    "create_first_agent": "첫 번째 에이전트 만들기",
+    "create_first_project": "첫 번째 프로젝트 만들기",
+    "no_recent_agents": "최근 대화한 에이전트가 없습니다",
+    "browse_agents_to_chat": "전체 에이전트 ({{count}}) 보기",
+    "no_sidebar_projects": "추가된 프로젝트가 없습니다",
+    "browse_projects": "전체 프로젝트 ({{count}}) 보기",
+    "issues_working_summary": "이슈 · {{count}}개 실행 중"
   }
 }

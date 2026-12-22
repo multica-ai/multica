@@ -41,7 +41,6 @@ import {
   CollectionPageState,
   CollectionScopeItems,
 } from "../layout/collection-page";
-import { V1IssuesTabs } from "../layout/v1-section-tabs";
 import {
   CollectionEmptyValue,
   CollectionList,
@@ -243,7 +242,6 @@ export function AllViewsPage() {
             options={SCOPES.map((value) => ({ value, label: scopeLabel[value], count: counts[value] }))}
           />
         }
-        tools={<V1IssuesTabs />}
         actions={<CollectionCreateButton label={t(($) => $.views.directory.new_view)} onClick={newView} />}
       />
       <CollectionList

@@ -319,6 +319,18 @@
     "collapse_sidebar": "サイドバーを折りたたむ",
     "directory_all": "すべて",
     "open_squad": "スクワッドを開く",
-    "quota_attention": "ランタイム使用枠が残りわずか"
+    "quota_attention": "ランタイム使用枠が残りわずか",
+    "pin_to_top": "上部に固定",
+    "remove_from_list": "リストから削除",
+    "add_to_sidebar": "サイドバーに追加",
+    "remove_from_sidebar": "サイドバーから削除",
+    "open_project": "プロジェクトを開く",
+    "create_first_agent": "最初のエージェントを作成",
+    "create_first_project": "最初のプロジェクトを作成",
+    "no_recent_agents": "最近のチャットはありません",
+    "browse_agents_to_chat": "すべてのエージェント ({{count}}) を開く",
+    "no_sidebar_projects": "サイドバーにプロジェクトがありません",
+    "browse_projects": "すべてのプロジェクト ({{count}}) を開く",
+    "issues_working_summary": "課題 · {{count}} 件実行中"
   }
 }
