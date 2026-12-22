@@ -345,6 +345,7 @@ export function ChatWindow() {
         conversation={c.conversation}
         unmountMessagesWhenInactive
         showMinimap={false}
+        onNewChat={c.handleNewChat}
         onMessagesReady={markContentReady}
         extraFocusRequest={openFocusRequest}
         inputHidden={!isOpen}

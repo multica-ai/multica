@@ -2,9 +2,13 @@
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
-import { useQuery } from "@tanstack/react-query";
-import { chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
+import { toast } from "sonner";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
+import { chatKeys, chatQuickActionsPendingOptions } from "@multica/core/chat/queries";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
+import { getCurrentWsId } from "@multica/core/platform";
+import { useT } from "../../i18n";
 import { useQuickActionsPendingTimeout } from "@multica/core/chat/use-quick-actions-pending-timeout";
 import type { ChatMessage, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
@@ -104,6 +108,9 @@ export interface ChatConversationBodyProps {
   showMinimap?: boolean;
   /** Allow type-anywhere/paste-anywhere when focus is on document.body (true for full-page Chat, false for Space split). */
   allowBodyFocusRedirect?: boolean;
+  /** Optional surface-specific recovery actions for failed turns. */
+  onNewChat?: () => void;
+  onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
   inputContextItems?: MentionItem[];
@@ -142,6 +149,8 @@ export function ChatConversationBody({
   inputHidden = false,
   showMinimap = true,
   allowBodyFocusRedirect = false,
+  onNewChat,
+  onRetryProjectCheckin,
   inputLeftAdornment,
   inputContextItems,
   inputPageContext,
@@ -188,12 +197,32 @@ export function ChatConversationBody({
     nonce: number;
   } | null>(null);
 
+  const { t } = useT("chat");
+  const queryClient = useQueryClient();
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(sessionId ?? ""),
   );
   useQuickActionsPendingTimeout(sessionId, quickActionsPending);
   useQuickActionsFailureToast(sessionId);
   const regenerateQuickActions = useRegenerateChatQuickActions();
+
+  const handleRetryWakeup = useCallback(
+    async (wakeupId: string) => {
+      if (!sessionId) return;
+      try {
+        await api.retryChatWakeup(sessionId, wakeupId);
+      } catch {
+        toast.error(t(($) => $.wakeup.retry_failed));
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+        const wsId = getCurrentWsId();
+        if (wsId) {
+          void queryClient.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+        }
+      }
+    },
+    [queryClient, sessionId, t],
+  );
 
   const annotations = useChatAnnotationsFromPages({
     sessionId,
@@ -373,6 +402,10 @@ export function ChatConversationBody({
                 kickoffStatusLabels={kickoffStatusLabels}
                 queue={inlineQueue}
                 onResendMessage={handleResendMessage}
+                agentId={agent?.id}
+                onNewChat={onNewChat}
+                onRetryWakeup={sessionId ? handleRetryWakeup : undefined}
+                onRetryProjectCheckin={onRetryProjectCheckin}
                 sendScrollNonce={conversation.sendScrollNonce}
                 scrollHandleRef={scrollHandleRef}
                 showMinimap={showMinimap}
@@ -408,6 +441,10 @@ export function ChatConversationBody({
             statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
             queue={inlineQueue}
             onResendMessage={handleResendMessage}
+            agentId={agent?.id}
+            onNewChat={onNewChat}
+            onRetryWakeup={sessionId ? handleRetryWakeup : undefined}
+            onRetryProjectCheckin={onRetryProjectCheckin}
             sendScrollNonce={conversation.sendScrollNonce}
             scrollHandleRef={scrollHandleRef}
             showMinimap={showMinimap}

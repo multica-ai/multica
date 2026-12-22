@@ -313,6 +313,7 @@ export function ChatPage() {
         conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
+        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
         emptyState={
           <div

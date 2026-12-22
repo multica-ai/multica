@@ -45,6 +45,10 @@ export function ChatWindowMessages({
   kickoffStatusLabels,
   queue,
   onResendMessage,
+  agentId,
+  onNewChat,
+  onRetryWakeup,
+  onRetryProjectCheckin,
   sendScrollNonce,
   scrollHandleRef,
   showMinimap = false,
@@ -77,6 +81,10 @@ export function ChatWindowMessages({
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   queue?: ComponentProps<typeof ChatMessageList>["queue"];
   onResendMessage?: ComponentProps<typeof ChatMessageList>["onResendMessage"];
+  agentId?: ComponentProps<typeof ChatMessageList>["agentId"];
+  onNewChat?: ComponentProps<typeof ChatMessageList>["onNewChat"];
+  onRetryWakeup?: ComponentProps<typeof ChatMessageList>["onRetryWakeup"];
+  onRetryProjectCheckin?: ComponentProps<typeof ChatMessageList>["onRetryProjectCheckin"];
   sendScrollNonce?: ComponentProps<typeof ChatMessageList>["sendScrollNonce"];
   scrollHandleRef?: ComponentProps<typeof ChatMessageList>["scrollHandleRef"];
   showMinimap?: boolean;
@@ -217,6 +225,10 @@ export function ChatWindowMessages({
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
           queue={queue}
           onResendMessage={onResendMessage}
+          agentId={agentId}
+          onNewChat={onNewChat}
+          onRetryWakeup={onRetryWakeup}
+          onRetryProjectCheckin={onRetryProjectCheckin}
           sendScrollNonce={sendScrollNonce}
           scrollHandleRef={scrollHandleRef}
           showMinimap={showMinimap}
