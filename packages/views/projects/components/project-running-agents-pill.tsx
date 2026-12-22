@@ -91,6 +91,7 @@ export function buildRunningAgentIssueEntries(
 
   const entries: RunningAgentIssueEntry[] = [];
   for (const agent of workingAgents) {
+    if (!Array.isArray(agent.issue_ids)) continue;
     for (const issueId of agent.issue_ids) {
       if (!issueId) continue;
       const key = `${agent.id}:${issueId}`;
@@ -244,6 +245,11 @@ function RunningAgentsPopoverBody({
     return map;
   }, [issues]);
 
+  const uniqueIssueCount = useMemo(
+    () => new Set(entries.map((entry) => entry.issueId)).size,
+    [entries],
+  );
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const hasStartTime = entries.some((e) => e.startedAt !== null);
   useEffect(() => {
@@ -259,7 +265,7 @@ function RunningAgentsPopoverBody({
           {t(($) => $.workbench.running_agents_title)}
         </PopoverTitle>
         <span className="shrink-0 text-micro tabular-nums text-faint-foreground">
-          {t(($) => $.workbench.running_agents_issues, { count: entries.length })}
+          {t(($) => $.workbench.running_agents_issues, { count: uniqueIssueCount })}
         </span>
       </div>
       <div

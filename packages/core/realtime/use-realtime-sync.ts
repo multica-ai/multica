@@ -1669,6 +1669,12 @@ export function useRealtimeSync(
             qc.invalidateQueries({ queryKey: ["issue-waiting-summaries", wsId] });
           });
         }
+        // Moving an issue between projects (or into/out of a project) shifts
+        // project-scoped working-agent lists for both source and target
+        // projects without emitting a task lifecycle event.
+        if (payload.project_changed) {
+          scheduleWorkingAgentRefresh(wsId);
+        }
         refreshRelationsAfterIssueUpdated(qc, wsId, payload);
         onIssueUpdated(qc, wsId, issue, {
           assigneeChanged: payload.assignee_changed,

@@ -365,6 +365,7 @@ import {
   AgentTaskListSchema,
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
+  WorkspaceWorkingAgentListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -3884,7 +3885,10 @@ export class ApiClient {
       search.set("project", projectId);
     }
     const query = search.toString();
-    return this.fetch(`/api/working-agents${query ? `?${query}` : ""}`);
+    const raw = await this.fetch<unknown>(`/api/working-agents${query ? `?${query}` : ""}`);
+    return parseWithFallback<WorkspaceWorkingAgent[]>(raw, WorkspaceWorkingAgentListSchema, [], {
+      endpoint: "GET /api/working-agents",
+    });
   }
 
   // Per-agent daily activity for the last 30 days, anchored on

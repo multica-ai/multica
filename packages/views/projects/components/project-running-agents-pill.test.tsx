@@ -458,4 +458,49 @@ describe("ProjectRunningAgentsPill", () => {
       expect(screen.queryByTestId("project-running-agents-trigger")).toBeNull();
     });
   });
+
+  it("keeps separate rows when two agents run the same issue while deduplicating the header issue count", async () => {
+    const qc = makeClient();
+    qc.setQueryData(
+      workspaceWorkingAgentsKeys.list("ws-1", "issue", undefined, undefined, "proj-1"),
+      [
+        {
+          id: "agent-1",
+          name: "Nova",
+          avatar_url: null,
+          running_task_count: 1,
+          issue_ids: ["issue-1"],
+        },
+        {
+          id: "agent-2",
+          name: "Orion",
+          avatar_url: null,
+          running_task_count: 1,
+          issue_ids: ["issue-1"],
+        },
+      ],
+    );
+    qc.setQueryData(agentTaskSnapshotKeys.list("ws-1"), []);
+    qc.setQueryData(issueKeys.listSorted("ws-1"), {
+      byStatus: {
+        started: {
+          issues: [makeIssue({ id: "issue-1", identifier: "SYN-412", title: "Shared issue" })],
+          total: 1,
+        },
+      },
+    });
+
+    renderPill(qc);
+
+    expect(screen.getByTestId("project-running-agents-trigger")).toHaveTextContent(
+      "2 agents running",
+    );
+    fireEvent.click(screen.getByTestId("project-running-agents-trigger"));
+
+    const popover = await screen.findByTestId("project-running-agents-popover");
+    expect(popover).toHaveTextContent("1 issue");
+    expect(popover).toHaveTextContent("Nova");
+    expect(popover).toHaveTextContent("Orion");
+    expect(screen.getAllByTestId("project-running-agent-row-issue-1")).toHaveLength(2);
+  });
 });

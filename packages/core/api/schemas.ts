@@ -2796,6 +2796,23 @@ export const AgentActivityBucketListSchema = z.array(z.object({
 
 export const AgentTaskListSchema = z.array(AgentTaskSchema);
 
+// Working-agent summary rows power live status chips across issue headers and
+// the project chat running-agents pill. Malformed optional fields (such as a
+// null `issue_ids` array) degrade per-field rather than throwing at render
+// time; a non-array response degrades to `[]` via `parseWithFallback`.
+export const WorkspaceWorkingAgentSchema = z.object({
+  id: z.string(),
+  name: z.string().catch(""),
+  avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  running_task_count: z.number().int().nonnegative().catch(0),
+  issue_ids: z
+    .array(z.unknown())
+    .transform((arr) => arr.filter((v): v is string => typeof v === "string" && v.length > 0))
+    .catch([]),
+}).loose();
+
+export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
