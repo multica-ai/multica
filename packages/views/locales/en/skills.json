@@ -206,7 +206,8 @@
       "mode_aria": "File view",
       "mode_preview": "Preview",
       "mode_edit": "Edit",
-      "mode_raw": "Plain text"
+      "mode_raw": "Plain text",
+      "link_unavailable": "This skill doesn't include the linked file."
     },
     "versions": {
       "list_aria": "Skill versions",
