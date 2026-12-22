@@ -74,6 +74,9 @@ func TestMCPCallLogsHideTargetsReaderCannotSee(t *testing.T) {
 		tool, targetType, targetID, issueID, summary string
 		adminSees                                    bool
 		identifier, errMsg, status                   string
+		// ownHidden: the target is gone or elsewhere, so not even the caller
+		// can open it.
+		ownHidden bool
 	}
 	entries := []entry{
 		// Failed or denied calls that never resolved their target.
@@ -81,24 +84,24 @@ func TestMCPCallLogsHideTargetsReaderCannotSee(t *testing.T) {
 		{tool: "add_comment", targetType: "comment", summary: "secret reply", identifier: "SEC-7", errMsg: "denied", status: "denied"},
 		{tool: "get_project_context", targetType: "project", summary: "Secret project", errMsg: `project "Secret project" not found`, status: "error"},
 		{tool: "create_doc", targetType: "doc", summary: "Private plan title", errMsg: "failed", status: "error"},
-		{"add_comment", "comment", comment, issue, "secret comment", false, "", "", ""},
-		{"get_doc", "doc", privDoc, "", "Alice private plan", false, "", "", ""},
-		{"get_doc", "doc", wsDoc, "", "Shared runbook", true, "", "", ""},
-		{"get_doc", "doc", gone, "", "Deleted private notes", false, "", "", ""},
-		{"get_doc", "doc", reclaimed, "", "Later reclaimed", false, "", "", ""},
-		{"get_project_context", "project", project, "", "Secret project", false, "", "", ""},
-		{"get_project_context", "project", openProject, "", "Open project", true, "", "", ""},
-		{"get_project_context", "project", goneProject, "", "Deleted project", false, "", "", ""},
-		{"get_issue", "issue", issue, issue, "Secret issue", false, "", "", ""},
-		{"create_comment", "comment", uuid.NewString(), issue, "comment body", false, "", "", ""},
-		{"add_comment", "comment", liveComment, openIssue, "live comment", true, "", "", ""},
-		{"add_comment", "comment", goneComment, openIssue, "deleted comment", false, "", "", ""},
-		{"add_comment", "comment", softComment, openIssue, "soft-deleted comment", false, "", "", ""},
+		{"add_comment", "comment", comment, issue, "secret comment", false, "", "", "", false},
+		{"get_doc", "doc", privDoc, "", "Alice private plan", false, "", "", "", false},
+		{"get_doc", "doc", wsDoc, "", "Shared runbook", true, "", "", "", false},
+		{"get_doc", "doc", gone, "", "Deleted private notes", false, "", "", "", true},
+		{"get_doc", "doc", reclaimed, "", "Later reclaimed", false, "", "", "", false},
+		{"get_project_context", "project", project, "", "Secret project", false, "", "", "", false},
+		{"get_project_context", "project", openProject, "", "Open project", true, "", "", "", false},
+		{"get_project_context", "project", goneProject, "", "Deleted project", false, "", "", "", true},
+		{"get_issue", "issue", issue, issue, "Secret issue", false, "", "", "", false},
+		{"create_comment", "comment", uuid.NewString(), issue, "comment body", false, "", "", "", true},
+		{"add_comment", "comment", liveComment, openIssue, "live comment", true, "", "", "", false},
+		{"add_comment", "comment", goneComment, openIssue, "deleted comment", false, "", "", "", true},
+		{"add_comment", "comment", softComment, openIssue, "soft-deleted comment", false, "", "", "", true},
 		// A comment call that failed before the comment was created still
 		// records the (visible) issue it named.
 		{tool: "add_comment", targetType: "comment", issueID: openIssue, summary: "unsent reply", errMsg: "failed", status: "error"},
-		{"get_issue", "issue", otherIssue, otherIssue, "Other workspace issue", false, "", "", ""},
-		{"resources/read", "resource", "multica://ws/docs/" + privDoc, "", "multica://ws/docs/" + privDoc, false, "", "", ""},
+		{"get_issue", "issue", otherIssue, otherIssue, "Other workspace issue", false, "", "", "", true},
+		{"resources/read", "resource", "multica://ws/docs/" + privDoc, "", "multica://ws/docs/" + privDoc, false, "", "", "", false},
 	}
 	ids := map[string]entry{}
 	for _, e := range entries {
@@ -146,10 +149,16 @@ func TestMCPCallLogsHideTargetsReaderCannotSee(t *testing.T) {
 			t.Errorf("call metadata lost: %+v", l)
 		}
 	}
-	// Alice still sees her own calls, including the deleted doc and the
-	// failed ones.
+	// Alice sees the details of her own calls, including the failed ones that
+	// hold only what she typed, unless the recorded target is gone.
 	for _, l := range list(alice, "me") {
 		e := ids[l.ID]
+		if e.ownHidden {
+			if l.TargetID != "" || l.IssueID != nil || l.Summary != "" || l.IssueIdentifier != "" || l.ErrorMessage != "" || l.IdempotencyKey != "" {
+				t.Errorf("own log of a missing target %s %s shows details: %+v", l.ToolName, l.TargetType, l)
+			}
+			continue
+		}
 		if l.Summary != e.summary || l.TargetID != e.targetID || l.IssueIdentifier != e.identifier || l.ErrorMessage != e.errMsg || l.IdempotencyKey != "key-"+e.summary {
 			t.Errorf("own log %s %s redacted: %+v", l.ToolName, l.TargetType, l)
 		}

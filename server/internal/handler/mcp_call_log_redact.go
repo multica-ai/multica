@@ -9,16 +9,18 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// redactHiddenMCPCallLogTargets clears the target, issue and summary of every
-// log whose target the reader cannot see now: a private doc owned by someone
-// else, an issue (or a comment's issue) in a private project the reader is not
-// in, or a private project the reader is not in. Targets are resolved within
-// the log's workspace. A target that no longer exists there, that the call
-// never resolved (failed and denied calls), or whose kind is not checked here
-// (such as a resource URI) is kept only on the reader's own logs, since it may
-// have been private. Hiding a target also hides the error text, which can
-// name it. The call itself (tool, status, client, time) stays, as a restricted
-// run does in an agent's history.
+// redactHiddenMCPCallLogTargets clears the target, issue, summary, error text
+// and idempotency key of every log whose recorded target the reader cannot be
+// shown to have access to now, in the reader's own logs too: a private doc
+// owned by someone else, anything in a private project the reader is not in,
+// or a target that is not in the log's workspace (deleted, or never there).
+// Hidden and missing targets are treated alike so that a log never tells them
+// apart.
+//
+// A call that recorded no target ID to check (it failed or was denied first,
+// or its target is a resource URI) holds what its caller typed, so its details
+// stay on the reader's own logs only. The call itself (tool, status, client,
+// time) always stays, as a restricted run does in an agent's history.
 //
 // Logs are written once with the metadata the caller could see then, and the
 // workspace view reads them by workspace, so visibility is decided here at
@@ -106,7 +108,7 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 	}
 	visibleProjects := map[pgtype.UUID]bool{}
 	if len(projectIDs.ids) > 0 {
-		projects, err := h.Queries.ListProjectIDsInWorkspace(ctx, db.ListProjectIDsInWorkspaceParams{WorkspaceID: wsUUID, Ids: projectIDs.ids})
+		projects, err := h.Queries.ListWorkspaceProjectIDs(ctx, db.ListWorkspaceProjectIDsParams{WorkspaceID: wsUUID, ProjectIds: projectIDs.ids})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to load MCP logs")
 			return false
@@ -118,58 +120,47 @@ func (h *Handler) redactHiddenMCPCallLogTargets(w http.ResponseWriter, r *http.R
 
 	for i, row := range rows {
 		own := viewerID != "" && uuidToString(row.UserID) == viewerID
-		// visible reports whether the reader may see id; a missing entry is a
-		// deleted target, visible only on the reader's own logs.
-		visible := func(m map[pgtype.UUID]bool, id pgtype.UUID) bool {
-			v, exists := m[id]
-			if !exists {
-				return own
-			}
-			return v
-		}
-		// A target whose visibility cannot be checked (a call that failed or
-		// was denied before resolving it, so the log holds only what the
-		// caller typed: an identifier, a project selector, a title) is shown
-		// only on the reader's own logs.
+		// The visible* maps hold only targets found in this workspace, so a
+		// missing one reads as not visible.
 		show := true
 		switch row.TargetType {
 		case "doc":
 			if id, ok := parse(row.TargetID); ok {
-				show = visible(visibleDocs, id)
+				show = visibleDocs[id]
 			} else {
 				show = own
 			}
 		case "project":
 			if id, ok := parse(row.TargetID); ok {
-				show = visible(visibleProjects, id)
+				show = visibleProjects[id]
 			} else {
 				show = own
 			}
 		case "issue":
-			if !row.IssueID.Valid {
-				show = own
-			}
+			// A resolved issue is checked through IssueID below.
+			show = row.IssueID.Valid || own
 		case "comment":
 			if id, ok := parse(row.TargetID); ok {
-				if issueID, exists := commentIssue[id]; exists {
-					show = visible(visibleIssues, issueID)
-				} else {
-					show = own
-				}
+				show = visibleIssues[commentIssue[id]]
 			} else {
-				// Not resolved to a comment (a failed or denied call): the
-				// summary is what the caller wrote, whatever its issue.
+				// No comment was created: the summary is what the caller
+				// wrote, whatever its issue.
 				show = own
 			}
 		case "":
-			// No target: the summary describes the request (a search
-			// query, list filters, counts), not a workspace object.
+			// No target: the summary describes the request (a search query,
+			// list filters, counts). The error text can count or name what
+			// only the caller can see, and the idempotency key is free text.
+			if !own {
+				logs[i].ErrorMessage = ""
+				logs[i].IdempotencyKey = ""
+			}
 		default:
 			// Kinds not resolved here (a resource URI) cannot be checked.
 			show = own
 		}
 		if show && row.IssueID.Valid {
-			show = visible(visibleIssues, row.IssueID)
+			show = visibleIssues[row.IssueID]
 		}
 		if show && !row.IssueID.Valid && row.IssueIdentifier != "" {
 			show = own
