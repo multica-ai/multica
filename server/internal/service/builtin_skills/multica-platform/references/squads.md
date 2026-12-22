@@ -354,19 +354,34 @@ or a GitHub URL (with optional user customization):
    - `multica skill list --output json`
    - `multica workspace member list --output json`
    - `multica squad list --output json`
+   - **Check who will own the result.** This run acts as the owner of the
+     runtime it runs on, so the agents and squad it creates belong to that
+     person, who may not be the requester. Compare the requester, this agent's
+     owner (`multica agent get <your-agent-id>`), and this runtime's owner
+     (`owner_id` in `multica runtime list`). Unless they are one person, or all
+     of them are workspace owners/admins, the run is refused (403) once it
+     edits what it created (attaching skills, Pass 2, squad roles and members),
+     leaving a half-built squad. In that case create nothing: say who would
+     own the result and why the import would stop, recommend re-running it
+     with an agent the requester owns on the requester's own runtime, and end
+     the turn.
 
-3. **Confirm decisions in one question card when choices exist**:
+3. **Confirm open decisions with question cards before creating anything**:
    - If the user has not already settled which runtime to bind for new agents,
      whether to reuse an existing agent for a slot, which workspace member fills
      a `human` slot, how to handle a same-name skill with different content,
      or (when the workspace has other members) who may invoke the new agents,
-     put all open choices into ONE `multica issue question ask` card (see
-     `references/questions.md`) and end the turn to wait for the answer.
+     ask with `multica issue question ask` (see `references/questions.md`) and
+     end the turn to wait for the answer. A card holds at most four questions:
+     ask up to four open choices, then the rest on a new card once those are
+     answered. Create nothing until every open choice, access included, is
+     settled.
    - Recommend safe defaults (online runtime, requester for human slots, reuse
      existing skill when content differs unless user wants a separate copy,
-     private agents). For access, say what private means: a private agent runs
-     only for its owner, so nobody else can assign the squad or have its
-     members work for them.
+     private agents). For access, name who will own the new agents and what
+     private means: a private agent runs only for its owner. The leader's
+     access decides who can assign the squad; each member's own access
+     decides whether it runs when the squad hands it work.
    - If there are zero ambiguities (e.g. only one online runtime, explicit user
      choices, no conflicts), proceed directly without interrupting.
 

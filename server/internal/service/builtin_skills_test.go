@@ -728,6 +728,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"New agents are private (owner only) by default",
 				"Remove `<import-dir>` and nothing else",
 				"the status its map gives for finished work",
+				// Review follow-up: check ownership before creating, respect
+				// the four-question card limit, and keep leader vs member
+				// access distinct.
+				"Check who will own the result",
+				"A card holds at most four questions",
+				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{
 				// MUL-5696: no unbounded comment pull. Both shapes contradict
@@ -738,6 +744,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// workdir-wide cleanup glob.
 				"--public-to-workspace --output json",
 				"`./agent-*.md`",
+				"put all open choices into ONE `multica issue question ask` card",
 			},
 		},
 		{
