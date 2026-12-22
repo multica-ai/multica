@@ -126,6 +126,8 @@
     "loading_older": "Cargando mensajes anteriores…",
     "quick_actions_heading": "Preguntas de seguimiento",
     "quick_actions_aria": "Seguimientos sugeridos",
+    "quick_actions_insert": "Insertar",
+    "quick_actions_insert_tooltip": "Insertar en el campo (Shift+clic)",
     "quick_actions_regenerate": "Regenerar sugerencias",
     "quick_actions_regenerate_failed": "No se han podido actualizar las sugerencias. Inténtalo de nuevo.",
     "replying": "Respondiendo",

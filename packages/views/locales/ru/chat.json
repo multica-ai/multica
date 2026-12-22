@@ -132,6 +132,8 @@
     "loading_older": "Загрузка более ранних сообщений…",
     "quick_actions_heading": "Дополнительные вопросы",
     "quick_actions_aria": "Предложенные вопросы",
+    "quick_actions_insert": "Вставить",
+    "quick_actions_insert_tooltip": "Вставить в поле ввода (Shift+клик)",
     "quick_actions_regenerate": "Обновить предложения",
     "quick_actions_regenerate_failed": "Не удалось обновить предложения. Попробуйте ещё раз.",
     "tools_few": "{{count}} инструмента",

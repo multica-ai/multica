@@ -121,6 +121,8 @@
     "loading_older": "古いメッセージを読み込み中…",
     "quick_actions_heading": "フォローアップ質問",
     "quick_actions_aria": "フォローアップの候補",
+    "quick_actions_insert": "入力欄へ",
+    "quick_actions_insert_tooltip": "入力欄に挿入（Shift+クリック）",
     "quick_actions_regenerate": "候補を再生成",
     "quick_actions_regenerate_failed": "候補を再生成できませんでした。もう一度お試しください。",
     "replying": "返信中",
