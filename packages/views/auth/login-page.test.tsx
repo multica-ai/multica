@@ -76,21 +76,6 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-const mockNavigateExternal = vi.hoisted(() => vi.fn());
-vi.mock("./cli-callback", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./cli-callback")>();
-  return {
-    ...actual,
-    navigateExternal: mockNavigateExternal,
-    redirectToCliCallback: (url: string, token: string, state: string) => {
-      const separator = url.includes("?") ? "&" : "?";
-      mockNavigateExternal(
-        `${url}${separator}token=${encodeURIComponent(token)}&state=${encodeURIComponent(state)}`,
-      );
-    },
-  };
-});
-
 vi.mock("@multica/core/types", () => ({}));
 
 // ---------------------------------------------------------------------------
@@ -98,6 +83,7 @@ vi.mock("@multica/core/types", () => ({}));
 // ---------------------------------------------------------------------------
 
 import { configStore } from "@multica/core/config";
+import { externalNavigation } from "./cli-callback";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -116,6 +102,7 @@ function getOTPInput() {
 
 describe("LoginPage", () => {
   const onSuccess = vi.fn();
+  let mockNavigateExternal: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -126,10 +113,11 @@ describe("LoginPage", () => {
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
     sessionStorage.clear();
-    mockNavigateExternal.mockReset();
+    mockNavigateExternal = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
   });
 
   afterEach(() => {
+    mockNavigateExternal.mockRestore();
     vi.useRealTimers();
     configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });

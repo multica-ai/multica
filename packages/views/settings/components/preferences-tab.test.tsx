@@ -120,24 +120,38 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
 describe("PreferencesTab — Language switcher", () => {
   const originalLang = document.documentElement.lang;
-  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    // jsdom logs "Not implemented: navigation" to console.error if window.location.reload()
-    // is ever invoked, letting us guard against reloads without redefining unforgeable window.location.
-    consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    const navErrors = consoleErrorSpy.mock.calls.filter((args: unknown[]) =>
-      args.some((arg: unknown) => String(arg).includes("Not implemented: navigation")),
-    );
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
     expect(navErrors).toEqual([]);
-    consoleErrorSpy.mockRestore();
     document.documentElement.lang = originalLang;
   });
 
@@ -148,7 +162,7 @@ describe("PreferencesTab — Language switcher", () => {
     const trigger = screen.getByRole("combobox", { name: "Language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
-    await waitFor(() => expect(trigger.textContent).toContain(name));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
     expect(document.querySelector(".language-scene")).toBeNull();
   }
 

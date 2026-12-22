@@ -8,19 +8,35 @@ import { FAILURE_REASON_I18N_KEYS } from "./components/tabs/task-failure";
 import { taskStatusConfig } from "./config";
 import { availabilityConfig, workloadConfig } from "./presence";
 
-// Key presence across all 9 locales is enforced globally by `locales/parity.test.ts`.
-// This file guards the domain-specific invariants that schema parity cannot see:
-// code-to-locale mappings, absence of hardcoded labels in visual tables, and
-// semantic/placeholder constraints on specific agent strings.
+// Global key-set parity across all 9 locales lives in `locales/parity.test.ts`.
+// This suite preserves the domain-specific invariants that schema parity does
+// not enforce: code-to-locale mappings, non-empty translated values, absence
+// of hardcoded labels in visual tables, and placeholder/semantic constraints.
 const LOCALES = { en, "zh-Hans": zhHans, ja, ko } as const;
 
-describe("agent visual configs and i18n code mappings", () => {
+describe("task failure reason i18n contracts", () => {
+  const expectedKeys = Object.values(FAILURE_REASON_I18N_KEYS).toSorted();
+
   it("maps every task failure reason to an agents locale key", () => {
-    const expectedKeys = Object.values(FAILURE_REASON_I18N_KEYS).toSorted();
     expect(Object.keys(en.task_failure.reasons).toSorted()).toEqual(expectedKeys);
   });
 
-  it("exposes no hardcoded `label` field on any visual config table", () => {
+  it("keeps every failure label and the system-cancel fallback non-empty", () => {
+    for (const [name, locale] of Object.entries(LOCALES)) {
+      expect(
+        locale.task_failure.cancelled_by_system.length,
+        `${name}: task_failure.cancelled_by_system is empty`,
+      ).toBeGreaterThan(0);
+      for (const [key, label] of Object.entries(locale.task_failure.reasons)) {
+        expect(typeof label, `${name}: ${key} is not a string`).toBe("string");
+        expect(label.length, `${name}: ${key} is empty`).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe("visual config tables carry no human-readable labels", () => {
+  it("exposes no `label` field on any visual entry", () => {
     const tables: Record<string, Record<string, object>> = {
       taskStatusConfig,
       availabilityConfig,
@@ -36,20 +52,25 @@ describe("agent visual configs and i18n code mappings", () => {
     }
   });
 
-  it("maps every availability and workload config key to the agents locale bundle", () => {
-    for (const key of Object.keys(availabilityConfig)) {
-      expect((en.availability as Record<string, string>)[key], `availability.${key} missing`).toBeTruthy();
-    }
-    for (const key of Object.keys(workloadConfig)) {
-      expect((en.workload as Record<string, string>)[key], `workload.${key} missing`).toBeTruthy();
+  it("keeps every availability and workload value translated and non-empty", () => {
+    for (const [name, locale] of Object.entries(LOCALES)) {
+      for (const key of Object.keys(availabilityConfig)) {
+        const value = (locale.availability as Record<string, string>)[key];
+        expect(value, `${name}: availability.${key} missing`).toBeDefined();
+        expect(value!.length, `${name}: availability.${key} empty`).toBeGreaterThan(0);
+      }
+      for (const key of Object.keys(workloadConfig)) {
+        const value = (locale.workload as Record<string, string>)[key];
+        expect(value, `${name}: workload.${key} missing`).toBeDefined();
+        expect(value!.length, `${name}: workload.${key} empty`).toBeGreaterThan(0);
+      }
     }
   });
-});
 
-describe("agent locale semantic & placeholder invariants", () => {
   it("interpolates {{status}} without an untranslated English prefix in presence_status_aria", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
       const phrase = locale.presence_status_aria;
+      expect(typeof phrase, `${name}: presence_status_aria missing`).toBe("string");
       expect(phrase.includes("{{status}}"), `${name}: presence_status_aria lost {{status}}`).toBe(true);
       if (name !== "en") {
         expect(
@@ -59,20 +80,57 @@ describe("agent locale semantic & placeholder invariants", () => {
       }
     }
   });
+});
 
-  it("keeps failure reason and raw diagnostics headings distinct", () => {
+describe("agent locale semantic & placeholder invariants", () => {
+  it("keeps failure reason and raw diagnostics headings non-empty and distinct", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
-      expect(locale.transcript.details_diagnostics).toBeTruthy();
+      const reason = locale.transcript.details_reason;
+      const diagnostics = locale.transcript.details_diagnostics;
+      expect(typeof reason, `${name}: details_reason missing`).toBe("string");
+      expect(typeof diagnostics, `${name}: details_diagnostics missing`).toBe("string");
+      expect(reason.length, `${name}: details_reason empty`).toBeGreaterThan(0);
+      expect(diagnostics.length, `${name}: details_diagnostics empty`).toBeGreaterThan(0);
       expect(
-        locale.transcript.details_diagnostics,
+        diagnostics,
         `${name}: diagnostics heading duplicates the reason heading`,
-      ).not.toBe(locale.transcript.details_reason);
+      ).not.toBe(reason);
     }
   });
 
-  it("uses {{path}} and {{extra}} (never reserved {{count}}) in transcript.patch_summary_more", () => {
+  it("keeps access-scope and bulk-access strings non-empty with valid {{count}} tokens", () => {
+    const keys = [
+      "access.scope_labels.workspace",
+      "access.scope_labels.specific_people",
+      "access.scope_labels.owner_only",
+      "row_actions.set_access",
+      "row_actions.set_access_dialog_title",
+      "row_actions.set_access_applies_to_other",
+      "row_actions.set_access_skipped",
+      "row_actions.set_access_dialog_confirm",
+      "row_actions.set_access_bulk_partial",
+      "toolbar.section_access",
+    ];
+    for (const [name, loc] of Object.entries(LOCALES)) {
+      for (const key of keys) {
+        const node = key.split(".").reduce<unknown>(
+          (cur, part) => (cur && typeof cur === "object" ? (cur as Record<string, unknown>)[part] : undefined),
+          loc,
+        );
+        expect(typeof node, `${name}: ${key} not a string`).toBe("string");
+        expect(String(node).length, `${name}: ${key} is empty`).toBeGreaterThan(0);
+        if (typeof node === "string" && /\{count\}/.test(node) && !/\{\{count\}\}/.test(node)) {
+          throw new Error(`${name}: ${key} uses {count} instead of {{count}}`);
+        }
+      }
+    }
+  });
+
+  it("keeps transcript.patch_summary_more non-empty with {{path}} and {{extra}} (no {{count}})", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
       const phrase = locale.transcript.patch_summary_more;
+      expect(typeof phrase, `${name}: patch_summary_more missing`).toBe("string");
+      expect(phrase.length, `${name}: patch_summary_more empty`).toBeGreaterThan(0);
       expect(phrase.includes("{{path}}"), `${name}: lost {{path}}`).toBe(true);
       expect(phrase.includes("{{extra}}"), `${name}: lost {{extra}}`).toBe(true);
       expect(phrase.includes("{{count}}"), `${name}: must use {{extra}}`).toBe(false);

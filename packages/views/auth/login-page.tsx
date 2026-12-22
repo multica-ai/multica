@@ -32,7 +32,7 @@ import { useT } from "../i18n";
 import {
   validateCliCallback,
   formatCliCallbackHost,
-  navigateExternal,
+  externalNavigation,
   redirectToCliCallback,
 } from "./cli-callback";
 import { CliAuthorizeCard } from "./cli-authorize-card";
@@ -325,7 +325,7 @@ export function LoginPage({
       prompt: "select_account",
       state,
     });
-    navigateExternal(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+    externalNavigation.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
   };
 
   const activeStep =
