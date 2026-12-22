@@ -891,7 +891,9 @@ function BillingTabContent() {
       return;
     }
     const summary = summaryQuery.data;
-    if (!summary) return;
+    // Same condition as the load-failed card below: a failed refresh keeps the
+    // cached summary, but the page then has no plans or dialogs to act on.
+    if (summaryQuery.isError || !summary?.entitlement) return;
     const params = new URLSearchParams(navigation.searchParams);
     const token = params.get("storage_upload");
     if (token !== null && consumedUpload.current === token) return;
@@ -952,7 +954,7 @@ function BillingTabContent() {
       clearUpgradeInvite(workspaceSlug, held.token);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the summary is known
-  }, [upgradeRequest, intervalRequest, summaryQuery.dataUpdatedAt]);
+  }, [upgradeRequest, intervalRequest, summaryQuery.dataUpdatedAt, summaryQuery.isError]);
 
   // A full workspace's storage toast links here with `?cleanup=storage` to
   // open the storage cleanup once the caller's role is known; a member just
