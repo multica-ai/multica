@@ -524,10 +524,6 @@ export function MulticaMcpTab({
                   : t(($) => $.multica_mcp.copy_url)}
               </Button>
             </div>
-
-            <p className="text-caption leading-5 text-muted-foreground">
-              {t(($) => $.multica_mcp.endpoint_hint)}
-            </p>
           </div>
 
           <div className="space-y-3 px-4 py-4">

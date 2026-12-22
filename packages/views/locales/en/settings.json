@@ -304,7 +304,7 @@
     },
     "own": {
       "title": "Make your own",
-      "description": "Ask any agent to build one in a chat or an issue, import a theme as a .zip or folder, or start from a copy of the current one."
+      "description": "Generate with an agent, import a .zip or folder, or duplicate the current theme."
     },
     "tools": {
       "duplicate": "Duplicate “{{name}}” as a new theme",
@@ -382,7 +382,7 @@
     },
     "content_width": {
       "title": "Page width",
-      "description": "Reading width on issues, docs, chat, and detail pages. Narrow panes tighten automatically.",
+      "description": "Reading width on detail pages; tightens automatically in narrow panes.",
       "standard": "Standard",
       "wide": "Wide",
       "full": "Full",
@@ -390,14 +390,14 @@
     },
     "density": {
       "title": "Density",
-      "description": "Row height in lists, search, and sidebar, plus board and detail-page spacing.",
+      "description": "Row height and spacing across lists, boards, and detail pages.",
       "compact": "Compact",
       "default": "Default",
       "comfortable": "Comfortable"
     },
     "reduce_motion": {
       "title": "Reduce motion",
-      "description": "Turn off animations and transitions. When off, your system setting still applies."
+      "description": "Disable animations. Follows your system preference when off."
     },
     "high_contrast": {
       "title": "Increase contrast",
@@ -406,7 +406,7 @@
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
-    "description": "Click a shortcut, then press a new combination. Saved on this device.",
+    "description": "Click a shortcut to record a new combination.",
     "search_placeholder": "Search actions...",
     "reset_all": "Restore defaults",
     "reset_confirm": {
@@ -983,7 +983,7 @@
     "toast_profile_failed": "Failed to update profile",
     "delete": {
       "title": "Delete account",
-      "description": "Permanently delete your account and personal data.",
+      "description": "Permanently delete your account and data. Cannot be undone.",
       "button": "Delete account",
       "toast_deleted": "Your account has been deleted",
       "dialog": {
@@ -1036,7 +1036,7 @@
     },
     "git_identity": {
       "section_title": "Git identity",
-      "section_description": "Used to attribute you as co-author and link your GitHub handle when agents commit code or open pull requests on your behalf.",
+      "section_description": "Attributes your commits and pull requests when agents push code for you.",
       "github_label": "GitHub",
       "status_connected": "Connected",
       "status_not_connected": "Not connected",
@@ -1050,7 +1050,7 @@
       "customize": "Customize",
       "done_customizing": "Done",
       "manual_label": "Manual commit attribution",
-      "manual_hint": "Using GitLab, self-hosted Git, or prefer not to link GitHub? Enter a commit name and email.",
+      "manual_hint": "For GitLab, self-hosted Git, or commits without linking GitHub.",
       "manual_action": "Configure",
       "git_name_label": "Git commit name",
       "git_name_hint": "Display name written into Co-authored-by.",
@@ -1079,7 +1079,7 @@
     },
     "others_issues": {
       "label": "Other people's issues",
-      "description": "@mentions, replies in threads you joined, and statuses that need attention.",
+      "description": "@mentions, replies in threads you joined, and statuses that need attention",
       "key_updates": "Key updates only",
       "all": "All activity"
     },
@@ -1115,7 +1115,7 @@
         "labels": "Change labels"
       },
       "archived_label": "Archived notifications",
-      "archived_description": "Find them again and unarchive them",
+      "archived_description": "Find them again and unarchive them.",
       "archived_action": "View archived"
     },
     "toast_failed": "Failed to update notification settings",
@@ -1246,7 +1246,7 @@
     "leave_confirm_description": "Leave {{name}}? You will lose access until re-invited.",
     "toast_leave_failed": "Failed to leave workspace",
     "delete_title": "Delete workspace",
-    "delete_description": "Permanently delete this workspace and its data.",
+    "delete_description": "Permanently delete this workspace and its data. Cannot be undone.",
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
@@ -1303,7 +1303,7 @@
     "feature_co_author_description_suffix": "to commits authored by agents.",
     "feature_auto_link_label": "Auto-link issues and PRs",
     "toast_failed": "Failed to update GitHub settings",
-    "feature_auto_link_description": "Automatically link a pull request when an issue ID appears in its branch name or title, or follows “Closes {{example}}” in its description.",
+    "feature_auto_link_description": "Link PRs mentioning an issue ID (e.g. {{example}}) in the branch, title, or description.",
     "status_paused": "Paused",
     "pause": "Pause GitHub features",
     "resume": "Resume GitHub features",
@@ -1626,7 +1626,7 @@
       "title": "Updates",
       "current_version": "Current version",
       "automatic_updates_title": "Automatic background updates",
-      "automatic_updates_description": "Check shortly after launch and every hour, then download available updates in the background.",
+      "automatic_updates_description": "Check hourly and download updates in the background.",
       "automatic_updates_save_failed": "Failed to save automatic update settings",
       "check_section_title": "Check for updates",
       "check_section_description": "You'll be prompted to restart when the download is ready.",
@@ -1657,7 +1657,7 @@
       "external_description_before": "This device's daemon runs outside the app — for example inside WSL2 — so the app can't start or stop it. Start or stop it from that environment with",
       "external_description_after": ".",
       "codex_hooks": "Inherit Codex user hooks",
-      "codex_hooks_description": "All Codex runs on this daemon, including requests from other members, can trigger trusted local commands. Scripts must be accessible on this machine.",
+      "codex_hooks_description": "Allow Codex runs on this machine — including from other members — to run trusted local scripts.",
       "codex_hooks_pending": "Saved. Restart the daemon when idle to apply.",
       "codex_hooks_override": "Managed by the environment variable",
       "codex_hooks_external": "Configure and restart the daemon on its host.",
@@ -1667,7 +1667,7 @@
       "auto_stop_title": "Auto-stop on quit",
       "auto_stop_description": "Stop the daemon when Desktop closes.",
       "show_tray_task_count_title": "Show active task count in menu bar",
-      "show_tray_task_count_description": "Display the live count of running local tasks beside the menu bar icon.",
+      "show_tray_task_count_description": "Show running local task count next to the menu bar icon.",
       "cli_status": "CLI status",
       "cli_checking": "Checking...",
       "cli_installed": "multica CLI is installed and available in PATH.",
@@ -1965,7 +1965,7 @@
     "github_actions": "GitHub actions",
     "agent_git_identity": {
       "section_title": "Agent Git identity",
-      "section_description": "Choose which identity agents use when pushing code and opening pull requests. Existing workspaces keep host compatibility mode until switched.",
+      "section_description": "Choose which identity agents use when pushing code and opening pull requests.",
       "bot_label": "Managed Bot identity (multica[bot])",
       "bot_badge": "Recommended",
       "bot_description": "Connected repositories use multica[bot] for code, PRs, and CI across local and cloud runtimes; on your own local machine, repo creation, repo settings, and external repos automatically fall back to local gh.",
@@ -2560,7 +2560,7 @@
   },
   "private_projects": {
     "title": "Private projects",
-    "description": "Only the members of a private project can open it. As a workspace owner you can see who is in each one, and add yourself when you need to step in.",
+    "description": "Visible only to project members. Owners can inspect membership and join when needed.",
     "empty": "This workspace has no private projects.",
     "load_failed": "Could not load private projects.",
     "retry": "Retry",
@@ -2620,7 +2620,7 @@
     "toast_connect_failed": "Failed to connect client",
     "toast_disconnected": "Client disconnected",
     "toast_disconnect_failed": "Failed to disconnect client",
-    "connect_description": "Connect with standard MCP OAuth 2.1 — sign in through your browser on first use, with no static key to paste.",
+    "connect_description": "Authorize in your browser via OAuth 2.1 — no static key needed.",
     "oauth_badge": "OAuth 2.1 · No key",
     "oauth_hint": {
       "claude": "Run /mcp after adding — your browser will open Multica to authorize.",

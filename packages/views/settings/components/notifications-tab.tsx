@@ -60,6 +60,13 @@ const INBOX_CATEGORIES = [
   { key: "agents", groups: ["agent_activity"] },
 ] as const;
 
+// Rows whose label + parent category heading already state the full meaning.
+const OMIT_INBOX_DESCRIPTION_GROUPS = new Set<NotificationGroupKey>([
+  "comments",
+  "updates",
+  "new_issues",
+]);
+
 // The actions of yours that can archive an issue's notifications, one key
 // each, as the custom choice lists them: those that settle the issue, then
 // those that only tidy it.
@@ -169,7 +176,11 @@ export function NotificationsTab() {
                 <SettingsSkeletonRow
                   key={key}
                   title={t(($) => $.notifications.groups[key].label)}
-                  description={t(($) => $.notifications.groups[key].description)}
+                  description={
+                    OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
+                      ? undefined
+                      : t(($) => $.notifications.groups[key].description)
+                  }
                   control={<SettingsSkeletonControl kind="switch" />}
                 />
               )),
@@ -222,7 +233,11 @@ export function NotificationsTab() {
                     <SettingsRow
                       anchor={key}
                       label={t(($) => $.notifications.groups[key].label)}
-                      description={t(($) => $.notifications.groups[key].description)}
+                      description={
+                        OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
+                          ? undefined
+                          : t(($) => $.notifications.groups[key].description)
+                      }
                     >
                       <Switch
                         checked={enabled}

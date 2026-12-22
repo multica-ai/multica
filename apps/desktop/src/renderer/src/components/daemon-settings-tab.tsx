@@ -227,10 +227,7 @@ export function DaemonSettingsTab() {
       )}
 
       <SettingsCard>
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.auto_start_title)}
-          description={t(($) => $.desktop.daemon.auto_start_description)}
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_start_title)}>
           <Switch
             checked={prefs.autoStart}
             onCheckedChange={(checked) => updatePref("autoStart", checked)}
@@ -238,10 +235,7 @@ export function DaemonSettingsTab() {
           />
         </SettingsRow>
 
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.auto_stop_title)}
-          description={t(($) => $.desktop.daemon.auto_stop_description)}
-        >
+        <SettingsRow label={t(($) => $.desktop.daemon.auto_stop_title)}>
           <Switch
             checked={prefs.autoStop}
             onCheckedChange={(checked) => updatePref("autoStop", checked)}

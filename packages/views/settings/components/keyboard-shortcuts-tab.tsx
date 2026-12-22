@@ -316,19 +316,11 @@ function ShortcutRow({
 }) {
   const { t } = useT("settings");
   const label = t(($) => $.shortcuts.actions[action.id].label);
-  // Keep descriptions in the search index, but only show non-obvious behavior.
+  // Keep all descriptions in the search index, but only render descriptions
+  // whose behavior isn't obvious from the shortcut label alone.
   const description = [
-    "openSearch",
-    "toggleRightSidebar",
     "cyclePageWidth",
-    "archiveInboxItem",
-    "markDoneArchiveInboxItem",
     "unsubscribeArchiveInboxItem",
-    "snoozeInboxItem",
-    "markInboxUnread",
-    "nextInboxItem",
-    "prevInboxItem",
-    "undoInboxAction",
     "runIssueQuickAction",
     "replyToIssue",
     "send",
