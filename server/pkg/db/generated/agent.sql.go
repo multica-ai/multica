@@ -7303,7 +7303,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -7456,6 +7456,7 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.QuestionAnswer,
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
 		); err != nil {
 			return nil, err
 		}

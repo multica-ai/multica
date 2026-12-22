@@ -4586,6 +4586,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onUpdateIssue: guest ? undefined : handleUpdateField,
             onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
@@ -4661,6 +4662,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onUpdateIssue={guest ? undefined : handleUpdateField}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}

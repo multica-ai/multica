@@ -287,6 +287,7 @@ function isCommentHardAnchor(
   if (entry.optimistic_status === "pending" || entry.optimistic_status === "failed") return true;
   if (entry.pinned_at || entry.resolved_at) return true;
   if (entry.question || entry.question_answer) return true;
+  if (entry.reply_actions && entry.reply_actions.length > 0) return true;
   if (exemptIds?.has(entry.id)) return true;
   if (task && isProtectedRunStatus(task.status)) return true;
   if (handoffs.get(entry.id)?.kind === "human") return true;

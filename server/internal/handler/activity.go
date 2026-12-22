@@ -53,6 +53,8 @@ type TimelineEntry struct {
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
+	// Built-in one-click platform actions attached by an agent run (MUL-11939).
+	ReplyActions json.RawMessage `json:"reply_actions,omitempty"`
 	// Server-stamped external write source (e.g. "mcp") and client label snapshot.
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
@@ -363,6 +365,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 			QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 			QuestionDismissed:       questionDismissed(c),
+			ReplyActions:            jsonOrNil(c.ReplyActions),
 			ActorSource:      textToPtr(c.ActorSource),
 			ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 			ParentID:         uuidToPtr(c.ParentID),

@@ -46,7 +46,7 @@ UPDATE comment
 SET revision = revision + 1
 WHERE workspace_id = $1
   AND id = ANY($2::uuid[])
-RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
+RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
 `
 
 type BumpCommentRevisionsParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) BumpCommentRevisions(ctx context.Context, arg BumpCommentRevis
 			&i.QuestionAnswer,
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
 		); err != nil {
 			return nil, err
 		}

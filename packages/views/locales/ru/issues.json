@@ -1101,6 +1101,22 @@
       "minimap_folded_few": "{{count}} внутренние передачи (свёрнуто)",
       "minimap_folded_many": "{{count}} внутренних передач (свёрнуто)",
       "minimap_folded_other": "{{count}} внутренних передач (свёрнуто)"
+    },
+    "reply_actions": {
+      "group_label": "Рекомендуемые действия",
+      "set_status": "Отметить как {{status}}",
+      "already_status": "Уже {{status}}",
+      "status_unavailable": "Этот статус недоступен в текущем рабочем процессе.",
+      "mark_duplicate": "Отметить дубликатом · {{identifier}}",
+      "already_duplicate": "Дубликат {{identifier}}",
+      "assign_to": "Назначить на {{name}}",
+      "already_assigned": "Назначено на {{name}}",
+      "unassign": "Снять исполнителя",
+      "already_unassigned": "Без исполнителя",
+      "set_priority": "Приоритет: {{priority}}",
+      "already_priority": "Приоритет: {{priority}}",
+      "resolve_thread": "Закрыть ветку",
+      "already_resolved": "Ветка закрыта"
     }
   },
   "reply": {
