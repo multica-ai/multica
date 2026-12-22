@@ -189,6 +189,14 @@ describe("redactSecrets", () => {
     expect(redactSecrets(noPassword)).toBe(noPassword);
   });
 
+  it("scans a long line after a connection-string prefix in linear time", () => {
+    // Milliseconds when linear, well over ten seconds when it backtracks.
+    const input = "postgres://u:" + "a".repeat(200_000);
+    const start = performance.now();
+    expect(redactSecrets(input)).toBe(input);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("keeps a prefixed env var name and redacts only the value", () => {
     const githubToken = ["ghp_", "a".repeat(36)].join("");
     const cases: [string, string][] = [

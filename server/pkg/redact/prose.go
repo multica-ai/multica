@@ -87,7 +87,7 @@ func proseValueLen(s, closers string) int {
 		switch s[n] {
 		case '\\': // an escaped delimiter does not end the value
 			n++
-			if n < len(s) && strings.IndexByte(closers, s[n]) >= 0 {
+			if n < len(s) && strings.IndexByte("\\"+closers, s[n]) >= 0 {
 				n++
 			}
 		case '<', '[': // a marker or placeholder may hold spaces

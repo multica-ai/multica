@@ -168,7 +168,7 @@ var patterns = []secretPattern{
 	// (rediss://:password@host). A password may contain "/", but not "?" or "#"
 	// after it: postgres://localhost:5432/app?email=a@example.com has none.
 	{
-		re:          regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:/\s]*:(?P<secret>(?:[^@/\s]+|/)[^@?#\s]*)@`),
+		re:          regexp.MustCompile(`(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:/\s]*:(?P<secret>[^@/\s]+(?:/[^@?#\s]*)?|/[^@?#\s]*)@`),
 		replacement: "[REDACTED CONNECTION STRING]@",
 		rule:        RuleConnectionPassword,
 		placeholder: "[REDACTED PASSWORD]",

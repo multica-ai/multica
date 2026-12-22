@@ -158,6 +158,7 @@ func TestProseMasksAssignments(t *testing.T) {
 		{"quoted name", `echo 'DB_PASSWORD='hunter2 "DB_PASSWORD="hunter2`, `echo '` + masked + ` "` + masked},
 		{"nested quotes", `"DB_PASSWORD="hunter2" next"`, `"` + masked + ` next"`},
 		{"escaped json", `{"env":"DB_PASSWORD=\"hunter2\"","n":1}`, `{"env":"` + masked + `","n":1}`},
+		{"escaped json, trailing backslash", `{"env":"DB_PASSWORD=hunter2\\","n":1}`, `{"env":"` + masked + `","n":1}`},
 
 		// Only an exact marker is kept, and a token inside a value does not split it.
 		{"marker-like value", "API_KEY=[REDACTED_" + asm("my_real", "_secret_key") + "]", "API_KEY=[REDACTED CREDENTIAL]"},
