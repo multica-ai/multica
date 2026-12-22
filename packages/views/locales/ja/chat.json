@@ -121,7 +121,9 @@
       "empty_or_unparseable_output": "エージェントが空または解析できない出力を返しました。再試行してください。",
       "agent_timeout": "エージェントの最大実行時間に達しました。再試行するか、依頼を小さく分けてください。",
       "missing_config": "このエージェントまたはランタイムに必要な設定や API キーがありません。エージェント設定を確認してください。",
-      "model_not_found_or_unavailable": "選択されたモデルはこのランタイムで認識されないか利用できません。エージェント設定で利用可能なモデルに変更してください。"
+      "model_not_found_or_unavailable": "選択されたモデルはこのランタイムで認識されないか利用できません。エージェント設定で利用可能なモデルに変更してください。",
+      "cleanup_unconfirmed": "前回のエージェントプロセスの停止を確認できなかったため、重複実行を防ぐために停止しました。続行する前に実行マシン上で前のプロセスが終了しているか確認してください。",
+      "cleanup_blocked": "前回のプロセスがまだ動作している可能性があるため、今回の実行を開始しませんでした。前のプロセスが停止していることを確認してから再試行してください。"
     },
     "tools_other": "ツール {{count}}個",
     "tool_result_named": "{{tool}} の結果: ",
@@ -196,8 +198,13 @@
       "model_not_found_or_unavailable": "モデル設定が利用不可",
       "runtime_missing_executable": "エージェント CLI が見つかりません",
       "runtime_version_unsupported": "エージェント CLI が古すぎます",
-      "fallback": "返信を完了できませんでした"
-    }
+      "fallback": "返信を完了できませんでした",
+      "cleanup_unconfirmed": "前回のプロセスが動作中の可能性",
+      "cleanup_blocked": "前回プロセスの停止確認が必要"
+    },
+    "retry_fresh_context": "新しいコンテキストで再試行",
+    "project_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、プロジェクトのコンテキストを保ったまま新しいモデルセッションで続行できます。",
+    "in_place_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、新しいモデルセッションで続行できます。"
   },
   "session_history": {
     "untitled": "無題",

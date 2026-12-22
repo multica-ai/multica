@@ -124,7 +124,9 @@
       "empty_or_unparseable_output": "L'agent a renvoyé une sortie vide ou illisible. Veuillez réessayer.",
       "agent_timeout": "L'agent a atteint sa durée maximale d'exécution. Réessayez ou découpez votre demande en étapes plus petites.",
       "missing_config": "Une configuration requise ou une clé API manque pour cet agent ou cet environnement. Vérifiez les paramètres de l'agent avant de réessayer.",
-      "model_not_found_or_unavailable": "Le modèle sélectionné n'est pas reconnu ou disponible dans cet environnement. Choisissez un modèle compatible dans les paramètres de l'agent."
+      "model_not_found_or_unavailable": "Le modèle sélectionné n'est pas reconnu ou disponible dans cet environnement. Choisissez un modèle compatible dans les paramètres de l'agent.",
+      "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus précédent de l'agent ; l'exécution a été interrompue pour éviter des effets en double. Vérifiez que l'ancien processus est terminé avant de continuer.",
+      "cleanup_blocked": "Cette exécution n'a pas démarré car un processus précédent est peut-être encore actif. Confirmez son arrêt avant de réessayer."
     },
     "tools_one": "{{count}} outil",
     "tools_other": "{{count}} outils",
@@ -204,8 +206,13 @@
       "model_not_found_or_unavailable": "Modèle indisponible",
       "runtime_missing_executable": "CLI de l'agent introuvable",
       "runtime_version_unsupported": "CLI de l'agent obsolète",
-      "fallback": "Impossible de terminer la réponse"
-    }
+      "fallback": "Impossible de terminer la réponse",
+      "cleanup_unconfirmed": "L'ancien processus tourne peut-être encore",
+      "cleanup_blocked": "Arrêt du processus précédent requis"
+    },
+    "retry_fresh_context": "Réessayer dans un contexte neuf",
+    "project_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session en conservant le contexte du projet.",
+    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session."
   },
   "session_history": {
     "untitled": "Sans titre",

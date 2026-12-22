@@ -121,7 +121,9 @@
       "empty_or_unparseable_output": "에이전트가 비어 있거나 해석할 수 없는 출력을 반환했습니다. 다시 시도해 주세요.",
       "agent_timeout": "에이전트 최대 실행 시간을 초과했습니다. 다시 시도하거나 요청을 더 작게 나누어 보세요.",
       "missing_config": "이 에이전트 또는 런타임에 필요한 설정이나 API 키가 누락되었습니다. 에이전트 설정을 확인한 뒤 다시 시도해 주세요.",
-      "model_not_found_or_unavailable": "선택한 모델이 현재 런타임에서 인식되지 않거나 사용할 수 없습니다. 에이전트 설정에서 지원되는 모델로 변경해 주세요."
+      "model_not_found_or_unavailable": "선택한 모델이 현재 런타임에서 인식되지 않거나 사용할 수 없습니다. 에이전트 설정에서 지원되는 모델로 변경해 주세요.",
+      "cleanup_unconfirmed": "이전 에이전트 프로세스가 종료되었는지 확인되지 않아 중복 부작용을 막기 위해 중단했습니다. 계속하기 전에 실행 기기에서 이전 프로세스가 종료되었는지 확인해 주세요.",
+      "cleanup_blocked": "이전 프로세스가 아직 실행 중일 수 있어 이번 실행을 시작하지 않았습니다. 이전 프로세스가 중지되었는지 확인한 뒤 다시 시도해 주세요."
     },
     "tools_other": "도구 {{count}}개",
     "tool_result_named": "{{tool}} 결과: ",
@@ -196,8 +198,13 @@
       "model_not_found_or_unavailable": "모델을 사용할 수 없음",
       "runtime_missing_executable": "에이전트 CLI 없음",
       "runtime_version_unsupported": "에이전트 CLI 버전 낮음",
-      "fallback": "응답을 완료하지 못함"
-    }
+      "fallback": "응답을 완료하지 못함",
+      "cleanup_unconfirmed": "이전 프로세스가 아직 실행 중일 수 있음",
+      "cleanup_blocked": "이전 프로세스 중지 확인 필요"
+    },
+    "retry_fresh_context": "새 컨텍스트로 다시 시도",
+    "project_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 프로젝트 컨텍스트를 유지한 채 새 모델 세션으로 계속할 수 있습니다.",
+    "in_place_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 새 모델 세션으로 계속할 수 있습니다."
   },
   "session_history": {
     "untitled": "제목 없음",

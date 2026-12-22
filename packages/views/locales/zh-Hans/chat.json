@@ -121,7 +121,9 @@
       "empty_or_unparseable_output": "智能体返回了空结果或无法解析的输出，请重试。",
       "agent_timeout": "智能体运行达到最大时长而停止。可以重试，或把需求拆得更小一些。",
       "missing_config": "该智能体或运行时缺少必要的配置项或 API Key，请在智能体设置中补全后再试。",
-      "model_not_found_or_unavailable": "所选模型在当前运行环境中未识别或不可用，请更换可用模型后再试。"
+      "model_not_found_or_unavailable": "所选模型在当前运行环境中未识别或不可用，请更换可用模型后再试。",
+      "cleanup_unconfirmed": "无法确认上一次智能体进程已完全停止，已中止本次运行以避免重复副作用。请先在运行机器上确认旧进程已退出后再继续。",
+      "cleanup_blocked": "上一次运行的进程可能仍在运行，本次运行已被拦截启动。请先确认旧进程已停止后再试。"
     },
     "tools_other": "{{count}} 个工具",
     "tool_result_named": "{{tool}} 结果：",
@@ -196,8 +198,13 @@
       "model_not_found_or_unavailable": "模型配置不可用",
       "runtime_missing_executable": "未找到智能体 CLI",
       "runtime_version_unsupported": "智能体 CLI 版本过低",
-      "fallback": "未能完成回复"
-    }
+      "fallback": "未能完成回复",
+      "cleanup_unconfirmed": "旧进程可能仍在运行",
+      "cleanup_blocked": "等待旧进程停止"
+    },
+    "retry_fresh_context": "在全新上下文中重试",
+    "project_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会在保留项目上下文的前提下开启新的模型会话继续。",
+    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。"
   },
   "session_history": {
     "untitled": "无标题",

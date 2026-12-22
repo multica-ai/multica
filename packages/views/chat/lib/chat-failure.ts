@@ -34,6 +34,8 @@ export type ChatFailureCopyKey =
   | "environment_prepare_failed"
   | "local_directory_missing"
   | "local_directory_error"
+  | "cleanup_unconfirmed"
+  | "cleanup_blocked"
   | "queued_expired"
   | "iteration_limit"
   | "api_invalid_request"
@@ -85,6 +87,8 @@ const REASON_TO_COPY_KEY: Record<string, ChatFailureCopyKey> = {
   environment_prepare_failed: "environment_prepare_failed",
   local_directory_missing: "local_directory_missing",
   local_directory_error: "local_directory_error",
+  cleanup_unconfirmed: "cleanup_unconfirmed",
+  cleanup_blocked: "cleanup_blocked",
   queued_expired: "queued_expired",
   iteration_limit: "iteration_limit",
   api_invalid_request: "api_invalid_request",
@@ -136,6 +140,14 @@ const EXTERNAL_ACTION_KEYS: ReadonlySet<ChatFailureCopyKey> = new Set([
   "environment_prepare_failed",
   "local_directory_missing",
   "local_directory_error",
+  "cleanup_unconfirmed",
+  "cleanup_blocked",
+]);
+
+const NON_RETRYABLE_EXTERNAL_KEYS: ReadonlySet<ChatFailureCopyKey> = new Set([
+  "provider_content_filter",
+  "cleanup_unconfirmed",
+  "cleanup_blocked",
 ]);
 
 /** Returns true when `reason` records a user-initiated stop/cancel, not an error. */
@@ -191,7 +203,7 @@ export function resolveChatFailureMeta(
       copyKey,
       category: "action",
       recovery: "none",
-      allowSecondaryRetry: copyKey !== "provider_content_filter",
+      allowSecondaryRetry: !NON_RETRYABLE_EXTERNAL_KEYS.has(copyKey),
     };
   }
 

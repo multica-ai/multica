@@ -103,7 +103,12 @@ import {
 import { stripChatQuickActionsProtocol } from "../lib/quick-actions";
 import { useLocale, useT } from "../../i18n";
 import { isAnnotatableChatMessage, type ChatAnnotations } from "./use-chat-annotations";
-import { ChatWakeupCards, ChatWakeupDivider, useWakeupsBySourceTask } from "./chat-wakeups";
+import {
+  ChatWakeupCards,
+  ChatWakeupDivider,
+  useWakeupsBySourceTask,
+  wakeupReportState,
+} from "./chat-wakeups";
 import { ChatThinkingStream } from "./chat-thinking-stream";
 import { CollapsibleSlot } from "./collapsible-slot";
 import { InlineChatQueue, type InlineChatQueueProps } from "./chat-inline-queue";
@@ -192,6 +197,16 @@ interface ChatMessageListProps {
   agentId?: string | null;
   /** Start a fresh chat session (contextual recovery for context-overflow failures). */
   onNewChat?: () => void;
+  /**
+   * How context-overflow / poisoned-session recovery behaves on this surface:
+   * - `"new_chat"` (default): offer "Start new chat" when `onNewChat` is wired.
+   * - `"project"`: Project main chat has one persistent session and the server
+   *   automatically starts a fresh underlying model session on the next turn
+   *   while keeping project context — offer "Retry in fresh context".
+   * - `"in_place"`: single-session embedded chats (e.g. Agent Builder) that
+   *   continue in a fresh underlying model session on retry.
+   */
+  freshContextMode?: "new_chat" | "project" | "in_place";
   /** Retry a failed wakeup report turn without resending any prior user message. */
   onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
   /** Retry a failed project check-in turn directly from the conversation feed. */
@@ -310,6 +325,7 @@ export function ChatMessageList({
   onResendMessage,
   agentId,
   onNewChat,
+  freshContextMode = "new_chat",
   onRetryWakeup,
   onRetryProjectCheckin,
   sendScrollNonce = 0,
@@ -533,9 +549,19 @@ export function ChatMessageList({
   }, [engage, pinToLiveEnd, sendScrollNonce]);
 
   // Derive turns for the right-edge outline minimap (O1) and exact task-matched
-  // retry target lookup for FailureBubble (U4 / MUL-11898). Never fall back
-  // to an earlier unrelated user message — wakeup / check-in turns bind strictly
-  // to their own wakeup/check-in retry path, and unmatched tasks stay unretriable.
+  // retry target lookup for FailureBubble (U4 / MUL-11898).
+  //
+  // Auto-retried tasks write the final attempt's `task_id` on the failed
+  // assistant row (needed to fetch that attempt's WorkLog transcript) while
+  // the input row keeps the root `chat_input_task_id`. The server resolves
+  // that root into `input_task_id`, so matching via `input_task_id ?? task_id`
+  // binds user / wakeup / check-in turns strictly to their real input without
+  // guessing adjacent rows.
+  //
+  // Wakeup retries are further gated on the wakeup's current `last_task_id`
+  // and `wakeupReportState(w) === "failed"` (matching server Retry validation),
+  // so once a wakeup retry is running or succeeds, older failure cards drop
+  // their stale "Retry report" button.
   const { minimapTurns, retryTargetByIndex } = useMemo(() => {
     const turns: ChatTurnMinimapItem[] = [];
     const retryTargets = new Map<number, FailureRetryTarget>();
@@ -597,25 +623,44 @@ export function ChatMessageList({
       } else if (
         msg.role === "assistant" &&
         msg.failure_reason &&
-        msg.task_id
+        (msg.input_task_id || msg.task_id)
       ) {
-        const matchedPrompt = userPromptByTaskId.get(msg.task_id);
+        const ownerTaskId = msg.input_task_id ?? msg.task_id!;
+        const matchedPrompt =
+          userPromptByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? userPromptByTaskId.get(msg.task_id) : undefined);
         if (matchedPrompt && matchedPrompt.trim().length > 0) {
           retryTargets.set(i, { kind: "user", prompt: matchedPrompt });
           continue;
         }
-        const matchedWakeupId = wakeupIdByTaskId.get(msg.task_id) ?? msg.wakeup_id ?? null;
+        const matchedWakeupId =
+          wakeupIdByTaskId.get(ownerTaskId) ??
+          (msg.task_id ? wakeupIdByTaskId.get(msg.task_id) : undefined) ??
+          msg.wakeup_id ??
+          null;
         if (matchedWakeupId) {
-          retryTargets.set(i, { kind: "wakeup", wakeupId: matchedWakeupId });
+          const wakeupRecord = wakeupById.get(matchedWakeupId);
+          const isCurrentFailedWakeupTurn =
+            Boolean(wakeupRecord) &&
+            wakeupReportState(wakeupRecord!) === "failed" &&
+            Boolean(wakeupRecord!.last_task_id) &&
+            (wakeupRecord!.last_task_id === ownerTaskId ||
+              wakeupRecord!.last_task_id === msg.task_id);
+          if (isCurrentFailedWakeupTurn) {
+            retryTargets.set(i, { kind: "wakeup", wakeupId: matchedWakeupId });
+          }
           continue;
         }
-        if (projectCheckinTaskIds.has(msg.task_id)) {
+        if (
+          projectCheckinTaskIds.has(ownerTaskId) ||
+          (msg.task_id != null && projectCheckinTaskIds.has(msg.task_id))
+        ) {
           retryTargets.set(i, { kind: "project_checkin" });
         }
       }
     }
     return { minimapTurns: turns, retryTargetByIndex: retryTargets };
-  }, [renderItems, wakeups]);
+  }, [renderItems, wakeupById, wakeups]);
 
   const revealSourceRef = annotations?.revealSourceRef;
   useEffect(() => {
@@ -874,6 +919,7 @@ export function ChatMessageList({
                   onResendMessage={onResendMessage}
                   agentId={agentId}
                   onNewChat={onNewChat}
+                  freshContextMode={freshContextMode}
                   onRetryWakeup={onRetryWakeup}
                   onRetryProjectCheckin={onRetryProjectCheckin}
                   retryTarget={retryTarget}
@@ -985,6 +1031,7 @@ const MessageBubble = memo(function MessageBubble({
   onResendMessage,
   agentId,
   onNewChat,
+  freshContextMode,
   onRetryWakeup,
   onRetryProjectCheckin,
   retryTarget,
@@ -1019,6 +1066,7 @@ const MessageBubble = memo(function MessageBubble({
   onResendMessage?: (content: string) => void | Promise<unknown>;
   agentId?: string | null;
   onNewChat?: () => void;
+  freshContextMode?: "new_chat" | "project" | "in_place";
   onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   retryTarget?: FailureRetryTarget;
@@ -1131,6 +1179,7 @@ const MessageBubble = memo(function MessageBubble({
       hideActiveWakeupTiming={hideActiveWakeupTiming}
       agentId={agentId}
       onNewChat={onNewChat}
+      freshContextMode={freshContextMode}
       retryAction={failureRetryAction}
     />
   );
@@ -1468,6 +1517,7 @@ function AssistantMessage({
   hideActiveWakeupTiming = false,
   agentId,
   onNewChat,
+  freshContextMode,
   retryAction,
 }: {
   sessionId?: string | null;
@@ -1498,6 +1548,8 @@ function AssistantMessage({
   agentId?: string | null;
   /** Start a fresh chat session (contextual recovery for context-overflow failures). */
   onNewChat?: () => void;
+  /** How context-overflow / poisoned-session recovery behaves on this surface. */
+  freshContextMode?: "new_chat" | "project" | "in_place";
   /** Trigger-aware retry action for failed assistant turns (U4 / MUL-11898). */
   retryAction?: FailureRetryAction;
 }) {
@@ -1547,6 +1599,7 @@ function AssistantMessage({
         hideActiveWakeupTiming={hideActiveWakeupTiming}
         agentId={agentId}
         onNewChat={onNewChat}
+        freshContextMode={freshContextMode}
         retryAction={retryAction}
       />
     );
@@ -2020,6 +2073,7 @@ function FailureBubble({
   hideActiveWakeupTiming = false,
   agentId,
   onNewChat,
+  freshContextMode = "new_chat",
   retryAction,
 }: {
   sessionId?: string | null;
@@ -2033,6 +2087,7 @@ function FailureBubble({
   hideActiveWakeupTiming?: boolean;
   agentId?: string | null;
   onNewChat?: () => void;
+  freshContextMode?: "new_chat" | "project" | "in_place";
   retryAction?: FailureRetryAction;
 }) {
   const { t } = useT("chat");
@@ -2057,16 +2112,23 @@ function FailureBubble({
   const isActionNeeded = meta.category === "action";
   const cleanedRawError = useMemo(() => formatRawErrorForDisplay(rawError), [rawError]);
 
+  const isInPlaceFreshContext =
+    meta.recovery === "new_chat" && freshContextMode !== "new_chat";
   const title = t(($) => $.message_list.failure_title[meta.copyKey]);
-  const guidance = t(($) => $.message_list.failure[meta.copyKey]);
+  const guidance = isInPlaceFreshContext
+    ? freshContextMode === "project"
+      ? t(($) => $.message_list.project_fresh_context_guidance)
+      : t(($) => $.message_list.in_place_fresh_context_guidance)
+    : t(($) => $.message_list.failure[meta.copyKey]);
 
   const agentSettingsHref =
     slug && navigation && agentId
       ? `${paths.workspace(slug).agentDetail(agentId)}?view=general`
       : null;
 
-  const retryLabel =
-    retryAction?.kind === "wakeup"
+  const retryLabel = isInPlaceFreshContext
+    ? t(($) => $.message_list.retry_fresh_context)
+    : retryAction?.kind === "wakeup"
       ? t(($) => $.message_list.retry_report)
       : retryAction?.kind === "project_checkin"
         ? t(($) => $.message_list.retry_checkin)
@@ -2106,8 +2168,10 @@ function FailureBubble({
 
   const hasPrimaryAgentSettings =
     meta.recovery === "agent_settings" && Boolean(agentSettingsHref);
-  const hasPrimaryNewChat = meta.recovery === "new_chat" && Boolean(onNewChat);
-  const hasPrimaryRetry = meta.recovery === "retry" && Boolean(retryAction);
+  const hasPrimaryNewChat =
+    meta.recovery === "new_chat" && !isInPlaceFreshContext && Boolean(onNewChat);
+  const hasPrimaryRetry =
+    (meta.recovery === "retry" || isInPlaceFreshContext) && Boolean(retryAction);
   const hasSecondaryRetry =
     !hasPrimaryRetry && meta.allowSecondaryRetry && Boolean(retryAction);
   const showActionBar =

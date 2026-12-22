@@ -124,7 +124,9 @@
       "empty_or_unparseable_output": "The agent returned empty or unreadable output. Please try again.",
       "agent_timeout": "The agent reached its maximum run time before finishing. Try again, or break the request into smaller steps.",
       "missing_config": "This agent or runtime is missing required configuration or an API key. Check agent settings before retrying.",
-      "model_not_found_or_unavailable": "The selected model isn't recognized or available in this runtime. Switch to a supported model in agent settings."
+      "model_not_found_or_unavailable": "The selected model isn't recognized or available in this runtime. Switch to a supported model in agent settings.",
+      "cleanup_unconfirmed": "The previous agent process couldn't be confirmed as stopped, so this run was halted to avoid duplicate side effects. Check that the earlier process has exited on the runtime machine before continuing.",
+      "cleanup_blocked": "This run didn't start because an earlier process on the runtime machine may still be running. Confirm the previous process has stopped before trying again."
     },
     "tools_one": "{{count}} tool",
     "tools_other": "{{count}} tools",
@@ -204,8 +206,13 @@
       "model_not_found_or_unavailable": "Model unavailable",
       "runtime_missing_executable": "Agent CLI not found",
       "runtime_version_unsupported": "Agent CLI outdated",
-      "fallback": "Couldn't finish reply"
-    }
+      "fallback": "Couldn't finish reply",
+      "cleanup_unconfirmed": "Previous process may still be running",
+      "cleanup_blocked": "Waiting for previous process to stop"
+    },
+    "retry_fresh_context": "Retry in fresh context",
+    "project_fresh_context_guidance": "This conversation exceeded the model's context window. Retry or send a new message to continue in a fresh model session while keeping project context.",
+    "in_place_fresh_context_guidance": "This conversation exceeded the model's context window. Retry or send a new message to continue in a fresh model session."
   },
   "session_history": {
     "untitled": "Untitled",

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   formatRawErrorForDisplay,
@@ -50,6 +51,17 @@ describe("resolveChatFailureMeta", () => {
         copyKey,
         category: "action",
         recovery: "new_chat",
+        allowSecondaryRetry: false,
+      });
+    }
+  });
+
+  it("classifies cleanup_unconfirmed and cleanup_blocked as non-retryable action blockers", () => {
+    for (const reason of ["cleanup_unconfirmed", "cleanup_blocked"] as const) {
+      expect(resolveChatFailureMeta(reason)).toEqual({
+        copyKey: reason,
+        category: "action",
+        recovery: "none",
         allowSecondaryRetry: false,
       });
     }

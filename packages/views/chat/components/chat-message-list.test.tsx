@@ -2223,6 +2223,34 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     expect(onResendMessage).toHaveBeenCalledWith("Check staging logs");
   });
 
+  const makeTestWakeup = (overrides: Partial<import("@multica/core/types").ChatWakeup>): import("@multica/core/types").ChatWakeup => ({
+    id: "wk-1",
+    chat_session_id: "s1",
+    agent_id: "agent-1",
+    title: "Wait for CI",
+    instruction: "Report",
+    kind: "condition",
+    interval_seconds: null,
+    fire_at: null,
+    next_eval_at: "2026-12-21T00:01:00Z",
+    expires_at: "2026-12-22T00:00:00Z",
+    status: "fired",
+    end_reason: "condition",
+    ended_at: "2026-12-21T00:01:00Z",
+    check_count: 0,
+    last_check_note: null,
+    last_checked_at: null,
+    last_task_id: null,
+    last_task_status: "failed",
+    last_fired_at: "2026-12-21T00:01:00Z",
+    last_error: null,
+    source_message_id: null,
+    source_task_id: null,
+    created_at: "2026-12-21T00:00:00Z",
+    updated_at: "2026-12-21T00:01:05Z",
+    ...overrides,
+  });
+
   it("offers dedicated Retry report / Retry check-in actions for wakeup and project check-in failures (MUL-11898)", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const onResendMessage = vi.fn();
@@ -2273,6 +2301,13 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
                   created_at: "2026-12-21T00:02:05Z",
                 },
               ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-1",
+                  last_task_id: "task-wakeup-1",
+                  last_task_status: "failed",
+                }),
+              ]}
               pendingTask={null}
               availability="online"
               onResendMessage={onResendMessage}
@@ -2290,6 +2325,296 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_checkin }));
     expect(onRetryProjectCheckin).toHaveBeenCalledTimes(1);
     expect(onResendMessage).not.toHaveBeenCalled();
+  });
+
+  it("matches auto-retried user, wakeup, and project check-in failures via input_task_id while loading WorkLog from task_id (MUL-11898)", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const FINAL_ATTEMPT_USER_TASK = "00000000-0000-4000-8000-000000000201";
+    const ROOT_USER_TASK = "00000000-0000-4000-8000-000000000101";
+    const ROOT_WAKEUP_TASK = "00000000-0000-4000-8000-000000000102";
+    const FINAL_WAKEUP_TASK = "00000000-0000-4000-8000-000000000202";
+    const ROOT_CHECKIN_TASK = "00000000-0000-4000-8000-000000000103";
+    const FINAL_CHECKIN_TASK = "00000000-0000-4000-8000-000000000203";
+
+    qc.setQueryData(chatKeys.taskMessages(FINAL_ATTEMPT_USER_TASK), [
+      taskMsg(1, "tool_use", { tool: "Read", input: { file_path: "src/retry.ts" } }),
+      taskMsg(2, "tool_result", { tool: "Read", output: "ok" }),
+    ]);
+
+    const onResendMessage = vi.fn();
+    const onRetryWakeup = vi.fn();
+    const onRetryProjectCheckin = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Inspect flaky retry",
+                  task_id: ROOT_USER_TASK,
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_ATTEMPT_USER_TASK,
+                  input_task_id: ROOT_USER_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:01:20Z",
+                },
+                {
+                  id: "w-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-auto",
+                  content: "",
+                  task_id: ROOT_WAKEUP_TASK,
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-w-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_WAKEUP_TASK,
+                  input_task_id: ROOT_WAKEUP_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:02:20Z",
+                },
+                {
+                  id: "pc-auto",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "project_checkin",
+                  content: "",
+                  task_id: ROOT_CHECKIN_TASK,
+                  created_at: "2026-12-21T00:03:00Z",
+                },
+                {
+                  id: "a-pc-auto",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "stream disconnected",
+                  task_id: FINAL_CHECKIN_TASK,
+                  input_task_id: ROOT_CHECKIN_TASK,
+                  failure_reason: "agent_error.provider_network",
+                  created_at: "2026-12-21T00:03:20Z",
+                },
+              ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-auto",
+                  last_task_id: ROOT_WAKEUP_TASK,
+                  last_task_status: "failed",
+                }),
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+              onRetryWakeup={onRetryWakeup}
+              onRetryProjectCheckin={onRetryProjectCheckin}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    // WorkLog for the auto-retried user turn still loads from the final attempt task_id.
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="chat-thinking-stream"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_action }));
+    expect(onResendMessage).toHaveBeenCalledWith("Inspect flaky retry");
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_report }));
+    expect(onRetryWakeup).toHaveBeenCalledWith("wk-auto");
+
+    fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_checkin }));
+    expect(onRetryProjectCheckin).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Retry report on an older failed wakeup card once the wakeup retry has succeeded (MUL-11898)", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRetryWakeup = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={qc}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "w-old",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-done",
+                  content: "",
+                  task_id: "task-wk-old",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-w-old",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "429 rate limited",
+                  task_id: "task-wk-old",
+                  failure_reason: "agent_error.provider_capacity_or_rate_limit",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+                {
+                  id: "w-new",
+                  chat_session_id: "s1",
+                  role: "user",
+                  message_kind: "wakeup",
+                  wakeup_id: "wk-done",
+                  content: "",
+                  task_id: "task-wk-new",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-w-new",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "CI passed.",
+                  task_id: "task-wk-new",
+                  created_at: "2026-12-21T00:02:10Z",
+                },
+              ]}
+              wakeups={[
+                makeTestWakeup({
+                  id: "wk-done",
+                  last_task_id: "task-wk-new",
+                  last_task_status: "completed",
+                }),
+              ]}
+              pendingTask={null}
+              availability="online"
+              onRetryWakeup={onRetryWakeup}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(screen.queryByRole("button", { name: enChat.message_list.retry_report })).toBeNull();
+  });
+
+  it("offers Retry in fresh context with project-context guidance when Project main chat hits context overflow (MUL-11898)", async () => {
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-proj-ctx",
+                  chat_session_id: "s-proj",
+                  role: "user",
+                  content: "Summarize all project blockers",
+                  task_id: "task-proj-ctx",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-proj-ctx",
+                  chat_session_id: "s-proj",
+                  role: "assistant",
+                  content: "context length exceeded",
+                  task_id: "task-proj-ctx",
+                  failure_reason: "agent_error.context_overflow",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              freshContextMode="project"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    expect(
+      await screen.findByText(enChat.message_list.project_fresh_context_guidance),
+    ).toBeInTheDocument();
+    const retryFreshBtn = screen.getByRole("button", {
+      name: enChat.message_list.retry_fresh_context,
+    });
+    fireEvent.click(retryFreshBtn);
+    expect(onResendMessage).toHaveBeenCalledWith("Summarize all project blockers");
+  });
+
+  it("treats cleanup_unconfirmed and cleanup_blocked as non-retryable action blockers (MUL-11898)", () => {
+    const onResendMessage = vi.fn();
+
+    render(
+      <TooltipProvider>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[
+                {
+                  id: "u-clean-1",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Run deploy",
+                  task_id: "task-clean-1",
+                  created_at: "2026-12-21T00:01:00Z",
+                },
+                {
+                  id: "a-clean-1",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "process cleanup unconfirmed",
+                  task_id: "task-clean-1",
+                  failure_reason: "cleanup_unconfirmed",
+                  created_at: "2026-12-21T00:01:05Z",
+                },
+                {
+                  id: "u-clean-2",
+                  chat_session_id: "s1",
+                  role: "user",
+                  content: "Run deploy again",
+                  task_id: "task-clean-2",
+                  created_at: "2026-12-21T00:02:00Z",
+                },
+                {
+                  id: "a-clean-2",
+                  chat_session_id: "s1",
+                  role: "assistant",
+                  content: "blocked by previous unconfirmed cleanup",
+                  task_id: "task-clean-2",
+                  failure_reason: "cleanup_blocked",
+                  created_at: "2026-12-21T00:02:05Z",
+                },
+              ]}
+              pendingTask={null}
+              availability="online"
+              onResendMessage={onResendMessage}
+            />
+          </QueryClientProvider>
+        </I18nProvider>
+      </TooltipProvider>,
+    );
+
+    const cards = document.querySelectorAll('[data-slot="chat-failure-bubble"]');
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toHaveAttribute("data-failure-category", "action");
+    }
+    expect(screen.queryByRole("button", { name: enChat.message_list.retry_action })).toBeNull();
   });
 });
 

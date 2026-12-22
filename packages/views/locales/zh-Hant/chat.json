@@ -121,7 +121,9 @@
       "empty_or_unparseable_output": "AI 代理回傳了空結果或無法解析的輸出，請重試。",
       "agent_timeout": "AI 代理執行達到最大時長而停止。可以重試，或將需求拆小一些。",
       "missing_config": "該 AI 代理或執行時缺少必要設定或 API Key，請先在 AI 代理設定中補齊後再試。",
-      "model_not_found_or_unavailable": "所選模型在目前執行環境中未被識別或不可用，請在 AI 代理設定中更換可用模型。"
+      "model_not_found_or_unavailable": "所選模型在目前執行環境中未被識別或不可用，請在 AI 代理設定中更換可用模型。",
+      "cleanup_unconfirmed": "無法確認上一次 AI 代理程序已完全停止，已中止此次執行以避免重複副作用。請先在執行機器上確認舊程序已結束後再繼續。",
+      "cleanup_blocked": "上一次執行的程序可能仍在執行，此次執行已被攔截啟動。請先確認舊程序已停止後再試。"
     },
     "tools_other": "{{count}} 個工具",
     "tool_result_named": "{{tool}} 結果：",
@@ -196,8 +198,13 @@
       "model_not_found_or_unavailable": "模型設定不可用",
       "runtime_missing_executable": "找不到 AI 代理 CLI",
       "runtime_version_unsupported": "AI 代理 CLI 版本過低",
-      "fallback": "未能完成回覆"
-    }
+      "fallback": "未能完成回覆",
+      "cleanup_unconfirmed": "舊程序可能仍在執行",
+      "cleanup_blocked": "等待舊程序停止"
+    },
+    "retry_fresh_context": "在全新上下文中重試",
+    "project_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會在保留專案上下文的前提下開啟新的模型會話繼續。",
+    "in_place_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會開啟新的模型會話繼續。"
   },
   "session_history": {
     "untitled": "無標題",

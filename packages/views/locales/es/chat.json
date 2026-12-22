@@ -124,7 +124,9 @@
       "empty_or_unparseable_output": "El agente devolvió una salida vacía o ilegible. Inténtalo de nuevo.",
       "agent_timeout": "El agente alcanzó el tiempo máximo de ejecución. Inténtalo de nuevo o divide tu solicitud en pasos más pequeños.",
       "missing_config": "A este agente o entorno de ejecución le falta una configuración obligatoria o una clave API. Revisa la configuración del agente antes de reintentar.",
-      "model_not_found_or_unavailable": "El modelo seleccionado no se reconoce o no está disponible en este entorno. Cambia a un modelo compatible en la configuración del agente."
+      "model_not_found_or_unavailable": "El modelo seleccionado no se reconoce o no está disponible en este entorno. Cambia a un modelo compatible en la configuración del agente.",
+      "cleanup_unconfirmed": "No se pudo confirmar que el proceso anterior del agente se haya detenido, por lo que esta ejecución se detuvo para evitar efectos duplicados. Verifica que el proceso anterior haya terminado antes de continuar.",
+      "cleanup_blocked": "Esta ejecución no se inició porque un proceso anterior aún podría estar activo. Confirma que el proceso anterior se haya detenido antes de volver a intentarlo."
     },
     "tools_one": "{{count}} herramienta",
     "tools_other": "{{count}} herramientas",
@@ -204,8 +206,13 @@
       "model_not_found_or_unavailable": "Modelo no disponible",
       "runtime_missing_executable": "CLI del agente no encontrado",
       "runtime_version_unsupported": "CLI del agente desactualizado",
-      "fallback": "No se pudo completar la respuesta"
-    }
+      "fallback": "No se pudo completar la respuesta",
+      "cleanup_unconfirmed": "El proceso anterior podría seguir activo",
+      "cleanup_blocked": "Esperando a que se detenga el proceso anterior"
+    },
+    "retry_fresh_context": "Reintentar con contexto nuevo",
+    "project_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia conservando el contexto del proyecto.",
+    "in_place_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia."
   },
   "session_history": {
     "untitled": "Sin título",

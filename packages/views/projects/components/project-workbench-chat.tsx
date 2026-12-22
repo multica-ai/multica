@@ -342,6 +342,7 @@ export function ProjectWorkbenchChat({
       <ChatConversationBody
         conversation={conversation}
         hideWakeupCards
+        freshContextMode="project"
         onRetryProjectCheckin={handleRetryCheckin}
         beforeQueueSlot={
           <ProjectRunningAgentsPill

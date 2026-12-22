@@ -124,7 +124,9 @@
       "empty_or_unparseable_output": "O agente retornou uma saída vazia ou ilegível. Tente novamente.",
       "agent_timeout": "O agente atingiu o tempo máximo de execução. Tente novamente ou divida o pedido em partes menores.",
       "missing_config": "Falta uma configuração obrigatória ou chave de API para este agente ou runtime. Verifique as configurações do agente antes de tentar novamente.",
-      "model_not_found_or_unavailable": "O modelo selecionado não é reconhecido ou não está disponível neste runtime. Troque para um modelo compatível nas configurações do agente."
+      "model_not_found_or_unavailable": "O modelo selecionado não é reconhecido ou não está disponível neste runtime. Troque para um modelo compatível nas configurações do agente.",
+      "cleanup_unconfirmed": "Não foi possível confirmar se o processo anterior do agente foi encerrado; esta execução foi interrompida para evitar efeitos duplicados. Verifique se o processo anterior terminou antes de continuar.",
+      "cleanup_blocked": "Esta execução não foi iniciada porque um processo anterior ainda pode estar em execução. Confirme se o processo anterior foi encerrado antes de tentar novamente."
     },
     "tools_one": "{{count}} ferramenta",
     "tools_other": "{{count}} ferramentas",
@@ -204,8 +206,13 @@
       "model_not_found_or_unavailable": "Modelo indisponível",
       "runtime_missing_executable": "CLI do agente não encontrado",
       "runtime_version_unsupported": "CLI do agente desatualizado",
-      "fallback": "Não foi possível responder"
-    }
+      "fallback": "Não foi possível responder",
+      "cleanup_unconfirmed": "Processo anterior ainda pode estar ativo",
+      "cleanup_blocked": "Aguardando parada do processo anterior"
+    },
+    "retry_fresh_context": "Tentar novamente em novo contexto",
+    "project_fresh_context_guidance": "Esta conversa excedeu o limite de contexto do modelo. Tente novamente ou envie uma nova mensagem para continuar em uma nova sessão mantendo o contexto do projeto.",
+    "in_place_fresh_context_guidance": "Esta conversa excedeu o limite de contexto do modelo. Tente novamente ou envie uma nova mensagem para continuar em uma nova sessão."
   },
   "session_history": {
     "untitled": "Sem título",
