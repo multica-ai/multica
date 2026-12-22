@@ -27,9 +27,14 @@ function hasOpenOverlay(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(
     document.querySelector(
-      '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [data-slot="popover-content"][data-open], [data-slot="context-menu-content"][data-open], [data-reply-annotation-role="composer"]',
+      '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [data-slot="popover-content"][data-open], [data-slot="context-menu-content"][data-open]',
     ),
   );
+}
+
+function hasOpenQuotationOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(document.querySelector('[data-reply-annotation-role="composer"]'));
 }
 
 export interface UseChatFocusRedirectOptions {
@@ -130,6 +135,7 @@ export function useChatFocusRedirect({
         canStop &&
         onStop
       ) {
+        if (hasOpenQuotationOverlay()) return;
         if (insideComposer) {
           if (!inputRef.current?.hasDraft()) {
             event.preventDefault();

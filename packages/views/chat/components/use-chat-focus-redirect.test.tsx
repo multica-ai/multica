@@ -136,21 +136,42 @@ describe("useChatFocusRedirect", () => {
     expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
   });
 
-  it("does not stop an active run on Escape while a quotation overlay is open, but still stops when only passive markers exist", () => {
+  it("only suppresses Escape stop while a quotation overlay is open, preserving paste-anywhere, Alt+ArrowUp, and marker Esc stop", () => {
     const handle = makeHandle();
     const onStop = vi.fn();
-    const { getByTestId } = render(<Harness handle={handle} canStop onStop={onStop} />);
+    const onEditLatestQueued = vi.fn();
+    const { getByTestId } = render(
+      <Harness
+        handle={handle}
+        canStop
+        onStop={onStop}
+        onEditLatestQueued={onEditLatestQueued}
+      />,
+    );
 
-    // Active quotation popup ("Add to reply" or AnnotationComposer) suppresses Esc stop.
+    // Active quotation popup ("Add to reply" or AnnotationComposer) suppresses Esc stop,
+    // without blocking paste-anywhere or Alt+ArrowUp from the message area.
     const composerOverlay = document.createElement("div");
     composerOverlay.setAttribute("data-reply-annotation-overlay", "chat:sess-1");
     composerOverlay.setAttribute("data-reply-annotation-role", "composer");
     document.body.appendChild(composerOverlay);
     try {
-      fireEvent.keyDown(getByTestId("message-area"), { key: "Escape" });
-      fireEvent.keyDown(getByTestId("message-area"), { key: "a" });
+      const messageArea = getByTestId("message-area");
+      fireEvent.keyDown(messageArea, { key: "Escape" });
       expect(onStop).not.toHaveBeenCalled();
-      expect(handle.focusAndInsertText).not.toHaveBeenCalled();
+
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: {
+          files: [],
+          getData: (type: string) => (type === "text/plain" ? "copied quote" : ""),
+        },
+      });
+      messageArea.dispatchEvent(pasteEvent);
+      expect(handle.focusAndInsertText).toHaveBeenCalledWith("copied quote");
+
+      fireEvent.keyDown(messageArea, { key: "ArrowUp", altKey: true });
+      expect(onEditLatestQueued).toHaveBeenCalledTimes(1);
     } finally {
       composerOverlay.remove();
     }
