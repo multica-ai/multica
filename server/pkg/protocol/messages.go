@@ -122,6 +122,11 @@ const (
 	// read and comment scan (MUL-11514). The server only reads and renders the
 	// issue for daemons that say so; an older one would drop it unread.
 	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
+	// DaemonCapabilitySquadBriefingPerTurnV1 advertises that the daemon renders
+	// the claim's squad_briefing in the per-turn context instead of expecting it
+	// appended to Agent.Instructions. Only then does the server keep the cached
+	// runtime brief free of per-task squad variants.
+	DaemonCapabilitySquadBriefingPerTurnV1 = "squad-briefing-per-turn-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

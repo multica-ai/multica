@@ -532,7 +532,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
 	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes) — change part of a description with this, so the rest, including what people are typing live, is kept.\n")
 	b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
-	writeIssueStatusCommand(b, ctx)
+	b.WriteString(issueStatusCommandLine)
 	b.WriteString(duplicateOfCommandLine)
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
@@ -545,17 +545,9 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	}
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n")
 	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy (never run raw `lark-cli` from `PATH`; use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`).\n\n")
-	// Squad maintenance is squad-leader surface: an agent that leads no squad
-	// has no squad to change roles in, so this shipped to every run as dead
-	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
-	// it from the claim's is_leader_task / squad_id), so gating brief content
-	// on it does cost byte-stability across runs of one session whenever the
-	// role flips. That is an owner-accepted tradeoff, not an open action item;
-	// the decision is recorded in MUL-5811.
-	if ctx.IsSquadLeader {
-		b.WriteString("### Squad maintenance\n")
-		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
-	}
+	// Squad maintenance is a per-task leader surface; it travels in the
+	// per-turn Squad briefing block so the brief does not split on role
+	// (MUL-5811, MUL-5377).
 }
 
 // writeShellSafety emits the rules that apply to any shell command, not to one
@@ -592,96 +584,15 @@ const duplicateOfCommandLine = "- `multica issue status <id> cancelled --duplica
 // matching ListIssueStatusEntries. User-facing columns still use status keys.
 var briefStatusCategoryOrder = issuestatus.Categories()
 
-// writeIssueStatusCommand emits the `multica issue status` bullet.
-//
-// With no custom statuses on the claim (including old-server payloads), it
-// emits the fixed built-in status list.
-//
-// With custom statuses it replaces the seven-value enumeration with the
-// workspace's catalog, grouped by lifecycle category. Special workflow rules
-// still name fixed built-in keys; a custom status inherits only lifecycle.
-//
-// Each line leads with the category name as PLAIN TEXT, not a code token.
-// Three of the four category names — unstarted, started, closed — are not
-// status keys at all: ValidateKey reserves them, so no catalog row can hold
-// one, and Resolve returns ErrUnknownStatus. `done` is the exception, being
-// both a lifecycle category and a built-in key. Backticking the group label
-// the way the settable keys beside it are backticked therefore invited
-// `multica issue status <id> started`, which is a 400, so only keys are
-// backticked here (MUL-7379).
-//
-// Name and description ride along because instructions and users refer to
-// statuses by display name ("move it to Human Review"), and the description is
-// the admin's disambiguator when a category holds more than one status.
-//
-// Name/description are user-authored: they pass through
-// sanitizeNameForBriefMarkdown so a crafted status name cannot inject
-// headings or break out of the surrounding inline markdown. Keys are
-// CHECK-constrained server-side; sanitizeBriefCodeToken is defense-in-depth,
-// and an entry whose key fails it is dropped rather than rendered mangled.
-func writeIssueStatusCommand(b *strings.Builder, ctx TaskContextForEnv) {
-	// An issue on a project workflow gets its statuses and commands from the
-	// per-turn [Project workflow] block; listing any keys here would only
-	// compete with it — built-ins the workflow may reject included. The line
-	// stays as the command's reference for other issues, and is fixed text so
-	// the cache prefix splits only on whether a workflow is present (MUL-8145).
-	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
-		b.WriteString("- `multica issue status <id> <status>` — flip status. This issue's status map is in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
-		return
-	}
-	if ctx.HasProjectWorkflow {
-		b.WriteString("- `multica issue status <id> <status>` — flip status. This issue's statuses and commands are in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
-		return
-	}
-	if len(ctx.IssueStatuses) == 0 {
-		b.WriteString("- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n")
-		return
-	}
-	byCategory := make(map[string][]IssueStatusForEnv, len(briefStatusCategoryOrder))
-	unknownCategories := 0
-	for _, s := range ctx.IssueStatuses {
-		if sanitizeBriefCodeToken(s.Key) == "" {
-			continue
-		}
-		category, ok := issuestatus.ParseCategory(s.Category)
-		if !ok {
-			unknownCategories++
-			continue
-		}
-		byCategory[category] = append(byCategory[category], s)
-	}
-	b.WriteString("- `multica issue status <id> <status>` — flip status. Available statuses by lifecycle category:\n")
-	for _, category := range briefStatusCategoryOrder {
-		customs := byCategory[category]
-		fmt.Fprintf(b, "  - %s category: `%s` (built-in)", category, strings.Join(issuestatus.BehaviorsForCategory(category), "`, `"))
-		for _, s := range customs {
-			name := sanitizeNameForBriefMarkdown(s.Name)
-			desc := sanitizeNameForBriefMarkdown(s.Description)
-			fmt.Fprintf(b, ", `%s`", sanitizeBriefCodeToken(s.Key))
-			parkedTag := ""
-			if s.ParksAgent {
-				parkedTag = " [parked]"
-			}
-			switch {
-			case name != "" && desc != "":
-				fmt.Fprintf(b, " (%s — %s)%s", name, desc, parkedTag)
-			case name != "":
-				fmt.Fprintf(b, " (%s)%s", name, parkedTag)
-			case parkedTag != "":
-				b.WriteString(parkedTag)
-			}
-		}
-		b.WriteString("\n")
-	}
-	// Count only otherwise renderable entries, without echoing untrusted
-	// category values or conflating these omissions with the server's cap.
-	if unknownCategories > 0 {
-		fmt.Fprintf(b, "  - Custom statuses omitted due to unrecognized categories: %d.\n", unknownCategories)
-	}
-	if ctx.IssueStatusesOmitted > 0 {
-		fmt.Fprintf(b, "  - …and %d more custom statuses not listed; an invalid status errors with the full valid list.\n", ctx.IssueStatusesOmitted)
-	}
-}
+// issueStatusCommandLine is the brief's stable reference to the status command.
+// Valid statuses and the issue's actual rules live in the per-turn
+// `## Issue Status` block: custom catalogs, project workflows and squad roles
+// are issue/workspace/per-task facts and must not split the cached brief.
+const issueStatusCommandLine = "- `multica issue status <id> <status>` — flip status. An issue run's valid statuses and rules are in the per-turn Issue Status block; for other issues, an invalid status errors with the full valid list.\n"
+
+// builtInIssueStatusLine is the built-in status enumeration rendered in the
+// per-turn block when the workspace has no custom statuses.
+const builtInIssueStatusLine = "- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n"
 
 // writeAvailableCommandsQuickCreate emits a minimal Available Commands
 // section for quick-create runs. Quick-create's hard guardrails forbid
@@ -1012,45 +923,22 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("   The reads that steps 1–2 still require do not depend on each other — the per-turn message names the issue id and any triggering thread — so issue them together in ONE turn, not one read per turn: prefer parallel tool calls, which keep each output whole, and chain them in one shell command only when parallel calls are unavailable. Never cut these reads short with `head -c` or similar — a truncated issue or thread forces a re-read. Only expanding a thread the scan surfaced has to wait for the scan.\n")
 	b.WriteString("   When status changes are required and permitted, group the initial status update with your first work command, and the final status update after successful comment delivery (stop on failure).\n")
 	const step3Rest = "the task within your Agent Identity boundaries (`## Instruction Precedence` lists the actions Agent Identity can forbid). If your role is delegation-only, perform the allowed delegation work and stop once that outcome is delivered. Before assigning work, check the target issue's current assignee and comment history. Do not repeat an assignment for work that has already been handed off or is being handled by the intended assignee.\n"
-	if ctx.HasProjectWorkflow {
-		b.WriteString("3. Complete " + step3Rest)
-	} else {
-		b.WriteString("3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST (skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board should show the issue being worked while you work, not only after. The kind of activity — research, design, planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete " + step3Rest)
-	}
-	if ctx.IsSquadLeader {
-		b.WriteString("4. **Post your final results as a comment** (unless your outcome is `no_action` — see the no_action rule in your Squad Operating Protocol): post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Your results are only visible to the user if posted via this CLI call; text in your terminal or run logs is NOT delivered.\n")
-	} else {
-		b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
-	}
+	b.WriteString("3. If any part of what this turn will produce is what the issue itself asks for, set `in_progress` FIRST (skip when the issue is already `in_progress`, or when your Agent Identity forbids status writes): the board should show the issue being worked while you work, not only after. The kind of activity — research, design, planning, review — never decides this; only whether the output is part of THIS issue's ask. Then complete " + step3Rest)
+	b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. Unless your per-turn context defines a `no_action` outcome for this turn — that instruction overrides this step. `## Output` states why this call is the only delivery channel.\n")
 	if askQuestionsInBrief(ctx) {
 		b.WriteString(askQuestionStep4Line)
 	}
-	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
-		b.WriteString("5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.\n\n")
-		writeIssueStatusRulesForStatusMap(b, ctx)
-		return
-	}
-	if ctx.HasProjectWorkflow {
-		b.WriteString("5. Before exiting, confirm the issue sits where things actually stand: you ran the matching command from `[Project workflow]`, or you left it at its current step on purpose because its work continues.\n\n")
-		writeIssueStatusRulesForWorkflow(b, ctx)
-		return
-	}
-	b.WriteString("5. Before exiting, confirm the status still matches where things actually stand.\n\n")
+	b.WriteString("5. Before exiting, confirm the status still matches where things actually stand. Follow the per-turn `## Issue Status` block when it replaces these built-in rules for this issue.\n\n")
 
 	b.WriteString("**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent Identity forbids)\n\n")
 	b.WriteString("Status reflects the state the ISSUE is in, not your run's lifecycle — keep it true at every point in the turn, not only at checkpoints: write the new value the moment your work changes it, mid-turn included. Write only when the new value differs from the current one, whoever the assignee is:\n\n")
 	b.WriteString("- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue assigned to you — including a sub-issue in a stage — always lands here. `done` stays human: `in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup; both wait until someone moves the sub-issue to done or closed.\n")
 	b.WriteString("- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → `in_progress`.\n")
 	b.WriteString("- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
-	if ctx.IsSquadLeader {
-		b.WriteString("- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent `in_progress`, and it moves to `in_review` only on the later turn (a member update or stage-barrier re-trigger) where you confirm the overall goal is met.\n")
-	}
-	// A custom catalog needs one reminder that the key rules above use exact
-	// keys. It names them and precedes the closed rule, which does pick by
-	// category, so the reminder cannot read as covering that rule too.
-	if len(ctx.IssueStatuses) > 0 {
-		b.WriteString("- The `in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories. Custom statuses share lifecycle semantics only, not built-in automation behavior.\n")
-	}
+	// The built-in key reminder is always present (and true with or without a
+	// custom catalog), so the brief cannot split on whether custom statuses
+	// exist. It precedes the closed rule, which does pick by category.
+	b.WriteString(issueStatusCatalogBridgeRule)
 	b.WriteString(issueStatusClosedRule)
 	b.WriteString(issueStatusNoWriteRule)
 }
@@ -1074,47 +962,6 @@ const (
 	issueStatusNoWriteRule         = "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
 )
 
-// writeIssueStatusRulesForWorkflow replaces the built-in status rules for an
-// issue whose project workflow came with the claim (MUL-8145). The workflow
-// may list neither `in_progress` nor `in_review` — the server rejects a status
-// outside it — and entering a step that hands off reassigns the issue, so a
-// built-in "set in_progress first" can hand the issue away. The per-turn
-// [Project workflow] block carries the step's own commands; this section only
-// says that block is the contract. It is fixed text, so the cache prefix splits
-// into just two forms: with and without a workflow.
-func writeIssueStatusRulesForWorkflow(b *strings.Builder, ctx TaskContextForEnv) {
-	b.WriteString("**Issue status — this issue follows its project workflow** (skip any status call your Agent Identity forbids)\n\n")
-	b.WriteString("`[Project workflow]` in the per-turn message is this issue's status contract: its statuses, the step it is at, and the commands that finish that step. Move this issue only with its commands.\n\n")
-	b.WriteString("- You finished the work of your step → run its Step done command. Entering a step that hands off reassigns the issue and starts that handler's run.\n")
-	b.WriteString("- What you received needs rework at an earlier step → run its Needs changes command, when it has one.\n")
-	b.WriteString("- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → leave it at its current step.\n")
-	b.WriteString("- You cannot proceed without something you are missing → follow its Can't proceed line, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
-	if ctx.IsSquadLeader {
-		b.WriteString("- Squad leader: dispatching members is not delivery — a dispatch turn leaves the parent at its current step, and you run Step done only on the later turn (a member update or stage-barrier re-trigger) where you confirm the overall goal is met.\n")
-	}
-	b.WriteString(issueStatusNoWriteRule)
-}
-
-// writeIssueStatusRulesForStatusMap states the rules for an issue whose
-// [Project workflow] block is a status map (MUL-9913): the block says what
-// each status means and who entering it hands off to, and the agent sets the
-// one that matches where the issue stands. These rules stay here, as fixed
-// text, so the per-turn block carries only the map and the cache prefix
-// splits only on the brief's form.
-func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv) {
-	b.WriteString("**Issue status — this issue follows its project workflow** (skip any status call your Agent Identity forbids)\n\n")
-	b.WriteString("`[Project workflow]` is this issue's status map. When your work changes where the issue stands, set the status whose meaning matches.\n\n")
-	b.WriteString("- Entering a status that hands off reassigns the issue and starts its handler's run: go there only once your part is done. A status you handle starts your run by itself — add no wakeup for that. A status without a handler hands nothing off: the work stays yours until it is delivered or reaches one that does.\n")
-	b.WriteString("- At a step you handle, follow its Routes line. Otherwise, delivered work goes to the status meaning delivered; leave done-category statuses to a human unless Routes leads there or the map has no delivered status.\n")
-	b.WriteString(issueStatusClosedRuleStatusMap)
-	b.WriteString("- Work continues beyond this turn → leave the status.\n")
-	b.WriteString("- You cannot proceed without something you are missing → comment what is missing, then: at a done- or closed-category status, its send-back route if it has one; elsewhere `blocked` when the map has it, else your step's send-back route when it has one.\n")
-	if ctx.IsSquadLeader {
-		b.WriteString("- Squad leader: dispatching members is not delivery — move the parent on only on a later turn that confirms the current step's goal is met.\n")
-	}
-	b.WriteString(issueStatusNoWriteRule)
-}
-
 // writeSubIssueCreation emits the Sub-issue Creation section.
 //
 // MUL-5442 demotes the full todo/backlog/stage playbook to the multica-platform
@@ -1128,23 +975,7 @@ func writeIssueStatusRulesForStatusMap(b *strings.Builder, ctx TaskContextForEnv
 func writeSubIssueCreation(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Sub-issue Creation\n\n")
 	b.WriteString("Default to one issue, one PR. Split only when each piece can be merged and verified on its own — another repository, separate code, or a different owner such as a human step or another agent — and slice by user-visible behavior, never by layer: a backend / frontend split of one feature loses the discussion behind it and cannot be verified end to end until every piece lands. A PR that is large to review is not a reason to split; organize it into commits and give reviewers a guide in its description.\n\n")
-	if ctx.ParkedStatusKeys == nil {
-		b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; `--status backlog` parks it for later promotion; `--stage <N>` groups children into ordered stages.")
-	} else if len(*ctx.ParkedStatusKeys) == 0 {
-		b.WriteString("`--status todo` (and `backlog`, which auto-starts in this workspace) starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed. `--no-start` only suppresses the create write itself — it does not park the issue or stop later stage/blocker unblocks. To require parent review before a later stage starts, ensure the child remains unassigned after creation (omit `--assignee` and use a status without a workflow handoff), then assign it when promoting; `--stage <N>` groups children into ordered stages.")
-	} else {
-		sanitized := make([]string, 0, len(*ctx.ParkedStatusKeys))
-		for _, k := range *ctx.ParkedStatusKeys {
-			if tok := sanitizeBriefCodeToken(k); tok != "" {
-				sanitized = append(sanitized, "`"+tok+"`")
-			}
-		}
-		if len(sanitized) == 0 {
-			b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed. `--no-start` only suppresses the create write itself; to require parent review before a later stage starts, ensure the child remains unassigned after creation (using a status without a workflow handoff); `--stage <N>` groups children into ordered stages.")
-		} else {
-			fmt.Fprintf(b, "`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; parked statuses (%s) hold a child for parent review before promotion (`--no-start` only suppresses the current write, not later stage/blocker unblocks); `--stage <N>` groups children into ordered stages.", strings.Join(sanitized, ", "))
-		}
-	}
+	b.WriteString("`--status todo` starts an agent-assigned child once everything it waits on (an earlier stage, a `--blocked-by` issue) reaches done or closed; a parked status holds a child for parent review before promotion (the per-turn Issue Status block lists this workspace's parked statuses); `--stage <N>` groups children into ordered stages.")
 	if where, ok := platformReference(briefSkills(ctx.AgentSkills), "sub-issues.md"); ok {
 		b.WriteString(" Before creating sub-issues, read " + where + " — it covers when to split, ordering with stages, promotion, and stage wake semantics.")
 	}
@@ -1419,11 +1250,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		}
 		writeDocsBoundary(b, kind, ctx)
 	default:
-		if ctx.IsSquadLeader {
-			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
-		} else {
-			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`.** The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
-		}
+		b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your per-turn context defines a `no_action` outcome for this turn; that instruction overrides this step. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
 		b.WriteString("**Post only your final result, before this turn exits — one comment, or one reply per thread when the per-turn message lists several threads.** One exception: if a mention link in your comment was wrong (malformed, or a UUID not on the roster) and that agent still needs to act, post one follow-up in the same thread with only the corrected mention, or edit the comment in place only when it provably reached no other agent")
 		if where, ok := platformReference(briefSkills(ctx.AgentSkills), "mentions.md"); ok {
 			b.WriteString(" (" + where + " says how to tell)")

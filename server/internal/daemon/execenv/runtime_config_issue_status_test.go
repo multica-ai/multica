@@ -7,29 +7,40 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 )
 
-// builtInStatusLine is the status bullet for workspaces without custom
+// builtInStatusLine is the per-turn status bullet for workspaces without custom
 // statuses, including deployments behind an old server.
 const builtInStatusLine = "- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n"
 
-// catalogBridgeBullet distinguishes workflow keys from lifecycle categories;
-// it must appear exactly when a catalog is present.
-const catalogBridgeBullet = "- The `in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories. Custom statuses share lifecycle semantics only, not built-in automation behavior.\n"
+// catalogBridgeBullet distinguishes exact built-in keys from lifecycle
+// categories. It is always part of the cached brief, so it must not split the
+// prefix on whether custom statuses exist.
+const catalogBridgeBullet = issueStatusCatalogBridgeRule
 
 func TestBriefStatusCatalogAbsentUsesBuiltInLine(t *testing.T) {
 	t.Parallel()
 	base := TaskContextForEnv{IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"}
-	out := buildMetaSkillContent("claude", base)
-	if !strings.Contains(out, builtInStatusLine) {
-		t.Fatalf("brief without a catalog must list the built-in statuses\n---\n%s", out)
+	brief := buildMetaSkillContent("claude", base)
+	if !strings.Contains(brief, issueStatusCommandLine) {
+		t.Fatalf("brief must carry the stable status command pointer\n---\n%s", brief)
 	}
-	if strings.Contains(out, catalogBridgeBullet) {
-		t.Errorf("brief without a catalog must not carry the catalog bridge bullet")
+	if strings.Contains(brief, builtInStatusLine) || strings.Contains(brief, "Available statuses by lifecycle category") {
+		t.Errorf("cached brief must not carry the status catalog\n---\n%s", brief)
+	}
+	block := BuildIssueStatusContextBlock(base)
+	if !strings.Contains(block, builtInStatusLine) {
+		t.Fatalf("per-turn status block without a catalog must list the built-in statuses\n---\n%s", block)
+	}
+	if strings.Contains(block, catalogBridgeBullet) {
+		t.Errorf("per-turn catalog block must not duplicate the brief's bridge bullet")
 	}
 
 	withEmpty := base
 	withEmpty.IssueStatuses = []IssueStatusForEnv{}
-	if got := buildMetaSkillContent("claude", withEmpty); got != out {
-		t.Errorf("empty catalog must render byte-identical to absent catalog:\n%s", firstBriefDiff(out, got))
+	if got := buildMetaSkillContent("claude", withEmpty); got != brief {
+		t.Errorf("empty catalog must render a byte-identical brief:\n%s", firstBriefDiff(brief, got))
+	}
+	if got := BuildIssueStatusContextBlock(withEmpty); got != block {
+		t.Errorf("empty catalog must render a byte-identical status block:\n%s", firstBriefDiff(block, got))
 	}
 }
 
@@ -50,17 +61,16 @@ func TestBriefTeachesDuplicateMark(t *testing.T) {
 
 func TestBriefStatusCatalogRendered(t *testing.T) {
 	t.Parallel()
-	ctx := TaskContextForEnv{
-		IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve",
-		IssueStatuses: []IssueStatusForEnv{
-			{Key: "later", Name: "Later", Category: "backlog", Description: "Deferred on purpose"},
-			{Key: "rework", Name: "Rework", Category: "todo"},
-			{Key: "human_review", Name: "Human Review", Category: "in_review", Description: "Awaiting human acceptance"},
-		},
+	base := TaskContextForEnv{IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"}
+	ctx := base
+	ctx.IssueStatuses = []IssueStatusForEnv{
+		{Key: "later", Name: "Later", Category: "backlog", Description: "Deferred on purpose"},
+		{Key: "rework", Name: "Rework", Category: "todo"},
+		{Key: "human_review", Name: "Human Review", Category: "in_review", Description: "Awaiting human acceptance"},
 	}
-	out := buildMetaSkillContent("claude", ctx)
+	out := BuildIssueStatusContextBlock(ctx)
 	if strings.Contains(out, builtInStatusLine) {
-		t.Errorf("catalog brief must replace the built-in seven-value enumeration")
+		t.Errorf("catalog status block must replace the built-in seven-value enumeration")
 	}
 	for _, want := range []string{
 		"- `multica issue status <id> <status>` — flip status. Available statuses by lifecycle category:\n",
@@ -68,21 +78,23 @@ func TestBriefStatusCatalogRendered(t *testing.T) {
 		"  - done category: `done` (built-in)\n",
 		"  - started category: `in_progress`, `in_review`, `blocked` (built-in), `human_review` (Human Review — Awaiting human acceptance)\n",
 		"  - closed category: `cancelled` (built-in)\n",
-		catalogBridgeBullet,
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("catalog brief missing %q\n---\n%s", want, out)
+			t.Errorf("catalog status block missing %q\n---\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "custom statuses not listed") || strings.Contains(out, "Custom statuses omitted") {
 		t.Errorf("no truncation disclosure may appear when nothing was omitted")
 	}
+	if brief := buildMetaSkillContent("claude", ctx); brief != buildMetaSkillContent("claude", base) {
+		t.Errorf("custom status catalog must not change the cached brief:\n%s", firstBriefDiff(buildMetaSkillContent("claude", base), brief))
+	}
 }
 
 // TestBriefStatusCatalogSanitizesAndDiscloses pins the two safety properties:
 // user-authored name/description cannot inject markdown structure into the
-// trusted brief, and a key that fails the code-token guard drops its entry
-// entirely instead of rendering mangled.
+// trusted status block, and a key that fails the code-token guard drops its
+// entry entirely instead of rendering mangled.
 func TestBriefStatusCatalogSanitizesAndDiscloses(t *testing.T) {
 	t.Parallel()
 	ctx := TaskContextForEnv{
@@ -93,14 +105,14 @@ func TestBriefStatusCatalogSanitizesAndDiscloses(t *testing.T) {
 		},
 		IssueStatusesOmitted: 4,
 	}
-	out := buildMetaSkillContent("claude", ctx)
+	out := BuildIssueStatusContextBlock(ctx)
 	for _, want := range []string{
 		`  - started category: ` + "`in_progress`, `in_review`, `blocked`" + ` (built-in), ` + "`qa`" + ` (QA \*bold\* # Heading — line1 line2 \[x\])` + "\n",
 		"  - unstarted category: `backlog`, `todo` (built-in)\n",
 		"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("catalog brief missing %q\n---\n%s", want, out)
+			t.Errorf("catalog status block missing %q\n---\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "Evil") || strings.Contains(out, "bad key") {
@@ -120,16 +132,22 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 	for i := range wire {
 		wire[i].Category = issuestatus.WireCategory(wire[i].Key, wire[i].Category)
 	}
+	renderNew := func(b *strings.Builder, ctx TaskContextForEnv) {
+		writeIssueStatusCatalog(b, IssueStatusContext{IssueStatuses: ctx.IssueStatuses})
+	}
+	legacy := func(b *strings.Builder, ctx TaskContextForEnv) {
+		writeLegacyIssueStatusCommand(b, ctx)
+	}
 	for _, tc := range []struct {
 		name      string
 		entries   []IssueStatusForEnv
 		render    func(*strings.Builder, TaskContextForEnv)
 		legacyRaw bool
 	}{
-		{"stored categories with old daemon reproduce omission", stored, writeLegacyIssueStatusCommand, true},
-		{"stored categories with new daemon", stored, writeIssueStatusCommand, false},
-		{"wire categories with old daemon", wire, writeLegacyIssueStatusCommand, false},
-		{"wire categories with new daemon", wire, writeIssueStatusCommand, false},
+		{"stored categories with old daemon reproduce omission", stored, legacy, true},
+		{"stored categories with new daemon", stored, renderNew, false},
+		{"wire categories with old daemon", wire, legacy, false},
+		{"wire categories with new daemon", wire, renderNew, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
@@ -147,8 +165,8 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 		})
 	}
 	var storedBrief, wireBrief strings.Builder
-	writeIssueStatusCommand(&storedBrief, TaskContextForEnv{IssueStatuses: stored})
-	writeIssueStatusCommand(&wireBrief, TaskContextForEnv{IssueStatuses: wire})
+	renderNew(&storedBrief, TaskContextForEnv{IssueStatuses: stored})
+	renderNew(&wireBrief, TaskContextForEnv{IssueStatuses: wire})
 	if storedBrief.String() != wireBrief.String() {
 		t.Errorf("wire mapping must preserve the new daemon's grouping and output")
 	}
@@ -156,7 +174,7 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 	// the three spellings not produced for customs by today's WireCategory.
 	for _, category := range legacyStatusCategoryOrder {
 		var b strings.Builder
-		writeIssueStatusCommand(&b, TaskContextForEnv{IssueStatuses: []IssueStatusForEnv{
+		renderNew(&b, TaskContextForEnv{IssueStatuses: []IssueStatusForEnv{
 			{Key: "custom", Name: "Custom", Category: category, Description: "Legacy payload"},
 		}})
 		if strings.Count(b.String(), "`custom` (Custom — Legacy payload)") != 1 {
@@ -176,7 +194,7 @@ func TestBriefStatusCatalogUnknownCategoriesDisclosed(t *testing.T) {
 		if !onlyUnknown {
 			entries = append(entries, IssueStatusForEnv{Key: "qa", Name: "QA *bold*\n# Heading", Category: "started", Description: "line1\nline2 [x]"})
 		}
-		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueStatuses: entries, IssueStatusesOmitted: 4})
+		out := BuildIssueStatusContextBlock(TaskContextForEnv{IssueStatuses: entries, IssueStatusesOmitted: 4})
 		for _, want := range []string{
 			"  - Custom statuses omitted due to unrecognized categories: 2.\n",
 			"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
@@ -216,10 +234,10 @@ func TestBriefClosedRulePicksByCategory(t *testing.T) {
 		"commands":   {IssueID: "issue-1", HasProjectWorkflow: true},
 		"status map": {IssueID: "issue-1", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true},
 	} {
-		out := buildMetaSkillContent("claude", ctx)
+		out := buildMetaSkillContent("claude", ctx) + BuildIssueStatusContextBlock(ctx)
 		for _, category := range []string{"unstarted", "started", "closed"} {
 			if strings.Contains(out, "`"+category+"`") {
-				t.Errorf("%s: brief renders category %q as a code token\n---\n%s", name, category, out)
+				t.Errorf("%s: brief/status block renders category %q as a code token\n---\n%s", name, category, out)
 			}
 		}
 	}

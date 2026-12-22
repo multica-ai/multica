@@ -62,6 +62,10 @@ func TestClient_IdentityHeaders_PostJSON(t *testing.T) {
 			// built-in in_progress / in_review rules to [Project workflow],
 			// rules this daemon's brief no longer states (MUL-8145).
 			protocol.DaemonCapabilityWorkflowStatusRulesV1,
+			// Without it the server appends the per-task squad briefing to
+			// Agent.Instructions, splitting the cached brief prefix across
+			// squad roles and issue workflow states (MUL-5377).
+			protocol.DaemonCapabilitySquadBriefingPerTurnV1,
 		} {
 			if !capabilities[want] {
 				t.Errorf("X-Client-Capabilities missing %q: %v", want, capabilities)

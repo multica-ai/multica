@@ -233,6 +233,11 @@ type Task struct {
 	// Empty or non-task-scoped values are fatal for writable agent tasks; the
 	// daemon must not fall back to its own token. See MUL-3292.
 	AuthToken string `json:"auth_token,omitempty"`
+	// SquadBriefing is the per-task squad protocol/roster/instructions a
+	// server that advertises per-turn delivery sends instead of appending it
+	// to Agent.Instructions. Older servers keep the old location and the
+	// daemon renders it inside the cached brief.
+	SquadBriefing string `json:"squad_briefing,omitempty"`
 }
 
 // ChatAttachmentMeta is the structured attachment metadata the daemon

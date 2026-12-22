@@ -3970,7 +3970,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						issue.AssigneeType.String == "squad" &&
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
 					briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
-					if strings.TrimSpace(resp.Agent.Instructions) == "" {
+					if requestHasClientCapability(r, protocol.DaemonCapabilitySquadBriefingPerTurnV1) {
+						resp.SquadBriefing = briefing
+					} else if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
 					} else {
 						resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + briefing
@@ -4005,7 +4007,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// leader already gets: roster, rules, its role, and how to hand off.
 			if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
 				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent); brief != "" {
-					if strings.TrimSpace(resp.Agent.Instructions) == "" {
+					if requestHasClientCapability(r, protocol.DaemonCapabilitySquadBriefingPerTurnV1) {
+						resp.SquadBriefing = brief
+					} else if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = brief
 					} else {
 						resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief

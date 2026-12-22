@@ -1589,8 +1589,8 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 		}
 	}
 
-	// Squad maintenance is squad-leader surface and is gated on that (MUL-5442):
-	// an agent leading no squad has no squad whose roles it could change.
+	// Squad maintenance is squad-leader surface and now travels in the
+	// per-turn Squad briefing block, so the cached brief never carries it.
 	if strings.Contains(s, "### Squad maintenance") {
 		t.Errorf("non-leader brief must not carry the squad maintenance block\n---\n%s", s)
 	}
@@ -1602,12 +1602,12 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read leader AGENTS.md: %v", err)
 	}
-	for _, want := range []string{
+	for _, bannedLeaderContent := range []string{
 		"### Squad maintenance",
 		"multica squad member set-role <squad-id>",
 	} {
-		if !strings.Contains(string(leader), want) {
-			t.Errorf("squad-leader AGENTS.md missing %q\n---\n%s", want, leader)
+		if strings.Contains(string(leader), bannedLeaderContent) {
+			t.Errorf("squad-leader AGENTS.md must not carry %q — it moved to the per-turn context\n---\n%s", bannedLeaderContent, leader)
 		}
 	}
 
@@ -5721,37 +5721,31 @@ func TestInjectRuntimeConfigSquadLeaderCommentTriggeredNoAction(t *testing.T) {
 	}
 	s := string(data)
 
-	// Both delivery imperatives — workflow step 4 and ## Output — must carry
-	// the carve-out, so that no later bullet can contradict the no_action exit
-	// (MUL-5442 #6493 review). They carry the EXCEPTION, not the rule: the
-	// rule itself is stated once, by the Squad Operating Protocol the server
-	// appends to Instructions, and both sites point there (MUL-6984).
+	// The brief carries one stable carve-out for every issue run: the per-turn
+	// Squad Operating Protocol, when present, states the no_action rule in
+	// full. Both delivery imperatives must carry the same exception so no
+	// later bullet can contradict the no_action exit (MUL-5442 #6493 review).
 	for _, want := range []string{
-		"unless your outcome is `no_action`",
-		"see the no_action rule in your Squad Operating Protocol",
-		"which your Squad Operating Protocol states in full",
+		"Unless your per-turn context defines a `no_action` outcome for this turn — that instruction overrides this step.",
+		"unless your per-turn context defines a `no_action` outcome for this turn; that instruction overrides this step.",
 	} {
 		if !strings.Contains(s, want) {
-			t.Errorf("squad leader comment-triggered CLAUDE.md missing %q", want)
+			t.Errorf("comment-triggered CLAUDE.md missing stable no_action carve-out %q", want)
 		}
 	}
-	// The unconditional ordinary-agent imperative must not coexist with the
-	// carve-out variant.
-	if strings.Contains(s, "**Post your final results as a comment — this step is mandatory**") {
-		t.Errorf("squad leader CLAUDE.md still carries the unconditional delivery step")
-	}
-	// And neither site may restate the rule's mechanics — that is what drifted
+	// Neither site may restate the rule's mechanics — that is what drifted
 	// when four copies of it existed.
 	for _, banned := range []string{
 		"DO NOT post a comment announcing no_action",
 		"you MUST exit without posting any comment",
 	} {
 		if strings.Contains(s, banned) {
-			t.Errorf("squad leader CLAUDE.md restates the protocol-owned no_action rule: %q", banned)
+			t.Errorf("CLAUDE.md restates the protocol-owned no_action rule: %q", banned)
 		}
 	}
 
-	// Non-squad-leader should NOT have the squad leader rule in comment-triggered path.
+	// The brief is identical for leader and non-leader runs; the per-task role
+	// lives in the per-turn context (MUL-5377).
 	dir2 := t.TempDir()
 	ctx2 := TaskContextForEnv{
 		IssueID:          "issue-1",
@@ -5765,9 +5759,8 @@ func TestInjectRuntimeConfigSquadLeaderCommentTriggeredNoAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read CLAUDE.md: %v", err)
 	}
-	s2 := string(data2)
-	if strings.Contains(s2, "unless your outcome is `no_action`") {
-		t.Errorf("non-squad-leader CLAUDE.md should NOT contain the leader no_action carve-out")
+	if string(data2) != s {
+		t.Errorf("leader and non-leader briefs must be byte-identical:\n%s", firstBriefDiff(string(data2), s))
 	}
 }
 

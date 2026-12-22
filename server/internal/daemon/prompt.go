@@ -151,6 +151,75 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+
+	// Issue status rules and squad context are per-issue / per-task variants
+	// that used to branch the cached brief. They travel here instead, and are
+	// omitted on a resumed session once this session has already seen the same
+	// bytes (MUL-5377).
+	statusBlock := buildIssueStatusContextBlock(task)
+	statusHash := hashNonEmptyContext(statusBlock)
+	switch {
+	case prior == nil:
+		b.WriteString(statusBlock)
+	case statusHash != prior.IssueStatusContractHash:
+		if statusBlock != "" {
+			b.WriteString(statusBlock)
+		} else {
+			b.WriteString("## Issue Status\n\nThis run has no issue status contract; ignore any earlier issue status rules.\n\n")
+		}
+	}
+	squadBlock := buildSquadBriefingBlock(task)
+	squadHash := hashNonEmptyContext(squadBlock)
+	switch {
+	case prior == nil:
+		b.WriteString(squadBlock)
+	case squadHash != prior.SquadBriefingHash:
+		if squadBlock != "" {
+			b.WriteString(squadBlock)
+		} else {
+			b.WriteString("## Squad Briefing\n\nThis run is no longer a squad task; ignore any earlier Squad Operating Protocol.\n\n")
+		}
+	}
+	return b.String()
+}
+
+// taskIsIssueRun reports whether this task is an issue-bound run (including
+// wakeup runs), the only kind with issue status rules and a squad briefing.
+func taskIsIssueRun(task Task) bool {
+	return task.IssueID != "" && task.ChatSessionID == "" && task.DocID == "" &&
+		task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
+}
+
+// buildIssueStatusContextBlock renders this issue's status contract for the
+// per-turn message. It is empty for non-issue task kinds.
+func buildIssueStatusContextBlock(task Task) string {
+	if !taskIsIssueRun(task) {
+		return ""
+	}
+	return execenv.BuildIssueStatusContextBlock(execenv.TaskContextForEnv{
+		HasProjectWorkflow:       taskHasProjectWorkflow(task),
+		ProjectWorkflowStatusMap: taskHasProjectWorkflow(task) && task.ProjectWorkflow.StatusMap,
+		IssueStatuses:            convertIssueStatusesForEnv(task.IssueStatuses),
+		IssueStatusesOmitted:     task.IssueStatusesOmitted,
+		ParkedStatusKeys:         task.ParkedStatusKeys,
+		IsSquadLeader:            taskIsSquadLeader(task),
+	})
+}
+
+// buildSquadBriefingBlock renders the per-task squad briefing and, for a leader
+// run, the squad-maintenance command. The server sends the briefing in its own
+// claim field for daemons that advertise per-turn delivery; older servers still
+// append it to Agent.Instructions, which keeps that copy in the brief.
+func buildSquadBriefingBlock(task Task) string {
+	var b strings.Builder
+	if briefing := strings.TrimSpace(task.SquadBriefing); briefing != "" {
+		b.WriteString(briefing)
+		b.WriteString("\n\n")
+	}
+	if taskIsSquadLeader(task) {
+		b.WriteString("### Squad maintenance\n")
+		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
+	}
 	return b.String()
 }
 

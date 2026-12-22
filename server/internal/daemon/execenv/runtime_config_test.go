@@ -68,7 +68,7 @@ func TestSubIssueCreationSectionPresentForIssueRuns(t *testing.T) {
 				// skill pointer; the skill side of the contract is asserted in
 				// internal/service (TestPlatformSkillCoversPlatformContracts).
 				"`--status todo` starts an agent-assigned child once everything it waits on",
-				"`--status backlog` parks it",
+				"a parked status holds a child for parent review",
 				"`--stage <N>` groups children into ordered stages",
 				"read `references/sub-issues.md` in the `multica-platform` skill",
 			} {
@@ -572,7 +572,7 @@ func TestIssueWorkflowHonorsAgentIdentity(t *testing.T) {
 func TestSquadLeaderIssueWorkflowKeepsParentInProgress(t *testing.T) {
 	t.Parallel()
 	const issueID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	out := buildMetaSkillContent("claude", TaskContextForEnv{
+	block := BuildIssueStatusContextBlock(TaskContextForEnv{
 		IssueID:       issueID,
 		IsSquadLeader: true,
 	})
@@ -581,12 +581,15 @@ func TestSquadLeaderIssueWorkflowKeepsParentInProgress(t *testing.T) {
 		"dispatching members is not delivery",
 		"a dispatch turn leaves the parent `in_progress`",
 		"where you confirm the overall goal is met",
-		// The shared no-write default still governs leader conversation turns.
-		"questions, discussion, and acknowledgements never touch status",
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("squad-leader issue brief missing %q\n---\n%s", want, out)
+		if !strings.Contains(block, want) {
+			t.Errorf("squad-leader status block missing %q\n---\n%s", want, block)
 		}
+	}
+	// The shared no-write default still governs leader conversation turns in
+	// the cached brief.
+	if brief := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: issueID, IsSquadLeader: true}); !strings.Contains(brief, "questions, discussion, and acknowledgements never touch status") {
+		t.Errorf("squad-leader brief lost the shared no-write default")
 	}
 }
 

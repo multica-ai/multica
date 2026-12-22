@@ -9,19 +9,24 @@ const deliveryBrief = "This project's workflow — Delivery\nYou are handling th
 
 // Project workflow block of the per-turn prompt (MUL-7420). The brief has no
 // workflow input at all; the block is appended after everything else, so the
-// prompt ahead of it is the same whatever the workflow says.
+// prompt ahead of it is the same whatever the workflow says. The issue status
+// block follows it and reflects the workflow, so only the shared prefix is fixed.
 func TestBuildPromptAppendsProjectWorkflowBlock(t *testing.T) {
 	base := Task{IssueID: "issue-1"}
 	plain := BuildPrompt(base, "claude")
+	plainPrefix := strings.TrimSuffix(plain, buildIssueStatusContextBlock(base))
 
 	task := base
 	task.ProjectWorkflow = &ProjectWorkflowData{Brief: deliveryBrief}
 	out := BuildPrompt(task, "claude")
-	if !strings.HasPrefix(out, plain) {
+	if !strings.HasPrefix(out, plainPrefix) {
 		t.Fatalf("the workflow block must be appended, not change the prompt ahead of it:\n%s", out)
 	}
 	if !strings.Contains(out, "[Project workflow]\n"+deliveryBrief) {
 		t.Fatalf("prompt is missing the workflow brief:\n%s", out)
+	}
+	if wf, status := strings.Index(out, "[Project workflow]"), strings.Index(out, "## Issue Status"); wf < 0 || status < 0 || wf > status {
+		t.Fatalf("workflow block must precede its issue status block (workflow=%d status=%d):\n%s", wf, status, out)
 	}
 }
 

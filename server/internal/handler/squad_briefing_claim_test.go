@@ -155,6 +155,42 @@ func TestClaim_LeaderTaskFromCommentMention_InjectsBriefing(t *testing.T) {
 	}
 }
 
+// A daemon that advertises per-turn squad delivery gets the briefing in its own
+// claim field instead of Agent.Instructions, so the cached runtime brief stays
+// byte-identical across squad roles and issue workflow states (MUL-5377).
+func TestClaim_SquadBriefingPerTurnCapability_KeepsInstructionsClean(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	fx := newSquadBriefingClaimFixture(t, ctx, "Briefing per turn")
+	want := enqueueClaimTask(t, ctx, fx, true /*isLeader*/, true /*withSquadID*/)
+
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/tasks/claim", nil)
+	req = withURLParam(req, "runtimeId", fx.RuntimeID)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilitySquadBriefingPerTurnV1)
+	w := httptest.NewRecorder()
+	testHandler.ClaimTaskByRuntime(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ClaimTaskByRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode claim response: %v", err)
+	}
+	if resp.Task == nil || resp.Task.ID != want {
+		t.Fatalf("claimed task = %+v, want id %q: %s", resp.Task, want, w.Body.String())
+	}
+	if !strings.Contains(resp.Task.SquadBriefing, "## Squad Operating Protocol") || !strings.Contains(resp.Task.SquadBriefing, "## Squad Roster") {
+		t.Fatalf("expected squad briefing in the per-turn field, got:\n%s", resp.Task.SquadBriefing)
+	}
+	if resp.Task.Agent != nil && (strings.Contains(resp.Task.Agent.Instructions, "## Squad Operating Protocol") || strings.Contains(resp.Task.Agent.Instructions, "## Squad Roster")) {
+		t.Fatalf("per-turn-capable daemon must not receive the briefing in Agent.Instructions:\n%s", resp.Task.Agent.Instructions)
+	}
+}
+
 func TestClaim_LeaderTaskWithMovedStepLeavesStatusUnchanged(t *testing.T) {
 	seedTestCatalog(t)
 	for _, bound := range []string{"waiting_for_merge", "in_progress", ""} {

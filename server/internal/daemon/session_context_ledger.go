@@ -31,7 +31,12 @@ type sessionContextSnapshot struct {
 	GitIdentityHash   string
 	ConnectedAppsHash string
 	ConnectedApps     []runtimeapps.ConnectedApp
-	UpdatedAt         time.Time
+	// IssueStatusContractHash and SquadBriefingHash cover the per-turn blocks
+	// moved out of the cached runtime brief so unchanged follow-up turns omit
+	// them while a workflow/role change still emits the new contract.
+	IssueStatusContractHash string
+	SquadBriefingHash       string
+	UpdatedAt               time.Time
 }
 
 func hashNonEmptyContext(s string) string {
@@ -117,10 +122,12 @@ func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthM
 		mode,
 	)
 	return sessionContextSnapshot{
-		OnBehalfOfHash:    hashNonEmptyContext(onBehalfOf),
-		GitIdentityHash:   hashNonEmptyContext(gitIdentity),
-		ConnectedAppsHash: canonicalConnectedAppsHash(task.ConnectedApps),
-		ConnectedApps:     slices.Clone(task.ConnectedApps),
+		OnBehalfOfHash:          hashNonEmptyContext(onBehalfOf),
+		GitIdentityHash:         hashNonEmptyContext(gitIdentity),
+		ConnectedAppsHash:       canonicalConnectedAppsHash(task.ConnectedApps),
+		ConnectedApps:           slices.Clone(task.ConnectedApps),
+		IssueStatusContractHash: hashNonEmptyContext(buildIssueStatusContextBlock(task)),
+		SquadBriefingHash:       hashNonEmptyContext(buildSquadBriefingBlock(task)),
 	}
 }
 
