@@ -81,6 +81,8 @@ export interface V1WorkspaceSidebarPrefs {
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
   issuesCollapsed: boolean;
+  /** Whether the Multica 1.0 Inbox Working shelf is manually collapsed. */
+  inboxWorkingCollapsed: boolean;
   /** Whether the top-level Docs utility link is shown beneath Inbox. */
   showDocs: boolean;
   /** Whether the top-level Automation utility link is shown beneath Inbox. */
@@ -100,6 +102,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   agentsCollapsed: false,
   projectsCollapsed: false,
   issuesCollapsed: false,
+  inboxWorkingCollapsed: false,
   showDocs: true,
   showAutomation: true,
   hiddenSections: [],
@@ -186,6 +189,7 @@ export function normalizeV1SidebarPrefs(
     agentsCollapsed: raw.agentsCollapsed ?? false,
     projectsCollapsed: raw.projectsCollapsed ?? false,
     issuesCollapsed: raw.issuesCollapsed ?? false,
+    inboxWorkingCollapsed: raw.inboxWorkingCollapsed ?? false,
     showDocs: raw.showDocs ?? true,
     showAutomation: raw.showAutomation ?? true,
     hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
@@ -206,6 +210,7 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     agentsCollapsed: parsed.agentsCollapsed,
     projectsCollapsed: parsed.projectsCollapsed,
     issuesCollapsed: parsed.issuesCollapsed,
+    inboxWorkingCollapsed: parsed.inboxWorkingCollapsed,
     showDocs: parsed.showDocs,
     showAutomation: parsed.showAutomation,
     hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
@@ -223,6 +228,7 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     agentsCollapsed: prefs.agentsCollapsed,
     projectsCollapsed: prefs.projectsCollapsed,
     issuesCollapsed: prefs.issuesCollapsed,
+    inboxWorkingCollapsed: prefs.inboxWorkingCollapsed,
     showDocs: prefs.showDocs,
     showAutomation: prefs.showAutomation,
     hiddenSections: prefs.hiddenSections,
@@ -349,6 +355,13 @@ export function computeSectionCollapsed(
   return { ...prev, issuesCollapsed: collapsed };
 }
 
+export function computeSetInboxWorkingCollapsed(
+  prev: V1WorkspaceSidebarPrefs,
+  collapsed: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingCollapsed: collapsed };
+}
+
 export function computeSetTopItemVisible(
   prev: V1WorkspaceSidebarPrefs,
   item: V1TopGlobalItemKey,
@@ -402,15 +415,11 @@ export function computeResetSidebarLayout(
 interface V1SidebarState {
   /** Session-only return target for "Back to workspace" from Settings. */
   lastWorkspacePath: Record<string, string>;
-  /** Per-workspace collapse toggle for the Multica 1.0 Inbox Working shelf. */
-  inboxWorkingCollapsed: Record<string, boolean>;
   rememberWorkspacePath: (wsId: string, path: string) => void;
-  setInboxWorkingCollapsed: (wsId: string, collapsed: boolean) => void;
 }
 
 export const useV1SidebarStore = create<V1SidebarState>()((set) => ({
   lastWorkspacePath: {},
-  inboxWorkingCollapsed: {},
   rememberWorkspacePath: (wsId, path) =>
     set((state) => {
       if (state.lastWorkspacePath[wsId] === path) return state;
@@ -418,16 +427,6 @@ export const useV1SidebarStore = create<V1SidebarState>()((set) => ({
         lastWorkspacePath: {
           ...state.lastWorkspacePath,
           [wsId]: path,
-        },
-      };
-    }),
-  setInboxWorkingCollapsed: (wsId, collapsed) =>
-    set((state) => {
-      if ((state.inboxWorkingCollapsed[wsId] ?? false) === collapsed) return state;
-      return {
-        inboxWorkingCollapsed: {
-          ...state.inboxWorkingCollapsed,
-          [wsId]: collapsed,
         },
       };
     }),

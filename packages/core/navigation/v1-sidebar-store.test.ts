@@ -14,6 +14,7 @@ import {
   computeReorderProjects,
   computeReorderSections,
   computeResetSidebarLayout,
+  computeSetInboxWorkingCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   isV1IssuesPath,
@@ -24,7 +25,6 @@ import {
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
-  useV1SidebarStore,
   v1SidebarPrefsFromDoc,
   v1SidebarPrefsToDoc,
 } from "./v1-sidebar-store";
@@ -139,12 +139,11 @@ describe("v1-sidebar-store route helpers", () => {
     expect(isV1IssuesPath("/acme/projects", p)).toBe(false);
   });
 
-  it("tracks per-workspace collapse toggle for the inbox working shelf", () => {
-    const store = useV1SidebarStore.getState();
-    store.setInboxWorkingCollapsed("ws-toggle", true);
-    expect(useV1SidebarStore.getState().inboxWorkingCollapsed["ws-toggle"]).toBe(true);
-    store.setInboxWorkingCollapsed("ws-toggle", false);
-    expect(useV1SidebarStore.getState().inboxWorkingCollapsed["ws-toggle"]).toBe(false);
+  it("toggles per-workspace collapse state for the inbox working shelf", () => {
+    const collapsed = computeSetInboxWorkingCollapsed(DEFAULT_V1_SIDEBAR_PREFS, true);
+    expect(collapsed.inboxWorkingCollapsed).toBe(true);
+    const expanded = computeSetInboxWorkingCollapsed(collapsed, false);
+    expect(expanded.inboxWorkingCollapsed).toBe(false);
   });
 });
 
@@ -364,6 +363,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       agentsCollapsed: false,
       projectsCollapsed: true,
       issuesCollapsed: true,
+      inboxWorkingCollapsed: true,
       showDocs: false,
       showAutomation: false,
       hiddenSections: ["pinned" as const, "issues" as const],
@@ -376,6 +376,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       pinnedAgentKeys: ["agent:a-1", "bogus", 123],
       dismissedAgents: { "agent:a-2": 42, "bad-key": 100, "agent:nan": "nope" },
       issuesCollapsed: "not-a-bool",
+      inboxWorkingCollapsed: "yes",
       showDocs: "yes",
       hiddenSections: ["agents", "unknown", 42],
       sectionOrder: ["issues", "issues", "bogus"],
@@ -383,6 +384,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.pinnedAgentKeys).toEqual(["agent:a-1"]);
     expect(resilient.dismissedAgents).toEqual({ "agent:a-2": 42 });
     expect(resilient.issuesCollapsed).toBe(false);
+    expect(resilient.inboxWorkingCollapsed).toBe(false);
     expect(resilient.showDocs).toBe(true);
     expect(resilient.showAutomation).toBe(true);
     expect(resilient.hiddenSections).toEqual(["agents"]);

@@ -14,6 +14,7 @@ export {
   computeReorderSections,
   computeResetSidebarLayout,
   computeSectionCollapsed,
+  computeSetInboxWorkingCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   getV1SessionMessageTimestamp,

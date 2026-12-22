@@ -948,6 +948,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   agentsCollapsed: z.boolean().optional().catch(undefined),
   projectsCollapsed: z.boolean().optional().catch(undefined),
   issuesCollapsed: z.boolean().optional().catch(undefined),
+  inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
   showDocs: z.boolean().optional().catch(undefined),
   showAutomation: z.boolean().optional().catch(undefined),
   hiddenSections: z

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useAuthStore } from "../auth";
 import {
   issueViewPreferenceOptions,
   useUpdateIssueViewPreference,
@@ -18,6 +17,7 @@ import {
   computeReorderSections,
   computeResetSidebarLayout,
   computeSectionCollapsed,
+  computeSetInboxWorkingCollapsed,
   computeSetSectionVisible,
   computeSetTopItemVisible,
   v1SidebarPrefsFromDoc,
@@ -55,35 +55,42 @@ export function useV1SidebarPrefs(wsId: string): V1WorkspaceSidebarPrefs & { loa
  * failure + real-time WebSocket sync via `issue_view_preference:changed`).
  */
 export function useV1SidebarActions(wsId: string) {
-  const userId = useAuthStore((s) => s.user?.id ?? null);
-  const { loaded, ...prefs } = useV1SidebarPrefs(wsId);
+  const { data, isSuccess: loaded, dataUpdatedAt } = useQuery({
+    ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+    retry: false,
+  });
+  const saved = data?.updated_at ? data.prefs : null;
+  const prefs = useMemo(
+    () => (saved ? v1SidebarPrefsFromDoc(saved) : DEFAULT_V1_SIDEBAR_PREFS),
+    [saved],
+  );
   const saveRemote = useUpdateIssueViewPreference(wsId, V1_SIDEBAR_PREFS_SCOPE);
 
-  // Tracks the latest pending optimistic document within the active (wsId, userId)
-  // session so back-to-back clicks before React Query flushes compose cleanly
-  // without ever bleeding across accounts or workspaces.
+  // Tracks the latest pending optimistic document within the active query
+  // generation so back-to-back clicks before React Query flushes compose
+  // cleanly and automatically reset on query cache clear / account switch.
   const latestRef = useRef<{
     wsId: string;
-    userId: string | null;
+    dataUpdatedAt: number;
     prefs: V1WorkspaceSidebarPrefs;
-  }>({ wsId, userId, prefs });
+  }>({ wsId, dataUpdatedAt, prefs });
 
   useEffect(() => {
-    latestRef.current = { wsId, userId, prefs };
-  }, [wsId, userId, prefs]);
+    latestRef.current = { wsId, dataUpdatedAt, prefs };
+  }, [wsId, dataUpdatedAt, prefs]);
 
   const commit = useCallback(
     (updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs) => {
       if (!wsId || !loaded) return;
       const base =
-        latestRef.current.wsId === wsId && latestRef.current.userId === userId
+        latestRef.current.wsId === wsId && latestRef.current.dataUpdatedAt === dataUpdatedAt
           ? latestRef.current.prefs
           : prefs;
       const next = updater(base);
-      latestRef.current = { wsId, userId, prefs: next };
+      latestRef.current = { wsId, dataUpdatedAt, prefs: next };
       saveRemote(v1SidebarPrefsToDoc(next));
     },
-    [wsId, userId, loaded, prefs, saveRemote],
+    [wsId, loaded, dataUpdatedAt, prefs, saveRemote],
   );
 
   return useMemo(
@@ -102,6 +109,8 @@ export function useV1SidebarActions(wsId: string) {
         commit((prev) => computeReorderProjects(prev, orderedIds)),
       setSectionCollapsed: (section: "agents" | "projects" | "issues", collapsed: boolean) =>
         commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
+      setInboxWorkingCollapsed: (collapsed: boolean) =>
+        commit((prev) => computeSetInboxWorkingCollapsed(prev, collapsed)),
       setTopItemVisible: (item: V1TopGlobalItemKey, visible: boolean) =>
         commit((prev) => computeSetTopItemVisible(prev, item, visible)),
       setSectionVisible: (section: V1SidebarSectionKey, visible: boolean) =>

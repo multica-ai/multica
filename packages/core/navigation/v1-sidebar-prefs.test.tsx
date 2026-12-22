@@ -129,4 +129,41 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     expect(mockState.puts[1]?.prefs.showDocs).toBe(false);
     expect(mockState.puts[1]?.prefs.showAutomation).toBe(false);
   });
+
+  it("persists inboxWorkingCollapsed across refresh for User A and isolates it from User B on the same workspace", async () => {
+    const qcA1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA1 = renderHook(
+      () => ({
+        prefs: useV1SidebarPrefs("ws-1"),
+        actions: useV1SidebarActions("ws-1"),
+      }),
+      { wrapper: makeWrapper(qcA1) },
+    );
+    await waitFor(() => expect(hookA1.result.current.prefs.loaded).toBe(true));
+    expect(hookA1.result.current.prefs.inboxWorkingCollapsed).toBe(false);
+
+    // User A manually collapses the Inbox Working shelf
+    await act(async () => {
+      hookA1.result.current.actions.setInboxWorkingCollapsed(true);
+    });
+    await waitFor(() => expect(mockState.puts).toHaveLength(1));
+    expect(mockState.puts[0]?.prefs.inboxWorkingCollapsed).toBe(true);
+
+    // Full page refresh for User A (unmount + brand-new QueryClient) restores collapsed state
+    hookA1.unmount();
+    qcA1.clear();
+    const qcA2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookA2 = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcA2) });
+    await waitFor(() => expect(hookA2.result.current.loaded).toBe(true));
+    expect(hookA2.result.current.inboxWorkingCollapsed).toBe(true);
+    hookA2.unmount();
+    qcA2.clear();
+
+    // User B signs in on the same device & workspace with no saved prefs -> defaults expanded (false)
+    mockState.userId = "user-b";
+    const qcB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const hookB = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcB) });
+    await waitFor(() => expect(hookB.result.current.loaded).toBe(true));
+    expect(hookB.result.current.inboxWorkingCollapsed).toBe(false);
+  });
 });

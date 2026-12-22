@@ -20,7 +20,7 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useV1SidebarStore } from "@multica/core/navigation";
+import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
 import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
@@ -176,10 +176,8 @@ export function V1InboxSplitList({
   workingOnlyFilter?: boolean;
 }) {
   const { t } = useT("inbox");
-  const persistedCollapsed = useV1SidebarStore(
-    (s) => s.inboxWorkingCollapsed[wsId] ?? false,
-  );
-  const setInboxWorkingCollapsed = useV1SidebarStore((s) => s.setInboxWorkingCollapsed);
+  const { inboxWorkingCollapsed: persistedCollapsed } = useV1SidebarPrefs(wsId);
+  const { setInboxWorkingCollapsed } = useV1SidebarActions(wsId);
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const needsMeVirtuosoRef = useRef<VirtuosoHandle>(null);
@@ -240,9 +238,9 @@ export function V1InboxSplitList({
     (nextOpen: boolean) => {
       setAutoExpandedForKey(null);
       setAutoExpandedForFilter(false);
-      setInboxWorkingCollapsed(wsId, !nextOpen);
+      setInboxWorkingCollapsed(!nextOpen);
     },
-    [wsId, setInboxWorkingCollapsed],
+    [setInboxWorkingCollapsed],
   );
 
   const focusSplitList = useCallback(() => {
