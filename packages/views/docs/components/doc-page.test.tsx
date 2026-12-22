@@ -535,3 +535,26 @@ it("repaints the draft highlight when moving selection between identical words i
     Object.defineProperty(globalThis, "CSS", { value: origCss, configurable: true });
   }
 });
+
+it("renders the doc title as an auto-wrapping textarea that strips pasted newlines and blurs on Enter", async () => {
+  collabState.value = { mode: "solo" };
+  mount("Steps");
+
+  const title = (await screen.findByRole("textbox", { name: "Title" })) as HTMLTextAreaElement;
+  expect(title.tagName).toBe("TEXTAREA");
+  expect(title.maxLength).toBe(300);
+  expect(title.value).toBe(doc.title);
+
+  // Pasted multi-line text is flattened to a single paragraph.
+  fireEvent.change(title, { target: { value: "Line 1\n\nLine 2" } });
+  expect(title.value).toBe("Line 1 Line 2");
+  expect(title.parentElement?.getAttribute("data-replicated-value")).toBe("Line 1 Line 2");
+
+  // Enter while composing (IME) must not blur; plain Enter blurs without inserting a newline.
+  title.focus();
+  fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+  expect(document.activeElement).toBe(title);
+
+  fireEvent.keyDown(title, { key: "Enter" });
+  expect(document.activeElement).not.toBe(title);
+});

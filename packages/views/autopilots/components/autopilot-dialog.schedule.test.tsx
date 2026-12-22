@@ -14,6 +14,7 @@ import { renderWithI18n } from "../../test/i18n";
 // configured". The panel now states what is true (no schedule) and asks for the
 // schedule to be added explicitly; adding one writes it, default or not.
 
+const mockCreateAutopilot = vi.hoisted(() => vi.fn());
 const mockUpdateAutopilot = vi.hoisted(() => vi.fn());
 const mockCreateTrigger = vi.hoisted(() => vi.fn());
 const mockUpdateTrigger = vi.hoisted(() => vi.fn());
@@ -56,7 +57,7 @@ vi.mock("@multica/core/autopilots/queries", () => ({
 }));
 
 vi.mock("@multica/core/autopilots/mutations", () => ({
-  useCreateAutopilot: () => ({ mutateAsync: vi.fn() }),
+  useCreateAutopilot: () => ({ mutateAsync: mockCreateAutopilot }),
   useCreateAutopilotTrigger: () => ({ mutateAsync: mockCreateTrigger }),
   useUpdateAutopilot: () => ({ mutateAsync: mockUpdateAutopilot }),
   useUpdateAutopilotTrigger: () => ({ mutateAsync: mockUpdateTrigger }),
@@ -394,5 +395,84 @@ describe("AutopilotDialog webhook section", () => {
     // Other fields still save; the webhooks are left to their rows.
     await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledTimes(1));
     expect(mockUpdateTrigger).not.toHaveBeenCalled();
+  });
+});
+
+describe("AutopilotDialog required-field feedback", () => {
+  function renderCreateDialog() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AutopilotDialog mode="create" open onOpenChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+  }
+
+  const createButton = () => screen.getByRole("button", { name: "Create autopilot" });
+  const assigneeTrigger = () => screen.getByRole("button", { name: /Select agent or squad/ });
+
+  beforeEach(() => {
+    mockCreateAutopilot.mockReset();
+    mockCreateTrigger.mockReset();
+  });
+
+  it("leaves the create button fully live while required fields are empty", () => {
+    renderCreateDialog();
+    expect(createButton()).not.toBeDisabled();
+    expect(createButton()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("names the missing title on a blocked submit instead of doing nothing", async () => {
+    const user = userEvent.setup();
+    renderCreateDialog();
+
+    expect(screen.queryByText("Enter a name for this autopilot.")).not.toBeInTheDocument();
+    await user.click(createButton());
+
+    expect(await screen.findByText("Enter a name for this autopilot.")).toBeInTheDocument();
+    expect(mockCreateAutopilot).not.toHaveBeenCalled();
+  });
+
+  it("names the missing assignee once the title is filled, and marks the picker invalid", async () => {
+    const user = userEvent.setup();
+    renderCreateDialog();
+
+    await user.type(screen.getByLabelText("title"), "Daily digest");
+    await user.click(createButton());
+
+    expect(
+      await screen.findByText("Choose the agent or squad that will run this autopilot."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Enter a name for this autopilot.")).not.toBeInTheDocument();
+    expect(assigneeTrigger()).toHaveAttribute("aria-invalid", "true");
+    expect(mockCreateAutopilot).not.toHaveBeenCalled();
+  });
+
+  it("clears the assignee error and submits once an agent is picked", async () => {
+    const user = userEvent.setup();
+    mockCreateAutopilot.mockResolvedValue({ id: "ap-1" });
+    mockCreateTrigger.mockResolvedValue({ id: "tr-1" });
+    renderCreateDialog();
+
+    await user.type(screen.getByLabelText("title"), "Daily digest");
+    await user.click(createButton());
+    await screen.findByText("Choose the agent or squad that will run this autopilot.");
+
+    await user.click(assigneeTrigger());
+    await user.click(await screen.findByRole("button", { name: /Scout/ }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Choose the agent or squad that will run this autopilot."),
+      ).not.toBeInTheDocument();
+    });
+
+    await user.click(createButton());
+    await waitFor(() => expect(mockCreateAutopilot).toHaveBeenCalledTimes(1));
+    expect(mockCreateAutopilot.mock.calls[0]?.[0]).toMatchObject({
+      title: "Daily digest",
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+    });
   });
 });

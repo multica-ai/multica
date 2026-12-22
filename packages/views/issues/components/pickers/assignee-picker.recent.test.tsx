@@ -1,7 +1,7 @@
 // The assignee picker's Recent group and per-group order: ranked from this
 // user's local pick queue (core's assignee-picks-store), fed by manual picks.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enIssues from "../../../locales/en/issues.json";
@@ -255,5 +255,78 @@ describe("AssigneePicker pick recording", () => {
     await user.click(await screen.findByText("Builder"));
     expect(onUpdate).toHaveBeenCalledWith({ assignee_type: "agent", assignee_id: "agent-1" });
     expect(queue()).toEqual([]);
+  });
+});
+
+describe("AssigneePicker search keyboard defaults", () => {
+  const SEARCH_PLACEHOLDER = "Assign to...";
+
+  beforeEach(() => {
+    useAssigneePicksStore.setState({ byScope: {} });
+  });
+
+  it("assigns the first match on Enter instead of unassigning", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    renderPicker(onUpdate);
+
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "grace");
+    await user.keyboard("{Enter}");
+
+    expect(onUpdate).toHaveBeenCalledWith({
+      assignee_type: "member",
+      assignee_id: "user-2",
+    });
+  });
+
+  it("leaves Enter inert when the query matches nobody", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    renderPicker(onUpdate);
+
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "zzzznomatch");
+    await user.keyboard("{Enter}");
+
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("mounts MenuHighlight and keeps pointer hover, arrow navigation, and Enter aligned on the same row", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    renderPicker(onUpdate);
+
+    const input = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
+    const pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']");
+    expect(pill).not.toBeNull();
+
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>("button[data-picker-item]"));
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    const firstRow = rows[0]!;
+    const secondRow = rows[1]!;
+
+    fireEvent.pointerMove(firstRow, { clientX: 20, clientY: 40 });
+    expect(firstRow).toHaveAttribute("data-highlighted");
+    expect(secondRow).not.toHaveAttribute("data-highlighted");
+
+    input.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(secondRow).toHaveAttribute("data-highlighted");
+    expect(firstRow).not.toHaveAttribute("data-highlighted");
+
+    const expectedName = secondRow.textContent ?? "";
+    await user.keyboard("{Enter}");
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    if (expectedName.includes("Grace")) {
+      expect(onUpdate).toHaveBeenCalledWith({ assignee_type: "member", assignee_id: "user-2" });
+    } else if (expectedName.includes("Ada")) {
+      expect(onUpdate).toHaveBeenCalledWith({ assignee_type: "member", assignee_id: "user-1" });
+    } else if (expectedName.includes("Builder")) {
+      expect(onUpdate).toHaveBeenCalledWith({ assignee_type: "agent", assignee_id: "agent-1" });
+    } else {
+      expect(onUpdate).toHaveBeenCalledWith({ assignee_type: "squad", assignee_id: "squad-1" });
+    }
   });
 });

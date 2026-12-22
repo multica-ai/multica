@@ -267,3 +267,103 @@ describe("GlobalShortcuts sequences", () => {
     expect(screen.queryByRole("status", { name: "G …" })).not.toBeInTheDocument();
   });
 });
+
+describe("GlobalShortcuts history navigation", () => {
+  function makeHistoryAdapter(overrides: Partial<NavigationAdapter> = {}): NavigationAdapter {
+    return {
+      push: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      forward: vi.fn(),
+      pathname: "/w/issues",
+      searchParams: new URLSearchParams(),
+      hash: "",
+      getShareableUrl: (path) => path,
+      ...overrides,
+    };
+  }
+
+  function pressBracket(key: "[" | "]", target?: EventTarget) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    (target ?? document).dispatchEvent(event);
+    return event;
+  }
+
+  beforeEach(() => {
+    configureShortcutPlatform("macos");
+  });
+
+  afterEach(() => {
+    cleanup();
+    configureShortcutPlatform(null);
+  });
+
+  it("steps back through history on Mod+[", () => {
+    const histAdapter = makeHistoryAdapter();
+    const { unmount } = render(
+      <NavigationProvider value={histAdapter}>
+        <GlobalShortcuts />
+      </NavigationProvider>,
+    );
+
+    const event = pressBracket("[");
+
+    expect(histAdapter.back).toHaveBeenCalledTimes(1);
+    expect(histAdapter.forward).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    unmount();
+  });
+
+  it("steps forward through history on Mod+]", () => {
+    const histAdapter = makeHistoryAdapter();
+    const { unmount } = render(
+      <NavigationProvider value={histAdapter}>
+        <GlobalShortcuts />
+      </NavigationProvider>,
+    );
+
+    const event = pressBracket("]");
+
+    expect(histAdapter.forward).toHaveBeenCalledTimes(1);
+    expect(histAdapter.back).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    unmount();
+  });
+
+  it("stays a no-op on an adapter without a forward stack", () => {
+    const histAdapter = makeHistoryAdapter({ forward: undefined });
+    const { unmount } = render(
+      <NavigationProvider value={histAdapter}>
+        <GlobalShortcuts />
+      </NavigationProvider>,
+    );
+
+    expect(() => pressBracket("]")).not.toThrow();
+    expect(histAdapter.back).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("ignores the chord while focus is inside an editable field", () => {
+    const histAdapter = makeHistoryAdapter();
+    const { unmount } = render(
+      <NavigationProvider value={histAdapter}>
+        <GlobalShortcuts />
+      </NavigationProvider>,
+    );
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+
+    pressBracket("[", input);
+
+    expect(histAdapter.back).not.toHaveBeenCalled();
+    input.remove();
+    unmount();
+  });
+});

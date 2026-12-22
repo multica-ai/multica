@@ -350,3 +350,38 @@ it("omits the header New button and exposes New doc / New folder menus on each s
     }),
   );
 });
+
+it.each([
+  ["member", "Mine", true],
+  ["member", "By my agent", true],
+  ["member", "Theirs", false],
+  ["admin", "Theirs", true],
+  ["owner", "Theirs", true],
+])("role=%s on %s offers delete=%s", (role, title, expected) => {
+  const deleteQc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  deleteQc.setQueryData(docKeys.tree("ws"), {
+    folders: [],
+    docs: [
+      doc("mine", "Mine", null, { createdByType: "member", createdById: "me" }),
+      doc("agent", "By my agent", null, { createdByType: "agent", createdById: "my-agent" }),
+      doc("theirs", "Theirs", null, { createdByType: "member", createdById: "someone" }),
+    ],
+  });
+  deleteQc.setQueryData(workspaceKeys.agents("ws"), [{ id: "my-agent", owner_id: "me" }]);
+  deleteQc.setQueryData(workspaceKeys.members("ws"), [{ user_id: "me", role }]);
+
+  render(
+    <QueryClientProvider client={deleteQc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocTree />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.pointerDown(screen.getByRole("button", { name: `More actions for ${title}` }), { button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: `More actions for ${title}` }));
+  const shown = screen.queryByRole("menuitem", { name: "Delete" }) !== null;
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  deleteQc.clear();
+  expect(shown).toBe(expected);
+});
