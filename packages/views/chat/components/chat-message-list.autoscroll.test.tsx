@@ -1211,4 +1211,138 @@ describe("ChatMessageList auto-scroll", () => {
     })));
     landsInstantly("enter-reduced-system");
   });
+
+  // MUL-11937: quoting an assistant message while a new agent answer streams
+  // or arrives must never yank the viewport to the bottom.
+  it("pauses auto-follow during active quotation and stays parked if new output arrived", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [taskMsg(0, "Streaming...")]);
+    const renderWithQuoting = (isQuoting: boolean, sendScrollNonce = 0) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            active
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability={undefined}
+            sendScrollNonce={sendScrollNonce}
+            annotations={{
+              cardRef: vi.fn(),
+              captureProps: {
+                "data-annotation-thread": "chat:sess-1",
+                onPointerDown: vi.fn(),
+                onPointerUp: vi.fn(),
+                onKeyUp: vi.fn(),
+                onKeyDown: vi.fn(),
+              },
+              popup: <></>,
+              revealSourceRef: { current: null },
+              isQuoting,
+            }}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+
+    const view = render(renderWithQuoting(false));
+    const el = view.container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    const sc = scroller(el, 2000);
+    const followsAtBottom = () =>
+      view.container
+        .querySelector("[data-follow-at-bottom]")
+        ?.getAttribute("data-follow-at-bottom");
+
+    expect(followsAtBottom()).toBe("auto");
+
+    // User opens quotation ("Add to reply" or AnnotationComposer) while at bottom.
+    view.rerender(renderWithQuoting(true));
+    expect(followsAtBottom()).toBe("false");
+
+    const parked = sc.scrollTop;
+    const pinsBefore = sc.pinCalls().length;
+    sc.grow(240);
+    expect(sc.scrollTop).toBe(parked);
+    expect(sc.pinCalls().length).toBe(pinsBefore);
+
+    // After saving/closing quotation, viewport stays parked because new output
+    // grew below the fold while quoting.
+    view.rerender(renderWithQuoting(false));
+    expect(followsAtBottom()).toBe("false");
+    sc.grow(180);
+    expect(sc.scrollTop).toBe(parked);
+    expect(sc.pinCalls().length).toBe(pinsBefore);
+
+    // Sending a reply directly re-engages and scrolls to the live end.
+    view.rerender(renderWithQuoting(true, 1));
+    expect(sc.distanceFromBottom()).toBe(0);
+    view.rerender(renderWithQuoting(false, 1));
+    expect(followsAtBottom()).toBe("auto");
+  });
+
+  it("keeps auto-follow engaged after quotation closes when no new output arrived", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [taskMsg(0, "Streaming...")]);
+    const renderWithQuoting = (isQuoting: boolean) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            active
+            messages={[]}
+            pendingTask={{ task_id: TASK_ID, status: "running" }}
+            availability={undefined}
+            annotations={{
+              cardRef: vi.fn(),
+              captureProps: {
+                "data-annotation-thread": "chat:sess-1",
+                onPointerDown: vi.fn(),
+                onPointerUp: vi.fn(),
+                onKeyUp: vi.fn(),
+                onKeyDown: vi.fn(),
+              },
+              popup: <></>,
+              revealSourceRef: { current: null },
+              isQuoting,
+            }}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+
+    const view = render(renderWithQuoting(false));
+    const el = view.container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    const sc = scroller(el, 2000);
+
+    view.rerender(renderWithQuoting(true));
+    view.rerender(renderWithQuoting(false));
+    sc.grow(180);
+    expect(sc.distanceFromBottom()).toBe(0);
+  });
+
+  it("does not yank the viewport while a non-collapsed text selection is active inside the list", () => {
+    const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
+    const textNode = document.createTextNode("Quoted assistant sentence");
+    const wrapper = document.createElement("p");
+    wrapper.appendChild(textNode);
+    scroll.el.appendChild(wrapper);
+
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 16);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    try {
+      const parked = scroll.scrollTop;
+      const pinsBefore = scroll.pinCalls().length;
+      streamChunk(1);
+      scroll.grow(240);
+
+      expect(scroll.scrollTop).toBe(parked);
+      expect(scroll.pinCalls().length).toBe(pinsBefore);
+      expect(followsAtBottom()).toBe("false");
+    } finally {
+      sel.removeAllRanges();
+    }
+  });
 });
