@@ -118,6 +118,7 @@ import {
   type NegatableFilterDimension,
   type SortField,
   type IssueGrouping,
+  type ListGrouping,
   type SwimlaneGrouping,
   type TableGrouping,
   type ViewMode,
@@ -1979,6 +1980,7 @@ export function IssueDisplayControls({
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const grouping = useViewStore((s) => s.grouping);
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const swimlaneGrouping = useViewStore((s) => s.swimlaneGrouping);
   const cardProperties = useViewStore((s) => s.cardProperties);
   const tableGrouping = useViewStore((s) => s.tableGrouping ?? "none");
@@ -2085,7 +2087,7 @@ export function IssueDisplayControls({
     pullRequests: "card_pull_requests",
   };
   const availableCardPropertyOptions = cardPropertyOptionsForView(viewMode);
-  const availableSortOptions = sortOptionsForView(viewMode, grouping);
+  const availableSortOptions = sortOptionsForView(viewMode, grouping, listGrouping);
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const groupingPropertyId = propertyIdFromViewKey(grouping);
   const tableGroupingPropertyId = propertyIdFromViewKey(tableGrouping);
@@ -2101,6 +2103,10 @@ export function IssueDisplayControls({
   const groupingLabel = groupingPropertyId
     ? propertyById.get(groupingPropertyId)?.name ?? t(($) => $.display.group_status)
     : t(($) => $.display[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]]);
+  const listGroupingLabel =
+    listGrouping === "none"
+      ? t(($) => $.table.group_none)
+      : t(($) => $.display.group_status);
   const swimlaneGroupingLabel = t(($) => $.display[SWIMLANE_GROUPING_LABEL_KEY[swimlaneGrouping]]);
   const effectiveTableGrouping =
     tableGroupingPropertyId && !propertyById.has(tableGroupingPropertyId)
@@ -2276,6 +2282,33 @@ export function IssueDisplayControls({
                   </Select>
                 </div>
               )}
+              {viewMode === "list" && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.grouping_section)}
+                  </span>
+                  <Select
+                    items={[
+                      { value: "status", label: t(($) => $.display.group_status) },
+                      { value: "none", label: t(($) => $.table.group_none) },
+                    ]}
+                    value={listGrouping}
+                    onValueChange={(v) => {
+                      if (v) act.setListGrouping(v as ListGrouping);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-36" aria-label={t(($) => $.display.grouping_section)}>
+                      <SelectValue>{listGroupingLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectGroup>
+                        <SelectItem value="status">{t(($) => $.display.group_status)}</SelectItem>
+                        <SelectItem value="none">{t(($) => $.table.group_none)}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               {viewMode === "swimlane" && (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-caption font-medium text-muted-foreground">
@@ -2413,7 +2446,9 @@ export function IssueDisplayControls({
               {showColumnToggles && (
                 <div>
                   <span className="text-caption font-medium text-muted-foreground">
-                    {t(($) => $.display.columns_section)}
+                    {viewMode === "list" && listGrouping === "none"
+                      ? t(($) => $.display.group_status)
+                      : t(($) => $.display.columns_section)}
                   </span>
                   {/* Same chip grammar as Card properties: pressed = column shown.
                       A status filter picks the columns itself and overrides

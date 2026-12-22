@@ -1574,4 +1574,107 @@ describe("IssueSurface — expanding a collapsed list status group (MUL-11745)",
 
     qc.clear();
   });
+
+  it("queries flat rows with group=none and keeps hiddenStatuses excluded unless overridden by a positive status filter", async () => {
+    const todoIssue: Issue = { ...makeIssue("flat-1", "Visible flat todo", "p-flat"), status: "todo" };
+    const inProgressIssue: Issue = { ...makeIssue("flat-2", "Visible flat progress", "p-flat"), status: "in_progress" };
+    const cancelledIssue: Issue = { ...makeIssue("flat-3", "Hidden flat cancelled", "p-flat"), status: "cancelled" };
+    const allIssues = [todoIssue, inProgressIssue, cancelledIssue];
+
+    const listIssueTableRows = vi.fn((request: IssueTableRowsRequest) => {
+      const statuses = request.query.filters.statuses ?? [];
+      const negated = request.query.filters.negate?.includes("statuses") ?? false;
+      const filtered = allIssues.filter((issue) => {
+        if (statuses.length === 0) return true;
+        return negated ? !statuses.includes(issue.status) : statuses.includes(issue.status);
+      });
+      return Promise.resolve({
+        query_fingerprint: "fp-flat",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: filtered.length,
+        rows: filtered.map((issue) => ({ issue, direct_child_count: 0 })),
+        branch_total: filtered.length,
+        next_cursor: null,
+      });
+    });
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-flat",
+        total: allIssues.length,
+        facets: [],
+      })),
+      listIssueTableRows,
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-flat");
+    act(() => {
+      store.setState({
+        viewMode: "list",
+        listGrouping: "none",
+        hiddenStatuses: ["cancelled"],
+      });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-flat" }}
+          modes={["list"]}
+          renderHeader={() => null}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Visible flat todo");
+    expect(screen.getByText("Visible flat progress")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden flat cancelled")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-slot="issue-flat-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="issue-group-header"]')).toBeNull();
+
+    // Verify backend request uses group=none + negated hiddenStatuses.
+    expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        group: { kind: "none" },
+        group_key: null,
+        query: expect.objectContaining({
+          filters: expect.objectContaining({
+            statuses: ["cancelled"],
+            negate: ["statuses"],
+          }),
+        }),
+      }),
+    );
+
+    // Explicit positive status filter overrides hiddenStatuses (matching grouped List).
+    act(() => {
+      store.getState().toggleStatusFilter("cancelled");
+    });
+    await screen.findByText("Hidden flat cancelled");
+    expect(screen.queryByText("Visible flat todo")).not.toBeInTheDocument();
+
+    // Negated status filter merges with hiddenStatuses.
+    act(() => {
+      store.setState({ statusFilters: ["todo"], negatedFilters: ["status"] });
+    });
+    await screen.findByText("Visible flat progress");
+    expect(screen.queryByText("Visible flat todo")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden flat cancelled")).not.toBeInTheDocument();
+
+    qc.clear();
+  });
 });
