@@ -73,12 +73,6 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
-	b.WriteString(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts))
-	b.WriteString(buildWorktreeBranchBlock(opts.worktreeBranch, opts.worktreeBase, opts.worktreeCommitsAllLeftovers))
-	if task.PriorSessionResumeUnavailable {
-		b.WriteString(sessionContinuityNoticeFor(task))
-	}
 	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
 	var prior *sessionContextSnapshot
 	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
@@ -86,10 +80,28 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	}
 
 	const (
-		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
-		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
-		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+		clearSharedLocalDirectoryBlock = "## Shared working directory\n\nThis turn holds the working-directory lock, not a shared directory; ignore any earlier shared-directory warning.\n\n"
+		clearWorktreeReplayConflict    = "## Unresolved merge in your working tree\n\nThis run does not start with an unresolved merge; ignore any earlier merge-conflict block.\n\n"
+		clearWorktreeBranch            = "## Your task branch\n\nThis run has no worktree task-branch contract; ignore any earlier task branch block.\n\n"
+		clearProjectWorkflowBlock      = "[Project workflow]\n\nThis run has no project workflow contract; ignore any earlier [Project workflow] block and follow the runtime status rules.\n\n"
+		clearParentIssueBlock          = "[Parent issue]\n\nThis run has no parent issue context; ignore any earlier [Parent issue] block.\n\n"
+		clearOnBehalfOfBlock           = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearGitIdentityBlock          = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps             = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
 	)
+
+	sharedDirHash, replayHash, branchHash := "", "", ""
+	if prior != nil {
+		sharedDirHash = prior.SharedLocalDirectoryHash
+		replayHash = prior.WorktreeReplayConflictHash
+		branchHash = prior.WorktreeBranchHash
+	}
+	writeDedupedContextBlock(&b, prior, sharedDirHash, buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory), clearSharedLocalDirectoryBlock)
+	writeDedupedContextBlock(&b, prior, replayHash, buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts), clearWorktreeReplayConflict)
+	writeDedupedContextBlock(&b, prior, branchHash, buildWorktreeBranchBlock(opts.worktreeBranch, opts.worktreeBase, opts.worktreeCommitsAllLeftovers), clearWorktreeBranch)
+	if task.PriorSessionResumeUnavailable {
+		b.WriteString(sessionContinuityNoticeFor(task))
+	}
 
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
 	onBehalfOfHash := hashNonEmptyContext(onBehalfOf)
@@ -149,9 +161,35 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 		b.WriteString(execenv.BuildConnectedAppsDeltaBlock(prior.ConnectedApps, task.ConnectedApps))
 	}
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
-	b.WriteString(buildProjectWorkflowBlock(task))
-	b.WriteString(buildParentIssueBlock(task))
+	workflowHash, parentHash := "", ""
+	if prior != nil {
+		workflowHash = prior.ProjectWorkflowHash
+		parentHash = prior.ParentIssueHash
+	}
+	writeDedupedContextBlock(&b, prior, workflowHash, buildProjectWorkflowBlock(task), clearProjectWorkflowBlock)
+	writeDedupedContextBlock(&b, prior, parentHash, buildParentIssueBlock(task), clearParentIssueBlock)
 	return b.String()
+}
+
+// writeDedupedContextBlock appends a per-turn block on a fresh turn or when its
+// content changed since the snapshot; an unchanged block is omitted (0 bytes).
+// When a block that the session already saw disappears, the clear notice tells
+// the agent to ignore the earlier copy.
+func writeDedupedContextBlock(b *strings.Builder, prior *sessionContextSnapshot, priorHash, block, clear string) {
+	if prior == nil {
+		b.WriteString(block)
+		return
+	}
+	if hashNonEmptyContext(block) == priorHash {
+		return
+	}
+	if block != "" {
+		b.WriteString(block)
+		return
+	}
+	if priorHash != "" {
+		b.WriteString(clear)
+	}
 }
 
 // Keep the read policy here so the cached brief cannot override a resumed
@@ -294,9 +332,10 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 }
 
 // WithPriorContextSnapshot supplies the per-turn dynamic context snapshot that
-// was already delivered to a resumed provider session so unchanged On Behalf Of,
-// Managed Git Identity, and Connected Apps blocks are omitted on follow-up turns
-// (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
+// was already delivered to a resumed provider session so unchanged context
+// blocks (identity, connected apps, worktree, workflow and parent) are omitted
+// on follow-up turns (MUL-11662, MUL-5377). Ignored automatically on fresh or
+// resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
 }

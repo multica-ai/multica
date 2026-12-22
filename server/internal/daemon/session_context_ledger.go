@@ -31,7 +31,16 @@ type sessionContextSnapshot struct {
 	GitIdentityHash   string
 	ConnectedAppsHash string
 	ConnectedApps     []runtimeapps.ConnectedApp
-	UpdatedAt         time.Time
+	// The remaining hashes cover per-turn blocks that can stay identical across
+	// runs of one session (worktree facts, project workflow, parent issue).
+	// Unchanged follow-up turns omit them; a changed value re-emits the new
+	// block (MUL-5377).
+	SharedLocalDirectoryHash   string
+	WorktreeReplayConflictHash string
+	WorktreeBranchHash         string
+	ProjectWorkflowHash        string
+	ParentIssueHash            string
+	UpdatedAt                  time.Time
 }
 
 func hashNonEmptyContext(s string) string {
@@ -98,14 +107,18 @@ func canonicalConnectedAppsHash(apps []runtimeapps.ConnectedApp) string {
 }
 
 func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthMode) sessionContextSnapshot {
+	var opts promptOpts
+	if len(ghAuthMode) > 0 {
+		opts.gitHubCLIAuthMode = ghAuthMode[0]
+	}
+	return buildSessionContextSnapshotWithOpts(task, opts)
+}
+
+func buildSessionContextSnapshotWithOpts(task Task, opts promptOpts) sessionContextSnapshot {
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
 	agentName := ""
 	if task.Agent != nil {
 		agentName = task.Agent.Name
-	}
-	mode := execenv.GitHubCLIAuthDefault
-	if len(ghAuthMode) > 0 {
-		mode = ghAuthMode[0]
 	}
 	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
 		task.AgentGitIdentityMode,
@@ -114,13 +127,18 @@ func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthM
 		task.InitiatorGitHubLogin,
 		task.IssueIdentifier,
 		task.AutopilotTitle,
-		mode,
+		opts.gitHubCLIAuthMode,
 	)
 	return sessionContextSnapshot{
-		OnBehalfOfHash:    hashNonEmptyContext(onBehalfOf),
-		GitIdentityHash:   hashNonEmptyContext(gitIdentity),
-		ConnectedAppsHash: canonicalConnectedAppsHash(task.ConnectedApps),
-		ConnectedApps:     slices.Clone(task.ConnectedApps),
+		OnBehalfOfHash:             hashNonEmptyContext(onBehalfOf),
+		GitIdentityHash:            hashNonEmptyContext(gitIdentity),
+		ConnectedAppsHash:          canonicalConnectedAppsHash(task.ConnectedApps),
+		ConnectedApps:              slices.Clone(task.ConnectedApps),
+		SharedLocalDirectoryHash:   hashNonEmptyContext(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory)),
+		WorktreeReplayConflictHash: hashNonEmptyContext(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts)),
+		WorktreeBranchHash:         hashNonEmptyContext(buildWorktreeBranchBlock(opts.worktreeBranch, opts.worktreeBase, opts.worktreeCommitsAllLeftovers)),
+		ProjectWorkflowHash:        hashNonEmptyContext(buildProjectWorkflowBlock(task)),
+		ParentIssueHash:            hashNonEmptyContext(buildParentIssueBlock(task)),
 	}
 }
 
