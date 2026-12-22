@@ -907,8 +907,11 @@ type Daemon struct {
 
 	// localPRPollCursor tracks per-workspace keyset pagination for local `gh` PR
 	// polling so persistently failing PRs yield to the rest of the queue.
-	localPRPollCursorMu sync.Mutex
-	localPRPollCursor   map[string]localPRCursor
+	// localPRPollIdle backs off workspaces whose local-prs list keeps coming
+	// back empty (MUL-11804).
+	localPRPollMu     sync.Mutex
+	localPRPollCursor map[string]localPRCursor
+	localPRPollIdle   map[string]localPRIdleBackoff
 
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each

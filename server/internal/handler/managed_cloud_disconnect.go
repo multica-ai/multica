@@ -80,7 +80,10 @@ func (h *Handler) disconnectManagedCloudConnection(provider string, w http.Respo
 	}
 	teardowns := make([]service.RuntimeTeardownResult, 0, len(runtimeIDs))
 	for _, runtimeID := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, runtimeID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, runtimeID, service.RuntimeTeardownOptions{
+			CancelNonTerminalTasks:   true,
+			DeferAutopilotSettlement: true,
+		})
 		if err != nil {
 			if errors.Is(err, service.ErrRuntimeNotDrained) {
 				writeError(w, http.StatusConflict, fmt.Sprintf("%s still has tasks in flight; retry in a moment", name))
@@ -104,6 +107,15 @@ func (h *Handler) disconnectManagedCloudConnection(provider string, w http.Respo
 	}
 	if tag.RowsAffected() == 0 {
 		writeError(w, http.StatusConflict, fmt.Sprintf("%s is stopped and still cancelling remote sessions; retry shortly", name))
+		return
+	}
+	var allCancelled []db.AgentTaskQueue
+	for _, teardown := range teardowns {
+		allCancelled = append(allCancelled, teardown.CancelledTasks...)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+		slog.Error("managed cloud disconnect: settle cancelled autopilot runs failed", "provider", provider, "error", err)
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("cannot disconnect %s", name))
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {

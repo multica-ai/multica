@@ -640,7 +640,10 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	// rows below cannot destroy an agent, a conversation or a task record.
 	var teardowns []service.RuntimeTeardownResult
 	for _, rid := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, rid, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, rid, service.RuntimeTeardownOptions{
+			CancelNonTerminalTasks:   true,
+			DeferAutopilotSettlement: true,
+		})
 		if err != nil {
 			if errors.Is(err, service.ErrRuntimeNotDrained) {
 				slog.Error("runtime profile delete aborted: tasks not drained",
@@ -695,6 +698,15 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to delete runtime profile")
 			return
 		}
+	}
+	var allCancelled []db.AgentTaskQueue
+	for _, teardown := range teardowns {
+		allCancelled = append(allCancelled, teardown.CancelledTasks...)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+		slog.Error("runtime profile delete: settle cancelled autopilot runs failed", "error", err, "profile_id", uuidToString(profileUUID))
+		writeError(w, http.StatusInternalServerError, "failed to settle cancelled tasks")
+		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit transaction")

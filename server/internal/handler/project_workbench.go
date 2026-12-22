@@ -468,10 +468,12 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 			} else {
 				_ = qtx.DeleteHiddenSystemChatInputsForTask(ctx, inputTaskID)
 			}
-			if err := service.SettleTerminalTaskState(ctx, qtx, cancelled); err != nil {
-				return out, fmt.Errorf("settle cancelled swap task: %w", err)
-			}
 			out.CancelledTasks = append(out.CancelledTasks, cancelled)
+		}
+		if len(out.CancelledTasks) > 0 {
+			if err := service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, out.CancelledTasks...); err != nil {
+				return out, fmt.Errorf("settle cancelled swap tasks: %w", err)
+			}
 		}
 
 		noticeText := fmt.Sprintf("Switched Lead Agent to %s. Chat history and Overview remain intact.", agent.Name)
