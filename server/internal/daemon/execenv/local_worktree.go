@@ -352,18 +352,24 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// a symlink into /private). Comparing the two forms directly reads a repo
 	// root as "outside itself".
 	localPath := params.LocalPath
-	if resolved, evalErr := util.ResolveSymlinks(localPath); evalErr == nil {
-		localPath = resolved
-	} else if resolved, evalErr := filepath.EvalSymlinks(localPath); evalErr == nil {
+	if resolved, evalErr := filepath.EvalSymlinks(localPath); evalErr == nil {
 		localPath = resolved
 	}
-	localPath = filepath.Clean(localPath)
 	rel, err := filepath.Rel(gitRoot, localPath)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: locate %q inside repo %q: %w", localPath, gitRoot, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, fmt.Errorf("execenv: %q is not inside its repository root %q", localPath, gitRoot)
+	}
+
+	// The recorded source also follows Windows directory junctions, so a
+	// junction repointed at another repository reads as a different source.
+	// localPath must not: git reports gitRoot with the junction unfollowed, and
+	// the two would no longer be comparable.
+	sourcePath := localPath
+	if resolved, evalErr := util.ResolveSymlinks(params.LocalPath); evalErr == nil {
+		sourcePath = resolved
 	}
 
 	worktreePath := filepath.Join(params.EnvRoot, localWorktreeDirName)
@@ -434,7 +440,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 		GitRoot:       gitRoot,
 		Path:          worktreePath,
 		WorkDir:       filepath.Join(worktreePath, rel),
-		SourcePath:    localPath,
+		SourcePath:    sourcePath,
 		Branch:        actualBranch,
 		BaseCommit:    plan.base,
 		Continued:     plan.continues,
