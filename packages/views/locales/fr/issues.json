@@ -506,6 +506,7 @@
     "open": "Aperçu",
     "click_key": "Clic",
     "conversation_scope": "Dans cette discussion",
+    "issue_scope": "Dans ce ticket",
     "resize": "Redimensionner l'aperçu"
   },
   "detail": {

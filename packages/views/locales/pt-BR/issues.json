@@ -506,6 +506,7 @@
     "open": "Pré-visualizar",
     "click_key": "Clique",
     "conversation_scope": "Neste chat",
+    "issue_scope": "Nesta tarefa",
     "resize": "Redimensionar a pré-visualização"
   },
   "detail": {

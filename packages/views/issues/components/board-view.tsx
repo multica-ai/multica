@@ -1,7 +1,6 @@
 "use client";
 
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { cn } from "@multica/ui/lib/utils";
 
 import { useState, useCallback, useMemo, useEffect, useRef, memo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -859,12 +858,7 @@ function BoardViewImpl({
         onLostPointerCapture={pan.onLostPointerCapture}
         data-board-scroller=""
         data-tab-scroll-root="board"
-        className={cn(
-          "flex flex-1 min-h-0 gap-4 overflow-x-auto p-2",
-          // While a side peek is open, a trailing spacer as wide as the panel
-          // lets every column scroll clear of it (IssuePeekHost).
-          "group-data-[peek-open]/peek:after:w-(--issue-peek-width) group-data-[peek-open]/peek:after:shrink-0 group-data-[peek-open]/peek:after:content-['']",
-        )}
+        className="flex flex-1 min-h-0 gap-4 overflow-x-auto p-2"
       >
         {groups.length === 0 ? (
           groupBranches?.isError ? (

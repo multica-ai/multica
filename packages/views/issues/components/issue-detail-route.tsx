@@ -5,6 +5,7 @@ import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
+import { useT } from "../../i18n";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 
@@ -93,6 +94,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   const highlight = useHighlightHash();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
+  const { t } = useT("issues");
 
   useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
   // A UUID or differently-cased address is about to be rewritten, which mounts
@@ -127,11 +129,15 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   // unbounded request loop that never settles. See `CanonicalIssue.notFound`.
   if (notFound || !canonicalId) return <IssueNotFound showBackLink={!onDelete} />;
 
-  // The page hosts a side peek so Shift+Click on an issue mention in the
-  // description or comments opens it floating over the page. Keyed so moving
-  // to another issue closes the peek.
+  // The page hosts a docked side preview so Shift+Click on an issue mention in
+  // the description or comments opens it beside the page. Keyed so moving to
+  // another issue closes the preview.
   return (
-    <IssuePeekHost key={canonicalId}>
+    <IssuePeekHost
+      key={canonicalId}
+      scopeLabel={t(($) => $.peek.issue_scope)}
+      highlightStepMention
+    >
       <IssueDetail
         issueId={canonicalId}
         skipInitialRefetch={hasLoaded}
