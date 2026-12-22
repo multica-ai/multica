@@ -175,7 +175,11 @@ function HistoryMenuItem({
   );
 }
 
-export function WindowHistoryButtons() {
+export function WindowHistoryButtons({
+  gapClassName = "gap-2",
+}: {
+  gapClassName?: string;
+} = {}) {
   const { t } = useT("layout");
   const {
     canGoBack,
@@ -252,7 +256,7 @@ export function WindowHistoryButtons() {
   return (
     <>
       <div
-        className="flex items-center gap-1"
+        className={`flex items-center ${gapClassName}`}
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
         <Tooltip

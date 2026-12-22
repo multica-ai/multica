@@ -44,7 +44,6 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
-import { useSearchStore } from "@multica/core/command-bar";
 import { useInboxUnreadCount } from "@multica/core/inbox/queries";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
@@ -53,7 +52,6 @@ import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { useShortcut } from "@multica/core/shortcuts";
 import { squadListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import type { Agent, ChatSession, Project, Squad } from "@multica/core/types";
@@ -76,7 +74,7 @@ import {
 import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
-import { ActionShortcutKeycaps, ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -1239,7 +1237,6 @@ function V1CollapsedRailContent({
   const wsId = workspace?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const guest = useIsGuest(wsId || undefined);
-  const searchShortcut = useShortcut("openSearch");
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
   const prefs = useV1SidebarStore((s) => (wsId ? s.byWorkspace[wsId] : undefined) ?? DEFAULT_V1_SIDEBAR_PREFS);
@@ -1360,21 +1357,6 @@ function V1CollapsedRailContent({
             <RailWorkspaces variant="tile" />
           </div>
         ) : null}
-
-        <TooltipHint
-          label={t(($) => $.v1.search_placeholder)}
-          shortcut={searchShortcut ? <ShortcutKeycaps shortcut={searchShortcut} decorative /> : undefined}
-          side="right"
-        >
-          <button
-            type="button"
-            aria-label={t(($) => $.v1.search_placeholder)}
-            onClick={() => useSearchStore.getState().setOpen(true)}
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-surface text-muted-foreground shadow-surface ring-1 ring-surface-border transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Search aria-hidden="true" className="size-4" />
-          </button>
-        </TooltipHint>
       </div>
 
       {/* Scrollable primary icons: Inbox, Agents/Squads, Projects */}

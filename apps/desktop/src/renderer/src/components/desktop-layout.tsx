@@ -298,7 +298,7 @@ function DesktopV1TopBar() {
             }
             style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
           />
-          <WindowHistoryButtons />
+          <WindowHistoryButtons gapClassName="gap-1" />
         </div>
       </div>
       <div

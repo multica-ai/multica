@@ -95,9 +95,11 @@ function getTabScrollTarget(
   scroller: HTMLDivElement,
   tab: HTMLElement,
 ): number {
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+  if (maxScrollLeft <= 1) return 0;
+
   const scrollerRect = scroller.getBoundingClientRect();
   const tabRect = tab.getBoundingClientRect();
-  const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
   const hasHiddenLeft = scroller.scrollLeft > 1;
   const hasHiddenRight = scroller.scrollLeft < maxScrollLeft - 1;
   const visibleLeft =
@@ -126,7 +128,7 @@ function keepTabVisible(
 ) {
   if (!scroller) return;
   const tab = getTabElement(scroller, tabId);
-  if (!tab) return;
+  if (!tab || tab.hasAttribute("inert")) return;
 
   const target = getTabScrollTarget(scroller, tab);
   if (Math.abs(target - scroller.scrollLeft) <= 1) return;
@@ -400,13 +402,21 @@ function SortableTabItem({
       exit={
         shouldReduceMotion
           ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              width: 0,
-              minWidth: 0,
-              opacity: 0,
-              marginRight: -TAB_GAP_PX,
-              transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
-            }
+          : v1
+            ? {
+                width: 0,
+                minWidth: 0,
+                paddingRight: 0,
+                opacity: 0,
+                transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
+              }
+            : {
+                width: 0,
+                minWidth: 0,
+                opacity: 0,
+                marginRight: -TAB_GAP_PX,
+                transition: { duration: TAB_CLOSE_DURATION, ease: UI_EASE_OUT },
+              }
       }
       data-tab-frame
       data-tab-id={tab.id}
@@ -414,8 +424,10 @@ function SortableTabItem({
       data-active={isActive ? "true" : "false"}
       data-pinned={tab.pinned ? "true" : "false"}
       className={cn(
-        "h-full w-56 min-w-32",
+        "h-full",
+        v1 ? "w-[230px] min-w-[134px] pr-1.5" : "w-56 min-w-32",
         isActive && "z-10",
+        isEntering && "overflow-hidden",
         !isPresent && "pointer-events-none overflow-hidden",
       )}
     >
@@ -760,8 +772,8 @@ export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
   return (
     <div
       className={cn(
-        "flex h-full min-w-0 max-w-full items-center justify-start gap-1.5",
-        v1 ? "w-fit pl-0 pr-2" : "w-full px-2",
+        "flex h-full min-w-0 max-w-full items-center justify-start",
+        v1 ? "w-fit gap-0 pl-0 pr-2" : "w-full gap-1.5 px-2",
       )}
     >
       <div className="relative flex h-full min-w-0 flex-1 items-center">
@@ -775,7 +787,10 @@ export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
           <div
             ref={tabScrollRef}
             data-tab-scroll-container
-            className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-px"
+            className={cn(
+              "no-scrollbar flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain px-px",
+              v1 ? "gap-0" : "gap-1.5",
+            )}
             style={tabFadeStyle}
           >
             <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
@@ -803,7 +818,10 @@ export function TabBar({ v1 = false }: { v1?: boolean } = {}) {
                       <div
                         key="__pinned-divider__"
                         aria-hidden
-                        className="h-4 w-px shrink-0 bg-surface-border"
+                        className={cn(
+                          "h-4 w-px shrink-0 bg-surface-border",
+                          v1 && "mr-1.5",
+                        )}
                       />,
                     );
                   }
