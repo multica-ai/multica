@@ -483,6 +483,115 @@
   color: var(--sidebar-accent-foreground);
 }
 
+/* Active navigation, sidebar, and command-palette icons: solid geometric body
+ * with crisp surface-colored detail cuts (aligned with SidebarToggleIcon's
+ * solid-block grammar). Covers both the current shell (AppRail, PanelLink,
+ * Settings, Sidebar, DocTree, Command) and Multica 1.0 (V1Sidebar,
+ * V1SettingsSidebar, bottom dock, and collapsed icon rail). */
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-located]:not([data-located="false"])
+) {
+  --icon-cut: var(--nav-item-active-background, var(--sidebar-accent));
+}
+
+:is(
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"]
+) {
+  --icon-cut: var(--rail-item-active-background, var(--sidebar-accent));
+}
+
+:is(
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"])
+) {
+  --icon-cut: var(--menu-item-hover-background, var(--accent));
+}
+
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"],
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"]),
+  [data-located]:not([data-located="false"])
+) svg.icon .icon-body {
+  fill: currentColor;
+  fill-opacity: 1;
+}
+
+/* Area-chart fills stay translucent so the foreground trend line keeps contrast. */
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"],
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"]),
+  [data-located]:not([data-located="false"])
+) svg.icon.icon-bar-chart3 .icon-body {
+  fill-opacity: 0.35;
+}
+
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"],
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"]),
+  [data-located]:not([data-located="false"])
+) svg.icon .icon-cut {
+  stroke: var(--icon-cut, var(--sidebar-accent));
+}
+
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"],
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"]),
+  [data-located]:not([data-located="false"])
+) svg.icon circle.icon-cut {
+  fill: var(--icon-cut, var(--sidebar-accent));
+  stroke: none;
+}
+
+:is(
+  [data-mc="nav-item"][data-active]:not([data-active="false"]),
+  [data-mc="nav-item"][aria-current="page"],
+  [data-slot="app-rail"] [aria-current="page"],
+  [data-space][aria-current="page"],
+  [data-sidebar="menu-button"][data-active]:not([data-active="false"]),
+  [data-slot="v1-bottom-dock"] [aria-current="page"],
+  [data-slot="v1-sidebar-rail"] [aria-current="page"],
+  [data-slot="command-item"][data-selected]:not([data-selected="false"]),
+  [data-mc="palette-item"][data-selected]:not([data-selected="false"]),
+  [data-located]:not([data-located="false"])
+) svg.icon .icon-cut-fill {
+  fill: var(--icon-cut, var(--sidebar-accent));
+  stroke: none;
+}
+
 /* Sidebar resizing follows the same cursor contract as
  * react-resizable-panels: the resize cursor survives leaving the narrow rail
  * and wins over descendants with their own cursor declarations. Live width is

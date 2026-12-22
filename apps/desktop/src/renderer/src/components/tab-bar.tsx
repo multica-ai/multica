@@ -9,7 +9,8 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import { toast } from "sonner";
-import { X, Plus, Pin, PinOff, ListX, ListEnd, AppWindow, Link2 } from "@multica/ui/icons";
+import { X, Plus, ListX, ListEnd, AppWindow, Link2 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useNavigation } from "@multica/views/navigation";
 import {
@@ -372,7 +373,7 @@ function SortableTabItem({
           title={pinLabel}
           className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
         >
-          {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
+          <PinToggleIcon pinned={Boolean(tab.pinned)} className="size-2.5" />
         </span>
         {showCloseButton && (
           <span
@@ -451,17 +452,8 @@ function SortableTabItem({
               </>
             )}
             <ContextMenuItem onClick={() => togglePin(tab.id)}>
-              {tab.pinned ? (
-                <>
-                  <PinOff />
-                  {pinLabel}
-                </>
-              ) : (
-                <>
-                  <Pin />
-                  {pinLabel}
-                </>
-              )}
+              <PinToggleIcon pinned={Boolean(tab.pinned)} />
+              {pinLabel}
             </ContextMenuItem>
             <ContextMenuItem onClick={handleCopyLink}>
               <Link2 />

@@ -11,11 +11,10 @@ import {
   Clock,
   Link2,
   Pencil,
-  Pin,
-  PinOff,
   Square,
   Trash2,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -262,11 +261,7 @@ export function ChatThreadList({
       : [
           {
             key: "pin",
-            icon: session.pinned ? (
-              <PinOff className="size-3.5" />
-            ) : (
-              <Pin className="size-3.5 -rotate-45" />
-            ),
+            icon: <PinToggleIcon pinned={Boolean(session.pinned)} className="size-3.5" />,
             label: session.pinned
               ? t(($) => $.list.unpin)
               : t(($) => $.list.pin),
@@ -494,9 +489,10 @@ export function ChatThreadList({
           {/* Line 1: name + time (time stays put; hover actions overlay below) */}
           <div className="flex items-center gap-1.5">
             {session.pinned && (
-              <Pin
+              <PinToggleIcon
+                pinned
                 aria-label={t(($) => $.list.pinned)}
-                className="size-3 shrink-0 -rotate-45 fill-current text-muted-foreground"
+                className="size-3 shrink-0 text-muted-foreground"
               />
             )}
             {waitingSessionIds.has(session.id) && (

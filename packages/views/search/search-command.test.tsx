@@ -24,7 +24,8 @@ import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueSubscribersOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { pinListOptions } from "@multica/core/pins";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
@@ -1338,6 +1339,42 @@ describe("SearchCommand", () => {
       ]);
       expect(requestedKeys).not.toContain(JSON.stringify(quickActionListOptions("ws-test").queryKey));
       expect(requestedKeys).not.toContain(JSON.stringify(issueTasksOptions("issue-1").queryKey));
+    });
+
+    it("renders unified PinToggleIcon and BellToggleIcon for issue and project pin/subscribe commands while keeping action labels", async () => {
+      seed(pinListOptions("ws-test", ME), [
+        { id: "pin-1", workspace_id: "ws-test", user_id: ME, item_type: "issue", item_id: "issue-1", position: 0, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      seed(issueSubscribersOptions("issue-1"), [
+        { issue_id: "issue-1", user_type: "member", user_id: ME, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      const user = userEvent.setup();
+      const { unmount } = renderSearch();
+      await user.type(input(), ">");
+
+      const unpinItem = document.querySelector('[data-value="command:context-issue:issue-pin"]');
+      const unsubItem = document.querySelector('[data-value="command:context-issue:issue-subscribe"]');
+      expect(unpinItem).toHaveTextContent("Unpin from sidebar");
+      expect(unpinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+      expect(unpinItem?.querySelector(".icon-pin-off")).toBeNull();
+      expect(unsubItem).toHaveTextContent("Unsubscribe");
+      expect(unsubItem?.querySelector('[data-slot="bell-toggle-icon"]')).toHaveAttribute("data-active", "true");
+      expect(unsubItem?.querySelector(".icon-bell-off")).toBeNull();
+      unmount();
+
+      // Switch to an unpinned project context to verify context-commands pin icon too.
+      act(() => {
+        for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      });
+      registerContext({
+        kind: "project",
+        project: { id: "proj-1", title: "Shared project", archived_at: null },
+      } as CommandBarContext);
+      renderSearch();
+      await user.type(input(), ">");
+      const projectPinItem = document.querySelector('[data-value="command:context-project:project-pin"]');
+      expect(projectPinItem).toHaveTextContent("Pin to sidebar");
+      expect(projectPinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "false");
     });
 
     it("offers a guest no Assign action on a person's best match (MUL-9883)", async () => {

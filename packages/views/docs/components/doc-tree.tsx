@@ -180,7 +180,7 @@ const ROW_MENU_OPEN_CLASS =
 
 /** Matches Work panel's `TREE_ROW_LOCATED_CLASS`: marks a collapsed ancestor of the open doc. */
 const FOLDER_LOCATED_CLASS =
-  "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
+  "data-located:font-medium data-located:text-foreground";
 
 const DRAG_OVERLAY_CLASS =
   "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
@@ -1517,7 +1517,7 @@ function DocItem({
         panelRowStateClass(active),
         !active && ROW_MENU_OPEN_CLASS,
         "group/row relative",
-        active && "font-medium [&_svg_.icon-body]:fill-current [&_svg_.icon-body]:[fill-opacity:0.2]",
+        active && "font-medium",
         isDragging && "opacity-40",
       )}
     >
