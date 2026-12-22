@@ -44,7 +44,7 @@ import {
 import { BreadcrumbHeader, type BreadcrumbSegment } from "../../layout/breadcrumb-header";
 import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
@@ -1483,6 +1483,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const outerPeekOpen = !isPeek && !!outerPeekId;
   const [returnPeekId, setReturnPeekId] = useState<string | null>(null);
   const returnPeekRef = useIssueRouteRef(wsId, returnPeekId ?? "");
+  const peekFallbackRef = useIssueRouteRef(wsId, isPeek ? id : "");
   const dock = usePreviewDock(desktopSidebarOpen || !!returnPeekId, {
     compact: isMobile,
     covered: outerPeekOpen,
@@ -4079,12 +4080,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [resolvedIssueId, resolvedIssueIdentifier],
   );
 
+  const peekOpenFullPageLabel = t(($) => $.peek.open_full_page);
+  // While peek has not rendered its loaded header identifier link (loading,
+  // load error, or missing issue), keep a trailing fallback link so users can
+  // still navigate to the full issue page.
+  const peekFallbackTrailing = isPeek ? (
+    <>
+      <TooltipHint label={peekOpenFullPageLabel} side="bottom">
+        <AppLink
+          href={paths.issueDetail(peekFallbackRef)}
+          aria-label={
+            peekFallbackRef !== id
+              ? `${peekFallbackRef}: ${peekOpenFullPageLabel}`
+              : peekOpenFullPageLabel
+          }
+          className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+        >
+          <ArrowUpRight aria-hidden="true" />
+        </AppLink>
+      </TooltipHint>
+      {trailingActions}
+    </>
+  ) : (
+    trailingActions
+  );
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
         showBackLink={!onDelete}
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         onRetry={issueReadState.retry}
         isRetrying={issueReadState.isRetrying}
       />
@@ -4097,7 +4123,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <IssueDetailSkeleton
         leading={leadingAction}
-        trailing={trailingActions}
+        trailing={peekFallbackTrailing}
         sidebar={!isPeek && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
@@ -4106,7 +4132,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   }
 
   if (!issue) {
-    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={trailingActions} />;
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={peekFallbackTrailing} />;
   }
 
   const requesterName =
@@ -4830,12 +4856,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               // Inbox also fades the title in once the H1 has scrolled completely
               // out of the scroll container.
               <TooltipHint
-                label={isPeek ? t(($) => $.peek.open_full_page) : t(($) => $.detail.open_issue_page)}
+                label={isPeek ? peekOpenFullPageLabel : t(($) => $.detail.open_issue_page)}
                 side="bottom"
               >
                 <AppLink
                   href={paths.issueDetail(issueRouteRef(issue))}
-                  aria-label={isPeek ? t(($) => $.peek.open_full_page) : t(($) => $.detail.open_issue_page)}
+                  aria-label={
+                    isPeek
+                      ? `${issue.identifier}: ${peekOpenFullPageLabel}`
+                      : t(($) => $.detail.open_issue_page)
+                  }
                   className={cn(
                     "group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent",
                     inbox ? "@[28rem]/issue-header:-ml-1.5" : breadcrumbSegments.length > 0 && "-ml-1.5",

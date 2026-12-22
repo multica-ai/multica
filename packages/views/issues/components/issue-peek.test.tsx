@@ -319,11 +319,16 @@ describe("IssuePeekHost", () => {
     }
   });
 
-  it("keeps a way to close the panel when the issue fails to render", async () => {
+  it("keeps a way to close and open the full issue page when the issue fails to render", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    qc.setQueryData(issueKeys.detail("ws-1", "boom"), { id: "boom", identifier: "MUL-3" } as Issue);
     renderHost([["i-1", "boom"]]);
     openCard("boom");
     expect(panel()).toHaveTextContent("Could not render this issue");
+    expect(screen.getByRole("link", { name: "MUL-3: Open full page" })).toHaveAttribute(
+      "href",
+      "/acme/issues/MUL-3",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     await waitForClosed();
     vi.mocked(console.error).mockRestore();

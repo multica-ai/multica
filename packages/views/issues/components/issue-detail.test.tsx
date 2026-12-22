@@ -663,11 +663,28 @@ describe("IssueDetail (shared)", () => {
     );
   }
 
-  it("keeps the peek's host controls while the issue is loading", () => {
+  it("keeps the peek's host controls and fallback open-full-page link while the issue is loading", () => {
     mockApiObj.getIssue.mockReturnValue(new Promise(() => {}));
     renderPeek();
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
+  });
+
+  it("keeps the peek's host controls and fallback open-full-page link when the issue read fails", async () => {
+    mockApiObj.getIssue.mockRejectedValue(new ApiError("Server error", 500, "Internal Server Error"));
+    renderPeek("issue-1");
+    await waitFor(() => {
+      expect(screen.getByText("Could not load issue.")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
+      "href",
+      "/test/issues/issue-1",
+    );
   });
 
   it("keeps the peek's host controls when the issue cannot be loaded", async () => {
@@ -709,14 +726,24 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getByTestId("peek-nav")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
     // The header leaf opens the full issue page via the compact identifier hover link
-    // (reusing the Inbox slug pattern, with its trailing arrow visible even in narrow panes).
-    const openFullPageLink = screen.getByRole("link", { name: "Open full page" });
+    // (accessible name includes both identifier and action, no duplicate fallback button once loaded,
+    // and trailing arrow stays visible in narrow panes).
+    const openLinks = screen.getAllByRole("link", { name: /Open full page/i });
+    expect(openLinks).toHaveLength(1);
+    const openFullPageLink = screen.getByRole("link", {
+      name: `${mockIssue.identifier}: Open full page`,
+    });
     expect(openFullPageLink).toHaveAttribute("href", `/test/issues/${mockIssue.identifier}`);
     expect(openFullPageLink).toHaveTextContent(mockIssue.identifier);
     expect(openFullPageLink).not.toHaveTextContent("Implement authentication");
     const arrowIcon = openFullPageLink.querySelector("svg");
     expect(arrowIcon).not.toBeNull();
     expect(arrowIcon?.getAttribute("class") ?? "").not.toContain("@max-[28rem]/issue-header:hidden");
+
+    fireEvent.focus(openFullPageLink);
+    await waitFor(() => {
+      expect(document.querySelector("[data-slot=tooltip-content]")).toHaveTextContent("Open full page");
+    });
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {
