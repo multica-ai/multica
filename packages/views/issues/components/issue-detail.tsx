@@ -3569,7 +3569,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onHighlightLandedRef.current?.();
         // Timer owned outside this effect, so a re-run cannot leave the
         // highlight on.
-        flashJumpTarget(landingId, 2500);
+        flashJumpTarget(landingId);
       },
       onComplete: () => {
         completed = true;

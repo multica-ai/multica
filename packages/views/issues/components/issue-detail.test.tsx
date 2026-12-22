@@ -13,7 +13,7 @@ import {
   READING_COLUMN_SELECTOR,
   createTestQueryClient,
   renderIssueDetail,
-  hasHighlightedCommentBackground,
+  hasHighlightedComment,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
@@ -116,7 +116,7 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getByRole("button", { name: "Show in comments" })).toBeInTheDocument();
     expect(mockApiObj.listComments).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show in comments" }));
-    await waitFor(() => expect(hasHighlightedCommentBackground(
+    await waitFor(() => expect(hasHighlightedComment(
       document.getElementById("comment-older-comment"),
     )).toBe(true));
     expect(mockApiObj.listComments).toHaveBeenCalledWith("issue-1", { thread: "older-comment" });
@@ -154,7 +154,7 @@ describe("IssueDetail (shared)", () => {
     };
     renderIssueDetail();
     await showInComments();
-    await waitFor(() => expect(hasHighlightedCommentBackground(
+    await waitFor(() => expect(hasHighlightedComment(
       document.getElementById("comment-image-reply"),
     )).toBe(true));
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 150)); });
