@@ -118,6 +118,19 @@ describe("RateLimitSection", () => {
     expect(await screen.findByText(shown)).toBeInTheDocument();
   });
 
+  it("hides empty/none credits row", async () => {
+    getRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        ...SNAPSHOT.rate_limits!,
+        credits: { has_credits: false, unlimited: false, balance: "" },
+      },
+    });
+    render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(await screen.findByText("5-hour session")).toBeInTheDocument();
+    expect(screen.queryByText("Credits")).not.toBeInTheDocument();
+    expect(screen.queryByText("None")).not.toBeInTheDocument();
+  });
+
   it("explains an empty runtime instead of showing zeros", async () => {
     getRuntimeRateLimits.mockResolvedValue({ rate_limits: null });
     render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
@@ -125,7 +138,7 @@ describe("RateLimitSection", () => {
     expect(screen.queryByRole("meter")).not.toBeInTheDocument();
   });
 
-  it("marks a reached limit and does not project a pace", async () => {
+  it("marks a reached limit without redundant subtitle or pace projection", async () => {
     getRuntimeRateLimits.mockResolvedValue({
       rate_limits: {
         ...SNAPSHOT.rate_limits!,
@@ -135,8 +148,34 @@ describe("RateLimitSection", () => {
     });
     render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
     expect(await screen.findByText("Limit reached")).toBeInTheDocument();
-    expect(screen.getByText("Resumes after the reset")).toBeInTheDocument();
+    expect(screen.getByText("Resets in 2h 34m")).toBeInTheDocument();
     expect(screen.queryByText(/ahead of pace/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Resumes after/)).not.toBeInTheDocument();
+  });
+
+  it("groups and normalizes multi-pool Antigravity windows consistently", async () => {
+    getRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        plan_type: "",
+        status: "rejected",
+        windows: [
+          { kind: "session", label: "Gemini Models · Five Hour", used_percent: 3, window_minutes: 300, resets_at: "2026-11-16T14:00:00Z", status: "allowed" },
+          { kind: "other", label: "Claude and GPT models", used_percent: 100, window_minutes: 10080, resets_at: "2026-11-20T11:33:00Z", status: "rejected" },
+          { kind: "weekly", label: "Gemini Models · Weekly Limit", used_percent: 71, window_minutes: 10080, resets_at: "2026-11-17T16:00:00Z", status: "warning" },
+        ],
+        observed_at: "2026-11-16T11:44:00Z",
+      },
+    });
+    render(<RateLimitSection runtime={{ ...RUNTIME, provider: "antigravity" }} />, { wrapper: Wrapper });
+    expect(await screen.findByText("Gemini · 5h")).toBeInTheDocument();
+    const meters = screen.getAllByRole("meter");
+    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Gemini · 5h",
+      "Gemini · Week",
+      "Claude / GPT",
+    ]);
+    // 29% remaining with ~17% of week left stays calm (not warning).
+    expect(screen.getByText("29% left")).not.toHaveClass("text-warning");
   });
 
   it("drops the usage of a window that has reset since the report", async () => {
@@ -183,6 +222,29 @@ describe("RateLimitCell", () => {
     });
     render(<RateLimitCell runtime={RUNTIME} enabled />, { wrapper: Wrapper });
     expect(await screen.findByText("7%")).toBeInTheDocument();
+  });
+
+  it("shows Partial limit instead of 0% when only one pool of a multi-pool runtime is capped", async () => {
+    render(
+      <RateLimitCell
+        runtime={{ ...RUNTIME, provider: "antigravity" }}
+        enabled
+        rateLimits={{
+          plan_type: "",
+          status: "rejected",
+          windows: [
+            { kind: "session", label: "Gemini Models · Five Hour", used_percent: 3, window_minutes: 300, resets_at: "2026-11-16T14:00:00Z", status: "allowed" },
+            { kind: "other", label: "Claude and GPT models", used_percent: 100, window_minutes: 10080, resets_at: "2026-11-20T11:33:00Z", status: "rejected" },
+            { kind: "weekly", label: "Gemini Models · Weekly Limit", used_percent: 71, window_minutes: 10080, resets_at: "2026-11-17T16:00:00Z", status: "warning" },
+          ],
+          observed_at: "2026-11-16T11:44:00Z",
+        }}
+      />,
+      { wrapper: Wrapper },
+    );
+    const label = await screen.findByText("Partial limit");
+    expect(label).toHaveClass("text-warning");
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
   });
 
   it("shows a rejected window as 0% remaining even without a reported share", async () => {
