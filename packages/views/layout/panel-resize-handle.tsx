@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import {
+  clampDocsTreeWidth,
   clampListColumnWidth,
   clampSidebarWidth,
   useSidebarResize,
@@ -11,15 +12,17 @@ import { useT } from "../i18n";
 const RESIZE_DRAG_THRESHOLD = 2;
 
 /**
- * Which committed width a column is sized by: `nav` is `--sidebar-width`, the
- * space panel's; `list` is `--list-column-width`, shared by the list columns
- * whose rows need more room than the nav's labels (Inbox, Chat).
+ * Which committed width a column is sized by. Each independent split surface
+ * writes to its own CSS variable and storage key so resizing one column never
+ * resizes a sibling column or another page's pane.
  */
-export type PanelWidth = "nav" | "list";
+export type PanelWidth = "nav" | "list" | "docs" | "chat";
 
 const WIDTH_VARIABLE: Record<PanelWidth, string> = {
   nav: "--sidebar-width",
   list: "--list-column-width",
+  docs: "--docs-tree-width",
+  chat: "--chat-list-width",
 };
 
 /**
@@ -38,7 +41,12 @@ export function PanelResizeHandle({
   width?: PanelWidth;
 }) {
   const { t } = useT("ui");
-  const { commitWidth, commitListWidth } = useSidebarResize();
+  const {
+    commitWidth,
+    commitListWidth,
+    commitDocsTreeWidth,
+    commitChatListWidth,
+  } = useSidebarResize();
   const cancelRef = useRef<(() => void) | null>(null);
   const draggedRef = useRef(false);
 
@@ -51,8 +59,20 @@ export function PanelResizeHandle({
       e.preventDefault();
       cancelRef.current?.();
       draggedRef.current = false;
-      const clamp = width === "list" ? clampListColumnWidth : clampSidebarWidth;
-      const commit = width === "list" ? commitListWidth : commitWidth;
+      const clamp =
+        width === "docs"
+          ? clampDocsTreeWidth
+          : width === "list" || width === "chat"
+            ? clampListColumnWidth
+            : clampSidebarWidth;
+      const commit =
+        width === "docs"
+          ? commitDocsTreeWidth
+          : width === "chat"
+            ? commitChatListWidth
+            : width === "list"
+              ? commitListWidth
+              : commitWidth;
       const variable = WIDTH_VARIABLE[width];
       const handle = e.currentTarget;
       const pointerId = e.pointerId;
@@ -97,7 +117,7 @@ export function PanelResizeHandle({
       cancelRef.current = () => finish("cancel");
       handle.setPointerCapture?.(pointerId);
     },
-    [commitListWidth, commitWidth, panelRef, width],
+    [commitChatListWidth, commitDocsTreeWidth, commitListWidth, commitWidth, panelRef, width],
   );
 
   return (

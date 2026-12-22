@@ -40,6 +40,14 @@ const LIST_COLUMN_WIDTH_DEFAULT = 320
 const LIST_COLUMN_WIDTH_MIN = 280
 const LIST_COLUMN_WIDTH_MAX = 480
 const LIST_COLUMN_WIDTH_STORAGE_KEY = "list_column_width"
+// Docs tree column (Multica 1.0) keeps its own width so resizing it never
+// resizes the outer left sidebar or Inbox/Chat list columns.
+const DOCS_TREE_WIDTH_DEFAULT = 248
+const DOCS_TREE_WIDTH_MIN = 200
+const DOCS_TREE_WIDTH_MAX = 360
+const DOCS_TREE_WIDTH_STORAGE_KEY = "docs_tree_width"
+// Chat thread list column keeps its own width independent of Inbox.
+const CHAT_LIST_WIDTH_STORAGE_KEY = "chat_list_width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_DRAG_THRESHOLD = 2
@@ -70,6 +78,10 @@ function clampSidebarWidth(width: number) {
 
 function clampListColumnWidth(width: number) {
   return Math.max(LIST_COLUMN_WIDTH_MIN, Math.min(LIST_COLUMN_WIDTH_MAX, width))
+}
+
+function clampDocsTreeWidth(width: number) {
+  return Math.max(DOCS_TREE_WIDTH_MIN, Math.min(DOCS_TREE_WIDTH_MAX, width))
 }
 
 function useStoredWidth(
@@ -129,6 +141,8 @@ type SidebarContextProps = {
 type SidebarResizeContextProps = {
   commitWidth: (width: number) => void
   commitListWidth: (width: number) => void
+  commitDocsTreeWidth: (width: number) => void
+  commitChatListWidth: (width: number) => void
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
@@ -198,6 +212,16 @@ function SidebarProvider({
   )
   const [listWidth, commitListWidth] = useStoredWidth(
     LIST_COLUMN_WIDTH_STORAGE_KEY,
+    LIST_COLUMN_WIDTH_DEFAULT,
+    clampListColumnWidth
+  )
+  const [docsTreeWidth, commitDocsTreeWidth] = useStoredWidth(
+    DOCS_TREE_WIDTH_STORAGE_KEY,
+    DOCS_TREE_WIDTH_DEFAULT,
+    clampDocsTreeWidth
+  )
+  const [chatListWidth, commitChatListWidth] = useStoredWidth(
+    CHAT_LIST_WIDTH_STORAGE_KEY,
     LIST_COLUMN_WIDTH_DEFAULT,
     clampListColumnWidth
   )
@@ -298,8 +322,10 @@ function SidebarProvider({
     () => ({
       commitWidth,
       commitListWidth,
+      commitDocsTreeWidth,
+      commitChatListWidth,
     }),
-    [commitWidth, commitListWidth]
+    [commitWidth, commitListWidth, commitDocsTreeWidth, commitChatListWidth]
   )
 
   return (
@@ -311,6 +337,8 @@ function SidebarProvider({
             {
               "--sidebar-width": widthStored ? `${width}px` : SIDEBAR_WIDTH_THEMED,
               "--list-column-width": `${listWidth}px`,
+              "--docs-tree-width": `${docsTreeWidth}px`,
+              "--chat-list-width": `${chatListWidth}px`,
               "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
               ...style,
             } as React.CSSProperties
@@ -1057,6 +1085,7 @@ export {
   SidebarRail,
   SidebarSeparator,
   SidebarTrigger,
+  clampDocsTreeWidth,
   clampListColumnWidth,
   clampSidebarWidth,
   useSidebar,

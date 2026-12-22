@@ -385,18 +385,13 @@ describe("V1Sidebar", () => {
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).not.toBeNull();
   });
 
-  it("exposes pull-on-demand quota trigger when healthy and surfaces anomaly pill when quota is limited", async () => {
-    navState.quotaTone = "healthy";
-    const healthy = renderV1Sidebar();
-    await screen.findByText("JSquad");
-    expect(healthy.container.querySelector('[data-slot="runtime-quota-trigger"]')).not.toBeNull();
-    expect(healthy.container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
-    healthy.unmount();
-
+  it("keeps quota strictly pull-on-demand with a single inline trigger and no proactive sidebar banner", async () => {
     navState.quotaTone = "warning";
-    const limited = renderV1Sidebar();
-    expect(await screen.findByText("Runtime quota low")).toBeInTheDocument();
-    expect(limited.container.querySelector('[data-slot="v1-quota-anomaly"]')).not.toBeNull();
+    const { container } = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(container.querySelectorAll('[data-slot="v1-sidebar-content"] [data-slot="runtime-quota-trigger"]')).toHaveLength(1);
+    expect(container.querySelector('[data-slot="v1-quota-anomaly"]')).toBeNull();
+    expect(screen.queryByText("Runtime quota low")).toBeNull();
   });
 
   it("restricts guests to Inbox, Shared Projects, Issues, and Personal Settings", async () => {

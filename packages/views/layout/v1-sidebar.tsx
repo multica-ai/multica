@@ -12,7 +12,6 @@ import {
   Layers,
   MessageSquare,
   MoreHorizontal,
-  PanelLeftClose,
   Pin,
   PinOff,
   Plus,
@@ -56,7 +55,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@multica/ui/components/ui/sheet";
-import { useSidebar } from "@multica/ui/components/ui/sidebar";
+import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { availabilityConfig } from "../agents/presence";
 import { TrialStatus } from "../billing/trial-status";
@@ -66,7 +65,9 @@ import { DocTree } from "../docs/components/doc-tree";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { ProjectIcon } from "../projects/components/project-icon";
+import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { AccountMenu } from "./account-menu";
+import { useAppShell } from "./app-shell-context";
 import { NewIssueButton } from "./global-actions";
 import { PanelDisclosure, isPathWithin } from "./panel-nav";
 import { PanelResizeHandle } from "./panel-resize-handle";
@@ -633,22 +634,22 @@ function V1RuntimeAnomalyPill({ wsId }: { wsId: string }) {
 }
 
 function V1WorkspaceSidebarContent({
-  showWebCollapseButton,
+  showCollapseButton,
   footerSlot,
 }: {
-  showWebCollapseButton: boolean;
+  showCollapseButton: boolean;
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
   const { pathname, searchParams, push } = useNavigation();
+  const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id);
   const guest = useIsGuest(wsId || undefined);
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
   const searchShortcut = useShortcut("openSearch");
-  const { toggleSidebar } = useSidebar();
 
   const inboxUnread = useInboxUnreadCount(wsId || undefined);
   useInboxSnoozeWake(wsId || undefined);
@@ -727,28 +728,29 @@ function V1WorkspaceSidebarContent({
       {/* Workspace switcher + quick actions */}
       <div className="px-2.5 pt-1 pb-2">
         <div className="mb-2 flex h-8 items-center gap-1">
-          <RailWorkspaces variant="row" />
+          {/* Wrap DropdownMenu host so Base UI's focus-guard span never alters flex spacing */}
+          <div className="flex min-w-0 flex-1">
+            <RailWorkspaces variant="row" />
+          </div>
           {!guest ? (
             <NewIssueButton
               className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-3.5"
               tooltipSide="bottom"
             />
           ) : null}
-          {showWebCollapseButton ? (
-            <TooltipHint
-              label={t(($) => $.v1.collapse_sidebar)}
+          {showCollapseButton ? (
+            <SidebarTrigger
+              className="size-7 shrink-0 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
               shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-              side="bottom"
-            >
-              <button
-                type="button"
-                aria-label={t(($) => $.v1.collapse_sidebar)}
-                onClick={toggleSidebar}
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-              >
-                <PanelLeftClose className="size-3.5" aria-hidden="true" />
-              </button>
-            </TooltipHint>
+              onClick={
+                shell
+                  ? (event) => {
+                      event.preventDefault();
+                      shell.toggleNav();
+                    }
+                  : undefined
+              }
+            />
           ) : null}
         </div>
 
@@ -1065,13 +1067,14 @@ function V1WorkspaceSidebarContent({
         </section>
       ) : null}
 
-      {/* Bottom utility anchor: on-demand anomaly pills + Settings + Account (borderless) */}
+      {/* Bottom utility anchor: on-demand anomaly pills + Settings + Account (borderless).
+          DropdownMenu / Popover triggers sit inside dedicated wrapper divs so
+          Base UI focus-guard spans never trigger sibling spacing jumps on open. */}
       <div className="mt-auto shrink-0 px-2.5 pt-3 pb-2.5">
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           {!guest && wsId ? (
-            <div className="space-y-1 empty:hidden">
+            <div className="flex flex-col gap-1 empty:hidden">
               <V1RuntimeAnomalyPill wsId={wsId} />
-              <RuntimeQuotaStatus wsId={wsId} variant="v1-anomaly" />
               <RealtimeConnectionStatus />
               <TrialStatus wsId={wsId} />
             </div>
@@ -1089,11 +1092,357 @@ function V1WorkspaceSidebarContent({
               <Settings aria-hidden="true" className="size-[15px] shrink-0" />
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.settings)}</span>
             </AppLink>
-            {!guest && wsId ? <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" /> : null}
+            {!guest && wsId ? (
+              <div className="shrink-0">
+                <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" />
+              </div>
+            ) : null}
           </div>
 
-          {userId ? <AccountMenu variant="row" /> : null}
+          {userId ? (
+            <div>
+              <AccountMenu variant="row" />
+            </div>
+          ) : null}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact icon-only state rendered inside `V1Sidebar` when collapsed (`>= 901px`),
+ * shared identically by Web and Desktop. Hovering the rail cross-fades the top
+ * workspace mark into the same `SidebarTrigger` (`PanelLeftIcon`) to expand back.
+ */
+function V1CollapsedRailContent({
+  topSlot,
+  footerSlot,
+}: {
+  topSlot?: ReactNode;
+  footerSlot?: ReactNode;
+}) {
+  const { t } = useT("layout");
+  const p = useWorkspacePaths();
+  const { pathname, searchParams } = useNavigation();
+  const shell = useAppShell();
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const guest = useIsGuest(wsId || undefined);
+  const searchShortcut = useShortcut("openSearch");
+  const inSettingsMode = isV1SettingsPath(pathname, p);
+
+  const prefs = useV1SidebarStore((s) => (wsId ? s.byWorkspace[wsId] : undefined) ?? DEFAULT_V1_SIDEBAR_PREFS);
+  const inboxUnread = useInboxUnreadCount(wsId || undefined);
+  const { agents, byAgent, stuck } = useTeamAgentStatus(!guest && wsId ? wsId : undefined);
+  const { data: squads = EMPTY_SQUADS } = useQuery({
+    ...squadListOptions(wsId),
+    enabled: !guest && !!wsId,
+  });
+  const { data: projects = EMPTY_PROJECTS } = useQuery({
+    ...projectListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const { data: sessions = EMPTY_SESSIONS } = useQuery({
+    ...chatSessionsOptions(wsId),
+    enabled: !guest && !!wsId,
+  });
+
+  const activeSessionId = searchParams?.get("session") ?? null;
+  const activeAgentParam = searchParams?.get("agent") ?? null;
+  const activeAgentKey: V1AgentEntryKey | null = useMemo(() => {
+    const squadSeg = routeSegmentAfter(pathname, p.squads());
+    if (squadSeg) return squadEntryKey(squadSeg);
+    const agentSeg = routeSegmentAfter(pathname, p.agents());
+    if (agentSeg) return agentEntryKey(agentSeg);
+    if (isPathWithin(pathname, p.chat())) {
+      if (activeSessionId) {
+        const session = sessions.find((s) => s.id === activeSessionId);
+        if (session) return agentEntryKey(session.agent_id);
+      }
+      if (activeAgentParam) return agentEntryKey(activeAgentParam);
+    }
+    return null;
+  }, [pathname, p, activeSessionId, activeAgentParam, sessions]);
+
+  const activeProjectId = routeSegmentAfter(pathname, p.projects());
+  const { visible: visibleAgents } = useMemo(
+    () =>
+      resolveV1SidebarAgents({
+        agents,
+        squads,
+        sessions,
+        byAgent,
+        activeKey: activeAgentKey,
+        prefs,
+      }),
+    [agents, squads, sessions, byAgent, activeAgentKey, prefs],
+  );
+  const { visible: visibleProjects } = useMemo(
+    () =>
+      resolveV1SidebarProjects({
+        projects,
+        activeProjectId,
+        prefs,
+      }),
+    [projects, activeProjectId, prefs],
+  );
+
+  const onInbox = isPathWithin(pathname, p.inbox());
+  const onIssues = isV1IssuesPath(pathname, p);
+  const onDocs = isPathWithin(pathname, p.docs());
+  const onAutomation = isPathWithin(pathname, p.autopilots());
+  const railItemClass = (active: boolean) =>
+    cn(
+      "relative flex size-8 shrink-0 items-center justify-center rounded-nav-item transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+      active
+        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+        : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+    );
+
+  return (
+    <div
+      className={cn(
+        "group/rail flex h-full w-full flex-col items-center overflow-hidden bg-app-shell select-none",
+        !topSlot && "pt-2",
+      )}
+    >
+      {topSlot}
+
+      {/* Top header: workspace mark cross-fades to SidebarTrigger on hover/focus */}
+      <div className="flex flex-col items-center gap-2 pt-1 pb-2">
+        <div className="group/rail-head relative flex size-8 items-center justify-center">
+          {workspace && !inSettingsMode ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none group-hover/rail:opacity-0 group-focus-within/rail-head:opacity-0"
+            >
+              <WorkspaceAvatar
+                name={workspace.name}
+                avatarUrl={workspace.avatar_url}
+                size="sm"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+            </span>
+          ) : null}
+          <SidebarTrigger
+            className={cn(
+              "absolute inset-0 size-8 text-muted-foreground transition-opacity duration-150 hover:bg-sidebar-accent/70 hover:text-foreground motion-reduce:transition-none",
+              workspace && !inSettingsMode
+                ? "opacity-0 group-hover/rail:opacity-100 group-focus-within/rail-head:opacity-100"
+                : "opacity-100",
+            )}
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+          />
+        </div>
+
+        <TooltipHint
+          label={t(($) => $.v1.search_placeholder)}
+          shortcut={searchShortcut ? <ShortcutKeycaps shortcut={searchShortcut} decorative /> : undefined}
+          side="right"
+        >
+          <button
+            type="button"
+            aria-label={t(($) => $.v1.search_placeholder)}
+            onClick={() => useSearchStore.getState().setOpen(true)}
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-surface text-muted-foreground shadow-surface ring-1 ring-surface-border transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Search aria-hidden="true" className="size-4" />
+          </button>
+        </TooltipHint>
+      </div>
+
+      {/* Scrollable primary icons: Inbox, Agents/Squads, Projects */}
+      <nav
+        aria-label={t(($) => $.rail.label)}
+        className="no-scrollbar flex min-h-0 flex-initial flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1.5 pt-0.5 pb-1"
+      >
+        <TooltipHint label={t(($) => $.nav.inbox)} side="right">
+          <AppLink
+            href={p.inbox()}
+            aria-label={t(($) => $.nav.inbox)}
+            aria-current={onInbox ? "page" : undefined}
+            className={railItemClass(onInbox)}
+          >
+            <Inbox aria-hidden="true" className="size-[16px]" />
+            {inboxUnread > 0 ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-brand ring-2 ring-app-shell"
+              />
+            ) : null}
+          </AppLink>
+        </TooltipHint>
+
+        {!guest && wsId && visibleAgents.length > 0 ? (
+          <>
+            <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
+            {visibleAgents.map((entry) => {
+              const name = entry.kind === "squad" ? entry.squad.name : entry.agent.name;
+              const avatarUrl =
+                entry.kind === "squad" ? entry.squad.avatar_url : entry.agent.avatar_url;
+              const href =
+                entry.kind === "squad"
+                  ? p.squadDetail(entry.squad.id)
+                  : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
+              const presence =
+                entry.kind === "agent" && byAgent.get(entry.agent.id)?.availability
+                  ? availabilityConfig[byAgent.get(entry.agent.id)!.availability]
+                  : null;
+              return (
+                <TooltipHint key={entry.key} label={name} side="right">
+                  <AppLink
+                    href={href}
+                    aria-label={name}
+                    aria-current={entry.active ? "page" : undefined}
+                    className={railItemClass(entry.active)}
+                  >
+                    <span className="relative inline-flex shrink-0">
+                      <ActorAvatar
+                        name={name}
+                        initials={name.slice(0, entry.kind === "squad" ? 2 : 1).toUpperCase()}
+                        avatarUrl={resolvePublicFileUrl(avatarUrl)}
+                        isAgent={entry.kind === "agent"}
+                        isSquad={entry.kind === "squad"}
+                        size="xs"
+                      />
+                      {presence ? (
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2 ring-app-shell",
+                            presence.dotClass,
+                          )}
+                        />
+                      ) : null}
+                    </span>
+                  </AppLink>
+                </TooltipHint>
+              );
+            })}
+          </>
+        ) : null}
+
+        {wsId && visibleProjects.length > 0 ? (
+          <>
+            <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
+            {visibleProjects.map((entry) => (
+              <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
+                <AppLink
+                  href={p.projectDetail(entry.project.id)}
+                  aria-label={entry.project.title}
+                  aria-current={entry.active ? "page" : undefined}
+                  className={railItemClass(entry.active)}
+                >
+                  <ProjectIcon
+                    project={entry.project}
+                    size="sm"
+                    className={cn(entry.active ? "text-foreground" : "text-muted-foreground")}
+                  />
+                </AppLink>
+              </TooltipHint>
+            ))}
+          </>
+        ) : null}
+      </nav>
+
+      {/* Workbench icons pinned outside scroll nav */}
+      {wsId ? (
+        <div className="flex shrink-0 flex-col items-center gap-0.5 px-1.5">
+          <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
+          <TooltipHint label={t(($) => $.nav.issues)} side="right">
+            <AppLink
+              href={p.issues()}
+              aria-label={t(($) => $.nav.issues)}
+              aria-current={onIssues ? "page" : undefined}
+              className={railItemClass(onIssues)}
+            >
+              <Layers aria-hidden="true" className="size-[16px]" />
+            </AppLink>
+          </TooltipHint>
+          {!guest ? (
+            <>
+              <TooltipHint label={t(($) => $.nav.docs)} side="right">
+                <AppLink
+                  href={p.docs()}
+                  aria-label={t(($) => $.nav.docs)}
+                  aria-current={onDocs ? "page" : undefined}
+                  className={railItemClass(onDocs)}
+                >
+                  <FileText aria-hidden="true" className="size-[16px]" />
+                </AppLink>
+              </TooltipHint>
+              <TooltipHint label={t(($) => $.v1.automation)} side="right">
+                <AppLink
+                  href={p.autopilots()}
+                  aria-label={t(($) => $.v1.automation)}
+                  aria-current={onAutomation ? "page" : undefined}
+                  className={railItemClass(onAutomation)}
+                >
+                  <Zap aria-hidden="true" className="size-[16px]" />
+                </AppLink>
+              </TooltipHint>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Bottom utility icons */}
+      <div className="mt-auto flex shrink-0 flex-col items-center gap-1 pt-2 pb-2.5">
+        {(() => {
+          const waitingTasks = stuck.reduce(
+            (total, agent) => total + (byAgent.get(agent.id)?.queuedCount ?? 0),
+            0,
+          );
+          if (guest || !wsId || waitingTasks <= 0) return null;
+          const alertLabel = t(($) => $.panels.team.stuck, { count: waitingTasks });
+          return (
+            <TooltipHint label={alertLabel} side="right">
+              <AppLink
+                href={p.runtimes()}
+                aria-label={alertLabel}
+                className="flex size-8 items-center justify-center rounded-nav-item bg-warning-soft text-warning transition-colors outline-none hover:brightness-95 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+              >
+                <TriangleAlert aria-hidden="true" className="size-4" />
+              </AppLink>
+            </TooltipHint>
+          );
+        })()}
+
+        {footerSlot}
+
+        <TooltipHint label={t(($) => $.nav.settings)} side="right">
+          <AppLink
+            href={p.settings()}
+            aria-label={t(($) => $.nav.settings)}
+            aria-current={inSettingsMode ? "page" : undefined}
+            className={railItemClass(inSettingsMode)}
+          >
+            <Settings aria-hidden="true" className="size-[16px]" />
+          </AppLink>
+        </TooltipHint>
+
+        {!guest && wsId ? (
+          <div>
+            <RuntimeQuotaStatus wsId={wsId} variant="rail" />
+          </div>
+        ) : null}
+
+        {userId ? (
+          <div>
+            <AccountMenu variant="icon" />
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1102,11 +1451,11 @@ function V1WorkspaceSidebarContent({
 function V1SidebarBody({
   topBarSlot,
   footerSlot,
-  showWebCollapseButton,
+  showCollapseButton,
 }: {
   topBarSlot?: ReactNode;
   footerSlot?: ReactNode;
-  showWebCollapseButton: boolean;
+  showCollapseButton: boolean;
 }) {
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
@@ -1123,10 +1472,10 @@ function V1SidebarBody({
   }, [wsId, inSettingsMode, pathname, searchParams, rememberWorkspacePath]);
 
   const panel = inSettingsMode ? (
-    <V1SettingsSidebar showWebCollapseButton={showWebCollapseButton} />
+    <V1SettingsSidebar showCollapseButton={showCollapseButton} />
   ) : (
     <V1WorkspaceSidebarContent
-      showWebCollapseButton={showWebCollapseButton}
+      showCollapseButton={showCollapseButton}
       footerSlot={footerSlot}
     />
   );
@@ -1159,16 +1508,22 @@ function V1SidebarBody({
 /**
  * Single collapsible Multica 1.0 sidebar (replaces AppRail + SpacePanel).
  * Sits directly on the outer `bg-app-shell` beside the rounded inset canvas,
- * resizes smoothly via `PanelResizeHandle`, and transforms in place into the
- * Settings sidebar when viewing Settings, Runtimes, Skills, Apps, or Usage.
+ * resizes smoothly via `PanelResizeHandle`, collapses into a compact icon rail
+ * identically on Web and Desktop, and transforms in place into the Settings
+ * sidebar when viewing Settings, Runtimes, Skills, Apps, or Usage.
  */
 export function V1Sidebar({
   topBarSlot,
+  railTopSlot,
   footerSlot,
+  collapsedWidthClass = "w-[52px]",
   className,
 }: {
   topBarSlot?: ReactNode;
+  railTopSlot?: ReactNode;
   footerSlot?: ReactNode;
+  /** Width of the compact collapsed icon rail (default 52px; 72px on macOS windowed Desktop for traffic lights). */
+  collapsedWidthClass?: string;
   className?: string;
 }) {
   const { open, isCompact, toggleSidebar } = useSidebar();
@@ -1189,25 +1544,35 @@ export function V1Sidebar({
         data-slot="v1-sidebar"
         data-mc="sidebar"
         data-state={open ? "expanded" : "collapsed"}
-        inert={!open}
         className={cn(
           "relative hidden h-full shrink-0 justify-start overflow-hidden bg-app-shell transition-[width] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none min-[901px]:flex",
-          open ? "w-(--sidebar-width)" : "w-0",
+          open ? "w-(--sidebar-width)" : collapsedWidthClass,
           className,
         )}
       >
         <div
           data-slot="v1-sidebar-content"
+          inert={!open}
           className={cn(
-            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden transition-[opacity,translate] duration-260 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-            open ? "translate-x-0 opacity-100" : "-translate-x-3 opacity-0",
+            "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
+            open ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-2 opacity-0",
           )}
         >
           <V1SidebarBody
             topBarSlot={topBarSlot}
             footerSlot={footerSlot}
-            showWebCollapseButton={!topBarSlot}
+            showCollapseButton
           />
+        </div>
+        <div
+          data-slot="v1-sidebar-rail"
+          inert={open}
+          className={cn(
+            "absolute inset-0 flex h-full w-full flex-col overflow-hidden transition-[opacity,translate] duration-200 ease-(--v1-sidebar-easing) motion-reduce:transition-none",
+            !open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
+          )}
+        >
+          <V1CollapsedRailContent topSlot={railTopSlot} footerSlot={footerSlot} />
         </div>
       </aside>
       {open ? (
@@ -1307,13 +1672,13 @@ export function V1CompactNavSheet({
                 <DocTree />
               </div>
             ) : (
-              <V1SidebarBody showWebCollapseButton={!topBarSlot} footerSlot={footerSlot} />
+              <V1SidebarBody showCollapseButton={!topBarSlot} footerSlot={footerSlot} />
             )}
           </div>
         ) : (
           <V1SidebarBody
             topBarSlot={topBarSlot}
-            showWebCollapseButton={!topBarSlot}
+            showCollapseButton={!topBarSlot}
             footerSlot={footerSlot}
           />
         )}

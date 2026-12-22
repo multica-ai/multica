@@ -36,7 +36,7 @@ export function V1DocsTreeColumn() {
   if (!visible) return null;
   return (
     <ListColumn
-      width="nav"
+      width="docs"
       onToggle={null}
       className="hidden min-[901px]:flex"
     >

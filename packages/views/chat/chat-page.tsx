@@ -488,7 +488,7 @@ export function ChatPage() {
     <div className="flex min-h-0 flex-1">
       <ListColumn
         collapsed={effectiveListCollapsed}
-        width="list"
+        width="chat"
         onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
       >
         {listHeader}

@@ -3,7 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
-import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
+import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { WorkspaceTrialNotices } from "../billing/trial-notices";
 import { AppearanceSync } from "../common/appearance-sync";
@@ -49,7 +49,6 @@ export function AppShellCard({
   children: ReactNode;
   v1?: boolean;
 }) {
-  const { open, isCompact } = useSidebar();
   const docsTreeVisible = useV1DocsTreeVisible();
   const outerTitleBar = useWindowTitleBar();
   const contentTitleBar = useMemo(
@@ -66,10 +65,7 @@ export function AppShellCard({
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas",
         v1
-          ? cn(
-              "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border transition-[margin-left] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none",
-              !open && !isCompact && "min-[901px]:ml-2",
-            )
+          ? "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border"
           : "md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border md:pointer-coarse:mb-2",
       )}
     >

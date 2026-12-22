@@ -76,6 +76,50 @@ describe("ListColumn", () => {
     expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe(UNSTORED_SIDEBAR_WIDTH);
   });
 
+  it("isolates docs tree and chat list resize state from the outer sidebar and inbox list widths", () => {
+    localStorage.clear();
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <AppShellProvider>
+          <ListColumn width="docs" onToggle={null}>docs</ListColumn>
+          <ListColumn width="chat" onToggle={null}>chat</ListColumn>
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
+    const [docsCol, chatCol] = Array.from(container.querySelectorAll<HTMLElement>("[data-slot='list-column']"));
+    const [docsHandle, chatHandle] = Array.from(container.querySelectorAll<HTMLElement>("[data-slot='space-panel-resize']"));
+
+    vi.spyOn(docsCol!, "getBoundingClientRect").mockReturnValue({ width: 248 } as DOMRect);
+    fireEvent.pointerDown(docsHandle!, { button: 0, isPrimary: true, pointerId: 2, clientX: 248 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 2, clientX: 340 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2, clientX: 340 }));
+    });
+    expect(localStorage.getItem("docs_tree_width")).toBe("340");
+    expect(localStorage.getItem("sidebar_width")).toBeNull();
+    expect(localStorage.getItem("list_column_width")).toBeNull();
+    expect(wrapper.style.getPropertyValue("--docs-tree-width")).toBe("340px");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe(UNSTORED_SIDEBAR_WIDTH);
+
+    vi.spyOn(chatCol!, "getBoundingClientRect").mockReturnValue({ width: 320 } as DOMRect);
+    fireEvent.pointerDown(chatHandle!, { button: 0, isPrimary: true, pointerId: 3, clientX: 320 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, clientX: 410 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 3, clientX: 410 }));
+    });
+    expect(localStorage.getItem("chat_list_width")).toBe("410");
+    expect(localStorage.getItem("list_column_width")).toBeNull();
+    expect(localStorage.getItem("docs_tree_width")).toBe("340");
+    expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("410px");
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("320px");
+    localStorage.clear();
+  });
+
   it("restores a stored list width within its bounds", () => {
     localStorage.setItem("list_column_width", "900");
     const { container } = renderWithI18n(

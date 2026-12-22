@@ -76,7 +76,7 @@ import {
   UpdatePromptProvider,
   UpdateRailEntry,
 } from "./update-notification";
-import { WindowToolbar } from "./window-toolbar";
+import { WindowHistoryButtons, WindowToolbar } from "./window-toolbar";
 import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
@@ -200,11 +200,11 @@ function MainCanvas({
   leadingSlot?: React.ReactNode;
   rightPaneTitleBar?: { leadingInset?: number | null } | null;
 }) {
-  const { open, isCompact } = useSidebar();
+  const { isCompact } = useSidebar();
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
-  const hugSidebar = v1 ? railMounted && open && !isCompact : railMounted && !isCompact;
+  const hugSidebar = railMounted && !isCompact;
 
   const content = (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -216,13 +216,13 @@ function MainCanvas({
     <div
       data-slot="main-canvas"
       data-mc="page"
-      data-v1-titlebar-overlay={v1 && hugSidebar && v1TitleBarOverlay ? "true" : undefined}
+      data-v1-titlebar-overlay={v1 && v1TitleBarOverlay ? "true" : undefined}
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
         v1 &&
           "transition-[margin] duration-(--v1-sidebar-duration) ease-(--v1-sidebar-easing) motion-reduce:transition-none",
         hugSidebar ? "ml-0" : "ml-2",
-        v1 ? (hugSidebar ? "my-2" : "mt-10 mb-2") : railMounted ? "mb-2 md:mb-0" : "mb-2",
+        v1 ? "my-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
@@ -255,48 +255,85 @@ function MainCanvas({
 
 /**
  * Multica 1.0 Desktop shell (Option 1A merged-top frameless inset):
- * no tab bar, no bottom bar, no floating quick chat. One persistent
- * `WindowToolbar` stays anchored at top-left (aligned with native traffic
- * lights at y=0..40) across expand/collapse so buttons never jump or teleport.
- * When expanded, `MainCanvas` merges to the top (`mt-2`); when collapsed or
- * compact, `MainCanvas` smoothly glides down to `mt-10` so the 40px shell bar
- * holds window controls without ever overlapping or squishing `Inbox` / `Docs`
- * panel headers or misaligning with `PageHeader`.
+ * no tab bar, no bottom bar, no floating quick chat. Runs the exact same
+ * `V1Sidebar` (expanded ↔ compact icon rail) and unified `SidebarTrigger`
+ * toggle as Web. `MainCanvas` stays merged flush to the top (`my-2 ml-0 mr-2`)
+ * in BOTH expanded and collapsed states — zero wasted top bar. On macOS
+ * windowed mode, traffic lights (`{ x: 12, y: 14 }`) sit cleanly inside the
+ * 72px collapsed rail above the icons; only narrow compact windows (`<= 900px`)
+ * mount `WindowToolbar` for drawer access.
  */
 function DesktopV1ShellBody({ slug }: { slug: string }) {
-  const { open, isCompact } = useSidebar();
+  const { isCompact } = useSidebar();
   const docsTreeVisible = useV1DocsTreeVisible();
-  const { rendererOwnsTitleBar, hasTitleBarOverlay, toolbarWidth } = useWindowChrome();
-  const sidebarExpanded = open && !isCompact;
+  const {
+    hasTrafficLights,
+    rendererOwnsTitleBar,
+    hasTitleBarOverlay,
+    toolbarWidth,
+  } = useWindowChrome();
+
+  useEffect(() => {
+    void window.desktopAPI.setV1Chrome?.(true);
+    return () => {
+      void window.desktopAPI.setV1Chrome?.(false);
+    };
+  }, []);
+
+  // At >= 901px the compact icon rail stays docked beside MainCanvas, so
+  // PageHeader never needs a leading inset. Only narrow compact windows
+  // (<= 900px) clear the compact WindowToolbar at top-left.
   const titleBar = useMemo(
-    () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
-    [rendererOwnsTitleBar, sidebarExpanded],
+    () =>
+      isCompact
+        ? { leadingInset: Math.max(0, toolbarWidth - 8) }
+        : rendererOwnsTitleBar
+          ? { leadingInset: null }
+          : null,
+    [isCompact, rendererOwnsTitleBar, toolbarWidth],
   );
   const rightPaneTitleBar = useMemo(
-    () => (sidebarExpanded && rendererOwnsTitleBar ? { leadingInset: null } : null),
-    [rendererOwnsTitleBar, sidebarExpanded],
+    () => (rendererOwnsTitleBar ? { leadingInset: null } : null),
+    [rendererOwnsTitleBar],
   );
-  // Electron computes `-webkit-app-region: drag` in DOM paint order, so any
-  // drag region covering `0..toolbarWidth` painted after `WindowToolbar` would
-  // overwrite its `no-drag` buttons and make them unclickable on macOS.
-  // Keep `0..toolbarWidth` free of drag styling here; `WindowToolbar` owns it.
-  const topSpacer = (
+
+  // Desktop expanded top chrome: houses native macOS traffic lights (x=12..64)
+  // plus Back/Forward history controls with explicit `no-drag`.
+  const desktopTopBar = (
     <div
-      aria-hidden="true"
-      data-slot="v1-sidebar-top-spacer"
-      className={cn("flex shrink-0", TOP_BAR_HEIGHT_CLASS)}
+      data-slot="v1-desktop-top-bar"
+      className={cn(
+        "flex shrink-0 items-center justify-end pr-2.5",
+        TOP_BAR_HEIGHT_CLASS,
+      )}
+      style={
+        {
+          paddingLeft: hasTrafficLights ? 76 : 10,
+          WebkitAppRegion: "drag",
+        } as React.CSSProperties
+      }
     >
-      <div className="h-full shrink-0" style={{ width: toolbarWidth }} />
-      <div
-        data-slot="v1-sidebar-top-drag"
-        className="h-full flex-1"
-        style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
-      />
+      <WindowHistoryButtons />
     </div>
   );
+
+  // Collapsed rail top chrome: reserves the 40px traffic-light band on macOS
+  // windowed mode so native window buttons sit cleanly above the rail icons.
+  const desktopRailTop = hasTrafficLights ? (
+    <div
+      aria-hidden="true"
+      data-slot="v1-desktop-rail-top"
+      className={cn("w-full shrink-0", TOP_BAR_HEIGHT_CLASS)}
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+    />
+  ) : undefined;
+
   const compactTopBar = (
     <div
-      className={cn("flex shrink-0 items-center justify-end pr-2.5", TOP_BAR_HEIGHT_CLASS)}
+      className={cn(
+        "flex shrink-0 items-center justify-end pr-2.5",
+        TOP_BAR_HEIGHT_CLASS,
+      )}
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
       <SidebarTrigger
@@ -308,16 +345,10 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
 
   return (
     <>
-      {!sidebarExpanded ? (
-        <div
-          aria-hidden="true"
-          data-slot="v1-collapsed-drag-bar"
-          className={cn("fixed right-0 top-0 z-10", TOP_BAR_HEIGHT_CLASS)}
-          style={{ left: toolbarWidth, WebkitAppRegion: "drag" } as React.CSSProperties}
-        />
-      ) : null}
       <V1Sidebar
-        topBarSlot={topSpacer}
+        topBarSlot={desktopTopBar}
+        railTopSlot={desktopRailTop}
+        collapsedWidthClass={hasTrafficLights ? "w-[72px]" : "w-[52px]"}
         footerSlot={<UpdateRailEntry />}
       />
       <V1CompactNavSheet topBarSlot={compactTopBar} footerSlot={<UpdateRailEntry />} />
@@ -345,7 +376,7 @@ function DesktopV1ShellBody({ slug }: { slug: string }) {
           </MainCanvas>
         </WindowTitleBarProvider>
       </div>
-      <WindowToolbar />
+      {isCompact ? <WindowToolbar /> : null}
     </>
   );
 }

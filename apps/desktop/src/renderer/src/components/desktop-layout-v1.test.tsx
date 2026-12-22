@@ -115,9 +115,27 @@ vi.mock("@multica/views/layout", () => ({
   SpacePanel: () => <div data-testid="space-panel" />,
   V1DocsTreeColumn: () => null,
   useV1DocsTreeVisible: () => false,
-  V1Sidebar: ({ topBarSlot }: { topBarSlot?: ReactNode }) => (
-    <aside data-testid="v1-sidebar">{topBarSlot}</aside>
-  ),
+  V1Sidebar: ({
+    topBarSlot,
+    collapsedWidthClass,
+  }: {
+    topBarSlot?: ReactNode;
+    collapsedWidthClass?: string;
+  }) => {
+    const { open, toggleSidebar } = useSidebar();
+    return (
+      <aside
+        data-testid="v1-sidebar"
+        data-state={open ? "expanded" : "collapsed"}
+        data-collapsed-width={collapsedWidthClass}
+      >
+        {topBarSlot}
+        <button type="button" data-sidebar="trigger" onClick={toggleSidebar}>
+          Toggle
+        </button>
+      </aside>
+    );
+  },
   V1CompactNavSheet: () => null,
   useAppShell: () => ({ toggleNav: useSidebar().toggleSidebar, v1Enabled: state.v1Enabled }),
   useTabPresentation: () => ({ visual: { kind: "icon", icon: "Inbox" }, title: "" }),
@@ -191,10 +209,11 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     });
   });
 
-  it("removes tab bar, bottom bar, and floating chat, keeps one persistent WindowToolbar, and transitions canvas top margin cleanly on collapse", () => {
+  it("removes tab bar, bottom bar, and floating chat, keeps merged-top my-2 across expand/collapse, and uses unified V1Sidebar toggle", () => {
     const { container, queryByTestId, getByTestId } = renderDesktopShell();
 
     expect(getByTestId("v1-sidebar")).toBeInTheDocument();
+    expect(getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[72px]");
     expect(queryByTestId("app-rail")).toBeNull();
     expect(queryByTestId("tab-bar")).toBeNull();
     expect(container.querySelector('[data-slot="main-top-bar"]')).toBeNull();
@@ -202,70 +221,63 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(queryByTestId("floating-chat")).toBeNull();
     expect(state.singleTabModeCalls.at(-1)).toBe(true);
 
-    // One persistent fixed WindowToolbar stays anchored at top-left; expanded canvas merges to top (my-2)
-    // and PageHeader stays drag-only with no leading inset.
-    const toolbar = container.querySelector('[data-slot="window-toolbar"]') as HTMLElement | null;
-    expect(toolbar).not.toBeNull();
-    const sidebarTopSpacer = container.querySelector('[data-slot="v1-sidebar-top-spacer"]') as HTMLElement | null;
-    expect(sidebarTopSpacer).not.toBeNull();
-    // Electron drag-region regression: neither the sidebar top spacer nor the
-    // collapsed drag bar may paint `-webkit-app-region: drag` over `0..toolbarWidth`.
-    expect(sidebarTopSpacer?.style.getPropertyValue("-webkit-app-region")).toBe("");
-    expect(
-      (sidebarTopSpacer?.firstElementChild as HTMLElement | null)?.style.width,
-    ).toBe(toolbar?.style.width);
+    // Unified V1Sidebar owns the toggle on Desktop (>= 901px); no separate WindowToolbar
+    // and MainCanvas stays merged flush to top (`my-2`) with drag-only PageHeader.
+    expect(container.querySelector('[data-slot="window-toolbar"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-desktop-top-bar"]')).not.toBeNull();
     expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
     expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
 
-    // Collapsing the sidebar keeps the exact same WindowToolbar DOM node in place (no teleport)
-    // and smoothly drops MainCanvas to mt-10 so panel headers keep full width without overlap.
+    // Collapsing V1Sidebar switches it into the compact icon rail while MainCanvas stays
+    // merged to top (`my-2`) with zero wasted top bar.
     const trigger = container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
     act(() => {
       fireEvent.click(trigger);
     });
-    expect(container.querySelector('[data-slot="window-toolbar"]')).toBe(toolbar);
-    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
-    const collapsedDragBar = container.querySelector('[data-slot="v1-collapsed-drag-bar"]') as HTMLElement | null;
-    expect(collapsedDragBar).not.toBeNull();
-    expect(collapsedDragBar?.style.left).toBe(toolbar?.style.width);
-    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
+    expect(getByTestId("v1-sidebar")).toHaveAttribute("data-state", "collapsed");
+    expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
+    expect(container.querySelector('[data-slot="main-canvas"]')?.className).not.toContain("mt-10");
+    expect(getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "null");
   });
 
-  it("reserves top-right caption clearance on Windows titleBarOverlay when expanded and uses the 40px top band when collapsed across Linux and macOS fullscreen", () => {
+  it("reserves top-right caption clearance on Windows titleBarOverlay across expand/collapse and keeps my-2 on Linux and macOS fullscreen", () => {
     state.os = "windows";
     const win = renderDesktopShell();
+    expect(win.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
     expect(
       win.container.querySelector('[data-slot="main-canvas"]'),
     ).toHaveAttribute("data-v1-titlebar-overlay", "true");
-    // When collapsed on Windows, canvas drops below the 40px caption band so overlay padding turns off.
+    // When collapsed on Windows, canvas remains merged-top so overlay clearance stays active.
     act(() => {
       fireEvent.click(win.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
     });
     expect(
       win.container.querySelector('[data-slot="main-canvas"]'),
-    ).not.toHaveAttribute("data-v1-titlebar-overlay");
-    expect(win.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
+    ).toHaveAttribute("data-v1-titlebar-overlay", "true");
+    expect(win.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
     win.unmount();
 
-    // Linux: collapsing sidebar drops canvas to mt-10 beneath WindowToolbar (zero PageHeader overlap)
+    // Linux: 52px collapsed icon rail, canvas stays my-2
     state.os = "linux";
     const linux = renderDesktopShell();
+    expect(linux.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
     expect(linux.getByTestId("title-bar-provider")).toHaveAttribute("data-leading-inset", "none");
     act(() => {
       fireEvent.click(linux.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
     });
-    expect(linux.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
+    expect(linux.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
     linux.unmount();
 
-    // macOS Fullscreen: collapsing sidebar drops canvas to mt-10 beneath WindowToolbar
+    // macOS Fullscreen: no traffic lights, so 52px collapsed icon rail and my-2
     state.os = "macos";
     state.fullScreen = true;
     const fs = renderDesktopShell();
+    expect(fs.getByTestId("v1-sidebar")).toHaveAttribute("data-collapsed-width", "w-[52px]");
     act(() => {
       fireEvent.click(fs.container.querySelector('[data-sidebar="trigger"]') as HTMLButtonElement);
     });
-    expect(fs.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mt-10");
+    expect(fs.container.querySelector('[data-slot="main-canvas"]')?.className).toContain("my-2");
   });
 
   it("suppresses invisible tab menu commands and routes desktop chat commands to the visible Chat page", () => {

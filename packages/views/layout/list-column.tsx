@@ -8,13 +8,22 @@ import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/mot
 import { cn } from "@multica/ui/lib/utils";
 import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle, type PanelWidth } from "./panel-resize-handle";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
+import {
+  CHAT_LIST_WIDTH_CLASS,
+  DOCS_TREE_WIDTH_CLASS,
+  LIST_COLUMN_WIDTH_CLASS,
+  NAV_COLUMN_MOTION_CLASS,
+  NAV_PEEK_CLASS,
+  PANEL_SURFACE_CLASS,
+} from "./rail-styles";
 
 const PEEK_EXIT_DURATION = 0.11;
 
 const WIDTH_CLASS: Record<PanelWidth, string> = {
   nav: "w-(--sidebar-width)",
   list: LIST_COLUMN_WIDTH_CLASS,
+  docs: DOCS_TREE_WIDTH_CLASS,
+  chat: CHAT_LIST_WIDTH_CLASS,
 };
 
 /**

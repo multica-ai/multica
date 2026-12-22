@@ -8,13 +8,11 @@ import {
   ChevronLeft,
   Lock,
   Monitor,
-  PanelLeftClose,
   Plug,
   Search,
   X,
 } from "@multica/ui/icons";
-import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { useSidebar } from "@multica/ui/components/ui/sidebar";
+import { SidebarTrigger } from "@multica/ui/components/ui/sidebar";
 import { useAuthStore } from "@multica/core/auth";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -25,6 +23,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { buildAppDirectory } from "../apps/lib/directory";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useComposioAvailable } from "../common/use-composio-available";
+import { useAppShell } from "./app-shell-context";
 import { useViewerAppsOverview } from "../common/use-viewer-apps-overview";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -58,13 +57,13 @@ interface SettingsNavGroup {
  * (Runtimes, Skills, Apps, Usage/Analytics). Eliminates nested double sidebars.
  */
 export function V1SettingsSidebar({
-  showWebCollapseButton = false,
+  showCollapseButton = true,
 }: {
-  showWebCollapseButton?: boolean;
+  showCollapseButton?: boolean;
 } = {}) {
   const { t } = useT("layout");
   const { t: tSettings } = useT("settings");
-  const { toggleSidebar } = useSidebar();
+  const shell = useAppShell();
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const workspace = useCurrentWorkspace();
@@ -287,21 +286,19 @@ export function V1SettingsSidebar({
             <ChevronLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{t(($) => $.v1.back_to_workspace)}</span>
           </AppLink>
-          {showWebCollapseButton ? (
-            <TooltipHint
-              label={t(($) => $.v1.collapse_sidebar)}
+          {showCollapseButton ? (
+            <SidebarTrigger
+              className="size-7 shrink-0 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
               shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-              side="bottom"
-            >
-              <button
-                type="button"
-                aria-label={t(($) => $.v1.collapse_sidebar)}
-                onClick={toggleSidebar}
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-              >
-                <PanelLeftClose className="size-3.5" aria-hidden="true" />
-              </button>
-            </TooltipHint>
+              onClick={
+                shell
+                  ? (event) => {
+                      event.preventDefault();
+                      shell.toggleNav();
+                    }
+                  : undefined
+              }
+            />
           ) : null}
         </div>
 
