@@ -147,12 +147,12 @@ describe("RuntimeQuotaStatus", () => {
   it("stays a quiet monochrome icon button with zero proactive alert text even when a bucket hits its limit", async () => {
     const myAntigravity = makeRuntime({
       id: "rt-agy",
-      name: "Antigravity (alan-tencent-jp)",
+      name: "Antigravity (dev-box)",
       provider: "antigravity",
     });
     const myCodex = makeRuntime({
       id: "rt-codex",
-      name: "Codex (alan-tencent-jp)",
+      name: "Codex (dev-box)",
       provider: "codex",
     });
 

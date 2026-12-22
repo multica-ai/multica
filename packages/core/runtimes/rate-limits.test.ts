@@ -59,7 +59,7 @@ describe("describeRateLimitWindow", () => {
     expect(view.tone).toBe("normal");
   });
 
-  it("still marks critically low remaining (<= 5%) critical even when behind pace", () => {
+  it("keeps a behind-pace window calm even at 4% remaining right before reset", () => {
     const now = RESET;
     const weekly: RuntimeRateLimitWindow = {
       kind: "weekly",
@@ -70,7 +70,8 @@ describe("describeRateLimitWindow", () => {
     };
     const view = describeRateLimitWindow(weekly, new Date(now).toISOString(), now);
     expect(view.remaining).toBe(4);
-    expect(view.tone).toBe("critical");
+    expect(view.aheadOfPace).toBeUndefined();
+    expect(view.tone).toBe("normal");
   });
 
   it("marks ahead-of-pace usage critical at <= 10% remaining", () => {
@@ -135,16 +136,20 @@ describe("describeRateLimitWindow", () => {
     expect(view.used).toBeUndefined();
   });
 
-  it("skips the pace verdict without a duration or reset and uses calm no-pace threshold", () => {
+  it("keeps a window without pace evidence calm even at 12% remaining", () => {
     const observed = new Date(RESET - HOUR).toISOString();
     const noDur = describeRateLimitWindow(session(80, { window_minutes: 0 }), observed, Date.parse(observed));
     expect(noDur.elapsedPercent).toBeUndefined();
     expect(noDur.tone).toBe("normal");
 
-    const lowNoDur = describeRateLimitWindow(session(88, { window_minutes: 0 }), observed, Date.parse(observed));
-    expect(lowNoDur.tone).toBe("warning");
-
-    expect(describeRateLimitWindow(session(80, { resets_at: undefined }), observed, Date.parse(observed)).elapsedPercent).toBeUndefined();
+    const lowNoReset = describeRateLimitWindow(
+      session(88, { resets_at: undefined, status: "warning" }),
+      observed,
+      Date.parse(observed),
+    );
+    expect(lowNoReset.elapsedPercent).toBeUndefined();
+    expect(lowNoReset.remaining).toBe(12);
+    expect(lowNoReset.tone).toBe("normal");
   });
 });
 
@@ -225,6 +230,40 @@ describe("summarizeRateLimitViews", () => {
     expect(summary?.kind).toBe("partial_limit");
     expect(summary?.tone).toBe("warning");
     expect(summary?.barViews).toEqual([geminiWeekly, claudeGpt]);
+  });
+
+  it("treats an account-wide limit as full critical even when a model sub-pool has quota left", () => {
+    const accountSession = describeRateLimitWindow(
+      { kind: "session", used_percent: 100, window_minutes: 300, resets_at: new Date(RESET).toISOString(), status: "rejected" },
+      observed,
+      now,
+    );
+    const sonnetWeekly = describeRateLimitWindow(
+      { kind: "weekly_sonnet", used_percent: 20, window_minutes: 10080, resets_at: new Date(RESET + 3 * DAY).toISOString(), status: "allowed" },
+      observed,
+      now,
+    );
+    const summary = summarizeRateLimitViews([accountSession, sonnetWeekly]);
+    expect(summary?.kind).toBe("single");
+    expect(summary?.tone).toBe("critical");
+    expect(summary?.tightest).toBe(accountSession);
+  });
+
+  it("reports partial_limit when account-wide windows stay healthy and only a sub-pool is capped", () => {
+    const accountSession = describeRateLimitWindow(
+      { kind: "session", used_percent: 28, window_minutes: 300, resets_at: new Date(RESET).toISOString(), status: "allowed" },
+      observed,
+      now,
+    );
+    const opusWeekly = describeRateLimitWindow(
+      { kind: "weekly_opus", used_percent: 100, window_minutes: 10080, resets_at: new Date(RESET + 3 * DAY).toISOString(), status: "rejected" },
+      observed,
+      now,
+    );
+    const summary = summarizeRateLimitViews([accountSession, opusWeekly]);
+    expect(summary?.kind).toBe("partial_limit");
+    expect(summary?.tone).toBe("warning");
+    expect(summary?.barViews).toEqual([accountSession, opusWeekly]);
   });
 
   it("reports single critical when all pools are capped or on a single-pool runtime", () => {

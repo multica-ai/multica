@@ -25,10 +25,6 @@ export function runtimeReportsRateLimits(provider: string): boolean {
 export const RATE_LIMIT_WARNING_PERCENT = 70;
 /** Used % that triggers critical when consumption runs ahead of elapsed time. */
 export const RATE_LIMIT_CRITICAL_PERCENT = 90;
-/** Remaining % at or below which a window is always critical regardless of pace. */
-export const RATE_LIMIT_CRITICAL_REMAINING_FLOOR = 5;
-/** Used % that triggers warning when no pace projection is available. */
-export const RATE_LIMIT_NO_PACE_WARNING_PERCENT = 85;
 /** Usage this many points ahead of the elapsed time counts as over pace. */
 export const RATE_LIMIT_PACE_TOLERANCE = 5;
 /** Below this share of the window elapsed, a pace verdict is noise. */
@@ -291,28 +287,20 @@ export function describeRateLimitWindow(
   }
 
   // Pace-aware restrained tone:
-  // - Exhausted / <= 5% left is always critical.
-  // - When pace is known, staying on or behind pace (remaining >= remaining time
-  //   within tolerance) stays calm/normal even below 30% remaining (e.g. 29%
-  //   left on a weekly window resetting tomorrow).
-  // - Only ahead-of-pace burn crosses into warning (>= 70% used) or critical
-  //   (>= 90% used).
-  // - Without pace info, fall back to <= 15% remaining for warning.
+  // - Exhausted / rejected windows are critical.
+  // - Non-limited windows stay calm/normal unless pace projection actually
+  //   shows consumption running ahead of elapsed time (>= 70% used -> warning,
+  //   >= 90% used -> critical). On-pace windows (even near 0% right before
+  //   reset) and windows without pace evidence never flash false alarms.
   if (limited) {
     view.tone = "critical";
   } else if (used !== undefined) {
-    if (used >= 100 - RATE_LIMIT_CRITICAL_REMAINING_FLOOR) {
-      view.tone = "critical";
-    } else if (hasPace) {
-      if (view.aheadOfPace !== undefined) {
-        if (used >= RATE_LIMIT_CRITICAL_PERCENT) {
-          view.tone = "critical";
-        } else if (used >= RATE_LIMIT_WARNING_PERCENT) {
-          view.tone = "warning";
-        }
+    if (hasPace && view.aheadOfPace !== undefined) {
+      if (used >= RATE_LIMIT_CRITICAL_PERCENT) {
+        view.tone = "critical";
+      } else if (used >= RATE_LIMIT_WARNING_PERCENT) {
+        view.tone = "warning";
       }
-    } else if (used >= RATE_LIMIT_NO_PACE_WARNING_PERCENT) {
-      view.tone = "warning";
     }
   } else if (!hasReset && window.status === "warning") {
     view.tone = "warning";
@@ -357,7 +345,12 @@ export function summarizeRateLimitViews(
     else pools.set(key, [view]);
   }
 
-  if (pools.size > 1) {
+  // An account-wide ("__default") cap blocks every model on the runtime even
+  // when a model-specific sub-pool (e.g. weekly_sonnet) still shows quota left.
+  const defaultPool = pools.get("__default");
+  const accountWideLimited = Boolean(defaultPool?.some((v) => v.limited));
+
+  if (!accountWideLimited && pools.size > 1) {
     let limitedPoolView: RateLimitWindowView | undefined;
     let healthyPoolView: RateLimitWindowView | undefined;
     for (const group of pools.values()) {

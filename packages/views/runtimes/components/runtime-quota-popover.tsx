@@ -391,9 +391,9 @@ export function RuntimeQuotaStatus({
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSelectedTab(null);
+      onOpenChange={setOpen}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) setSelectedTab(null);
       }}
     >
       <TooltipHint label={triggerLabel} side="right" delay={tooltipDelay}>

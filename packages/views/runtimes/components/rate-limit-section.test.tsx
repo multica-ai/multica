@@ -247,6 +247,48 @@ describe("RateLimitCell", () => {
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
   });
 
+  it("shows 0% critical when an account-wide window is rejected even if a sub-pool has quota left", async () => {
+    render(
+      <RateLimitCell
+        runtime={RUNTIME}
+        enabled
+        rateLimits={{
+          plan_type: "max",
+          status: "rejected",
+          windows: [
+            { kind: "session", used_percent: 100, window_minutes: 300, resets_at: "2026-11-16T14:20:00Z", status: "rejected" },
+            { kind: "weekly_sonnet", used_percent: 20, window_minutes: 10080, resets_at: "2026-11-19T09:00:00Z", status: "allowed" },
+          ],
+          observed_at: "2026-11-16T11:44:00Z",
+        }}
+      />,
+      { wrapper: Wrapper },
+    );
+    expect(await screen.findByText("0%")).toHaveClass("text-destructive");
+    expect(screen.queryByText("Partial limit")).not.toBeInTheDocument();
+  });
+
+  it("shows Partial limit when account-wide windows stay healthy and only a sub-pool is capped", async () => {
+    render(
+      <RateLimitCell
+        runtime={RUNTIME}
+        enabled
+        rateLimits={{
+          plan_type: "max",
+          status: "rejected",
+          windows: [
+            { kind: "session", used_percent: 28, window_minutes: 300, resets_at: "2026-11-16T14:20:00Z", status: "allowed" },
+            { kind: "weekly_opus", used_percent: 100, window_minutes: 10080, resets_at: "2026-11-19T09:00:00Z", status: "rejected" },
+          ],
+          observed_at: "2026-11-16T11:44:00Z",
+        }}
+      />,
+      { wrapper: Wrapper },
+    );
+    expect(await screen.findByText("Partial limit")).toHaveClass("text-warning");
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  });
+
   it("shows a rejected window as 0% remaining even without a reported share", async () => {
     getRuntimeRateLimits.mockResolvedValue({
       rate_limits: {
