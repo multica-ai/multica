@@ -173,7 +173,8 @@
       "empty": "Nenhum fuso horário correspondente"
     },
     "sticky_comment_bar": {
-      "title": "Fixar barra de comentários na parte inferior"
+      "title": "Fixar barra de comentários na parte inferior",
+      "short_hint": "Fixar barra de comentários"
     },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
@@ -189,10 +190,11 @@
     },
     "auto_fold_comments": {
       "title": "Recolher comentários longos automaticamente",
-      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos."
+      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos.",
+      "short_hint": "Manter discussões longas compactas"
     },
-    "comments_title": "Comentários e chat",
-    "region_title": "Idioma e região",
+    "comments_title": "Comentários e discussões",
+    "region_title": "Idioma e fuso",
     "issue_fields_title": "Campos exibidos ao criar tarefas",
     "issue_fields": {
       "field": "Campo",
@@ -202,8 +204,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "Recolher repasses internos da equipe",
-      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos."
-    }
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos.",
+      "short_hint": "Ocultar repasses intermediários"
+    },
+    "chat_agents_title": "Chat e agentes",
+    "issues_section_title": "Tarefas",
+    "reset_fields": "Restaurar padrão",
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯"
   },
   "appearance": {
     "reset": "Restaurar padrões",
@@ -297,7 +304,7 @@
     },
     "own": {
       "title": "Crie o seu",
-      "description": "Peça a qualquer agente para criar um em um chat ou tarefa, importe um tema em .zip ou pasta, ou comece a partir de uma cópia do tema atual."
+      "description": "Gere com um agente, importe um .zip ou pasta, ou duplique o tema atual."
     },
     "tools": {
       "duplicate": "Duplicar “{{name}}” como novo tema",
@@ -375,7 +382,7 @@
     },
     "content_width": {
       "title": "Largura da página",
-      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "description": "Largura de leitura em páginas de detalhes; ajusta automaticamente em painéis estreitos.",
       "standard": "Padrão",
       "wide": "Larga",
       "full": "Total",
@@ -383,14 +390,14 @@
     },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
+      "description": "Altura das linhas e espaçamento em listas, quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
     },
     "reduce_motion": {
       "title": "Reduzir movimento",
-      "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
+      "description": "Desativa animações. Segue a preferência do sistema quando desativado."
     },
     "high_contrast": {
       "title": "Aumentar contraste",
@@ -399,7 +406,7 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Clique em um atalho e pressione uma nova combinação. Salvo neste dispositivo.",
+    "description": "Clique em um atalho para gravar uma nova combinação.",
     "search_placeholder": "Buscar ações...",
     "reset_all": "Restaurar padrões",
     "reset_confirm": {
@@ -727,19 +734,21 @@
       "properties": "Propriedades",
       "quick_actions": "Ações rápidas",
       "plugins": "Plugins",
-      "mcp": "Servidores MCP",
+      "mcp": "Ferramentas MCP compartilhadas",
       "billing": "Faturamento",
       "code": "Código",
       "channels": "Mensageria",
-      "workflows": "Fluxos de trabalho",
+      "workflows": "Fluxos e status",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Acesso de desenvolvedor",
+      "taxonomy": "Etiquetas e propriedades"
     },
     "groups": {
       "personal": "Pessoal",
       "workspace": "Espaço de trabalho",
-      "issues": "Tarefas e fluxos",
-      "connections": "Conexões e extensões",
+      "issues": "Tarefas",
+      "connections": "Integrações",
       "device": "Este dispositivo"
     },
     "navigate": "Ir para a página de configurações",
@@ -929,7 +938,7 @@
     },
     "usage_count": "{{count}} usos",
     "loading": "Carregando etiquetas...",
-    "empty": "Nenhuma etiqueta de {{scope}} ainda",
+    "empty": "Nenhuma etiqueta ainda",
     "no_results": "Nenhuma etiqueta correspondente",
     "save_failed": "Não foi possível salvar a etiqueta",
     "actions": {
@@ -974,7 +983,7 @@
     "toast_profile_failed": "Falha ao atualizar o perfil",
     "delete": {
       "title": "Excluir conta",
-      "description": "Exclua permanentemente sua conta e seus dados pessoais.",
+      "description": "Exclui permanentemente sua conta e dados. Não pode ser desfeito.",
       "button": "Excluir conta",
       "toast_deleted": "Sua conta foi excluída",
       "dialog": {
@@ -1027,7 +1036,7 @@
     },
     "git_identity": {
       "section_title": "Identidade Git",
-      "section_description": "Usada para atribuir você como coautor e vincular seu usuário do GitHub quando agentes fazem commits ou abrem PRs em seu nome.",
+      "section_description": "Atribui seus commits e pull requests quando agentes fazem push em seu nome.",
       "github_label": "GitHub",
       "status_connected": "Conectado",
       "status_not_connected": "Não conectado",
@@ -1041,7 +1050,7 @@
       "customize": "Personalizar",
       "done_customizing": "Concluir",
       "manual_label": "Configuração manual",
-      "manual_hint": "Usa GitLab, Git auto-hospedado ou prefere não vincular o GitHub? Informe um nome e e-mail de commit.",
+      "manual_hint": "Para GitLab, Git auto-hospedado ou commits sem vincular o GitHub.",
       "manual_action": "Configurar",
       "git_name_label": "Nome de commit Git",
       "git_name_hint": "Nome exibido na linha Co-authored-by.",
@@ -1056,7 +1065,8 @@
       "toast_disconnect_failed": "Falha ao desconectar identidade do GitHub",
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
-    }
+    },
+    "email_label": "E-mail"
   },
   "notifications": {
     "title": "Caixa de entrada",
@@ -1069,7 +1079,7 @@
     },
     "others_issues": {
       "label": "Tarefas de outras pessoas",
-      "description": "Tarefas atribuídas a outra pessoa ou ao agente dela que você acompanha porque criou, comentou ou foi mencionado nelas. Atualizações importantes incluem @menções, respostas em tópicos dos quais você participou e — quando Mudanças de status está ativado — status que exigem atenção (Em revisão, Bloqueada, Concluída).",
+      "description": "@menções, respostas em tópicos dos quais você participa e status que exigem atenção",
       "key_updates": "Apenas atualizações importantes",
       "all": "Toda a atividade"
     },
@@ -1105,7 +1115,7 @@
         "labels": "Alterar etiquetas"
       },
       "archived_label": "Notificações arquivadas",
-      "archived_description": "Encontre-as novamente e desarquive quando quiser",
+      "archived_description": "Encontre-as novamente e desarquive quando quiser.",
       "archived_action": "Ver arquivadas"
     },
     "toast_failed": "Falha ao atualizar as configurações de notificação",
@@ -1236,7 +1246,7 @@
     "leave_confirm_description": "Sair de {{name}}? Você perderá o acesso até ser convidado novamente.",
     "toast_leave_failed": "Falha ao sair do espaço de trabalho",
     "delete_title": "Excluir espaço de trabalho",
-    "delete_description": "Exclua permanentemente este espaço de trabalho e seus dados.",
+    "delete_description": "Exclui permanentemente este espaço de trabalho e seus dados. Não pode ser desfeito.",
     "delete_button": "Excluir espaço de trabalho",
     "deleting": "Excluindo...",
     "toast_delete_failed": "Falha ao excluir o espaço de trabalho",
@@ -1293,7 +1303,7 @@
     "feature_co_author_description_suffix": "aos commits de autoria de agentes.",
     "feature_auto_link_label": "Vincular tarefas e PRs automaticamente",
     "toast_failed": "Falha ao atualizar as configurações do GitHub",
-    "feature_auto_link_description": "Vincular automaticamente um pull request quando um ID de tarefa aparecer no nome da branch ou no título, ou seguir “Closes {{example}}” na descrição.",
+    "feature_auto_link_description": "Vincula PRs com um ID de tarefa na branch ou no título, ou \"Closes {{example}}\" na descrição.",
     "status_paused": "Pausado",
     "pause": "Pausar recursos do GitHub",
     "resume": "Retomar recursos do GitHub",
@@ -1616,7 +1626,7 @@
       "title": "Atualizações",
       "current_version": "Versão atual",
       "automatic_updates_title": "Atualizações automáticas em segundo plano",
-      "automatic_updates_description": "Verifica logo após a abertura e a cada hora, depois baixa as atualizações disponíveis em segundo plano.",
+      "automatic_updates_description": "Verifica a cada hora e baixa atualizações em segundo plano.",
       "automatic_updates_save_failed": "Falha ao salvar as configurações de atualização automática",
       "check_section_title": "Verificar atualizações",
       "check_section_description": "Você receberá um aviso para reiniciar quando o download estiver pronto.",
@@ -1647,7 +1657,7 @@
       "external_description_before": "O daemon deste dispositivo é executado fora do aplicativo — por exemplo, dentro do WSL2 —, portanto o aplicativo não pode iniciá-lo nem pará-lo. Inicie ou pare-o nesse ambiente com",
       "external_description_after": ".",
       "codex_hooks": "Herdar hooks do usuário do Codex",
-      "codex_hooks_description": "Todas as tarefas do Codex neste daemon, inclusive as de outros membros, podem executar comandos locais autorizados. Os scripts devem estar disponíveis nesta máquina.",
+      "codex_hooks_description": "Permite que execuções do Codex nesta máquina — inclusive de outros membros — rodem scripts locais confiáveis.",
       "codex_hooks_pending": "Salvo. Reinicie o daemon quando estiver ocioso para aplicar.",
       "codex_hooks_override": "Gerenciado pela variável de ambiente",
       "codex_hooks_external": "Configure e reinicie o daemon na máquina em que ele é executado.",
@@ -1657,7 +1667,7 @@
       "auto_stop_title": "Parar automaticamente ao sair",
       "auto_stop_description": "Parar o daemon quando o Desktop for fechado.",
       "show_tray_task_count_title": "Mostrar tarefas ativas na barra de menus",
-      "show_tray_task_count_description": "Exibe a contagem em tempo real de tarefas locais em execução ao lado do ícone na barra de menus.",
+      "show_tray_task_count_description": "Mostra a contagem de tarefas locais ativas ao lado do ícone na barra de menus.",
       "cli_status": "Status da CLI",
       "cli_checking": "Verificando...",
       "cli_installed": "multica CLI está instalada e disponível no PATH.",
@@ -1719,7 +1729,8 @@
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
       "try_again": "Tente novamente.",
-      "start_local": "Iniciar daemon local"
+      "start_local": "Iniciar daemon local",
+      "copy_diagnostics": "Copiar"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -1954,7 +1965,7 @@
     "github_actions": "Ações do GitHub",
     "agent_git_identity": {
       "section_title": "Identidade Git dos agentes",
-      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir PRs. Workspaces existentes mantêm o modo de compatibilidade até a troca.",
+      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir pull requests.",
       "bot_label": "Identidade Bot gerenciada (multica[bot])",
       "bot_badge": "Recomendado",
       "bot_description": "Repositórios conectados usam multica[bot] para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
@@ -1966,7 +1977,9 @@
       "upgrade_action": "Mudar agora",
       "toast_updated": "Modo de identidade Git atualizado",
       "toast_failed": "Falha ao atualizar o modo de identidade Git"
-    }
+    },
+    "apps_pointer_text": "Procurando Gmail, Linear ou Notion? Apps externos ficam em Apps conectados.",
+    "apps_pointer_action": "Abrir apps"
   },
   "channels": {
     "breadcrumb": "Trilha de navegação",
@@ -2547,7 +2560,7 @@
   },
   "private_projects": {
     "title": "Projetos privados",
-    "description": "Somente os membros de um projeto privado podem abri-lo. Como proprietário do espaço de trabalho, você pode ver quem está em cada um e adicionar a si mesmo quando precisar intervir.",
+    "description": "Visível apenas para membros do projeto. Proprietários podem ver membros e entrar quando precisarem.",
     "empty": "Este espaço de trabalho não tem projetos privados.",
     "load_failed": "Não foi possível carregar os projetos privados.",
     "retry": "Tentar novamente",
@@ -2607,7 +2620,7 @@
     "toast_connect_failed": "Falha ao conectar cliente",
     "toast_disconnected": "Cliente desconectado",
     "toast_disconnect_failed": "Falha ao desconectar cliente",
-    "connect_description": "Conecte via MCP OAuth 2.1 padrão — autorize no navegador no primeiro uso, sem copiar chaves estáticas.",
+    "connect_description": "Autorize no navegador via OAuth 2.1 — sem chave estática.",
     "oauth_badge": "OAuth 2.1 · Sem chave",
     "oauth_hint": {
       "claude": "Execute /mcp após adicionar — seu navegador abrirá o Multica para autorizar.",
@@ -2693,5 +2706,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sem chave",
     "endpoint_hint": "Cole esta URL em qualquer cliente MCP padrão (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline ou harnesses próprios) para autorizar no navegador.",
     "quick_setup_title": "Configuração rápida por cliente"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clientes externos (MCP)",
+      "tokens": "Tokens de API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Etiquetas de tarefas",
+      "skill_labels": "Etiquetas de skills",
+      "properties": "Propriedades"
+    }
   }
 }

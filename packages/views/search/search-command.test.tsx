@@ -2461,9 +2461,9 @@ describe("SearchCommand", () => {
       renderSearch();
 
       await user.type(input(), "API token");
-      expect(renderedValues()).toContain("setting:tokens");
+      expect(renderedValues()).toContain("setting:access#tokens");
       fireEvent.keyDown(input(), { key: "Enter" });
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=tokens");
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=access&section=tokens");
 
       act(() => useSearchStore.getState().setOpen(true));
       mockPush.mockClear();
@@ -2790,7 +2790,8 @@ describe("SearchCommand", () => {
       expect(renderedValues()).toContain("setting:billing");
       memberView.unmount();
 
-      // Guests see personal settings but never workspace settings.
+      // Guests see personal settings (including API tokens) but never workspace
+      // settings or workspace-scoped MCP/logs entries.
       seed(memberListOptions("ws-test"), [
         { ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" },
       ]);
@@ -2798,6 +2799,15 @@ describe("SearchCommand", () => {
       await user.type(input(), "Git");
       expect(renderedValues()).toContain("setting:profile#git-identity");
       expect(renderedValues()).not.toContain("setting:code#github");
+      await user.clear(input());
+      await user.type(input(), "External clients");
+      expect(renderedValues()).not.toContain("setting:access#mcp");
+      await user.clear(input());
+      await user.type(input(), "Logs");
+      expect(renderedValues()).not.toContain("setting:access#logs");
+      await user.clear(input());
+      await user.type(input(), "API token");
+      expect(renderedValues()).toContain("setting:access#tokens");
     });
 
     it("includes desktop device tabs only inside the desktop shell", async () => {
@@ -2832,7 +2842,7 @@ describe("SearchCommand", () => {
       await user.type(zhInput, "Git");
       const group = await screen.findByRole("group", { name: "设置" });
       expect(within(group).getByText("设置 › 个人资料")).toBeInTheDocument();
-      expect(within(group).getAllByText("设置 › 代码").length).toBeGreaterThanOrEqual(2);
+      expect(within(group).getAllByText("设置 › 代码托管").length).toBeGreaterThanOrEqual(2);
 
       // Searching "通知" keeps Inbox page as Enter target ahead of Notifications settings.
       await user.clear(zhInput);
@@ -2843,6 +2853,23 @@ describe("SearchCommand", () => {
       await user.clear(zhInput);
       await user.type(zhInput, "kuaijiejian");
       expect(renderedValues()).toContain("setting:shortcuts");
+
+      // English keywords also find localized settings entries and direct sub-views in non-English locales.
+      await user.clear(zhInput);
+      await user.type(zhInput, "shortcut");
+      expect(renderedValues()).toContain("setting:shortcuts");
+
+      for (const [queryText, expectedValue] of [
+        ["Issue labels", "setting:taxonomy#issue"],
+        ["Skill labels", "setting:taxonomy#skill"],
+        ["properties", "setting:taxonomy#properties"],
+        ["External clients", "setting:access#mcp"],
+        ["Logs", "setting:access#logs"],
+      ] as const) {
+        await user.clear(zhInput);
+        await user.type(zhInput, queryText);
+        expect(selectedValue(), `query="${queryText}"`).toBe(expectedValue);
+      }
     });
   });
 });
