@@ -2267,6 +2267,7 @@
     "picker_hint": "이 작업보다 먼저 종료되어야 하는 작업을 선택하세요.",
     "restricted": "볼 수 없는 선행 작업 {{count}}개",
     "ended": "대기 중인 작업 종료",
+    "marker_label": "선행 작업 대기",
     "marker_title": "작업 {{count}}개에 막혀 있음",
     "marker_title_other": "작업 {{count}}개에 막혀 있음",
     "marker_ended": "{{finished}}/{{total}}개 종료",

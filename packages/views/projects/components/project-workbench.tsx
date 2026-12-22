@@ -35,7 +35,7 @@ import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import { issueListOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueListOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
   getIssueSurfaceViewStateRegistrySnapshot,
@@ -195,7 +195,7 @@ function WorkbenchIssuesToolbar({
   return (
     <div
       data-testid="project-workbench-issues-toolbar"
-      className="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-2"
+      className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2"
     >
       <div className="relative flex min-w-0 flex-1 items-center">
         <Search className="pointer-events-none absolute left-2.5 size-3.5 text-faint-foreground" />
@@ -428,13 +428,21 @@ export function ProjectWorkbench({
 
   const totalIssueCount = Math.max(projectIssues.length, project.issue_count ?? 0);
 
-  const selectedIssue = useMemo<Issue | null>(
+  const selectedIssueFromList = useMemo<Issue | null>(
     () =>
       projectIssues.find((i) => i.id === selectedIssueId) ??
       allIssues.find((i) => i.id === selectedIssueId) ??
       null,
     [allIssues, projectIssues, selectedIssueId],
   );
+  // Reuse the detail cache already loaded by IssueDetail or the running-agents
+  // popover when the peeked issue is outside the first-page list cache so the
+  // "Open full page" link still renders with its canonical identifier.
+  const { data: selectedIssueDetail } = useQuery({
+    ...issueDetailOptions(wsId, selectedIssueId ?? ""),
+    enabled: false,
+  });
+  const selectedIssue = selectedIssueFromList ?? (selectedIssueId ? (selectedIssueDetail ?? null) : null);
 
   const showRightRef = useRef(showRight);
   showRightRef.current = showRight;

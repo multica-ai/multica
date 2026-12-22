@@ -79,6 +79,19 @@ test.describe("Issue Table server grouping", () => {
     await api?.cleanup();
   });
 
+  test("title actions leave the waiting label reachable on hover", async ({ page }) => {
+    const blocker = await api.createIssue("Review invitation copy", { status: "in_progress" });
+    const issue = await api.createIssue("Send invitations", { status: "todo", blocked_by: [blocker.id] });
+    await reloadAppPage(page);
+    await switchToTable(page);
+
+    const row = page.getByRole("row").filter({ hasText: issue.identifier });
+    const marker = row.getByLabel("Waiting for 1 task", { exact: true });
+    await expect(marker).toHaveText("Waiting on issues");
+    await marker.hover();
+    await expect(page.locator('[data-slot="hover-card-content"]')).toContainText(blocker.title);
+  });
+
   test("groups 1,001 issues exactly without materializing the full result", async ({
     page,
   }) => {

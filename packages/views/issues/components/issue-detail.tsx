@@ -36,7 +36,6 @@ import {
   Lock,
   Milestone,
   MoreHorizontal,
-  PanelRight,
   Plus,
   SlidersHorizontal,
   Tag,
@@ -49,6 +48,7 @@ import { Card } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -121,6 +121,7 @@ import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
@@ -2914,7 +2915,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Flash the landed comment the same way inbox deep-links do, so the eye has
   // an anchor after the instant jump. (Folded resolved bars don't take the
   // highlight prop — the scroll itself is the feedback there.)
-  const flashJumpTarget = useCallback((commentId: string, duration = 2000) => {
+  const flashJumpTarget = useCallback((commentId: string, duration = COMMENT_HIGHLIGHT_DURATION_MS) => {
     setHighlightedId(commentId);
     if (jumpFlashTimerRef.current !== null) window.clearTimeout(jumpFlashTimerRef.current);
     jumpFlashTimerRef.current = window.setTimeout(() => setHighlightedId(null), duration);
@@ -4975,11 +4976,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
                 aria-expanded={sidebarOpen}
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
+                data-sidebar-open={sidebarOpen ? "true" : "false"}
+                variant="ghost"
+                className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
                 onClick={handleToggleSidebar}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={sidebarOpen} />
               </IconButton>
             )}
             </>

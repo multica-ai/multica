@@ -441,6 +441,11 @@
     "expand_project": "Expand",
     "expand_project_tooltip": "Expand issues to full view",
     "restore_split": "Restore split",
-    "restore_split_tooltip": "Return to split view with Lead Agent chat"
+    "restore_split_tooltip": "Return to split view with Lead Agent chat",
+    "running_agents_pill_one": "{{count}} agent running",
+    "running_agents_pill_other": "{{count}} agents running",
+    "running_agents_title": "Running in this project",
+    "running_agents_issues_one": "{{count}} issue",
+    "running_agents_issues_other": "{{count}} issues"
   }
 }

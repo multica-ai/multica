@@ -166,7 +166,7 @@ export function InstructionsTab({
           </div>
         )}
 
-        <div className="sticky bottom-0 flex min-h-12 items-center gap-2 rounded-b-xl border-t bg-card py-2 pr-2 pl-4">
+        <div className="sticky bottom-0 z-10 flex min-h-12 items-center gap-2 rounded-b-xl border-t bg-card py-2 pr-2 pl-4">
           {isDirty ? (
             <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
               <span

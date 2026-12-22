@@ -1,5 +1,6 @@
 "use client";
 
+import { orderStatusesForList } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 
@@ -7,7 +8,7 @@ import { ListAnchorContext, useListAnchor } from "./list-anchor";
 import { Fragment, memo, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { AnimatePresence } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronRight, Plus } from "@multica/ui/icons";
+import { Plus } from "@multica/ui/icons";
 import {
   Accordion,
   AccordionHeader,
@@ -28,7 +29,6 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { Virtuoso } from "react-virtuoso";
 import { Button } from "@multica/ui/components/ui/button";
-import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
@@ -60,7 +60,6 @@ import {
   IssueCardPointerSensor,
 } from "../utils/drag-utils";
 import type { BoardColumnGroup } from "./board-column";
-import { useIssueSurfaceSelection } from "../surface/selection-context";
 import { useIssuePeekActions } from "../surface/peek-context";
 import type { IssueCreateDefaults } from "../surface/types";
 import type {
@@ -121,6 +120,28 @@ const EMPTY_STATUS_PAGE: IssueStatusPageState = {
   isFetching: false, isError: false, loadMore: () => {}, retry: () => {},
 };
 
+function DisclosureCaret({
+  expanded,
+  muted = false,
+}: {
+  expanded: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <svg
+      viewBox="0 0 10 10"
+      data-slot="issue-group-caret"
+      aria-hidden="true"
+      className={`size-2.5 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none ${
+        expanded ? "rotate-90" : ""
+      } ${muted ? "text-faint-foreground" : "text-muted-foreground"}`}
+      fill="currentColor"
+    >
+      <path d="M3.2 2.1a.6.6 0 0 1 .93-.5l3.6 2.4a.6.6 0 0 1 0 1l-3.6 2.4a.6.6 0 0 1-.93-.5V2.1Z" />
+    </svg>
+  );
+}
+
 function buildListGroups(visibleStatuses: IssueStatus[]): BoardColumnGroup[] {
   return visibleStatuses.map((status) => ({
     id: statusGroupId(status),
@@ -169,12 +190,17 @@ function ListViewImpl({
 
   const disableSorting = sortBy !== "position";
 
+  const orderedVisibleStatuses = useMemo(
+    () => orderStatusesForList(visibleStatuses, catalog.categoryOf),
+    [visibleStatuses, catalog],
+  );
+
   const expandedStatuses = useMemo(
     () =>
-      visibleStatuses.filter(
+      orderedVisibleStatuses.filter(
         (s) => !listCollapsedStatuses.includes(s)
       ),
-    [visibleStatuses, listCollapsedStatuses]
+    [orderedVisibleStatuses, listCollapsedStatuses]
   );
 
   const dragEnabled = !!onMoveIssue;
@@ -183,8 +209,8 @@ function ListViewImpl({
   const peek = useIssuePeekActions();
 
   const groups = useMemo(
-    () => buildListGroups(visibleStatuses),
-    [visibleStatuses],
+    () => buildListGroups(orderedVisibleStatuses),
+    [orderedVisibleStatuses],
   );
   const groupIds = useMemo(
     () => new Set(groups.map((g) => g.id)),
@@ -439,12 +465,12 @@ function ListViewImpl({
   const anchor = useContext(ListAnchorContext);
   const restoreScrollRef = useRestoredScrollRef("list", { disabled: !!anchor });
   const locate = useCallback((id: string) => {
-    for (const status of visibleStatuses) {
+    for (const status of orderedVisibleStatuses) {
       const index = columns[statusGroupId(status)]?.indexOf(id) ?? -1;
       if (index >= 0) return { status, index };
     }
     return undefined;
-  }, [columns, visibleStatuses]);
+  }, [columns, orderedVisibleStatuses]);
   useListAnchor(scrollEl, anchor, locate);
   useEffect(() => {
     if (!scrollEl) return;
@@ -483,7 +509,7 @@ function ListViewImpl({
   const renderedStatuses = useMemo(
     () =>
       compact
-        ? visibleStatuses.filter((status) => {
+        ? orderedVisibleStatuses.filter((status) => {
             const ids = columns[statusGroupId(status)] ?? EMPTY_IDS;
             const page = statusPagination[status] ?? EMPTY_STATUS_PAGE;
             const isCollapsed = listCollapsedStatuses.includes(status);
@@ -502,8 +528,8 @@ function ListViewImpl({
             // empty), while server facets keep `page.total` authoritative.
             return page.total > 0 || ids.length > 0 || page.isLoading || page.isError;
           })
-        : visibleStatuses,
-    [compact, visibleStatuses, columns, statusPagination, listCollapsedStatuses],
+        : orderedVisibleStatuses,
+    [compact, orderedVisibleStatuses, columns, statusPagination, listCollapsedStatuses],
   );
 
   useEffect(() => {
@@ -583,7 +609,7 @@ function ListViewImpl({
     <>
       <Accordion
         multiple
-        className="space-y-1"
+        className="space-y-1.5"
         value={expandedRenderedStatuses}
         onValueChange={(value: string[]) => {
           if (isDraggingRef.current) return;
@@ -605,7 +631,7 @@ function ListViewImpl({
           // ordering during simultaneous 1→0 / 0→1 compact transitions (a
           // single AnimatePresence reconciles exiting siblings by old array
           // index, which can splice a lower exiting group above a middle group).
-          visibleStatuses.map((status) => (
+          orderedVisibleStatuses.map((status) => (
             <AnimatePresence key={status} initial={false}>
               {renderedStatusSet.has(status) ? (
                 <AnimatedStatusGroup
@@ -624,8 +650,8 @@ function ListViewImpl({
   );
 
   const scrollerClass = compact
-    ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-0 @container/workbench-list"
-    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-2 pt-0";
+    ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
+    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2";
 
   if (!dragEnabled) {
     return (
@@ -716,10 +742,6 @@ function StatusAccordionItem({
   arrivalMarks: ReadonlyMap<string, ListRowArrivalMark>;
 }) {
   const { t } = useT("issues");
-  const selection = useIssueSurfaceSelection();
-  const selectedIds = selection.selectedIds;
-  const select = selection.select;
-  const deselect = selection.deselect;
 
   const issues = useMemo(
     () => issueIds.flatMap((id) => {
@@ -728,10 +750,6 @@ function StatusAccordionItem({
     }),
     [issueIds, issueMap],
   );
-
-  const selectedCount = issueIds.filter((id) => selectedIds.has(id)).length;
-  const allSelected = issues.length > 0 && selectedCount === issues.length;
-  const someSelected = selectedCount > 0;
 
   const statusWsId = useWorkspaceId();
   const statusCatalog = useIssueStatuses(statusWsId);
@@ -952,46 +970,41 @@ function StatusAccordionItem({
     </p>
   ) : null;
 
+  const headerInsetClass = compact
+    ? "sticky top-0 z-10 bg-page-canvas pl-3 pr-[max(0.125rem,calc(0.75rem-var(--sb-gutter,0px)))]"
+    : "sticky top-0 z-10 bg-page-canvas px-[var(--page-padding-x,var(--space-md,1rem))]";
+
   return (
     <AccordionItem value={status} ref={dragEnabled ? setDroppableRef : undefined}>
       {/* Opaque page-canvas backing behind the sticky header so themes with
           transparent headers (Blueprint, Notion), translucent hover fills
           (GitHub, Blueprint, Notion), or rounded corners never let scrolled
           rows bleed through. */}
-      <div className="sticky top-0 z-10 bg-page-canvas">
+      <div className={headerInsetClass}>
         <AccordionHeader
           data-slot="issue-group-header"
           data-mc="issue-group-header"
           data-status={status}
-          className={`group/header flex h-[var(--issue-group-header-height,2.5rem)] items-center bg-issue-group-header transition-colors hover:bg-issue-group-header-hover ${
-            compact ? "rounded-none border-b border-border/40" : "rounded-issue-group-header"
-          } ${
+          className={`group/header flex h-[var(--issue-group-header-height,2.125rem)] items-center rounded-issue-group-header bg-issue-group-header px-[var(--issue-row-padding-x,0.625rem)] transition-colors hover:bg-issue-group-header-hover ${
             isOver && !isExpanded
               ? "ring-2 ring-brand/25 bg-accent/15"
               : ""
           }`}
         >
-          <div className={`flex items-center ${compact ? "pl-4" : "pl-[var(--issue-row-padding-x,1rem)]"}`}>
-            <Checkbox
-              checked={allSelected}
-              indeterminate={someSelected && !allSelected}
-              aria-label={t(($) => $.table.select_all)}
-              onCheckedChange={() => {
-                if (allSelected) {
-                  deselect(issueIds);
-                } else {
-                  select(issueIds);
-                }
-              }}
-              className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
-            />
-          </div>
-          <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
-            <StatusHeading status={status} count={page.total} />
+          {/* Left Track 1 (16px): always-clickable disclosure caret aligned
+              over row checkboxes below; batch selection happens per-row so
+              hovering a group header never steals the collapse toggle. */}
+          <AccordionTrigger className="group/trigger flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none">
+            <span
+              aria-hidden="true"
+              className="flex size-4 shrink-0 items-center justify-center"
+            >
+              <DisclosureCaret expanded={isExpanded} muted={page.total === 0} />
+            </span>
+            <StatusHeading status={status} count={page.total} variant="list" />
           </AccordionTrigger>
           {onCreateIssue && !statusCatalog.entryOf(status)?.archived_at && (
-            <div className={compact ? "pr-[max(0.375rem,calc(1rem-var(--sb-gutter)))]" : "pr-2"}>
+            <div className="ml-2 flex w-6 shrink-0 items-center justify-center">
               {/* Lazy-mounted tooltip machinery — see DeferredTooltip. */}
               <DeferredTooltip
                 content={addIssueLabel}
@@ -999,7 +1012,7 @@ function StatusAccordionItem({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground opacity-0 group-hover/header:opacity-100 transition-opacity"
+                    className="size-6 text-faint-foreground transition-colors hover:text-foreground"
                     aria-label={addIssueLabel}
                     onClick={() => {
                       const defaults = {
@@ -1030,13 +1043,17 @@ function StatusAccordionItem({
           }
         }}
       >
-        {dragEnabled ? (
-          <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
-            {panelContent}
-          </SortableContext>
-        ) : (
-          panelContent
-        )}
+        {panelContent ? (
+          <div className="pt-0.5 pb-1.5">
+            {dragEnabled ? (
+              <SortableContext items={issueIds} strategy={verticalListSortingStrategy}>
+                {panelContent}
+              </SortableContext>
+            ) : (
+              panelContent
+            )}
+          </div>
+        ) : null}
       </AccordionPanel>
     </AccordionItem>
   );
@@ -1060,17 +1077,17 @@ function StatusBranchSkeleton({
           key={index}
           className={
             compact
-              ? "flex min-h-[var(--issue-row-height)] items-center gap-2 pl-4 pr-[max(0.375rem,calc(1rem-var(--sb-gutter)))] py-1.5 @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:py-0"
-              : "flex h-[var(--issue-row-height)] items-center gap-2 px-[var(--issue-row-padding-x,1rem)]"
+              ? "ml-3 mr-[max(0.125rem,calc(0.75rem-var(--sb-gutter,0px)))] flex min-h-[var(--issue-row-height)] items-center gap-2 rounded-md px-[var(--issue-row-padding-x,0.625rem)] py-1.5 @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:py-0"
+              : "mx-[var(--page-padding-x,var(--space-md,1rem))] flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-[var(--issue-row-padding-x,0.625rem)]"
           }
         >
           <span className="size-4 shrink-0" aria-hidden />
           {compact ? (
-            <span className="hidden min-w-[6.5ch] shrink-0 @[440px]/workbench-list:inline-flex">
+            <span className="hidden min-w-[7.5ch] shrink-0 @[440px]/workbench-list:inline-flex">
               <Skeleton className="h-3 w-12" />
             </span>
           ) : (
-            <span className="min-w-16 shrink-0">
+            <span className="min-w-[8.5ch] shrink-0">
               <Skeleton className="h-3 w-12" />
             </span>
           )}

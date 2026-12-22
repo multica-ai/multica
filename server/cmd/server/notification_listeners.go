@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1295,31 +1296,27 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			})
 		}
 
-		// Mentions first: a member who gets a `mentioned` row for this comment
-		// does not also get its `new_comment`, so one comment is one
-		// notification. A member who muted mentions still gets the comment.
+		// One comment is one notification per member: agent_question, else
+		// `mentioned`, else `new_comment`. notified collects who already has
+		// theirs. A member who muted mentions still gets the comment.
 		mentions := parseMentions(commentContent)
-		mentioned := map[string]bool{}
-		if len(mentions) > 0 {
-			skip := map[string]bool{e.ActorID: true}
-			mentioned = notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
-				issueTitle, commentContent, skip, commentDetails)
-		}
+		notified := map[string]bool{}
 
-		// An agent question (MUL-7067) goes to the one person it is for as an
-		// action item, like a mention: that person gets agent_question instead
-		// of new_comment. Keeping recipient identification separate from
-		// delivery success ensures a departed/ineligible recipient does not
-		// spill new_comment to quiet bystanders (MUL-11687). An answer retires
-		// that item.
-		var questionRecipient string
+		// An agent question (MUL-7067) goes to the people it is for as an
+		// action item. Keeping recipient identification separate from delivery
+		// success ensures a departed/ineligible recipient does not spill
+		// new_comment to quiet bystanders (MUL-11687). An answer retires those
+		// items.
+		var questionRecipients []string
 		if isQuestion && authorType == "agent" {
-			recipient, delivered := deliverAgentQuestion(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
-				commentContent, commentDetails, parentID, sourceTaskID)
-			questionRecipient = recipient
-			if delivered {
-				mentioned[recipient] = true
-			}
+			questionRecipients, notified = deliverAgentQuestion(ctx, pool, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, commentDetails, targetedMemberIDs(mentions, e.ActorID), parentID, commentID, sourceTaskID)
+		}
+		if len(mentions) > 0 {
+			skip := maps.Clone(notified)
+			skip[e.ActorID] = true
+			maps.Copy(notified, notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
+				issueTitle, commentContent, skip, commentDetails))
 		}
 		if answeredQuestionID != "" {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
@@ -1348,7 +1345,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			allMention := hasAllMention(mentions)
 			targeted := targetedMemberIDs(mentions, e.ActorID)
 			agentHandoff := hasAgentMention(mentions)
-			directedQuestion := isQuestion && questionRecipient != ""
+			directedQuestion := len(questionRecipients) > 0
 
 			switch {
 			case sourceTaskID == "":
@@ -1360,7 +1357,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			case len(targeted) > 0 || directedQuestion:
 				newCommentDetails = withDetail(commentDetails, inbox.SquadHandoffDetail, "true")
 				for id := range targeted {
-					if !mentioned[id] {
+					if !notified[id] {
 						if bypassHandoff == nil {
 							bypassHandoff = map[string]bool{}
 						}
@@ -1382,7 +1379,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		}
 
 		notifySubscribersWithDetailsOverride(ctx, queries, bus, issueID, issueStatus, e.WorkspaceID, e,
-			mentioned, "new_comment", "info",
+			notified, "new_comment", "info",
 			issueTitle, commentContent,
 			newCommentDetails, bypassHandoff, commentDetails)
 

@@ -159,6 +159,9 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => layout.width < 768,
   useIsCompact: () => layout.width < 768,
 }));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
 vi.mock("@multica/core/paths", () => ({
   spaceForPath: () => "chat",
   useRequiredWorkspaceSlug: () => "acme",

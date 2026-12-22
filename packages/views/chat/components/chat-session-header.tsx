@@ -1,7 +1,8 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, PanelRight, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -367,11 +368,13 @@ function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
       label={t(($) => $.detail.sidebar_tooltip)}
       shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
       tooltipSide="bottom"
-      variant={collapsed ? "ghost" : "secondary"}
+      variant="ghost"
+      className={collapsed ? "text-muted-foreground" : "text-foreground"}
       aria-expanded={!collapsed}
+      data-sidebar-open={!collapsed ? "true" : "false"}
       onClick={onToggle}
     >
-      <PanelRight />
+      <SidebarToggleIcon side="right" open={!collapsed} />
     </IconButton>
   );
 }

@@ -215,7 +215,8 @@ Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa termina
 - Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
 - Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de um status estacionado) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
 - Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em um status estacionado, nada começa até que ela saia desse status.
-- Tarefas não concluídas com bloqueios abertos mostram uma bandeira vermelha e a contagem em listas, quadros e tabelas; passe o mouse sobre a bandeira para ver os bloqueios e se o responsável começará automaticamente ou será notificado. Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
+- Nas listas completas, tabelas, quadros e raias, uma tarefa em aberto com pré-requisitos pendentes exibe **Aguarda outras tarefas** se o status permitir o início automático. Passe o mouse sobre o texto para ver os pré-requisitos e o que acontece quando terminam.
+- Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
 
 ### Marcar como duplicada
 

@@ -187,6 +187,7 @@ const emptyIssue = {
 
 function renderRow(options?: {
   issue?: Issue;
+  compact?: boolean;
   actions?: IssueSurfaceActions | null;
   hideProjectSlot?: boolean;
 }) {
@@ -194,6 +195,7 @@ function renderRow(options?: {
   const content = (
     <ListRow
       issue={options?.issue ?? emptyIssue}
+      compact={options?.compact}
       parity="even"
       hideProjectSlot={options?.hideProjectSlot}
     />
@@ -288,6 +290,11 @@ describe("ListRow fixed slots and inline quick editing", () => {
     expect(screen.queryByRole("button", { name: "Todo" })).toBeNull();
     const avatarWrapper = screen.getByTestId("actor-avatar-user-1").parentElement;
     expect(avatarWrapper).toHaveClass("relative", "z-10");
+  });
+
+  it("omits the blocker trigger in both compact row layouts", () => {
+    renderRow({ compact: true, issue: { ...emptyIssue, blocked_count: 2 } });
+    expect(screen.queryAllByTestId("blocked-marker")).toHaveLength(0);
   });
 
   it("layers interactive and hover row badges above the stretched row link pseudo-element", () => {

@@ -3,7 +3,8 @@
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { Activity, Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, MessageSquare, PanelRight, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, BellOff, BellRing, FileQuestion, Link2, MessageSquare, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
@@ -662,13 +663,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <TooltipTrigger
           render={
             <Button
-              variant={sidebarOpen ? "secondary" : "ghost"}
+              variant="ghost"
               size="icon-sm"
-              className={sidebarOpen ? "" : "text-muted-foreground"}
+              className={sidebarOpen ? "text-foreground" : "text-muted-foreground"}
               aria-label={t(($) => $.detail.sidebar_tooltip)}
+              aria-expanded={sidebarOpen}
+              data-sidebar-open={sidebarOpen ? "true" : "false"}
               onClick={handleToggleSidebar}
             >
-              <PanelRight />
+              <SidebarToggleIcon side="right" open={sidebarOpen} />
             </Button>
           }
         />
