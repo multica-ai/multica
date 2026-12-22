@@ -123,8 +123,11 @@ After confirmation:
    chat: outcome, inputs, deliverables, constraints, completion criteria. The
    assignee may be a fresh run that never saw this conversation.
 3. Assign it, and use `todo` when the member wants work to begin now — an
-   agent-assigned `todo` issue starts the agent, while `backlog` records the
-   work without starting it.
+   agent-assigned `todo` issue starts the agent. For later work, use `backlog`
+   only if it is parked in this workspace; new workspaces default `backlog` to
+   auto-start, so assigning there can start the agent immediately. Otherwise
+   choose a parked status, or leave the issue unassigned in a status with no
+   workflow handoff.
 4. Return to chat with the issue identifier, the assignee, and the current
    status. Give the identifier only — never build a URL. Say that the run
    continues on the issue and that its
