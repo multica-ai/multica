@@ -257,15 +257,18 @@ describe("PinnedSection", () => {
     await screen.findByText("Keep this pin");
 
     const section = container.querySelector("[data-pinned-section]");
-    expect(section).toHaveAttribute("aria-label", "Pinned");
     expect(section?.className).toContain("group/section");
+    expect(screen.getByRole("region", { name: "Pinned" })).toBe(section);
 
+    const heading = screen.getByRole("heading", { level: 3, name: "Pinned" });
     const toggleBtn = screen.getByRole("button", { name: "Pinned" });
+    expect(heading).toContainElement(toggleBtn);
     expect(toggleBtn.className).toContain("text-faint-foreground");
     expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("icon-chevron-right");
     expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
 
     const settingsBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(heading).not.toContainElement(settingsBtn);
     expect(settingsBtn.className).toContain("text-faint-foreground");
     expect(settingsBtn.className).toContain("hover:bg-sidebar-accent");
     expect(settingsBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
@@ -273,6 +276,8 @@ describe("PinnedSection", () => {
 
     fireEvent.click(toggleBtn);
     expect(useSidebarTreeStore.getState().pinnedCollapsed).toBe(true);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).toContainElement(toggleBtn);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).not.toContainElement(settingsBtn);
     await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
   });
 });

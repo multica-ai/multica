@@ -142,6 +142,7 @@ export function PinnedSection({
   variant?: "panel" | "v1";
 }) {
   const { t } = useT("layout");
+  const headingId = useId();
   const contentId = useId();
   const deletePin = useDeletePin();
   const reorderPins = useReorderPins();
@@ -223,26 +224,28 @@ export function PinnedSection({
     return (
       <section
         data-pinned-section
-        aria-label={t(($) => $.sidebar.pinned_label)}
+        aria-labelledby={headingId}
         className="group/section mt-5 shrink-0"
       >
         <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-controls={collapsed ? undefined : contentId}
-            onClick={() => setCollapsed(!collapsed)}
-            className="inline-flex items-center gap-1 rounded-sm text-micro font-medium text-faint-foreground transition-colors outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-          >
-            <span>{t(($) => $.sidebar.pinned_label)}</span>
-            <ChevronRight
-              className={cn(
-                "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-                !collapsed && "rotate-90",
-              )}
-              aria-hidden="true"
-            />
-          </button>
+          <h3 id={headingId} className="flex min-w-0 items-center">
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              aria-controls={collapsed ? undefined : contentId}
+              onClick={() => setCollapsed(!collapsed)}
+              className="inline-flex items-center gap-1 rounded-sm text-micro font-medium text-faint-foreground transition-colors outline-none hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              <span>{t(($) => $.sidebar.pinned_label)}</span>
+              <ChevronRight
+                className={cn(
+                  "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  !collapsed && "rotate-90",
+                )}
+                aria-hidden="true"
+              />
+            </button>
+          </h3>
           <div className={V1_SECTION_ACTIONS_REVEAL_CLASS}>
             <PinnedSectionSettings variant="v1" />
           </div>
