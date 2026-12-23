@@ -1944,4 +1944,77 @@ describe("InboxPage", () => {
       listData.tasks = [];
     }
   });
+
+  it("keeps an active agent_question in Needs me instead of Working and avoids duplicating it when subscribed or workspace-scoped", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingCompact: true,
+    };
+    listData.active = [
+      item({
+        id: "inbox-question",
+        issue_id: "issue-question",
+        type: "agent_question",
+        severity: "action_required",
+        title: "Personal question still wrapping up",
+        read: false,
+      }),
+      item({
+        id: "inbox-working",
+        issue_id: "issue-working",
+        type: "new_comment",
+        title: "Ordinary active issue",
+        read: true,
+      }),
+    ];
+    listData.tasks = [
+      {
+        id: "task-question",
+        issue_id: "issue-question",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T10:10:00Z",
+        issue_title: "Personal question still wrapping up",
+      } as AgentTask,
+      {
+        id: "task-working",
+        issue_id: "issue-working",
+        agent_id: "agent-2",
+        status: "running",
+        started_at: "2026-12-23T10:05:00Z",
+        issue_title: "Ordinary active issue",
+      } as AgentTask,
+    ];
+
+    try {
+      const { container } = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+      const workingShelf = container.querySelector('[data-slot="v1-inbox-working"]') as HTMLElement;
+      expect(needsMePane).not.toBeNull();
+      expect(workingShelf).not.toBeNull();
+
+      // The active agent_question renders inside Needs me (mocked InboxList prints item.id), never inside Working.
+      expect(needsMePane.textContent).toContain("inbox-question");
+      expect(needsMePane.textContent).not.toContain("inbox-working");
+      expect(workingShelf.textContent).not.toContain("Personal question still wrapping up");
+      expect(workingShelf.textContent).not.toContain("Waiting for your");
+
+      // The ordinary active issue stays in Working, and issue-question is not duplicated there.
+      expect(workingShelf.textContent).toContain("Ordinary active issue");
+      expect(container.querySelector('[data-testid="working-row-issue-question"]')).toBeNull();
+      expect(container.querySelector('[data-testid="working-row-issue-working"]')).not.toBeNull();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
+  });
 });

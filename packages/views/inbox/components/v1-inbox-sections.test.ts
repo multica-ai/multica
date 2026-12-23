@@ -468,4 +468,203 @@ describe("v1-inbox-sections", () => {
       "issue-a",
     );
   });
+
+  it("keeps action-required notifications in Needs me even while an agent task is active, without duplicating into Working or desyncing counts", () => {
+    const questionItem = makeItem({
+      id: "i-question",
+      issue_id: "issue-question",
+      type: "agent_question",
+      severity: "action_required",
+      read: false,
+      created_at: "2026-12-22T09:00:00Z",
+    });
+    const appActionItem = makeItem({
+      id: "i-app-action",
+      issue_id: "issue-app-action",
+      type: "app_action_requested",
+      severity: "action_required",
+      read: false,
+      created_at: "2026-12-22T08:55:00Z",
+    });
+    const appReminderItem = makeItem({
+      id: "i-app-reminder",
+      issue_id: "issue-app-reminder",
+      type: "app_action_reminder",
+      severity: "action_required",
+      read: true,
+      created_at: "2026-12-22T08:50:00Z",
+    });
+    const appConnectItem = makeItem({
+      id: "i-app-connect",
+      issue_id: "issue-app-connect",
+      type: "app_connect_requested",
+      severity: "action_required",
+      read: false,
+      created_at: "2026-12-22T08:45:00Z",
+    });
+    const ordinaryActiveItem = makeItem({
+      id: "i-ordinary",
+      issue_id: "issue-ordinary",
+      type: "new_comment",
+      read: false,
+      created_at: "2026-12-22T08:40:00Z",
+    });
+    const idleItem = makeItem({
+      id: "i-idle",
+      issue_id: "issue-idle",
+      type: "mentioned",
+      read: false,
+      created_at: "2026-12-22T08:30:00Z",
+    });
+
+    const items = [
+      questionItem,
+      appActionItem,
+      appReminderItem,
+      appConnectItem,
+      ordinaryActiveItem,
+      idleItem,
+    ];
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-question",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-q", issue_id: "issue-question", status: "running", started_at: "2026-12-22T10:00:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-app-action",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-a", issue_id: "issue-app-action", status: "running", started_at: "2026-12-22T09:50:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-app-reminder",
+        {
+          isWorking: false,
+          isQueued: true,
+          runningTasks: [],
+          queuedTasks: [makeTask({ id: "t-r", issue_id: "issue-app-reminder", status: "queued", created_at: "2026-12-22T09:40:00Z" })],
+        },
+      ],
+      [
+        "issue-app-connect",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-c", issue_id: "issue-app-connect", status: "running", started_at: "2026-12-22T09:30:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-ordinary",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-o", issue_id: "issue-ordinary", status: "running", started_at: "2026-12-22T09:20:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+      [
+        "issue-sub-working",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [makeTask({ id: "t-s", issue_id: "issue-sub-working", status: "running", started_at: "2026-12-22T09:10:00Z" })],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+    const activeIssueIds = new Set(activityByIssueId.keys());
+    const subscribedIssueIds = new Set([
+      "issue-question",
+      "issue-app-action",
+      "issue-app-reminder",
+      "issue-app-connect",
+      "issue-ordinary",
+      "issue-sub-working",
+    ]);
+
+    // 1. All 4 action-required types stay in Needs me; only ordinary active item goes to Working.
+    const partitioned = partitionV1InboxItems(items, activeIssueIds);
+    expect(partitioned.needsMe.map((i) => i.issue_id)).toEqual([
+      "issue-question",
+      "issue-app-action",
+      "issue-app-reminder",
+      "issue-app-connect",
+      "issue-idle",
+    ]);
+    expect(partitioned.working.map((i) => i.issue_id)).toEqual(["issue-ordinary"]);
+
+    // 2. buildV1WorkingEntries excludes issues already in Needs me so subscribed/workspace loops never duplicate them.
+    const needsMeIssueIds = new Set(
+      partitioned.needsMe.flatMap((item) => (item.issue_id ? [item.issue_id] : [])),
+    );
+    const mineEntries = buildV1WorkingEntries({
+      workingInboxItems: partitioned.working,
+      activityByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds: new Set(),
+      excludedIssueIds: needsMeIssueIds,
+      includeSubscribedActive: true,
+      scope: "mine",
+    });
+    expect(mineEntries.map((e) => e.issueId)).toEqual(["issue-ordinary", "issue-sub-working"]);
+
+    const workspaceEntries = buildV1WorkingEntries({
+      workingInboxItems: partitioned.working,
+      activityByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds: new Set(),
+      excludedIssueIds: needsMeIssueIds,
+      includeSubscribedActive: true,
+      scope: "workspace",
+    });
+    expect(workspaceEntries.map((e) => e.issueId)).toEqual(["issue-ordinary", "issue-sub-working"]);
+
+    // 3. Unread Needs me count includes unread action-required items (question, app-action, app-connect, idle = 4),
+    //    and Working count excludes them in both scopes (ordinary + sub-working = 2).
+    expect(countV1NeedsMeUnread(items, activeIssueIds)).toBe(4);
+    expect(
+      countV1InboxWorking({
+        inboxItems: items,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        scope: "mine",
+      }),
+    ).toBe(2);
+    expect(
+      countV1InboxWorking({
+        inboxItems: items,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        scope: "workspace",
+      }),
+    ).toBe(2);
+
+    // 4. Needs me triage advances into active action-required rows and skips ordinary Working rows.
+    expect(
+      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-idle", activeIssueIds)?.issue_id,
+    ).toBe("issue-question");
+    expect(
+      nextV1InboxRow([idleItem, ordinaryActiveItem, questionItem], "issue-question", activeIssueIds)?.issue_id,
+    ).toBe("issue-idle");
+
+    // 5. Running-only triage advances through active Needs me action-required rows before Working rows.
+    expect(
+      nextV1WorkingInboxRow(
+        [ordinaryActiveItem, questionItem],
+        "issue-question",
+        activityByIssueId,
+      )?.issue_id,
+    ).toBe("issue-ordinary");
+  });
 });

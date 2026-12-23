@@ -403,6 +403,14 @@ export function InboxPage() {
         : null,
     [v1Enabled, tab, visibleItems, activeIssueIds],
   );
+  const v1NeedsMeIssueIds = useMemo(() => {
+    if (!v1LiveSplit) return undefined;
+    const ids = new Set<string>();
+    for (const item of v1LiveSplit.needsMe) {
+      if (item.issue_id) ids.add(item.issue_id);
+    }
+    return ids;
+  }, [v1LiveSplit]);
   const includeSubscribedWorking =
     !hasActiveFilters ||
     (inboxFilterCount(effectiveFilters) === 1 && effectiveFilters.agent === "running");
@@ -414,6 +422,7 @@ export function InboxPage() {
             activityByIssueId,
             subscribedIssueIds,
             snoozedIssueIds,
+            excludedIssueIds: v1NeedsMeIssueIds,
             includeSubscribedActive: !isGuest && includeSubscribedWorking,
             scope: v1WorkingScope,
           })
@@ -423,6 +432,7 @@ export function InboxPage() {
       activityByIssueId,
       subscribedIssueIds,
       snoozedIssueIds,
+      v1NeedsMeIssueIds,
       isGuest,
       includeSubscribedWorking,
       v1WorkingScope,

@@ -25,6 +25,7 @@ const navState = vi.hoisted(() => ({
   inboxItems: [] as Array<{
     id: string;
     issue_id: string | null;
+    type?: string;
     read: boolean;
     archived: boolean;
   }>,
@@ -1230,6 +1231,38 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       expect(
         document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
       ).toBe("3"),
+    );
+    second.unmount();
+  });
+
+  it("counts an active agent_question toward Needs me unread and excludes it from the Working badge in both scopes", async () => {
+    navState.inboxItems = [
+      { id: "n-q", issue_id: "iss-question", type: "agent_question", read: false, archived: false },
+      { id: "n-w", issue_id: "iss-working", type: "new_comment", read: false, archived: false },
+    ];
+    navState.activeTasks = [
+      { id: "t-q", issue_id: "iss-question", status: "running" },
+      { id: "t-w", issue_id: "iss-working", status: "running" },
+    ];
+    navState.inboxUnread = 2;
+
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    const workingBadge = document.querySelector('[data-slot="v1-inbox-working-badge"]');
+    expect(workingBadge?.textContent).toBe("1");
+    const inboxLink = workingBadge?.closest("a");
+    // Unread Needs me badge counts iss-question (1), not iss-working.
+    expect(inboxLink?.textContent).toContain("1");
+    first.unmount();
+
+    // Workspace scope still excludes iss-question because it is held in Needs me.
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("1"),
     );
     second.unmount();
   });
