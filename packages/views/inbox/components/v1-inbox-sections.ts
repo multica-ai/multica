@@ -22,6 +22,8 @@ export interface V1InboxPartition {
 
 /** An issue on the Waiting tab, with the wait its row names. */
 export type V1InboxWaitingEntry = IssueWaitingSummaryRow & {
+  /** The issue's live notification, whose actions the row offers. */
+  item: InboxItem | null;
   /** `"mine"` for issues the user follows; `"workspace"` for the rest of the team's. */
   scope: V1InboxWorkingScope;
 };
@@ -494,7 +496,7 @@ export function buildV1WorkingEntries(input: {
  */
 export function buildV1WaitingEntries(input: {
   waitingByIssueId: ReadonlyMap<string, IssueWaitingSummaryRow>;
-  inboxItems: readonly Pick<InboxItem, "issue_id">[];
+  inboxItems: readonly InboxItem[];
   activeIssueIds: ReadonlySet<string>;
   subscribedIssueIds: ReadonlySet<string>;
   snoozedIssueIds: ReadonlySet<string>;
@@ -510,15 +512,15 @@ export function buildV1WaitingEntries(input: {
     heldInNeedsMeIssueIds,
     scope = "mine",
   } = input;
-  const inboxIssueIds = new Set(inboxItems.map((item) => item.issue_id));
+  const itemByIssueId = new Map(inboxItems.map((item) => [item.issue_id, item]));
   const entries: V1InboxWaitingEntry[] = [];
   for (const [issueId, wait] of waitingByIssueId) {
     if (activeIssueIds.has(issueId) || heldInNeedsMeIssueIds?.has(issueId)) continue;
-    const inInbox = inboxIssueIds.has(issueId);
-    if (!inInbox && snoozedIssueIds.has(issueId)) continue;
-    const mine = inInbox || subscribedIssueIds.has(issueId);
+    const item = itemByIssueId.get(issueId) ?? null;
+    if (!item && snoozedIssueIds.has(issueId)) continue;
+    const mine = !!item || subscribedIssueIds.has(issueId);
     if (!mine && scope !== "workspace") continue;
-    entries.push({ ...wait, scope: mine ? "mine" : "workspace" });
+    entries.push({ ...wait, item, scope: mine ? "mine" : "workspace" });
   }
   return entries.sort((a, b) => {
     if (a.scope !== b.scope) return a.scope === "mine" ? -1 : 1;

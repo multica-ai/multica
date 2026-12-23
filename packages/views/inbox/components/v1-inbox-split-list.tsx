@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -32,13 +31,10 @@ import {
   type V1InboxWorkingScope,
 } from "@multica/core/navigation";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
-import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
-import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { handleRowActivationKey } from "../../common/row-actions-menu";
-import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
+import { useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -49,6 +45,7 @@ import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-disp
 import { InboxList, type InboxListLiveMotion } from "./inbox-list";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
+import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
   V1AnimatedInboxRow,
   V1CollapsedWorkingPulse,
@@ -61,29 +58,6 @@ import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
-
-function useOptionalIssueTabNavigate() {
-  const navigation = useOptionalNavigation();
-  return useCallback(
-    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
-      if (!navigation) return;
-      if (intent === "push") {
-        navigation.push(href);
-        return;
-      }
-      if (navigation.openInNewTab) {
-        if (intent === "foreground-tab") {
-          navigation.openInNewTab(href, undefined, { activate: true });
-        } else {
-          navigation.openInNewTab(href);
-        }
-        return;
-      }
-      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
-    },
-    [navigation],
-  );
-}
 
 function V1WorkingSettingsPopover({
   compact,
@@ -207,7 +181,6 @@ function V1CompactWorkingRow({
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -251,6 +224,7 @@ function V1CompactWorkingRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
@@ -267,22 +241,7 @@ function V1CompactWorkingRow({
       role="button"
       tabIndex={0}
       title={hoverTitle}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
         isInbox && openContextMenu
           ? (e) => openContextMenu(entry.item, e)
@@ -367,7 +326,6 @@ function V1WorkingIssueRow({
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
   const isInbox = entry.kind === "inbox";
   const status = entry.status ?? "running";
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
@@ -401,6 +359,7 @@ function V1WorkingIssueRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
   const issueStatus =
@@ -430,22 +389,7 @@ function V1WorkingIssueRow({
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
         isInbox && openContextMenu
           ? (e) => openContextMenu(entry.item, e)
@@ -779,17 +723,7 @@ export function V1InboxSplitList({
   }, []);
 
   const scrollWorkingRowIntoView = useCallback((key: string) => {
-    const scroller = workingScrollRef.current;
-    const row = workingRowRefs.current.get(key);
-    if (!scroller || !row) return;
-    const scrollerRect = scroller.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
-    if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
-    if (rowRect.top < scrollerRect.top) {
-      scroller.scrollTop += rowRect.top - scrollerRect.top;
-    } else if (rowRect.bottom > scrollerRect.bottom) {
-      scroller.scrollTop += rowRect.bottom - scrollerRect.bottom;
-    }
+    scrollRowIntoView(workingScrollRef.current, workingRowRefs.current.get(key));
   }, []);
 
   // Keep the selected Working row in view when stepping with arrows or J/K,
@@ -878,30 +812,9 @@ export function V1InboxSplitList({
     [focusSplitList, onSelect, onSelectIssue],
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (event.defaultPrevented || isImeComposing(event)) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (isEditableShortcutTarget(event.target)) return;
-    if (navigationTargets.length === 0) return;
-
-    // Claim the key even at the ends of the list so native scroll does not
-    // move the viewport away from the selected row (matches InboxList).
-    event.preventDefault();
-    focusSplitList();
-
-    const current = navigationTargets.findIndex((target) => target.key === selectedKey);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const nextIndex =
-      current < 0
-        ? step === 1
-          ? 0
-          : navigationTargets.length - 1
-        : Math.min(Math.max(current + step, 0), navigationTargets.length - 1);
-    if (nextIndex === current) return;
-    const target = navigationTargets[nextIndex];
+  const stepTo = (index: number) => {
+    const target = navigationTargets[index];
     if (!target) return;
-
     if (target.kind === "needsMe") {
       needsMeVirtuosoRef.current?.scrollIntoView({ index: target.index });
       onSelect(target.item);
@@ -974,7 +887,14 @@ export function V1InboxSplitList({
       ref={splitContainerRef}
       data-slot="v1-inbox-split-list"
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(event) =>
+        handleListArrowKey(event, {
+          keys: navigationTargets.map((target) => target.key),
+          selectedKey,
+          focusList: focusSplitList,
+          onStep: stepTo,
+        })
+      }
       className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
     >
       {!hideNeedsMePane && (

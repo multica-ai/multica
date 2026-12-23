@@ -1,10 +1,12 @@
 "use client";
 
+import { useCallback, useEffect, useRef } from "react";
 import { Bell, Clock3, Hourglass } from "@multica/ui/icons";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { useLocale, useT } from "../../i18n";
 import { formatWakeupTime, useWakeupText } from "../../issues/components/wakeup-presentation";
 import { InboxIssueRow } from "./inbox-issue-row";
+import { handleListArrowKey, scrollRowIntoView } from "./inbox-row-navigation";
 import type { V1InboxWaitingEntry } from "./v1-inbox-sections";
 
 /**
@@ -25,6 +27,12 @@ export function WaitingInboxList({
 }) {
   const { t } = useT("inbox");
   const waitReason = useWaitReason(wsId);
+  const listRef = useRef<HTMLDivElement>(null);
+  const focusList = useCallback(() => listRef.current?.focus({ preventScroll: true }), []);
+  // Arrow keys and J/K can select a row that is scrolled out of sight.
+  useEffect(() => {
+    if (selectedKey) scrollRowIntoView(listRef.current, listRef.current?.querySelector<HTMLElement>('[aria-current="true"]'));
+  }, [selectedKey]);
   if (entries.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center text-muted-foreground">
@@ -44,6 +52,7 @@ export function WaitingInboxList({
           title={entry.issue_title}
           identifier={entry.issue_identifier}
           status={entry.issue_status}
+          item={entry.item}
           icon={entry.kind === "event" ? Bell : Clock3}
           reason={waitReason(entry)}
           selected={entry.issue_id === selectedKey}
@@ -53,8 +62,18 @@ export function WaitingInboxList({
     ));
   return (
     <div
+      ref={listRef}
       data-slot="v1-inbox-waiting"
-      className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel py-2"
+      tabIndex={-1}
+      onKeyDown={(event) =>
+        handleListArrowKey(event, {
+          keys: entries.map((entry) => entry.issue_id),
+          selectedKey,
+          focusList,
+          onStep: (index) => onSelect(entries[index]!.issue_id),
+        })
+      }
+      className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel py-2 outline-none"
     >
       <ul className="space-y-px">{rows(entries.slice(0, mineCount))}</ul>
       {mineCount < entries.length && (

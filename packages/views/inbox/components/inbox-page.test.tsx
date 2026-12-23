@@ -2382,7 +2382,7 @@ describe("InboxPage", () => {
     );
     const tab = (id: string) => document.querySelector(`[data-inbox-tab="${id}"]`) as HTMLElement | null;
     const waitingRows = () =>
-      [...document.querySelectorAll('[data-slot="v1-inbox-waiting"] button')].map((row) => row.textContent);
+      [...document.querySelectorAll('[data-slot="v1-inbox-waiting"] li > [role="button"]')].map((row) => row.textContent);
     const openTab = () => tab("waiting")!.click();
 
     beforeEach(() => {
@@ -2448,7 +2448,7 @@ describe("InboxPage", () => {
       searchParams = new URLSearchParams("view=waiting");
       const view = render(page());
 
-      act(() => (document.querySelector('[data-slot="v1-inbox-waiting"] button') as HTMLElement).click());
+      act(() => (document.querySelector('[data-slot="v1-inbox-waiting"] li > [role="button"]') as HTMLElement).click());
       expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=waiting&issue=iss-ci");
       expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-ci");
       expect(issueDetailProps.at(-1)?.readsInbox).toBe(true);
@@ -2475,6 +2475,76 @@ describe("InboxPage", () => {
       expect(replace.mock.calls).toEqual([["/acme/inbox?view=waiting&issue=iss-ci"]]);
       expect(tab("waiting")).toHaveAttribute("aria-selected", "true");
       expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-ci");
+    });
+
+    it.each([
+      ["have loaded", false],
+      ["load after the page", true],
+    ])("opens a link on a phone whose filter hides the waiting issue, when its waits %s", (_, late) => {
+      layout.width = PHONE;
+      listData.active = [item({ id: "n-status", issue_id: "iss-status", type: "status_changed", actor_type: "agent" })];
+      listData.waiting = [waitOn("iss-status")];
+      listData.waitingLoading = late;
+      useInboxFilterStore.getState().setAgent("workspace-1", "running");
+      searchParams = new URLSearchParams("issue=iss-status");
+      const view = render(page());
+      if (late) {
+        expect(replace).not.toHaveBeenCalled();
+        listData.waitingLoading = false;
+        view.rerender(page());
+      }
+      expect(replace.mock.calls).toEqual([["/acme/inbox?view=waiting&issue=iss-status"]]);
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-status");
+    });
+
+    it("still lets go of a link its filter hides when the issue is not waiting", () => {
+      layout.width = PHONE;
+      listData.active = [item({ id: "n-status", issue_id: "iss-status", type: "status_changed", actor_type: "agent" })];
+      listData.waitingLoading = true;
+      useInboxFilterStore.getState().setAgent("workspace-1", "running");
+      searchParams = new URLSearchParams("issue=iss-status");
+      const view = render(page());
+      listData.waitingLoading = false;
+      view.rerender(page());
+      expect(replace.mock.calls).toEqual([["/acme/inbox"]]);
+    });
+
+    it("acts on a waiting issue's notification and leaves the issue open", () => {
+      listData.subscribed = ["iss-status", "iss-ci"];
+      listData.active = [
+        item({ id: "n-status", issue_id: "iss-status", type: "status_changed", actor_type: "agent" }),
+        item({ id: "n-new", issue_id: "iss-new", type: "mentioned", actor_type: "member" }),
+      ];
+      listData.waiting = [waitOn("iss-status"), waitOn("iss-ci", { created_at: "2026-12-23T09:00:00Z" })];
+      searchParams = new URLSearchParams("view=waiting&issue=iss-status");
+      render(page());
+
+      act(() => rowActions!.onMarkUnread("n-status"));
+      expect(markUnreadMutate).toHaveBeenCalledWith("n-status", expect.anything());
+      act(() => rowActions!.onAction("n-status"));
+      expect(archiveMutate).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(document, { key: "u" });
+      expect(markUnreadMutate).toHaveBeenCalledTimes(2);
+      fireEvent.keyDown(document, { key: "e" });
+      expect(archiveMutate).toHaveBeenCalledTimes(2);
+      expect(archiveMutate.mock.calls.map(([id]) => id)).toEqual(["n-status", "n-status"]);
+      expect(inboxCommands().item?.id).toBe("n-status");
+
+      expect(replace).not.toHaveBeenCalled();
+      expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-status");
+    });
+
+    it("has no notification to act on for a waiting issue without one", () => {
+      listData.subscribed = ["iss-ci"];
+      listData.active = [item({ id: "n-new", issue_id: "iss-new", type: "mentioned", actor_type: "member" })];
+      listData.waiting = [waitOn("iss-ci")];
+      searchParams = new URLSearchParams("view=waiting&issue=iss-ci");
+      render(page());
+      fireEvent.keyDown(document, { key: "u" });
+      fireEvent.keyDown(document, { key: "e" });
+      expect(markUnreadMutate).not.toHaveBeenCalled();
+      expect(archiveMutate).not.toHaveBeenCalled();
+      expect(inboxCommands().item).toBeNull();
     });
 
     it("does not switch tabs under a reader whose open task starts waiting", () => {

@@ -539,7 +539,26 @@ export function InboxPage() {
   const selectedInView = selectedOnPage ?? (isArchivedView
     ? [...lookupItems, ...presenceItems].find((i) => (i.issue_id ?? i.id) === selectedKey)
     : null);
-  const selectionFilteredOut = isCompact && !listsIssues && !!selectedKey && !!selectedInView && !selected;
+  const v1ActivityLoading =
+    v1Enabled &&
+    !isGuest &&
+    (v1Prefs.loading ||
+      subscribedQuery.isLoading ||
+      agentTaskSnapshotQuery.isLoading ||
+      v1WaitingLoading);
+  const selectedIsWaiting =
+    tab === "inbox" && !!selectedKey && v1WaitingEntries.some((entry) => entry.issue_id === selectedKey);
+  // The selected issue may turn out to be one the Waiting tab lists, which
+  // nothing may decide against before the waits have loaded.
+  const selectionTabPending = tab === "inbox" && v1ActivityLoading;
+  const selectionFilteredOut =
+    isCompact &&
+    !listsIssues &&
+    !!selectedKey &&
+    !!selectedInView &&
+    !selected &&
+    !selectionTabPending &&
+    !selectedIsWaiting;
 
   // What the DETAIL pane shows, one React transition behind the click.
   //
@@ -567,13 +586,6 @@ export function InboxPage() {
   const selectedIsV1WorkingIssue =
     selectedIsLiveV1WorkingIssue ||
     (Boolean(selectedKey) && keptV1WorkingIssueKey === selectedKey);
-  const v1ActivityLoading =
-    v1Enabled &&
-    !isGuest &&
-    (v1Prefs.loading ||
-      subscribedQuery.isLoading ||
-      agentTaskSnapshotQuery.isLoading ||
-      v1WaitingLoading);
   const v1WorkingLoading = v1ActivityLoading && tab === "inbox" && includeSubscribedWorking;
 
   // Decouple reading an opened non-notification Working issue from the live
@@ -680,20 +692,18 @@ export function InboxPage() {
   // A link to a waiting issue opens it on the tab that lists it. Only on
   // arrival: an issue that starts waiting while it is open stays open where the
   // user is reading it.
-  const selectedIsWaiting =
-    tab === "inbox" && !!selectedKey && v1WaitingEntries.some((entry) => entry.issue_id === selectedKey);
   const arrivedKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (tab !== "inbox" || !selectedKey) {
       arrivedKeyRef.current = null;
       return;
     }
-    if (loading || v1ActivityLoading || arrivedKeyRef.current === selectedKey) return;
+    if (loading || selectionTabPending || arrivedKeyRef.current === selectedKey) return;
     arrivedKeyRef.current = selectedKey;
     if (!selectedIsWaiting) return;
     setTabState("waiting");
     replace(inboxTabHref(wsPaths, "waiting", selectedKey));
-  }, [tab, selectedKey, loading, v1ActivityLoading, selectedIsWaiting, replace, wsPaths]);
+  }, [tab, selectedKey, loading, selectionTabPending, selectedIsWaiting, replace, wsPaths]);
 
   // Applying a filter can remove the open row from the list. Clear that local
   // selection instead of treating it as a broken deep link and redirecting to
@@ -731,7 +741,7 @@ export function InboxPage() {
   // too — clear the selection and stay on /inbox instead.
   useEffect(() => {
     if (listsIssues) return;
-    if (viewLoading || viewError || lookupLoading || lookupError || (tab === "inbox" && v1ActivityLoading)) return;
+    if (viewLoading || viewError || lookupLoading || lookupError || selectionTabPending) return;
     if (!selectedKey) return;
     if (selected) return;
     if (selectedIsV1WorkingIssue || selectedIsWaiting) return;
@@ -746,12 +756,11 @@ export function InboxPage() {
     replace(wsPaths.issueDetail(cachedIssueRouteRef(queryClient, wsId, selectedKey)));
   }, [
     listsIssues,
-    tab,
     viewLoading,
     viewError,
     lookupLoading,
     lookupError,
-    v1ActivityLoading,
+    selectionTabPending,
     selectedKey,
     selected,
     selectedIsV1WorkingIssue,
@@ -1036,12 +1045,18 @@ export function InboxPage() {
     setSelectedKey(next ? inboxRowKey(next) : "");
   };
 
+  // The notification a row action names. The Waiting tab's rows are issues, so
+  // the one a row still has comes from the Inbox itself, and acting on it
+  // leaves the issue open: it is still waiting.
+  const findActionItem = (id: string) => (isWaitingView ? items : listedItems).find((i) => i.id === id);
+  const leavesOpenRow = (key: string) => !isWaitingView && key === selectedKey;
+
   // Toasts live in these shared handlers so every archive surface confirms alike.
   const handleArchive = (id: string) => {
-    const target = listedItems.find((i) => i.id === id);
+    const target = findActionItem(id);
     const key = target ? inboxRowKey(target) : id;
     const href = target ? inboxRowHref(wsPaths, target) : undefined;
-    const wasSelected = !!target && key === selectedKey;
+    const wasSelected = !!target && leavesOpenRow(key);
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
@@ -1071,14 +1086,14 @@ export function InboxPage() {
   const canMarkDone = useInboxMarkDoneEligible(wsId);
   const markDoneArchive = useMarkDoneArchive();
   const handleMarkDoneArchive = (id: string) => {
-    const item = listedItems.find((i) => i.id === id);
+    const item = findActionItem(id);
     if (!item?.issue_id || !canMarkDone(item)) return;
     const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
     if (!prevStatus) return;
     const label = clearedLabelForItem(item);
     const key = inboxRowKey(item);
     const href = inboxRowHref(wsPaths, item);
-    const wasSelected = key === selectedKey;
+    const wasSelected = leavesOpenRow(key);
     const actionId = markDoneArchive({
       id: item.id,
       issueId: item.issue_id,
@@ -1101,11 +1116,11 @@ export function InboxPage() {
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
-    const item = listedItems.find((i) => i.id === id);
+    const item = findActionItem(id);
     if (!item?.issue_id) return;
     const key = inboxRowKey(item);
     const href = inboxRowHref(wsPaths, item);
-    const wasSelected = key === selectedKey;
+    const wasSelected = leavesOpenRow(key);
     advanceSelectionPast(id, listedItems, {
       kind: "unsubscribed",
       itemId: item.id,
@@ -1122,19 +1137,29 @@ export function InboxPage() {
     );
   };
 
-  // An open issue's E belongs to its bar (`IssueInboxBar`).
+  // The live notification of what is open; on Waiting, the open issue's.
+  const openLiveItem = isWaitingView
+    ? (v1WaitingEntries.find((entry) => entry.issue_id === selectedKey)?.item ?? null)
+    : tab === "inbox"
+      ? selected
+      : null;
+
+  // An open issue's E belongs to its bar (`IssueInboxBar`), which on Waiting
+  // knows only the issue.
   useInboxShortcut(
     "archiveInboxItem",
-    selected && (isArchivedView || !selected.issue_id)
-      ? () => (isArchivedView ? handleUnarchive(selected.id) : handleArchive(selected.id))
-      : null,
+    isArchivedView
+      ? selected && (() => handleUnarchive(selected.id))
+      : openLiveItem && (isWaitingView || !openLiveItem.issue_id)
+        ? () => handleArchive(openLiveItem.id)
+        : null,
   );
 
   // U toggles unread/read on any open live notification (issue-backed or not).
   useInboxShortcut(
     "markInboxUnread",
-    selected && tab === "inbox" && !settledRow
-      ? () => (selected.read === true ? handleMarkUnread(selected.id) : handleMarkRead(selected.id))
+    openLiveItem && !settledRow
+      ? () => (openLiveItem.read === true ? handleMarkUnread(openLiveItem.id) : handleMarkRead(openLiveItem.id))
       : null,
   );
 
@@ -1254,7 +1279,7 @@ export function InboxPage() {
       handleArchiveAllRead,
     };
   });
-  const commandBarItem = isArchivedView ? null : selected;
+  const commandBarItem = openLiveItem;
   const commandBarCanMarkDone = !!commandBarItem && !settledRow && canMarkDone(commandBarItem);
   useRegisterCommandBarContext(
     useMemo(
@@ -1443,12 +1468,8 @@ export function InboxPage() {
     ) : (
       <SnoozedInboxList wsId={wsId} rows={snoozed.rows} selectedKey={selectedKey} onSelect={openFromList} />
     )
-  ) : isWaitingView ? (
-    v1WaitingFailed ? (
-      <div className="flex-1 min-h-0 overflow-y-auto">{waitingLoadFailed}</div>
-    ) : (
-      <WaitingInboxList wsId={wsId} entries={v1WaitingEntries} selectedKey={selectedKey} onSelect={openFromList} />
-    )
+  ) : isWaitingView && v1WaitingFailed ? (
+    <div className="flex-1 min-h-0 overflow-y-auto">{waitingLoadFailed}</div>
   ) : isArchivedView && archivedError ? (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <LoadFailed
@@ -1459,7 +1480,7 @@ export function InboxPage() {
         onRetry={() => void archiveQuery.refetch()}
       />
     </div>
-  ) : liveFailed ? (
+  ) : liveFailed && !isWaitingView ? (
     <div className="flex-1 min-h-0 overflow-y-auto">{liveLoadFailed}</div>
   ) : (
     <InboxContextMenuProvider
@@ -1470,12 +1491,15 @@ export function InboxPage() {
         onAction: isArchivedView ? handleUnarchive : handleArchive,
         onMarkDone: handleMarkDoneArchive,
         canMarkDone,
-        onDelete: (id) => setDeleteTarget(selectionItems.find((item) => item.id === id) ?? null),
+        onDelete: (id) =>
+          setDeleteTarget((isWaitingView ? items : selectionItems).find((item) => item.id === id) ?? null),
         onUnsubscribeArchive: handleUnsubscribeArchive,
         canUnsubscribe: unsubscribable,
       }}
     >
-      {v1LiveSplit ? (
+      {isWaitingView ? (
+        <WaitingInboxList wsId={wsId} entries={v1WaitingEntries} selectedKey={selectedKey} onSelect={openFromList} />
+      ) : v1LiveSplit ? (
         <V1InboxSplitList
           wsId={wsId}
           needsMeItems={v1LiveSplit.needsMe}
