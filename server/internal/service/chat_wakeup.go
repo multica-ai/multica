@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,25 +125,35 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 	if in.ExpiresAt != nil && in.ExpiresInSeconds != 0 {
 		return p, chatWakeupInputError("use --expires-at or --expires-in, not both")
 	}
+	// Check seconds before scaling to nanoseconds: overflow can wrap to a valid delay.
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	expires := now.Add(chatWakeupDefaultExpiry)
 	switch {
 	case in.ExpiresAt != nil:
 		expires = *in.ExpiresAt
 	case in.ExpiresInSeconds < 0:
 		return p, chatWakeupInputError("--expires-in must be positive")
+	case in.ExpiresInSeconds > maxSeconds:
+		return p, chatWakeupInputError("--expires-in is too large")
 	case in.ExpiresInSeconds > 0:
 		expires = now.Add(time.Duration(in.ExpiresInSeconds) * time.Second)
 	}
+	var interval time.Duration
 	switch {
 	case reminder:
 		if in.ExpiresAt != nil || in.ExpiresInSeconds != 0 {
 			return p, chatWakeupInputError("a reminder ends when it fires; --expires-* applies to conditions and checks")
 		}
-		at := now.Add(time.Duration(in.AfterSeconds) * time.Second)
+		if in.AfterSeconds > maxSeconds {
+			return p, chatWakeupInputError("--after is too large")
+		}
+		at := now
 		if in.At != nil {
 			at = *in.At
+		} else if in.AfterSeconds > 0 {
+			at = now.Add(time.Duration(in.AfterSeconds) * time.Second)
 		}
-		if in.AfterSeconds < 0 || !at.After(now) {
+		if !at.After(now) {
 			return p, chatWakeupInputError("the reminder time must be in the future")
 		}
 		if at.Sub(now) > chatWakeupMaxReminder {
@@ -153,10 +164,13 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 		p.nextEval, p.expiresAt = at, at
 		return p, nil
 	case in.IntervalSeconds != 0:
-		interval := time.Duration(in.IntervalSeconds) * time.Second
-		if interval < chatWakeupMinCheckInterval {
+		if in.IntervalSeconds < int64(chatWakeupMinCheckInterval/time.Second) {
 			return p, chatWakeupInputError("checks run at most every 10 minutes")
 		}
+		if in.IntervalSeconds > maxSeconds {
+			return p, chatWakeupInputError("--every is too large")
+		}
+		interval = time.Duration(in.IntervalSeconds) * time.Second
 		p.kind = "check"
 		p.interval = pgtype.Int8{Int64: in.IntervalSeconds, Valid: true}
 		p.nextEval = now.Add(interval)
@@ -172,7 +186,7 @@ func (in ChatWakeupInput) plan(now time.Time) (chatWakeupPlan, error) {
 		return p, chatWakeupInputError("a wait can last at most 7 days; tell the user, and offer to check back then with a new wakeup")
 	}
 	if p.kind == "check" {
-		if checks := expires.Sub(now) / time.Duration(p.interval.Int64*int64(time.Second)); checks > chatWakeupMaxChecks {
+		if checks := expires.Sub(now) / interval; checks > chatWakeupMaxChecks {
 			return p, chatWakeupInputError("this would run %d checks; a wakeup checks at most %d times, so use a longer interval or an earlier deadline", checks, chatWakeupMaxChecks)
 		}
 		// A deadline inside the first interval still brings the agent back at
