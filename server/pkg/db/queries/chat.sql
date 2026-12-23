@@ -289,8 +289,9 @@ SELECT * FROM chat_session
 WHERE id = $1;
 
 -- name: GetChatSessionInWorkspace :one
+-- Personal operations, including delete and cancel, never own a project channel.
 SELECT * FROM chat_session
-WHERE id = $1 AND workspace_id = $2;
+WHERE id = $1 AND workspace_id = $2 AND NOT is_project_channel;
 
 -- name: ListChatSessionGCStatuses :many
 -- Daemon GC batch lookup. Scoped to the workspace so IDs owned by another
@@ -303,8 +304,8 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- name: ListChatSessionCreators :many
 -- Owners of a page of chat tasks, so task lists can hide the content of chat
 -- tasks the viewer did not start.
-SELECT id, creator_id FROM chat_session
-WHERE id = ANY(@ids::uuid[]);
+SELECT id, creator_id, agent_id FROM chat_session
+WHERE id = ANY(@ids::uuid[]) AND NOT is_project_channel;
 
 -- name: GetPublicChatSessionInWorkspace :one
 -- A channel command is a durable control-plane record, not a public chat turn.
@@ -2353,7 +2354,7 @@ WHERE chat_session_id = $1;
 -- The finalizer's half of the protocol. No rows means the session is already
 -- gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 -- nothing to lock and nothing to restore into.
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1

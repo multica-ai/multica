@@ -30,7 +30,7 @@ WITH next AS MATERIALIZED (
     WHERE s.task_id = @task_id
       AND s.status = 'pending'
       AND t.status = 'running'
-      AND cs.status = 'active'
+      AND cs.status = 'active' AND NOT cs.is_project_channel
       AND cs.agent_id = t.agent_id
       AND (
           NOT cs.is_project_main

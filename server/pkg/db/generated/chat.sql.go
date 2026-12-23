@@ -1313,7 +1313,7 @@ func (q *Queries) GetChatSessionAgentState(ctx context.Context, arg GetChatSessi
 
 const getChatSessionInWorkspace = `-- name: GetChatSessionInWorkspace :one
 SELECT id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel FROM chat_session
-WHERE id = $1 AND workspace_id = $2
+WHERE id = $1 AND workspace_id = $2 AND NOT is_project_channel
 `
 
 type GetChatSessionInWorkspaceParams struct {
@@ -1321,6 +1321,7 @@ type GetChatSessionInWorkspaceParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// Personal operations, including delete and cancel, never own a project channel.
 func (q *Queries) GetChatSessionInWorkspace(ctx context.Context, arg GetChatSessionInWorkspaceParams) (ChatSession, error) {
 	row := q.db.QueryRow(ctx, getChatSessionInWorkspace, arg.ID, arg.WorkspaceID)
 	var i ChatSession
@@ -3149,13 +3150,14 @@ func (q *Queries) ListChatMessagesPageForChannelContext(ctx context.Context, arg
 }
 
 const listChatSessionCreators = `-- name: ListChatSessionCreators :many
-SELECT id, creator_id FROM chat_session
-WHERE id = ANY($1::uuid[])
+SELECT id, creator_id, agent_id FROM chat_session
+WHERE id = ANY($1::uuid[]) AND NOT is_project_channel
 `
 
 type ListChatSessionCreatorsRow struct {
 	ID        pgtype.UUID `json:"id"`
 	CreatorID pgtype.UUID `json:"creator_id"`
+	AgentID   pgtype.UUID `json:"agent_id"`
 }
 
 // Owners of a page of chat tasks, so task lists can hide the content of chat
@@ -3169,7 +3171,7 @@ func (q *Queries) ListChatSessionCreators(ctx context.Context, ids []pgtype.UUID
 	items := []ListChatSessionCreatorsRow{}
 	for rows.Next() {
 		var i ListChatSessionCreatorsRow
-		if err := rows.Scan(&i.ID, &i.CreatorID); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatorID, &i.AgentID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4096,12 +4098,17 @@ func (q *Queries) LockChatSessionForRuntimeBind(ctx context.Context, id pgtype.U
 
 const lockChatSessionForTask = `-- name: LockChatSessionForTask :one
 
-SELECT cs.id
+SELECT cs.id, cs.is_project_channel
 FROM agent_task_queue t
 JOIN chat_session cs ON cs.id = t.chat_session_id
 WHERE t.id = $1
 FOR UPDATE OF cs
 `
+
+type LockChatSessionForTaskRow struct {
+	ID               pgtype.UUID `json:"id"`
+	IsProjectChannel bool        `json:"is_project_channel"`
+}
 
 // The chat_session row lock is the mutual-exclusion protocol between the
 // draft-restore writer (FinalizeDeferredCancelledChat) and every deleter of a
@@ -4129,11 +4136,11 @@ FOR UPDATE OF cs
 // The finalizer's half of the protocol. No rows means the session is already
 // gone (its delete detaches the task, DetachTasksFromChatSession), so there is
 // nothing to lock and nothing to restore into.
-func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (LockChatSessionForTaskRow, error) {
 	row := q.db.QueryRow(ctx, lockChatSessionForTask, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var i LockChatSessionForTaskRow
+	err := row.Scan(&i.ID, &i.IsProjectChannel)
+	return i, err
 }
 
 const lockChatSessionsBySystemRuntimeAgents = `-- name: LockChatSessionsBySystemRuntimeAgents :many

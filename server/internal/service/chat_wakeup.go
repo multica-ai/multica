@@ -224,7 +224,7 @@ func (s *ChatWakeupService) chatTurnSession(ctx context.Context, q *db.Queries, 
 	if err != nil {
 		return db.ChatSession{}, fmt.Errorf("load chat session: %w", err)
 	}
-	if session.Status != "active" {
+	if session.IsProjectChannel || session.Status != "active" {
 		return db.ChatSession{}, chatWakeupInputError("this conversation is archived")
 	}
 	return session, nil
@@ -1199,6 +1199,9 @@ func (s *ChatWakeupService) PublishWakeupChanged(ctx context.Context, w db.ChatW
 	s.publish(ctx, w, taskID)
 }
 
+// ErrProjectChannelInactive identifies a queued group turn left by the rollback.
+var ErrProjectChannelInactive = errors.New("project channel is inactive")
+
 // ErrChatWakeupClaimForbidden means a queued wakeup turn may no longer run:
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
@@ -1221,6 +1224,9 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 	}
 	if err != nil {
 		return err
+	}
+	if session.IsProjectChannel {
+		return ErrProjectChannelInactive
 	}
 	if session.Status != "active" || session.AgentID != task.AgentID {
 		return ErrChatWakeupClaimForbidden
@@ -1849,7 +1855,7 @@ func (s *ChatWakeupService) publish(ctx context.Context, w db.ChatWakeup, taskID
 		payload.TaskID = util.UUIDToString(taskID)
 	}
 	session, err := s.Tasks.Queries.GetChatSession(ctx, w.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		return
 	}
 	s.Tasks.Bus.Publish(events.Event{

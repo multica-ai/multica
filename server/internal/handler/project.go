@@ -89,6 +89,11 @@ type ProjectResponse struct {
 }
 
 func projectToResponse(p db.Project) ProjectResponse {
+	// Only expose the schedule and last report for the restored private chat.
+	checkin := &p
+	if p.ChannelCheckinUserID.Valid {
+		checkin = &db.Project{}
+	}
 	return ProjectResponse{
 		ID:          uuidToString(p.ID),
 		WorkspaceID: uuidToString(p.WorkspaceID),
@@ -117,15 +122,15 @@ func projectToResponse(p db.Project) ProjectResponse {
 		LeadAgentID:            uuidToPtr(p.LeadAgentID),
 		ChatSessionID:          uuidToPtr(p.ChatSessionID),
 		DescriptionRevision:    p.DescriptionRevision,
-		CheckinQuietHours:      p.CheckinQuietHours,
-		CheckinEnabled:         p.CheckinEnabled,
-		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(p.CheckinIntervalSeconds),
-		CheckinDailyTime:       p.CheckinDailyTime,
-		CheckinPausedReason:    textToPtr(p.CheckinPausedReason),
-		CheckinLastCheckedAt:   timestampToPtr(p.CheckinLastCheckedAt),
-		CheckinLastOutcome:     textToPtr(p.CheckinLastOutcome),
-		CheckinLastNote:        textToPtr(p.CheckinLastNote),
-		CheckinNextAt:          timestampToPtr(p.CheckinNextAt),
+		CheckinQuietHours:      checkin.CheckinQuietHours,
+		CheckinEnabled:         checkin.CheckinEnabled,
+		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(checkin.CheckinIntervalSeconds),
+		CheckinDailyTime:       checkin.CheckinDailyTime,
+		CheckinPausedReason:    textToPtr(checkin.CheckinPausedReason),
+		CheckinLastCheckedAt:   timestampToPtr(checkin.CheckinLastCheckedAt),
+		CheckinLastOutcome:     textToPtr(checkin.CheckinLastOutcome),
+		CheckinLastNote:        textToPtr(checkin.CheckinLastNote),
+		CheckinNextAt:          timestampToPtr(checkin.CheckinNextAt),
 	}
 }
 
@@ -1039,6 +1044,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if (leadAgentSet || checkinSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
 		return
 	}
+	// Only the private owner may authorize handing existing history to a
+	// lead. A task's runtime owner alone does not establish that authority.
+	if prevProject.ChatSessionID.Valid && (leadAgentSet || checkinSet) && !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
 	var newLeadAgent *db.Agent
 	if leadAgentSet && req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "" {
 		a, ok := h.validateProjectLeadAgent(w, r, wsUUID, workspaceID, userID, *req.LeadAgentID)
@@ -1099,6 +1109,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if params.DescriptionSet && req.ExpectedDescriptionRevision != nil && locked.DescriptionRevision != *req.ExpectedDescriptionRevision {
 			writeProjectDescriptionConflict(w, *req.ExpectedDescriptionRevision, locked.DescriptionRevision, locked.Description.String)
+			return
+		}
+		if checkinSet && locked.ChannelCheckinUserID.Valid {
+			writeErrorCode(w, http.StatusForbidden, "checkin_forbidden", service.ErrCheckinForbidden.Error())
 			return
 		}
 		creatorUUID, _ := h.parseUserUUIDOrZero(userID)
@@ -1221,7 +1235,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusInternalServerError, "failed to clear lead agent")
 					return
 				}
-				if updated.CheckinEnabled || updated.CheckinNextAt.Valid {
+				if !updated.ChannelCheckinUserID.Valid && (updated.CheckinEnabled || updated.CheckinNextAt.Valid) {
 					updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
 						ID:                     updated.ID,
 						WorkspaceID:            updated.WorkspaceID,

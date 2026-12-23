@@ -264,6 +264,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		if manual && (!req.userID.Valid || proj.WorkspaceID != req.workspaceID) {
 			return ErrCheckinForbidden
 		}
+		// A channel schedule belongs to its original destination. Keep it
+		// dormant, including its instructions and manual run controls.
+		if proj.ChannelCheckinUserID.Valid {
+			if manual {
+				return ErrCheckinForbidden
+			}
+			return nil
+		}
 		now := s.clock()
 		if !manual && (!proj.CheckinEnabled || !proj.CheckinNextAt.Valid || proj.CheckinNextAt.Time.After(now)) {
 			return nil
