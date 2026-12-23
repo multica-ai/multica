@@ -76,22 +76,25 @@ SELECT id FROM agent WHERE runtime_id = $1 ORDER BY id FOR UPDATE NOWAIT;
 -- name: LockRuntimeRetirementSessions :exec
 -- Direct chat may hold a session before it locks its agent. Teardown deletes
 -- system-agent sessions and the runtime FK detaches other sessions.
+-- ANY(ARRAY(...)) for the reason given on LockRuntimeRetirementTasks.
 SELECT cs.id FROM chat_session cs
-WHERE cs.runtime_id = @runtime_id OR cs.agent_id IN (
+WHERE cs.runtime_id = @runtime_id OR cs.agent_id = ANY(ARRAY(
     SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
-)
+))
 ORDER BY cs.id FOR UPDATE NOWAIT;
 
 -- name: LockRuntimeRetirementTasks :one
 -- Teardown detaches the target's history and deletes its system agents.
 -- An unfinished run pinned elsewhere could cascade through its system agent
 -- without appearing in GC's runtime-or-user-agent drain count.
+-- The agents are an array on purpose: an IN (subquery) under OR cannot become
+-- an index condition, so it read all of agent_task_queue (MUL-12029).
 WITH locked_tasks AS (
     SELECT (t.runtime_id IS DISTINCT FROM @runtime_id AND t.completed_at IS NULL) AS pending_elsewhere
     FROM agent_task_queue t
-    WHERE t.runtime_id = @runtime_id OR t.agent_id IN (
+    WHERE t.runtime_id = @runtime_id OR t.agent_id = ANY(ARRAY(
         SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
-    )
+    ))
     ORDER BY t.id FOR UPDATE NOWAIT
 )
 SELECT count(*) FILTER (WHERE pending_elsewhere)

@@ -963,7 +963,7 @@ describe("IssueInboxBar once an action is undone", () => {
   it("skips active Working rows when archiving a Needs me issue under Multica 1.0", async () => {
     const v1Rows = [
       item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
-      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
       item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
     ];
     const nav = setup({
@@ -982,7 +982,7 @@ describe("IssueInboxBar once an action is undone", () => {
   it("clears selection instead of jumping into Working when archiving the last Needs me issue under Multica 1.0", async () => {
     const v1Rows = [
       item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
-      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
     ];
     const nav = setup({
       rows: v1Rows,
@@ -1000,7 +1000,7 @@ describe("IssueInboxBar once an action is undone", () => {
   it("advances to the next Needs me row after agent-triggered auto-archive under Multica 1.0", () => {
     const v1Rows = [
       item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
-      item({ id: "n-working", issue_id: "issue-working", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
       item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
     ];
     const nav = setup({
@@ -1028,9 +1028,9 @@ describe("IssueInboxBar once an action is undone", () => {
   it("advances in active-task order across actionable notifications when filtering agent=running under Multica 1.0", async () => {
     // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
     const v1Rows = [
-      item({ id: "n-a", issue_id: "issue-a", created_at: "2026-11-12T09:00:00Z" }),
-      item({ id: "n-b", issue_id: "issue-b", created_at: "2026-11-12T08:00:00Z" }),
-      item({ id: "n-c", issue_id: "issue-c", created_at: "2026-11-12T07:00:00Z" }),
+      item({ id: "n-a", issue_id: "issue-a", type: "status_changed", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-b", issue_id: "issue-b", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-c", issue_id: "issue-c", type: "status_changed", created_at: "2026-11-12T07:00:00Z" }),
     ];
     useInboxFilterStore.getState().setAgent("ws", "running");
     const nav = setup({
@@ -1052,7 +1052,7 @@ describe("IssueInboxBar once an action is undone", () => {
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
   });
 
-  it("advances to an active issue with an unanswered question beneath a newer comment, then skips it once the question is archived", async () => {
+  it("advances to an active issue with an unanswered question beneath a newer update, then skips it once the question is archived", async () => {
     const questionRow = item({
       id: "n-q",
       issue_id: "issue-q",
@@ -1060,10 +1060,10 @@ describe("IssueInboxBar once an action is undone", () => {
       severity: "action_required",
       created_at: "2026-11-12T08:00:00Z",
     });
-    const newerCommentRow = item({
-      id: "n-q-comment",
+    const newerUpdateRow = item({
+      id: "n-q-update",
       issue_id: "issue-q",
-      type: "new_comment",
+      type: "status_changed",
       created_at: "2026-11-12T08:30:00Z",
     });
     const tasks = [
@@ -1075,7 +1075,7 @@ describe("IssueInboxBar once an action is undone", () => {
       rows: [
         item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
         questionRow,
-        newerCommentRow,
+        newerUpdateRow,
         item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
       ],
       issueId: "issue-1",
@@ -1086,14 +1086,14 @@ describe("IssueInboxBar once an action is undone", () => {
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
     expect(navOpen.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-q");
 
-    // 2. Once the question is archived (leaving only the newer comment on the active issue), E skips issue-q to issue-3.
+    // 2. Once the question is archived (leaving only the newer update on the active issue), E skips issue-q to issue-3.
     cleanup();
     state.archiveInbox.mockClear();
     const navArchived = setup({
       rows: [
         item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
         { ...questionRow, archived: true },
-        newerCommentRow,
+        newerUpdateRow,
         item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
       ],
       issueId: "issue-1",

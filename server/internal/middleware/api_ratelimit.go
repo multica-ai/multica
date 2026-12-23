@@ -33,7 +33,8 @@ const (
 	APIRateLimitPAT APIRateLimitClass = "pat"
 	// APIRateLimitSession is a sign-in session: Web, Desktop and Mobile.
 	APIRateLimitSession APIRateLimitClass = "session"
-	// APIRateLimitTask is a mat_ task token, counted per agent run.
+	// APIRateLimitTask is a mat_ task token. Every run of a person's agents
+	// in a workspace draws from one bucket.
 	APIRateLimitTask APIRateLimitClass = "task"
 	// APIRateLimitUnauthenticated counts failed authentication per client IP.
 	APIRateLimitUnauthenticated APIRateLimitClass = "unauthenticated"
@@ -193,7 +194,7 @@ func (l *APIRateLimiter) Endpoint(name string, limit int, period time.Duration) 
 			class, userID := requestClass(r)
 			b := apiBucket{
 				class: class, scope: name, userID: userID,
-				key:   "mul:api:endpoint:" + name + ":" + string(class) + ":" + callerKey(r, class, userID),
+				key:   "mul:api:endpoint:" + name + ":" + string(class) + ":" + userID,
 				limit: limit, period: period, action: action,
 			}
 			if l.admit(w, r, b, endpointHeaders) {
@@ -307,26 +308,23 @@ func (l *APIRateLimiter) record(b apiBucket, decision string) {
 	}
 }
 
-// requestClass reads the credential Auth verified. It never reads anything
-// the client sent itself.
+// requestClass reads the credential Auth verified and the person its requests
+// count against. It never reads anything the client sent itself.
 func requestClass(r *http.Request) (APIRateLimitClass, string) {
 	userID := r.Header.Get("X-User-ID")
 	if r.Header.Get("X-Actor-Source") == "task_token" {
+		// An agent run counts against the agent's owner, whoever's runtime it
+		// is on: counted per run, every new run would start on a full bucket.
+		// X-User-ID is the runtime's owner, kept for an agent nobody owns.
+		if run, ok := TaskRunFromContext(r.Context()); ok && run.AgentOwnerID.Valid {
+			userID = util.UUIDToString(run.AgentOwnerID)
+		}
 		return APIRateLimitTask, userID
 	}
 	if IsPersonalAccessToken(r.Context()) {
 		return APIRateLimitPAT, userID
 	}
 	return APIRateLimitSession, userID
-}
-
-// callerKey is the caller part of a per-route key: the run for a task token,
-// the person otherwise.
-func callerKey(r *http.Request, class APIRateLimitClass, userID string) string {
-	if class == APIRateLimitTask {
-		return r.Header.Get("X-Task-ID")
-	}
-	return userID
 }
 
 // bucket picks the bucket a request is counted in. ok=false admits it
@@ -345,7 +343,9 @@ func (l *APIRateLimiter) bucket(r *http.Request) (apiBucket, bool) {
 		}, true
 	}
 	if class == APIRateLimitTask {
-		return envBucket("run", r.Header.Get("X-Task-ID"))
+		// Auth wrote the token's own workspace over whatever the client sent,
+		// so it needs no membership check.
+		return envBucket("agent owner", userID+":"+r.Header.Get("X-Workspace-ID"))
 	}
 	cloud := class == APIRateLimitPAT && l.gates != nil
 	if userID == "" || (envLimit <= 0 && !cloud) {
@@ -529,15 +529,15 @@ func describeBucket(b apiBucket) string {
 	who := map[APIRateLimitClass]string{
 		APIRateLimitPAT:     "personal access tokens",
 		APIRateLimitSession: "signed-in sessions",
-		APIRateLimitTask:    "an agent run",
+		APIRateLimitTask:    "agent runs",
 	}[b.class]
 	switch b.scope {
 	case "workspace":
 		return fmt.Sprintf("%s are limited to %d requests per %s for each person in a workspace", who, b.limit, per)
 	case "account":
 		return fmt.Sprintf("%s are limited to %d requests per %s for each person outside a workspace (requests without an X-Workspace-ID header)", who, b.limit, per)
-	case "run":
-		return fmt.Sprintf("%s is limited to %d requests per %s", who, b.limit, per)
+	case "agent owner":
+		return fmt.Sprintf("%s are limited to %d requests per %s for each agent owner in a workspace", who, b.limit, per)
 	default:
 		return fmt.Sprintf("%s is limited to %d requests per %s for each caller", b.scope, b.limit, per)
 	}

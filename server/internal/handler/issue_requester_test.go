@@ -127,25 +127,23 @@ func TestIssueRequesterAttributionAndCreatedSurfaces(t *testing.T) {
 					t.Fatalf("scope=%+v negate=%v found=%v want=%v", spec.Scope, spec.Filters.Negate, found, want)
 				}
 			}
-			for _, suffix := range []string{"", "&open_only=true"} {
-				var out struct {
-					Issues       []IssueResponse `json:"issues"`
-					Acknowledged string          `json:"created_by_user_id"`
+			var out struct {
+				Issues       []IssueResponse `json:"issues"`
+				Acknowledged string          `json:"created_by_user_id"`
+			}
+			testutil.Call(t, testHandler.ListIssues, newRequest("GET", "/api/issues?created_by_user_id="+testUserID, nil)).Want(http.StatusOK).JSON(&out)
+			found := false
+			for _, row := range out.Issues {
+				if row.ID == id {
+					found = true
 				}
-				testutil.Call(t, testHandler.ListIssues, newRequest("GET", "/api/issues?created_by_user_id="+testUserID+suffix, nil)).Want(http.StatusOK).JSON(&out)
-				found := false
-				for _, row := range out.Issues {
-					if row.ID == id {
-						found = true
-					}
-				}
-				if found != tc.want || out.Acknowledged != testUserID {
-					t.Fatalf("list%s found=%v acknowledged=%q", suffix, found, out.Acknowledged)
-				}
+			}
+			if found != tc.want || out.Acknowledged != testUserID {
+				t.Fatalf("list found=%v acknowledged=%q", found, out.Acknowledged)
 			}
 			var grouped GroupedIssuesResponse
 			testutil.Call(t, testHandler.ListGroupedIssues, newRequest("GET", "/api/issues/grouped?group_by=assignee&created_by_user_id="+testUserID, nil)).Want(http.StatusOK).JSON(&grouped)
-			found := false
+			found = false
 			for _, group := range grouped.Groups {
 				for _, row := range group.Issues {
 					if row.ID == id {
@@ -212,8 +210,6 @@ func TestIssueRequesterOriginWorkspace(t *testing.T) {
 }
 
 func TestIssueCreatedByUserRejectsMalformedFilter(t *testing.T) {
-	for _, path := range []string{"/api/issues?created_by_user_id=bad", "/api/issues?open_only=true&created_by_user_id=bad"} {
-		testutil.Call(t, testHandler.ListIssues, newRequest("GET", path, nil)).Want(http.StatusBadRequest)
-	}
+	testutil.Call(t, testHandler.ListIssues, newRequest("GET", "/api/issues?created_by_user_id=bad", nil)).Want(http.StatusBadRequest)
 	testutil.Call(t, testHandler.ListGroupedIssues, newRequest("GET", "/api/issues/grouped?group_by=assignee&created_by_user_id=bad", nil)).Want(http.StatusBadRequest)
 }

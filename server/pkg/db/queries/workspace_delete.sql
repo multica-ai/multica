@@ -684,6 +684,9 @@ deleted_unread AS (
 deleted_notify_cursors AS (
  DELETE FROM issue_notify_cursor WHERE workspace_id=$1
 ),
+deleted_pending_reports AS (
+ DELETE FROM issue_pending_report WHERE workspace_id=$1
+),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1
 ),

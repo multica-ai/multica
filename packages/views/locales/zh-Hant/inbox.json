@@ -54,6 +54,7 @@
       "days": "{{count}} 天"
     },
     "archived_title": "已歸檔",
+    "waiting_title": "等待中",
     "snoozed_title": "已延後",
     "archived_empty": "暫無已歸檔通知",
     "unarchive_tooltip": "取消歸檔",
@@ -198,6 +199,7 @@
     "unarchive_failed": "取消歸檔失敗",
     "archived_load_failed": "無法載入已歸檔通知",
     "load_failed": "無法載入通知",
+    "waiting_load_failed": "無法載入等待中的任務",
     "filters_load_failed": "無法載入篩選項",
     "delete_failed": "無法刪除通知，請重試。",
     "unsubscribe_archive_failed": "取消訂閱失敗",
@@ -227,6 +229,11 @@
     "this_issue": "僅此任務",
     "subtree_other": "此任務及其 {{count}} 個子任務",
     "subtree_unknown": "此任務及其子任務"
+  },
+  "waiting": {
+    "resumes_at": "{{time}} 繼續執行",
+    "view_empty": "沒有等待中的任務",
+    "view_empty_description": "智能體要等 PR 合併、CI 結束或到指定時間再繼續時，任務會在這裡等待。"
   },
   "snooze": {
     "action": "延後",
