@@ -126,7 +126,7 @@ func TestProjection_NonAgentKeepsFullResponse(t *testing.T) {
 	if got, want := normalize(projectIssueDetailPayload(resp, nil, false)), normalize(resp); !reflect.DeepEqual(got, want) {
 		t.Fatalf("no-fields detail projection changed the response\n got: %#v\nwant: %#v", got, want)
 	}
-	list := projectIssueListPayloads([]IssueResponse{resp}, nil)
+	list := projectIssueListPayloads([]IssueResponse{resp}, nil, false)
 	if len(list) != 1 || !reflect.DeepEqual(normalize(list[0]), normalize(resp)) {
 		t.Fatalf("no-fields list projection changed the response\n got: %#v", normalize(list))
 	}
@@ -172,9 +172,19 @@ func TestProjectIssueListPayloads_Fields(t *testing.T) {
 		{ID: "i1", WorkspaceID: "ws1", Identifier: "MUL-1", Title: "a", Description: &description, Status: "todo", Position: 5},
 		{ID: "i2", WorkspaceID: "ws1", Identifier: "MUL-2", Title: "b", Description: &description, Status: "todo", Position: 6},
 	}
-	rows := projectIssueListPayloads(resp, []string{"id", "position"})
+	rows := projectIssueListPayloads(resp, []string{"id", "position"}, false)
 	if len(rows) != 2 || len(rows[0]) != 2 || rows[0]["id"] != "i1" || rows[0]["position"] != float64(5) {
 		t.Fatalf("projected rows = %#v", rows)
+	}
+
+	compacted := projectIssueListPayloads(resp, nil, true)
+	for _, gone := range []string{"metadata", "properties", "blocked_by", "parent_issue_id"} {
+		if _, present := compacted[0][gone]; present {
+			t.Errorf("compact kept empty field %q", gone)
+		}
+	}
+	if compacted[0]["id"] != "i1" || compacted[0]["title"] != "a" {
+		t.Fatalf("compact lost non-empty fields: %#v", compacted[0])
 	}
 }
 
@@ -342,6 +352,22 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))
+	}
+	compacted := list("&fields=identifier,parent_issue_id&compact=true")
+	if _, present := compacted["parent_issue_id"]; present {
+		t.Fatalf("compact kept null parent_issue_id: %v", keysOfJSON(compacted))
+	}
+	if compacted["identifier"] == nil || len(compacted) != 1 {
+		t.Fatalf("compact keys = %v, want identifier", keysOfJSON(compacted))
+	}
+	compactedDefault := list("&compact=true")
+	for _, gone := range []string{"labels", "parent_issue_id", "blocked_by"} {
+		if _, present := compactedDefault[gone]; present {
+			t.Fatalf("compact kept empty field %q: %v", gone, keysOfJSON(compactedDefault))
+		}
+	}
+	if compactedDefault["identifier"] == nil {
+		t.Fatalf("compact lost identifier: %v", keysOfJSON(compactedDefault))
 	}
 	badReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&fields=bogus", nil)
 	testutil.Call(t, testHandler.ListIssues, badReq).Want(http.StatusBadRequest)

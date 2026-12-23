@@ -4609,6 +4609,7 @@ func newIssueListTestCmd() *cobra.Command {
 	cmd.Flags().String("sort", "", "")
 	cmd.Flags().String("direction", "", "")
 	cmd.Flags().String("fields", "", "")
+	cmd.Flags().Bool("compact", false, "")
 	cmd.Flags().Bool("resolve-properties", false, "")
 	return cmd
 }
@@ -5525,6 +5526,65 @@ func TestRunIssueListRequesterFieldProjection(t *testing.T) {
 				t.Fatalf("issues = %#v, want %#v", resp.Issues, want)
 			}
 		})
+	}
+}
+
+// TestRunIssueListCompactShrinksJSONOutput guards that --compact asks the
+// server to compact the page and also drops null/empty values client-side for
+// older servers, so an agent read does not carry fields with no information.
+func TestRunIssueListCompactShrinksJSONOutput(t *testing.T) {
+	issue := map[string]any{
+		"id":              "issue-1",
+		"identifier":      "MUL-1",
+		"title":           "Compact issue",
+		"description":     "keep this",
+		"parent_issue_id": nil,
+		"labels":          []any{},
+		"metadata":        map[string]any{},
+		"properties":      map[string]any{"nested": map[string]any{}},
+		"blocked_by":      []any{},
+		"assignee_type":   "",
+		"status":          "todo",
+	}
+	var compactQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		compactQuery = r.URL.Query().Get("compact")
+		json.NewEncoder(w).Encode(map[string]any{"issues": []any{issue}, "total": 1})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueListTestCmd()
+	_ = cmd.Flags().Set("output", "json")
+	_ = cmd.Flags().Set("compact", "true")
+
+	out, err := captureStdout(t, func() error { return runIssueList(cmd, nil) })
+	if err != nil {
+		t.Fatalf("runIssueList: %v", err)
+	}
+	if compactQuery != "true" {
+		t.Fatalf("compact query = %q, want true", compactQuery)
+	}
+	var resp struct {
+		Issues []map[string]any `json:"issues"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("unmarshal output: %v\noutput: %s", err, out)
+	}
+	if len(resp.Issues) != 1 {
+		t.Fatalf("issues = %d, want 1", len(resp.Issues))
+	}
+	got := resp.Issues[0]
+	for _, gone := range []string{"parent_issue_id", "labels", "metadata", "properties", "blocked_by"} {
+		if _, ok := got[gone]; ok {
+			t.Errorf("compact kept empty field %q: %v", gone, got)
+		}
+	}
+	if got["id"] != "issue-1" || got["title"] != "Compact issue" || got["description"] != "keep this" {
+		t.Fatalf("compact lost non-empty fields: %v", got)
 	}
 }
 

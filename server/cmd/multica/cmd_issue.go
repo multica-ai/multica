@@ -736,6 +736,7 @@ func init() {
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
 	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with `issue get`). Valid fields: "+strings.Join(validIssueListFields, ", "))
+	issueListCmd.Flags().Bool("compact", false, "JSON output only: drop null-valued keys and empty arrays/objects from each issue to shrink the payload an agent reads.")
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
@@ -1068,6 +1069,7 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		params.Set("direction", d)
 	}
 
+	compact, _ := cmd.Flags().GetBool("compact")
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter
 		// below still runs for older servers, but on a current server the
@@ -1079,6 +1081,11 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		outputFormat, _ := cmd.Flags().GetString("output")
 		if err := checkResolvePropertiesFields(cmd, fields, outputFormat == "json"); err != nil {
 			return err
+		}
+	}
+	if compact {
+		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+			params.Set("compact", "true")
 		}
 	}
 
@@ -1126,6 +1133,13 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		if resolve, _ := cmd.Flags().GetBool("resolve-properties"); resolve {
 			if err := resolveIssueProperties(ctx, client, properties, &members, issuesRaw); err != nil {
 				return err
+			}
+		}
+		if compact {
+			for _, raw := range issuesRaw {
+				if issue, ok := raw.(map[string]any); ok {
+					compactIssueJSONMap(issue)
+				}
 			}
 		}
 		wrapped := map[string]any{
