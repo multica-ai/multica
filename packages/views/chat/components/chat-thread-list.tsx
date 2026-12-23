@@ -11,11 +11,10 @@ import {
   Clock,
   Link2,
   Pencil,
-  Pin,
-  PinOff,
   Square,
   Trash2,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -51,6 +50,7 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { resolveChatFailureMeta } from "../lib/chat-failure";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -83,8 +83,8 @@ function toPreview(content: string): string {
  * name + last-message preview + time, with a red unread *count* badge. An
  * in-flight agent shows a "typing…" indicator; a failed last reply shows a
  * destructive hint. Rows are rendered in the server's order (most-recent
- * activity first). Renaming lives in the conversation header's ⋯ menu, not
- * here.
+ * activity first). A row can be renamed from its ⋯/right-click menu or by
+ * double-clicking its title.
  *
  * Two views, toggled locally: the default "history" view lists active chats and
  * hovering a row reveals pin + archive (or stop, while running) — archiving is
@@ -261,11 +261,7 @@ export function ChatThreadList({
       : [
           {
             key: "pin",
-            icon: session.pinned ? (
-              <PinOff className="size-3.5" />
-            ) : (
-              <Pin className="size-3.5 -rotate-45" />
-            ),
+            icon: <PinToggleIcon pinned={Boolean(session.pinned)} className="size-3.5" />,
             label: session.pinned
               ? t(($) => $.list.unpin)
               : t(($) => $.list.pin),
@@ -366,8 +362,33 @@ export function ChatThreadList({
         </span>
       );
     } else if (last?.failure_reason) {
-      previewNode = <span className="block truncate text-destructive">{t(($) => $.list.failed)}</span>;
-    } else if (last?.message_kind === "wakeup") {
+      const failureMeta = resolveChatFailureMeta(last.failure_reason);
+      if (failureMeta.category === "stopped") {
+        previewNode = (
+          <span className="block truncate italic text-muted-foreground">
+            {t(($) => $.list.stopped)}
+          </span>
+        );
+      } else {
+        const isGeneric =
+          failureMeta.copyKey === "fallback" || failureMeta.copyKey === "agent_error";
+        const previewText = isGeneric
+          ? t(($) => $.list.failed)
+          : t(($) => $.list.failed_reason, {
+              reason: t(($) => $.message_list.failure_title[failureMeta.copyKey]),
+            });
+        previewNode = (
+          <span
+            className={cn(
+              "block truncate",
+              failureMeta.category === "action" ? "text-warning" : "text-destructive",
+            )}
+          >
+            {previewText}
+          </span>
+        );
+      }
+    } else if (last?.message_kind === "wakeup" || last?.message_kind === "project_checkin") {
       previewNode = (
         <span className="block truncate italic text-muted-foreground">
           {t(($) => $.list.wakeup_preview)}
@@ -468,9 +489,10 @@ export function ChatThreadList({
           {/* Line 1: name + time (time stays put; hover actions overlay below) */}
           <div className="flex items-center gap-1.5">
             {session.pinned && (
-              <Pin
+              <PinToggleIcon
+                pinned
                 aria-label={t(($) => $.list.pinned)}
-                className="size-3 shrink-0 -rotate-45 fill-current text-muted-foreground"
+                className="size-3 shrink-0 text-muted-foreground"
               />
             )}
             {waitingSessionIds.has(session.id) && (
@@ -488,7 +510,22 @@ export function ChatThreadList({
                 />
               </div>
             ) : (
-              <span className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}>
+              <span
+                // Archived chats keep the menu's "rename" entry hidden (see
+                // menuActionsFor), so the double-click shortcut stays off too.
+                // The two clicks that precede dblclick still select the row;
+                // stopPropagation here only keeps the dblclick itself local.
+                onDoubleClick={
+                  view === "archived" || isConfirmingAction
+                    ? undefined
+                    : (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setRenamingId(session.id);
+                      }
+                }
+                className={cn("min-w-0 flex-1 truncate text-body", unread > 0 ? "font-semibold text-foreground" : "font-medium")}
+              >
                 {titleText}
               </span>
             )}

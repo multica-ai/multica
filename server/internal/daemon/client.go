@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,9 +99,10 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	restartInstance func() *protocol.RestartInstance
+	baseURL         string
+	token           string
+	client          *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -231,6 +233,8 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityCLICommentSteerV1,
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
+		protocol.DaemonCapabilityGithubStarV1,
+		protocol.DaemonCapabilityFirstTurnIssueV1,
 	}
 }
 
@@ -800,15 +804,26 @@ type TaskEnvironmentReport struct {
 
 // ReportTaskEnvironments replaces the task's environment snapshot; whatever
 // it leaves out the server records as stopped. controllable tells the server
-// this daemon carries out environment commands.
-func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error {
+// this daemon carries out environment commands. changesOnly reports that the
+// server needs an unchanged snapshot only every environmentChangesOnlyResend;
+// older servers never say so and expect it every environmentHeartbeat.
+func (c *Client) ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error) {
 	if envs == nil {
 		envs = []TaskEnvironmentReport{}
 	}
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
+	var resp struct {
+		ChangesOnly bool `json:"changes_only"`
+	}
+	err = c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/environments", taskID), map[string]any{
 		"environments": envs,
 		"controllable": true,
-	}, nil)
+	}, responseDecoder(func(r io.Reader) error {
+		// A 2xx means the snapshot is stored. An unreadable body only means
+		// the server did not opt out of heartbeats.
+		_ = json.NewDecoder(r).Decode(&resp)
+		return nil
+	}))
+	return err == nil && resp.ChangesOnly, err
 }
 
 // ReportTaskEnvironmentConfigs records what a finished task's repositories
@@ -836,6 +851,14 @@ func (c *Client) ReportTaskContextReceipt(ctx context.Context, taskID string, re
 // state of the task's runtime.
 func (c *Client) ReportTaskRateLimits(ctx context.Context, taskID string, snapshot agent.RateLimitSnapshot) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/rate-limits", taskID), map[string]any{
+		"rate_limits": snapshot,
+	}, nil)
+}
+
+// ReportRuntimeRateLimits posts a subscription rate-limit snapshot probed
+// directly by the daemon for runtimeID (including while idle).
+func (c *Client) ReportRuntimeRateLimits(ctx context.Context, runtimeID string, snapshot agent.RateLimitSnapshot) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/rate-limits", runtimeID), map[string]any{
 		"rate_limits": snapshot,
 	}, nil)
 }
@@ -963,6 +986,13 @@ type (
 // HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
 type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
 
+func (c *Client) heartbeatInstance() *protocol.RestartInstance {
+	if c.restartInstance == nil {
+		return nil
+	}
+	return c.restartInstance()
+}
+
 // SendHeartbeat sends the single-runtime HTTP heartbeat. reason
 // (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
 // the field ignores it.
@@ -971,6 +1001,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
+	}
+	if inst := c.heartbeatInstance(); inst != nil {
+		body["restart_instance"] = inst
 	}
 	if reason != "" {
 		body["reason"] = reason
@@ -994,6 +1027,7 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		Reason:               reason,
 		SupportsBatchImport:  true,
@@ -1036,6 +1070,21 @@ func (c *Client) ReportLocalSkillListResult(ctx context.Context, runtimeID, requ
 // ReportLocalSkillImportResult sends a runtime-local-skill bundle back to the server.
 func (c *Client) ReportLocalSkillImportResult(ctx context.Context, runtimeID, requestID string, result map[string]any) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/local-skills/import/%s/result", runtimeID, requestID), result, nil)
+}
+
+// ClaimGithubStarRequest claims the next pending hardcoded multica-ai/multica
+// GitHub star check/write request queued for this personal local runtime.
+func (c *Client) ClaimGithubStarRequest(ctx context.Context, runtimeID string) (*protocol.DaemonGithubStarRequest, error) {
+	var resp protocol.DaemonGithubStarClaimResponse
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/claim", runtimeID), map[string]any{}, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Request, nil
+}
+
+// ReportGithubStarResult completes a claimed GitHub star check/write request.
+func (c *Client) ReportGithubStarResult(ctx context.Context, runtimeID, requestID string, result protocol.DaemonGithubStarResultRequest) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/github-star/%s/complete", runtimeID, requestID), result, nil)
 }
 
 // WorkspaceInfo holds minimal workspace metadata returned by the API.
@@ -1547,6 +1596,100 @@ func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, 
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// SyncGitHubPRCheckRun mirrors one check run or commit status inside a
+// daemon-synced local GitHub PR snapshot.
+type SyncGitHubPRCheckRun struct {
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Conclusion      string `json:"conclusion,omitempty"`
+	DetailsURL      string `json:"details_url,omitempty"`
+	IsStatusContext bool   `json:"is_status_context,omitempty"`
+}
+
+// SyncGitHubPRItem mirrors POST /api/daemon/workspaces/{workspaceId}/github/sync-prs.
+type SyncGitHubPRItem struct {
+	RepoOwner         string                 `json:"repo_owner"`
+	RepoName          string                 `json:"repo_name"`
+	Number            int32                  `json:"number"`
+	Title             string                 `json:"title"`
+	Body              string                 `json:"body,omitempty"`
+	State             string                 `json:"state"`
+	Draft             bool                   `json:"draft,omitempty"`
+	Merged            bool                   `json:"merged,omitempty"`
+	HTMLURL           string                 `json:"html_url"`
+	Branch            string                 `json:"branch,omitempty"`
+	AuthorLogin       string                 `json:"author_login,omitempty"`
+	AuthorAvatarURL   string                 `json:"author_avatar_url,omitempty"`
+	CreatedAt         string                 `json:"created_at,omitempty"`
+	UpdatedAt         string                 `json:"updated_at,omitempty"`
+	MergedAt          string                 `json:"merged_at,omitempty"`
+	ClosedAt          string                 `json:"closed_at,omitempty"`
+	HeadSHA           string                 `json:"head_sha,omitempty"`
+	Additions         int32                  `json:"additions,omitempty"`
+	Deletions         int32                  `json:"deletions,omitempty"`
+	ChangedFiles      int32                  `json:"changed_files,omitempty"`
+	Mergeable         string                 `json:"mergeable,omitempty"`
+	MergeStateStatus  string                 `json:"merge_state_status,omitempty"`
+	ChecksRollupState string                 `json:"checks_rollup_state,omitempty"`
+	CheckRuns         []SyncGitHubPRCheckRun `json:"check_runs,omitempty"`
+}
+
+// LocalGitHubPRItem mirrors GET /api/daemon/workspaces/{workspaceId}/github/local-prs.
+type LocalGitHubPRItem struct {
+	RepoOwner string `json:"repo_owner"`
+	RepoName  string `json:"repo_name"`
+	Number    int32  `json:"number"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+}
+
+func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID, afterOwner, afterRepo string, afterNumber int32, limit int) ([]LocalGitHubPRItem, error) {
+	var resp struct {
+		PullRequests []LocalGitHubPRItem `json:"pull_requests"`
+	}
+	q := url.Values{}
+	if afterOwner != "" {
+		q.Set("after_owner", afterOwner)
+	}
+	if afterRepo != "" {
+		q.Set("after_repo", afterRepo)
+	}
+	if afterNumber > 0 {
+		q.Set("after_number", strconv.Itoa(int(afterNumber)))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.getJSON(ctx, path, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.PullRequests, nil
+}
+
+func (c *Client) SyncDaemonGitHubPRs(ctx context.Context, workspaceID string, items []SyncGitHubPRItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	body := map[string]any{"pull_requests": items}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/sync-prs", workspaceID), body, nil)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // RuntimeProfile mirrors the server's workspace custom runtime profile

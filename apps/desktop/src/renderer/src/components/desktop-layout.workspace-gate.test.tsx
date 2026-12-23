@@ -52,8 +52,15 @@ vi.mock("@multica/core/paths", () => ({
   WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox" }) },
+  paths: { workspace: () => ({ inbox: () => "/acme/inbox", docs: () => "/acme/docs" }) },
   useCurrentWorkspace: () => null,
+  useWorkspaceSlug: () => (state.wsList.some((w) => w.slug === state.currentSlug) ? state.currentSlug : null),
+  useWorkspacePaths: () => {
+    if (!state.wsList.some((w) => w.slug === state.currentSlug)) {
+      throw new Error("useRequiredWorkspaceSlug called outside a workspace-scoped route");
+    }
+    return { inbox: () => "/acme/inbox", docs: () => "/acme/docs" };
+  },
 }));
 
 vi.mock("@multica/core/platform", () => ({
@@ -120,6 +127,18 @@ vi.mock("@multica/views/star-prompt", () => ({
   StarPrompt: () => <div data-testid="star-prompt" />,
 }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("./update-notification", () => ({
+  UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  UpdatePromptCornerCard: () => null,
+  UpdateRailEntry: () => null,
+  useUpdatePromptSafe: () => ({
+    version: null,
+    shouldAutoOpen: false,
+    isDeferred: false,
+    dismiss: () => {},
+    install: () => {},
+  }),
+}));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));

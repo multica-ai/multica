@@ -99,7 +99,7 @@ func TestTypingCrossProcessLateAddAfterTerminalSweepDB(t *testing.T) {
 			if deleted {
 				f.Exec(t, "DELETE FROM channel_chat_session_binding WHERE chat_session_id=$1", f.sessionID)
 				f.Exec(t, "DELETE FROM chat_message WHERE chat_session_id=$1", f.sessionID)
-				f.Exec(t, "DELETE FROM chat_session WHERE id=$1", f.sessionID)
+				f.Exec(t, dbfx.DeleteChatSessionByID, f.sessionID)
 			}
 			e := events.Event{Type: protocol.EventTaskCancelled, TaskID: uuidString(f.taskID), ChatSessionID: uuidString(q.binding.ChatSessionID)}
 			if deleted {

@@ -16,13 +16,15 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // HealthResponse is returned by the daemon's local health endpoint.
 type HealthResponse struct {
-	Status string `json:"status"`
-	PID    int    `json:"pid"`
+	CommandFallbacks int    `json:"command_fallbacks,omitempty"`
+	Status           string `json:"status"`
+	PID              int    `json:"pid"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -331,6 +333,7 @@ type activeRepoCheckoutTask struct {
 	AgentID              string
 	AgentName            string
 	WorkDir              string
+	RuntimeMode          string
 	RuntimeOwnerID       string
 	AccountableUserID    string
 	InitiatorID          string
@@ -341,6 +344,11 @@ type activeRepoCheckoutTask struct {
 	AgentGitIdentityMode string
 	GitHubBotName        string
 	GitHubBotEmail       string
+	RuntimeID            string
+	ConnectedApps        []runtimeapps.ConnectedApp
+	AppsGatewayToken     string
+	TaskCtx              context.Context
+	turnCancel           context.CancelFunc
 }
 
 // registerActiveRepoCheckoutTask binds checkout identity to the active task.
@@ -349,18 +357,60 @@ type activeRepoCheckoutTask struct {
 // process that can steal the child's environment token can authenticate as
 // that task and already holds its API credential.
 func (d *Daemon) registerActiveRepoCheckoutTask(token string, task activeRepoCheckoutTask) {
+	parentCtx := task.TaskCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	turnCtx, turnCancel := context.WithCancel(parentCtx)
+	task.TaskCtx = turnCtx
+	task.turnCancel = turnCancel
+
 	d.repoCheckoutTasksMu.Lock()
 	defer d.repoCheckoutTasksMu.Unlock()
 	if d.repoCheckoutTasks == nil {
 		d.repoCheckoutTasks = make(map[string]activeRepoCheckoutTask)
+	}
+	if prev, exists := d.repoCheckoutTasks[token]; exists && prev.turnCancel != nil {
+		prev.turnCancel()
 	}
 	d.repoCheckoutTasks[token] = task
 }
 
 func (d *Daemon) clearActiveRepoCheckoutTask(token string) {
 	d.repoCheckoutTasksMu.Lock()
+	removed, ok := d.repoCheckoutTasks[token]
 	delete(d.repoCheckoutTasks, token)
+	if ok && removed.turnCancel != nil {
+		removed.turnCancel()
+	}
+	if ok && removed.TaskID != "" {
+		d.clearGHRepoTokensForTask(removed.TaskID)
+	}
 	d.repoCheckoutTasksMu.Unlock()
+	if ok && removed.TaskID != "" {
+		d.unregisterLarkProxyTask(removed.TaskID)
+	}
+}
+
+// registerLarkProxyIfTaskActive atomically verifies under repoCheckoutTasksMu
+// that bearerToken still belongs to an active taskID whose turn context is not
+// cancelled, and registers its daemon Lark proxy route while holding that read
+// lock so a concurrent clearActiveRepoCheckoutTask cannot race past registration
+// and leave an orphaned route behind.
+func (d *Daemon) registerLarkProxyIfTaskActive(
+	bearerToken, taskID, proxyURL, gatewayToken string,
+) (larkProxyBinding, bool, error) {
+	d.repoCheckoutTasksMu.RLock()
+	defer d.repoCheckoutTasksMu.RUnlock()
+	cur, ok := d.repoCheckoutTasks[bearerToken]
+	if !ok || cur.TaskID != taskID || cur.TaskCtx == nil || cur.TaskCtx.Err() != nil {
+		return larkProxyBinding{}, false, nil
+	}
+	binding, err := d.ensureLarkProxy().RegisterTask(cur.TaskCtx, taskID, proxyURL, gatewayToken)
+	if err != nil {
+		return larkProxyBinding{}, true, err
+	}
+	return binding, true, nil
 }
 
 // repoCheckoutAuthResult distinguishes the two ways /repo/checkout auth fails.
@@ -388,22 +438,27 @@ const (
 const repoCheckoutMinCLIVersion = "v0.4.30"
 
 func (d *Daemon) activeRepoCheckoutTask(r *http.Request) (activeRepoCheckoutTask, repoCheckoutAuthResult) {
+	task, _, authResult := d.activeRepoCheckoutTaskWithToken(r)
+	return task, authResult
+}
+
+func (d *Daemon) activeRepoCheckoutTaskWithToken(r *http.Request) (activeRepoCheckoutTask, string, repoCheckoutAuthResult) {
 	const bearer = "Bearer "
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(header, bearer) {
-		return activeRepoCheckoutTask{}, repoCheckoutAuthNoCredential
+		return activeRepoCheckoutTask{}, "", repoCheckoutAuthNoCredential
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(header, bearer))
 	if token == "" {
-		return activeRepoCheckoutTask{}, repoCheckoutAuthNoCredential
+		return activeRepoCheckoutTask{}, "", repoCheckoutAuthNoCredential
 	}
 	d.repoCheckoutTasksMu.RLock()
 	task, ok := d.repoCheckoutTasks[token]
 	d.repoCheckoutTasksMu.RUnlock()
 	if !ok {
-		return activeRepoCheckoutTask{}, repoCheckoutAuthUnknownCredential
+		return activeRepoCheckoutTask{}, "", repoCheckoutAuthUnknownCredential
 	}
-	return task, repoCheckoutAuthOK
+	return task, token, repoCheckoutAuthOK
 }
 
 // repoCheckoutListBinariesCommand names the platform's "show every copy on
@@ -615,6 +670,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			Agents:                agents,
 			SkippedAgents:         d.skippedAgentsSnapshot(),
 
+			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
@@ -700,10 +756,14 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
+	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
+	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())
 	mux.HandleFunc("/environments/list", d.environmentListHandler())
 	mux.HandleFunc("/environments/focus", d.environmentFocusHandler())
+	mux.HandleFunc("/apps/cli/list", d.cliAppsListHandler())
+	mux.HandleFunc("/apps/cli/activate", d.cliAppsActivateHandler())
 
 	srv := &http.Server{Handler: mux}
 
@@ -960,6 +1020,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			AgentName:           req.AgentName,
 			TaskID:              req.TaskID,
 			CoAuthoredByEnabled: d.workspaceCoAuthoredByEnabled(req.WorkspaceID),
+			GitHubPaused:        !d.workspaceGitHubEnabled(req.WorkspaceID),
 			IsolatedGitMetadata: req.CheckoutMode == repoCheckoutModeIsolated,
 			Fresh:               req.Fresh,
 			WorkspacesRoot:      d.cfg.WorkspacesRoot,
@@ -990,7 +1051,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			}
 			if errors.Is(err, repocache.ErrCheckoutPathTaken) {
 				d.logger.Warn("repo checkout rejected", "reason", "path_taken", "url", req.URL, "error", err)
-				http.Error(w, err.Error(), http.StatusConflict)
+				http.Error(w, err.Error()+"; run the checkout from a different directory", http.StatusConflict)
 				return
 			}
 			if errors.Is(err, repocache.ErrInvalidSparsePath) {

@@ -42,6 +42,17 @@ describe("settings location", () => {
       "tab=integrations&integration=composio",
       { tab: "apps", section: null, integration: null },
     ],
+    ["tab=tokens", { tab: "access", section: "tokens", integration: null }],
+    ["tab=multica-mcp", { tab: "access", section: "mcp", integration: null }],
+    ["tab=labels", { tab: "taxonomy", section: "issue", integration: null }],
+    [
+      "tab=labels&scope=skill",
+      { tab: "taxonomy", section: "skill", integration: null },
+    ],
+    [
+      "tab=properties",
+      { tab: "taxonomy", section: "properties", integration: null },
+    ],
   ])("resolves the retired %s entry", (search, expected) => {
     expect(resolve(search)).toEqual(expected);
   });

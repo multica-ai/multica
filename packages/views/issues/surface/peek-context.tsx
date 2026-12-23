@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo } from "react";
+import { createContext, useCallback, useContext, useId, useMemo, type ReactNode, type RefObject } from "react";
 import { useIssueOpeningStore, type IssueOpenMode } from "@multica/core/issues/stores/issue-opening-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
@@ -25,13 +25,20 @@ import { useNavigation } from "../../navigation";
  */
 export const PEEK_TARGET_ATTR = "data-peek-target";
 
+/** Only the primary issue link shares the row's keyboard shortcuts. */
+const ROW_LINK_PROPS = { "data-issue-row-link": "" };
+
+export function isIssueRowLink(target: EventTarget | null): boolean {
+  return target instanceof HTMLAnchorElement && target.hasAttribute("data-issue-row-link");
+}
+
 /**
- * The peeked state of a row (list, gantt): a brand tint plus a leading bar.
- * The bar is a shadow, so it stays visible under the row's hover background.
+ * The peeked state of a list row: a clean brand-tinted fill without a leading
+ * inset bar (which curves awkwardly around inset rounded rows).
  * The tint is opaque, for rows that sit over sticky or scrolling content.
  */
 export const PEEKED_ROW_CLASS =
-  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] data-[peeked]:shadow-[inset_2px_0_0_var(--brand)]";
+  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] data-[peeked]:hover:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]";
 
 /**
  * Ordered issue ids per visible column, left to right. Views without columns
@@ -49,6 +56,54 @@ export interface IssuePeekOpenOptions {
    * content in place.
    */
   origin?: IssuePeekOrigin;
+  /**
+   * Identifies the specific inline mention chip that opened this peek so only
+   * that chip highlights when the same issue appears multiple times in a
+   * conversation. Omitted by non-mention triggers (list rows, board cards,
+   * keyboard stepping) so inline mentions stay quiet.
+   */
+  anchorId?: string;
+}
+
+export interface IssuePeekState {
+  issueId: string;
+  anchorId: string | null;
+}
+
+/**
+ * Computes the next peek state for `open`, preserving reference identity when
+ * neither the issue nor the anchor changed.
+ */
+export function nextOpenPeekState(
+  prev: IssuePeekState | null,
+  issueId: string,
+  options?: IssuePeekOpenOptions,
+): IssuePeekState {
+  const anchorId = options?.anchorId ?? null;
+  if (prev && prev.issueId === issueId && prev.anchorId === anchorId) return prev;
+  return { issueId, anchorId };
+}
+
+/**
+ * Computes the next peek state for `toggle`: closes when the same visible
+ * issue (and same mention anchor, if anchored) is toggled again; otherwise
+ * opens or moves the anchor to the newly clicked chip without closing.
+ */
+export function nextTogglePeekState(
+  prev: IssuePeekState | null,
+  issueId: string,
+  visible: boolean,
+  options?: IssuePeekOpenOptions,
+): IssuePeekState | null {
+  const anchorId = options?.anchorId ?? null;
+  if (
+    visible &&
+    prev?.issueId === issueId &&
+    (anchorId === null || prev.anchorId === anchorId)
+  ) {
+    return null;
+  }
+  return nextOpenPeekState(prev, issueId, options);
 }
 
 export interface IssuePeekActions {
@@ -137,12 +192,61 @@ export function resolveIssueClick(
 
 export const IssuePeekActionsContext = createContext<IssuePeekActions | null>(null);
 export const IssuePeekIdContext = createContext<string | null>(null);
+export const IssuePeekAnchorContext = createContext<string | null>(null);
+const IssuePeekAnchorScopeContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
 export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
+/** Enclosing `IssuePeekHost` container ref, so nested docks can measure true un-narrowed width. */
+export const IssuePeekHostRefContext = createContext<RefObject<HTMLDivElement | null> | null>(null);
+/** Lets an enclosed detail view report a covered file preview so the peek header can offer a back link. */
+export const IssuePeekReturnPreviewContext = createContext<((filename: string | null) => void) | null>(null);
+/**
+ * When true inside a split-pane host (e.g. ProjectWorkbench), plain-clicking
+ * an issue mention or row opens it in-place in the right pane while Cmd/Ctrl
+ * still opens a new tab.
+ */
+export const IssuePeekPreferPlainClickContext = createContext<boolean>(false);
+
+/**
+ * Provides a stable scope prefix (e.g. a virtualized chat row key) so inline
+ * issue mentions inside virtualized lists retain their anchor identity across
+ * unmount/remount cycles. Nested scopes compose with `/`.
+ */
+export function IssuePeekAnchorScope({
+  scope,
+  children,
+}: {
+  scope: string;
+  children: ReactNode;
+}) {
+  const parent = useContext(IssuePeekAnchorScopeContext);
+  const value = parent ? `${parent}/${scope}` : scope;
+  return (
+    <IssuePeekAnchorScopeContext.Provider value={value}>
+      {children}
+    </IssuePeekAnchorScopeContext.Provider>
+  );
+}
+
+/**
+ * Resolves a unique anchor id for a rendered mention chip. Combines the
+ * enclosing `IssuePeekAnchorScope` and source-position `anchorKey` when both
+ * are available (surviving virtualization and markdown-cache sharing), and
+ * falls back to a per-instance React id everywhere else.
+ */
+export function useIssuePeekAnchorId(anchorKey?: string) {
+  const scope = useContext(IssuePeekAnchorScopeContext);
+  const fallbackId = useId();
+  return scope && anchorKey ? `${scope}:${anchorKey}` : fallbackId;
+}
 
 /** `null` outside a surface that hosts a peek (e.g. a board inside a dialog). */
 export function useIssuePeekActions() {
   return useContext(IssuePeekActionsContext);
+}
+
+export function useIssuePeekPreferPlainClick() {
+  return useContext(IssuePeekPreferPlainClickContext);
 }
 
 /** The peeked issue id, for views that mark rows without a per-row hook. */
@@ -154,6 +258,11 @@ export function useIsIssuePeeked(issueId: string) {
   return useContext(IssuePeekIdContext) === issueId;
 }
 
+export function useIsIssuePeekAnchor(anchorId?: string) {
+  const activeAnchor = useContext(IssuePeekAnchorContext);
+  return anchorId !== undefined && activeAnchor !== null && activeAnchor === anchorId;
+}
+
 export function useIssuePeekPosition() {
   return useContext(IssuePeekPositionContext);
 }
@@ -161,6 +270,16 @@ export function useIssuePeekPosition() {
 /** The current view's published order (see `publishColumns`). */
 export function useIssuePeekColumns() {
   return useContext(IssuePeekColumnsContext);
+}
+
+/** The enclosing `IssuePeekHost` container ref, or `null` outside a host. */
+export function useIssuePeekHostRef() {
+  return useContext(IssuePeekHostRefContext);
+}
+
+/** Reports a covered attachment preview filename to an enclosing `IssuePeekHost`. */
+export function useIssuePeekReturnPreview() {
+  return useContext(IssuePeekReturnPreviewContext);
 }
 
 type PeekIssue = Pick<Issue, "id" | "identifier">;
@@ -172,12 +291,14 @@ type PeekIssue = Pick<Issue, "id" | "identifier">;
  */
 export function useIssuePeekClick() {
   const peek = useIssuePeekActions();
+  const preferPlainClick = useIssuePeekPreferPlainClick();
   const openMode = useIssueOpeningStore((s) => s.openMode);
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
   return useCallback((issue: PeekIssue, event?: React.MouseEvent) => {
     if (!peek || event?.defaultPrevented) return false;
-    const target = event ? resolveIssueClick(event, openMode) : openMode;
+    const effectiveMode = preferPlainClick ? "peek" : openMode;
+    const target = event ? resolveIssueClick(event, effectiveMode) : effectiveMode;
     if (target === "peek") {
       event?.preventDefault();
       // A plain click opens (or keeps open) the issue. Shift+Click is the
@@ -194,10 +315,10 @@ export function useIssuePeekClick() {
       return true;
     }
     return false;
-  }, [peek, openMode, push, paths]);
+  }, [peek, preferPlainClick, openMode, push, paths]);
 }
 
-/** Empty outside a peek host, so other issue links retain normal navigation. */
+/** Mark the primary link even outside a peek host, where navigation stays native. */
 export function useIssuePeekLinkProps(issue: PeekIssue) {
   const peek = useIssuePeekActions();
   const handlePeekClick = useIssuePeekClick();
@@ -206,6 +327,7 @@ export function useIssuePeekLinkProps(issue: PeekIssue) {
     () =>
       peek
         ? {
+            ...ROW_LINK_PROPS,
             // Keep the shift-click from extending the text selection.
             onMouseDown: (event: React.MouseEvent) => {
               if (event.shiftKey) event.preventDefault();
@@ -214,7 +336,7 @@ export function useIssuePeekLinkProps(issue: PeekIssue) {
               handlePeekClick({ id, identifier }, event);
             },
           }
-        : {},
+        : ROW_LINK_PROPS,
     [peek, handlePeekClick, id, identifier],
   );
 }

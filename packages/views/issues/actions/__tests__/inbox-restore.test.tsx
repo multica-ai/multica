@@ -13,7 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { RESOURCES } from "../../../locales";
+import { getTestResources } from "../../../test/i18n";
 import { InboxRestoreMenuItem, useArchivedInboxItemId } from "../inbox-restore";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -77,7 +77,7 @@ function setup(
   });
   render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={RESOURCES}>
+      <I18nProvider locale="en" resources={getTestResources("en")}>
         {closing ? <ClosingHarness /> : <Harness enabled={enabled} />}
       </I18nProvider>
     </QueryClientProvider>,

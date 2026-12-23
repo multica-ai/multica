@@ -3,9 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { AgentTask } from "../types";
-import { agentTasksKeys, agentTasksOptions } from "./queries";
+import {
+  agentTasksKeys,
+  agentTasksOptions,
+  workspaceWorkingAgentsKeys,
+  workspaceWorkingAgentsOptions,
+} from "./queries";
 
-vi.mock("../api", () => ({ api: { listAgentTasksPage: vi.fn() } }));
+vi.mock("../api", () => ({
+  api: {
+    listAgentTasksPage: vi.fn(),
+    getWorkspaceWorkingAgents: vi.fn(),
+  },
+}));
 
 const clients: QueryClient[] = [];
 function client() {
@@ -110,5 +120,42 @@ describe("agent history query lifecycle", () => {
     expect(requestSignal?.aborted).toBe(true);
     expect(queryClient.getQueryState(options.queryKey)?.fetchStatus).toBe("idle");
     expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
+  });
+});
+
+describe("workspaceWorkingAgentsOptions project narrowing", () => {
+  it("scopes cache keys by projectId and invalidates under workspaceWorkingAgentsKeys.all", async () => {
+    const queryClient = client();
+    const fetchWorking = vi.mocked(api.getWorkspaceWorkingAgents);
+    fetchWorking.mockResolvedValueOnce([
+      { id: "agent-1", name: "Nova", avatar_url: null, running_task_count: 1, issue_ids: ["issue-1"] },
+    ]);
+
+    const options = workspaceWorkingAgentsOptions("ws-1", "issue", undefined, undefined, "project-1");
+    expect(options.queryKey).toEqual([
+      "workspaces",
+      "ws-1",
+      "working-agents",
+      "list",
+      "issue",
+      "project:project-1",
+    ]);
+
+    const data = await queryClient.fetchQuery(options);
+    expect(fetchWorking).toHaveBeenCalledWith("issue", undefined, undefined, "project-1");
+    expect(data).toHaveLength(1);
+
+    await queryClient.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all("ws-1") });
+    expect(queryClient.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("omits the 4th argument when projectId is not provided", async () => {
+    const queryClient = client();
+    const fetchWorking = vi.mocked(api.getWorkspaceWorkingAgents);
+    fetchWorking.mockResolvedValueOnce([]);
+
+    const options = workspaceWorkingAgentsOptions("ws-1", "issue");
+    await queryClient.fetchQuery(options);
+    expect(fetchWorking).toHaveBeenCalledWith("issue", undefined, undefined);
   });
 });

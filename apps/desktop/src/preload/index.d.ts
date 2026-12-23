@@ -8,8 +8,9 @@ import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
+  EntityWindowRequest,
   IssueWindowRequest,
-} from "../shared/issue-window";
+} from "../shared/entity-window";
 import type {
   ManualUpdateCheckResult,
   UpdatePromptState,
@@ -32,6 +33,10 @@ import type {
   ThemeFolderSnapshot,
   ThemeFolderWriteResult,
 } from "../shared/theme-folder";
+import type {
+  GithubStarActionResult,
+  GithubStarCheckResult,
+} from "../shared/github-star";
 import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
@@ -166,6 +171,10 @@ interface DesktopAPI {
      *  Drives the worktree execution-mode option in the resource UI. */
     is_git_repo?: boolean;
   }>;
+  /** Check whether the local gh CLI has already starred Multica. */
+  checkGithubStar: () => Promise<GithubStarCheckResult>;
+  /** Star Multica directly through the user's local gh CLI. */
+  starGithubRepo: () => Promise<GithubStarActionResult>;
   /** Read every theme in the themes folder in user data, and start watching it. */
   readThemeFolder: () => Promise<ThemeFolderSnapshot>;
   /** Called once a change in the themes folder settles. Returns an unsubscribe function. */
@@ -216,10 +225,22 @@ interface DesktopAPI {
   ) => () => void;
   /** Ask the main process to close the window. */
   closeWindow: () => void;
+  /** Open an issue or doc route in a dedicated native window. */
+  openEntityWindow?: (
+    request: EntityWindowRequest,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
   /** Open an issue-detail tab in a dedicated native window. */
   openIssueWindow: (
     request: IssueWindowRequest,
   ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Open an in-app workspace path in the tabbed main window for that workspace. */
+  openInMainWindow?: (
+    path: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Report the current route of a dedicated entity window to main. */
+  reportEntityWindowPath?: (path: string) => void;
+  /** Listen for route updates when an existing dedicated entity window is refocused. */
+  onEntityWindowNavigate?: (callback: (path: string) => void) => () => void;
   /** Tell main which workspace this main window shows (null while none). */
   reportWindowWorkspace: (workspaceSlug: string | null) => void;
   /** Workspaces shown by the other main windows (synchronous). */
@@ -294,6 +315,7 @@ interface UpdaterAPI {
   getDownloadState: () => Promise<UpdaterDownloadState>;
   getPromptState: () => Promise<UpdatePromptState>;
   onPromptState: (callback: (state: UpdatePromptState) => void) => () => void;
+  markPromptShown: (version: string) => Promise<void>;
   dismissPrompt: (version: string) => Promise<void>;
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => () => void;
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;

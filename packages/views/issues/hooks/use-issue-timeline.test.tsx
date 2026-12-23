@@ -120,7 +120,6 @@ vi.mock("@multica/core/realtime", () => ({
   useWSEvent: (event: string, handler: (payload: unknown) => void) => {
     wsHandlers.set(event, handler);
   },
-  useWSReconnect: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -870,6 +869,7 @@ describe("useIssueTimeline", () => {
       expect.objectContaining({
         content: "Retry payload",
         clientId: failedForRetry.clientId,
+        idempotencyKey: failedForRetry.idempotencyKey,
         authorId: "user-1",
       }),
     );

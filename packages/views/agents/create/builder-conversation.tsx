@@ -83,6 +83,9 @@ export function BuilderConversation({
           messages={messages}
           pendingTask={pendingTask}
           availability={runtimeOnline ? "online" : "offline"}
+          quickActionsDisabled={pending || !runtimeOnline}
+          onResendMessage={(content) => onSend(content)}
+          freshContextMode="in_place"
           // Applies to the live stream as well as history, which is what keeps
           // the half-written JSON block off the screen mid-reply.
           transformContent={stripBuilderDraft}

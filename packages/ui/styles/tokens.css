@@ -32,9 +32,15 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-destructive-soft: var(--destructive-soft);
     --color-success: var(--success);
+    --color-success-soft: var(--success-soft);
     --color-warning: var(--warning);
+    --color-warning-soft: var(--warning-soft);
     --color-info: var(--info);
+    --color-info-soft: var(--info-soft);
+    --color-category: var(--category);
+    --color-category-soft: var(--category-soft);
     --color-priority-high: var(--priority-high);
     --color-brand: var(--brand);
     --color-brand-foreground: var(--brand-foreground);
@@ -71,9 +77,14 @@
     --shadow-menu: var(--menu-shadow);
     --shadow-floating: var(--floating-shadow);
     --shadow-tooltip: var(--tooltip-shadow);
-    /* Shared UI motion curves (motion.md: UI_EASE_OUT / UI_EASE_IN). */
+    /* Shared UI motion tokens (motion.md: 4-tier duration ladder + 3 easing personalities). */
+    --duration-ui-micro: 100ms;
+    --duration-ui-fast: 150ms;
+    --duration-ui-standard: 200ms;
+    --duration-ui-narrative: 260ms;
     --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-ui-in: cubic-bezier(0.4, 0, 1, 1);
+    --ease-ui-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 /* Type scale — the only font sizes product UI may use.
@@ -145,15 +156,18 @@
 
 :root {
     /* Dialog motion, shared by popup and backdrop (motion.md: exit shorter than enter, UI_EASE_OUT -> UI_EASE_IN). */
-    --dialog-enter-duration: 150ms;
-    --dialog-exit-duration: 100ms;
+    --dialog-enter-duration: var(--duration-ui-fast, 150ms);
+    --dialog-exit-duration: var(--duration-ui-micro, 100ms);
     --dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);
     --dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);
-    /* Nav panel collapse, shared by the space panel and list columns. The
-       first frame also pays for the toggle's render and the page relayout, so
-       the curve starts soft instead of jumping. */
-    --nav-panel-duration: 220ms;
-    --nav-panel-easing: ease;
+    /* Nav panel collapse, shared by the space panel and list columns. */
+    --nav-panel-duration: var(--duration-ui-standard, 200ms);
+    --nav-panel-easing: cubic-bezier(0.23, 1, 0.32, 1);
+    /* Multica 1.0 single-sidebar collapse & canvas glide: expressive
+       deceleration curve so the sidebar dissolves calmly while the inset
+       canvas glides across the freed space. */
+    --v1-sidebar-duration: 360ms;
+    --v1-sidebar-easing: cubic-bezier(0.22, 1, 0.36, 1);
     /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
        and popovers on a predictable ladder instead of ad-hoc z-[100] or
        scattered inline zIndex values. */
@@ -181,15 +195,15 @@
     /* Surface system: the app shell is the quiet outer frame; the page canvas
        is where lists, boards, and conversations live; surfaces are reserved
        for bounded content groups; raised surfaces are ephemeral overlays. */
-    --app-shell: oklch(0.964435 0.001327 286.375);
-    --page-canvas: oklch(0.988087 0 0);
+    --app-shell: oklch(0.952 0.002 286.375);
+    --page-canvas: oklch(0.992 0 0);
     --surface: oklch(1 0 0);
-    --surface-foreground: oklch(0.141 0.005 285.823);
+    --surface-foreground: oklch(0.265 0.005 285.823);
     --surface-raised: oklch(1 0 0);
-    --surface-hover: oklch(0.967 0.001 286.375);
-    --surface-selected: oklch(0.95 0.002 286.375);
-    --surface-selected-foreground: oklch(0.141 0.005 285.823);
-    --surface-border: oklch(0.92 0.004 286.32);
+    --surface-hover: oklch(0.962 0.002 286.375);
+    --surface-selected: oklch(0.945 0.002 286.375);
+    --surface-selected-foreground: oklch(0.23 0.005 285.823);
+    --surface-border: oklch(0 0 0 / 8%);
     /* Modal backdrop scrim for Dialog, AlertDialog, and Sheet. Split by mode
        so dark overlays actually dim the canvas and isolate focus. */
     --backdrop-scrim: oklch(0 0 0 / 18%);
@@ -218,42 +232,39 @@
     --tooltip: oklch(0.21 0.006 285.885);
     --tooltip-shadow: 0 4px 12px rgb(15 23 42 / 0.16), 0 1px 3px rgb(15 23 42 / 0.12);
     --background: var(--page-canvas);
-    --foreground: oklch(0.141 0.005 285.823);
+    --foreground: oklch(0.265 0.005 285.823);
     --card: var(--surface);
-    --card-foreground: oklch(0.141 0.005 285.823);
+    --card-foreground: oklch(0.265 0.005 285.823);
     --popover: var(--surface-raised);
-    --popover-foreground: oklch(0.141 0.005 285.823);
+    --popover-foreground: oklch(0.265 0.005 285.823);
     --primary: oklch(0.21 0.006 285.885);
     --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.967 0.001 286.375);
-    --secondary-foreground: oklch(0.21 0.006 285.885);
-    --muted: oklch(0.967 0.001 286.375);
+    --secondary: oklch(0.964 0.001 286.375);
+    --secondary-foreground: oklch(0.265 0.005 285.823);
+    --muted: oklch(0.964 0.001 286.375);
     /* Lightness is pinned by WCAG AA, not by taste: muted text sits on every
        light surface we have, and the darkest of them — --sidebar-accent, the
-       nav hover state — is the binding constraint. At the old 0.552 that pair
-       was 3.98:1; 0.505 clears 4.5:1 on all of app-shell / page-canvas /
-       sidebar / sidebar-accent / muted / surface-selected / surface, with the
-       worst case at 4.88:1. Raise it and the nav labels fail again. Hue and
-       chroma are unchanged so the neutral ramp keeps its cast. */
-    --muted-foreground: oklch(0.505 0.016 285.938);
+       nav hover/active state — is the binding constraint. 0.495 clears 4.5:1 on
+       all of app-shell / page-canvas / sidebar / sidebar-accent / muted /
+       surface-selected / surface, with the worst case at 4.88:1. Raise it and
+       the nav labels fail again. Hue and chroma stay subtle so the neutral ramp
+       reads calm and papery. */
+    --muted-foreground: oklch(0.495 0.012 285.938);
     /* The quiet step below muted, for marks that are not text: disclosure
        chevrons, separator glyphs, the em dash standing in for an empty cell,
-       the large icon in an empty state. It exists because the alternative
-       people reached for was alpha — 152 call sites of
-       text-muted-foreground/30..80 — and alpha on light surfaces lands
-       between 1.5:1 and 3.8:1, which fails even the 3:1 floor for non-text.
-       0.606 is the lightest step that still clears 3:1 (WCAG 1.4.11) on every
-       surface, worst case --sidebar-accent at 3.19:1. Deliberately NOT valid
-       for text: text has one floor, --muted-foreground, and there is no room
-       for a third readable step (AA caps a lighter text tone at L 0.523 here,
-       0.018 away from muted — a difference no one can see). */
-    --faint-foreground: oklch(0.606 0.016 285.938);
-    --accent: oklch(0.967 0.001 286.375);
-    --accent-foreground: oklch(0.21 0.006 285.885);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.945 0.003 286.32);
-    --input: oklch(0.92 0.004 286.32);
-    --ring: oklch(0.705 0.015 286.067);
+       the large icon in an empty state. 0.598 is the lightest step that still
+       clears 3:1 (WCAG 1.4.11) on every surface, worst case --sidebar-accent
+       at 3.16:1. Deliberately NOT valid for text: text has one floor,
+       --muted-foreground. */
+    --faint-foreground: oklch(0.598 0.012 285.938);
+    --accent: oklch(0.962 0.002 286.375);
+    --accent-foreground: oklch(0.265 0.005 285.823);
+    --destructive: oklch(0.515 0.22 27.325);
+    --border: oklch(0 0 0 / 6%);
+    --input: oklch(0 0 0 / 10%);
+    /* Focus ring clears WCAG 1.4.11 (3:1) on every light surface, worst case
+       --sidebar-accent at 4.07:1. */
+    --ring: oklch(0.54 0.165 256);
     /* Brand-derived blue gradient (h=255 = brand hue). chart-1 equals brand
        so the most important series visually anchors to the product colour;
        chart-2..5 step lighter + less saturated so a stacked bar reads
@@ -266,14 +277,14 @@
     --chart-5: oklch(0.92 0.03 255);
     --radius: 0.5rem;
     --issue-row-height: 36px;
-    --sidebar: oklch(0.964435 0.001327 286.375);
-    --sidebar-foreground: oklch(0.141 0.005 285.823);
+    --sidebar: oklch(0.978 0.001 286.375);
+    --sidebar-foreground: oklch(0.265 0.005 285.823);
     --sidebar-primary: oklch(0.21 0.006 285.885);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.935 0.003 286.375);
-    --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
-    --sidebar-border: oklch(0.92 0.004 286.32);
-    --sidebar-ring: oklch(0.705 0.015 286.067);
+    --sidebar-accent: oklch(0.922 0.003 286.375);
+    --sidebar-accent-foreground: oklch(0.23 0.005 285.823);
+    --sidebar-border: oklch(0 0 0 / 6.5%);
+    --sidebar-ring: oklch(0.54 0.165 256);
     --brand: oklch(0.56079497 0.19449888 256.41258418);
     --brand-foreground: oklch(0.985 0 0);
     /* The logo's only two colours (brand guidelines v3.1). Pure black and
@@ -281,9 +292,19 @@
        accent, so there is no dark-mode override for these. */
     --multica-ink: #0b0b0c;
     --multica-paper: #ffffff;
-    --success: oklch(0.55 0.16 145);
-    --warning: oklch(0.75 0.16 85);
-    --info: oklch(0.55 0.18 250);
+    --success: oklch(0.485 0.15 145);
+    /* Semantic foregrounds are calibrated so text clears WCAG AA (4.5:1)
+       both directly on reading surfaces and composited over their *-soft fills. */
+    --warning: oklch(0.495 0.145 72);
+    --info: oklch(0.485 0.18 250);
+    --category: oklch(0.485 0.22 293);
+    /* Soft semantic fills for status badges, banners, and subtle state tints.
+       Derived from each semantic hue via color-mix so custom themes follow. */
+    --destructive-soft: color-mix(in oklab, var(--destructive) 11%, transparent);
+    --success-soft: color-mix(in oklab, var(--success) 11%, transparent);
+    --warning-soft: color-mix(in oklab, var(--warning) 12%, transparent);
+    --info-soft: color-mix(in oklab, var(--info) 11%, transparent);
+    --category-soft: color-mix(in oklab, var(--category) 11%, transparent);
     /* High priority sits between --destructive (urgent) and --warning (medium). */
     --priority-high: oklch(0.68 0.18 50);
     --scrollbar-thumb: oklch(0 0 0 / 16%);
@@ -307,15 +328,15 @@
 
 .dark {
     color-scheme: dark;
-    --app-shell: oklch(0.148 0.005 285.823);
-    --page-canvas: oklch(0.175 0.005 285.823);
+    --app-shell: oklch(0.135 0.005 285.823);
+    --page-canvas: oklch(0.168 0.005 285.823);
     --surface: oklch(0.205 0.006 285.885);
-    --surface-foreground: oklch(0.985 0 0);
+    --surface-foreground: oklch(0.945 0.004 286);
     --surface-raised: oklch(0.248 0.007 285.885);
     --surface-hover: oklch(0.286 0.006 286.033);
     --surface-selected: oklch(0.308 0.006 286.033);
-    --surface-selected-foreground: oklch(0.985 0 0);
-    --surface-border: oklch(1 0 0 / 9%);
+    --surface-selected-foreground: oklch(0.96 0.004 286);
+    --surface-border: oklch(1 0 0 / 8%);
     --backdrop-scrim: oklch(0 0 0 / 55%);
     --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.26);
     --floating-shadow: inset 0 1px 0 0 oklch(1 0 0 / 8%), 0 28px 64px -10px rgb(0 0 0 / 0.72), 0 8px 22px -4px rgb(0 0 0 / 0.44);
@@ -323,15 +344,15 @@
     --tooltip: oklch(0.3 0.006 286.033);
     --tooltip-shadow: 0 0 0 1px oklch(1 0 0 / 10%), 0 8px 24px rgb(0 0 0 / 0.4);
     --background: var(--page-canvas);
-    --foreground: oklch(0.985 0 0);
+    --foreground: oklch(0.945 0.004 286);
     --card: var(--surface);
-    --card-foreground: oklch(0.985 0 0);
+    --card-foreground: oklch(0.945 0.004 286);
     --popover: var(--surface-raised);
-    --popover-foreground: oklch(0.985 0 0);
+    --popover-foreground: oklch(0.945 0.004 286);
     --primary: oklch(0.92 0.004 286.32);
     --primary-foreground: oklch(0.21 0.006 285.885);
     --secondary: oklch(0.286 0.006 286.033);
-    --secondary-foreground: oklch(0.985 0 0);
+    --secondary-foreground: oklch(0.945 0.004 286);
     --muted: oklch(0.286 0.006 286.033);
     --muted-foreground: oklch(0.705 0.015 286.067);
     /* Same role as light mode, mirrored: fainter means darker here. 0.60 is
@@ -340,11 +361,11 @@
        light mode's, so a chevron reads equally quiet in both themes. */
     --faint-foreground: oklch(0.60 0.015 286.067);
     --accent: oklch(0.286 0.006 286.033);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
+    --accent-foreground: oklch(0.945 0.004 286);
+    --destructive: oklch(0.73 0.18 22.216);
     --border: oklch(1 0 0 / 6%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.552 0.016 285.938);
+    --input: oklch(1 0 0 / 12%);
+    --ring: oklch(0.68 0.155 256);
     /* Dark mode mirrors light mode's "primary → secondary" gradient on the
        brand hue, but flips the lightness curve: the most important series
        is the brightest (so it pops on the dark background) and trailing
@@ -354,20 +375,26 @@
     --chart-3: oklch(0.52 0.10 255);
     --chart-4: oklch(0.42 0.06 255);
     --chart-5: oklch(0.32 0.03 255);
-    --sidebar: oklch(0.205 0.006 285.885);
-    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar: oklch(0.154 0.005 285.823);
+    --sidebar-foreground: oklch(0.945 0.004 286);
     --sidebar-primary: oklch(0.488 0.243 264.376);
     --sidebar-primary-foreground: oklch(0.985 0 0);
     --sidebar-accent: oklch(0.286 0.006 286.033);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.552 0.016 285.938);
+    --sidebar-accent-foreground: oklch(0.96 0.004 286);
+    --sidebar-border: oklch(1 0 0 / 7%);
+    --sidebar-ring: oklch(0.68 0.155 256);
     /* Brand also paints body-text links; keep it readable on dark surfaces. */
     --brand: oklch(0.65 0.16 255);
     --brand-foreground: oklch(0.985 0 0);
-    --success: oklch(0.65 0.15 145);
-    --warning: oklch(0.70 0.16 85);
-    --info: oklch(0.65 0.18 250);
+    --success: oklch(0.72 0.15 145);
+    --warning: oklch(0.79 0.145 78);
+    --info: oklch(0.74 0.16 250);
+    --category: oklch(0.76 0.17 293);
+    --destructive-soft: color-mix(in oklab, var(--destructive) 17%, transparent);
+    --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
+    --warning-soft: color-mix(in oklab, var(--warning) 17%, transparent);
+    --info-soft: color-mix(in oklab, var(--info) 17%, transparent);
+    --category-soft: color-mix(in oklab, var(--category) 17%, transparent);
     --priority-high: oklch(0.72 0.17 50);
     --scrollbar-thumb: oklch(1 0 0 / 17%);
     --scrollbar-thumb-hover: oklch(1 0 0 / 35%);

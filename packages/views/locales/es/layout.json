@@ -41,6 +41,7 @@
     "changelog": "Registro de cambios",
     "discord": "Discord",
     "star_on_github": "Dar una estrella en GitHub",
+    "starred_on_github": "Con estrella en GitHub",
     "feedback": "Comentarios",
     "server_version": "Versión del servidor {{version}}"
   },
@@ -94,7 +95,17 @@
     "star": "Star",
     "star_label": "Dar una Star a Multica en GitHub",
     "later": "Ahora no",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "title_agents_one": "Tus agentes han completado {{count}} tarea",
+    "title_agents_other": "Tus agentes han completado {{count}} tareas",
+    "body_direct": "Si Multica te resulta útil, un clic le da una estrella en GitHub y ayuda a que otros equipos lo descubran.",
+    "body_fallback": "No se pudo completar la estrella con gh local. Puedes abrir GitHub directamente.",
+    "starring": "Dando estrella...",
+    "open_github": "Abrir GitHub",
+    "dont_ask_again": "No volver a preguntar",
+    "starred_title": "Gracias por darle una estrella a Multica",
+    "starred_body": "Estrella añadida en GitHub mediante gh CLI local.",
+    "dismiss_failed": "No se pudo guardar tu preferencia. Inténtalo de nuevo."
   },
   "spaces": {
     "work": "Trabajo",
@@ -129,7 +140,10 @@
   "bottom_bar": {
     "label": "Barra de estado",
     "working_one": "{{count}} agente trabajando",
-    "working_other": "{{count}} agentes trabajando"
+    "working_other": "{{count}} agentes trabajando",
+    "realtime_paused": "Actualizaciones en vivo en pausa",
+    "realtime_reconnect": "Reconectar",
+    "realtime_paused_hint": "Se perdió la conexión en tiempo real. Actualizando periódicamente — haz clic para reconectar y actualizar ahora."
   },
   "panels": {
     "work": {
@@ -235,6 +249,7 @@
       "system": "Sistema"
     },
     "mode": "Modo",
+    "get_more_themes": "Obtener más temas...",
     "appearance_settings": "Ajustes de apariencia",
     "language": "Idioma",
     "shortcuts": "Atajos de teclado"
@@ -288,5 +303,61 @@
     "copy_table": "Copiar tabla",
     "copied": "Copiado",
     "copy_failed": "No se pudo copiar"
+  },
+  "v1": {
+    "search_placeholder": "Buscar o ir a...",
+    "workbench": "Espacio base",
+    "automation": "Automatización",
+    "all_agents": "Todos los agentes",
+    "all_projects": "Todos los proyectos",
+    "squad_badge": "Equipo",
+    "back_to_workspace": "Volver al espacio",
+    "settings_capabilities": "Capacidades e infra",
+    "pin_to_sidebar": "Fijar en la barra lateral",
+    "unpin_from_sidebar": "Desfijar de la barra lateral",
+    "hide_from_sidebar": "Ocultar de la barra lateral",
+    "show_in_sidebar": "Mostrar en la barra lateral",
+    "customize_agents": "Personalizar agentes",
+    "customize_projects": "Personalizar proyectos",
+    "visible_count": "Mostrados por defecto",
+    "open_profile": "Abrir perfil",
+    "open_chat": "Abrir chat",
+    "no_agents": "Aún no hay agentes",
+    "no_projects": "Aún no hay proyectos",
+    "issues_all": "Todas las tareas",
+    "issues_mine": "Mis tareas",
+    "issues_views": "Vistas",
+    "collapse_sidebar": "Contraer barra lateral",
+    "directory_all": "Todos",
+    "open_squad": "Abrir equipo",
+    "quota_attention": "Cuota de entorno baja",
+    "pin_to_top": "Fijar arriba",
+    "remove_from_list": "Quitar de la lista",
+    "add_to_sidebar": "Añadir a la barra lateral",
+    "remove_from_sidebar": "Quitar de la barra lateral",
+    "open_project": "Abrir proyecto",
+    "create_first_agent": "Crear primer agente",
+    "create_first_project": "Crear primer proyecto",
+    "no_recent_agents": "Aún no hay chats recientes",
+    "browse_agents_to_chat": "Ver todos los agentes ({{count}})",
+    "no_sidebar_projects": "Aún no hay proyectos en la barra lateral",
+    "browse_projects": "Ver todos los proyectos ({{count}})",
+    "issues_working_summary": "Tareas · {{count}} en ejecución",
+    "customize_sidebar": "Personalizar barra lateral...",
+    "customize_sidebar_title": "Personalizar barra lateral",
+    "reset_sidebar_layout": "Restablecer",
+    "top_entries_label": "Navegación superior",
+    "always_shown": "Siempre visible",
+    "sidebar_sections_label": "Secciones",
+    "drag_to_reorder": "Arrastra para ordenar",
+    "section_sub_pinned": "Visible si hay fijados",
+    "section_sub_agents": "Chats recientes",
+    "section_sub_projects": "Lista manual",
+    "section_sub_issues": "Vistas rápidas",
+    "customize_sync_hint": "Sincronizado en todos tus dispositivos · Accesible con ⌘K",
+    "hide_section": "Ocultar sección {{section}}",
+    "hide_entry": "Ocultar {{name}} de la barra lateral",
+    "toggle_item_visibility": "Mostrar u ocultar {{name}}",
+    "drag_section_handle": "Reordenar {{section}}"
   }
 }

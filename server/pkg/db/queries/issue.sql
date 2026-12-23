@@ -73,6 +73,19 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 SELECT * FROM issue
 WHERE id = $1 AND workspace_id = $2;
 
+-- name: GetIssueInWorkspaceWithoutDescription :one
+-- GetIssueInWorkspace with the (up to 64k-char) description column replaced
+-- by NULL. Used by detail reads that project description out, so the large
+-- column is never read from storage.
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
+WHERE id = $1 AND workspace_id = $2;
+
 -- name: GetIssueMetadataInWorkspace :one
 -- Reloads the committed metadata snapshot after a conditional mutation
 -- returns no rows, without fetching the rest of the issue payload.
@@ -171,18 +184,45 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 RETURNING *;
 
 -- name: CreateIssue :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+-- has no foreign key to lean on either (MUL-11572): the statement also takes
+-- the FOR KEY SHARE lock on the project that the key used to take, after the
+-- workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
+-- The same goes for a parent (MUL-11573): an issue delete holds its issue FOR
+-- UPDATE while it detaches the children, so a sub-issue created under a parent
+-- that is being deleted waits for the delete and then is not created rather
+-- than pointing at a deleted parent.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, properties, last_activity_at, id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
+RETURNING *;
 
 -- name: GetIssueByNumber :one
 SELECT * FROM issue
+WHERE workspace_id = $1 AND number = $2;
+
+-- name: GetIssueByNumberWithoutDescription :one
+-- GetIssueByNumber with the description column replaced by NULL (see
+-- GetIssueInWorkspaceWithoutDescription).
+SELECT id, workspace_id, title, NULL::text AS description, status, priority,
+       assignee_type, assignee_id, creator_type, creator_id, parent_issue_id,
+       acceptance_criteria, context_refs, position, due_date, created_at,
+       updated_at, number, project_id, origin_type, origin_id, first_executed_at,
+       start_date, metadata, stage, properties, revision, last_activity_at,
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+FROM issue
 WHERE workspace_id = $1 AND number = $2;
 
 -- name: UpdateIssue :one
@@ -305,6 +345,26 @@ WHERE i.id = changed.id
   -- from the same snapshot; EvalPlanQual re-evaluates this target-row predicate
   -- after waiting for the first writer, leaving the stale writer with 0 rows.
   AND (sqlc.narg('expected_revision')::bigint IS NULL OR i.revision = sqlc.narg('expected_revision')::bigint)
+  -- project_id has no foreign key to lean on (MUL-11572): moving the issue
+  -- into a project takes the FOR KEY SHARE lock on it that the key used to
+  -- take, after the issue row (candidate), and writes nothing (pgx.ErrNoRows)
+  -- once the project is gone. Like the key, an unchanged project is not
+  -- checked.
+  AND (
+    changed.next_project_id IS NULL
+    OR changed.next_project_id IS NOT DISTINCT FROM changed.project_id
+    OR EXISTS (
+      SELECT 1 FROM project
+      WHERE project.id = changed.next_project_id AND project.workspace_id = changed.workspace_id
+      FOR KEY SHARE
+    )
+  )
+  -- A new parent takes the FOR KEY SHARE lock the issue.parent_issue_id
+  -- foreign key used to take (MUL-11573) the same way: moving an issue under a
+  -- parent that is being deleted waits for the delete and then writes nothing.
+  AND (changed.next_parent_issue_id IS NULL
+       OR changed.next_parent_issue_id IS NOT DISTINCT FROM changed.parent_issue_id
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = changed.next_parent_issue_id FOR KEY SHARE))
 RETURNING i.*;
 
 -- name: UpdateIssueStatus :one
@@ -401,15 +461,24 @@ WHERE workspace_id = sqlc.arg(workspace_id)
 RETURNING *;
 
 -- name: CreateIssueWithOrigin :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete) and locks the
+-- project and the parent as CreateIssue does.
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('requester_user_id')
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND ($15::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
+  ))
+  AND ($10::uuid IS NULL
+       OR EXISTS (SELECT 1 FROM issue parent WHERE parent.id = $10 FOR KEY SHARE))
+RETURNING *;
 
 -- name: LockIssueDuplicateKey :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0));
@@ -453,12 +522,103 @@ WHERE i.workspace_id = $1
 ORDER BY i.created_at ASC
 LIMIT 1;
 
+-- name: DeleteIssueDependents :exec
+-- Does what the legacy foreign keys to the issue do when it is deleted
+-- (MUL-11573), so the delete no longer depends on them: every row that names
+-- the issue is deleted, except autopilot runs, which keep their history with
+-- issue_id cleared. The issue's comments go with what hangs off them: their
+-- reactions and attachments, and the trigger_comment_id of any task they
+-- triggered. The issue's tasks are not here; the caller deletes them first, a
+-- bounded page at a time (deleteOwnerTasks), because one issue can own more
+-- task transcript than a single statement should delete.
+--
+-- The caller holds the issue FOR UPDATE (LockIssueForDelete). Every writer of
+-- these rows takes FOR KEY SHARE on the issue (or on the comment, for comment
+-- reactions and attachments) in the writing statement or an earlier one of
+-- its transaction, so a write that got in first has committed before this
+-- statement reads and one that waits finds the issue gone and writes nothing.
+--
+-- Same workspace-checked target as DeleteIssue. Every arm is an index lookup
+-- on the child's issue or comment key: this runs once per deleted issue while
+-- the workspace's issue-blocker graph lock is held (MUL-11359).
+--
+-- The issue's wakeups go in this statement too. Deleting comments,
+-- attachments, reactions and labels fires the wakeup capture triggers; they
+-- are AFTER triggers, so they run once the whole statement is done, find no
+-- wakeup left and record nothing for an issue that is going away.
+WITH target AS (
+    SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+cleared_wakeup_receipts AS (
+    DELETE FROM issue_wakeup_receipt
+    WHERE wakeup_id IN (SELECT issue_wakeup.id FROM issue_wakeup WHERE issue_wakeup.issue_id IN (SELECT target.id FROM target))
+),
+cleared_wakeups AS (
+    DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
+),
+target_comments AS MATERIALIZED (
+    SELECT comment.id FROM comment WHERE comment.issue_id IN (SELECT target.id FROM target)
+),
+deleted_comment_reactions AS (
+    DELETE FROM comment_reaction WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+-- A comment attachment normally carries the issue id too and goes with the
+-- issue's attachments below; this arm takes the ones that do not.
+deleted_comment_attachments AS (
+    DELETE FROM attachment
+    WHERE comment_id IN (SELECT target_comments.id FROM target_comments)
+      AND attachment.issue_id IS DISTINCT FROM $1
+),
+detached_trigger_comments AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL
+    WHERE trigger_comment_id IN (SELECT target_comments.id FROM target_comments)
+),
+deleted_attachments AS (
+    DELETE FROM attachment WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_activity AS (
+    DELETE FROM activity_log WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_inbox AS (
+    DELETE FROM inbox_item WHERE issue_id IN (SELECT target.id FROM target)
+),
+-- Two arms, one per index: an OR of the two columns would scan the table.
+deleted_dependencies AS (
+    DELETE FROM issue_dependency WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_dependents AS (
+    DELETE FROM issue_dependency
+    WHERE depends_on_issue_id IN (SELECT target.id FROM target)
+      AND issue_dependency.issue_id <> $1
+),
+deleted_pull_request_links AS (
+    DELETE FROM issue_pull_request WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_reactions AS (
+    DELETE FROM issue_reaction WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_subscribers AS (
+    DELETE FROM issue_subscriber WHERE issue_id IN (SELECT target.id FROM target)
+),
+deleted_labels AS (
+    DELETE FROM issue_to_label WHERE issue_id IN (SELECT target.id FROM target)
+),
+detached_autopilot_runs AS (
+    UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+)
+DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments);
+
 -- name: DeleteIssue :exec
 -- Defense-in-depth: the workspace_id predicate makes the tenant invariant a
 -- SQL-layer guarantee rather than a handler-layer one. Handler loaders
 -- (loadIssueForUser / GetIssueInWorkspace) already enforce membership today,
 -- but a future loader bypass or a new caller skipping the loader would be
 -- silently catastrophic without this guard. See incident #1661.
+--
+-- Rows that name the issue through a legacy foreign key are not left to it:
+-- the caller deletes the issue's tasks and runs DeleteIssueDependents first,
+-- in the same transaction (deleteIssueRows). That also clears the issue's
+-- wakeups.
 --
 -- issue_vcs_pull_request (migration 213) has no FK to issue, so the link rows
 -- are not cascaded away. Sweep them here so they go atomically with the issue.
@@ -472,12 +632,6 @@ LIMIT 1;
 -- cross-tenant leak the #1661 guard above exists to prevent.
 WITH target AS (
     SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
-),
-cleared_wakeup_receipts AS (
- DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target))
-),
-cleared_wakeups AS (
- DELETE FROM issue_wakeup WHERE issue_id IN (SELECT target.id FROM target)
 ),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
@@ -522,8 +676,9 @@ cleared_environment_commands AS (
 cleared_environment_configs AS (
     DELETE FROM issue_environment_config WHERE issue_id IN (SELECT target.id FROM target)
 ),
--- task_context_receipt has no FK; the issue's tasks go by the legacy cascade,
--- so their receipts are swept here by the issue_id copied onto each row.
+-- task_context_receipt has no FK. The caller deletes the issue's tasks before
+-- this, through DeleteTaskBatch, which sweeps their receipts by task_id; this
+-- arm takes the rest by the issue_id copied onto each row.
 cleared_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE issue_id IN (SELECT target.id FROM target)
 ),
@@ -780,3 +935,51 @@ SET assignee_type = 'agent',
 WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 RETURNING *;
+
+-- name: ListIssueAncestors :many
+-- Walks upward from an issue along parent_issue_id to find the highest visible
+-- ancestor within the same workspace. Every step, the starting issue included,
+-- skips hidden projects, so a start the reader cannot see returns no rows.
+-- Stops at cycles or max_depth so callers can detect upward depth truncation.
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = sqlc.arg(issue_id)::uuid
+      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND a.depth < sqlc.arg(max_depth)::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC;
+
+-- name: ListIssueTreeLevel :many
+-- One level of the issue tree walk: the visible children of the given parents
+-- within the workspace, in ListChildIssues sibling order (number ASC). The
+-- caller passes its remaining node budget + 1 as row_limit, so a wide level
+-- reads at most one row past the cap and the walk never descends further.
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = sqlc.arg(workspace_id)::uuid
+  AND parent_issue_id = ANY(sqlc.arg(parent_ids)::uuid[])
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY number ASC
+LIMIT sqlc.arg(row_limit)::int;

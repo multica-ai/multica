@@ -7,6 +7,7 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@multica/ui/components/ui/popover";
+import { MenuHighlight } from "@multica/ui/components/ui/menu-highlight";
 import {
   Tooltip,
   TooltipContent,
@@ -170,6 +171,8 @@ export function PickerPanel({
   // assignee picker's Recent group) can insert above it, and Enter must still
   // commit the row the user sees highlighted.
   const [highlighted, setHighlighted] = useState<HTMLButtonElement | null>(null);
+  const highlightSourceRef = useRef<"keyboard" | "pointer" | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const getItems = useCallback(() => {
@@ -188,16 +191,26 @@ export function PickerPanel({
   useEffect(() => {
     if (!pendingSearchHighlight.current) return;
     pendingSearchHighlight.current = false;
+    highlightSourceRef.current = "keyboard";
     // None when the query matches nothing (only the empty row is left), which
     // leaves Enter inert instead of clearing the field.
     setHighlighted(getItems().find((item) => !isEmptyItem(item)) ?? null);
   }, [children, getItems]);
 
-  // Apply/remove highlight class via DOM. A highlighted row that left the list
-  // simply stops matching, so it is neither painted nor committed.
+  // Apply/remove highlight class and `[data-highlighted]` via DOM so
+  // `MenuHighlight` glides cleanly across both pointer hover and keyboard
+  // navigation, while `HIGHLIGHT_CLASS` remains the reduced-motion fallback.
+  // A highlighted row that left the list simply stops matching, so it is
+  // neither painted nor committed.
   useEffect(() => {
     for (const item of getItems()) {
-      item.classList.toggle(HIGHLIGHT_CLASS, item === highlighted);
+      const active = item === highlighted;
+      item.classList.toggle(HIGHLIGHT_CLASS, active);
+      if (active) {
+        item.setAttribute("data-highlighted", "");
+      } else {
+        item.removeAttribute("data-highlighted");
+      }
     }
   }, [highlighted, getItems, children]); // re-run when children change (filtered list updates)
 
@@ -211,33 +224,56 @@ export function PickerPanel({
     if (wasOpen.current && !open) {
       setQuery("");
       setHighlighted(null);
+      highlightSourceRef.current = null;
+      lastPointerRef.current = null;
       onSearchChange?.("");
     }
     wasOpen.current = open;
   }, [open, onSearchChange]);
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
+    (e: React.KeyboardEvent | KeyboardEvent) => {
       // IME is composing — Enter/Arrow belong to the IME (Enter commits
       // composition; Arrow rotates candidates). Don't hijack them.
       if (isImeComposing(e)) return;
+      // Footer actions ("Mark as duplicate", "Manage…") own their own Enter.
+      if ((e.target as HTMLElement | null)?.closest("[data-picker-footer]")) return;
+      const targetItem =
+        (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(ITEM_SELECTOR) ?? null;
       const items = getItems();
       if (items.length === 0) return;
 
-      const current = highlighted ? items.indexOf(highlighted) : -1;
+      // In non-searchable pickers, focus can move directly onto option buttons
+      // via Tab. Always let a focused option button handle its own native Enter
+      // activation rather than hijacking it to click a stale `highlighted` ref.
+      if (e.key === "Enter" && targetItem && listRef.current?.contains(targetItem)) {
+        return;
+      }
+
+      const activeItem =
+        targetItem && listRef.current?.contains(targetItem) ? targetItem : highlighted;
+      const current = activeItem ? items.indexOf(activeItem) : -1;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
+        highlightSourceRef.current = "keyboard";
         const next =
           e.key === "ArrowDown"
             ? current < items.length - 1 ? current + 1 : 0
             : current > 0 ? current - 1 : items.length - 1;
-        items[next]?.scrollIntoView({ block: "nearest" });
-        setHighlighted(items[next] ?? null);
+        const nextItem = items[next] ?? null;
+        nextItem?.scrollIntoView({ block: "nearest" });
+        if (!searchable) {
+          // Keep DOM focus and visual highlight on the exact same option button
+          // so Tab continuation and native Enter activation never diverge.
+          nextItem?.focus({ preventScroll: true });
+        }
+        setHighlighted(nextItem);
       } else if (e.key === "Enter") {
-        e.preventDefault();
         if (current >= 0) {
+          e.preventDefault();
           items[current]?.click();
         } else if (items.length === 1 && !isEmptyItem(items[0])) {
+          e.preventDefault();
           // Auto-select when only one result. The empty row is excluded: a
           // query with no matches leaves it as the sole item, and Enter there
           // would clear the field the user was trying to search in.
@@ -245,8 +281,58 @@ export function PickerPanel({
         }
       }
     },
-    [getItems, highlighted],
+    [getItems, highlighted, searchable],
   );
+
+  // Non-searchable pickers (Priority, small Status) focus the surrounding
+  // Popover popup rather than an <input>. Listen on the popup so arrow keys
+  // and Enter drive the exact same highlight and gliding pill.
+  useEffect(() => {
+    if (!open || searchable) return;
+    const popup = listRef.current?.closest<HTMLElement>("[data-slot='popover-content']");
+    if (!popup) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+      handleKeyDown(e);
+    };
+    popup.addEventListener("keydown", onKeyDown);
+    return () => popup.removeEventListener("keydown", onKeyDown);
+  }, [open, searchable, handleKeyDown]);
+
+  const handleListPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    // Ignore synthetic pointermove fired when arrow-key scrolling moves a new
+    // row under a stationary cursor.
+    if (
+      lastPointerRef.current &&
+      lastPointerRef.current.x === e.clientX &&
+      lastPointerRef.current.y === e.clientY
+    ) {
+      return;
+    }
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    const target = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(ITEM_SELECTOR) ?? null;
+    if (target && listRef.current?.contains(target)) {
+      highlightSourceRef.current = "pointer";
+      setHighlighted((prev) => (prev === target ? prev : target));
+    }
+  }, []);
+
+  const handleListPointerLeave = useCallback(() => {
+    lastPointerRef.current = null;
+    if (highlightSourceRef.current === "pointer") {
+      highlightSourceRef.current = null;
+      setHighlighted(null);
+    }
+  }, []);
+
+  const handleListFocus = useCallback((e: React.FocusEvent<HTMLDivElement>) => {
+    const target =
+      (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(ITEM_SELECTOR) ?? null;
+    if (target && listRef.current?.contains(target)) {
+      highlightSourceRef.current = "keyboard";
+      setHighlighted((prev) => (prev === target ? prev : target));
+    }
+  }, []);
 
   return (
     <>
@@ -270,8 +356,21 @@ export function PickerPanel({
         </div>
       )}
       {header && <div className="border-b">{header}</div>}
-      <div ref={listRef} className={`p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}>{children}</div>
-      {footer && <div className="border-t p-1">{footer}</div>}
+      <div
+        ref={listRef}
+        onFocus={handleListFocus}
+        onPointerMove={handleListPointerMove}
+        onPointerLeave={handleListPointerLeave}
+        className={`relative isolate p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}
+      >
+        <MenuHighlight />
+        {children}
+      </div>
+      {footer && (
+        <div data-picker-footer className="border-t p-1">
+          {footer}
+        </div>
+      )}
     </>
   );
 }
@@ -320,7 +419,11 @@ export function PickerItem({
       {...(emptyValue ? { [EMPTY_ITEM_ATTR]: "" } : {})}
       disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body ${disabled ? "opacity-50 cursor-not-allowed" : hoverClassName ?? "hover:bg-accent"} transition-colors`}
+      className={`relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body ${
+        disabled
+          ? "opacity-50 cursor-not-allowed"
+          : `${hoverClassName ?? "hover:bg-accent"} in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent`
+      } transition-colors`}
     >
       {/* min-w-0 lets long children (like truncated label names) shrink
           inside the flex row instead of pushing the selected checkmark off

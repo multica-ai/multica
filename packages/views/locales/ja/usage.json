@@ -21,7 +21,8 @@
     "locked": "現在のプランに含まれていません",
     "plan": {
       "pro": "Pro",
-      "business": "Business"
+      "business": "Business",
+      "scale": "Scale"
     }
   },
   "kpi": {

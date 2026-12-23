@@ -251,7 +251,7 @@ export function RuntimePicker({
           type="button"
           className={
             variant === "field"
-              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50`
+              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring`
               : CHIP_CLASS
           }
           aria-label={triggerTitle}
@@ -420,7 +420,7 @@ export function RuntimePicker({
               type="button"
               data-picker-item
               onClick={() => setMachineId(machine.id)}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">

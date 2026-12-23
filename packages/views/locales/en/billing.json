@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "Unknown plan"
+      "unknown": "Unknown plan",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "Inactive",
@@ -101,7 +102,10 @@
       "title_with_seats": "Subscription & seats",
       "renews_on": "Renews {{date}}",
       "ends_on": "Ends {{date}}",
-      "dashboard_history_meta": "Analytics history: {{days}} days"
+      "dashboard_history_meta": "Analytics history: {{days}} days",
+      "unlimited_members": "Unlimited members, flat price",
+      "scale_savings_title": "Save with Scale",
+      "scale_savings_description": "For {{members}}, Scale is {{scalePrice}} flat vs {{currentPrice}} on {{plan}}, with unlimited members."
     },
     "upgrade": {
       "title": "Upgrade",
@@ -130,8 +134,25 @@
         "business_autopilots": "3,000 autopilot runs per member each month",
         "business_app_calls": "1,500 app calls per member each month",
         "business_storage": "100 GB of attachment storage per member",
-        "business_dashboard": "365 days of analytics history"
-      }
+        "business_dashboard": "365 days of analytics history",
+        "business_secret_scanning": "Comment secret scanning",
+        "scale_everything": "Everything in Business",
+        "scale_members": "Unlimited members, flat price",
+        "scale_autopilots": "{{limit}} autopilot runs / month (shared)",
+        "scale_app_calls": "{{limit}} app calls / month (shared)",
+        "scale_storage": "{{size}} of attachment storage (shared)",
+        "scale_dashboard": "{{days}} days of analytics history",
+        "scale_autopilots_fallback": "Shared monthly autopilot run pool",
+        "scale_app_calls_fallback": "Shared monthly app call pool",
+        "scale_storage_fallback": "Shared workspace attachment storage"
+      },
+      "flat_price_month": "{{price}} / month",
+      "flat_price_year_monthly": "{{price}} / month, billed yearly",
+      "flat_price_year": "{{price}} / year",
+      "total_for_members": "{{members}} · {{price}} / mo total",
+      "total_for_members_year": "{{members}} · {{price}} / yr total",
+      "members_with_pending": "{{members}} + {{pending}}",
+      "flat_members_note": "Unlimited members, flat price"
     },
     "management": {
       "title": "Subscription management",
@@ -265,14 +286,27 @@
       "unresolved": "The previous plan change could not be confirmed. Contact support before changing plans.",
       "check_failed": "Could not check the plan change. Try again.",
       "addon_downgrade_notice": "This month's limit becomes {{limit}} runs after the switch, including runs you bought. {{used}} runs are used this month.",
-      "addon_downgrade_notice_limit_only": "This month's limit becomes {{limit}} runs after the switch, including runs you bought."
+      "addon_downgrade_notice_limit_only": "This month's limit becomes {{limit}} runs after the switch, including runs you bought.",
+      "unlimited_members": "Unlimited members",
+      "immediate_description": "Takes effect immediately.",
+      "credit_description": "Takes effect immediately. The unused difference is credited to your next invoice.",
+      "next_invoice_charge_description": "Takes effect immediately. The difference for the rest of this billing period will be added to your next invoice.",
+      "business_features_retained": "Business settings you already configured keep working; you can still remove from them, but adding needs Business.",
+      "per_seat_resumes": "Billing switches back to per-seat pricing based on current members and pending invitations.",
+      "scale_to_business_note": "All Business features stay active, and billing switches back to per-seat pricing based on current members and pending invitations.",
+      "scale_flat_note": "Includes all Business features with unlimited members and flat pricing.",
+      "next_invoice_adjustment": "Added to next invoice"
     },
     "confirm": {
       "title": "Continue to Stripe Checkout?",
       "description": "Plan: {{plan}}. Billing interval: {{interval}}. Seats: {{count}}. Stripe will re-count seats and show the final amount before payment.",
       "description_members": "Plan: {{plan}}. Billing interval: {{interval}}. Current human members: {{count}}. Stripe will re-count seats and show the final amount before payment.",
       "pending": "Pending invitations take a paid seat too ({{pending}} now).",
-      "held_invite": "One more paid seat is included for the invitation to {{email}}. Once the payment goes through, send it from Billing."
+      "held_invite": "One more paid seat is included for the invitation to {{email}}. Once the payment goes through, send it from Billing.",
+      "description_scale": "Plan: {{plan}}. Billing interval: {{interval}}. Flat workspace price with unlimited members, no per-seat billing.",
+      "estimated_total": "Estimated total for {{members}}: {{price}}.",
+      "scale_cheaper_hint": "For {{members}}, Scale is cheaper ({{scalePrice}} flat vs {{planPrice}}).",
+      "held_invite_scale": "Once the payment goes through, send the invitation to {{email}} from Billing."
     },
     "held_invite": {
       "title": "The workspace is on {{plan}} now",
@@ -316,6 +350,10 @@
       "runtime_member_sharing": {
         "title": "Sharing a runtime with specific members is a Business feature",
         "description": "\"Private\" and \"Public\" stay available on every plan."
+      },
+      "skill_access_members": {
+        "title": "Limiting who can view a skill is a Business feature",
+        "description": "\"Everyone\" stays available on every plan."
       }
     }
   },
@@ -361,7 +399,12 @@
       "keep_free": "Continue on Free",
       "upgrade": "Upgrade to Business",
       "member_title": "This workspace is now on Free",
-      "member_description": "Existing settings keep working. Ask a workspace admin if you need more."
+      "member_description": "Existing settings keep working. Ask a workspace admin if you need more.",
+      "upgrade_to": "Upgrade to {{plan}}",
+      "scale_recommended_title": "Recommended for {{members}}: Scale · {{scalePrice}}",
+      "scale_recommended_body": "Keep all {{members}} with full Business features at a flat price — cheaper than Business ({{businessPrice}}).",
+      "team_prices_summary": "For {{members}}: Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "For {{members}}: Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business trial",
@@ -422,9 +465,32 @@
     "admin_body": "Attachment storage is full ({{used}} / {{limit}}). Existing attachments aren't affected.",
     "admin_body_no_figures": "Attachment storage is full. Existing attachments aren't affected.",
     "business_seats": "Each paid seat adds {{storage}}. Seats nobody uses aren't renewed, so that extra storage ends at renewal.",
-    "pro_seats": "You can also add seats instead: each paid seat adds {{storage}}, and seats nobody uses aren't renewed.",
     "member_body": "Attachment storage is full. Ask an admin for more storage.",
-    "dismiss": "Dismiss"
+    "trial_body_one": "Try Business free for {{count}} day for more storage, with no card.",
+    "trial_body_other": "Try Business free for {{count}} days for more storage, with no card.",
+    "start_trial_one": "Try free for {{count}} day",
+    "start_trial_other": "Try free for {{count}} days",
+    "trial_started_title": "Your Business trial has started",
+    "compare": "Already using {{used}}. This upload needs another {{size}}. Existing files are safe.",
+    "fits": "Enough space",
+    "short": "{{size}} short",
+    "cleaned": "Freed {{freed}}. {{available}} available. {{filename}} ({{size}}) hasn't been uploaded yet.",
+    "unverified": "Couldn’t verify storage. Close this dialog and check your plan again.",
+    "after_upgrade": "Storage after upgrade",
+    "used": "{{size}} used",
+    "available": "{{size}} available",
+    "confirm_fit": "Room for {{filename}} ({{size}}) after upgrading",
+    "insufficient": "Still {{size}} short. Close this dialog to review other options.",
+    "checkout_note": "Confirm the seats and final amount on Stripe before paying. Retry after the upgrade takes effect.",
+    "space_available": "You have enough storage for this file",
+    "trial_started_retry_body": "{{filename}} isn't uploaded yet. You can upload it again now.",
+    "trial_started_body": "Add the file again to upload it.",
+    "trial_started_copy_body": "Create the sub-issue again to copy its attachments.",
+    "retry": "Upload again",
+    "dismiss": "Dismiss",
+    "flat_plan": "Unlimited members",
+    "business_seats_or_scale": "Each paid seat adds {{storage}} (unused seats aren't renewed), or switch to Scale for {{scaleStorage}} shared.",
+    "business_seats_or_scale_priced": "Each paid seat adds {{storage}} ({{seatPrice}}), or switch to Scale for {{scaleStorage}} shared ({{scalePrice}})."
   },
   "autopilot_addon": {
     "title": "Buy more autopilot runs",
@@ -447,5 +513,27 @@
     "not_paid_description": "Nothing was charged and no runs were added.",
     "cancel_title": "Payment cancelled",
     "cancel_description": "Nothing was charged."
+  },
+  "storage_cleanup": {
+    "action": "Free up space",
+    "title": "Free up attachment storage",
+    "description": "Delete old attachments from issues that are done or closed to free space.",
+    "description_usage": "You're using {{used}} of {{limit}}. Delete old attachments from issues that are done or closed to free space.",
+    "options_label": "Delete attachments uploaded before",
+    "option_days": "{{days}} days ago",
+    "estimate_label": "Space to free",
+    "attachments_count_one": "{{count}} attachment",
+    "attachments_count_other": "{{count}} attachments",
+    "issues_count_one": "from {{count}} done or closed issue",
+    "issues_count_other": "from {{count}} done or closed issues",
+    "empty": "Nothing to delete in this range.",
+    "unavailable": "Couldn't work out how much space this frees.",
+    "kept": "Open issues, docs, avatars, and chat files are kept. Deleted attachments can't be recovered.",
+    "cancel": "Cancel",
+    "confirm": "Free {{size}}",
+    "confirm_fallback": "Free up space",
+    "success": "Freed {{size}}",
+    "partial": "Freed {{size}}. Some attachments are left; run the cleanup again to free the rest.",
+    "error": "Couldn't free up space. Try again."
   }
 }

@@ -271,11 +271,9 @@ A status change is not cosmetic — the server enqueues or skips agent work base
 on it. These are the contracts, not advice.
 
 The rules below name fixed built-in status keys, not category-wide behaviors.
-Custom statuses have only lifecycle semantics: unstarted, started, done
-(successful terminal), or closed (cancelled terminal). They do not inherit
-Backlog parking, In Review completion, Blocked failure, or In Progress recovery.
-Use the built-in key when its special behavior is needed. Built-in definitions
-cannot be edited or archived.
+Custom statuses carry lifecycle categories (`unstarted`, `started`, `done`, `closed`);
+non-terminal custom statuses (and `backlog`) can toggle agent parking in **Settings → Issue Statuses**.
+Custom statuses do not inherit In Review, Blocked, or In Progress automation; built-ins cannot be archived.
 
 Archive a custom status only after moving every issue off it, including
 completed/canceled issues. An occupied status returns HTTP 409 with code
@@ -286,9 +284,11 @@ replacement, preserve the lifecycle meaning (`done` to `done`, `closed` to
 Archival does not move issues automatically. Historical issues on previously
 archived statuses remain readable via an explicit status filter.
 
-- **`backlog`** parks an agent-assigned issue: the assignee is set but no task
-  fires. Moving `backlog → todo` (or any non-done/non-cancelled status) enqueues
-  the agent once no earlier stage or `--blocked-by` issue it waits on is open.
+- **Parked statuses** (`backlog` when auto-start is off, or any parked custom status)
+  hold an agent or squad without starting a run (new workspaces default `backlog` to
+  auto-start; existing ones keep it parked unless toggled). Moving out of a parked
+  status into an active status enqueues the assignee once blockers/earlier stages end.
+  Terminal statuses (`done`, `cancelled`, custom `done`/`closed`) never start runs.
 - **`in_progress` / `in_review`** are agent-managed CLI mutations, not automatic
   side effects of a task starting or finishing. The runtime brief asks agents to
   write the state the issue is in whenever their work changes it — not from
@@ -464,7 +464,7 @@ multica issue wakeup create <issue> --until-issue <other-issue-id> --until-issue
 - `wakeup create <issue> --kind at --after 10m --instruction-file ./instruction.md` schedules one run. Alternatively use `--at <RFC3339>`.
 - `wakeup create <issue> --kind every --every 1h --instruction-file ./instruction.md` schedules a repeating check. Or use `--kind cron --cron '0 * * * *' --timezone Asia/Shanghai`.
 - `--max-fires N` (1–1000) caps how many runs a repeating rule starts: every, cron, or `--mode continuous`. A once rule rejects it. Continuous event rules, conditions included, default to 20. The run that reaches the cap is still created, then the rule pauses with `paused_reason=max_fires`. Turning the rule back on clears the pause and restarts the count.
-- `wakeup checkin <issue> <wakeup-id> --note "..."` ends a scheduled check (every or cron) that found nothing worth a reply. Only the running run that rule started may call it, and that run's `[WAKEUP]` block gives the exact command. The note (1–500 characters) is kept on the run and shows in the rule's run history and the issue timeline. The run then ends without a comment. When something changed, needs attention, or the check is done, post a comment instead.
+- `wakeup checkin <issue> <wakeup-id> --note "..."` ends a scheduled check (every or cron) or a user-created continuous raw-event wakeup that found nothing worth a reply. Only the running run that rule started may call it, and that run's `[WAKEUP]` block gives the exact command. Once rules, `--until-*` conditions, system rules, `--on-timeout wake` runs, and runs joined by another wakeup must still post a comment. The note (1–500 characters) is kept on the run and shows in the rule's run history and the issue timeline. The run then ends without a comment. When something needs attention, requires a reply, or the rule's work is done, post a comment instead.
 - `wakeup list <issue>` / `wakeup get <issue> <id>` show the saved configuration, next time and latest run. `wakeup runs <issue> <id>` lists the rule's latest ten runs with their triggers, check-in notes and whether each commented. Only promise that a reminder is arranged after creation succeeds.
 - `wakeup trigger <issue> <id>` queues one run now, as if the rule fired. It is refused on a closed issue, or while the rule is turned off or paused for a loop or burst. `wakeup delete <issue> <id>` removes the rule and its pending inputs and withdraws its runs that have not started.
 - `wakeup update <issue> <id>` uses the same flags as create and replaces the whole configuration, explicitly re-enabling it. Supply all intended fields. Old unclaimed work is withdrawn.
@@ -481,7 +481,7 @@ GitHub tools. A failed run does not imply its business goal is complete.
 Automatic retry chains are not followed by event filters; subscribe to a new run
 if needed. Once the goal is met, disable any continuous configuration. Every
 wakeup runs under ordinary execution and comment delivery rules; the one
-exception is a scheduled check that ends with `wakeup checkin`.
+exception is a wakeup run whose `[WAKEUP]` block offers `wakeup checkin`.
 
 Self-trigger protection excludes the registering run and runs started by the
 same rule when their source identity is available. Your own comments and issue

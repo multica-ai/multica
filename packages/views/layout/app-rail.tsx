@@ -32,6 +32,7 @@ import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
+import type { ShortcutActionId } from "@multica/core/shortcuts";
 import {
   RAIL_SPACES,
   useCurrentWorkspace,
@@ -52,12 +53,14 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useAppForeground } from "../common/use-app-foreground";
 import { useRowMenu } from "../common/point-menu";
+import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useT } from "../i18n";
 import { AppLink, useIntentNavigate, useNavigation } from "../navigation";
 import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
+import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
@@ -116,10 +119,12 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
   return badges;
 }
 
-function RailBadgeMark({ badge }: { badge?: RailBadge }) {
+function RailBadgeMark({ badge, compact }: { badge?: RailBadge; compact?: boolean }) {
   const reduceMotion = useReducedMotion();
   // The ring cuts the badge out of whatever the item is painted with.
-  const ring = "ring-2 ring-app-shell group-aria-[current=page]:ring-sidebar-accent";
+  const ring = compact
+    ? "ring-[1.5px] ring-app-shell group-aria-[current=page]:ring-sidebar-accent"
+    : "ring-2 ring-app-shell group-aria-[current=page]:ring-sidebar-accent";
   return (
     <AnimatePresence initial={false}>
       {badge?.kind === "dot" && (
@@ -138,7 +143,9 @@ function RailBadgeMark({ badge }: { badge?: RailBadge }) {
             transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
           }}
           className={cn(
-            "absolute top-1 right-3 size-2 rounded-full bg-warning",
+            compact
+              ? "absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning"
+              : "absolute top-1 right-3 size-2 rounded-full bg-warning",
             ring,
           )}
         />
@@ -157,13 +164,19 @@ function RailBadgeMark({ badge }: { badge?: RailBadge }) {
             scale: reduceMotion ? 1 : 0.6,
             transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
           }}
-          className="pointer-events-none absolute top-0 right-1 flex"
+          className={cn(
+            "pointer-events-none absolute flex",
+            compact ? "-top-1 -right-1" : "top-0 right-1",
+          )}
         >
           <CappedNumberFlow
             value={badge.value}
             animated={!reduceMotion}
             className={cn(
-              "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
+              "flex items-center justify-center rounded-full leading-none font-medium tabular-nums",
+              compact
+                ? "h-3.5 min-w-3.5 px-[3.5px] text-[9px]"
+                : "h-4 min-w-4 px-1 text-[10px]",
               ring,
               badge.tone === "brand" ? "bg-brand text-brand-foreground" : "bg-foreground text-background",
             )}
@@ -220,16 +233,20 @@ function RailSpaceLink({
   icon: Icon,
   label,
   fullLabel,
+  shortcutAction,
   active,
   badge,
+  showLabel,
 }: {
   space: RailSpaceId;
   href: string;
   icon: IconComponent;
   label: string;
   fullLabel: string;
+  shortcutAction?: ShortcutActionId;
   active: boolean;
   badge?: RailBadge;
+  showLabel: boolean;
 }) {
   const peekHandlers = usePeekHandlers(space, true);
   // Desktop only: in a browser the link keeps the browser's own link menu.
@@ -244,11 +261,18 @@ function RailSpaceLink({
       aria-current={active ? "page" : undefined}
       onContextMenu={openInNewTab ? rowMenu.openAtPointer : undefined}
       {...peekHandlers}
-      className="group relative flex size-12 flex-col items-center justify-center gap-1 rounded-rail-item text-rail-item transition-colors outline-none hover:bg-rail-item-hover hover:text-rail-item-active-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring aria-[current=page]:bg-rail-item-active aria-[current=page]:font-medium aria-[current=page]:text-rail-item-active-foreground"
+      className={cn(
+        "group relative flex items-center justify-center rounded-rail-item text-rail-item transition-colors outline-none hover:bg-rail-item-hover hover:text-rail-item-active-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring aria-[current=page]:bg-rail-item-active aria-[current=page]:font-medium aria-[current=page]:text-rail-item-active-foreground",
+        showLabel ? "size-12 flex-col gap-1" : "size-8",
+      )}
     >
-      <Icon className="size-5" />
-      <span className="max-w-full truncate px-0.5 text-micro leading-[14px]">{label}</span>
-      <RailBadgeMark badge={badge} />
+      <Icon className={showLabel ? "size-5" : "size-4"} />
+      {showLabel ? (
+        <span className="max-w-full truncate px-0.5 text-micro leading-[14px]">{label}</span>
+      ) : (
+        <span className="sr-only">{fullLabel}</span>
+      )}
+      <RailBadgeMark badge={badge} compact={!showLabel} />
     </AppLink>
   );
   // The menu portals out of the sortable item, but its React events still
@@ -258,9 +282,10 @@ function RailSpaceLink({
       <RailSpaceMenu space={space} href={href} title={fullLabel} state={rowMenu} />
     </span>
   );
-  // A label the same as the full name still needs the tooltip whenever a
-  // locale's text doesn't fit the 48px item.
-  if (label === fullLabel) {
+  // Icon-only rail items disclose their full name (and any bound shortcut)
+  // immediately on hover/focus. Labeled items (mobile/compact sheet) only need
+  // a standard-delay tooltip when truncated or abbreviated.
+  if (showLabel && label === fullLabel) {
     return (
       <>
         <TruncatedTooltip content={fullLabel} side="right">
@@ -272,7 +297,12 @@ function RailSpaceLink({
   }
   return (
     <>
-      <TooltipHint label={fullLabel} side="right">
+      <TooltipHint
+        label={fullLabel}
+        shortcut={!showLabel && shortcutAction ? <ActionShortcutKeycaps action={shortcutAction} /> : undefined}
+        side="right"
+        delay={showLabel ? undefined : 0}
+      >
         {link}
       </TooltipHint>
       {menu}
@@ -368,7 +398,7 @@ function SortableRailItem({ id, children }: { id: RailSpaceId; children: React.R
       ref={setNodeRef}
       data-rail-item={id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("relative rounded-xl", isDragging && "z-10 bg-app-shell shadow-menu")}
+      className={cn("relative rounded-rail-item", isDragging && "z-10 bg-app-shell shadow-menu")}
       {...listeners}
     >
       {children}
@@ -387,10 +417,13 @@ const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncesto
 export function AppRail({
   topSlot,
   footerSlot,
+  showLabels = false,
   className,
 }: {
   topSlot?: React.ReactNode;
   footerSlot?: React.ReactNode;
+  /** Show text labels beneath space icons (kept on touch/compact sheets where hover tooltips are unavailable). */
+  showLabels?: boolean;
   className?: string;
 }) {
   const { t } = useT("layout");
@@ -421,7 +454,10 @@ export function AppRail({
     [order, releaseClickGuard, setOrder],
   );
 
-  const items: Record<RailSpaceId, { href: string; icon: IconComponent; label: string; fullLabel: string }> = {
+  const items: Record<
+    RailSpaceId,
+    { href: string; icon: IconComponent; label: string; fullLabel: string; shortcutAction?: ShortcutActionId }
+  > = {
     work: {
       href: p.issues(),
       icon: routeIconForPath(p.issues()),
@@ -445,34 +481,47 @@ export function AppRail({
       icon: routeIconForPath(p.chat()),
       label: t(($) => $.rail.chat),
       fullLabel: t(($) => $.nav.chat),
+      shortcutAction: "goChat",
     },
     autopilots: {
       href: p.autopilots(),
       icon: routeIconForPath(p.autopilots()),
       label: t(($) => $.rail.autopilots),
       fullLabel: t(($) => $.nav.autopilots),
+      shortcutAction: "goAutopilots",
     },
   };
 
-  // The 34px workspace tile is centred on the card's 48px header band, so it
+  // The 28px workspace tile is centred on the card's 48px header band, so it
   // shares a centre line with the column and page titles: the card starts
-  // 8px down, plus (48 - 34) / 2. Desktop's card starts below its title bar,
-  // so it passes its own top inset with the same 7px.
+  // 8px down, plus (48 - 28) / 2 = 18px. Desktop's card starts below its title
+  // bar, so it passes its own top inset of 10px.
   return (
     <nav
       aria-label={t(($) => $.rail.label)}
       data-slot="app-rail"
       data-mc="app-rail"
       className={cn(
-        "no-scrollbar flex h-full w-14 shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[15px] pb-2.5",
+        "no-scrollbar flex h-full shrink-0 flex-col items-center overflow-y-auto overflow-x-hidden pt-[18px] pb-2.5",
+        showLabels ? "w-14" : "w-12",
         className,
       )}
     >
       {topSlot}
       <RailWorkspaces />
-      <div className="my-2 flex flex-col items-center gap-1">
-        {!guest && <NewIssueButton className={RAIL_ICON_BUTTON_CLASS} tooltipSide="right" />}
-        <SearchButton className={RAIL_ICON_BUTTON_CLASS} tooltipSide="right" />
+      <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
+        {!guest && (
+          <NewIssueButton
+            className={RAIL_ICON_BUTTON_CLASS}
+            tooltipSide="right"
+            tooltipDelay={showLabels ? undefined : 0}
+          />
+        )}
+        <SearchButton
+          className={RAIL_ICON_BUTTON_CLASS}
+          tooltipSide="right"
+          tooltipDelay={showLabels ? undefined : 0}
+        />
       </div>
       {!guest && (
         <DndContext
@@ -484,7 +533,7 @@ export function AppRail({
           onDragCancel={releaseClickGuard}
         >
           <SortableContext items={order} strategy={verticalListSortingStrategy}>
-            <ul className="flex flex-col items-center gap-0.5">
+            <ul className={cn("flex flex-col items-center", showLabels ? "gap-0.5" : "gap-1.5")}>
               {order.map((id) => (
                 <SortableRailItem key={id} id={id}>
                   <RailSpaceLink
@@ -493,6 +542,7 @@ export function AppRail({
                     href={id === "work" ? workHref : (shell?.spaceHref(id, items[id].href) ?? items[id].href)}
                     active={space === id}
                     badge={badges[id]}
+                    showLabel={showLabels}
                   />
                 </SortableRailItem>
               ))}
@@ -502,8 +552,19 @@ export function AppRail({
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
         {footerSlot}
+        {!guest && wsId && (
+          <RuntimeQuotaStatus
+            wsId={wsId}
+            tooltipDelay={showLabels ? undefined : 0}
+          />
+        )}
         <HelpLauncher />
-        <TooltipHint label={t(($) => $.nav.settings)} side="right">
+        <TooltipHint
+          label={t(($) => $.nav.settings)}
+          shortcut={<ActionShortcutKeycaps action="goSettings" />}
+          side="right"
+          delay={showLabels ? undefined : 0}
+        >
           <AppLink
             href={shell?.spaceHref("settings", p.settings()) ?? p.settings()}
             aria-label={t(($) => $.nav.settings)}

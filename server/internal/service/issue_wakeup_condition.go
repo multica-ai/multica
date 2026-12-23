@@ -291,7 +291,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			switch c.Event {
 			case "merged":
 				if state == "merged" {
-					keys = append(keys, fmt.Sprintf("%d", number))
+					keys = append(keys, fmt.Sprintf("%d", number), "gh:"+id)
 					prs = append(prs, map[string]any{"number": number, "state": state})
 				}
 			case "checks_finished":
@@ -304,7 +304,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					continue
 				}
 				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
-					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
+					result := "@" + head + ":" + finishedChecksKey(checks, checkCount)
+					keys = append(keys, fmt.Sprintf("%d%s", number, result), "gh:"+id+result)
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			case "conflicts":
@@ -550,9 +551,8 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }
 
-// prConditionKeys counts the per-PR keys of a linked-PR fingerprint. Checks
-// and merged keys carry only the PR number, so two satisfying PRs from
-// different repositories can share a key; the count keeps both.
+// prConditionKeys counts fingerprint keys. Legacy GitHub keys can repeat
+// across repositories and are retained for older evaluators.
 func prConditionKeys(fingerprint string) map[string]int {
 	keys := map[string]int{}
 	if rest, ok := strings.CutPrefix(fingerprint, "pr:"); ok && rest != "" {
@@ -564,15 +564,25 @@ func prConditionKeys(fingerprint string) map[string]int {
 }
 
 // conditionNewlyMet reports whether a satisfied predicate is news to the rule.
-// A linked-PR fingerprint holds one key per satisfying PR, and only a key that
-// occurs more often than the rule has seen is news: one PR leaving the set
-// (resolved, closed, unlinked) must not wake the agent again for the others.
+// For linked PRs, only an increase in a key's count is news. Removing one
+// PR must not wake the agent again for the others.
 func conditionNewlyMet(previous, current string) bool {
 	if !strings.HasPrefix(current, "pr:") {
 		return current != previous
 	}
 	seen := prConditionKeys(previous)
+	// A legacy snapshot has no GitHub IDs to compare on the first tick.
+	hasGitHubIDs := false
+	for key := range seen {
+		if strings.HasPrefix(key, "gh:") {
+			hasGitHubIDs = true
+			break
+		}
+	}
 	for key, n := range prConditionKeys(current) {
+		if !hasGitHubIDs && strings.HasPrefix(key, "gh:") {
+			continue
+		}
 		if n > seen[key] {
 			return true
 		}
@@ -624,15 +634,16 @@ func saveConditionDiagnostic(ctx context.Context, q *db.Queries, w db.IssueWakeu
 // covers the done and closed status categories; Cancelled is closed without
 // finishing.
 type subIssue struct {
-	ID        pgtype.UUID
-	Stage     pgtype.Int4
-	Closed    bool
-	Cancelled bool
-	Backlog   bool
+	ID          pgtype.UUID
+	Stage       pgtype.Int4
+	Closed      bool
+	Cancelled   bool
+	Parked      bool
+	HasAssignee bool
 }
 
 func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, workspace pgtype.UUID) ([]subIssue, error) {
-	rows, err := tx.Query(ctx, "SELECT id,status,stage FROM issue WHERE parent_issue_id=$1 AND workspace_id=$2 ORDER BY id", parent, workspace)
+	rows, err := tx.Query(ctx, "SELECT id,status,stage,assignee_id FROM issue WHERE parent_issue_id=$1 AND workspace_id=$2 ORDER BY id", parent, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -641,10 +652,12 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 	for rows.Next() {
 		var ch subIssue
 		var status string
-		if err = rows.Scan(&ch.ID, &status, &ch.Stage); err != nil {
+		var assigneeID pgtype.UUID
+		if err = rows.Scan(&ch.ID, &status, &ch.Stage, &assigneeID); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		ch.HasAssignee = assigneeID.Valid
 		children = append(children, ch)
 		statuses = append(statuses, status)
 	}
@@ -653,6 +666,7 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 		return nil, err
 	}
 	categories := map[string]string{}
+	parkedCache := map[string]bool{}
 	for i, status := range statuses {
 		category, ok := categories[status]
 		if !ok {
@@ -661,7 +675,14 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 			}
 			categories[status] = category
 		}
-		children[i].Backlog = statuses[i] == "backlog"
+		parked, pOK := parkedCache[status]
+		if !pOK {
+			if parked, err = issuestatus.IsParkedWithError(ctx, q, workspace, status); err != nil {
+				return nil, err
+			}
+			parkedCache[status] = parked
+		}
+		children[i].Parked = parked
 		children[i].Closed = category == "done" || category == "closed"
 		children[i].Cancelled = category == "closed"
 	}
@@ -773,7 +794,7 @@ func recordConditionMet(ctx context.Context, q *db.Queries, w db.IssueWakeup, ob
 
 func stageNeedsPromotion(children []subIssue, stage int32) bool {
 	for _, ch := range children {
-		if ch.Stage.Valid && ch.Stage.Int32 == stage && ch.Backlog && !ch.Closed {
+		if ch.Stage.Valid && ch.Stage.Int32 == stage && !ch.Closed && (ch.Parked || !ch.HasAssignee) {
 			return true
 		}
 	}

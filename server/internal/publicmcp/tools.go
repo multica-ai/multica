@@ -183,13 +183,14 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolListDocs,
-				"description": "List workspace and personal docs and folders.",
+				"description": "List workspace and personal docs and folders. A long list comes back in pages: when next_offset is present, call again with it as offset and the same scope for the rest; docs added or removed in between can be skipped or repeated.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"workspace": wsProp,
 						"scope":     strProp("Visibility filter: all (default), workspace, or private."),
+						"offset":    intProp("next_offset from a previous list_docs call, to list the rest of the docs."),
 					},
 				},
 			},
@@ -263,6 +264,7 @@ func init() {
 						"parent_issue_id": strProp("Optional parent issue UUID."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
 						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),
+						"start_date":      strProp("Optional start date in YYYY-MM-DD format."),
 						"due_date":        strProp("Optional due date in YYYY-MM-DD format."),
 					},
 					"required": []string{"title"},
@@ -274,7 +276,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolUpdateIssue,
-				"description": "Update an existing issue's fields (status, assignee, title, priority, project, description) or apply targeted find-and-replace description_edits.",
+				"description": "Update an existing issue's fields (status, assignee, title, priority, project, start date, due date, description) or apply targeted find-and-replace description_edits.",
 				"annotations": writeAnnotations(true),
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -288,6 +290,8 @@ func init() {
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
 						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
 						"assignee_id":               strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads. Pass empty string to unassign."),
+						"due_date":                  map[string]any{"type": []string{"string", "null"}, "description": "Due date in YYYY-MM-DD format (pass empty string or null to clear)."},
+						"start_date":                map[string]any{"type": []string{"string", "null"}, "description": "Start date in YYYY-MM-DD format (pass empty string or null to clear)."},
 						"description":               strProp("Full replacement Markdown description (prefer description_edits for partial edits)."),
 						"description_base_revision": intProp("description_revision read from get_issue when replacing description."),
 						"description_edits":         textEditsProp("Targeted find-and-replace edits to apply to the description safely during concurrent editing."),
@@ -351,8 +355,8 @@ func init() {
 						"workspace":     wsProp,
 						"doc_id":        strProp("Doc UUID."),
 						"edits":         textEditsProp("Find-and-replace edits to apply safely to the current doc content."),
-						"title":         strProp("Updated title (used with base_revision)."),
-						"content":       strProp("Full replacement Markdown content (requires base_revision from get_doc)."),
+						"title":         strProp("Updated title (used with base_revision; cannot be combined with edits)."),
+						"content":       strProp("Full replacement Markdown content (requires base_revision from get_doc; cannot be combined with edits)."),
 						"base_revision": intProp("Current revision from get_doc; required when updating title/content without edits."),
 						"message":       strProp("Optional version history message explaining the edit."),
 					},

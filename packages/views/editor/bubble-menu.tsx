@@ -642,7 +642,7 @@ function EditorBubbleMenu({
         key={mode}
         className={
           modeChanged && !reduceMotion
-            ? "animate-in fade-in duration-[120ms] ease-ui-out motion-reduce:animate-none"
+            ? "animate-in fade-in duration-150 ease-ui-out motion-reduce:animate-none"
             : undefined
         }
       >

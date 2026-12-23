@@ -49,6 +49,7 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { V1AutomationTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionBatchBar,
   CollectionList,
@@ -563,6 +564,7 @@ export function WorkspaceWakeups() {
         }
         tools={
           <>
+            <V1AutomationTabs />
             <DropdownMenu>
               <DropdownMenuTrigger
                 disabled={batch.isPending}

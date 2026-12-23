@@ -47,6 +47,8 @@ Le mode **Exécution seule** exige que le runtime soit disponible au moment du d
 
 L'éditeur de planification vous permet de choisir l'heure d'exécution, les jours de répétition, la plage horaire et le fuseau horaire, et affiche un aperçu des prochaines exécutions. Une automatisation peut avoir plusieurs planifications ; pour modifier, activer ou désactiver un déclencheur individuel, cliquez sur le bouton de modification de sa ligne dans **Déclencheurs**, ou utilisez la commande CLI `autopilot trigger-update` — voir [Utiliser le CLI](/cli) pour les paramètres.
 
+Si vous modifiez l’expression cron ou le fuseau horaire effectif, le nouvel horaire ne s’applique qu’aux échéances à venir. Par exemple, si à 10 h vous avancez une exécution quotidienne de 11 h à 9 h, la prochaine exécution est prévue demain à 9 h. Renommer le déclencheur ne change rien au rattrapage. Le planificateur peut toujours réessayer un déclenchement déjà pris en charge.
+
 Lorsque vous avez besoin de règles plus complexes, modifiez directement le cron standard à 5 champs :
 
 ```text
@@ -62,6 +64,8 @@ Par exemple :
 | `0 3 * * *` | `UTC` | Tous les jours à 3 h 00 |
 
 Le cron n'a pas de champ pour les secondes, et les fuseaux horaires utilisent des noms IANA comme `Asia/Shanghai`. Avant d'enregistrer, comparez le résultat avec les horaires « Prochaines exécutions » affichés sur la page.
+
+L’aperçu affiche les horaires prévus. Si le serveur définit une durée positive pour [`MULTICA_AUTOPILOT_SCHEDULE_JITTER`](/environment-variables), chaque déclencheur dont le champ des minutes inclut `0` ou `30` reçoit un décalage fixe. Avec `4m`, par exemple, le même décalage de moins de quatre minutes s’applique à chaque occurrence de `*/15 * * * *`, y compris à la 15ᵉ et à la 45ᵉ minute. Par défaut, la valeur est `0` (désactivé).
 
 <Callout type="info">
 **Multica Cloud** : les exécutions lancées par les planifications et les webhooks comptent dans les exécutions d'automatisation mensuelles de l'espace de travail, réinitialisées au début de chaque mois UTC. **Exécuter maintenant** cliqué par un membre ne compte pas. Au-delà de la limite, les exécutions planifiées sont ignorées jusqu'à ce que des exécutions soient de nouveau disponibles ; l'automatisation n'est pas mise en pause. Voir [Forfaits et facturation](/billing#autopilot-runs).
@@ -151,10 +155,12 @@ Pour déboguer un expéditeur, comparez les réponses de Multica à ce tableau :
 | 401 | `rejected` | Le déclencheur a un secret de signature configuré, mais la requête n'a pas de signature ou la signature ne correspond pas. |
 | 404 | Message d'erreur | Le jeton de l'URL est invalide ou a été renouvelé. |
 | 413 | Message d'erreur | Le corps dépasse 256 Kio. |
-| 429 | Message d'erreur | Trop de requêtes ; réessayez plus tard en respectant l'en-tête de réponse `Retry-After`. |
+| 429 | Message d'erreur | Trop de requêtes : l'IP de l'expéditeur a atteint la limite de sécurité, ou la file de ce déclencheur est pleine (voir ci-dessous). Réessayez en respectant l'en-tête de réponse `Retry-After`. |
 | 500 | Message d'erreur | Erreur interne de Multica ; l'expéditeur peut réessayer plus tard. |
 
 Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment. Sur Multica Cloud, une livraison reçue après que l'espace de travail a épuisé ses exécutions d'automatisation mensuelles renvoie aussi 200 `ignored`, avec le `reason_code` `quota_exceeded`, et ne crée aucune exécution.
+
+Chaque déclencheur webhook exécute au plus 60 livraisons par minute, par rafales de 60 au maximum. Les livraisons au-delà de ce rythme sont tout de même acceptées et attendent dans la file du déclencheur ; leurs exécutions démarrent donc plus tard. Si l'automatisation est en pause ou archivée, ou si le déclencheur est désactivé, quand vient le tour d'une livraison en file, celle-ci est enregistrée comme ignorée et ne s'exécute jamais. Dès que la file contient 5 minutes de livraisons, les nouvelles requêtes vers ce déclencheur renvoient 429 sans être mises en file. Les expéditeurs qui ne réessaient pas automatiquement, comme GitHub, doivent renvoyer ces livraisons.
 
 Ordre de déduction de l'événement et de l'action :
 

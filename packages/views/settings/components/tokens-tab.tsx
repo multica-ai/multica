@@ -42,7 +42,13 @@ import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
 import { PanelDisclosure } from "../../layout/panel-nav";
-import { SettingsSection, SettingsTab } from "./settings-layout";
+import {
+  SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
+  SettingsTab,
+} from "./settings-layout";
 
 const EXPIRY_KEYS = ["30", "90", "365", "never"] as const;
 
@@ -312,7 +318,7 @@ function TokenRow({
   );
 }
 
-export function TokensTab() {
+export function TokensTab({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const reduceMotion = useReducedMotion();
@@ -448,28 +454,13 @@ export function TokensTab() {
     }
   };
 
-  return (
-    <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
-      <SettingsSection description={t(($) => $.tokens.security_note)}>
-        <Collapsible>
-          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1.5 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <ChevronRight
-              aria-hidden="true"
-              className="size-3.5 shrink-0 transition-transform duration-[180ms] ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
-            />
-            <span>{t(($) => $.tokens.usage_help)}</span>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <p className="pb-1 pl-5 text-caption text-muted-foreground">
-              {t(($) => $.tokens.description)}
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-
-        <Card>
-          <CardContent className="space-y-3">
+  const content = (
+    <div className="space-y-4">
+      <SettingsSection description={t(($) => $.tokens.security_note)} anchor="tokens">
+        <Card className="py-0 shadow-surface">
+          <CardContent className="space-y-2.5 px-4 py-3.5">
             <form
-              className="grid gap-3 sm:grid-cols-[1fr_120px_auto]"
+              className="grid gap-2.5 sm:grid-cols-[1fr_120px_auto]"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleCreateToken();
@@ -502,27 +493,38 @@ export function TokensTab() {
                   ))}
                 </SelectContent>
               </Select>
-              <Button type="submit" disabled={tokenCreating || !tokenName.trim()}>
+              <Button type="submit" size="sm" className="h-8" disabled={tokenCreating || !tokenName.trim()}>
                 {tokenCreating ? t(($) => $.tokens.creating) : t(($) => $.tokens.create)}
               </Button>
             </form>
+            <Collapsible>
+              <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+                />
+                <span>{t(($) => $.tokens.usage_help)}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <p className="pt-1.5 pl-4 text-caption text-muted-foreground">
+                  {t(($) => $.tokens.description)}
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
           </CardContent>
         </Card>
 
         {tokensLoading ? (
-          <div className="space-y-2">
+          <SettingsSkeleton label={t(($) => $.tokens.title)}>
             {Array.from({ length: 2 }).map((_, i) => (
-              <Card key={i}>
-                <CardContent className="flex items-center gap-3">
-                  <div className="flex-1 space-y-1.5">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="h-3 w-48" />
-                  </div>
-                  <Skeleton className="h-8 w-8 rounded-xs" />
-                </CardContent>
-              </Card>
+              <SettingsSkeletonRow
+                key={i}
+                title={<Skeleton className="h-3.5 w-32 rounded-full" />}
+                description={<Skeleton className="h-2.5 w-48 rounded-full" />}
+                control={<SettingsSkeletonControl kind="button" className="w-16" />}
+              />
             ))}
-          </div>
+          </SettingsSkeleton>
         ) : tokens.length === 0 ? (
           <Card>
             <CardContent>
@@ -584,6 +586,14 @@ export function TokensTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <SettingsTab title={t(($) => $.tokens.title)} description={t(($) => $.tokens.purpose)} scope="account">
+      {content}
     </SettingsTab>
   );
 }

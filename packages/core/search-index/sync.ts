@@ -12,8 +12,11 @@ import {
   SearchIndexEngine,
   toSearchIssueResult,
   toSearchProjectResult,
+  withIssuePrefix,
   type IssueSearchParams,
   type ProjectSearchParams,
+  type SearchIssuesLiteResponse,
+  type SearchProjectsLiteResponse,
 } from "./engine";
 import { SEARCH_INDEX_SCHEMA_VERSION, emptyIndexMeta, type IndexMeta, type IndexStore } from "./store";
 
@@ -133,6 +136,12 @@ export class WorkspaceIndex {
    */
   private declinedUntil: number | null = null;
   private failures = 0;
+  /**
+   * Set when a 410 dropped the copy, cleared by the next catch-up that
+   * succeeds. Another 410 before then means the server expires even a fresh
+   * copy, and downloading the workspace again at once would repeat endlessly.
+   */
+  private rebuiltAfterExpiry = false;
   private running: Promise<void> | null = null;
   private rerun = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -209,7 +218,7 @@ export class WorkspaceIndex {
       // Deleted between the scan and the read; the next search drops it too.
       if (!issue) continue;
       const comment = hit.snippetCommentId ? (comments.get(hit.snippetCommentId) ?? null) : null;
-      results.push(toSearchIssueResult(issue, hit, params.q, comment));
+      results.push(toSearchIssueResult(withIssuePrefix(issue, params.issue_prefix), hit, params.q, comment));
     }
     return { issues: results };
   }
@@ -224,6 +233,25 @@ export class WorkspaceIndex {
       if (project) results.push(toSearchProjectResult(project, hit, params.q));
     }
     return { projects: results };
+  }
+
+  /** RAM-only title/identifier search with zero IndexedDB reads (MUL-11685). */
+  searchIssuesLite(params: IssueSearchParams): SearchIssuesLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { issues: this.engine.searchIssuesLite(params) };
+  }
+
+  /** RAM-only project title search with zero IndexedDB reads (MUL-11685). */
+  searchProjectsLite(params: ProjectSearchParams): SearchProjectsLiteResponse | null {
+    if (!this.isServing()) return null;
+    return { projects: this.engine.searchProjectsLite(params) };
+  }
+
+  /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
+  async getIssue(id: string, issuePrefix?: string): Promise<SearchIndexIssue | null> {
+    if (!this.isServing()) return null;
+    const issue = (await this.store.getIssues([id])).get(id);
+    return issue ? withIssuePrefix(issue, issuePrefix) : null;
   }
 
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */
@@ -282,6 +310,7 @@ export class WorkspaceIndex {
       await this.catchUp(meta);
       this.lastSyncOkAt = this.options.now();
       this.failures = 0;
+      this.rebuiltAfterExpiry = false;
       this.options.onChange?.();
     } catch (err) {
       const code = declineCode(err);
@@ -407,17 +436,20 @@ export class WorkspaceIndex {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
     const status = err instanceof IndexFetchError ? err.status : undefined;
-    if (status === 410) {
-      // Retention pruning passed our snapshot: rebuild from a fresh manifest.
+    if (status === 410 && !this.rebuiltAfterExpiry) {
+      // The server expired our cursor (retention pruning passed it, access
+      // changed, or the database was restored): rebuild from a fresh manifest.
+      this.rebuiltAfterExpiry = true;
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("loading");
       this.scheduleRetry(0);
       return;
     }
-    if (status === 403 || status === 404) {
+    if (status === 403 || status === 404 || status === 410) {
       // Membership was lost, the workspace is gone, or the server turned the
-      // index off. Keep nothing on disk; try again much later.
+      // index off; or it expired the copy just rebuilt too. Keep nothing on
+      // disk; try again much later.
       await this.store.reset(emptyIndexMeta()).catch(() => undefined);
       this.forgetLoaded();
       this.setState("unavailable");

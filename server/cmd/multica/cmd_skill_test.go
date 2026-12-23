@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -216,18 +218,32 @@ var skillSourceErrorCases = []struct {
 	},
 }
 
-func newSkillSourceErrorServer(t *testing.T, wantPath string, status int, body string) *httptest.Server {
+func newSkillSourceErrorServer(t *testing.T, wantPath string, status int, body string) (*httptest.Server, func() string) {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var requestID atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != wantPath {
-			t.Fatalf("path = %q, want %q", r.URL.Path, wantPath)
+			t.Errorf("path = %q, want %q", r.URL.Path, wantPath)
+			return
 		}
+		requestID.Store(r.Header.Get("X-Request-ID"))
 		if strings.HasPrefix(body, "{") {
 			w.Header().Set("Content-Type", "application/json")
 		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
+	return srv, func() string {
+		t.Helper()
+		if status < 500 || status >= 600 {
+			return ""
+		}
+		id, _ := requestID.Load().(string)
+		if id == "" {
+			t.Fatal("expected a request with X-Request-ID")
+		}
+		return fmt.Sprintf(" (HTTP %d, request_id=%s)", status, id)
+	}
 }
 
 func setEnglishLocale(t *testing.T) {
@@ -244,7 +260,7 @@ func TestRunSkillImportSurfacesSourceFetchErrors(t *testing.T) {
 			setEnglishLocale(t)
 			t.Setenv("MULTICA_TOKEN", "test-token")
 			t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
-			srv := newSkillSourceErrorServer(t, "/api/skills/import", tc.status, tc.body)
+			srv, wantSuffix := newSkillSourceErrorServer(t, "/api/skills/import", tc.status, tc.body)
 			defer srv.Close()
 			t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
@@ -254,7 +270,7 @@ func TestRunSkillImportSurfacesSourceFetchErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected import to fail")
 			}
-			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill import failed: ")
+			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill import failed: ") + wantSuffix()
 			if got := cli.FormatError(err, false); got != want {
 				t.Errorf("FormatError = %q, want %q", got, want)
 			}
@@ -269,7 +285,7 @@ func TestRunSkillRefreshSurfacesSourceFetchErrors(t *testing.T) {
 			setEnglishLocale(t)
 			t.Setenv("MULTICA_TOKEN", "test-token")
 			t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
-			srv := newSkillSourceErrorServer(t, "/api/skills/skill-123/refresh", tc.status, tc.body)
+			srv, wantSuffix := newSkillSourceErrorServer(t, "/api/skills/skill-123/refresh", tc.status, tc.body)
 			defer srv.Close()
 			t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
@@ -282,7 +298,7 @@ func TestRunSkillRefreshSurfacesSourceFetchErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected refresh to fail")
 			}
-			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill refresh failed: ")
+			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill refresh failed: ") + wantSuffix()
 			if got := cli.FormatError(err, false); got != want {
 				t.Errorf("FormatError = %q, want %q", got, want)
 			}
@@ -340,6 +356,8 @@ func newSkillCreateTestCmd() *cobra.Command {
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
 	cmd.Flags().String("config", "", "")
+	cmd.Flags().String("visibility", "", "")
+	cmd.Flags().StringSlice("visible-to", nil, "")
 	cmd.Flags().String("output", "json", "")
 	return cmd
 }
@@ -356,6 +374,8 @@ func newSkillUpdateTestCmd() *cobra.Command {
 	cmd.Flags().String("content-file", "", "")
 	cmd.Flags().String("config", "", "")
 	cmd.Flags().Int64("base-revision", 0, "")
+	cmd.Flags().String("visibility", "", "")
+	cmd.Flags().StringSlice("visible-to", nil, "")
 	cmd.Flags().String("output", "json", "")
 	return cmd
 }
@@ -999,5 +1019,63 @@ func TestSkillWritesExplainRevisionConflict(t *testing.T) {
 	wantGuidance(t, runSkillFilesDelete(del, []string{"skill-123", "file-1"}))
 	if gotPath != "/api/skills/skill-123/files/file-1" || gotQuery != "base_revision=3" {
 		t.Fatalf("delete request: path=%q query=%q", gotPath, gotQuery)
+	}
+}
+
+func TestRunSkillVisibilityFlags(t *testing.T) {
+	var body map[string]any
+	srv := newSkillBodyCaptureServer(t, http.MethodPost, "/api/skills", &body)
+	defer srv.Close()
+	setSkillServerEnv(t, srv.URL)
+
+	cmd := newSkillCreateTestCmd()
+	_ = cmd.Flags().Set("name", "skill-name")
+	_ = cmd.Flags().Set("visibility", "members")
+	_ = cmd.Flags().Set("visible-to", "u1,u2")
+	_ = cmd.Flags().Set("visible-to", "u3")
+	if _, err := captureStdout(t, func() error { return runSkillCreate(cmd, nil) }); err != nil {
+		t.Fatalf("runSkillCreate: %v", err)
+	}
+	if body["visibility"] != "members" {
+		t.Fatalf("visibility = %v, want members", body["visibility"])
+	}
+	if got, _ := json.Marshal(body["visible_to"]); string(got) != `["u1","u2","u3"]` {
+		t.Fatalf("visible_to = %s", got)
+	}
+
+	body = nil
+	cmd = newSkillCreateTestCmd()
+	_ = cmd.Flags().Set("name", "skill-name")
+	if _, err := captureStdout(t, func() error { return runSkillCreate(cmd, nil) }); err != nil {
+		t.Fatalf("runSkillCreate without visibility: %v", err)
+	}
+	if _, sent := body["visibility"]; sent {
+		t.Fatalf("visibility must be omitted when unset, body: %v", body)
+	}
+
+	cmd = newSkillCreateTestCmd()
+	_ = cmd.Flags().Set("name", "skill-name")
+	_ = cmd.Flags().Set("visibility", "private")
+	if err := runSkillCreate(cmd, nil); err == nil || !strings.Contains(err.Error(), "--visibility") {
+		t.Fatalf("invalid visibility err = %v", err)
+	}
+}
+
+func TestRunSkillUpdateSendsVisibleToAlone(t *testing.T) {
+	var body map[string]any
+	srv := newSkillBodyCaptureServer(t, http.MethodPut, "/api/skills/skill-123", &body)
+	defer srv.Close()
+	setSkillServerEnv(t, srv.URL)
+
+	cmd := newSkillUpdateTestCmd()
+	_ = cmd.Flags().Set("visible-to", "u1")
+	if _, err := captureStdout(t, func() error { return runSkillUpdate(cmd, []string{"skill-123"}) }); err != nil {
+		t.Fatalf("runSkillUpdate: %v", err)
+	}
+	if _, sent := body["visibility"]; sent {
+		t.Fatalf("visibility must be omitted when unset, body: %v", body)
+	}
+	if got, _ := json.Marshal(body["visible_to"]); string(got) != `["u1"]` {
+		t.Fatalf("visible_to = %s", got)
 	}
 }

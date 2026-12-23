@@ -189,6 +189,13 @@
   aspect-ratio: 16 / 10;
 }
 
+/* A local preview usually decodes within a few frames, so an upload holds a
+   small box: a full-size one would flash around every small image. */
+.image-figure[data-pending]:has(> .image-upload-pill) {
+  display: inline-block;
+  width: 12rem;
+}
+
 .image-figure[data-loading] {
   border-radius: var(--radius);
   background-color: var(--muted);
@@ -238,6 +245,8 @@
   color: var(--foreground);
   font-size: 0.75rem;
   line-height: 1;
+  /* The image can be narrower than the label. */
+  white-space: nowrap;
   pointer-events: none;
 }
 

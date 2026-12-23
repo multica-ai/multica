@@ -948,6 +948,18 @@ func (s *Service) LarkAppEnabled() bool {
 	return s.lark != nil
 }
 
+// IsBuiltinCLIApp reports whether slug names a built-in CLI app, regardless of
+// whether MULTICA_APPS_SECRET_KEY is configured on this server.
+func IsBuiltinCLIApp(slug string) bool {
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinCLIApps {
+		if NormalizeSlug(app.Slug) == slug {
+			return true
+		}
+	}
+	return false
+}
+
 // IsCLIApp reports whether slug is a built-in CLI app enabled on this server.
 func (s *Service) IsCLIApp(slug string) bool {
 	if s.lark == nil {

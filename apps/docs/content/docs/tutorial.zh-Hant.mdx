@@ -159,7 +159,7 @@ request is ambiguous, ask before acting.
 <Steps>
 <Step>
 
-點擊應用導覽欄頂部的 **新建任務**（快速鍵 `C`）。預設的 **透過 AI 代理建立** 模式不需手寫標題：在 **建立者** 中選擇 **Engineer**，直接把需求寫進輸入框（底部隨時可以 **切換為手動建立**）：
+點擊應用導覽欄頂部的 **新建任務**（快速鍵 `C`）。在頂部的 **指派給** 中選擇 **Engineer**，標題可留空由系統自動總結，直接把需求寫進描述：
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,14 +192,14 @@ Open a pull request when it is ready.
 
 這份需求包含三類關鍵資訊：明確約束（從指定範本起步）、具體內容清單，以及有意識的留白（版面與字體交給 Engineer 決定）。寫清意圖與邊界，把實作留給 AI 代理。
 
-![新建任務對話框的 AI 代理模式，建立者已選 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
+![新建任務對話框，已指派給 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
 
 送出後，Multica 自動產生標題並建立 `SITE-1`，將負責人設為 **Engineer** 並立即開始執行，任務狀態轉為 **進行中**。任務右側欄集中展示 **屬性**、**喚醒**、**Pull requests**、**環境** 與 **執行日誌**。
 
-執行期間，可透過標題旁的 **Engineer is working** 徽章或右側 **執行日誌** 隨時追蹤進度。若中途發現 AI 代理方向偏了，不必中止重來——直接在留言框發送修正並選擇 **加入目前執行**，即可在下一步安全邊界[給正在執行的 AI 代理插話](/mentioning-agents#給正在執行的-ai-代理插話)。
+執行期間，可透過標題旁的 **Engineer is working** 徽章或右側 **執行日誌** 隨時追蹤進度。若中途發現 AI 代理方向偏了，不必中止重來——在留言框寫下修正，選取**插話到當前執行**再傳送，即可在目前步驟結束後[給正在執行的 AI 代理插話](/mentioning-agents#給正在執行的-ai-代理插話)。
 
 ![SITE-1 執行中，顯示工作狀態徽章與右側執行日誌](/images/docs/tutorial-issue-engineer-working.webp)
 
@@ -382,7 +382,7 @@ Skill 遵循開放的 Agent Skills 標準：以一份 `SKILL.md` 為核心，可
 
 現在把一件完整需求交給 **Website Team**：把個人作品集改造成可複用範本——將個人姓名替換為佔位身分 `Alex Rivera`，信箱替換為 `hello@example.com`，版面、字體與畫廊結構保持不變。
 
-按 `C` 開啟 **新建任務**，維持 **透過 AI 代理建立** 模式，在 **建立者** 選擇 **Website Team** 並描述需求。小隊與個人、單一代理一樣，可以出現在任何負責人位置。
+按 `C` 開啟 **新建任務**，在頂部 **指派給** 選擇 **Website Team** 並描述需求。小隊與個人、單一代理一樣，可以出現在任何負責人位置。
 
 Multica 建立 `SITE-2` 並指派給 **Website Team**。接下來整條鏈路完全由 **Lead** 自動串聯：
 
@@ -428,7 +428,7 @@ Multica 立即建立 `SITE-3` 並喚醒 **Reviewer** 開始唯讀巡檢。往後
 
 ## 多人協作
 
-到目前為止，工作區裡的人類成員只有你一人。點擊 **團隊** 面板頂部的 **邀請成員** 圖示，或開啟 **設定 → 成員**，即可透過電子郵件邀請協作者。支援選擇 **成員**、**管理員**，或僅限特定共享專案的 **訪客（Guest）** 角色（在 Multica Cloud 上，訪客需要 Business 套餐，不佔席位，見[套餐與計費](/billing)）：
+到目前為止，工作區裡的人類成員只有你一人。點擊 **團隊** 面板頂部的 **邀請成員** 圖示，或開啟 **設定 → 成員**，即可透過電子郵件邀請協作者。支援選擇 **成員**、**管理員**，或僅限特定共享專案的 **訪客（Guest）** 角色（在 Multica Cloud 上，訪客需要 Business 或 Scale 套餐，不佔席位，見[套餐與計費](/billing)）：
 
 ![設定 -> 成員中的邀請成員彈窗，支援成員、管理員與訪客角色](/images/docs/tutorial-invite-member.webp)
 

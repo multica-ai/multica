@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, errorCode } from "../api";
 import {
   deduplicateInboxItems,
   inboxKeys,
@@ -9,14 +9,31 @@ import {
   type ArchivedInboxCache,
 } from "./queries";
 import { isInboxItemSnoozed } from "./snooze";
-import { onInboxInvalidate, onInboxSummaryInvalidate } from "./ws-updaters";
+import {
+  inboxQueriesExceptSnoozed,
+  onInboxInvalidate,
+  onInboxListsInvalidate,
+  onInboxSummaryInvalidate,
+} from "./ws-updaters";
 import { useWorkspaceId } from "../hooks";
 import { buildIssueStatusCatalog, issueStatusKeys } from "../issue-statuses/queries";
+import {
+  applyIssueChange,
+  invalidateIssueDerivatives,
+  invalidateStaleListKeys,
+  rollbackIssueChange,
+} from "../issues/cache-coordinator";
+import type { QueryKey } from "@tanstack/react-query";
 import { issueKeys } from "../issues/queries";
+import { normalizeStatusPatch } from "../issues/status-category";
 import { refreshSubscribedIssues } from "../issues/subscribed";
+import { issueChangedDims } from "../issues/surface/membership";
+import { revertSingleIssue } from "../issues/undo";
 import type {
   InboxItem,
   InboxWorkspaceUnread,
+  Issue,
+  IssueStatus,
   IssueStatusEntry,
   SnoozedInboxIssue,
 } from "../types";
@@ -33,6 +50,16 @@ import type {
  */
 function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
   void onInboxInvalidate(qc, wsId);
+  void onInboxSummaryInvalidate(qc);
+}
+
+/**
+ * {@link refreshInboxAfterWrite} for a read or unread: the snoozed list carries
+ * no read state, so it is left alone. Pair with cancelling
+ * `inboxQueriesExceptSnoozed`, so its request is never cut off either.
+ */
+function refreshInboxAfterRead(qc: QueryClient, wsId: string) {
+  void onInboxListsInvalidate(qc, wsId);
   void onInboxSummaryInvalidate(qc);
 }
 
@@ -144,7 +171,7 @@ export function useMarkInboxRead() {
   return useMutation({
     mutationFn: (id: string) => api.markInboxRead(id),
     onMutate: async (id) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      await qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const issueId = cachedInboxIssueId(qc, wsId, id);
       const markRead = (old: InboxItem[] | undefined) =>
@@ -172,7 +199,7 @@ export function useMarkInboxRead() {
       restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
-      refreshInboxAfterWrite(qc, wsId);
+      refreshInboxAfterRead(qc, wsId);
     },
   });
 }
@@ -193,7 +220,7 @@ export function useMarkIssueInboxRead(wsId: string) {
   return useMutation({
     mutationFn: (issueId: string) => api.markIssueInboxRead(issueId),
     onSuccess: (result) => {
-      if (result.count !== 0) refreshInboxAfterWrite(qc, wsId);
+      if (result.count !== 0) refreshInboxAfterRead(qc, wsId);
     },
   });
 }
@@ -226,7 +253,7 @@ export function useMarkInboxUnread() {
   return useMutation({
     mutationFn: (id: string) => api.markInboxUnread(id),
     onMutate: async (id) => {
-      await qc.cancelQueries({ queryKey: inboxKeys.all(wsId) });
+      await qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       const markUnread = (old: InboxItem[] | undefined) =>
         old?.map((item) => (item.id === id ? { ...item, read: false } : item));
@@ -248,7 +275,7 @@ export function useMarkInboxUnread() {
     onSettled: () => {
       // The switcher dot must light again when the workspace goes back to
       // having unread items — that count lives on the server.
-      refreshInboxAfterWrite(qc, wsId);
+      refreshInboxAfterRead(qc, wsId);
     },
   });
 }
@@ -359,6 +386,10 @@ export interface UnsubscribeArchiveVariables {
   id: string;
   issueId: string;
   scope: InboxUnsubscribeScope;
+  /** Undo turn claimed at action initiation so late responses never hijack Z. */
+  undoTurn?: number;
+  /** Route to return to on Undo when the actioned row was open. */
+  returnHref?: string;
 }
 
 /**
@@ -427,6 +458,301 @@ export async function undoUnsubscribeArchiveInbox(
   }
 }
 
+export interface MarkDoneArchiveVariables {
+  /** Monotonic client action id for ordering, in-flight undo waiting, and dedup. */
+  actionId?: number;
+  /** The inbox item to archive. */
+  id: string;
+  /** The issue to mark as done. */
+  issueId: string;
+  /** Status before the write, captured so Undo restores it faithfully. */
+  prevStatus: IssueStatus;
+  /** Target terminal status key; defaults to built-in "done". */
+  targetStatus?: IssueStatus;
+  /** Route to return to on Undo when the actioned row was open. */
+  returnHref?: string;
+}
+
+export interface MarkDoneArchiveCallbacks {
+  onSuccess?: (variables: MarkDoneArchiveVariables, updatedIssue: Issue) => void;
+  /**
+   * Called when `updateIssue(done)` succeeded on the server, `archiveInbox`
+   * failed, and the active inbox still contains the notification. The issue
+   * remains reconciled to Done so the caller can offer status-only Undo.
+   */
+  onPartialFailure?: (error: unknown, variables: MarkDoneArchiveVariables, updatedIssue: Issue) => void;
+  onError?: (error: unknown, variables: MarkDoneArchiveVariables) => void;
+}
+
+class MarkDoneArchivePhaseError extends Error {
+  readonly causeError: unknown;
+  readonly updatedIssue: Issue;
+  constructor(causeError: unknown, updatedIssue: Issue) {
+    super(causeError instanceof Error ? causeError.message : String(causeError));
+    Object.setPrototypeOf(this, MarkDoneArchivePhaseError.prototype);
+    this.causeError = causeError;
+    this.updatedIssue = updatedIssue;
+  }
+}
+
+function findParentIssueIdForChild(qc: QueryClient, wsId: string, issueId: string, ...candidates: (Issue | undefined)[]): string | null {
+  for (const candidate of candidates) {
+    if (candidate?.parent_issue_id) return candidate.parent_issue_id;
+  }
+  const childrenCaches = qc.getQueriesData<Issue[]>({
+    queryKey: [...issueKeys.all(wsId), "children"],
+  });
+  for (const [key, data] of childrenCaches) {
+    if (!data?.some((c) => c.id === issueId)) continue;
+    const candidate = key[key.length - 1];
+    if (typeof candidate === "string") return candidate;
+  }
+  return null;
+}
+
+function reconcileUpdatedIssue(
+  qc: QueryClient,
+  wsId: string,
+  serverIssue: Issue,
+  targetStatus: IssueStatus,
+  parentId: string | null,
+  staleKeys: readonly QueryKey[],
+) {
+  const { properties: _staleBag, ...reconcilable } = serverIssue;
+  const reconcile = applyIssueChange(
+    qc,
+    wsId,
+    serverIssue.id,
+    reconcilable as typeof serverIssue,
+    {
+      changed: issueChangedDims({ status: targetStatus }, serverIssue),
+      baseIssue: serverIssue,
+      acceptCurrent: (current) =>
+        current.revision === undefined ||
+        (serverIssue.revision !== undefined && serverIssue.revision > current.revision),
+    },
+  );
+  if (parentId) {
+    qc.setQueryData<Issue[]>(
+      issueKeys.children(wsId, parentId),
+      (old) => old?.map((c) => (c.id === serverIssue.id ? { ...c, ...reconcilable } : c)),
+    );
+  }
+  invalidateIssueDerivatives(qc, wsId, { statusOrProjectChanged: true });
+  invalidateStaleListKeys(qc, [...staleKeys, ...reconcile.staleKeys]);
+}
+
+/**
+ * Mark the issue an inbox notification is about as Done, then archive the
+ * notification in one step.
+ *
+ * Updates the issue status FIRST so a failed status write (permission error,
+ * network error, workflow rejection) never silently archives the notification.
+ * Both the issue caches and the inbox list update optimistically; on partial
+ * failure where the issue became Done but archiving failed, the issue update is
+ * preserved while the inbox row rolls back so the user can see the real state.
+ */
+export function useMarkDoneArchiveInbox(callbacks: MarkDoneArchiveCallbacks = {}) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: async ({ id, issueId, targetStatus = "done" }: MarkDoneArchiveVariables) => {
+      const updatedIssue = await api.updateIssue(issueId, { status: targetStatus });
+      try {
+        await api.archiveInbox(id);
+      } catch (err) {
+        // Under default auto_archive_completed preferences, updateIssue(done)
+        // may have already archived the actor's notifications on the server.
+        // Probe the authoritative active inbox list so we don't report a false
+        // failure or drop Undo when the archive already committed.
+        let archivedOnServer = false;
+        try {
+          const active = await api.listInbox();
+          archivedOnServer = !active.some(
+            (row) => !row.archived && (row.id === id || row.issue_id === issueId),
+          );
+        } catch {
+          // Probe failed too — treat as status-only partial failure.
+        }
+        if (!archivedOnServer) {
+          throw new MarkDoneArchivePhaseError(err, updatedIssue);
+        }
+      }
+      return updatedIssue;
+    },
+    onMutate: async ({ issueId, targetStatus = "done" }) => {
+      void qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
+      void qc.cancelQueries({ queryKey: issueKeys.list(wsId) });
+      void qc.cancelQueries({ queryKey: issueKeys.myAll(wsId) });
+      void qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) });
+      void qc.cancelQueries({ queryKey: issueKeys.tableAll(wsId) });
+
+      const prevInbox = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const prevDetail = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
+      const patch = { status: targetStatus };
+      const change = applyIssueChange(qc, wsId, issueId, patch, {
+        changed: issueChangedDims(patch, prevDetail),
+        baseIssue: prevDetail,
+      });
+
+      const parentId = findParentIssueIdForChild(qc, wsId, issueId, prevDetail, change.prevIssue);
+      const prevChildren = parentId
+        ? qc.getQueryData<Issue[]>(issueKeys.children(wsId, parentId))
+        : undefined;
+      if (parentId) {
+        qc.setQueryData<Issue[]>(
+          issueKeys.children(wsId, parentId),
+          (old) => old?.map((c) => (c.id === issueId ? { ...c, ...normalizeStatusPatch(patch) } : c)),
+        );
+      }
+
+      const afterStatusInbox = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const nextInbox = afterStatusInbox?.map((item) =>
+        item.issue_id === issueId ? { ...item, archived: true } : item,
+      );
+      if (afterStatusInbox !== undefined) {
+        qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), nextInbox);
+      }
+      const prevSummary = patchUnreadSummaryByDelta(
+        qc,
+        wsId,
+        computeUnreadDelta(prevInbox, nextInbox),
+      );
+      return { prevInbox, prevSummary, change, parentId, prevChildren, targetStatus };
+    },
+    onSuccess: (serverIssue, vars, ctx) => {
+      if (ctx) {
+        reconcileUpdatedIssue(
+          qc,
+          wsId,
+          serverIssue,
+          ctx.targetStatus,
+          ctx.parentId,
+          ctx.change.staleKeys,
+        );
+      }
+      callbacks.onSuccess?.(vars, serverIssue);
+    },
+    onError: (err, vars, ctx) => {
+      if (err instanceof MarkDoneArchivePhaseError) {
+        // The issue status change committed on the server, only archiving failed:
+        // keep the issue reconciled to Done and roll back only the inbox archive.
+        if (ctx) {
+          reconcileUpdatedIssue(
+            qc,
+            wsId,
+            err.updatedIssue,
+            ctx.targetStatus,
+            ctx.parentId,
+            ctx.change.staleKeys,
+          );
+          if (ctx.prevInbox !== undefined) {
+            qc.setQueryData<InboxItem[]>(
+              inboxKeys.list(wsId),
+              ctx.prevInbox.map((item) =>
+                item.issue_id === vars.issueId
+                  ? { ...item, issue_status: err.updatedIssue.status }
+                  : item,
+              ),
+            );
+          }
+          restoreUnreadSummary(qc, ctx.prevSummary);
+        }
+        if (callbacks.onPartialFailure) {
+          callbacks.onPartialFailure(err.causeError, vars, err.updatedIssue);
+        } else {
+          callbacks.onError?.(err.causeError, vars);
+        }
+        return;
+      }
+      if (ctx) {
+        rollbackIssueChange(qc, wsId, vars.issueId, ctx.change);
+        if (ctx.parentId && ctx.prevChildren !== undefined) {
+          qc.setQueryData(issueKeys.children(wsId, ctx.parentId), ctx.prevChildren);
+        }
+        if (ctx.prevInbox !== undefined) {
+          qc.setQueryData(inboxKeys.list(wsId), ctx.prevInbox);
+        }
+        restoreUnreadSummary(qc, ctx.prevSummary);
+      }
+      callbacks.onError?.(err, vars);
+    },
+    onSettled: () => refreshInboxAfterWrite(qc, wsId),
+  });
+}
+
+/**
+ * Thrown by `undoMarkDoneArchiveInbox` when the issue status was successfully
+ * reverted on the server (bumping its revision) and only `api.unarchiveInbox`
+ * failed. Callers record that progress so a retry skips `revertSingleIssue`
+ * and only calls `api.unarchiveInbox`, avoiding a false `revision_conflict`.
+ */
+export class MarkDoneUndoUnarchiveError extends Error {
+  readonly causeError: unknown;
+  constructor(causeError: unknown) {
+    super(causeError instanceof Error ? causeError.message : "Failed to unarchive inbox item");
+    this.name = "MarkDoneUndoUnarchiveError";
+    this.causeError = causeError;
+  }
+}
+
+/**
+ * Undo for `useMarkDoneArchiveInbox`: revert the issue back to its previous
+ * status (with `suppress_run: true` so undoing never spawns an agent run, and
+ * `expected_revision` when known so newer edits elsewhere are never overwritten)
+ * and restore the inbox notification when `unarchive` is true.
+ * Pass `revertStatus: false` when retrying after a `MarkDoneUndoUnarchiveError`
+ * where the status revert already succeeded.
+ * Plain async function so it survives component unmounts when called from a
+ * toast or the Inbox Zero screen.
+ */
+export async function undoMarkDoneArchiveInbox(
+  qc: QueryClient,
+  wsId: string,
+  {
+    id,
+    issueId,
+    prevStatus,
+    expectedRevision,
+    revertStatus = true,
+    unarchive = true,
+  }: {
+    id: string;
+    issueId: string;
+    prevStatus: IssueStatus;
+    expectedRevision?: number;
+    revertStatus?: boolean;
+    unarchive?: boolean;
+  },
+): Promise<void> {
+  let statusReverted = !revertStatus;
+  try {
+    if (revertStatus) {
+      await revertSingleIssue(qc, wsId, issueId, {
+        status: prevStatus,
+        ...(expectedRevision !== undefined && expectedRevision > 0
+          ? { expected_revision: expectedRevision }
+          : {}),
+      });
+      statusReverted = true;
+    }
+    if (unarchive) {
+      await api.unarchiveInbox(id);
+    }
+  } catch (err) {
+    if (statusReverted && revertStatus && unarchive) {
+      throw new MarkDoneUndoUnarchiveError(err);
+    }
+    if (errorCode(err) === "revision_conflict") {
+      void qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId) });
+      void qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
+    }
+    throw err;
+  } finally {
+    refreshInboxAfterWrite(qc, wsId);
+  }
+}
+
 export function useMarkAllInboxRead() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
@@ -451,7 +777,7 @@ export function useMarkAllInboxRead() {
       restoreUnreadSummary(qc, ctx?.prevSummary);
     },
     onSettled: () => {
-      refreshInboxAfterWrite(qc, wsId);
+      refreshInboxAfterRead(qc, wsId);
     },
   });
 }

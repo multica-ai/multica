@@ -3,6 +3,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ChatWakeup } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
+import enProjects from "../../locales/en/projects.json";
 
 const cancelMutate = vi.hoisted(() => vi.fn());
 const retryMutate = vi.hoisted(() => vi.fn());
@@ -12,7 +13,8 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useRetryChatWakeup: () => ({ mutate: retryMutate, isPending: false }),
 }));
 
-import { ChatQueue } from "./chat-queue";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
+import { InlineChatQueue } from "./chat-inline-queue";
 import {
   ChatWakeupCards,
   ChatWakeupDivider,
@@ -21,7 +23,7 @@ import {
   wakeupReportState,
 } from "./chat-wakeups";
 
-const TEST_RESOURCES = { en: { chat: enChat } };
+const TEST_RESOURCES = { en: { chat: enChat, projects: enProjects } };
 const HOUR = 3_600_000;
 
 function wakeup(overrides: Partial<ChatWakeup> & Pick<ChatWakeup, "id">): ChatWakeup {
@@ -139,6 +141,16 @@ describe("ChatWakeupDivider", () => {
     expect(screen.getByText("Back to report · it happened · PR #42 merged")).toBeInTheDocument();
   });
 
+  it("does not claim a condition was met when someone woke the agent manually", () => {
+    renderWithI18n(
+      <ChatWakeupDivider
+        message={message}
+        wakeup={wakeup({ id: "w-1", status: "fired", last_task_id: "task-9", end_reason: "manual" })}
+      />,
+    );
+    expect(screen.getByText("Back to report · woken manually · PR #42 merged")).toBeInTheDocument();
+  });
+
   it("marks the turn the deadline started", () => {
     renderWithI18n(
       <ChatWakeupDivider
@@ -152,6 +164,22 @@ describe("ChatWakeupDivider", () => {
   it("falls back when the wakeup is no longer listed", () => {
     renderWithI18n(<ChatWakeupDivider message={message} wakeup={undefined} />);
     expect(screen.getByText("Back to report")).toBeInTheDocument();
+  });
+
+  it("identifies a project_checkin message even after refresh with withheld prompt content", () => {
+    renderWithI18n(
+      <ChatWakeupDivider
+        message={{
+          ...message,
+          content: "",
+          message_kind: "project_checkin",
+          wakeup_id: null,
+        }}
+        wakeup={undefined}
+      />,
+    );
+    expect(screen.getByText(new RegExp(`^${enProjects.wakeup.project} · `))).toBeInTheDocument();
+    expect(screen.queryByText(/\[PROJECT CHECK-IN\]/)).toBeNull();
   });
 });
 
@@ -203,21 +231,23 @@ describe("wakeupReportState", () => {
   });
 });
 
-describe("ChatQueue wakeup turns", () => {
+describe("InlineChatQueue wakeup turns", () => {
   it("names a queued wakeup turn by its wakeup instead of the hidden input", () => {
     renderWithI18n(
-      <ChatQueue
-        headStatus="running"
-        tasks={[
-          { task_id: "t-1", status: "queued", created_at: "", wakeup_id: "w-1" },
-          { task_id: "t-2", status: "queued", created_at: "", wakeup_id: "w-gone" },
-        ]}
-        wakeups={[wakeup({ id: "w-1", title: "PR #42 merged" })]}
-        onSendNow={vi.fn()}
-        onEdit={vi.fn()}
-        onRemove={vi.fn()}
-        onClear={vi.fn()}
-      />,
+      <TooltipProvider>
+        <InlineChatQueue
+          headStatus="running"
+          tasks={[
+            { task_id: "t-1", status: "queued", created_at: "", wakeup_id: "w-1" },
+            { task_id: "t-2", status: "queued", created_at: "", wakeup_id: "w-gone" },
+          ]}
+          wakeups={[wakeup({ id: "w-1", title: "PR #42 merged" })]}
+          onSendNow={vi.fn()}
+          onEdit={vi.fn()}
+          onRemove={vi.fn()}
+          onClear={vi.fn()}
+        />
+      </TooltipProvider>,
     );
     expect(screen.getByText("Wakeup: PR #42 merged")).toBeInTheDocument();
     expect(screen.getByText("Wakeup")).toBeInTheDocument();

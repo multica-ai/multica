@@ -96,7 +96,7 @@ func qaRunTrueCheckThenTerminal(t *testing.T, actualTrigger bool, removal string
 	if removal == "deleted" {
 		f.Exec(t, "DELETE FROM channel_chat_session_binding WHERE chat_session_id=$1", f.sessionID)
 		f.Exec(t, "DELETE FROM chat_message WHERE chat_session_id=$1", f.sessionID)
-		f.Exec(t, "DELETE FROM chat_session WHERE id=$1", f.sessionID)
+		f.Exec(t, dbfx.DeleteChatSessionByID, f.sessionID)
 		patcherQueries.deliveryErr = pgx.ErrNoRows
 		event.ChannelReactionTarget = &events.ChannelReactionTarget{ChannelType: channelTypeFeishu, InstallationID: uuidString(f.inst.ID), MessageID: "delivery-trigger"}
 	} else if removal == "archived" {

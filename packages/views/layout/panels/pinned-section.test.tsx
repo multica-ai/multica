@@ -71,12 +71,20 @@ const pin = (n: number): PinnedItem => ({
 });
 
 let activePinnedRoute = false;
-function Harness({ pathname, currentIssueId = null }: { pathname: string; currentIssueId?: string | null }) {
+function Harness({
+  pathname,
+  currentIssueId = null,
+  variant = "panel",
+}: {
+  pathname: string;
+  currentIssueId?: string | null;
+  variant?: "panel" | "v1";
+}) {
   const pins = usePanelPins("ws-1", "user-1", pathname, currentIssueId);
   activePinnedRoute = pins.isActivePinnedRoute;
   return (
     <IssueContextMenuProvider variant="sidebar">
-      <PinnedSection pins={pins} wsId="ws-1" />
+      <PinnedSection pins={pins} wsId="ws-1" variant={variant} />
     </IssueContextMenuProvider>
   );
 }
@@ -145,10 +153,18 @@ describe("PinnedSection", () => {
 
     expect(lastPin()).toBeNull();
     expect(activePinnedRoute).toBe(false);
+    expect(screen.getByRole("button", { name: "Show 1 more..." }).parentElement).not.toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show 1 more..." }));
     expect(lastPin()).toHaveAttribute("aria-current", "page");
     expect(activePinnedRoute).toBe(true);
+    expect(screen.getByRole("button", { name: "Show fewer" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(lastPin()).toBeNull();
@@ -228,5 +244,40 @@ describe("PinnedSection", () => {
     state.pins = [];
     const { container } = renderWithI18n(<Harness pathname="/acme/issues" />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("renders the V1 section header, chevron, and settings trigger when variant='v1'", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    const { container } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Keep this pin");
+
+    const section = container.querySelector("[data-pinned-section]");
+    expect(section?.className).toContain("group/section");
+    expect(screen.getByRole("region", { name: "Pinned" })).toBe(section);
+
+    const heading = screen.getByRole("heading", { level: 3, name: "Pinned" });
+    const toggleBtn = screen.getByRole("button", { name: "Pinned" });
+    expect(heading).toContainElement(toggleBtn);
+    expect(toggleBtn.className).toContain("text-faint-foreground");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("icon-chevron-right");
+    expect(toggleBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+
+    const settingsBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(heading).not.toContainElement(settingsBtn);
+    expect(settingsBtn.className).toContain("text-faint-foreground");
+    expect(settingsBtn.className).toContain("hover:bg-sidebar-accent");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+    expect(settingsBtn.querySelector("svg")?.getAttribute("class")).not.toContain("size-3.5");
+
+    fireEvent.click(toggleBtn);
+    expect(useSidebarTreeStore.getState().pinnedCollapsed).toBe(true);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).toContainElement(toggleBtn);
+    expect(screen.getByRole("heading", { level: 3, name: "Pinned" })).not.toContainElement(settingsBtn);
+    await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
   });
 });
