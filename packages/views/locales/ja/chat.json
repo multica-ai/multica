@@ -53,7 +53,8 @@
     "run_mode_queue_reason_skill": "明示的なスキルを含むメッセージは現在の実行の後に新しいターンで実行されます。",
     "run_mode_queue_reason_unsupported": "今は割り込めないため、この実行が完了した後に開始します。",
     "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。",
-    "steer_waiting": "割り込み · 読み取り待ち"
+    "steer_waiting": "割り込み · 読み取り待ち",
+    "fresh_session": "次のメッセージで新規セッション"
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",

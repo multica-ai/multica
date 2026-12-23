@@ -90,6 +90,8 @@ Une conversation tente de poursuivre la session d'origine dans l'outil de codage
 
 Si la session locale n'existe plus, si le contexte ne peut pas être poursuivi, ou si l'erreur précédente ne doit pas être réutilisée, le runtime démarre une nouvelle session. L'historique des messages de la conversation est conservé dans tous les cas.
 
+Vous pouvez choisir la politique de session de l'agent dans **Paramètres de l'agent → Contexte de session** : **Automatique** reprend une session sûre et en démarre une nouvelle quand la continuité est indisponible ; **Toujours nouvelle** démarre chaque exécution dans une session fournisseur neuve ; **Privilégier la reprise** continue de reprendre dès qu'une session sûre existe. Un tour de discussion démarré à neuf reçoit un résumé compact des messages récents. Vous pouvez lancer un seul tour neuf depuis le menu **+** de la zone de saisie avec **Démarrer une nouvelle session** (ou envoyer `fresh_session: true` via l'API de discussion) ; l'historique reste dans la conversation.
+
 ## Suivre et arrêter une exécution
 
 Sur le Web et dans l’application de bureau, le chat affiche les six dernières étapes en direct. Vous pouvez déplier les étapes précédentes. Par défaut, la liste se replie au début de la réponse finale. Cliquez sur la durée ou le nombre d’étapes pour la rouvrir.

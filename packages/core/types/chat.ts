@@ -204,6 +204,8 @@ export interface ChatSendOptions {
   queue?: boolean;
   /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
   preserveOrder?: boolean;
+  /** Start this turn in a fresh provider session while keeping the conversation history. */
+  freshSession?: boolean;
 }
 
 export interface SendChatMessageResponse {

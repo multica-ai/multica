@@ -55,7 +55,8 @@
     "run_mode_queue_reason_skill": "Los mensajes con una skill explícita se ejecutan en su propio turno.",
     "run_mode_queue_reason_unsupported": "Ahora no puedes intervenir. El mensaje se procesará al finalizar esta ejecución.",
     "send_failed_copy_hint": "Error al enviar — conservamos tu nuevo borrador.",
-    "steer_waiting": "Guiar · Esperando lectura"
+    "steer_waiting": "Guiar · Esperando lectura",
+    "fresh_session": "Iniciar una sesión nueva"
   },
   "queue": {
     "title_one": "{{count}} mensaje en cola",

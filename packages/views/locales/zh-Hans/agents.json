@@ -261,7 +261,8 @@
     "discard_dialog_title": "放弃未保存的修改？",
     "discard_dialog_description": "当前标签页有未保存的修改，离开将丢弃这些修改。",
     "discard_keep": "继续编辑",
-    "discard_confirm": "放弃修改"
+    "discard_confirm": "放弃修改",
+    "session_policy": "会话上下文"
   },
   "creation_studio": {
     "title": "创建智能体",
@@ -768,6 +769,17 @@
       "account_for": "{{app}} 的账号",
       "connect_hint": "没看到想要的应用？前往设置连接账号。",
       "available_personal": "你的账号"
+    },
+    "session_policy": {
+      "description": "选择每次运行继续上一个模型会话，还是从新会话开始。无论哪种方式，代码文件以及任务或对话历史都会保留。",
+      "auto_label": "自动",
+      "auto_hint": "上一个会话安全时继续使用；不可用或已被错误污染时从新会话开始。",
+      "fresh_label": "总是新会话",
+      "fresh_hint": "每次运行都开启新的模型会话。对话会附带最近消息的简要摘要；任务和对话历史仍然保留。",
+      "resume_label": "优先继续",
+      "resume_hint": "只要存在安全的上一会话就继续使用。",
+      "saved_toast": "会话上下文已保存",
+      "save_failed_toast": "保存会话上下文失败"
     }
   },
   "char_counter": {

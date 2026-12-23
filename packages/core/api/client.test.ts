@@ -2479,6 +2479,22 @@ describe("ApiClient", () => {
       expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "next turn", steer: false });
     });
 
+    it("sendChatMessage sends fresh_session only when requested", async () => {
+      const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+        message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
+      }), { status: 201 })));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.sendChatMessage("session-1", "fresh", undefined, { freshSession: true });
+      await client.sendChatMessage("session-1", "resume");
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "fresh", steer: true, fresh_session: true,
+      });
+      expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string)).toEqual({
+        content: "resume", steer: true,
+      });
+    });
+
     it("sendChatMessage accepts the server's null attachment_ids for text-only sends", async () => {
       vi.stubGlobal(
         "fetch",

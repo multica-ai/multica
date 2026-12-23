@@ -53,7 +53,8 @@
     "run_mode_queue_reason_skill": "명시적 스킬이 포함된 메시지는 현재 실행이 끝난 뒤 새 턴으로 실행됩니다.",
     "run_mode_queue_reason_unsupported": "지금은 끼어들 수 없습니다. 현재 실행이 끝나면 메시지가 시작됩니다.",
     "send_failed_copy_hint": "전송에 실패했습니다. 작성 중인 새 초안은 유지되었습니다.",
-    "steer_waiting": "끼어들기 · 읽기 대기 중"
+    "steer_waiting": "끼어들기 · 읽기 대기 중",
+    "fresh_session": "다음 메시지를 새 세션으로 시작"
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",

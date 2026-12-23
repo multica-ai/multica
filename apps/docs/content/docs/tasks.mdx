@@ -159,6 +159,8 @@ multica issue rerun-task <run-id>
 
 A full run UUID works without `--issue`; short prefixes require `--issue` to select the issue. This repeats the original agent and trigger context with the same continuity rules as the retry button. Add `--fresh` to start a new session and working directory.
 
+The agent's **Session context** setting also applies to retries: **Always fresh** skips the previous session while keeping the working directory, and **Prefer resume** resumes a safe session whenever one exists. A manual `--fresh` retry still starts both a new session and a new working directory.
+
 The old `multica issue rerun <issue-id>` command is deprecated and hidden from help. It remains available for existing scripts and still starts the current assignee with a fresh session and working directory.
 
 ## Run completion and issue completion

@@ -5190,9 +5190,11 @@ export class ApiClient {
       content: string;
       steer: boolean;
       preserve_order?: boolean;
+      fresh_session?: boolean;
       attachment_ids?: string[];
     } = { content, steer: options?.queue !== true };
     if (options?.preserveOrder) body.preserve_order = true;
+    if (options?.freshSession) body.fresh_session = true;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }

@@ -274,7 +274,8 @@
     "discard_dialog_title": "Discard unsaved changes?",
     "discard_dialog_description": "You have unsaved changes in this tab. Leaving now will discard them.",
     "discard_keep": "Keep editing",
-    "discard_confirm": "Discard changes"
+    "discard_confirm": "Discard changes",
+    "session_policy": "Session context"
   },
   "creation_studio": {
     "title": "Create an agent",
@@ -792,6 +793,17 @@
       "account_for": "Account for {{app}}",
       "connect_hint": "Connect another account in Settings if you don’t see the app you need.",
       "available_personal": "Your account"
+    },
+    "session_policy": {
+      "description": "Choose whether runs continue the previous provider session or start fresh. Coding files and issue or chat history are kept either way.",
+      "auto_label": "Auto",
+      "auto_hint": "Resume the previous session when it is safe, and start fresh when it is unavailable or poisoned by an error.",
+      "fresh_label": "Always fresh",
+      "fresh_hint": "Start every run in a new provider session. Chat gets a compact digest of recent messages; issue and chat history stay available.",
+      "resume_label": "Prefer resume",
+      "resume_hint": "Keep resuming a safe previous session whenever one exists.",
+      "saved_toast": "Session context saved",
+      "save_failed_toast": "Failed to save session context"
     }
   },
   "char_counter": {

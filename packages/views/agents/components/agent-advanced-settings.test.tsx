@@ -47,6 +47,9 @@ vi.mock("./tabs/qoder-agent-tab", () => ({
 vi.mock("./tabs/runtime-config-tab", () => ({
   RuntimeConfigTab: () => <div>runtime-config-tab</div>,
 }));
+vi.mock("./tabs/session-policy-tab", () => ({
+  SessionPolicyTab: () => <div>session-policy-tab</div>,
+}));
 
 // Whether the Integrations section is worth showing depends on the
 // deployment having a channel integration configured. Each listing is
@@ -272,6 +275,7 @@ describe("AgentAdvancedSettings section lists", () => {
       "Access",
       "Environment",
       "Custom Args",
+      "Session context",
       "Skills",
       "MCP",
     ]);
@@ -284,7 +288,12 @@ describe("AgentAdvancedSettings section lists", () => {
 
   it("drops what the Qoder bridge rejects and names the Qoder Cloud Agents section", () => {
     renderDialog([makeRuntime("qoder_cloud")]);
-    expect(sectionNames()).toEqual(["General", "Access", "Qoder Cloud Agents"]);
+    expect(sectionNames()).toEqual([
+      "General",
+      "Access",
+      "Session context",
+      "Qoder Cloud Agents",
+    ]);
   });
 
   it("keeps channel management out of Qoder advanced settings", async () => {
@@ -296,6 +305,7 @@ describe("AgentAdvancedSettings section lists", () => {
     expect(sectionNames()).toEqual([
       "General",
       "Access",
+      "Session context",
       "Qoder Cloud Agents",
     ]);
   });

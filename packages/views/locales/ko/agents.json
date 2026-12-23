@@ -261,7 +261,8 @@
     "discard_dialog_title": "저장하지 않은 변경사항을 버릴까요?",
     "discard_dialog_description": "이 탭에 저장하지 않은 변경사항이 있습니다. 지금 나가면 변경사항이 사라집니다.",
     "discard_keep": "계속 편집",
-    "discard_confirm": "변경사항 버리기"
+    "discard_confirm": "변경사항 버리기",
+    "session_policy": "세션 컨텍스트"
   },
   "create_dialog": {
     "name_label": "이름",
@@ -625,6 +626,17 @@
       "account_for": "{{app}} 계정",
       "connect_hint": "필요한 앱이 없나요? 설정에서 계정을 연결하세요.",
       "available_personal": "내 계정"
+    },
+    "session_policy": {
+      "description": "실행할 때마다 이전 공급자 세션을 이어갈지 새 세션으로 시작할지 선택합니다. 코드 파일과 이슈 또는 채팅 기록은 어느 쪽이든 유지됩니다.",
+      "auto_label": "자동",
+      "auto_hint": "이전 세션이 안전하면 이어가고, 사용할 수 없거나 오류로 오염되었으면 새로 시작합니다.",
+      "fresh_label": "항상 새 세션",
+      "fresh_hint": "매 실행을 새 공급자 세션에서 시작합니다. 채팅에는 최근 메시지의 간단한 요약이 함께 제공되며 이슈와 채팅 기록은 계속 사용할 수 있습니다.",
+      "resume_label": "이어가기 우선",
+      "resume_hint": "안전한 이전 세션이 있으면 항상 이어갑니다.",
+      "saved_toast": "세션 컨텍스트가 저장되었습니다",
+      "save_failed_toast": "세션 컨텍스트를 저장하지 못했습니다"
     }
   },
   "char_counter": {

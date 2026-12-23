@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -4210,6 +4211,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 
 		// Resolve the prior agent session / workdir to resume.
+		sessionPolicyFresh := agentconfig.ParseSessionPolicy(agent.RuntimeConfig) == agentconfig.SessionPolicyFresh
 		if task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
@@ -4237,28 +4239,30 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				if src.WorkDir.Valid {
 					resp.PriorWorkDir = src.WorkDir.String
 				}
-				sourceSessionRetired := src.SessionID.Valid &&
-					h.rerunSessionRetired(r.Context(), task.AgentID, src.SessionID.String)
-				if sourceSessionRetired {
-					// The source's own conversation is gone for good; tell the
-					// agent rather than letting it assume continuity.
-					resp.PriorSessionResumeUnavailable = true
-				}
-				if !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String) &&
-					src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
-					resp.PriorSessionID = src.SessionID.String
-					resumedRunStartedAt = src.StartedAt
-					// The deltas date from the run we actually resume, which on
-					// this path is the operator-chosen source — routinely NOT
-					// the newest run on the issue. nil unless that run proved it
-					// delivered its prompt to the provider (MUL-7344).
-					resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
-				}
-				// MUL-5305: if the source task withheld its Codex session because
-				// the rollout was missing, this rerun has nothing resumable from it
-				// — disclose the gap rather than silently starting fresh.
-				if src.SessionRolloutMissing {
-					resp.PriorSessionResumeUnavailable = true
+				if !sessionPolicyFresh {
+					sourceSessionRetired := src.SessionID.Valid &&
+						h.rerunSessionRetired(r.Context(), task.AgentID, src.SessionID.String)
+					if sourceSessionRetired {
+						// The source's own conversation is gone for good; tell the
+						// agent rather than letting it assume continuity.
+						resp.PriorSessionResumeUnavailable = true
+					}
+					if !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String) &&
+						src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
+						resp.PriorSessionID = src.SessionID.String
+						resumedRunStartedAt = src.StartedAt
+						// The deltas date from the run we actually resume, which on
+						// this path is the operator-chosen source — routinely NOT
+						// the newest run on the issue. nil unless that run proved it
+						// delivered its prompt to the provider (MUL-7344).
+						resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
+					}
+					// MUL-5305: if the source task withheld its Codex session because
+					// the rollout was missing, this rerun has nothing resumable from it
+					// — disclose the gap rather than silently starting fresh.
+					if src.SessionRolloutMissing {
+						resp.PriorSessionResumeUnavailable = true
+					}
 				}
 			} else if err == nil {
 				slog.Warn("daemon claim: rerun source belongs to another agent or scope; starting fresh",
@@ -4269,7 +4273,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					"source_agent_id", uuidToString(src.AgentID),
 					"source_issue_id", uuidToString(src.IssueID),
 				)
-				resp.PriorSessionResumeUnavailable = true
+				if !sessionPolicyFresh {
+					resp.PriorSessionResumeUnavailable = true
+				}
+			}
+		} else if sessionPolicyFresh {
+			// The agent is configured to start a fresh provider session on every
+			// run. Keep its working directory so files written by earlier runs
+			// remain available, but never resume the old conversation.
+			if task.WorkDir.Valid {
+				resp.PriorWorkDir = task.WorkDir.String
+			} else if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+				AgentID: task.AgentID,
+				IssueID: task.IssueID,
+			}); err == nil && prior.WorkDir.Valid {
+				resp.PriorWorkDir = prior.WorkDir.String
 			}
 		} else if !task.ForceFreshSession {
 			// Non-rerun follow-up on the same issue: resume the most recent
@@ -4479,7 +4497,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		chatSessionPolicyFresh := agentconfig.ParseSessionPolicy(agent.RuntimeConfig) == agentconfig.SessionPolicyFresh
+		if !task.ForceFreshSession && !chatSessionPolicyFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
 			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
@@ -4489,6 +4508,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.PriorSessionID = cs.SessionID.String
 			}
 			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
+				resp.PriorWorkDir = cs.WorkDir.String
+			}
+		} else if chatSessionPolicyFresh {
+			// Fresh-session policy keeps the working directory so files remain
+			// available, but skips the provider session entirely.
+			if task.WorkDir.Valid {
+				resp.PriorWorkDir = task.WorkDir.String
+			} else if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4534,7 +4561,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Input ownership is the claim's fail-closed boundary. Resume-history
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
-		if !task.ForceFreshSession {
+		if !task.ForceFreshSession && !chatSessionPolicyFresh {
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
@@ -4587,7 +4614,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if err == nil && missing {
 				resp.PriorSessionResumeUnavailable = true
 			}
-		} else if task.RetryOfTaskID.Valid {
+		} else if !chatSessionPolicyFresh && task.RetryOfTaskID.Valid {
 			// Same as the issue branch. The retry lineage is what separates this
 			// from a user-requested fresh start (the Lark fresh-session command),
 			// which still inherits nothing.
@@ -4690,9 +4717,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// with guidance already confirmed by the outgoing Lead — prepend a
 		// concise recent transcript so the incoming Lead picks up seamlessly
 		// with zero amnesia while keeping prior-Lead guidance in history.
+		// Other chats that start fresh (user request or fresh-session policy)
+		// get the same bounded digest so dropping the provider session does not
+		// erase the visible conversation.
 		var handoff string
-		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0) {
-			handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+		if !service.IsProjectKickoffTask(*task) && (!task.ChannelContextRevision.Valid || cs.IsProjectMain) {
+			switch {
+			case cs.IsProjectMain && (resp.PriorSessionID == "" || len(otherAgentDelivered) > 0):
+				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs.ID, messageIDs)
+			case !cs.IsProjectMain && !resp.ChatIntro &&
+				(task.ForceFreshSession || chatSessionPolicyFresh || len(otherAgentDelivered) > 0):
+				handoff = h.buildFreshSessionHandoffPrefix(r.Context(), cs.ID, messageIDs)
+			}
 			if handoff != "" {
 				if resp.ChatMessage != "" {
 					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage

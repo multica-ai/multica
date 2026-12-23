@@ -261,7 +261,8 @@
     "discard_dialog_title": "放棄未儲存的修改？",
     "discard_dialog_description": "當前 tab 有未儲存的修改，離開會丟棄這些修改。",
     "discard_keep": "繼續編輯",
-    "discard_confirm": "放棄修改"
+    "discard_confirm": "放棄修改",
+    "session_policy": "工作階段上下文"
   },
   "creation_studio": {
     "title": "建立 AI 代理",
@@ -768,6 +769,17 @@
       "account_for": "{{app}} 的帳號",
       "connect_hint": "找不到需要的應用程式？前往設定連線帳號。",
       "available_personal": "你的帳號"
+    },
+    "session_policy": {
+      "description": "選擇每次執行繼續上一個模型工作階段，還是從新工作階段開始。無論哪種方式，程式檔案以及任務或對話歷史都會保留。",
+      "auto_label": "自動",
+      "auto_hint": "上一個工作階段安全時繼續使用；不可用或被錯誤污染時從新工作階段開始。",
+      "fresh_label": "總是新工作階段",
+      "fresh_hint": "每次執行都開啟新的模型工作階段。對話會附帶最近訊息的簡要摘要；任務和對話歷史仍然保留。",
+      "resume_label": "優先繼續",
+      "resume_hint": "只要存在安全的上一個工作階段就繼續使用。",
+      "saved_toast": "工作階段上下文已儲存",
+      "save_failed_toast": "儲存工作階段上下文失敗"
     }
   },
   "char_counter": {

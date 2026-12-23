@@ -53,7 +53,8 @@
     "run_mode_queue_reason_skill": "包含显式 skill 的消息会在本轮结束后单独启动新一轮。",
     "run_mode_queue_reason_unsupported": "当前暂时无法插话，消息会在本轮结束后开始。",
     "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。",
-    "steer_waiting": "插话 · 等待读取"
+    "steer_waiting": "插话 · 等待读取",
+    "fresh_session": "下一条从新会话开始"
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",

@@ -55,7 +55,8 @@
     "run_mode_queue_reason_skill": "Mensagens com uma skill explícita executam em um novo turno.",
     "run_mode_queue_reason_unsupported": "Não é possível direcionar agora. A mensagem será processada após esta execução.",
     "send_failed_copy_hint": "Falha ao enviar — mantivemos seu novo rascunho.",
-    "steer_waiting": "Guiar · Aguardando leitura"
+    "steer_waiting": "Guiar · Aguardando leitura",
+    "fresh_session": "Iniciar uma nova sessão"
   },
   "queue": {
     "title_one": "{{count}} mensagem na fila",

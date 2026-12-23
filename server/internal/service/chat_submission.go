@@ -25,6 +25,9 @@ var ErrChatSessionNotFound = errors.New("chat session not found")
 type ChatSendMode struct {
 	Steer         bool `json:"steer,omitempty"`
 	PreserveOrder bool `json:"preserve_order,omitempty"`
+	// FreshSession starts this turn in a new provider session while keeping the
+	// chat history (and a bounded handoff summary) available to the agent.
+	FreshSession bool `json:"fresh_session,omitempty"`
 }
 
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,

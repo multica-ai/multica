@@ -82,6 +82,20 @@ describe("serializeOpenclawRuntimeConfig", () => {
       mode: "local",
     });
   });
+
+  it("keeps a shared session policy across an OpenClaw settings save", () => {
+    const original = parseOpenclawRuntimeConfig({
+      mode: "gateway",
+      gateway: { host: "gw.internal", port: 18789 },
+      session_policy: "fresh",
+    });
+    expect(original.sessionPolicy).toBe("fresh");
+    expect(serializeOpenclawRuntimeConfig(original)).toEqual({
+      mode: "gateway",
+      gateway: { host: "gw.internal", port: 18789 },
+      session_policy: "fresh",
+    });
+  });
 });
 
 describe("parseOpenclawRuntimeConfig", () => {

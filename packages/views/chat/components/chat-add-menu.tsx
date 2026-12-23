@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { Check, FolderKanban, Image as ImageIcon, Plus, X } from "@multica/ui/icons";
+import { Check, FolderKanban, Image as ImageIcon, Plus, RefreshCw, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -28,6 +28,9 @@ interface ChatAddMenuProps {
    *  project description. Selection stays enabled; the submenu only appends
    *  an explanatory hint so the user knows before choosing. */
   projectContextUnsupported?: boolean;
+  /** One-shot toggle: start the next send in a fresh provider session. */
+  freshSession?: boolean;
+  onToggleFreshSession?: () => void;
   disabled?: boolean;
 }
 
@@ -43,6 +46,8 @@ export function ChatAddMenu({
   projectId,
   onSelectProject,
   projectContextUnsupported,
+  freshSession,
+  onToggleFreshSession,
   disabled,
 }: ChatAddMenuProps) {
   const { t } = useT("chat");
@@ -118,6 +123,16 @@ export function ChatAddMenu({
                 )}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+          )}
+          {onToggleFreshSession && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onToggleFreshSession}>
+                <RefreshCw />
+                {t(($) => $.input.fresh_session)}
+                {freshSession && <Check className="ml-auto" />}
+              </DropdownMenuItem>
+            </>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

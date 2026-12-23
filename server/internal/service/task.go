@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -2859,7 +2860,8 @@ func (s *TaskService) sendDirectChatMessage(
 		// like any channel-ingested message. Locking the turn serializes the
 		// binding with every terminal transition.
 		var task db.AgentTaskQueue
-		canSteer := uploaderType == "member" && !util.HasActiveSkillRef(content)
+		freshSession := mode.FreshSession || agentconfig.ParseSessionPolicy(carrier.RuntimeConfig) == agentconfig.SessionPolicyFresh
+		canSteer := uploaderType == "member" && !util.HasActiveSkillRef(content) && !freshSession
 		// Recheck order under the session lock even when the sending window
 		// hasn't seen the queued follow-up yet. Explicit steering bypasses it.
 		preserveOrder := mode.PreserveOrder && canSteer
@@ -2898,7 +2900,7 @@ func (s *TaskService) sendDirectChatMessage(
 				InitiatorUserID:      initiatorUserID,
 				OriginatorUserID:     attr.UserID,
 				AccountableUserID:    attr.AccountableUserID,
-				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
+				ForceFreshSession:    pgtype.Bool{Bool: freshSession, Valid: true},
 				RuntimeMcpOverlay:    overlay.Overlay,
 				RuntimeConnectedApps: overlay.ConnectedApps,
 				OriginatorSource:     attrSource,

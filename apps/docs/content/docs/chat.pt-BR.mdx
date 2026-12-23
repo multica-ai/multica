@@ -90,6 +90,8 @@ Uma conversa tenta continuar a sessão original na ferramenta de código com IA,
 
 Se a sessão local não existir mais, o contexto não puder ser continuado ou o erro anterior não dever ser reutilizado, o runtime inicia a partir de uma sessão nova. O histórico de mensagens da conversa é mantido de qualquer forma.
 
+Você pode escolher a política de sessão do agente em **Configurações do agente → Contexto da sessão**: **Automático** retoma uma sessão segura e começa uma nova quando a continuidade não está disponível; **Sempre nova** inicia cada execução em uma nova sessão do provedor; **Preferir retomar** continua retomando sempre que existir uma sessão segura. Um turno de chat iniciado do zero recebe um resumo compacto das mensagens recentes. Você pode iniciar um único turno novo pelo menu **+** do campo de chat com **Iniciar uma nova sessão** (ou enviar `fresh_session: true` pela API de chat); o histórico permanece na conversa.
+
 ## Acompanhar e parar uma execução
 
 Na Web e no aplicativo para desktop, o chat mostra as seis etapas mais recentes enquanto o agente trabalha. Você pode expandir as etapas anteriores. Por padrão, a lista se recolhe quando a resposta final começa. Clique no tempo decorrido ou no número de etapas para reabri-la.

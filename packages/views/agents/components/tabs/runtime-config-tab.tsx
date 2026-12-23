@@ -5,6 +5,7 @@ import { Loader2, Save } from "@multica/ui/icons";
 import type { Agent } from "@multica/core/types";
 import {
   OPENCLAW_GATEWAY_TOKEN_MASK,
+  type AgentSessionPolicy,
   type OpenclawRoutingMode,
   type OpenclawRuntimeConfig,
   openclawRuntimeConfigEquals,
@@ -28,6 +29,7 @@ interface FormState {
   // Persistent agent model override. Empty uses the model bound to the
   // selected OpenClaw agent. A string keeps the input controlled while typing.
   modelOverride: string;
+  sessionPolicy: AgentSessionPolicy | "";
   host: string;
   port: string;
   token: string;
@@ -46,6 +48,7 @@ function configToForm(cfg: OpenclawRuntimeConfig): FormState {
   return {
     mode: cfg.mode ?? "local",
     modelOverride: cfg.modelOverride ?? "",
+    sessionPolicy: cfg.sessionPolicy ?? "",
     host: cfg.gateway?.host ?? "",
     port: cfg.gateway?.port ? String(cfg.gateway.port) : "",
     // Never display the mask sentinel in the input — that would let users
@@ -61,6 +64,9 @@ function formToConfig(state: FormState): OpenclawRuntimeConfig {
   const cfg: OpenclawRuntimeConfig = { mode: state.mode };
   if (state.modelOverride.trim() !== "") {
     cfg.modelOverride = state.modelOverride.trim();
+  }
+  if (state.sessionPolicy) {
+    cfg.sessionPolicy = state.sessionPolicy;
   }
   if (state.mode === "gateway") {
     const gw: NonNullable<OpenclawRuntimeConfig["gateway"]> = {};
@@ -323,6 +329,7 @@ function formEquals(a: FormState, b: FormState): boolean {
   return (
     a.mode === b.mode &&
     a.modelOverride === b.modelOverride &&
+    a.sessionPolicy === b.sessionPolicy &&
     a.host === b.host &&
     a.port === b.port &&
     a.token === b.token &&
