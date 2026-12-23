@@ -270,6 +270,69 @@ func TestListAgents_FiltersPrivateForPlainMember(t *testing.T) {
 	}
 }
 
+// TestListAgents_RevalidatesPerViewer covers the conditional read clients
+// repeat on a timer: an unchanged list answers 304 with no body, a changed one
+// answers 200 under a new tag, and a tag obtained by one viewer never yields a
+// 304 for a viewer whose list differs.
+func TestListAgents_RevalidatesPerViewer(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	agentID, _, memberID := privateAgentTestFixture(t)
+	list := func(userID, ifNoneMatch string) *testutil.Response {
+		req := newRequestAs(userID, "GET", "/api/agents", nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		return testutil.Call(t, testHandler.ListAgents, req)
+	}
+
+	first := list(testUserID, "").Want(http.StatusOK)
+	if !listContainsAgent(t, first.Body.Bytes(), agentID) {
+		t.Fatalf("owner list did not include private agent %s", agentID)
+	}
+	ownerTag := first.Header().Get("ETag")
+	if ownerTag == "" {
+		t.Fatal("expected an ETag on the list response")
+	}
+	if got := first.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want %q", got, "private, no-cache")
+	}
+
+	unchanged := list(testUserID, ownerTag).Want(http.StatusNotModified)
+	if unchanged.Body.Len() != 0 {
+		t.Fatalf("expected empty 304 body, got %q", unchanged.Body.String())
+	}
+
+	// The plain member cannot see the private agent, so the owner's tag must
+	// not let the member keep a list that includes it.
+	asMember := list(memberID, ownerTag).Want(http.StatusOK)
+	if listContainsAgent(t, asMember.Body.Bytes(), agentID) {
+		t.Fatalf("member list leaked private agent %s", agentID)
+	}
+	if got := asMember.Header().Get("ETag"); got == ownerTag {
+		t.Fatalf("member and owner lists share ETag %q", got)
+	}
+
+	dbfx.Exec(t, `UPDATE agent SET description = 'changed after the first read' WHERE id = $1`, agentID)
+	changed := list(testUserID, ownerTag).Want(http.StatusOK)
+	if got := changed.Header().Get("ETag"); got == "" || got == ownerTag {
+		t.Fatalf("ETag after a change = %q, want a new tag (was %q)", got, ownerTag)
+	}
+	var agents []AgentResponse
+	changed.JSON(&agents)
+	description := ""
+	for _, a := range agents {
+		if a.ID == agentID {
+			description = a.Description
+		}
+	}
+	if description != "changed after the first read" {
+		t.Fatalf("description = %q, want the updated value", description)
+	}
+}
+
 // TestListAgents_SharedAgentCarriesPrivateRuntimeAvailability verifies the
 // privacy-safe bridge used by presence derivation: a member may see a shared
 // agent's coarse runtime availability even when that private runtime is absent

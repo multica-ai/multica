@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -675,6 +676,57 @@ func writeMeasuredJSON(w http.ResponseWriter, status int, v any) (int, error) {
 		return len(body), err
 	}
 	return len(body), nil
+}
+
+// writeJSONWithETag writes v as a 200 JSON response that the client can
+// revalidate instead of downloading again. The response carries a tag derived
+// from the exact body this caller would receive, and a request whose
+// If-None-Match already names that tag is answered with 304 and no body.
+//
+// Browser clients need no code for this: their HTTP cache keeps the response,
+// sends If-None-Match on the next request for the same URL, and hands the kept
+// body back to fetch() as a 200. Use it for reads that clients repeat on a
+// timer or on every realtime event, where the answer is usually unchanged.
+//
+// "private, no-cache" lets only the end client keep the body and makes it ask
+// before every reuse, so the kept copy is served only after a 304. The tag is
+// weak because a reverse proxy may compress the body, which changes the bytes
+// on the wire but not the content the tag describes.
+func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to encode response")
+		return
+	}
+	body = append(body, '\n')
+	sum := sha256.Sum256(body)
+	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", etag)
+	if ifNoneMatchNames(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// ifNoneMatchNames reports whether the request's If-None-Match names etag. The
+// comparison is the weak one RFC 9110 prescribes for this header: a W/ prefix
+// on either side is ignored. "*" names whatever the current response is.
+func ifNoneMatchNames(r *http.Request, etag string) bool {
+	want := strings.TrimPrefix(etag, "W/")
+	for _, value := range r.Header.Values("If-None-Match") {
+		for _, candidate := range strings.Split(value, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "*" || strings.TrimPrefix(candidate, "W/") == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

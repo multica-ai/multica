@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -84,14 +82,7 @@ func (h *Handler) ListDaemonWorkspaces(w http.ResponseWriter, r *http.Request) {
 		resp = []DaemonWorkspaceResponse{h.daemonWorkspaceToResponse(row.ID, row.Name, row.UpdatedAt, row.RuntimeProfilesVersion)}
 	}
 
-	etag := daemonWorkspacesETag(resp)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSONWithETag(w, r, resp)
 }
 
 func (h *Handler) daemonWorkspaceToResponse(id pgtype.UUID, name string, updatedAt pgtype.Timestamptz, runtimeProfilesVersion string) DaemonWorkspaceResponse {
@@ -112,10 +103,4 @@ func daemonWorkspaceConfigVersion(updatedAt pgtype.Timestamptz, caCerts []byte) 
 	sum.Write([]byte{0})
 	sum.Write(caCerts)
 	return hex.EncodeToString(sum.Sum(nil)[:8])
-}
-
-func daemonWorkspacesETag(workspaces []DaemonWorkspaceResponse) string {
-	data, _ := json.Marshal(workspaces)
-	sum := sha256.Sum256(data)
-	return fmt.Sprintf(`W/"%x"`, sum)
 }

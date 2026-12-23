@@ -173,3 +173,89 @@ func TestWriteJSONSetsContentLength(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteJSONWithETagAnswersRevalidation covers the contract clients rely on:
+// a first response that can be kept and revalidated, a bodiless 304 when the
+// request names the current tag in any form a client or proxy may send it, and
+// the full body again for any other tag.
+func TestWriteJSONWithETagAnswersRevalidation(t *testing.T) {
+	payload := []map[string]any{{"id": "a1", "name": "héllo <b>"}}
+
+	first := httptest.NewRecorder()
+	writeJSONWithETag(first, httptest.NewRequest(http.MethodGet, "/x", nil), payload)
+	if first.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", first.Code)
+	}
+	plain := httptest.NewRecorder()
+	writeJSON(plain, http.StatusOK, payload)
+	if !bytes.Equal(first.Body.Bytes(), plain.Body.Bytes()) {
+		t.Fatalf("body differs from writeJSON:\n got %q\nwant %q", first.Body.Bytes(), plain.Body.Bytes())
+	}
+	if got := first.Header().Get("Content-Length"); got != strconv.Itoa(first.Body.Len()) {
+		t.Fatalf("Content-Length = %q, want %d", got, first.Body.Len())
+	}
+	if got := first.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want %q", got, "private, no-cache")
+	}
+	etag := first.Header().Get("ETag")
+	if len(etag) < 5 || etag[:3] != `W/"` || etag[len(etag)-1] != '"' {
+		t.Fatalf("ETag = %q, want a weak quoted tag", etag)
+	}
+	strong := etag[2:]
+
+	notModified := []struct {
+		name   string
+		values []string
+	}{
+		{"same tag", []string{etag}},
+		{"strong form of the tag", []string{strong}},
+		{"tag in a list", []string{`"other", ` + etag}},
+		{"tag on a second header line", []string{`"other"`, etag}},
+		{"any", []string{"*"}},
+	}
+	for _, tc := range notModified {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/x", nil)
+			for _, v := range tc.values {
+				req.Header.Add("If-None-Match", v)
+			}
+			rec := httptest.NewRecorder()
+			writeJSONWithETag(rec, req, payload)
+			if rec.Code != http.StatusNotModified {
+				t.Fatalf("status = %d, want 304", rec.Code)
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("304 carried a body: %q", rec.Body.String())
+			}
+			if got := rec.Header().Get("ETag"); got != etag {
+				t.Fatalf("304 ETag = %q, want %q", got, etag)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-cache" {
+				t.Fatalf("304 Cache-Control = %q, want %q", got, "private, no-cache")
+			}
+		})
+	}
+
+	modified := []struct {
+		name  string
+		value string
+		v     any
+	}{
+		{"another tag", `W/"0000"`, payload},
+		{"tag of an earlier body", etag, []map[string]any{{"id": "a1", "name": "renamed"}}},
+	}
+	for _, tc := range modified {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/x", nil)
+			req.Header.Set("If-None-Match", tc.value)
+			rec := httptest.NewRecorder()
+			writeJSONWithETag(rec, req, tc.v)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if rec.Body.Len() == 0 {
+				t.Fatal("200 carried no body")
+			}
+		})
+	}
+}
