@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { deduplicateInboxItems } from "@multica/core/inbox/queries";
 import type { AgentTask, InboxItem } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
 import {
   buildV1WorkingEntries,
+  collectV1ActionRequiredIssueIds,
   countV1InboxWorking,
   countV1NeedsMeUnread,
   nextV1InboxRow,
@@ -666,5 +668,157 @@ describe("v1-inbox-sections", () => {
         activityByIssueId,
       )?.issue_id,
     ).toBe("issue-ordinary");
+  });
+
+  it("preserves Needs me across question -> newer comment -> restores Working after question is archived", () => {
+    const idleItem = makeItem({
+      id: "i-idle",
+      issue_id: "issue-idle",
+      type: "mentioned",
+      read: true,
+      created_at: "2026-12-22T10:05:00Z",
+    });
+    const questionItem = makeItem({
+      id: "i-question",
+      issue_id: "issue-q",
+      type: "agent_question",
+      severity: "action_required",
+      read: false,
+      archived: false,
+      created_at: "2026-12-22T10:00:00Z",
+    });
+    const newerCommentItem = makeItem({
+      id: "i-comment",
+      issue_id: "issue-q",
+      type: "new_comment",
+      read: false,
+      archived: false,
+      created_at: "2026-12-22T10:02:00Z",
+    });
+    const activityByIssueId = new Map<string, IssueActivityState>([
+      [
+        "issue-q",
+        {
+          isWorking: true,
+          isQueued: false,
+          runningTasks: [
+            makeTask({
+              id: "t-q",
+              issue_id: "issue-q",
+              status: "running",
+              started_at: "2026-12-22T09:59:00Z",
+            }),
+          ],
+          queuedTasks: [],
+        },
+      ],
+    ]);
+    const activeIssueIds = new Set(activityByIssueId.keys());
+    const subscribedIssueIds = new Set(["issue-q"]);
+
+    // Step 1: Unanswered question + newer comment on the same active issue.
+    // Real deduplication collapses the issue to `newerCommentItem` (type: "new_comment").
+    const rawWithOpenQuestion = [idleItem, questionItem, newerCommentItem];
+    const dedupedWithOpenQuestion = deduplicateInboxItems(rawWithOpenQuestion);
+    expect(dedupedWithOpenQuestion.find((i) => i.issue_id === "issue-q")?.type).toBe("new_comment");
+
+    const actionRequiredOpen = collectV1ActionRequiredIssueIds(rawWithOpenQuestion);
+    expect(actionRequiredOpen.has("issue-q")).toBe(true);
+
+    const splitOpen = partitionV1InboxItems(
+      dedupedWithOpenQuestion,
+      activeIssueIds,
+      actionRequiredOpen,
+    );
+    expect(splitOpen.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle", "issue-q"]);
+    expect(splitOpen.working).toEqual([]);
+    expect(
+      buildV1WorkingEntries({
+        workingInboxItems: splitOpen.working,
+        activityByIssueId,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        excludedIssueIds: new Set(splitOpen.needsMe.flatMap((i) => (i.issue_id ? [i.issue_id] : []))),
+        includeSubscribedActive: true,
+        scope: "workspace",
+      }),
+    ).toEqual([]);
+    expect(
+      countV1NeedsMeUnread(dedupedWithOpenQuestion, activeIssueIds, actionRequiredOpen),
+    ).toBe(1);
+    expect(
+      countV1InboxWorking({
+        inboxItems: dedupedWithOpenQuestion,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        actionRequiredIssueIds: actionRequiredOpen,
+        scope: "workspace",
+      }),
+    ).toBe(0);
+    // "Next" from issue-idle lands on issue-q instead of skipping it.
+    expect(
+      nextV1InboxRow(
+        dedupedWithOpenQuestion,
+        "issue-idle",
+        activeIssueIds,
+        undefined,
+        actionRequiredOpen,
+      )?.issue_id,
+    ).toBe("issue-q");
+
+    // Step 2: Question is archived (answered/dismissed), newer comment remains unarchived while run is still active.
+    const rawAfterQuestionArchived = [
+      idleItem,
+      { ...questionItem, archived: true },
+      newerCommentItem,
+    ];
+    const dedupedAfterArchive = deduplicateInboxItems(rawAfterQuestionArchived);
+    const actionRequiredAfterArchive = collectV1ActionRequiredIssueIds(rawAfterQuestionArchived);
+    expect(actionRequiredAfterArchive.has("issue-q")).toBe(false);
+
+    const splitAfterArchive = partitionV1InboxItems(
+      dedupedAfterArchive,
+      activeIssueIds,
+      actionRequiredAfterArchive,
+    );
+    expect(splitAfterArchive.needsMe.map((i) => i.issue_id)).toEqual(["issue-idle"]);
+    expect(splitAfterArchive.working.map((i) => i.issue_id)).toEqual(["issue-q"]);
+    expect(
+      buildV1WorkingEntries({
+        workingInboxItems: splitAfterArchive.working,
+        activityByIssueId,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        excludedIssueIds: new Set(
+          splitAfterArchive.needsMe.flatMap((i) => (i.issue_id ? [i.issue_id] : [])),
+        ),
+        includeSubscribedActive: true,
+        scope: "workspace",
+      }).map((e) => e.issueId),
+    ).toEqual(["issue-q"]);
+    expect(
+      countV1NeedsMeUnread(dedupedAfterArchive, activeIssueIds, actionRequiredAfterArchive),
+    ).toBe(0);
+    expect(
+      countV1InboxWorking({
+        inboxItems: dedupedAfterArchive,
+        activeIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds: new Set(),
+        actionRequiredIssueIds: actionRequiredAfterArchive,
+        scope: "workspace",
+      }),
+    ).toBe(1);
+    // Now "Next" from issue-idle skips issue-q (which is back in Working).
+    expect(
+      nextV1InboxRow(
+        dedupedAfterArchive,
+        "issue-idle",
+        activeIssueIds,
+        undefined,
+        actionRequiredAfterArchive,
+      ),
+    ).toBeNull();
   });
 });

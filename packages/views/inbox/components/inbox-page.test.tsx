@@ -122,17 +122,22 @@ vi.mock("@multica/core/issues/stores/draft-store", () => ({
   useIssueDraftStore: { getState: () => ({ setDraft: vi.fn() }) },
 }));
 
-vi.mock("@multica/core/inbox/queries", () => ({
-  inboxListOptions: () => ({ queryKey: ["inbox", "workspace-1", "list"] }),
-  archivedInboxPagesOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "pages"] }),
-  archivedInboxLookupOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "lookup"] }),
-  snoozedInboxOptions: () => ({ queryKey: ["inbox", "workspace-1", "snoozed"] }),
-  deduplicateInboxItems: (items: InboxItem[]) => items.filter((i) => !i.archived),
-  deduplicateArchivedInboxItems: (items: InboxItem[]) => items.filter((i) => i.archived),
-  useInboxUnreadCount: () => 2,
-  findSnoozedInboxIssue: (rows: Array<{ issue_id: string }> | undefined, issueId: string | null) =>
-    rows?.find((row) => row.issue_id === issueId),
-}));
+vi.mock("@multica/core/inbox/queries", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/inbox/queries")>(
+    "@multica/core/inbox/queries",
+  );
+  return {
+    inboxListOptions: () => ({ queryKey: ["inbox", "workspace-1", "list"] }),
+    archivedInboxPagesOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "pages"] }),
+    archivedInboxLookupOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "lookup"] }),
+    snoozedInboxOptions: () => ({ queryKey: ["inbox", "workspace-1", "snoozed"] }),
+    deduplicateInboxItems: actual.deduplicateInboxItems,
+    deduplicateArchivedInboxItems: actual.deduplicateArchivedInboxItems,
+    useInboxUnreadCount: () => 2,
+    findSnoozedInboxIssue: (rows: Array<{ issue_id: string }> | undefined, issueId: string | null) =>
+      rows?.find((row) => row.issue_id === issueId),
+  };
+});
 
 // Stable spies: the auto-mark-read effect keys on the mutate identity, so a
 // fresh `vi.fn()` per render would make the effect's deps churn.
@@ -2012,6 +2017,85 @@ describe("InboxPage", () => {
       expect(workingShelf.textContent).toContain("Ordinary active issue");
       expect(container.querySelector('[data-testid="working-row-issue-question"]')).toBeNull();
       expect(container.querySelector('[data-testid="working-row-issue-working"]')).not.toBeNull();
+    } finally {
+      listData.v1Prefs = undefined;
+      listData.tasks = [];
+    }
+  });
+
+  it("keeps an active issue in Needs me when a newer comment arrives after an unanswered question, then returns it to Working once the question is archived", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.v1Prefs = {
+      inboxWorkingScope: "workspace",
+      inboxWorkingCompact: true,
+    };
+    const questionRow = item({
+      id: "inbox-question",
+      issue_id: "issue-question",
+      type: "agent_question",
+      severity: "action_required",
+      title: "Question with follow-up comment",
+      read: false,
+      archived: false,
+      created_at: "2026-12-23T10:00:00Z",
+    });
+    const newerCommentRow = item({
+      id: "inbox-followup",
+      issue_id: "issue-question",
+      type: "new_comment",
+      title: "Question with follow-up comment",
+      read: false,
+      archived: false,
+      created_at: "2026-12-23T10:05:00Z",
+    });
+    listData.tasks = [
+      {
+        id: "task-question",
+        issue_id: "issue-question",
+        agent_id: "agent-1",
+        status: "running",
+        started_at: "2026-12-23T09:59:00Z",
+        issue_title: "Question with follow-up comment",
+      } as AgentTask,
+    ];
+
+    try {
+      // Phase 1: Question + newer comment on the same active issue.
+      // Grouping collapses the issue to `inbox-followup`, yet it must stay in Needs me with unread=1 and Working=0.
+      listData.active = [questionRow, newerCommentRow];
+      const first = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      const needsMePane = first.container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+      expect(needsMePane.textContent).toContain("inbox-followup");
+      expect(first.container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
+      const firstNeedsMeTab = first.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement;
+      expect(firstNeedsMeTab.textContent).toContain("1");
+      first.unmount();
+
+      // Phase 2: The question is archived while the newer comment & running task remain.
+      // Now the issue moves back to Working, and Needs me unread drops to 0.
+      listData.active = [{ ...questionRow, archived: true }, newerCommentRow];
+      const second = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      const workingShelf = second.container.querySelector('[data-slot="v1-inbox-working"]') as HTMLElement;
+      expect(workingShelf).not.toBeNull();
+      expect(second.container.querySelector('[data-testid="working-row-issue-question"]')).not.toBeNull();
+      const secondNeedsMeTab = second.container.querySelector('[data-inbox-tab="inbox"]') as HTMLElement;
+      expect(secondNeedsMeTab.textContent).not.toContain("1");
+      second.unmount();
     } finally {
       listData.v1Prefs = undefined;
       listData.tasks = [];

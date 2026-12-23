@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, Archive } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -36,7 +36,11 @@ import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
 import { useInboxShortcut } from "../../inbox/components/use-inbox-shortcut";
 import { useInboxSnooze, useIssueSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
-import { nextV1InboxRow, nextV1WorkingInboxRow } from "../../inbox/components/v1-inbox-sections";
+import {
+  collectV1ActionRequiredIssueIds,
+  nextV1InboxRow,
+  nextV1WorkingInboxRow,
+} from "../../inbox/components/v1-inbox-sections";
 import { useAppShell } from "../../layout/app-shell-context";
 import { canMarkInboxIssueDone, useMarkDoneArchive } from "../../inbox/components/use-mark-done-archive";
 import { useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
@@ -55,10 +59,15 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
-  const { rows, kept, activityByIssueId, activeIssueIds, agentFilter } = useFilteredInboxRows(
-    wsId,
-    isSnoozedView ? null : issueId,
-    !isSnoozedView,
+  const { rows, kept, notifications, activityByIssueId, activeIssueIds, agentFilter } =
+    useFilteredInboxRows(
+      wsId,
+      isSnoozedView ? null : issueId,
+      !isSnoozedView,
+    );
+  const actionRequiredIssueIds = useMemo(
+    () => (v1Enabled ? collectV1ActionRequiredIssueIds(notifications) : undefined),
+    [v1Enabled, notifications],
   );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
@@ -68,8 +77,8 @@ function useIssueInboxNotification(issueId: string, isSnoozedView: boolean) {
   const next = row
     ? v1Enabled
       ? agentFilter === "running"
-        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId)
-        : nextV1InboxRow(rows, issueId, activeIssueIds)
+        ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, undefined, actionRequiredIssueIds)
+        : nextV1InboxRow(rows, issueId, activeIssueIds, undefined, actionRequiredIssueIds)
       : nextInboxRow(rows, issueId)
     : null;
 

@@ -118,6 +118,7 @@ import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "
 import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WorkingEntries,
+  collectV1ActionRequiredIssueIds,
   countV1NeedsMeUnread,
   nextV1InboxRow,
   nextV1WorkingInboxRow,
@@ -396,12 +397,16 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
+  const v1ActionRequiredIssueIds = useMemo(
+    () => (v1Enabled ? collectV1ActionRequiredIssueIds(activeRows) : undefined),
+    [v1Enabled, activeRows],
+  );
   const v1LiveSplit = useMemo(
     () =>
       v1Enabled && tab === "inbox"
-        ? partitionV1InboxItems(visibleItems, activeIssueIds)
+        ? partitionV1InboxItems(visibleItems, activeIssueIds, v1ActionRequiredIssueIds)
         : null,
-    [v1Enabled, tab, visibleItems, activeIssueIds],
+    [v1Enabled, tab, visibleItems, activeIssueIds, v1ActionRequiredIssueIds],
   );
   const v1NeedsMeIssueIds = useMemo(() => {
     if (!v1LiveSplit) return undefined;
@@ -604,9 +609,9 @@ export function InboxPage() {
   const v1NeedsMeUnread = useMemo(
     () =>
       v1Enabled && inboxQuery.data !== undefined
-        ? countV1NeedsMeUnread(items, activeIssueIds)
+        ? countV1NeedsMeUnread(items, activeIssueIds, v1ActionRequiredIssueIds)
         : unreadCount,
-    [v1Enabled, inboxQuery.data, items, activeIssueIds, unreadCount],
+    [v1Enabled, inboxQuery.data, items, activeIssueIds, v1ActionRequiredIssueIds, unreadCount],
   );
 
   const markReadMutation = useMarkInboxRead();
@@ -825,8 +830,8 @@ export function InboxPage() {
   ): InboxItem | null => {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
-      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving)
-      : nextV1InboxRow(list, key, activeIssueIds, leaving);
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1ActionRequiredIssueIds)
+      : nextV1InboxRow(list, key, activeIssueIds, leaving, v1ActionRequiredIssueIds);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);

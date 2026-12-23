@@ -28,6 +28,7 @@ const navState = vi.hoisted(() => ({
     type?: string;
     read: boolean;
     archived: boolean;
+    created_at?: string;
   }>,
   activeTasks: [] as Array<{ id: string; issue_id: string; status: string }>,
   subscribedIssueIds: [] as string[],
@@ -168,8 +169,25 @@ vi.mock("@multica/core/inbox/queries", () => ({
     queryFn: async () => [],
     initialData: [],
   }),
-  deduplicateInboxItems: <T extends { archived?: boolean }>(items: readonly T[]) =>
-    items.filter((item) => !item.archived),
+  deduplicateInboxItems: <
+    T extends { id: string; issue_id?: string | null; archived?: boolean; created_at?: string },
+  >(
+    items: readonly T[],
+  ) => {
+    const byKey = new Map<string, T>();
+    for (const item of items) {
+      if (item.archived) continue;
+      const key = item.issue_id ?? item.id;
+      const prev = byKey.get(key);
+      if (
+        !prev ||
+        (item.created_at && (!prev.created_at || item.created_at > prev.created_at))
+      ) {
+        byKey.set(key, item);
+      }
+    }
+    return [...byKey.values()];
+  },
 }));
 
 vi.mock("@multica/core/issues/subscribed", () => ({
@@ -1264,6 +1282,71 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
       ).toBe("1"),
     );
+    second.unmount();
+  });
+
+  it("keeps sidebar Needs me unread and Working counts synced across question -> newer comment -> question archived", async () => {
+    navState.activeTasks = [
+      { id: "t-q", issue_id: "iss-question", status: "running" },
+    ];
+    navState.subscribedIssueIds = ["iss-question"];
+    navState.inboxUnread = 1;
+    navState.v1Prefs = { ...navState.v1Prefs, inboxWorkingScope: "workspace" };
+
+    // 1. Older unarchived agent_question + newer comment on the same active issue -> Needs me=1, Working=0.
+    navState.inboxItems = [
+      {
+        id: "n-q",
+        issue_id: "iss-question",
+        type: "agent_question",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:00:00Z",
+      },
+      {
+        id: "n-c",
+        issue_id: "iss-question",
+        type: "new_comment",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    const first = renderV1Sidebar();
+    await screen.findByText("JSquad");
+    expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+    const inboxLink1 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+    expect(inboxLink1?.textContent).toContain("1");
+    first.unmount();
+
+    // 2. Question is archived while the newer comment & running task remain -> Needs me=0, Working=1.
+    navState.inboxItems = [
+      {
+        id: "n-q",
+        issue_id: "iss-question",
+        type: "agent_question",
+        read: false,
+        archived: true,
+        created_at: "2026-12-23T10:00:00Z",
+      },
+      {
+        id: "n-c",
+        issue_id: "iss-question",
+        type: "new_comment",
+        read: false,
+        archived: false,
+        created_at: "2026-12-23T10:05:00Z",
+      },
+    ];
+    const second = renderV1Sidebar();
+    await screen.findByText("Inbox");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="v1-inbox-working-badge"]')?.textContent,
+      ).toBe("1"),
+    );
+    const inboxLink2 = document.querySelector('a[data-mc="nav-item"][href="/acme/inbox"]');
+    expect(inboxLink2?.querySelectorAll("span.tabular-nums").length).toBeLessThanOrEqual(1);
     second.unmount();
   });
 });
