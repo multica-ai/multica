@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -847,10 +847,10 @@ describe("TwoFactorSection", () => {
 
       it("starts over instead of offering a retry once the browser outlasted the ceremony", async () => {
         vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
-        vi.mocked(api.beginTwoFactorPasskeyRegistration).mockResolvedValue({ ...CREATION, expires_in: 0.05 });
-        // The browser's prompt times out after the ceremony did.
+        // The browser's prompt stays open until the test closes it.
+        let closePrompt: (reason: unknown) => void = () => {};
         vi.mocked(createPasskey).mockImplementationOnce(
-          () => new Promise((_, reject) => setTimeout(() => reject(promptDismissed()), 100)),
+          () => new Promise((_, reject) => (closePrompt = reject)),
         );
         const user = userEvent.setup();
         renderSection();
@@ -858,6 +858,21 @@ describe("TwoFactorSection", () => {
         await user.click(await screen.findByRole("button", { name: "Add passkey" }));
         await user.type(dialog().getByLabelText("Authenticator code"), "654321");
         await user.click(dialog().getByRole("button", { name: "Continue" }));
+        expect(
+          await dialog().findByText("Follow your browser's steps to create the passkey."),
+        ).toBeInTheDocument();
+
+        // It closes after the ceremony ran out. The clock is moved rather than
+        // waited on: the ceremony lasts minutes.
+        const afterTheCeremony = Date.now() + (CREATION.expires_in + 1) * 1000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(afterTheCeremony);
+        try {
+          await act(async () => {
+            closePrompt(promptDismissed());
+          });
+        } finally {
+          clock.mockRestore();
+        }
 
         expect(await dialog().findByRole("alert")).toHaveTextContent("Setup timed out. Start again.");
         expect(await dialog().findByLabelText("Authenticator code")).toBeEnabled();
