@@ -2364,7 +2364,8 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	// Blocked mentions have their own diagnostic. Suppression and direct
 	// handoffs to a person intentionally leave the agent queue empty.
 	noAgentRoute := actorType == "agent" && comment.Type == "comment" &&
-		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 && len(handoffPlan.records) == 0
+		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 &&
+		len(handoffPlan.records) == 0 && !handoffPlan.guestToPerson
 	return outcomes, noAgentRoute
 }
 
@@ -3078,11 +3079,18 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue, parentComment *db.Comment, mentions []util.Mention, actorType, actorID string, memberHandoff bool, opts commentTriggerComputeOptions) []commentAgentTrigger {
 	if actorType == "agent" {
 		if triggers, handled := h.routeGuestSquadLeaderFallback(ctx, issue, parentComment, actorID, opts); handled {
+			if len(triggers) == 1 && h.guestMemberHandsToPerson(ctx, triggers[0].Squad, parseUUID(actorID), mentions) {
+				if opts.handoffPlan != nil {
+					opts.handoffPlan.guestToPerson = true
+				}
+				return nil
+			}
 			return triggers
 		}
 	}
 	// In direct handoff mode a member that hands the issue to a person is
-	// waiting on that person, not on the leader.
+	// waiting on that person, not on the leader. The guest route above follows
+	// the same rule.
 	if memberHandoff {
 		if userID, ok := firstMemberMention(mentions); ok {
 			opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindHuman, toType: "member", toID: userID})
