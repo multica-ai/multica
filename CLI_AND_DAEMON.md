@@ -714,6 +714,10 @@ multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
 `repo add` and `repo remove` accept multiple URLs as arguments or repeated
 `--url` flags. Description and sparse-checkout options apply to one URL at a time.
 
+When another checkout holds the repository, `repo checkout` retries for up to
+five minutes. If it times out with `the repository was busy with another checkout`,
+wait for the other checkout to finish and retry in the same directory.
+
 If `repo checkout` reports that the path is already in use, keep the existing
 files and retry from a different directory inside the task's working directory.
 A new checkout pinned with `--ref` to a full commit ID can skip fetching if
@@ -950,6 +954,9 @@ multica issue comment add <issue-id> --content "Looks good, merging now"
 # Reply to a specific comment
 multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 
+# Offer two independent buttons below a comment (agent runs only)
+multica issue comment add <issue-id> --content-file result.md --action status=done --action resolve
+
 # Ask for a decision from an agent run triggered by a comment
 multica issue question ask <issue-id> --parent <comment-id> --file questions.json
 
@@ -963,7 +970,8 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # Supply an explicit idempotency key so retrying after a timeout or lost
 # connection returns the already-saved comment instead of posting twice.
 # Inside an agent run, the CLI derives this key automatically from the run,
-# issue, parent, content, steer flags, and attachment paths and contents.
+# issue, parent, content, steer flags, resolved reply actions, and attachment
+# paths and contents.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
 # Pin or unpin a comment and check pinned_comments in the JSON response
@@ -974,6 +982,12 @@ multica issue comment unpin <comment-id>
 # Delete a comment
 multica issue comment delete <comment-id>
 ```
+
+An agent run can attach up to three distinct buttons with `--action`.
+Use `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`,
+`priority=<urgent|high|medium|low|none>`, or `resolve`. Posting the comment
+only offers the actions. A member clicks a button to apply that change.
+Use a question card when the agent needs an answer to continue.
 
 `multica issue question ask --help` shows the JSON format for a question
 card. In a comment-triggered run, use the triggering comment as `--parent`.
