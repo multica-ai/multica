@@ -42,9 +42,10 @@ export function V1AutomationPage() {
   const newFollowup = t(($) => $.automation.followups.new_followup);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <PageHeader>
+      {/* Labels give way to the header's own width; the sidebar and long languages both take from it. */}
+      <PageHeader className="@container/header">
         <h1 className="sr-only">{tLayout(($) => $.v1.automation)}</h1>
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 @min-[560px]/header:shrink-0">
           <V1AutomationTabs />
           {onFollowups ? (
             <>
@@ -57,7 +58,7 @@ export function V1AutomationPage() {
             <RoutineFilters />
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1 @min-[560px]/header:min-w-0 @min-[560px]/header:shrink">
           <WorkspaceQuietHoursPopover />
           <AutomationDefaultRules
             open={rulesOpen}
@@ -72,13 +73,13 @@ export function V1AutomationPage() {
           <Button
             type="button"
             size="sm"
-            className="ml-1 h-7"
+            className="ml-1 h-7 shrink-0"
             aria-label={onFollowups ? newFollowup : newRoutine}
             onClick={() => (onFollowups ? setCreatingFollowup(true) : openCreate())}
           >
             <Plus aria-hidden="true" />
             {/* Both labels hold the width, so the button is the same on either tab. */}
-            <span className="hidden justify-items-center sm:grid">
+            <span className="hidden justify-items-center @min-[560px]/header:grid">
               {[newRoutine, newFollowup].map((label, index) => (
                 <span
                   key={label}

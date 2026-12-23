@@ -311,7 +311,7 @@ function FollowupActions({
       {onWake && (
         <Button type="button" variant="ghost" size="xs" aria-label={wakeLabel} disabled={busy} onClick={onWake}>
           {waking ? <Spinner aria-hidden="true" className="size-3.5" /> : <Play aria-hidden="true" />}
-          <span className="hidden @min-[640px]/automation:inline">{wakeLabel}</span>
+          <span className="hidden @min-[820px]/automation:inline">{wakeLabel}</span>
         </Button>
       )}
       <IconButton

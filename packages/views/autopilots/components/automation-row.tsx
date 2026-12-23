@@ -150,13 +150,10 @@ export function AutomationRow({
         {actions && <div className={cn("relative z-10 flex shrink-0 items-center gap-1", ROW_INTENT)}>{actions}</div>}
         {control && <div className="relative z-10 flex shrink-0 items-center">{control}</div>}
         {actor && (
-          <div
-            className={cn(
-              "hidden w-32 shrink-0 items-center gap-1.5 text-caption text-muted-foreground @min-[720px]/automation:flex",
-              muted && "opacity-60",
-            )}
-          >
-            <ActorAvatar actorType={actor.type} actorId={actor.id} name={actor.name} size="sm" profileLink={false} showStatusDot />
+          <div className="hidden w-32 shrink-0 items-center gap-1.5 text-caption text-muted-foreground @min-[720px]/automation:flex">
+            <span className={cn("flex shrink-0", muted && "opacity-60")}>
+              <ActorAvatar actorType={actor.type} actorId={actor.id} name={actor.name} size="sm" profileLink={false} showStatusDot />
+            </span>
             <span className="min-w-0 truncate">{actor.name ?? getActorName(actor.type, actor.id)}</span>
           </div>
         )}

@@ -19,12 +19,20 @@ interface TabItem {
   count?: number;
 }
 
-function SectionTabBar({ label, items }: { label: string; items: readonly TabItem[] }) {
+function SectionTabBar({
+  label,
+  items,
+  className,
+}: {
+  label: string;
+  items: readonly TabItem[];
+  className?: string;
+}) {
   return (
     <nav
       aria-label={label}
       data-slot="v1-section-tabs"
-      className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      className={cn("inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5", className)}
     >
       {items.map((item) => (
         <AppLink
@@ -32,15 +40,15 @@ function SectionTabBar({ label, items }: { label: string; items: readonly TabIte
           href={item.href}
           aria-current={item.active ? "page" : undefined}
           className={cn(
-            "inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-caption font-medium whitespace-nowrap transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+            "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-caption font-medium whitespace-nowrap transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
             item.active
               ? "bg-background text-foreground shadow-surface"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <span>{item.label}</span>
+          <span className="truncate">{item.label}</span>
           {item.count !== undefined && item.count > 0 ? (
-            <span className="text-micro tabular-nums text-muted-foreground">{item.count}</span>
+            <span className="shrink-0 text-micro tabular-nums text-muted-foreground">{item.count}</span>
           ) : null}
         </AppLink>
       ))}
@@ -133,5 +141,6 @@ function V1AutomationTabsInner() {
     },
   ];
 
-  return <SectionTabBar label={t(($) => $.v1.automation)} items={items} />;
+  // Long tab names shorten on a phone instead of pushing the header's actions off it.
+  return <SectionTabBar label={t(($) => $.v1.automation)} items={items} className="min-w-0 shrink" />;
 }

@@ -240,10 +240,10 @@ export function WorkspaceQuietHoursPopover() {
     return (
       <span
         data-testid="automation-quiet-hours-readonly"
-        className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2 text-caption text-muted-foreground tabular-nums"
+        className="inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap px-2 text-caption text-muted-foreground tabular-nums"
       >
-        <Moon className="size-3.5 text-brand" aria-hidden="true" />
-        <span className="hidden sm:inline">
+        <Moon className="size-3.5 shrink-0 text-brand" aria-hidden="true" />
+        <span className="hidden truncate @min-[680px]/header:inline">
           {t(($) => $.automation.quiet.header_badge, { window: quietSummary })}
         </span>
       </span>
@@ -268,16 +268,21 @@ export function WorkspaceQuietHoursPopover() {
     setDraft(undefined);
   }
 
+  const triggerLabel = quietSummary
+    ? t(($) => $.automation.quiet.header_badge, { window: quietSummary })
+    : t(($) => $.automation.quiet.column);
+
   return (
     <Popover>
       <PopoverTrigger
         data-testid="automation-quiet-hours-trigger"
+        aria-label={triggerLabel}
         render={
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
+            className="h-7 min-w-7 shrink gap-1.5 whitespace-nowrap px-2 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
           />
         }
       >
@@ -286,10 +291,8 @@ export function WorkspaceQuietHoursPopover() {
         ) : (
           <Moon aria-hidden className={cn("size-3.5", quietSummary && "text-brand")} />
         )}
-        <span className="hidden tabular-nums sm:inline">
-          {quietSummary
-            ? t(($) => $.automation.quiet.header_badge, { window: quietSummary })
-            : t(($) => $.automation.quiet.column)}
+        <span className="hidden truncate tabular-nums @min-[680px]/header:inline">
+          {triggerLabel}
         </span>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="w-[336px] p-4">

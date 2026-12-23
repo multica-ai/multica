@@ -53,12 +53,12 @@ export function AutomationDefaultRules({
               variant="ghost"
               size="sm"
               aria-label={label}
-              className="h-7 gap-1.5 whitespace-nowrap px-2 text-caption font-normal text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
+              className="h-7 min-w-7 shrink gap-1.5 whitespace-nowrap px-2 text-caption font-normal text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
             />
           }
         >
           <SlidersHorizontal aria-hidden="true" className="size-3.5" />
-          <span className="hidden sm:inline">{label}</span>
+          <span className="hidden truncate @min-[680px]/header:inline">{label}</span>
         </PopoverTrigger>
         <PopoverContent align="end" sideOffset={6} className="w-[336px] gap-0 p-4">
           {rule ? (

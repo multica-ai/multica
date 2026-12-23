@@ -201,7 +201,7 @@ function RunButton({ label, pending, onClick }: { label: string; pending: boolea
       type="button"
       variant="ghost"
       size="xs"
-      className="hidden @min-[640px]/automation:inline-flex"
+      className="hidden @min-[820px]/automation:inline-flex"
       disabled={pending}
       onClick={onClick}
     >
