@@ -88,6 +88,8 @@ class Backend {
   inFlight = 0;
   peakInFlight = 0;
   sockets: WebSocketRoute[] = [];
+  /** A chat whose latest activity moved it to the top of the list. */
+  newest: number | null = null;
 
   sessions() {
     return Array.from({ length: CHATS }, (_, i) => {
@@ -95,7 +97,7 @@ class Backend {
       return {
         id, workspace_id: wsId, agent_id: agentId, creator_id: userId, title: title(i),
         status: "active", pinned: false, has_unread: i === 6, unread_count: i === 6 ? 1 : 0,
-        last_message: null, created_at: at, updated_at: new Date(start - i * 3_600_000).toISOString(),
+        last_message: null, created_at: at, updated_at: new Date(start - (i === this.newest ? -1 : i) * 3_600_000).toISOString(),
       };
     });
   }
@@ -467,7 +469,8 @@ test("unopened chats are not refetched until they are opened", async ({ context,
   await switchTo(page, 0, endMarker(0), "click", "main");
   await settle(backend);
 
-  // A whole turn runs in chat 7 while chat 0 is open.
+  // A whole turn runs in chat 7 while chat 0 is open, moves it up the list, and
+  // one of its frames arrives late.
   const chat = 7;
   const id = chatId(chat);
   const task = taskIdFor(chat, 900);
@@ -476,11 +479,14 @@ test("unopened chats are not refetched until they are opened", async ({ context,
   const reply = { id: "a-live", chat_session_id: id, role: "assistant", content: marker, task_id: task, created_at: new Date(start + 9000).toISOString(), elapsed_ms: 8000 };
   backend.messages.get(id)!.push(user, reply);
   backend.timelines.set(task, [{ task_id: task, issue_id: "", seq: 0, type: "text", content: marker }]);
+  backend.newest = chat;
   before = backend.chatRequests().length;
   backend.send("chat:message", { chat_session_id: id, message_id: user.id, role: "user", content: user.content, task_id: task, created_at: user.created_at });
   backend.send("chat:done", { ...reply, message_id: reply.id });
   backend.send("task:completed", { task_id: task, chat_session_id: id });
   await settle(backend);
+  backend.send("task:message", { task_id: task, issue_id: "", chat_session_id: id, seq: 0, type: "text", content: marker });
+  await settle(backend, 400);
   const forTheTurn = backend.chatRequests().length - before;
   const done = await switchTo(page, chat, marker, "click", "main");
 
@@ -489,5 +495,7 @@ test("unopened chats are not refetched until they are opened", async ({ context,
   expect(errors).toEqual([]);
   if (baseline) return;
   expect(forTheTurn).toBe(0);
+  // The late frame did not pass for the whole transcript.
+  expect(backend.requests.filter((r) => r.endsWith(`/tasks/${task}/messages`))).toHaveLength(1);
   for (const sample of [stale, done]) expect(sample.skeleton_frames).toBe(0);
 });

@@ -361,9 +361,11 @@ export function holdChatSession(qc: QueryClient, sessionId: string): () => void 
     new InfiniteQueryObserver(qc, { ...chatMessagesPageOptions(sessionId), enabled }),
     new QueryObserver(qc, { ...pendingChatTaskOptions(sessionId), enabled }),
     new QueryObserver(qc, { ...chatWakeupsOptions(sessionId), enabled }),
-    ...cachedTailTaskIds(qc, sessionId).map(
-      (taskId) => new QueryObserver(qc, { ...taskMessagesOptions(taskId), enabled }),
-    ),
+    // Loaded timelines only: an empty entry would pass isTaskMessageTimelineHeld,
+    // and a late frame written into it would read as the whole transcript.
+    ...cachedTailTaskIds(qc, sessionId)
+      .filter((taskId) => qc.getQueryData(chatKeys.taskMessages(taskId)) !== undefined)
+      .map((taskId) => new QueryObserver(qc, { ...taskMessagesOptions(taskId), enabled })),
   ];
   const releases = observers.map((observer) => observer.subscribe(() => {}));
   return () => releases.forEach((release) => release());

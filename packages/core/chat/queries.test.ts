@@ -1,17 +1,18 @@
 // @vitest-environment node
-import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { TaskMessagePayload } from "../types/events";
-import type { ChatMessage, ChatSession } from "../types/chat";
+import type { ChatMessage, ChatMessagesPage, ChatSession } from "../types/chat";
 import {
   chatKeys,
   chatMessagesPageOptions,
   countUnreadChatSessions,
   holdChatSession,
   isTaskMessageTaskId,
+  isTaskMessageTimelineHeld,
   mergeTaskMessagesBySeq,
   prefetchChatSession,
   sortChatSessions,
@@ -346,6 +347,24 @@ describe("holdChatSession", () => {
     release();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(cached()).toEqual([false, false, false, false]);
+  });
+
+  it("does not register a timeline that was never loaded", async () => {
+    const { qc } = await loadAndHold();
+    // A turn finishes in the unopened chat: its reply is cached, its steps are not.
+    const newTaskId = "22222222-2222-4222-8222-222222222222";
+    qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage("s-1"), (old) => ({
+      ...old!,
+      pages: old!.pages.map((page) => ({
+        ...page,
+        messages: [...page.messages, { ...page.messages[0]!, id: "m2", task_id: newTaskId }],
+      })),
+    }));
+    holdChatSession(qc, "s-1");
+
+    // An entry would let a late frame stand in for the whole transcript.
+    expect(isTaskMessageTimelineHeld(qc, newTaskId)).toBe(false);
+    expect(isTaskMessageTimelineHeld(qc, taskId)).toBe(true);
   });
 
   it("only goes stale on an invalidation, and refetches when it is opened", async () => {
