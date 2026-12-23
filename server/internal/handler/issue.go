@@ -1647,7 +1647,9 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// open_only=true returns all non-done/cancelled issues (no limit).
+	// open_only=true returns all non-done/cancelled issues (no limit). It
+	// honors ?fields like the paginated path below, but its static query still
+	// reads the description column.
 	if r.URL.Query().Get("open_only") == "true" {
 		// Serialize the parsed AND-of-ORs groups into the single jsonb param
 		// the static query unrolls (see properties_filter in ListOpenIssues).
@@ -1711,9 +1713,13 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 			resp[i].Labels = &labels
 		}
 
+		var openPayload any = resp
+		if len(fields) > 0 {
+			openPayload = projectIssueListPayloads(resp, fields)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-			"issues":             resp,
+			"issues":             openPayload,
 			"total":              len(resp),
 		})
 		return

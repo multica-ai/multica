@@ -249,3 +249,35 @@ func TestRunIssueListFieldsSentToServer(t *testing.T) {
 		t.Fatalf("fields query = %q, want id,title", got)
 	}
 }
+
+// The table prints a fixed set of columns, so a table list asks for those and
+// nothing else. JSON output without --fields still asks for whole issues.
+func TestRunIssueListTableRequestsOnlyTableColumns(t *testing.T) {
+	for output, want := range map[string]string{"table": issueListTableFields, "json": ""} {
+		t.Run(output, func(t *testing.T) {
+			var gotQuery url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/issues" {
+					gotQuery = r.URL.Query()
+				}
+				json.NewEncoder(w).Encode(map[string]any{"issues": []any{}, "total": 0})
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			cmd := newIssueListTestCmd()
+			_ = cmd.Flags().Set("output", output)
+			if _, err := captureStdout(t, func() error { return runIssueList(cmd, nil) }); err != nil {
+				t.Fatalf("runIssueList: %v", err)
+			}
+			if gotQuery == nil {
+				t.Fatal("no request reached /api/issues")
+			}
+			if got := gotQuery.Get("fields"); got != want {
+				t.Fatalf("fields query = %q, want %q", got, want)
+			}
+		})
+	}
+}

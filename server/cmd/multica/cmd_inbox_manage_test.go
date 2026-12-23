@@ -101,6 +101,9 @@ func TestInboxListFiltersAndEnrichesRows(t *testing.T) {
 			if ids := r.URL.Query().Get("ids"); ids != inboxIssue1 {
 				t.Errorf("issue lookup ids = %q, want only the listed issue", ids)
 			}
+			if fields := r.URL.Query().Get("fields"); fields != "id,identifier,title" {
+				t.Errorf("issue lookup fields = %q, want only the key and title it prints", fields)
+			}
 			_, _ = w.Write([]byte(`{"issues":[{"id":"` + inboxIssue1 + `","identifier":"MUL-1","title":"X"}]}`))
 		},
 		"GET /api/workspaces/ws-1/members": reply(`[{"user_id":"` + inboxMember + `","name":"Jiayuan"}]`),

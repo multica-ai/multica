@@ -445,7 +445,11 @@ func lookupInboxIssues(parent context.Context, client *cli.APIClient, ids []stri
 	}
 	for start := 0; start < len(unique); start += chunk {
 		end := min(start+chunk, len(unique))
-		params := url.Values{"ids": {strings.Join(unique[start:end], ",")}, "limit": {strconv.Itoa(chunk)}}
+		params := url.Values{
+			"ids":    {strings.Join(unique[start:end], ",")},
+			"limit":  {strconv.Itoa(chunk)},
+			"fields": {"id,identifier,title"},
+		}
 		var resp struct {
 			Issues []struct {
 				ID         string `json:"id"`

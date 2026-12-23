@@ -447,6 +447,7 @@ import {
   FALLBACK_AUTOPILOT_RUN,
   CronPreviewResponseSchema,
   UNREADABLE_CRON_PREVIEW_RESPONSE,
+  ISSUE_LIST_FIELDS,
   ListIssuesResponseSchema,
   CreateIssueResponseSchema,
   IssueSchema,
@@ -1824,6 +1825,18 @@ export class ApiClient {
 
   // Issues
   async listIssues(params?: ListIssuesParams): Promise<ListIssuesResponse> {
+    try {
+      // List rows come without the description; the issue detail read has it.
+      return await this.requestIssueList(params, ISSUE_LIST_FIELDS.join(","));
+    } catch (err) {
+      // A server that checks `fields` but predates one of these names rejects
+      // the whole request. It can still send whole issues, which parse the same.
+      if (err instanceof ApiError && err.status === 400) return this.requestIssueList(params, null);
+      throw err;
+    }
+  }
+
+  private async requestIssueList(params: ListIssuesParams | undefined, fields: string | null): Promise<ListIssuesResponse> {
     const search = new URLSearchParams();
     if (params?.blocked) search.set("blocked", "true");
     if (params?.limit) search.set("limit", String(params.limit));
@@ -1871,6 +1884,7 @@ export class ApiClient {
     if (params?.date_end) search.set("date_end", params.date_end);
     if (params?.sort_by) search.set("sort", params.sort_by);
     if (params?.sort_direction) search.set("direction", params.sort_direction);
+    if (fields) search.set("fields", fields);
     // An ids facet can carry hundreds of UUIDs (agents-working filter) —
     // enough to blow the ~8 KB request-line cap of common reverse proxies.
     // Route those windows through the POST twin, which takes the SAME
@@ -1884,7 +1898,7 @@ export class ApiClient {
         !raw || typeof raw !== "object" || !("created_by_user_id" in raw) ||
         raw.created_by_user_id !== params.created_by_user_id
       )) {
-        return this.listIssues({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id });
+        return this.requestIssueList({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id }, fields);
       }
       return parseWithFallback(raw, ListIssuesResponseSchema, EMPTY_LIST_ISSUES_RESPONSE, {
         endpoint: "POST /api/issues/query",
@@ -1895,7 +1909,7 @@ export class ApiClient {
     // Older servers silently ignore unknown query parameters. Never expose
     // their unfiltered response as a Created list.
     if (params?.created_by_user_id && (!raw || typeof raw !== "object" || !("created_by_user_id" in raw) || raw.created_by_user_id !== params.created_by_user_id)) {
-      return this.listIssues({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id });
+      return this.requestIssueList({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id }, fields);
     }
     return parseWithFallback(raw, ListIssuesResponseSchema, EMPTY_LIST_ISSUES_RESPONSE, {
       endpoint: "GET /api/issues",

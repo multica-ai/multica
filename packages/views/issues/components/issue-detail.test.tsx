@@ -447,6 +447,41 @@ describe("IssueDetail (shared)", () => {
     expect(mockApiObj.getIssue).toHaveBeenCalledWith("issue-1", { workspace: { workspaceId: "ws-1" } });
   });
 
+  it("names the parent from its list row without writing that row into the parent's detail entry", async () => {
+    // A row of GET /api/issues has no description. Seeding the parent's detail
+    // entry with it would open the parent's own page on an empty description.
+    const parentRow: Issue = {
+      ...mockIssue,
+      id: "parent-issue",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      description: null,
+      parent_issue_id: null,
+    };
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: "parent-issue" });
+    mockApiObj.listIssues.mockResolvedValue({ issues: [parentRow], total: 1 });
+    // The app's staleTime: seeded data would never be refetched.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssueDetail issueId="issue-1" />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect((await screen.findAllByRole("link", { name: "TES-7" })).length).toBeGreaterThan(0);
+    expect(queryClient.getQueryData(["issues", "ws-1", "detail", "parent-issue"])).toBeUndefined();
+    expect(mockApiObj.getIssue).not.toHaveBeenCalledWith("parent-issue", expect.anything());
+  });
+
   it("opts the description editor into the unmount flush", async () => {
     // Closing the issue modal must save the description the user last saw —
     // ContentEditor drops pending debounced updates on unmount by default

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ISSUE_LIST_FIELDS } from "@multica/core/api/schemas";
 import { api } from "./api";
 
 // api.ts refuses to load without a base URL; set it before the import runs.
@@ -106,6 +107,32 @@ describe("api.listIssues requester compatibility", () => {
     await api.listIssues({ created_by_user_id: "me" });
     expect(fetchMock).toHaveBeenCalledTimes(supported ? 1 : 2);
     if (!supported) expect(String(fetchMock.mock.calls[1]?.[0])).toContain("creator_id=me");
+  });
+});
+
+describe("api.listIssues fields", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("asks for rows without the description", async () => {
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ issues: [], total: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.listIssues({ project_id: "project-1" });
+    const query = new URL(String(fetchMock.mock.calls[0]?.[0]), "https://api.example.test").searchParams;
+    expect(query.get("project_id")).toBe("project-1");
+    expect(query.get("fields")).toBe(ISSUE_LIST_FIELDS.join(","));
+    expect(query.get("fields")!.split(",")).not.toContain("description");
+  });
+
+  it("asks again for whole issues when the server rejects the fields it was sent", async () => {
+    const fetchMock = vi
+      .fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ message: "invalid fields parameter" }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ issues: [], total: 7 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.listIssues({ project_id: "project-1" })).resolves.toMatchObject({ total: 7 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retried = new URL(String(fetchMock.mock.calls[1]?.[0]), "https://api.example.test").searchParams;
+    expect(retried.has("fields")).toBe(false);
+    expect(retried.get("project_id")).toBe("project-1");
   });
 });
 

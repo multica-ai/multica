@@ -334,6 +334,15 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))
 	}
+	// open_only shares the projection instead of validating fields and then
+	// returning every key anyway.
+	if _, ok := list("&open_only=true")["description"]; !ok {
+		t.Fatal("default open_only response missing description")
+	}
+	openProjected := list("&open_only=true&fields=identifier,title")
+	if len(openProjected) != 2 || openProjected["identifier"] == nil || openProjected["title"] == nil {
+		t.Fatalf("open_only fields list keys = %v, want identifier,title", keysOfJSON(openProjected))
+	}
 	badReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&fields=bogus", nil)
 	testutil.Call(t, testHandler.ListIssues, badReq).Want(http.StatusBadRequest)
 

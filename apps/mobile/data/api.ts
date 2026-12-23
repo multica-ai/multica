@@ -70,6 +70,7 @@ import {
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
   EMPTY_TIMELINE_ENTRIES,
+  ISSUE_LIST_FIELDS,
   IssueSchema,
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
@@ -642,6 +643,22 @@ class ApiClient {
     params: ListIssuesParams = {},
     opts?: { signal?: AbortSignal },
   ): Promise<ListIssuesResponse> {
+    try {
+      // List rows come without the description; the issue detail read has it.
+      return await this.requestIssueList(params, ISSUE_LIST_FIELDS.join(","), opts);
+    } catch (err) {
+      // A server that checks `fields` but predates one of these names rejects
+      // the whole request. It can still send whole issues, which parse the same.
+      if (err instanceof ApiError && err.status === 400) return this.requestIssueList(params, null, opts);
+      throw err;
+    }
+  }
+
+  private async requestIssueList(
+    params: ListIssuesParams,
+    fields: string | null,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ListIssuesResponse> {
     const search = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
       if (v == null) continue;
@@ -655,13 +672,14 @@ class ApiClient {
         search.set(k, String(v));
       }
     }
+    if (fields) search.set("fields", fields);
     const qs = search.toString();
     const raw = await this.fetch<unknown>(
       `/api/issues${qs ? `?${qs}` : ""}`,
       { signal: opts?.signal },
     );
     if (params?.created_by_user_id && (!raw || typeof raw !== "object" || !("created_by_user_id" in raw) || raw.created_by_user_id !== params.created_by_user_id)) {
-      return this.listIssues({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id }, opts);
+      return this.requestIssueList({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id }, fields, opts);
     }
     return parseWithFallback(raw, ListIssuesResponseSchema, EMPTY_LIST_ISSUES_RESPONSE, {
       endpoint: "GET /api/issues",

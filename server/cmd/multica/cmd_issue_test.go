@@ -5700,7 +5700,7 @@ func TestFetchIssueColumnPaginates(t *testing.T) {
 		mkIssue("i3", "MUL-3", "todo", 3),
 	}
 	var pageRequests int
-	var sawProject string
+	var sawProject, sawFields string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/issues" {
 			http.NotFound(w, r)
@@ -5708,6 +5708,7 @@ func TestFetchIssueColumnPaginates(t *testing.T) {
 		}
 		pageRequests++
 		sawProject = r.URL.Query().Get("project_id")
+		sawFields = r.URL.Query().Get("fields")
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		// Force pagination by serving two issues at a time regardless of the
 		// requested limit, so the loop's offset/total termination is exercised.
@@ -5739,6 +5740,9 @@ func TestFetchIssueColumnPaginates(t *testing.T) {
 	}
 	if sawProject != "proj-1" {
 		t.Fatalf("project_id query = %q, want proj-1 (column should be project-scoped)", sawProject)
+	}
+	if sawFields != "id,position" {
+		t.Fatalf("fields query = %q, want id,position (the reorder reads nothing else)", sawFields)
 	}
 	for i, want := range []string{"i1", "i2", "i3"} {
 		if got := strVal(got[i], "id"); got != want {

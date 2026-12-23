@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiClient, ApiError } from "./client";
 import { parseWithFallback } from "./schema";
-import { CreateIssueResponseSchema } from "./schemas";
+import { CreateIssueResponseSchema, ISSUE_LIST_FIELDS, IssueSchema } from "./schemas";
 
 // Helper: stub fetch with a single JSON response. Status defaults to 200.
 function stubFetchJson(body: unknown, status = 200) {
@@ -167,6 +167,101 @@ describe("ApiClient schema fallback", () => {
       const client = new ApiClient("https://api.example.test");
       const res = await client.listIssues();
       expect(res).toEqual({ issues: [], total: 0 });
+    });
+
+    // Every other key IssueSchema requires, as a server that honors
+    // ISSUE_LIST_FIELDS returns a row: without `description`.
+    const listRow = {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      number: 1,
+      identifier: "MUL-1",
+      title: "Row",
+      status: "todo",
+      priority: "none",
+      assignee_type: null,
+      assignee_id: null,
+      creator_type: "member",
+      creator_id: "user-1",
+      parent_issue_id: null,
+      project_id: null,
+      position: 0,
+      start_date: null,
+      due_date: null,
+      created_at: "2026-12-23T00:00:00Z",
+      updated_at: "2026-12-23T00:00:00Z",
+    };
+
+    it("asks for rows without the description and reads a row that has none", async () => {
+      stubFetchJson({ issues: [listRow], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+
+      const res = await client.listIssues({ limit: 50 });
+
+      expect(res.total).toBe(1);
+      expect(res.issues[0]).toMatchObject({ id: "issue-1", description: null });
+      const url = new URL(String(vi.mocked(fetch).mock.calls[0]![0]));
+      expect(url.searchParams.get("fields")).toBe(ISSUE_LIST_FIELDS.join(","));
+      expect(url.searchParams.get("fields")!.split(",")).not.toContain("description");
+    });
+
+    it("sends the same fields through the POST twin an ids window takes", async () => {
+      stubFetchJson({ issues: [listRow], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+
+      const res = await client.listIssues({ ids: ["issue-1"] });
+
+      expect(res.issues).toHaveLength(1);
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(String(url)).toContain("/api/issues/query");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ fields: ISSUE_LIST_FIELDS.join(",") });
+    });
+
+    it("keeps the description a server that predates the fields parameter still sends", async () => {
+      stubFetchJson({ issues: [{ ...listRow, description: "Body" }], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+
+      const res = await client.listIssues();
+
+      expect(res.issues[0]?.description).toBe("Body");
+    });
+
+    it("asks again for whole issues when the server rejects the fields it was sent", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: "invalid fields parameter" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ issues: [{ ...listRow, description: "Body" }], total: 1 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+
+      const res = await client.listIssues({ limit: 50 });
+
+      expect(res.issues[0]?.description).toBe("Body");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const retried = new URL(String(fetchMock.mock.calls[1]![0])).searchParams;
+      expect(retried.has("fields")).toBe(false);
+      expect(retried.get("limit")).toBe("50");
+    });
+
+    it("requests every key the issue schema declares except the ones a list row never has", () => {
+      // A key added to IssueSchema has to be placed: list rows carry it (add
+      // it to ISSUE_LIST_FIELDS) or they do not (add it here).
+      const notOnListRows = [
+        "description",
+        "description_revision",
+        "blocking",
+        "reactions",
+        "source_context",
+        "autopilot_origin",
+        "run_outcome",
+      ];
+      expect([...ISSUE_LIST_FIELDS, ...notOnListRows].sort()).toEqual(Object.keys(IssueSchema.shape).sort());
     });
   });
 

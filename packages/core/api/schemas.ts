@@ -2006,8 +2006,54 @@ export const IssueSchema = z.object({
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
 }).loose();
 
+/**
+ * The `fields` every list request sends to GET /api/issues: each key a list
+ * row carries except `description`, the one large column, which no list
+ * surface renders (MUL-11972). A server that predates the parameter ignores it
+ * and returns whole issues; one that checks it but predates a name listed here
+ * answers 400, and `listIssues` then asks again without `fields`.
+ */
+export const ISSUE_LIST_FIELDS = [
+  "id",
+  "workspace_id",
+  "number",
+  "identifier",
+  "title",
+  "status",
+  "status_category",
+  "status_name",
+  "priority",
+  "assignee_type",
+  "assignee_id",
+  "creator_type",
+  "creator_id",
+  "requester_id",
+  "parent_issue_id",
+  "blocked_by",
+  "blocked_count",
+  "duplicate_of",
+  "project_id",
+  "position",
+  "stage",
+  "start_date",
+  "due_date",
+  "metadata",
+  "properties",
+  "labels",
+  "created_at",
+  "updated_at",
+  "revision",
+  "last_activity_at",
+] as const;
+
+// A list row has no `description` key when the server honored
+// ISSUE_LIST_FIELDS; it parses as null, the same as an issue without one.
+const IssueListRowSchema = IssueSchema.extend({
+  description: z.string().nullable().default(null),
+}).loose();
+
 export const ListIssuesResponseSchema = z.object({
-  issues: z.array(IssueSchema).default([]),
+  issues: z.array(IssueListRowSchema).default([]),
   total: z.number().default(0),
 }).loose();
 

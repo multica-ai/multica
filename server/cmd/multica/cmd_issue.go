@@ -1059,18 +1059,24 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	outputFormat, _ := cmd.Flags().GetString("output")
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter
 		// below still runs for older servers, but on a current server the
 		// omitted fields are not transferred at all. Only in JSON mode: the
 		// flag documents itself as JSON-only.
-		if outputFormat, _ := cmd.Flags().GetString("output"); outputFormat == "json" {
+		if outputFormat == "json" {
 			params.Set("fields", strings.Join(fields, ","))
 		}
-		outputFormat, _ := cmd.Flags().GetString("output")
 		if err := checkResolvePropertiesFields(cmd, fields, outputFormat == "json"); err != nil {
 			return err
 		}
+	}
+	if outputFormat != "json" {
+		// The table prints a fixed set of columns, so nothing else is
+		// requested. An older server ignores the parameter and returns whole
+		// issues, which print the same.
+		params.Set("fields", issueListTableFields)
 	}
 
 	path := "/api/issues"
@@ -1154,6 +1160,9 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	}
 	return nil
 }
+
+// issueListTableFields are the issue fields printIssueListTable reads.
+const issueListTableFields = "id,identifier,title,status,priority,assignee_type,assignee_id,start_date,due_date"
 
 // printIssueListTable prints issue rows in the `issue list` table layout.
 func printIssueListTable(ctx context.Context, client *cli.APIClient, issuesRaw []any, fullID bool) {
@@ -2898,6 +2907,8 @@ func fetchIssueColumn(ctx context.Context, client *cli.APIClient, workspaceID, p
 		params.Set("sort", "position")
 		params.Set("limit", fmt.Sprintf("%d", issueListMaxPageSize))
 		params.Set("offset", fmt.Sprintf("%d", offset))
+		// The reorder reads each issue's id and position only.
+		params.Set("fields", "id,position")
 
 		var result map[string]any
 		if err := client.GetJSON(ctx, "/api/issues?"+params.Encode(), &result); err != nil {

@@ -218,6 +218,10 @@ export interface Issue {
   number: number;
   identifier: string;
   title: string;
+  /**
+   * Null on a row from GET /api/issues, which is requested without it; read
+   * it from the issue detail.
+   */
   description: string | null;
   status: IssueStatus;
   /**
