@@ -121,6 +121,7 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 	// primary content — keeping every accepted entry zip-slip-safe.
 	var skillMd *zip.File
 	rootPrefix := ""
+	rootDepth := 0
 	skillMdEntries := make(map[string]string)
 	for _, f := range zr.File {
 		// Compress-Archive directory markers may have no directory attributes.
@@ -131,17 +132,20 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 		if !strings.EqualFold(path.Base(clean), skillpkg.ContentFilename) {
 			continue
 		}
-		if !validateArchiveFilePath(clean) {
+		if !validateArchiveFilePath(clean) || isIgnoredArchiveEntry(clean) {
 			continue
 		}
-		if previous, exists := skillMdEntries[clean]; exists {
+		prefix := archiveEntryPrefix(clean)
+		canonicalKey := prefix + strings.ToLower(path.Base(clean))
+		if previous, exists := skillMdEntries[canonicalKey]; exists {
 			return nil, fmt.Errorf("archive entries %q and %q resolve to the same path %q", previous, f.Name, clean)
 		}
-		skillMdEntries[clean] = f.Name
-		prefix := archiveEntryPrefix(clean)
-		if skillMd == nil || len(prefix) < len(rootPrefix) {
+		skillMdEntries[canonicalKey] = f.Name
+		depth := strings.Count(prefix, "/")
+		if skillMd == nil || depth < rootDepth || (depth == rootDepth && len(prefix) < len(rootPrefix)) {
 			skillMd = f
 			rootPrefix = prefix
+			rootDepth = depth
 		}
 	}
 	if skillMd == nil {
