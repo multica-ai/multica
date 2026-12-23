@@ -845,11 +845,15 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 
 // listInboxNeedsMeIssuesForCheckin returns the identifiers of issues in
 // relevantIssueIDs that currently sit in the user's Inbox `Needs me` shelf.
-// Mirrors the Multica 1.0 Inbox partition rule (v1-inbox-sections.ts /
-// MUL-12001): an issue with a live (unarchived, non-snoozed) inbox item is in
-// `Needs me` unless an agent run is active on it (`Working`), EXCEPT when it
-// still holds a live `agent_question` notification or a decidable `pending`
-// Connected Apps request for the user, in which case `Needs me` takes priority.
+// Mirrors the Multica 1.0 Inbox partition rule (v1-inbox-sections.ts): an issue
+// with a live (unarchived, non-snoozed) inbox item is in `Needs me` unless an
+// agent run is active on it (`Working`), EXCEPT when it still holds something
+// for the user, in which case `Needs me` takes priority:
+//   - a live `agent_question` (MUL-12001);
+//   - a live result: a mention, a failed run or a comment that is not a squad
+//     handoff, unless the user has started a newer run that is still active
+//     (MUL-12028);
+//   - a decidable `pending` Connected Apps request (MUL-12001).
 func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -903,7 +907,24 @@ func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 				  AND ii.recipient_id = $4
 				  AND ii.archived = FALSE
 				  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= $5)
-				  AND ii.type = 'agent_question'
+				  AND (
+					ii.type = 'agent_question'
+					OR (
+						(ii.type IN ('mentioned', 'task_failed')
+						 OR (ii.type = 'new_comment' AND ii.details->>'squad_handoff' IS DISTINCT FROM 'true'))
+						AND NOT EXISTS (
+							SELECT 1 FROM agent_task_queue t
+							WHERE t.issue_id = i.id
+							  AND (
+								t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+								OR (t.status = 'deferred' AND t.context->>'wakeup_id' IS NOT NULL)
+							  )
+							  AND t.originator_source = 'direct_human'
+							  AND t.originator_user_id = $4
+							  AND t.created_at > ii.created_at
+						)
+					)
+				  )
 			)
 			OR EXISTS (
 				SELECT 1 FROM app_action_request r

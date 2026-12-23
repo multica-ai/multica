@@ -492,6 +492,39 @@ func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
 	future := now.Add(time.Hour)
 	addInbox(snoozedID, "mention", false, &future)
 
+	// 6) Results stay in Needs me while a run is active on the issue. A squad
+	//    handoff is progress, and a newer run the user started settles the
+	//    earlier results; a run anyone else started does not.
+	resultIssue := func(title, itemType, details string, run testutil.Cols) string {
+		t.Helper()
+		id, ident := createIssue(title, recentTime)
+		f.fx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": util.UUIDToString(f.ws), "recipient_type": "member", "recipient_id": util.UUIDToString(f.owner),
+			"type": itemType, "issue_id": id, "title": title, "details": []byte(details), "created_at": recentTime,
+		})
+		cols := testutil.Cols{"runtime_id": f.runtime, "issue_id": id, "status": "running", "created_at": now}
+		for name, value := range run {
+			cols[name] = value
+		}
+		f.fx.Task(t, util.UUIDToString(agentID), cols)
+		return ident
+	}
+	own := testutil.Cols{"originator_source": "direct_human", "originator_user_id": util.UUIDToString(f.owner), "accountable_user_id": util.UUIDToString(f.owner)}
+	ownEarlier := testutil.Cols{"created_at": oldTime}
+	for name, value := range own {
+		ownEarlier[name] = value
+	}
+	held := []string{
+		resultIssue("Agent result", "new_comment", `{}`, nil),
+		resultIssue("Mention", "mentioned", `{}`, nil),
+		resultIssue("Failed run", "task_failed", `{}`, nil),
+		resultIssue("Result after the user's run started", "new_comment", `{}`, ownEarlier),
+	}
+	released := []string{
+		resultIssue("Squad handoff", "new_comment", `{"squad_handoff":"true"}`, nil),
+		resultIssue("Asked again", "new_comment", `{}`, own),
+	}
+
 	proj := f.load(t)
 	var got []string
 	err := f.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
@@ -510,17 +543,17 @@ func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
 	for _, ident := range got {
 		gotSet[ident] = true
 	}
-	for _, want := range []string{needsMeIdent, questionIdent, appReqIdent} {
+	for _, want := range append(held, needsMeIdent, questionIdent, appReqIdent) {
 		if !gotSet[want] {
 			t.Errorf("expected Needs me issue %s in %v", want, got)
 		}
 	}
-	for _, exclude := range []string{workingIdent, snoozedIdent} {
+	for _, exclude := range append(released, workingIdent, snoozedIdent) {
 		if gotSet[exclude] {
 			t.Errorf("expected non-Needs-me issue %s to be excluded from %v", exclude, got)
 		}
 	}
-	if len(got) != 3 {
-		t.Errorf("got %d Needs me issues (%v), want exactly 3 (%s, %s, %s)", len(got), got, needsMeIdent, questionIdent, appReqIdent)
+	if want := len(held) + 3; len(got) != want {
+		t.Errorf("got %d Needs me issues (%v), want exactly %d", len(got), got, want)
 	}
 }
