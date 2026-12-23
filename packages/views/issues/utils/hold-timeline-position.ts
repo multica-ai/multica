@@ -16,10 +16,9 @@ const ANCHORS = '[id^="comment-"], [data-item-index]';
  * native scroll anchoring, so with nobody scrolling the target was pushed off
  * screen a moment after it was shown (MUL-11965).
  *
- * This is scroll anchoring by hand: remember where the first comment in view
- * sits, and before each paint scroll by however far it moved without a scroll.
- * The reader's own scrolling moves the reference along. A press or a key may
- * start a jump elsewhere, so it ends the hold.
+ * Anchor the actual landing until the reader scrolls, then follow the first
+ * comment in view. A press or a key may start a jump elsewhere, so it ends
+ * the hold.
  *
  * The correction runs twice per frame, on either side of Virtuoso's own
  * ResizeObserver:
@@ -31,14 +30,21 @@ const ANCHORS = '[id^="comment-"], [data-item-index]';
  * - In a ResizeObserver created after Virtuoso's, for rows that grow once
  *   mounted, and to undo a correction Virtuoso made as well.
  */
-export function holdTimelinePosition(container: HTMLElement, timeline: HTMLElement): () => void {
+export function holdTimelinePosition(container: HTMLElement, timeline: HTMLElement, commentId?: string): () => void {
   const list = timeline.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]');
   const box = list?.closest<HTMLElement>("[data-virtuoso-scroller]");
   if (!list || !box || typeof ResizeObserver !== "function") return () => {};
 
   let anchor: { el: HTMLElement; top: number; scrollTop: number } | null = null;
   const topOf = (el: HTMLElement) => el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  // A short reply lands in the middle of the viewport. The first visible
+  // reply can grow (e.g. an image loads) without moving its own top at all.
+  let landed = commentId ? list.querySelector<HTMLElement>(`[id="comment-${commentId}"]`) : null;
   const remember = () => {
+    if (landed?.isConnected) {
+      anchor = { el: landed, top: topOf(landed), scrollTop: container.scrollTop };
+      return;
+    }
     anchor = null;
     // With the list's start in view the reader is at the description, and
     // nothing can mount above them. The description growing must not scroll.
@@ -54,6 +60,8 @@ export function holdTimelinePosition(container: HTMLElement, timeline: HTMLEleme
   // in rows that mounted since the last frame, and keep the shift they caused.
   const onScroll = () => {
     if (!anchor) return;
+    // restore() already recorded its own write before the scroll event.
+    if (container.scrollTop !== anchor.scrollTop) landed = null;
     anchor.top -= container.scrollTop - anchor.scrollTop;
     anchor.scrollTop = container.scrollTop;
   };

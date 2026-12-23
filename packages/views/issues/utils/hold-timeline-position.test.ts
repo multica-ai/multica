@@ -61,6 +61,7 @@ function page({ above = 0, reserved, rows, boxHeight = 100_000, scrollTop }: {
   };
   render();
   const target = list.lastElementChild as HTMLElement;
+  target.id = "comment-target";
   return {
     container, timeline, box, geometry,
     targetTop: () => target.getBoundingClientRect().top,
@@ -78,6 +79,30 @@ function page({ above = 0, reserved, rows, boxHeight = 100_000, scrollTop }: {
 }
 
 describe("holdTimelinePosition", () => {
+  it.each([10, -20])("holds a short reply when an image in the preceding reply at %ipx loads", async (previousTop) => {
+    const p = page({ reserved: 12_000, rows: [210 - previousTop, 80], scrollTop: 12_000 - previousTop });
+    stop = holdTimelinePosition(p.container, p.timeline, "target");
+    await frame();
+    // The scroll event from our own correction must not release the reply.
+    p.geometry.reserved += 5;
+    await frame();
+    p.scrollBy(0);
+    await frame();
+    p.geometry.rows[0]! += 576 - 200;
+    for (const callback of resized) callback();
+    expect(p.targetTop()).toBe(210);
+  });
+
+  it("follows the reader to the earlier reply once they scroll", async () => {
+    const p = page({ reserved: 12_000, rows: [200, 80], scrollTop: 11_990 });
+    stop = holdTimelinePosition(p.container, p.timeline, "target");
+    p.scrollBy(-40);
+    await frame();
+    p.geometry.rows[0] = 576;
+    await frame();
+    expect(p.container.scrollTop).toBe(11_950);
+  });
+
   it.each([
     ["taller", 3567, 6037],
     ["shorter", 3567, 900],

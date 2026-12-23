@@ -2776,6 +2776,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Capture the initial target. Consuming a highlight updates the memento
   // synchronously, while its virtual row may still be settling.
   const [landsOnComment] = useState(() => landingAtMount || !!readingAnchor);
+  // Keep the resolved target after the highlight or reading anchor is consumed.
+  const landedCommentIdRef = useRef<string | undefined>(undefined);
   const opensOnComment = desktopPage && landsOnComment;
   const hideUnalignedLanding = (landingAtMount || opensOnComment) && !landingAligned && landingChromeHeld;
   // Virtuoso can spend a frame with no rows. If the timeline fits above
@@ -2835,14 +2837,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const list = virtualTimelineRef.current;
       return list ? revealTimelineList(container, list, completeAnchorRestore) : undefined;
     }
+    const landingId = commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
     return scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current, index,
-      commentId: commentLandingTarget(readingAnchor.commentId, rootId, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES),
+      commentId: landingId,
       offset: readingAnchor.offset,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));
       },
+      onUserCancel: () => { landedCommentIdRef.current = undefined; },
       onComplete: completeAnchorRestore,
     });
   }, [readingAnchor, scrollContainerEl, issueLoading, timelineLoading, commentTasksLoading, replyToRoot, commentRuns, items, timelineSized, timelineView.threadReplies, completeAnchorRestore, releaseLandingChrome]);
@@ -2852,7 +2857,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useLayoutEffect(() => {
     const timeline = virtualTimelineRef.current;
     if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
-    return holdTimelinePosition(scrollContainerEl, timeline);
+    return holdTimelinePosition(scrollContainerEl, timeline, landedCommentIdRef.current);
   }, [landsOnComment, landingSettled, scrollContainerEl]);
   // Reveal a freshly posted comment or reply only if it sits outside the
   // unobstructed viewport, using a single measured scroll instead of forcing
@@ -3553,6 +3558,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      landedCommentIdRef.current = undefined;
       cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
@@ -3584,6 +3590,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container, virtualizer: virtuosoRef.current,
       index: targetIdx, commentId: landingId,
       onMounted: () => {
+        landedCommentIdRef.current = landingId;
         setLandingAligned(true);
         // After the frame that paints the target, not inside it.
         requestAnimationFrame(() => window.setTimeout(releaseLandingChrome, 0));

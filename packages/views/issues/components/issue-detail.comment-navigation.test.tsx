@@ -374,6 +374,9 @@ describe("IssueDetail (comment navigation)", () => {
       ).toBe(true));
       // The tombstone itself never renders, so nothing waits on its anchor.
       expect(document.getElementById(`comment-${target.id}`)).toBeNull();
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledWith(
+        expect.any(HTMLElement), expect.any(HTMLElement), previous.id,
+      ));
     });
 
     it("scrolls to the highlighted comment after both issue and timeline finish loading", async () => {
@@ -403,6 +406,7 @@ describe("IssueDetail (comment navigation)", () => {
         expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true);
       });
       await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledTimes(1));
+      expect(holdTimelinePositionSpy).toHaveBeenCalledWith(expect.any(HTMLElement), expect.any(HTMLElement), "comment-2");
     });
 
     it("leaves the scroll alone on a page opened without a comment", async () => {
