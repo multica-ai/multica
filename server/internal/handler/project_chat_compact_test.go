@@ -83,6 +83,8 @@ func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 	handoff := h.buildProjectLeadHandoffPrefix(t.Context(), cs, nil)
 	if !strings.Contains(handoff, "[Project Conversation Rolling Summary") ||
 		!strings.Contains(handoff, "Ship Option B for MUL-11913.") ||
+		!strings.Contains(handoff, `multica chat search "<keywords>"`) ||
+		!strings.Contains(handoff, `multica chat history --around <message_id>`) ||
 		!strings.Contains(handoff, "[Recent Conversation — latest turns verbatim]") ||
 		!strings.Contains(handoff, "Understood, implementing Option B.") {
 		t.Fatalf("unexpected rolling summary handoff:\n%s", handoff)
