@@ -69,7 +69,8 @@ export class LocalSearchIndexClient {
     if (
       current &&
       indexTargetKey(current) === indexTargetKey(target) &&
-      current.workspaceSlug === target.workspaceSlug
+      current.workspaceSlug === target.workspaceSlug &&
+      current.issuePrefix === target.issuePrefix
     ) {
       return;
     }
