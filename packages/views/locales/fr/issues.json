@@ -1062,6 +1062,7 @@
       "save_short": "Enregistrer",
       "add_comment": "Ajouter au commentaire",
       "add": "Ajouter à la réponse",
+      "add_answer": "Ajouter à la réponse",
       "note_label": "Commenter",
       "count_one": "{{count}} annotation",
       "count_other": "{{count}} annotations",

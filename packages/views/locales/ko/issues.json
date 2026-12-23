@@ -1021,6 +1021,7 @@
       "save_short": "저장",
       "add_comment": "댓글에 추가",
       "add": "답글에 추가",
+      "add_answer": "답변에 추가",
       "note_label": "코멘트",
       "count_other": "주석 {{count}}개",
       "quote_limit": "한 번에 최대 {{count}}자까지 선택할 수 있습니다.",

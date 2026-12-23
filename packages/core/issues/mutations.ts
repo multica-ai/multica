@@ -69,7 +69,7 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnnotation, AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
 import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
@@ -1485,8 +1485,12 @@ export function useAnswerCommentQuestion(issueId: string) {
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: [...questionRequestKey, "answer"],
-    mutationFn: ({ commentId, answers, note }: { commentId: string; answers: AgentQuestionAnswerItem[]; note?: string }) =>
-      api.answerCommentQuestion(commentId, answers, note),
+    mutationFn: ({ commentId, answers, note, annotations }: {
+      commentId: string;
+      answers: AgentQuestionAnswerItem[];
+      note?: string;
+      annotations?: AgentQuestionAnnotation[];
+    }) => api.answerCommentQuestion(commentId, answers, note, annotations),
     onSuccess: ({ question, answer }, { commentId }) => {
       // Answering retires this question's inbox item on the server and
       // subscribes the member to the issue. Patch the active inbox cache
@@ -1568,6 +1572,15 @@ export function usePendingQuestionRequest(commentId: string): "answer" | "dismis
     select: (mutation) => mutation.options.mutationKey?.[questionRequestKey.length] as "answer" | "dismiss",
   });
   return pending[0] ?? null;
+}
+
+/** The questions whose answer is taking annotations to the server right now. */
+export function usePendingAnnotatedAnswerIds(): string[] {
+  const pending = useMutationState({
+    filters: { mutationKey: [...questionRequestKey, "answer"], status: "pending" },
+    select: (mutation) => mutation.state.variables as { commentId: string; annotations?: AgentQuestionAnnotation[] },
+  });
+  return pending.filter((answer) => answer.annotations?.length).map((answer) => answer.commentId);
 }
 
 export function useResolveComment(issueId: string) {

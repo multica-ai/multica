@@ -1021,6 +1021,7 @@
       "save_short": "儲存",
       "add_comment": "加入評論",
       "add": "加入回覆",
+      "add_answer": "加入回答",
       "note_label": "批註",
       "count_other": "{{count}} 條批註",
       "quote_limit": "每次最多選擇 {{count}} 個字元。",

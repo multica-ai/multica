@@ -94,6 +94,7 @@ import type {
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
+  AgentQuestionAnnotation,
   AgentQuestionAnswerItem,
   Comment,
   CommentTriggerPreview,
@@ -2505,10 +2506,11 @@ export class ApiClient {
     commentId: string,
     answers: AgentQuestionAnswerItem[],
     note?: string,
+    annotations?: AgentQuestionAnnotation[],
   ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
     const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
       method: "POST",
-      body: JSON.stringify({ answers, ...(note ? { note } : {}) }),
+      body: JSON.stringify({ answers, ...(annotations?.length ? { annotations } : {}), ...(note ? { note } : {}) }),
     });
     return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
       endpoint: "POST /api/comments/:id/question-answer",

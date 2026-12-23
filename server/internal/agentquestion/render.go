@@ -54,16 +54,16 @@ const unansweredGuidance = "For each question marked \"Not answered\", go with y
 // RenderAnswer returns the body of a member's answer comment. It is the text
 // the asking agent receives as its trigger comment on the next run, so it
 // names every question and both the label and the id of each chosen option,
-// says which questions were left unanswered, and ends with any optional
-// card-level supplemental note.
+// says which questions were left unanswered, and ends with any annotations and
+// the optional card-level supplemental note.
 //
-// Every value is escaped: an option label is agent-written and an "other"
-// answer or supplemental note is free text, and none of them may turn into a
-// mention link. The answer is routed to the asking agent only; a mention in it
-// would start someone else.
-func RenderAnswer(p Payload, answers []Answer, note string) string {
-	byID := make(map[string]Answer, len(answers))
-	for _, a := range answers {
+// No value may turn into a mention link: the answer is routed to the asking
+// agent only, and a mention in it would start someone else. Every value is
+// escaped, except an annotation's note, which is Markdown that
+// NormalizeAnnotations already cleared of mention links.
+func RenderAnswer(p Payload, answer AnswerPayload) string {
+	byID := make(map[string]Answer, len(answer.Answers))
+	for _, a := range answer.Answers {
 		byID[a.QuestionID] = a
 	}
 	var b strings.Builder
@@ -100,7 +100,16 @@ func RenderAnswer(p Payload, answers []Answer, note string) string {
 		b.WriteString("\n\n")
 		b.WriteString(unansweredGuidance)
 	}
-	if note = strings.TrimSpace(note); note != "" {
+	if len(answer.Annotations) > 0 {
+		b.WriteString("\n\nAnnotations:")
+		for _, a := range answer.Annotations {
+			b.WriteString("\n\n")
+			writeQuote(&b, a.Quote)
+			b.WriteString("\n\n")
+			b.WriteString(a.Note)
+		}
+	}
+	if note := strings.TrimSpace(answer.Note); note != "" {
 		b.WriteString("\n\nAdditional note:\n")
 		b.WriteString(escapeMultiline(note))
 	}
@@ -133,6 +142,29 @@ func escapeMultiline(s string) string {
 		escapeMarkdownRunes(&b, strings.TrimRight(line, " \t"))
 	}
 	return b.String()
+}
+
+// writeQuote writes s as a block quote of its literal text. Indentation becomes
+// non-breaking spaces so quoted code does not turn into a code block, where the
+// escapes would show.
+func writeQuote(b *strings.Builder, s string) {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	for i, line := range strings.Split(strings.Trim(s, "\n"), "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("> ")
+		line = strings.TrimRight(line, " \t\r")
+		text := strings.TrimLeft(line, " \t")
+		for _, r := range line[:len(line)-len(text)] {
+			if r == '\t' {
+				b.WriteString("&nbsp;&nbsp;&nbsp;&nbsp;")
+			} else {
+				b.WriteString("&nbsp;")
+			}
+		}
+		escapeMarkdownRunes(b, text)
+	}
 }
 
 func escapeMarkdownRunes(b *strings.Builder, s string) {

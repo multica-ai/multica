@@ -1040,6 +1040,7 @@
       "save_short": "Guardar",
       "add_comment": "Añadir al comentario",
       "add": "Añadir a la respuesta",
+      "add_answer": "Añadir a la respuesta",
       "note_label": "Comentario",
       "count_one": "{{count}} anotación",
       "count_other": "{{count}} anotaciones",

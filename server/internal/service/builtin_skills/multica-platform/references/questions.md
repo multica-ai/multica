@@ -48,13 +48,15 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
 - The answer arrives as the person's reply directly under the question and
   starts your next run. It names each question title and the chosen option
   labels and ids (`- Current filter (`filtered`)`), or `- Other: ...` for a
-  written answer. `- Not answered` marks a question the person left to you: go
-  with your recommended option or your own judgment and say what you chose. It
-  is not approval, so ask again before anything that needs a person's
+  written answer. Passages the person quoted in the thread come under
+  `Annotations:`, each a `>` quote followed by their note on it.
+  `- Not answered` marks a question the person left to you: go with your
+  recommended option or your own judgment and say what you chose. It is not
+  approval, so ask again before anything that needs a person's
   go-ahead, such as a merge, a deploy or a deletion. A plain reply or quoted
-  annotation under an open question also starts you (leaving the card open so
-  the person can still submit or dismiss it): address their follow-up directly, and if their reply already
-  settled the choice or changed direction, carry on from the discussion
+  annotation sent under an open question also starts you (leaving the card
+  open so the person can still submit or dismiss it): address their follow-up
+  directly, and if their reply already settled the choice or changed direction, carry on from the discussion
   without mechanically re-asking the old card. Only someone who may start you
   can answer; if the answer is deleted, the question opens again.
 - People can also dismiss a question without answering it. It then shows

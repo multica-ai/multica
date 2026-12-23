@@ -19,6 +19,8 @@ import {
   type QuestionCardDraft,
   type QuestionItemDraft,
 } from "@multica/core/issues/stores/question-draft-store";
+import { useCommentDraftStore } from "@multica/core/issues/stores";
+import { EMPTY_REPLY_ANNOTATIONS } from "@multica/core/drafts/reply-annotation";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
@@ -27,6 +29,8 @@ import { ReadonlyContent } from "../../editor";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
+import { useQuestionAnnotations } from "./question-annotations";
+import { ReplyAnnotations } from "./reply-annotations";
 
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
 // comment carrying a structured `question`; this card is how people answer
@@ -147,7 +151,9 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const currentAnswered = isAnswered(current.id);
   const unanswered = questions.length - answers.length;
   const trimmedNote = note.trim();
-  const canSubmit = answers.length > 0 || trimmedNote !== "";
+  const held = useQuestionAnnotations(entry.id);
+  const annotations = useCommentDraftStore((s) => held ? s.getAnnotations(held.draftKey) : EMPTY_REPLY_ANNOTATIONS);
+  const canSubmit = answers.length > 0 || annotations.length > 0 || trimmedNote !== "";
   const choiceIds = useMemo(
     () => [...current.options.map((o) => o.id), ...(current.allow_other ? [OTHER] : [])],
     [current],
@@ -196,14 +202,22 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   };
 
   const submit = () => {
-    if (!canSubmit || busy) return;
+    // Read now: the click that submits may have just saved the note being written.
+    const sent = held ? useCommentDraftStore.getState().getAnnotations(held.draftKey) : EMPTY_REPLY_ANNOTATIONS;
+    if (!(canSubmit || sent.length > 0) || busy || held?.isReplying()) return;
     answer.mutateAsync({
       commentId: entry.id,
       answers,
+      ...(sent.length > 0 ? { annotations: sent.map(({ quote, note }) => ({ quote, note })) } : {}),
       ...(trimmedNote ? { note: trimmedNote } : {}),
     }).then(
       (result) => {
         clearDraft();
+        // A server without annotation support saves the answer and ignores
+        // them. Keep them then: the question is closed, so the reply box has them.
+        if (held && result?.answer?.question_answer?.annotations?.length === sent.length) {
+          for (const { id } of sent) useCommentDraftStore.getState().removeAnnotation(held.draftKey, id);
+        }
         // Saved, but the agent did not start: a reply in the thread starts it.
         if (result?.agent_started === false) {
           toast.warning(t(($) => $.comment.question.saved_not_started, { name: agentName }));
@@ -252,6 +266,8 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (busy || e.nativeEvent.isComposing) return;
     const target = e.target as HTMLElement;
+    // Keys from the annotations popover arrive here through its portal.
+    if (!e.currentTarget.contains(target)) return;
     // Buttons and tabs keep their own Enter: Back on Enter goes back.
     if (target.closest("button")) return;
     if (target.tagName === "TEXTAREA") {
@@ -383,6 +399,8 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
       </div>
 
       <div className="peer border-t border-border/60 bg-muted/25 transition-colors focus-within:border-border focus-within:bg-background dark:bg-muted/15 dark:focus-within:bg-background">
+        {held && annotations.length > 0 && <ReplyAnnotations className="px-3 pt-3" draftKey={held.draftKey}
+          annotations={annotations} disabled={busy} onEditAnnotation={held.onEditAnnotation} />}
         <textarea
           ref={noteRef}
           rows={1}
@@ -506,7 +524,12 @@ function OptionRow(props: {
       aria-checked={selected}
       aria-disabled={props.disabled || undefined}
       tabIndex={0}
-      onClick={toggle}
+      onClick={(e) => {
+        // The end of a drag that selected this option's text to quote it.
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(e.currentTarget)) return;
+        toggle();
+      }}
       onKeyDown={(e) => {
         if (e.key === " " && (e.target as HTMLElement).tagName !== "INPUT") {
           e.preventDefault();
@@ -692,6 +715,16 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
           </div>
         ))}
       </div>
+      {!!entry.question_answer.annotations?.length && (
+        <div data-testid="agent-question-answer-annotations" className="mt-2 space-y-3 border-t border-border/60 pt-2">
+          {entry.question_answer.annotations.map((a, i) => (
+            <div key={i}>
+              <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">{a.quote}</blockquote>
+              <div className="mt-1"><ReadonlyContent content={a.note} /></div>
+            </div>
+          ))}
+        </div>
+      )}
       {entry.question_answer.note && (
         <div className="mt-2 border-t border-border/60 pt-2">
           <div className="text-caption text-muted-foreground">
