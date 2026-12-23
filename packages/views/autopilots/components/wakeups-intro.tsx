@@ -31,7 +31,7 @@ const PR_NUMBER = "#284";
 const WAKE_AT = new Date(2026, 10, 5, 14, 0);
 const WEEKDAYS_AT_NINE = "0 9 * * 1-5";
 
-export function WakeupsIntro({ onCreate }: { onCreate: () => void }) {
+export function WakeupsIntro({ onCreate, createLabel }: { onCreate: () => void; createLabel?: string }) {
   const { t } = useT("autopilots");
 
   return (
@@ -52,7 +52,7 @@ export function WakeupsIntro({ onCreate }: { onCreate: () => void }) {
       action={
         <Button onClick={onCreate}>
           <Plus aria-hidden="true" />
-          {t(($) => $.wakeups.create)}
+          {createLabel ?? t(($) => $.wakeups.create)}
         </Button>
       }
     >

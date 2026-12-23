@@ -25,6 +25,12 @@ export type AutopilotRunStatus =
 
 export type AutopilotRunSource = "schedule" | "manual" | "webhook" | "api";
 
+/** One enabled schedule of a listed autopilot. */
+export interface AutopilotSchedule {
+  cron_expression: string;
+  timezone: string;
+}
+
 export interface Autopilot {
   id: string;
   workspace_id: string;
@@ -52,6 +58,8 @@ export interface Autopilot {
   trigger_kinds?: string[];
   next_run_at?: string | null;
   last_run_status?: string | null;
+  /** Soonest next run first. A paused autopilot keeps its schedules. */
+  schedules?: AutopilotSchedule[];
   // List endpoint returns []; only the detail endpoint populates this.
   // Treat undefined as empty on older servers.
   subscribers?: AutopilotSubscriber[];

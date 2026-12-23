@@ -1191,6 +1191,54 @@ func (q *Queries) RecordChatWakeupRetry(ctx context.Context, arg RecordChatWakeu
 	return i, err
 }
 
+const restoreChatWakeup = `-- name: RestoreChatWakeup :one
+UPDATE chat_wakeup
+SET status = 'active',
+    end_reason = NULL,
+    ended_at = NULL,
+    updated_at = now()
+WHERE id = $1 AND status = 'cancelled' AND end_reason = 'cancelled_by_user'
+RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
+`
+
+// Undo of a person's own cancel. Everything the wakeup was waiting on stays as
+// it was, so one that came due in between runs on the next tick.
+func (q *Queries) RestoreChatWakeup(ctx context.Context, id pgtype.UUID) (ChatWakeup, error) {
+	row := q.db.QueryRow(ctx, restoreChatWakeup, id)
+	var i ChatWakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatSessionID,
+		&i.AgentID,
+		&i.RequesterID,
+		&i.SourceTaskID,
+		&i.SourceMessageID,
+		&i.Title,
+		&i.Instruction,
+		&i.Kind,
+		&i.Condition,
+		&i.ConditionState,
+		&i.IntervalSeconds,
+		&i.FireAt,
+		&i.NextEvalAt,
+		&i.ExpiresAt,
+		&i.Status,
+		&i.EndReason,
+		&i.EndedAt,
+		&i.CheckCount,
+		&i.LastCheckNote,
+		&i.LastCheckedAt,
+		&i.LastCheckinTaskID,
+		&i.LastTaskID,
+		&i.LastFiredAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setChatWakeupEvaluation = `-- name: SetChatWakeupEvaluation :exec
 UPDATE chat_wakeup
 SET condition_state = $1,

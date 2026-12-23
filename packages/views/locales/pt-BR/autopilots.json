@@ -431,6 +431,7 @@
     "no_upcoming_runs": "Esta expressão não tem próximas execuções.",
     "describe": {
       "days_every": "Todos os dias",
+      "days_at": "{{days}} às {{time}}",
       "days_monthly": "Dia {{day}} do mês",
       "days_long": {
         "sun": "Dom",
@@ -625,72 +626,86 @@
   },
   "automation": {
     "tabs": {
-      "routines": "Routines",
-      "followups": "Follow-ups"
+      "routines": "Rotinas",
+      "followups": "Acompanhamentos"
     },
     "carriers": {
-      "all": "All",
-      "project": "Projects",
-      "agent": "Agents",
-      "workspace": "Workspace",
-      "project_chat": "Project chat",
-      "agent_chat": "Agent chat"
+      "agent_chat": "Chat com o agente",
+      "project_chat": "Chat do projeto",
+      "project_chat_named": "Chat do projeto {{project}}",
+      "issue": "Acompanhamento de tarefa"
     },
     "quiet": {
-      "column": "Quiet hours",
-      "header_badge": "Quiet {{window}}",
-      "inherited_short": "Default {{window}}",
-      "custom_short": "Custom {{window}}",
-      "always_on": "Always on",
-      "use_default": "Use default",
-      "customize": "Customize"
+      "column": "Horário de silêncio",
+      "header_badge": "Silêncio {{window}}",
+      "inherited_short": "Padrão {{window}}",
+      "always_on": "Sempre ativa",
+      "use_default": "Usar padrão",
+      "customize": "Personalizar"
     },
     "routines": {
-      "new_routine": "New routine",
-      "project_checkin_title": "Periodic check-in",
-      "project_checkins_heading": "Project check-ins ({{count}})",
-      "project_checkins_hint": "Managed together with workspace routines and quiet hours",
-      "guardrails_bar": "Zero-token precheck and Inbox deduplication are active across routines"
+      "new_routine": "Nova rotina",
+      "active": "Ativas",
+      "webhook": "Por evento de webhook",
+      "api": "Por chamada de API",
+      "no_trigger": "Sem gatilho",
+      "on_event": "Por evento",
+      "last_failed": "A última execução falhou",
+      "deferred": "adiada para {{time}} pelo silêncio",
+      "deferred_override": "adiada para {{time}} pelo silêncio próprio",
+      "checkin_started": "Verificação iniciada",
+      "checkin_owner_only": "Só quem criou o chat do projeto pode gerenciar a verificação",
+      "checkin_needs_lead": "Defina primeiro um agente responsável pelo projeto",
+      "read_only": "Você não pode editar esta rotina",
+      "load_error": "Não foi possível carregar as rotinas",
+      "loading": "Carregando rotinas...",
+      "no_matches": "Nenhuma rotina corresponde"
     },
     "followups": {
-      "filters": {
-        "all": "All",
-        "conversations": "Chats & projects",
-        "issues": "Issues"
+      "new_followup": "Novo acompanhamento",
+      "scopes": {
+        "active": "Aguardando",
+        "paused": "Pausados automaticamente",
+        "disabled": "Desativados",
+        "ended": "Encerrados",
+        "all": "Todos os acompanhamentos"
       },
-      "conversations_heading": "Conversation & project follow-ups ({{count}})",
-      "conversations_hint": "One-off reminders and waits across agent and project chats",
-      "conversations_empty": "No active conversation follow-ups. Ask any agent in chat to follow up when something finishes.",
-      "silent_heading": "Recently dismissed silently",
-      "silent_hint": "Handled without posting duplicate echo messages",
-      "silent_default_note": "Closed quietly after verification",
-      "checkin_no_change_note": "No new changes; skipped without calling the model"
+      "expected": "Previsto",
+      "on_condition": "Quando a condição for atendida",
+      "cancel": "Cancelar acompanhamento",
+      "cancelled": "Acompanhamento cancelado",
+      "cancel_failed": "Não foi possível cancelar o acompanhamento",
+      "undo_failed": "Não foi possível restaurar o acompanhamento",
+      "load_error": "Não foi possível carregar os acompanhamentos",
+      "load_partial": "Alguns acompanhamentos não foram carregados.",
+      "loading": "Carregando acompanhamentos...",
+      "load_more": "Carregar mais",
+      "no_matches": "Nenhum acompanhamento corresponde",
+      "empty_title": "Nada aguardando",
+      "empty_hint": "Peça a um agente no chat para avisar quando algo terminar ou para voltar a verificar em um horário definido.",
+      "read_only": "Só quem criou ou um administrador pode gerenciar este acompanhamento",
+      "auto_paused_one": "{{count}} acompanhamento foi pausado automaticamente: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} acompanhamentos foram pausados automaticamente. Mais recente: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Regras padrão",
+      "child_done_on": "Acionar o responsável pela tarefa principal quando as subtarefas terminarem: ativado",
+      "child_done_off": "Acionar o responsável pela tarefa principal quando as subtarefas terminarem: desativado",
+      "adjust": "Ajustar regras",
+      "view": "Ver regras",
+      "loading": "Carregando regras..."
     },
     "popover": {
-      "inbox_dedupe_active": "Skips pending items already in Inbox",
-      "all_automation": "All automation",
-      "agent_routines": "Agent routines",
-      "agent_routines_empty": "No routines assigned to this agent yet."
+      "title": "Acompanhamentos e rotinas",
+      "all_automation": "Toda a automação",
+      "next_run": "próxima: {{time}}",
+      "followups_empty": "Nenhum acompanhamento neste chat.",
+      "routines_empty": "Este agente ainda não tem rotinas."
     },
     "silence": {
-      "button": "Quiet & silence rules",
-      "title": "Workspace quiet & silence rules",
-      "subtitle": "Configure once to apply across all projects, agents, and routines.",
-      "quiet_title": "Default quiet hours",
-      "quiet_description": "Scheduled routines landing in this window defer until it ends. Individual routines can override; manual runs are unaffected.",
-      "cross_entry_title": "Cross-entry silence & deduplication",
-      "self_handled_title": "Wake with self-handled context & silent exit",
-      "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",
-      "inbox_dedupe_title": "Skip pending Inbox items during check-ins",
-      "inbox_dedupe_description": "Periodic check-ins avoid repeating cards already in Inbox (Needs me) and focus on new blockers or stalled work.",
-      "external_channel_title": "Sync external channel handled state",
-      "external_channel_description": "When you reply or approve in connected external channels, sync unread and silence signals back to Multica.",
-      "guardrails_title": "Built-in cost & silence guardrails",
-      "guardrail_precheck": "Zero-token precheck skips scheduled checks when nothing changed",
-      "guardrail_silent": "Silent check-in closes quietly with no unread indicator",
-      "guardrail_circuit": "Auto-pauses after 5 idle days or repeated failures",
-      "done": "Done",
-      "save_error": "Could not save workspace automation settings"
+      "quiet_title": "Horário de silêncio padrão",
+      "quiet_description": "As rotinas agendadas esperam o fim deste período. Cada rotina pode definir o seu.",
+      "save_error": "Não foi possível salvar as configurações de automação"
     }
   }
 }

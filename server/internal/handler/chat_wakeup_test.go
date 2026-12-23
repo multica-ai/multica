@@ -67,6 +67,42 @@ func TestCancelChatSessionWakeup_RequesterOrSessionOwner(t *testing.T) {
 	}
 }
 
+// Undoing a cancel follows the cancel rule too, and brings the same wait back.
+func TestRestoreChatSessionWakeup(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := createHandlerTestAgent(t, "ChatWakeupRestoreAgent", []byte("[]"))
+	sessionID := createHandlerTestChatSession(t, agentID)
+	suffix := time.Now().UnixNano()
+	requester := createWorkspaceMemberUser(t, "Restore requester", fmt.Sprintf("restore-requester-%d@multica.test", suffix))
+	bystander := createWorkspaceMemberUser(t, "Restore bystander", fmt.Sprintf("restore-bystander-%d@multica.test", suffix))
+
+	restore := func(userID, wakeupID string) *testutil.Response {
+		t.Helper()
+		req := newRequestAs(userID, http.MethodPost, "/api/chat/sessions/"+sessionID+"/wakeups/"+wakeupID+"/restore", nil)
+		req = withURLParams(req, "sessionId", sessionID, "wakeupId", wakeupID)
+		return testutil.Call(t, testHandler.RestoreChatSessionWakeup, withChatTestWorkspaceCtx(t, req))
+	}
+	for _, userID := range []string{requester, testUserID} {
+		wakeupID := seedChatWakeup(t, sessionID, agentID, requester)
+		var before, after ChatWakeupResponse
+		if w := cancelChatWakeupAs(t, userID, sessionID, wakeupID); w.Code != http.StatusOK {
+			t.Fatalf("cancel: %d %s", w.Code, w.Body.String())
+		} else if err := json.Unmarshal(w.Body.Bytes(), &before); err != nil {
+			t.Fatal(err)
+		}
+		restore(bystander, wakeupID).Want(http.StatusForbidden)
+		restore(userID, wakeupID).Want(http.StatusOK).JSON(&after)
+		if after.Status != "active" || after.EndReason != nil || after.EndedAt != nil ||
+			after.NextEvalAt != before.NextEvalAt || *after.FireAt != *before.FireAt {
+			t.Fatalf("restored = %+v, cancelled = %+v", after, before)
+		}
+		// A second press finds it active and changes nothing.
+		restore(userID, wakeupID).Want(http.StatusOK)
+	}
+}
+
 // Changing a wakeup's timing follows the cancel rule: the requester or the
 // session's owner, nobody else, and only while it is active.
 func TestRescheduleChatSessionWakeup(t *testing.T) {

@@ -56,6 +56,7 @@ vi.mock("./autopilot-list-actions", () => ({
 }));
 vi.mock("./workspace-wakeups", () => ({
   WorkspaceWakeups: () => <div>Wakeup inventory</div>,
+  WorkspaceWakeupCreate: () => null,
 }));
 vi.mock("./autopilot-dialog", () => ({
   AutopilotDialog: ({ initial }: { initial?: { title: string } }) => (
@@ -255,8 +256,8 @@ describe("AutopilotsPage", () => {
       ];
       // Use local-timezone-safe timestamps so the formatted wall-clock hours
       // shift deterministically from 02:00 to 08:00 regardless of runner TZ.
-      const at02 = new Date(2026, 11, 24, 2, 0, 0).toISOString();
-      const at08 = new Date(2026, 11, 24, 8, 0, 0).toISOString();
+      const at02 = new Date(2099, 11, 24, 2, 0, 0).toISOString();
+      const at08 = new Date(2099, 11, 24, 8, 0, 0).toISOString();
       let currentNextRun = at02;
 
       vi.mocked(api.listMembers).mockResolvedValue(members);
@@ -295,7 +296,7 @@ describe("AutopilotsPage", () => {
       );
 
       expect(await screen.findByText("Nightly sync")).toBeVisible();
-      expect(await screen.findByText(/Dec 24, 02:00/)).toBeVisible();
+      expect(await screen.findByText("Dec 24, 2099 02:00")).toBeVisible();
       expect(api.listAutopilots).toHaveBeenCalledTimes(1);
 
       // Enable workspace default quiet hours (23:00–08:00) from the header popover.
@@ -305,9 +306,9 @@ describe("AutopilotsPage", () => {
       // Without reloading the page, list refetches and updates from 02:00 to 08:00,
       // and the cached detail query is invalidated as well.
       await waitFor(() => expect(api.listAutopilots).toHaveBeenCalledTimes(2));
-      expect(await screen.findByText(/Default 23:00–08:00/)).toBeVisible();
-      expect(await screen.findByText(/Dec 24, 08:00/)).toBeVisible();
-      expect(screen.queryByText(/Dec 24, 02:00/)).toBeNull();
+      expect(await screen.findByText(/Quiet 23:00–08:00/)).toBeVisible();
+      expect(await screen.findByText("Dec 24, 2099 08:00")).toBeVisible();
+      expect(screen.queryByText("Dec 24, 2099 02:00")).toBeNull();
       expect(client.getQueryState(autopilotDetailOptions("ws", "a1").queryKey)?.isInvalidated).toBe(true);
     } finally {
       mockV1Enabled.current = false;

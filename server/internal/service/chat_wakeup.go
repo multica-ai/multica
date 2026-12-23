@@ -539,6 +539,65 @@ func (s *ChatWakeupService) Cancel(ctx context.Context, sessionID, id pgtype.UUI
 	return s.end(ctx, sessionID, id, "cancelled", "cancelled_by_"+by)
 }
 
+// chatWakeupRestoreWindow is how long a cancel can be undone. It outlasts the
+// undo notice; past it, asking the agent again is the way back.
+const chatWakeupRestoreWindow = 10 * time.Minute
+
+// Restore undoes a cancel a person made moments ago. A wakeup that ended any
+// other way stays ended, and the active limits apply as they do to a new one.
+// Who may run it is checked when it fires, like any wakeup.
+func (s *ChatWakeupService) Restore(ctx context.Context, sessionID, id pgtype.UUID) (db.ChatWakeup, error) {
+	var restored db.ChatWakeup
+	changed := false
+	err := s.inTx(ctx, func(_ pgx.Tx, qtx *db.Queries) error {
+		// Conversation first, then its wakeup: the order Create and
+		// DeleteChatSession use.
+		session, err := qtx.LockChatSessionForEnqueue(ctx, sessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		current, err := qtx.LockChatWakeupInSession(ctx, db.LockChatWakeupInSessionParams{ID: id, ChatSessionID: sessionID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChatWakeupNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if current.Status == "active" {
+			restored = current
+			return nil
+		}
+		if current.EndReason.String != "cancelled_by_user" ||
+			s.clock().Sub(current.EndedAt.Time) > chatWakeupRestoreWindow ||
+			session.Status != "active" || session.AgentID != current.AgentID {
+			return ErrChatWakeupEnded
+		}
+		if n, err := qtx.CountActiveChatWakeupsForSession(ctx, sessionID); err != nil {
+			return err
+		} else if n >= ChatWakeupMaxPerSession {
+			return fmt.Errorf("%w: this conversation already has %d active wakeups", ErrChatWakeupLimit, n)
+		}
+		if n, err := qtx.CountActiveChatWakeupsForRequester(ctx, db.CountActiveChatWakeupsForRequesterParams{WorkspaceID: current.WorkspaceID, RequesterID: current.RequesterID}); err != nil {
+			return err
+		} else if n >= ChatWakeupMaxPerRequester {
+			return fmt.Errorf("%w: this person already has %d active wakeups across their conversations", ErrChatWakeupLimit, n)
+		}
+		restored, err = qtx.RestoreChatWakeup(ctx, id)
+		changed = err == nil
+		return err
+	})
+	if err != nil {
+		return db.ChatWakeup{}, err
+	}
+	if changed {
+		s.publish(ctx, restored, pgtype.UUID{})
+	}
+	return restored, nil
+}
+
 // Finish ends a wakeup whose goal the agent reports as reached.
 func (s *ChatWakeupService) Finish(ctx context.Context, task db.AgentTaskQueue, id pgtype.UUID) (db.ChatWakeup, error) {
 	if !task.ChatSessionID.Valid {

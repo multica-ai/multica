@@ -141,6 +141,17 @@ SET status = @status,
 WHERE id = @id AND status = 'active'
 RETURNING *;
 
+-- name: RestoreChatWakeup :one
+-- Undo of a person's own cancel. Everything the wakeup was waiting on stays as
+-- it was, so one that came due in between runs on the next tick.
+UPDATE chat_wakeup
+SET status = 'active',
+    end_reason = NULL,
+    ended_at = NULL,
+    updated_at = now()
+WHERE id = @id AND status = 'cancelled' AND end_reason = 'cancelled_by_user'
+RETURNING *;
+
 -- name: FailChatWakeup :one
 -- A decision can fail after the row lock is released. Only end the version
 -- that was evaluated, even if a newer version is still active.

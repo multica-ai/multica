@@ -4,14 +4,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AlarmClock, Bell, Clock3, AlertCircle, ListChecks, TriangleAlert } from "@multica/ui/icons";
 import { toast } from "sonner";
-import { useAppShell } from "../../layout/app-shell-context";
-import {
-  filterConversationFollowups,
-  V1ConversationFollowups,
-} from "./v1-conversation-followups";
-import { myChatWakeupsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import {
   workspaceWakeupsInfiniteOptions,
@@ -56,7 +49,6 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
-import { V1AutomationTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionBatchBar,
   CollectionList,
@@ -79,18 +71,18 @@ import { wakeupCountsOptions } from "./wakeups-tab";
 import { WakeupsIntro } from "./wakeups-intro";
 import { SystemWakeupDefaults } from "./system-wakeup-defaults";
 
-const SCOPES = ["active", "paused", "disabled", "ended", "all"] as const;
+export const WAKEUP_SCOPES = ["active", "paused", "disabled", "ended", "all"] as const;
 
-type WakeupFilters = Omit<WorkspaceWakeupFilters, "offset">;
+export type WakeupFilters = Omit<WorkspaceWakeupFilters, "offset">;
 
 // Per-row controls (prompt editing, the last run's transcript) stay out of the
 // way until the pointer or focus is on the row.
 const rowIntent =
   "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100";
 
-const rowId = (row: WorkspaceWakeup) => (row.source === "system" ? `system-${row.id}` : row.id);
+export const wakeupRowId = (row: WorkspaceWakeup) => (row.source === "system" ? `system-${row.id}` : row.id);
 
-function useSystemTitle() {
+export function useSystemTitle() {
   const { t } = useT("issues");
   return (row: WorkspaceWakeup) =>
     row.system_stage != null
@@ -222,7 +214,7 @@ function RunsCell({ row }: { row: WorkspaceWakeup }) {
 }
 
 /** The sub-issue system rule's per-issue switch. */
-function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) {
+export function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const update = useUpdateIssueSystemWakeup(wsId, row.issue_id);
@@ -342,7 +334,7 @@ export function WorkspaceWakeupCreate({ open, onOpenChange }: { open: boolean; o
 }
 
 /** One filter dimension of the header's filter menu; the first item is "any". */
-function FilterSub<T extends string>({
+export function FilterSub<T extends string>({
   label,
   value,
   items,
@@ -383,11 +375,8 @@ function FilterSub<T extends string>({
 
 export function WorkspaceWakeups() {
   const { t } = useT("autopilots");
-  const shell = useAppShell();
-  const v1Enabled = Boolean(shell?.v1Enabled);
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const { getActorName } = useActorName();
   const text = useWakeupText();
   const [filters, setFilters] = useState<WakeupFilters>({
     scope: "active",
@@ -405,26 +394,6 @@ export function WorkspaceWakeups() {
     succeeded: number;
   } | null>(null);
   const query = useInfiniteQuery(workspaceWakeupsInfiniteOptions(wsId, filters));
-  const chatWakeupsQuery = useQuery({
-    ...myChatWakeupsOptions(wsId),
-    enabled: v1Enabled && !!wsId,
-  });
-  const chatWakeups = useMemo(
-    () => (v1Enabled ? (chatWakeupsQuery.data ?? []) : []),
-    [v1Enabled, chatWakeupsQuery.data],
-  );
-  const filteredChatWakeups = useMemo(
-    () =>
-      v1Enabled
-        ? filterConversationFollowups(chatWakeups, {
-            scope: filters.scope,
-            kind: filters.kind,
-            source: filters.source,
-            agent_id: filters.agent_id,
-          })
-        : [],
-    [v1Enabled, chatWakeups, filters.scope, filters.kind, filters.source, filters.agent_id],
-  );
   const page = query.data?.pages[0];
   // The newest rule the platform paused, for the banner above the list.
   const pausedQuery = useQuery({
@@ -437,7 +406,7 @@ export function WorkspaceWakeups() {
     const seen = new Set<string>();
     return (query.data?.pages ?? []).flatMap((p) =>
       p.items.filter((row) => {
-        const id = rowId(row);
+        const id = wakeupRowId(row);
         if (seen.has(id)) return false;
         seen.add(id);
         return true;
@@ -458,23 +427,10 @@ export function WorkspaceWakeups() {
     { value: "at" as const, label: t(($) => $.wakeups.at) },
     { value: "recurring" as const, label: t(($) => $.wakeups.recurring) },
   ];
-  const agents = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const a of page?.agents ?? []) {
-      map.set(a.id, a.name);
-    }
-    if (v1Enabled) {
-      for (const w of chatWakeups) {
-        if (w.agent_id && !map.has(w.agent_id)) {
-          map.set(w.agent_id, getActorName("agent", w.agent_id));
-        }
-      }
-    }
-    return [
-      { value: "", label: t(($) => $.wakeups.all_agents) },
-      ...[...map.entries()].map(([id, name]) => ({ value: id, label: name })),
-    ];
-  }, [page?.agents, v1Enabled, chatWakeups, getActorName, t]);
+  const agents = [
+    { value: "", label: t(($) => $.wakeups.all_agents) },
+    ...(page?.agents ?? []).map((a) => ({ value: a.id, label: a.name })),
+  ];
   const sources = [
     { value: "" as const, label: t(($) => $.wakeups.sources.all) },
     { value: "member" as const, label: t(($) => $.wakeups.sources.member) },
@@ -528,8 +484,6 @@ export function WorkspaceWakeups() {
         ),
     },
   ];
-  const hasChatRows = filteredChatWakeups.length > 0;
-  const totalAnyCount = (page?.counts.all ?? 0) + chatWakeups.length;
   let body: ReactNode;
   if (query.isError) {
     body = (
@@ -547,10 +501,10 @@ export function WorkspaceWakeups() {
     );
   } else if (query.isPending) {
     body = <CollectionPageState icon={Clock3} title={t(($) => $.wakeups.loading)} />;
-  } else if (!rows.length && !hasChatRows && totalAnyCount === 0 && filterCount === 0) {
+  } else if (!rows.length && (page?.counts.all ?? 0) === 0 && filterCount === 0) {
     body = <WakeupsIntro onCreate={() => setCreateOpen(true)} />;
-  } else if (!rows.length && !hasChatRows) {
-    const hasAny = totalAnyCount > 0;
+  } else if (!rows.length) {
+    const hasAny = (page?.counts.all ?? 0) > 0;
     body = (
       <CollectionNoMatches
         title={t(($) => $.wakeups.empty_filtered)}
@@ -562,57 +516,31 @@ export function WorkspaceWakeups() {
         hasFilters={filtered}
       />
     );
-  } else if (!rows.length && hasChatRows) {
-    body = (
-      <V1ConversationFollowups
-        scope={filters.scope}
-        kind={filters.kind}
-        source={filters.source}
-        agent_id={filters.agent_id}
-        rows={filteredChatWakeups}
-        className="flex-1"
-      />
-    );
   } else {
     body = (
-      <>
-        {hasChatRows && (
-          <V1ConversationFollowups
-            scope={filters.scope}
-            kind={filters.kind}
-            source={filters.source}
-            agent_id={filters.agent_id}
-            rows={filteredChatWakeups}
-            showSectionLabel
-            className="max-h-[38%] shrink-0 border-b border-surface-border/70"
-          />
-        )}
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <CollectionList
-            // Shares the autopilots route with that page's own list.
-            scrollKey="wakeups"
-            label={t(($) => $.wakeups.scopes[filters.scope])}
-            columns={columns}
-            rows={rows}
-            getRowId={rowId}
-            getRowHref={(row) => paths.issueDetail(issueRouteRef({ id: row.issue_id, identifier: row.issue_identifier }))}
-            getRowTitle={(row) => `${row.issue_identifier} ${row.issue_title}`}
-            selection={{
-              selectedIds: selected,
-              onChange: (next) => {
-                if (!batch.isPending) setSelected(new Set(next));
-              },
-              isSelectable,
-              getLabel: (row) =>
-                t(($) => $.wakeups.select_row, { issue: row.issue_identifier, agent: row.agent_name }),
-              allLabel: t(($) => $.wakeups.select_page),
-            }}
-            hasMore={query.hasNextPage}
-            loadingMore={query.isFetchingNextPage}
-            onLoadMore={() => void query.fetchNextPage()}
-          />
-        </div>
-      </>
+      <CollectionList
+        // Shares the autopilots route with that page's own list.
+        scrollKey="wakeups"
+        label={t(($) => $.wakeups.scopes[filters.scope])}
+        columns={columns}
+        rows={rows}
+        getRowId={wakeupRowId}
+        getRowHref={(row) => paths.issueDetail(issueRouteRef({ id: row.issue_id, identifier: row.issue_identifier }))}
+        getRowTitle={(row) => `${row.issue_identifier} ${row.issue_title}`}
+        selection={{
+          selectedIds: selected,
+          onChange: (next) => {
+            if (!batch.isPending) setSelected(new Set(next));
+          },
+          isSelectable,
+          getLabel: (row) =>
+            t(($) => $.wakeups.select_row, { issue: row.issue_identifier, agent: row.agent_name }),
+          allLabel: t(($) => $.wakeups.select_page),
+        }}
+        hasMore={query.hasNextPage}
+        loadingMore={query.isFetchingNextPage}
+        onLoadMore={() => void query.fetchNextPage()}
+      />
     );
   }
   return (
@@ -623,7 +551,7 @@ export function WorkspaceWakeups() {
         menu={
           <CollectionScopeItems
             value={filters.scope}
-            options={SCOPES.map((scope) => ({
+            options={WAKEUP_SCOPES.map((scope) => ({
               value: scope,
               label: t(($) => $.wakeups.scopes[scope]),
               count: page?.counts[scope],
@@ -635,7 +563,6 @@ export function WorkspaceWakeups() {
         }
         tools={
           <>
-            <V1AutomationTabs />
             <DropdownMenu>
               <DropdownMenuTrigger
                 disabled={batch.isPending}

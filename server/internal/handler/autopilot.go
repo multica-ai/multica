@@ -80,6 +80,8 @@ type AutopilotResponse struct {
 	TriggerKinds  []string `json:"trigger_kinds,omitempty"`
 	NextRunAt     *string  `json:"next_run_at,omitempty"`
 	LastRunStatus *string  `json:"last_run_status,omitempty"`
+	// Enabled schedules, soonest next run first.
+	Schedules []AutopilotScheduleEntry `json:"schedules,omitempty"`
 
 	// Always non-nil (empty slice when no subscribers configured) so
 	// frontend optional-chain rules can treat the field as authoritative.
@@ -98,6 +100,12 @@ type AutopilotResponse struct {
 	// owners/admins, NOT by granted collaborators (who can write but cannot
 	// re-grant). Nil when built without a caller in context. See MUL-3807.
 	CanManageAccess *bool `json:"can_manage_access,omitempty"`
+}
+
+// AutopilotScheduleEntry is one enabled schedule of a listed autopilot.
+type AutopilotScheduleEntry struct {
+	CronExpression string `json:"cron_expression"`
+	Timezone       string `json:"timezone"`
 }
 
 type AutopilotQuotaUsageResponse struct {
@@ -548,10 +556,24 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	schedulesByAutopilot := map[pgtype.UUID][]AutopilotScheduleEntry{}
+	if len(autopilotIDs) > 0 {
+		schedules, err := h.Queries.ListEnabledAutopilotSchedules(r.Context(), autopilotIDs)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list autopilot schedules")
+			return
+		}
+		for _, s := range schedules {
+			schedulesByAutopilot[s.AutopilotID] = append(schedulesByAutopilot[s.AutopilotID],
+				AutopilotScheduleEntry{CronExpression: s.CronExpression, Timezone: s.Timezone})
+		}
+	}
+
 	resp := make([]AutopilotResponse, len(autopilots))
 	for i, row := range autopilots {
 		r := autopilotToResponse(row.Autopilot, subsByAutopilot[uuidToString(row.Autopilot.ID)])
 		r.TriggerKinds = row.TriggerKinds
+		r.Schedules = schedulesByAutopilot[row.Autopilot.ID]
 		if row.NextRunAt.Valid {
 			r.NextRunAt = timestampToPtr(row.NextRunAt)
 		}

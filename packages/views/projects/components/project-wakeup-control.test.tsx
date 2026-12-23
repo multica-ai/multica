@@ -19,12 +19,13 @@ const api = vi.hoisted(() => ({
   getProjectCheckin: vi.fn(),
   runProjectCheckin: vi.fn(),
   cancelChatWakeup: vi.fn(),
+  restoreChatWakeup: vi.fn(),
   fireChatWakeup: vi.fn(),
   retryChatWakeup: vi.fn(),
   rescheduleChatWakeup: vi.fn(),
 }));
-const error = vi.hoisted(() => vi.fn());
-vi.mock("sonner", () => ({ toast: { error } }));
+const { error, success } = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error, success, dismiss: vi.fn() } }));
 vi.mock("@multica/core/api", async (original) => ({
   ...(await original<typeof import("@multica/core/api")>()),
   api,
@@ -216,7 +217,7 @@ describe("Project wakeups", () => {
     expect(screen.getByRole("button", { name: /Attachments/ })).toHaveFocus();
   });
 
-  it("shows one-off reminders without a fictitious check interval and cancels one rule", async () => {
+  it("shows one-off reminders without a fictitious check interval and cancels one rule with Undo", async () => {
     const reminder = rule("Friday", { kind: "at", interval_seconds: null, fire_at: timed.expires_at });
     mount([conditional, reminder]);
     fireEvent.click(await screen.findByRole("button", { name: /Friday/ }));
@@ -224,6 +225,11 @@ describe("Project wakeups", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel follow-up" }));
     await waitFor(() => expect(api.cancelChatWakeup).toHaveBeenCalledWith("session", "Friday"));
     expect(api.updateProject).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith("Follow-up cancelled", expect.objectContaining({ description: "Friday" })),
+    );
+    success.mock.lastCall![1].action.onClick();
+    await waitFor(() => expect(api.restoreChatWakeup).toHaveBeenCalledWith("session", "Friday"));
   });
 
   it("keeps an idle pause distinct from an active check-in and respects the archive lock", async () => {

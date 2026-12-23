@@ -1945,6 +1945,43 @@ func (q *Queries) ListAutopilots(ctx context.Context, arg ListAutopilotsParams) 
 	return items, nil
 }
 
+const listEnabledAutopilotSchedules = `-- name: ListEnabledAutopilotSchedules :many
+SELECT autopilot_id, cron_expression::text AS cron_expression, COALESCE(timezone, 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY($1::uuid[])
+  AND kind = 'schedule' AND enabled AND cron_expression IS NOT NULL
+ORDER BY autopilot_id, next_run_at ASC NULLS LAST, created_at ASC, id ASC
+`
+
+type ListEnabledAutopilotSchedulesRow struct {
+	AutopilotID    pgtype.UUID `json:"autopilot_id"`
+	CronExpression string      `json:"cron_expression"`
+	Timezone       string      `json:"timezone"`
+}
+
+// The schedules behind a page of list rows, so a row can say how often it runs.
+// Pausing a routine leaves its triggers enabled, so a paused one keeps them.
+// idx_autopilot_trigger_autopilot supports ANY($1).
+func (q *Queries) ListEnabledAutopilotSchedules(ctx context.Context, autopilotIds []pgtype.UUID) ([]ListEnabledAutopilotSchedulesRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledAutopilotSchedules, autopilotIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEnabledAutopilotSchedulesRow{}
+	for rows.Next() {
+		var i ListEnabledAutopilotSchedulesRow
+		if err := rows.Scan(&i.AutopilotID, &i.CronExpression, &i.Timezone); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSchedulableAutopilotTriggers = `-- name: ListSchedulableAutopilotTriggers :many
 
 SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings

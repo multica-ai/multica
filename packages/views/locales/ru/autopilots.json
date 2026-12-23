@@ -433,6 +433,7 @@
     "no_upcoming_runs": "У этого выражения нет предстоящих запусков.",
     "describe": {
       "days_every": "Каждый день",
+      "days_at": "{{days}} в {{time}}",
       "days_monthly": "{{day}}-е число месяца",
       "days_long": {
         "sun": "Вс",
@@ -633,72 +634,88 @@
   },
   "automation": {
     "tabs": {
-      "routines": "Routines",
-      "followups": "Follow-ups"
+      "routines": "Регулярные",
+      "followups": "Отслеживание"
     },
     "carriers": {
-      "all": "All",
-      "project": "Projects",
-      "agent": "Agents",
-      "workspace": "Workspace",
-      "project_chat": "Project chat",
-      "agent_chat": "Agent chat"
+      "agent_chat": "Чат с агентом",
+      "project_chat": "Чат проекта",
+      "project_chat_named": "Чат проекта {{project}}",
+      "issue": "Отслеживание задачи"
     },
     "quiet": {
-      "column": "Quiet hours",
-      "header_badge": "Quiet {{window}}",
-      "inherited_short": "Default {{window}}",
-      "custom_short": "Custom {{window}}",
-      "always_on": "Always on",
-      "use_default": "Use default",
-      "customize": "Customize"
+      "column": "Тихие часы",
+      "header_badge": "Тихие часы {{window}}",
+      "inherited_short": "По умолчанию {{window}}",
+      "always_on": "Без тихих часов",
+      "use_default": "Вернуть",
+      "customize": "Изменить"
     },
     "routines": {
-      "new_routine": "New routine",
-      "project_checkin_title": "Periodic check-in",
-      "project_checkins_heading": "Project check-ins ({{count}})",
-      "project_checkins_hint": "Managed together with workspace routines and quiet hours",
-      "guardrails_bar": "Zero-token precheck and Inbox deduplication are active across routines"
+      "new_routine": "Новая регулярная задача",
+      "active": "Активные",
+      "webhook": "По событию вебхука",
+      "api": "По вызову API",
+      "no_trigger": "Триггер не задан",
+      "on_event": "По событию",
+      "last_failed": "Последний запуск не удался",
+      "deferred": "из-за тихих часов перенесено на {{time}}",
+      "deferred_override": "из-за своих тихих часов перенесено на {{time}}",
+      "checkin_started": "Обзор запущен",
+      "checkin_owner_only": "Обзором может управлять только создатель чата проекта",
+      "checkin_needs_lead": "Сначала назначьте проекту ведущего агента",
+      "read_only": "У вас нет прав на изменение",
+      "load_error": "Не удалось загрузить регулярные задачи",
+      "loading": "Загрузка регулярных задач...",
+      "no_matches": "Нет подходящих регулярных задач"
     },
     "followups": {
-      "filters": {
-        "all": "All",
-        "conversations": "Chats & projects",
-        "issues": "Issues"
+      "new_followup": "Новое отслеживание",
+      "scopes": {
+        "active": "Ожидают",
+        "paused": "Приостановлены автоматически",
+        "disabled": "Выключены",
+        "ended": "Завершены",
+        "all": "Все отслеживания"
       },
-      "conversations_heading": "Conversation & project follow-ups ({{count}})",
-      "conversations_hint": "One-off reminders and waits across agent and project chats",
-      "conversations_empty": "No active conversation follow-ups. Ask any agent in chat to follow up when something finishes.",
-      "silent_heading": "Recently dismissed silently",
-      "silent_hint": "Handled without posting duplicate echo messages",
-      "silent_default_note": "Closed quietly after verification",
-      "checkin_no_change_note": "No new changes; skipped without calling the model"
+      "expected": "Ожидается",
+      "on_condition": "При выполнении условия",
+      "cancel": "Отменить отслеживание",
+      "cancelled": "Отслеживание отменено",
+      "cancel_failed": "Не удалось отменить отслеживание",
+      "undo_failed": "Не удалось восстановить отслеживание",
+      "load_error": "Не удалось загрузить отслеживания",
+      "load_partial": "Часть отслеживаний не загрузилась.",
+      "loading": "Загрузка отслеживаний...",
+      "load_more": "Показать ещё",
+      "no_matches": "Нет подходящих отслеживаний",
+      "empty_title": "Ничего не ожидается",
+      "empty_hint": "Попросите агента в чате сообщить, когда что-то завершится, или вернуться к вопросу в заданное время.",
+      "read_only": "Управлять может только создатель или админ рабочего пространства",
+      "auto_paused_one": "{{count}} отслеживание приостановлено автоматически: {{issue}}, {{reason}}",
+      "auto_paused_few": "{{count}} отслеживания приостановлены автоматически. Последнее: {{issue}}, {{reason}}",
+      "auto_paused_many": "{{count}} отслеживаний приостановлено автоматически. Последнее: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} отслеживания приостановлено автоматически. Последнее: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Правила по умолчанию",
+      "child_done_on": "Пробуждать ответственного за родительскую задачу после подзадач: включено",
+      "child_done_off": "Пробуждать ответственного за родительскую задачу после подзадач: выключено",
+      "adjust": "Изменить правила",
+      "view": "Посмотреть правила",
+      "loading": "Загрузка правил..."
     },
     "popover": {
-      "inbox_dedupe_active": "Skips pending items already in Inbox",
-      "all_automation": "All automation",
-      "agent_routines": "Agent routines",
-      "agent_routines_empty": "No routines assigned to this agent yet."
+      "title": "Отслеживание и регулярные задачи",
+      "all_automation": "Вся автоматизация",
+      "next_run": "следующий: {{time}}",
+      "followups_empty": "В этом чате нет отслеживаний.",
+      "routines_empty": "У этого агента пока нет регулярных задач."
     },
     "silence": {
-      "button": "Quiet & silence rules",
-      "title": "Workspace quiet & silence rules",
-      "subtitle": "Configure once to apply across all projects, agents, and routines.",
-      "quiet_title": "Default quiet hours",
-      "quiet_description": "Scheduled routines landing in this window defer until it ends. Individual routines can override; manual runs are unaffected.",
-      "cross_entry_title": "Cross-entry silence & deduplication",
-      "self_handled_title": "Wake with self-handled context & silent exit",
-      "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",
-      "inbox_dedupe_title": "Skip pending Inbox items during check-ins",
-      "inbox_dedupe_description": "Periodic check-ins avoid repeating cards already in Inbox (Needs me) and focus on new blockers or stalled work.",
-      "external_channel_title": "Sync external channel handled state",
-      "external_channel_description": "When you reply or approve in connected external channels, sync unread and silence signals back to Multica.",
-      "guardrails_title": "Built-in cost & silence guardrails",
-      "guardrail_precheck": "Zero-token precheck skips scheduled checks when nothing changed",
-      "guardrail_silent": "Silent check-in closes quietly with no unread indicator",
-      "guardrail_circuit": "Auto-pauses after 5 idle days or repeated failures",
-      "done": "Done",
-      "save_error": "Could not save workspace automation settings"
+      "quiet_title": "Тихие часы по умолчанию",
+      "quiet_description": "Запуски по расписанию ждут окончания тихих часов. Для каждой задачи можно задать свои.",
+      "save_error": "Не удалось сохранить настройки автоматизации"
     }
   }
 }

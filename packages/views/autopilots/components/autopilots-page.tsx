@@ -1,24 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   Clock,
   Code,
-  ExternalLink,
-  Layers,
-  Moon,
   Pause,
-  Play,
   Webhook,
   Zap,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
-import {
-  parseWorkspaceAutomationSettings,
-  resolveEffectiveQuietHours,
-} from "@multica/core/autopilots";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import {
   useAutopilotsViewStore,
@@ -27,22 +18,12 @@ import {
   type AutopilotScope,
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
-import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
-import { useUpdateProject } from "@multica/core/projects/mutations";
-import { projectListOptions } from "@multica/core/projects/queries";
+import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { Autopilot, CheckinQuietHours, Project } from "@multica/core/types";
+import type { Autopilot } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
-import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { WorkspaceWakeups } from "./workspace-wakeups";
-import { useAppShell } from "../../layout/app-shell-context";
-import {
-  formatQuietHoursWindow,
-  WorkspaceQuietHoursPopover,
-} from "./automation-silence-sheet";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
@@ -54,78 +35,40 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
-import { V1AutomationTabs } from "../../layout/v1-section-tabs";
+import { useAppShell } from "../../layout/app-shell-context";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
   CollectionList,
   CollectionNameCell,
-  CollectionRowMenu,
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
-import { AutopilotDialog } from "./autopilot-dialog";
 import {
   AutopilotFilterMenu,
-  actorFilterValue,
   countActiveFilterDimensions,
+  matchesAutopilotFilters,
 } from "./autopilot-list-toolbar";
 import {
   AutopilotBatchToolbar,
   AutopilotRowActions,
 } from "./autopilot-list-actions";
-import { AUTOPILOT_TEMPLATES, type AutopilotTemplate } from "./autopilot-templates";
 import { isWakeupsTab } from "./wakeups-tab";
 import { AutopilotsIntro } from "./autopilots-intro";
+import { useAutopilotCreate } from "./use-autopilot-create";
+import { V1AutomationPage } from "./v1-automation-page";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
-
-type RoutineRow =
-  | { kind: "autopilot"; id: string; autopilot: Autopilot }
-  | { kind: "project_checkin"; id: string; project: Project };
-
-function isProjectCheckinVisibleInRoutines(project: Project): boolean {
-  if (project.archived_at) return false;
-  if (project.status === "completed" || project.status === "cancelled") return false;
-  return Boolean(
-    project.checkin_enabled ||
-      project.checkin_paused_reason ||
-      project.checkin_last_checked_at,
-  );
-}
 
 // Cells
 
-function NameCell({ row }: { row: RoutineRow }) {
+function NameCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
-  if (row.kind === "project_checkin") {
-    const project = row.project;
-    return (
-      <CollectionNameCell
-        icon={<Layers className="size-3.5 shrink-0 text-brand" aria-hidden="true" />}
-        title={project.title}
-        badges={
-          <>
-            <span className="shrink-0 whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 text-micro font-normal text-muted-foreground">
-              {t(($) => $.automation.routines.project_checkin_title)}
-            </span>
-            {!project.checkin_enabled ? (
-              <span
-                title={t(($) => $.status.paused)}
-                className="flex shrink-0 items-center text-warning"
-              >
-                <Pause className="size-3" />
-              </span>
-            ) : null}
-          </>
-        }
-      />
-    );
-  }
-  const autopilot = row.autopilot;
   return (
     <CollectionNameCell
       title={autopilot.title}
       badges={
+        // Paused marker: in the "all" scope active and paused rows mix, so a
+        // paused automation needs an inline signal.
         autopilot.status === "paused" ? (
           <span
             title={
@@ -167,33 +110,14 @@ const TRIGGER_ICONS: Record<string, typeof Zap> = {
   api: Code,
 };
 
-function TriggerCell({ row }: { row: RoutineRow }) {
+function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
-  const { t: tProjects } = useT("projects");
-  if (row.kind === "project_checkin") {
-    const interval = row.project.checkin_interval_seconds ?? 14400;
-    const key =
-      interval === 1800 || interval === 3600 || interval === 14400 || interval === 86400
-        ? interval
-        : 14400;
-    const label =
-      key === 86400
-        ? tProjects(($) => $.wakeup.daily_checkin)
-        : tProjects(($) => $.wakeup.cadence, {
-            interval: tProjects(($) => $.wakeup.intervals[key]),
-          });
-    return (
-      <span className="flex min-w-0 items-center gap-1">
-        <Clock className="size-3 shrink-0" />
-        <span className="truncate">{label}</span>
-      </span>
-    );
-  }
-  const kinds = row.autopilot.trigger_kinds ?? [];
+  const kinds = autopilot.trigger_kinds ?? [];
   if (kinds.length === 0) return <CollectionEmptyValue />;
   return (
     <span className="flex min-w-0 items-center gap-2">
       {kinds.map((kind) => {
+        // Server-driven enum: unknown kinds get a generic icon + raw label.
         const Icon = TRIGGER_ICONS[kind] ?? Zap;
         const label =
           kind === "schedule" || kind === "webhook" || kind === "api"
@@ -210,17 +134,16 @@ function TriggerCell({ row }: { row: RoutineRow }) {
   );
 }
 
+// Dot color per last run outcome. Server-driven enum — unknown values fall
+// through to the neutral dot, never crash (API compatibility rule).
 function runStatusDotClass(status: string | null | undefined): string {
   switch (status) {
     case "completed":
     case "issue_created":
-    case "triggered":
       return "bg-success";
     case "failed":
       return "bg-destructive";
     case "skipped":
-    case "skipped_offline":
-    case "paused_idle":
       return "bg-warning";
     case "running":
       return "bg-info";
@@ -229,22 +152,9 @@ function runStatusDotClass(status: string | null | undefined): string {
   }
 }
 
-function LastRunCell({ row }: { row: RoutineRow }) {
+function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
   const timeAgo = useTimeAgo();
-  if (row.kind === "project_checkin") {
-    const at = row.project.checkin_last_checked_at;
-    if (!at) return <CollectionEmptyValue />;
-    return (
-      <>
-        <span
-          className={`size-1.5 shrink-0 rounded-full ${runStatusDotClass(row.project.checkin_last_outcome)}`}
-        />
-        <span className="tabular-nums">{timeAgo(at)}</span>
-      </>
-    );
-  }
-  const autopilot = row.autopilot;
   if (!autopilot.last_run_at) return <CollectionEmptyValue />;
   const status = autopilot.last_run_status;
   const knownStatus =
@@ -270,33 +180,20 @@ function LastRunCell({ row }: { row: RoutineRow }) {
   );
 }
 
-function NextRunCell({ row }: { row: RoutineRow }) {
+function NextRunCell({ autopilot }: { autopilot: Autopilot }) {
   const { i18n } = useT("autopilots");
-  const next =
-    row.kind === "project_checkin"
-      ? row.project.checkin_enabled
-        ? row.project.checkin_next_at
-        : null
-      : row.autopilot.next_run_at;
+  const next = autopilot.next_run_at;
   if (!next) return <CollectionEmptyValue />;
-  const formatted = formatInTimeZone(next, undefined, i18n.language);
   return (
-    <TruncatedTooltip content={formatted}>
-      <span className="truncate whitespace-nowrap tabular-nums">{formatted}</span>
-    </TruncatedTooltip>
+    <span className="truncate tabular-nums">
+      {formatInTimeZone(next, undefined, i18n.language)}
+    </span>
   );
 }
 
-function ModeCell({ row }: { row: RoutineRow }) {
+function ModeCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
-  if (row.kind === "project_checkin") {
-    return (
-      <span className="truncate text-muted-foreground">
-        {t(($) => $.automation.carriers.project)}
-      </span>
-    );
-  }
-  const mode = row.autopilot.execution_mode;
+  const mode = autopilot.execution_mode;
   const label =
     mode === "create_issue" || mode === "run_only"
       ? t(($) => $.execution_mode[mode])
@@ -304,99 +201,13 @@ function ModeCell({ row }: { row: RoutineRow }) {
   return <span className="truncate">{label}</span>;
 }
 
-function QuietHoursCell({
-  row,
-  workspaceDefaultQuiet,
-}: {
-  row: RoutineRow;
-  workspaceDefaultQuiet: CheckinQuietHours | null;
-}) {
-  const { t } = useT("autopilots");
-  if (row.kind === "autopilot") {
-    const kinds = row.autopilot.trigger_kinds ?? [];
-    const hasSchedule = kinds.length === 0 || kinds.includes("schedule");
-    if (!hasSchedule) {
-      return <CollectionEmptyValue />;
-    }
-  }
-  const override =
-    row.kind === "project_checkin"
-      ? row.project.checkin_quiet_hours
-      : row.autopilot.quiet_hours;
-  const { hours, inherited } = resolveEffectiveQuietHours(
-    override,
-    workspaceDefaultQuiet,
-  );
-  if (!hours?.enabled) {
-    return <CollectionEmptyValue />;
-  }
-  const window = formatQuietHoursWindow(hours);
-  const label = inherited
-    ? t(($) => $.automation.quiet.inherited_short, { window })
-    : t(($) => $.automation.quiet.custom_short, { window });
-  return (
-    <TruncatedTooltip content={label}>
-      <span
-        className={
-          inherited
-            ? "inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap text-muted-foreground tabular-nums"
-            : "inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap font-medium text-foreground tabular-nums"
-        }
-      >
-        <Moon
-          aria-hidden="true"
-          className={inherited ? "size-3 shrink-0 text-faint-foreground" : "size-3 shrink-0 text-brand"}
-        />
-        <span className="truncate">{label}</span>
-      </span>
-    </TruncatedTooltip>
-  );
-}
-
-function ProjectCheckinRowActions({ project }: { project: Project }) {
-  const { t } = useT("autopilots");
-  const { t: tProjects } = useT("projects");
-  const wsPaths = useWorkspacePaths();
-  const { push } = useNavigation();
-  const userId = useAuthStore((s) => s.user?.id);
-  const updateProject = useUpdateProject();
-  const enabled = Boolean(project.checkin_enabled);
-  const canManageCheckin =
-    !project.chat_session_owner_id ||
-    (Boolean(userId) && project.chat_session_owner_id === userId);
-
-  return (
-    <CollectionRowMenu label={`${project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`}>
-      <DropdownMenuItem onClick={() => push(wsPaths.projectDetail(project.id))}>
-        <ExternalLink className="size-3.5" />
-        <span>{t(($) => $.detail.open_project)}</span>
-      </DropdownMenuItem>
-      {canManageCheckin && (
-        <DropdownMenuItem
-          disabled={updateProject.isPending || !project.lead_agent_id}
-          onClick={() => {
-            void updateProject
-              .mutateAsync({
-                id: project.id,
-                checkin_enabled: !enabled,
-                checkin_interval_seconds: project.checkin_interval_seconds ?? 14400,
-              })
-              .catch(() => toast.error(tProjects(($) => $.wakeup.update_failed)));
-          }}
-        >
-          {enabled ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-          <span>{enabled ? t(($) => $.detail.pause_aria) : t(($) => $.detail.activate_aria)}</span>
-        </DropdownMenuItem>
-      )}
-    </CollectionRowMenu>
-  );
-}
-
 // Page
 
 export function AutopilotsPage() {
   const navigation = useNavigation();
   const wsId = useWorkspaceId();
+  const shell = useAppShell();
+  if (shell?.v1Enabled) return <V1AutomationPage key={wsId} />;
   if (isWakeupsTab(navigation.searchParams)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -408,19 +219,11 @@ export function AutopilotsPage() {
 }
 
 function AutopilotList() {
-  const navigation = useNavigation();
-  const shell = useAppShell();
-  const v1Enabled = Boolean(shell?.v1Enabled);
   const { t } = useT("autopilots");
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const wsId = useWorkspaceId();
-  const workspace = useCurrentWorkspace();
   const wsPaths = useWorkspacePaths();
-  const automationSettings = useMemo(
-    () => parseWorkspaceAutomationSettings(workspace?.settings),
-    [workspace?.settings],
-  );
   const {
     data: autopilots = [],
     isLoading,
@@ -430,17 +233,14 @@ function AutopilotList() {
     ...autopilotListOptions(wsId),
     enabled: !!wsId,
   });
-  const { data: projects = [] } = useQuery({
-    ...projectListOptions(wsId),
-    enabled: !!wsId && v1Enabled,
-  });
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selectedTemplate, setSelectedTemplate] =
-    useState<AutopilotTemplate | null>(null);
+  const { openCreate, dialog: createDialog } = useAutopilotCreate();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  // Persisted scope may hold a retired value (e.g. "archived" from an older
+  // build) — fall back to "all" instead of stranding the user on an
+  // unreachable scope.
   const rawScope = useAutopilotsViewStore((s) => s.scope);
   const scope = AUTOPILOT_SCOPES.includes(rawScope) ? rawScope : "all";
   const setScope = useAutopilotsViewStore((s) => s.setScope);
@@ -456,18 +256,14 @@ function AutopilotList() {
   const clearFilters = useAutopilotsViewStore((s) => s.clearFilters);
 
   const scopeLabels: Record<AutopilotScope, string> = {
-    all: v1Enabled
-      ? t(($) => $.automation.carriers.all)
-      : tLayout(($) => $.panels.autopilots.all),
+    all: tLayout(($) => $.panels.autopilots.all),
     active: t(($) => $.status.active),
     paused: t(($) => $.status.paused),
   };
 
-  const visibleProjectCheckins = useMemo(
-    () => (v1Enabled ? projects.filter(isProjectCheckinVisibleInRoutines) : []),
-    [v1Enabled, projects],
-  );
-
+  // Scope counts come from the FULL set (filters never affect them — they
+  // are stage inventories, not result counts). API-archived rows (no UI
+  // flow creates them) are excluded everywhere.
   const scopeCounts = useMemo<Record<AutopilotScope, number>>(() => {
     let active = 0;
     let paused = 0;
@@ -476,13 +272,11 @@ function AutopilotList() {
       if (a.status === "paused") paused++;
       else active++;
     }
-    for (const p of visibleProjectCheckins) {
-      if (p.checkin_enabled) active++;
-      else paused++;
-    }
     return { all: active + paused, active, paused };
-  }, [autopilots, visibleProjectCheckins]);
+  }, [autopilots]);
 
+  // Rows within the current scope, unfiltered — the filter menu's option
+  // lists and counts derive from this.
   const scopeRows = useMemo<Autopilot[]>(() => {
     if (scope === "all") {
       return autopilots.filter((a) => a.status !== "archived");
@@ -492,117 +286,42 @@ function AutopilotList() {
 
   const narrowed = countActiveFilterDimensions(filters) > 0;
 
-  const rows = useMemo<RoutineRow[]>(() => {
-    const autopilotItems: RoutineRow[] = scopeRows
-      .filter((a) => {
-        if (
-          filters.assignees.length > 0 &&
-          !filters.assignees.includes(
-            actorFilterValue(a.assignee_type, a.assignee_id),
-          )
-        ) {
-          return false;
-        }
-        if (
-          filters.modes.length > 0 &&
-          !filters.modes.includes(a.execution_mode)
-        ) {
-          return false;
-        }
-        if (
-          filters.triggerKinds.length > 0 &&
-          !(a.trigger_kinds ?? []).some((k) => filters.triggerKinds.includes(k))
-        ) {
-          return false;
-        }
-        if (
-          filters.creators.length > 0 &&
-          !filters.creators.includes(
-            actorFilterValue(a.created_by_type, a.created_by_id),
-          )
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .map((autopilot) => ({ kind: "autopilot", id: autopilot.id, autopilot }));
+  // Visible rows: filters, then sort.
+  const rows = useMemo<Autopilot[]>(() => {
+    const filtered = scopeRows.filter((a) => matchesAutopilotFilters(a, filters));
 
-    const checkinItems: RoutineRow[] = visibleProjectCheckins
-      .filter((p) => {
-        if (scope === "active" && !p.checkin_enabled) return false;
-        if (scope === "paused" && p.checkin_enabled) return false;
-        if (filters.modes.length > 0 || filters.creators.length > 0) return false;
-        if (
-          filters.triggerKinds.length > 0 &&
-          !filters.triggerKinds.includes("schedule")
-        ) {
-          return false;
-        }
-        if (
-          filters.assignees.length > 0 &&
-          (!p.lead_agent_id ||
-            !filters.assignees.includes(actorFilterValue("agent", p.lead_agent_id)))
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .map((project) => ({
-        kind: "project_checkin",
-        id: `project-checkin:${project.id}`,
-        project,
-      }));
-
-    const combined = [...checkinItems, ...autopilotItems];
     const dir = sortDirection === "asc" ? 1 : -1;
-    const titleOf = (r: RoutineRow) =>
-      r.kind === "project_checkin" ? r.project.title : r.autopilot.title;
-    const nextRunOf = (r: RoutineRow) =>
-      r.kind === "project_checkin"
-        ? r.project.checkin_enabled && r.project.checkin_next_at
-          ? Date.parse(r.project.checkin_next_at)
-          : null
-        : r.autopilot.next_run_at
-          ? Date.parse(r.autopilot.next_run_at)
-          : null;
-    const lastRunOf = (r: RoutineRow) =>
-      r.kind === "project_checkin"
-        ? r.project.checkin_last_checked_at
-          ? Date.parse(r.project.checkin_last_checked_at)
-          : 0
-        : r.autopilot.last_run_at
-          ? Date.parse(r.autopilot.last_run_at)
-          : 0;
-    const createdOf = (r: RoutineRow) =>
-      Date.parse(r.kind === "project_checkin" ? r.project.created_at : r.autopilot.created_at);
-
-    combined.sort((a, b) => {
+    filtered.sort((a, b) => {
       if (sortField === "name") {
-        return titleOf(a).localeCompare(titleOf(b)) * dir;
+        return a.title.localeCompare(b.title) * dir;
       }
       if (sortField === "nextRun") {
-        const av = nextRunOf(a);
-        const bv = nextRunOf(b);
-        if (av === null && bv === null) return titleOf(a).localeCompare(titleOf(b));
+        // Missing next run sorts last regardless of direction.
+        const av = a.next_run_at ? Date.parse(a.next_run_at) : null;
+        const bv = b.next_run_at ? Date.parse(b.next_run_at) : null;
+        if (av === null && bv === null) return a.title.localeCompare(b.title);
         if (av === null) return 1;
         if (bv === null) return -1;
         return (av - bv) * dir;
       }
       if (sortField === "created") {
-        return (createdOf(a) - createdOf(b)) * dir;
+        return (Date.parse(a.created_at) - Date.parse(b.created_at)) * dir;
       }
-      return (lastRunOf(a) - lastRunOf(b)) * dir || titleOf(a).localeCompare(titleOf(b));
+      // lastRun: never-ran rows sort as oldest.
+      const av = a.last_run_at ? Date.parse(a.last_run_at) : 0;
+      const bv = b.last_run_at ? Date.parse(b.last_run_at) : 0;
+      return (av - bv) * dir || a.title.localeCompare(b.title);
     });
-    return combined;
-  }, [scopeRows, visibleProjectCheckins, scope, filters, sortField, sortDirection]);
+    return filtered;
+  }, [scopeRows, filters, sortField, sortDirection]);
 
-  const columns = useMemo<CollectionColumn<RoutineRow>[]>(
+  const columns = useMemo<CollectionColumn<Autopilot>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.page.table.name),
         sortKey: "name",
-        cell: (r) => <NameCell row={r} />,
+        cell: (a) => <NameCell autopilot={a} />,
       },
       {
         key: "assignee",
@@ -610,51 +329,28 @@ function AutopilotList() {
         width: 144,
         core: true,
         hideable: true,
-        cell: (r) =>
-          r.kind === "project_checkin" ? (
-            r.project.lead_agent_id ? (
-              <ActorCell type="agent" id={r.project.lead_agent_id} hoverCard />
-            ) : (
-              <CollectionEmptyValue />
-            )
-          ) : (
-            <ActorCell
-              type={r.autopilot.assignee_type}
-              id={r.autopilot.assignee_id}
-              hoverCard={r.autopilot.assignee_type === "agent"}
-            />
-          ),
+        cell: (a) => (
+          <ActorCell
+            type={a.assignee_type}
+            id={a.assignee_id}
+            hoverCard={a.assignee_type === "agent"}
+          />
+        ),
       },
       {
         key: "trigger",
         header: t(($) => $.page.table.trigger),
         width: 144,
         hideable: true,
-        cell: (r) => <TriggerCell row={r} />,
+        cell: (a) => <TriggerCell autopilot={a} />,
       },
-      ...(v1Enabled
-        ? [
-            {
-              key: "quietHours",
-              header: t(($) => $.automation.quiet.column),
-              width: 152,
-              hideable: true,
-              cell: (r: RoutineRow) => (
-                <QuietHoursCell
-                  row={r}
-                  workspaceDefaultQuiet={automationSettings.quietHours}
-                />
-              ),
-            } satisfies CollectionColumn<RoutineRow>,
-          ]
-        : []),
       {
         key: "lastRun",
         header: t(($) => $.page.table.last_run),
         width: 112,
         sortKey: "lastRun",
         hideable: true,
-        cell: (r) => <LastRunCell row={r} />,
+        cell: (a) => <LastRunCell autopilot={a} />,
       },
       {
         key: "nextRun",
@@ -662,30 +358,21 @@ function AutopilotList() {
         width: 128,
         sortKey: "nextRun",
         hideable: true,
-        cell: (r) => <NextRunCell row={r} />,
+        cell: (a) => <NextRunCell autopilot={a} />,
       },
       {
         key: "mode",
         header: t(($) => $.page.table.mode),
         width: 104,
         hideable: true,
-        cell: (r) => <ModeCell row={r} />,
+        cell: (a) => <ModeCell autopilot={a} />,
       },
       {
         key: "creator",
         header: t(($) => $.page.table.created_by),
         width: 144,
         hideable: true,
-        cell: (r) =>
-          r.kind === "project_checkin" ? (
-            r.project.creator_id && r.project.creator_type ? (
-              <ActorCell type={r.project.creator_type} id={r.project.creator_id} />
-            ) : (
-              <CollectionEmptyValue />
-            )
-          ) : (
-            <ActorCell type={r.autopilot.created_by_type} id={r.autopilot.created_by_id} />
-          ),
+        cell: (a) => <ActorCell type={a.created_by_type} id={a.created_by_id} />,
       },
       {
         key: "created",
@@ -693,16 +380,14 @@ function AutopilotList() {
         width: 104,
         sortKey: "created",
         hideable: true,
-        cell: (r) => (
+        cell: (a) => (
           <span className="tabular-nums">
-            {new Date(
-              r.kind === "project_checkin" ? r.project.created_at : r.autopilot.created_at,
-            ).toLocaleDateString(locale)}
+            {new Date(a.created_at).toLocaleDateString(locale)}
           </span>
         ),
       },
     ],
-    [t, locale, v1Enabled, automationSettings.quietHours],
+    [t, locale],
   );
 
   const sort: CollectionSort = {
@@ -713,32 +398,14 @@ function AutopilotList() {
     onDirectionChange: setSortDirection,
   };
 
-  const openCreate = (template?: AutopilotTemplate) => {
-    setSelectedTemplate(template ?? null);
-    setCreateOpen(true);
-  };
+  const selectedRows = rows.filter((a) => selectedIds.has(a.id));
 
-  const createParam = navigation.searchParams.get("create");
-  const templateParam = navigation.searchParams.get("template");
-  useEffect(() => {
-    if (createParam === null && templateParam === null) return;
-    setSelectedTemplate(AUTOPILOT_TEMPLATES.find((tpl) => tpl.id === templateParam) ?? null);
-    setCreateOpen(true);
-    const params = new URLSearchParams(navigation.searchParams);
-    params.delete("create");
-    params.delete("template");
-    navigation.replace(`${navigation.pathname}${params.size ? `?${params}` : ""}${navigation.hash}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once per URL change
-  }, [createParam, templateParam]);
-
-  const selectedRows = rows
-    .filter((r): r is Extract<RoutineRow, { kind: "autopilot" }> => r.kind === "autopilot" && selectedIds.has(r.id))
-    .map((r) => r.autopilot);
-
-  const totalCount = autopilots.length + visibleProjectCheckins.length;
+  const totalCount = autopilots.length;
   const showEmpty = !isLoading && !listError && totalCount === 0;
 
   return (
+    // relative: positioning anchor for the batch toolbar (page-centered,
+    // not viewport-centered).
     <div className="relative flex min-h-0 flex-1 flex-col">
       <CollectionPageHeader
         icon={Zap}
@@ -756,7 +423,6 @@ function AutopilotList() {
         }
         tools={
           <>
-            <V1AutomationTabs />
             <AutopilotFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
@@ -767,7 +433,6 @@ function AutopilotList() {
         }
         actions={
           <>
-            {v1Enabled && <WorkspaceQuietHoursPopover />}
             <CollectionDisplayMenu
               columns={columns}
               hiddenColumns={hiddenColumns}
@@ -775,11 +440,7 @@ function AutopilotList() {
               sort={sort}
             />
             <CollectionCreateButton
-              label={
-                v1Enabled
-                  ? t(($) => $.automation.routines.new_routine)
-                  : t(($) => $.page.new_autopilot)
-              }
+              label={t(($) => $.page.new_autopilot)}
               onClick={() => openCreate()}
             />
           </>
@@ -814,30 +475,12 @@ function AutopilotList() {
           hiddenColumns={hiddenColumns}
           rows={rows}
           loading={isLoading}
-          getRowId={(r) => r.id}
-          getRowHref={(r) =>
-            r.kind === "project_checkin"
-              ? wsPaths.projectDetail(r.project.id)
-              : wsPaths.autopilotDetail(r.autopilot.id)
-          }
-          getRowTitle={(r) =>
-            r.kind === "project_checkin"
-              ? `${r.project.title} · ${t(($) => $.automation.routines.project_checkin_title)}`
-              : r.autopilot.title
-          }
-          rowMenu={(r) =>
-            r.kind === "project_checkin" ? (
-              <ProjectCheckinRowActions project={r.project} />
-            ) : (
-              <AutopilotRowActions row={r.autopilot} />
-            )
-          }
+          getRowId={(a) => a.id}
+          getRowHref={(a) => wsPaths.autopilotDetail(a.id)}
+          getRowTitle={(a) => a.title}
+          rowMenu={(a) => <AutopilotRowActions row={a} />}
           sort={sort}
-          selection={{
-            selectedIds,
-            onChange: setSelectedIds,
-            isSelectable: (r) => r.kind === "autopilot",
-          }}
+          selection={{ selectedIds, onChange: setSelectedIds }}
           empty={
             <CollectionNoMatches
               title={t(($) => $.page.no_matches)}
@@ -853,24 +496,7 @@ function AutopilotList() {
         onClear={() => setSelectedIds(new Set())}
       />
 
-      {createOpen && (
-        <AutopilotDialog
-          mode="create"
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          initial={
-            selectedTemplate
-              ? {
-                  title: t(($) => $.templates[selectedTemplate.id].title),
-                  description: selectedTemplate.prompt,
-                }
-              : undefined
-          }
-          initialSchedule={
-            selectedTemplate ? selectedTemplate.schedule : undefined
-          }
-        />
-      )}
+      {createDialog}
     </div>
   );
 }

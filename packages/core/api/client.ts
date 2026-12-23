@@ -5361,6 +5361,13 @@ export class ApiClient {
     });
   }
 
+  /** Undoes a cancel the person just made; the server refuses it later on. */
+  async restoreChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/restore`, {
+      method: "POST",
+    });
+  }
+
   async retryChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/retry`, {
       method: "POST",

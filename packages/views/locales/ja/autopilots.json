@@ -430,6 +430,7 @@
     "no_upcoming_runs": "この式に該当する今後の実行はありません。",
     "describe": {
       "days_every": "毎日",
+      "days_at": "{{days}} {{time}}",
       "days_monthly": "毎月 {{day}} 日",
       "days_long": {
         "sun": "日曜",
@@ -621,72 +622,85 @@
   },
   "automation": {
     "tabs": {
-      "routines": "Routines",
-      "followups": "Follow-ups"
+      "routines": "ルーティン",
+      "followups": "フォロー"
     },
     "carriers": {
-      "all": "All",
-      "project": "Projects",
-      "agent": "Agents",
-      "workspace": "Workspace",
-      "project_chat": "Project chat",
-      "agent_chat": "Agent chat"
+      "agent_chat": "エージェントとのチャット",
+      "project_chat": "プロジェクトチャット",
+      "project_chat_named": "{{project}} のプロジェクトチャット",
+      "issue": "タスクのフォロー"
     },
     "quiet": {
-      "column": "Quiet hours",
-      "header_badge": "Quiet {{window}}",
-      "inherited_short": "Default {{window}}",
-      "custom_short": "Custom {{window}}",
-      "always_on": "Always on",
-      "use_default": "Use default",
-      "customize": "Customize"
+      "column": "静止時間",
+      "header_badge": "静止時間 {{window}}",
+      "inherited_short": "デフォルト {{window}}",
+      "always_on": "終日対応",
+      "use_default": "デフォルトに戻す",
+      "customize": "個別に設定"
     },
     "routines": {
-      "new_routine": "New routine",
-      "project_checkin_title": "Periodic check-in",
-      "project_checkins_heading": "Project check-ins ({{count}})",
-      "project_checkins_hint": "Managed together with workspace routines and quiet hours",
-      "guardrails_bar": "Zero-token precheck and Inbox deduplication are active across routines"
+      "new_routine": "新規ルーティン",
+      "active": "有効",
+      "webhook": "Webhook イベントで実行",
+      "api": "API 呼び出しで実行",
+      "no_trigger": "トリガー未設定",
+      "on_event": "イベント発生時",
+      "last_failed": "前回の実行に失敗",
+      "deferred": "静止時間のため {{time}} に延期",
+      "deferred_override": "個別の静止時間のため {{time}} に延期",
+      "checkin_started": "巡回を開始しました",
+      "checkin_owner_only": "巡回を管理できるのはプロジェクトチャットの作成者のみです",
+      "checkin_needs_lead": "先にプロジェクトの担当エージェントを設定してください",
+      "read_only": "このルーティンを編集する権限がありません",
+      "load_error": "ルーティンを読み込めません",
+      "loading": "ルーティンを読み込み中...",
+      "no_matches": "一致するルーティンはありません"
     },
     "followups": {
-      "filters": {
-        "all": "All",
-        "conversations": "Chats & projects",
-        "issues": "Issues"
+      "new_followup": "新規フォロー",
+      "scopes": {
+        "active": "待機中",
+        "paused": "自動一時停止",
+        "disabled": "オフ",
+        "ended": "終了",
+        "all": "すべてのフォロー"
       },
-      "conversations_heading": "Conversation & project follow-ups ({{count}})",
-      "conversations_hint": "One-off reminders and waits across agent and project chats",
-      "conversations_empty": "No active conversation follow-ups. Ask any agent in chat to follow up when something finishes.",
-      "silent_heading": "Recently dismissed silently",
-      "silent_hint": "Handled without posting duplicate echo messages",
-      "silent_default_note": "Closed quietly after verification",
-      "checkin_no_change_note": "No new changes; skipped without calling the model"
+      "expected": "予定",
+      "on_condition": "条件を満たしたとき",
+      "cancel": "フォローを解除",
+      "cancelled": "フォローを解除しました",
+      "cancel_failed": "フォローを解除できません",
+      "undo_failed": "このフォローを元に戻せません",
+      "load_error": "フォローを読み込めません",
+      "load_partial": "一部のフォローを読み込めませんでした。",
+      "loading": "フォローを読み込み中...",
+      "load_more": "さらに読み込む",
+      "no_matches": "一致するフォローはありません",
+      "empty_title": "待機中のフォローはありません",
+      "empty_hint": "チャットで「終わったら教えて」「明日の朝もう一度見て」と伝えると、エージェントが時間どおりに戻ってきます。",
+      "read_only": "作成者またはワークスペース管理者のみが管理できます",
+      "auto_paused_other": "{{count}} 件のフォローが自動一時停止されました。最新：{{issue}}、{{reason}}"
+    },
+    "rules": {
+      "title": "デフォルトルール",
+      "child_done_on": "サブタスク終了時に親タスクの担当者を起動：オン",
+      "child_done_off": "サブタスク終了時に親タスクの担当者を起動：オフ",
+      "adjust": "デフォルトルールを調整",
+      "view": "デフォルトルールを表示",
+      "loading": "デフォルトルールを読み込み中..."
     },
     "popover": {
-      "inbox_dedupe_active": "Skips pending items already in Inbox",
-      "all_automation": "All automation",
-      "agent_routines": "Agent routines",
-      "agent_routines_empty": "No routines assigned to this agent yet."
+      "title": "フォローとルーティン",
+      "all_automation": "すべての自動化",
+      "next_run": "次回 {{time}}",
+      "followups_empty": "このチャットにフォローはありません。",
+      "routines_empty": "このエージェントにルーティンはまだありません。"
     },
     "silence": {
-      "button": "Quiet & silence rules",
-      "title": "Workspace quiet & silence rules",
-      "subtitle": "Configure once to apply across all projects, agents, and routines.",
-      "quiet_title": "Default quiet hours",
-      "quiet_description": "Scheduled routines landing in this window defer until it ends. Individual routines can override; manual runs are unaffected.",
-      "cross_entry_title": "Cross-entry silence & deduplication",
-      "self_handled_title": "Wake with self-handled context & silent exit",
-      "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",
-      "inbox_dedupe_title": "Skip pending Inbox items during check-ins",
-      "inbox_dedupe_description": "Periodic check-ins avoid repeating cards already in Inbox (Needs me) and focus on new blockers or stalled work.",
-      "external_channel_title": "Sync external channel handled state",
-      "external_channel_description": "When you reply or approve in connected external channels, sync unread and silence signals back to Multica.",
-      "guardrails_title": "Built-in cost & silence guardrails",
-      "guardrail_precheck": "Zero-token precheck skips scheduled checks when nothing changed",
-      "guardrail_silent": "Silent check-in closes quietly with no unread indicator",
-      "guardrail_circuit": "Auto-pauses after 5 idle days or repeated failures",
-      "done": "Done",
-      "save_error": "Could not save workspace automation settings"
+      "quiet_title": "デフォルトの静止時間",
+      "quiet_description": "この時間帯に予定されたルーティンは、終了時刻まで延期されます。ルーティンごとに個別設定もできます。",
+      "save_error": "ワークスペースの自動化設定を保存できません"
     }
   }
 }

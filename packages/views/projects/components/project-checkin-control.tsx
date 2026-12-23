@@ -32,7 +32,7 @@ import type { Project, ProjectCheckinStatus } from "@multica/core/types";
 const INTERVALS = [1800, 3600, 14400, 86400] as const;
 const DEFAULT_INTERVAL = 14400;
 
-function intervalOf(project: Project) {
+export function intervalOf(project: Project) {
   return INTERVALS.find((seconds) => seconds === project.checkin_interval_seconds) ?? DEFAULT_INTERVAL;
 }
 
@@ -47,19 +47,22 @@ export function useCheckinLabel(project: Project) {
     : t(($) => $.wakeup.cadence, { interval: t(($) => $.wakeup.intervals[seconds]) });
 }
 
+/** Why a check-in could not start. */
+export function checkinErrorText(t: ReturnType<typeof useT<"projects">>["t"], error: unknown): string {
+  switch (errorCode(error)) {
+    case "chat_busy": return t(($) => $.wakeup.busy);
+    case "lead_offline": return t(($) => $.wakeup.outcomes.skipped_offline);
+    case "checkin_unavailable":
+    case "checkin_forbidden": return t(($) => $.wakeup.unavailable);
+    default: return t(($) => $.wakeup.failed);
+  }
+}
+
 function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknown) {
   const { t } = useT("projects");
   const { t: agents } = useT("agents");
   const time = formatDeadlineClock(run?.at, useLocale());
-  if (error) {
-    switch (errorCode(error)) {
-      case "chat_busy": return t(($) => $.wakeup.busy);
-      case "lead_offline": return t(($) => $.wakeup.outcomes.skipped_offline);
-      case "checkin_unavailable":
-      case "checkin_forbidden": return t(($) => $.wakeup.unavailable);
-      default: return t(($) => $.wakeup.failed);
-    }
-  }
+  if (error) return checkinErrorText(t, error);
   if (!run || run.status === "idle") return "";
   const stamp = run.manual ? t(($) => $.wakeup.manual, { time }) : t(($) => $.wakeup.last, { time });
   switch (run.status) {

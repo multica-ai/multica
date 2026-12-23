@@ -9,8 +9,10 @@ import { useDescribeSchedule } from "./schedule-editor/describe";
 
 export function AutopilotsIntro({
   onCreate,
+  createLabel,
 }: {
   onCreate: (template?: AutopilotTemplate) => void;
+  createLabel?: string;
 }) {
   const { t } = useT("autopilots");
   const describeSchedule = useDescribeSchedule();
@@ -34,7 +36,7 @@ export function AutopilotsIntro({
       action={
         <Button onClick={() => onCreate()}>
           <Plus aria-hidden="true" />
-          {t(($) => $.page.new_autopilot)}
+          {createLabel ?? t(($) => $.page.new_autopilot)}
         </Button>
       }
     >

@@ -431,6 +431,7 @@
     "no_upcoming_runs": "This expression has no upcoming runs.",
     "describe": {
       "days_every": "Every day",
+      "days_at": "{{days}} at {{time}}",
       "days_monthly": "Day {{day}} of the month",
       "days_long": {
         "sun": "Sun",
@@ -629,67 +630,81 @@
       "followups": "Follow-ups"
     },
     "carriers": {
-      "all": "All",
-      "project": "Projects",
-      "agent": "Agents",
-      "workspace": "Workspace",
+      "agent_chat": "Agent chat",
       "project_chat": "Project chat",
-      "agent_chat": "Agent chat"
+      "project_chat_named": "{{project}} project chat",
+      "issue": "Issue follow-up"
     },
     "quiet": {
       "column": "Quiet hours",
       "header_badge": "Quiet {{window}}",
       "inherited_short": "Default {{window}}",
-      "custom_short": "Custom {{window}}",
       "always_on": "Always on",
       "use_default": "Use default",
       "customize": "Customize"
     },
     "routines": {
       "new_routine": "New routine",
-      "project_checkin_title": "Periodic check-in",
-      "project_checkins_heading": "Project check-ins ({{count}})",
-      "project_checkins_hint": "Managed together with workspace routines and quiet hours",
-      "guardrails_bar": "Zero-token precheck and Inbox deduplication are active across routines"
+      "active": "Active",
+      "webhook": "On webhook event",
+      "api": "On API call",
+      "no_trigger": "No trigger set",
+      "on_event": "On event",
+      "last_failed": "Last run failed",
+      "deferred": "quiet hours move it to {{time}}",
+      "deferred_override": "own quiet hours move it to {{time}}",
+      "checkin_started": "Check-in started",
+      "checkin_owner_only": "Only the owner of the project chat can manage its check-in",
+      "checkin_needs_lead": "Give the project an agent lead first",
+      "read_only": "You can’t edit this routine",
+      "load_error": "Could not load routines",
+      "loading": "Loading routines...",
+      "no_matches": "No matching routines"
     },
     "followups": {
-      "filters": {
-        "all": "All",
-        "conversations": "Chats & projects",
-        "issues": "Issues"
+      "new_followup": "New follow-up",
+      "scopes": {
+        "active": "Waiting",
+        "paused": "Paused automatically",
+        "disabled": "Turned off",
+        "ended": "Ended",
+        "all": "All follow-ups"
       },
-      "conversations_heading": "Conversation & project follow-ups ({{count}})",
-      "conversations_hint": "One-off reminders and waits across agent and project chats",
-      "conversations_empty": "No active conversation follow-ups. Ask any agent in chat to follow up when something finishes.",
-      "silent_heading": "Recently dismissed silently",
-      "silent_hint": "Handled without posting duplicate echo messages",
-      "silent_default_note": "Closed quietly after verification",
-      "checkin_no_change_note": "No new changes; skipped without calling the model"
+      "expected": "Expected",
+      "on_condition": "When condition is met",
+      "cancel": "Cancel follow-up",
+      "cancelled": "Follow-up cancelled",
+      "cancel_failed": "Could not cancel this follow-up",
+      "undo_failed": "Could not restore this follow-up",
+      "load_error": "Could not load follow-ups",
+      "load_partial": "Some follow-ups could not be loaded.",
+      "loading": "Loading follow-ups...",
+      "load_more": "Load more",
+      "no_matches": "No matching follow-ups",
+      "empty_title": "Nothing waiting",
+      "empty_hint": "Ask an agent in chat to tell you when something finishes, or to check back at a set time.",
+      "read_only": "Only its creator or a workspace admin can manage this follow-up",
+      "auto_paused_one": "{{count}} follow-up was paused automatically: {{issue}}, {{reason}}",
+      "auto_paused_other": "{{count}} follow-ups were paused automatically. Latest: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "Default rules",
+      "child_done_on": "Parent issue’s assignee is woken when sub-issues finish",
+      "child_done_off": "Parent issue’s assignee is not woken when sub-issues finish",
+      "adjust": "Adjust default rules",
+      "view": "View default rules",
+      "loading": "Loading default rules..."
     },
     "popover": {
-      "inbox_dedupe_active": "Skips pending items already in Inbox",
+      "title": "Follow-ups and routines",
       "all_automation": "All automation",
-      "agent_routines": "Agent routines",
-      "agent_routines_empty": "No routines assigned to this agent yet."
+      "next_run": "next {{time}}",
+      "followups_empty": "No follow-ups in this chat.",
+      "routines_empty": "This agent has no routines yet."
     },
     "silence": {
-      "button": "Quiet & silence rules",
-      "title": "Workspace quiet & silence rules",
-      "subtitle": "Configure once to apply across all projects, agents, and routines.",
       "quiet_title": "Default quiet hours",
-      "quiet_description": "Scheduled routines defer until this window ends. Individual routines can override.",
-      "cross_entry_title": "Cross-entry silence & deduplication",
-      "self_handled_title": "Wake with self-handled context & silent exit",
-      "self_handled_description": "Always wake the agent to verify; when you already resolved the item in Inbox or the issue, the agent can dismiss silently with no duplicate reply.",
-      "inbox_dedupe_title": "Skip pending Inbox items during check-ins",
-      "inbox_dedupe_description": "Periodic check-ins avoid repeating cards already in Inbox (Needs me) and focus on new blockers or stalled work.",
-      "external_channel_title": "Sync external channel handled state",
-      "external_channel_description": "When you reply or approve in connected external channels, sync unread and silence signals back to Multica.",
-      "guardrails_title": "Built-in cost & silence guardrails",
-      "guardrail_precheck": "Zero-token precheck skips scheduled checks when nothing changed",
-      "guardrail_silent": "Silent check-in closes quietly with no unread indicator",
-      "guardrail_circuit": "Auto-pauses after 5 idle days or repeated failures",
-      "done": "Done",
+      "quiet_description": "Scheduled routines wait until these hours end. A routine can set its own.",
       "save_error": "Could not save workspace automation settings"
     }
   }

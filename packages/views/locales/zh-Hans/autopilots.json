@@ -430,6 +430,7 @@
     "no_upcoming_runs": "该表达式没有即将到来的运行。",
     "describe": {
       "days_every": "每天",
+      "days_at": "{{days}} {{time}}",
       "days_monthly": "每月 {{day}} 日",
       "days_long": {
         "sun": "周日",
@@ -625,67 +626,80 @@
       "followups": "跟进"
     },
     "carriers": {
-      "all": "全部",
-      "project": "项目",
-      "agent": "智能体",
-      "workspace": "工作区",
+      "agent_chat": "智能体私聊",
       "project_chat": "项目主聊",
-      "agent_chat": "智能体私聊"
+      "project_chat_named": "{{project}} 项目主聊",
+      "issue": "任务跟进"
     },
     "quiet": {
       "column": "免打扰",
       "header_badge": "免打扰 {{window}}",
       "inherited_short": "默认 {{window}}",
-      "custom_short": "自定义 {{window}}",
       "always_on": "全天响应",
       "use_default": "恢复默认",
       "customize": "覆盖"
     },
     "routines": {
       "new_routine": "新建例行",
-      "project_checkin_title": "定期巡检",
-      "project_checkins_heading": "项目例行巡检（{{count}}）",
-      "project_checkins_hint": "与工作区例行共用免打扰时段与去重护栏",
-      "guardrails_bar": "已启用\"无变化零调用跳过\"与\"收件箱已有待办去重\"护栏"
+      "active": "启用中",
+      "webhook": "Webhook 事件触发",
+      "api": "API 调用触发",
+      "no_trigger": "未设置触发方式",
+      "on_event": "按事件触发",
+      "last_failed": "上次运行失败",
+      "deferred": "免打扰顺延至 {{time}}",
+      "deferred_override": "单独免打扰，顺延至 {{time}}",
+      "checkin_started": "已开始巡检",
+      "checkin_owner_only": "只有项目主聊的创建者可以管理巡检",
+      "checkin_needs_lead": "请先为项目设置智能体负责人",
+      "read_only": "你没有编辑此例行的权限",
+      "load_error": "无法加载例行",
+      "loading": "正在加载例行...",
+      "no_matches": "没有匹配的例行"
     },
     "followups": {
-      "filters": {
-        "all": "全部",
-        "conversations": "对话与项目",
-        "issues": "任务级"
+      "new_followup": "新建跟进",
+      "scopes": {
+        "active": "等待唤醒",
+        "paused": "已自动暂停",
+        "disabled": "已关闭",
+        "ended": "已结束",
+        "all": "全部跟进"
       },
-      "conversations_heading": "对话与项目跟进（{{count}}）",
-      "conversations_hint": "聚合智能体私聊与项目主聊中的一次性盯事与定时提醒",
-      "conversations_empty": "暂无进行中的对话跟进。在任意对话中直接说\"等某事完成后告诉我\"即可安排。",
-      "silent_heading": "最近已静默消解（不打扰记录）",
-      "silent_hint": "核实无需打扰后静默结案，零主聊回声、零未读红点",
-      "silent_default_note": "智能体核实无需打扰，已静默销账",
-      "checkin_no_change_note": "无新增改动，零模型调用跳过"
+      "expected": "预计唤醒",
+      "on_condition": "条件满足时",
+      "cancel": "取消跟进",
+      "cancelled": "已取消跟进",
+      "cancel_failed": "无法取消跟进",
+      "undo_failed": "无法恢复这条跟进",
+      "load_error": "无法加载跟进",
+      "load_partial": "部分跟进未能加载。",
+      "loading": "正在加载跟进...",
+      "load_more": "加载更多",
+      "no_matches": "没有匹配的跟进",
+      "empty_title": "没有等待中的跟进",
+      "empty_hint": "在对话里说\"等某事完成后告诉我\"或\"明天上午再看看\"，智能体就会按时回来。",
+      "read_only": "仅创建者或工作区管理员可管理此跟进",
+      "auto_paused_other": "{{count}} 条跟进已自动暂停。最近一条：{{issue}}，{{reason}}"
+    },
+    "rules": {
+      "title": "默认规则",
+      "child_done_on": "子任务结束后自动唤醒父任务负责人已开启",
+      "child_done_off": "子任务结束后自动唤醒父任务负责人已关闭",
+      "adjust": "调整默认规则",
+      "view": "查看默认规则",
+      "loading": "正在加载默认规则..."
     },
     "popover": {
-      "inbox_dedupe_active": "已自动避开收件箱\"需要我\"已有条目",
+      "title": "跟进与例行",
       "all_automation": "全部自动化",
-      "agent_routines": "智能体例行",
-      "agent_routines_empty": "该智能体暂未配置例行。"
+      "next_run": "下次 {{time}}",
+      "followups_empty": "这个对话暂无跟进。",
+      "routines_empty": "该智能体暂无例行。"
     },
     "silence": {
-      "button": "静默与消音规则",
-      "title": "工作区静默与消音规则",
-      "subtitle": "一次配置，统一作用于所有项目、智能体与任务自动化。",
       "quiet_title": "默认免打扰时段",
-      "quiet_description": "落入该时段的定时例行将顺延至结束时刻执行，单条可单独覆盖。",
-      "cross_entry_title": "跨入口静默与去重",
-      "self_handled_title": "唤醒时注入已自理上下文并允许静默退出",
-      "self_handled_description": "始终先唤醒智能体核实；若你已在收件箱或任务页亲手办结且无新增汇总，智能体可直接静默销账，不发重复回声。",
-      "inbox_dedupe_title": "例行巡检避开收件箱已有待办",
-      "inbox_dedupe_description": "已在收件箱\"需要我\"提醒过的待拍板项，巡检不重复播报，仅上报跨单卡点或超期搁置。",
-      "external_channel_title": "外部渠道已处理同步消未读",
-      "external_channel_description": "在飞书等已连接渠道回复或处理完的事项，同步清除站内未读提示与冗余提醒。",
-      "guardrails_title": "内置静默与成本护栏",
-      "guardrail_precheck": "廉价预检：无新增改动时零模型调用直接跳过",
-      "guardrail_silent": "无变化静默签退：核实无需打扰时不留未读消息",
-      "guardrail_circuit": "防空转熔断：连续 5 天无活动或异常高频失败自动暂停",
-      "done": "完成",
+      "quiet_description": "落入该时段的定时例行会顺延到时段结束时执行，单条可单独设置。",
       "save_error": "无法保存工作区自动化规则"
     }
   }

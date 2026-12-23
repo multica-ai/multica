@@ -1,32 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlarmClock, ArrowRight, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X, Zap } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
-import { Switch } from "@multica/ui/components/ui/switch";
-import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { cn } from "@multica/ui/lib/utils";
-import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
-import { useUpdateAutopilot, useUpdateAutopilotTrigger } from "@multica/core/autopilots/mutations";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { paths, useWorkspaceSlug } from "@multica/core/paths";
-import type { Autopilot, ChatMessage, ChatWakeup } from "@multica/core/types";
-import { useAppShell } from "../../layout/app-shell-context";
-import { AppLink } from "../../navigation";
+import type { ChatMessage, ChatWakeup } from "@multica/core/types";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { StatusIcon } from "../../issues/components/status-icon";
-import { ScheduleEditor } from "../../autopilots/components/schedule-editor/schedule-editor";
-import { parseCron, toCron } from "../../autopilots/components/schedule-editor/cron-mapping";
-import { getDefaultScheduleConfig, type ScheduleConfig } from "../../autopilots/components/schedule-editor/model";
-import { browserTimezone } from "../../common/timezone-select";
 import { useLocale, useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { WakeupTimingEditor } from "./chat-wakeup-timing-editor";
@@ -41,7 +29,7 @@ export function useChatWakeups(sessionId: string | null | undefined): ChatWakeup
 }
 
 /** Re-renders on a coarse clock so countdowns stay roughly current. */
-function useNow(intervalMs = 30_000): number {
+export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), intervalMs);
@@ -50,7 +38,7 @@ function useNow(intervalMs = 30_000): number {
   return now;
 }
 
-function relativeTime(locale: string, targetIso: string | null | undefined, now: number): string {
+export function relativeTime(locale: string, targetIso: string | null | undefined, now: number): string {
   const target = targetIso ? Date.parse(targetIso) : NaN;
   if (Number.isNaN(target)) return "";
   const diff = target - now;
@@ -484,7 +472,16 @@ const PANEL_CLASS = "max-h-[min(28rem,var(--available-height))] w-80 gap-0 overf
  * soonest, its deadline, live multi-issue progress when available, and the rest
  * behind "+N". Briefly confirms cancellation without disturbing the draft.
  */
-export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | null; wakeups: ChatWakeup[] }) {
+export function ChatWakeupStrip({
+  sessionId,
+  wakeups,
+  v1,
+}: {
+  sessionId: string | null;
+  wakeups: ChatWakeup[];
+  /** Multica 1.0's list and cancel, which offers Undo instead of a notice here. */
+  v1?: { panel: (close: () => void) => ReactNode; onCancel: (wakeup: ChatWakeup) => void };
+}) {
   const text = useWakeupText();
   const now = useNow();
   const [open, setOpen] = useState(false);
@@ -558,7 +555,9 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
           "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1",
           urgent
             ? "bg-warning/10 text-foreground ring-warning/30"
-            : "bg-surface text-muted-foreground ring-surface-border",
+            : v1
+              ? "bg-brand/10 text-foreground ring-inset ring-brand/30"
+              : "bg-surface text-muted-foreground ring-surface-border",
         )}
       >
         <Popover open={open} onOpenChange={setOpen}>
@@ -608,13 +607,24 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
               <span className="shrink-0 rounded-sm bg-muted px-1 text-foreground">+{active.length - 1}</span>
             )}
           </PopoverTrigger>
-          <PopoverContent align="start" side="top" sideOffset={8} aria-label={label} className={PANEL_CLASS}>
-            <WakeupPanel
-              wakeups={wakeups}
-              sessionId={sessionId}
-              onCancelled={handleCancelled}
-              onFired={() => setOpen(false)}
-            />
+          <PopoverContent
+            align="start"
+            side="top"
+            sideOffset={8}
+            aria-label={label}
+            // The 1.0 list brings its own padding.
+            className={cn(PANEL_CLASS, v1 && "p-0")}
+          >
+            {v1 ? (
+              v1.panel(() => setOpen(false))
+            ) : (
+              <WakeupPanel
+                wakeups={wakeups}
+                sessionId={sessionId}
+                onCancelled={handleCancelled}
+                onFired={() => setOpen(false)}
+              />
+            )}
           </PopoverContent>
         </Popover>
         <IconButton
@@ -622,7 +632,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
           size="icon-xs"
           className="shrink-0 text-current"
           label={text.t(($) => $.wakeup.cancel)}
-          onClick={() => cancel(head)}
+          onClick={() => (v1 ? v1.onCancel(head) : cancel(head))}
         >
           <X aria-hidden />
         </IconButton>
@@ -631,271 +641,12 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
   );
 }
 
-function AgentRoutineScheduleInline({
-  wsId,
-  routineId,
-  detailHref,
-  onNavigate,
-  onClose,
-}: {
-  wsId: string;
-  routineId: string;
-  detailHref: string;
-  onNavigate: () => void;
-  onClose: () => void;
-}) {
-  const { t: common } = useT("common");
-  const { t: tAutopilots } = useT("autopilots");
-  const { data: detail, isPending } = useQuery({
-    ...autopilotDetailOptions(wsId, routineId),
-    enabled: !!wsId && !!routineId,
-  });
-  const updateTrigger = useUpdateAutopilotTrigger();
-  // Mirror AutopilotDialog's multi-schedule guard: only edit in place when the
-  // routine has a single unambiguous schedule trigger. With two or more (even
-  // when one is disabled), picking the first could write to the wrong row.
-  const scheduleTriggers = useMemo(
-    () => (detail?.triggers ?? []).filter((trig) => trig.kind === "schedule"),
-    [detail?.triggers],
-  );
-  const uniqueScheduleTrigger = scheduleTriggers.length === 1 ? scheduleTriggers[0]! : null;
-  const initialConfig = useMemo<ScheduleConfig>(
-    () =>
-      uniqueScheduleTrigger?.cron_expression
-        ? parseCron(
-            uniqueScheduleTrigger.cron_expression,
-            uniqueScheduleTrigger.timezone ?? browserTimezone(),
-          )
-        : getDefaultScheduleConfig(browserTimezone()),
-    [uniqueScheduleTrigger?.cron_expression, uniqueScheduleTrigger?.timezone],
-  );
-  const [draft, setDraft] = useState<ScheduleConfig | null>(null);
-  const [valid, setValid] = useState(true);
-  const value = draft ?? initialConfig;
-
-  if (isPending || scheduleTriggers.length === 0) return null;
-
-  if (scheduleTriggers.length >= 2) {
-    return (
-      <div
-        data-testid="agent-routine-multi-schedule-notice"
-        className="mt-2 rounded-md bg-muted/50 p-3"
-      >
-        <p className="text-pretty text-caption text-muted-foreground">
-          {tAutopilots(($) => $.dialog.schedule_multiple_notice, {
-            count: scheduleTriggers.length,
-          })}
-        </p>
-        <div className="mt-2 flex items-center justify-end">
-          <AppLink
-            href={detailHref}
-            onClick={onNavigate}
-            className="inline-flex items-center gap-1 whitespace-nowrap text-caption font-medium text-brand hover:underline"
-          >
-            <span>{tAutopilots(($) => $.detail.edit)}</span>
-            <ArrowRight aria-hidden className="size-3" />
-          </AppLink>
-        </div>
-      </div>
-    );
-  }
-
-  async function handleSave() {
-    if (!uniqueScheduleTrigger) return;
-    try {
-      await updateTrigger.mutateAsync({
-        autopilotId: routineId,
-        triggerId: uniqueScheduleTrigger.id,
-        cron_expression: toCron(value),
-        timezone: value.timezone,
-      });
-      setDraft(null);
-      onClose();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  return (
-    <div className="mt-2 rounded-md bg-muted/50 p-3">
-      <ScheduleEditor
-        value={value}
-        onChange={setDraft}
-        wsId={wsId}
-        disabled={updateTrigger.isPending}
-        onValidityChange={setValid}
-      />
-      <div className="mt-2.5 flex items-center justify-end gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          className="whitespace-nowrap"
-          disabled={updateTrigger.isPending}
-          onClick={() => {
-            setDraft(null);
-            onClose();
-          }}
-        >
-          {common(($) => $.cancel)}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          className="whitespace-nowrap"
-          disabled={updateTrigger.isPending || !valid}
-          onClick={() => void handleSave()}
-        >
-          {common(($) => $.save)}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function AgentRoutinePopoverRow({
-  wsId,
-  routine,
-  href,
-  onNavigate,
-}: {
-  wsId: string;
-  routine: Autopilot;
-  href: string;
-  onNavigate: () => void;
-}) {
-  const { t: tAutopilots } = useT("autopilots");
-  const locale = useLocale();
-  const updateAutopilot = useUpdateAutopilot();
-  const [editingSchedule, setEditingSchedule] = useState(false);
-  const canWrite = routine.can_write !== false;
-  const active = routine.status === "active";
-  const hasSchedule = (routine.trigger_kinds ?? []).includes("schedule");
-  const nextRunLabel = active && routine.next_run_at
-    ? formatDeadlineClock(routine.next_run_at, locale)
-    : canWrite && routine.status === "paused"
-      ? tAutopilots(($) => $.status.paused)
-      : "";
-
-  return (
-    <div
-      data-slot="agent-routine-popover-row"
-      className={cn(
-        "rounded-md px-2 py-1.5 transition-colors",
-        editingSchedule ? "bg-surface-hover/60" : "hover:bg-surface-hover/70",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2 text-caption">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TruncatedTooltip content={routine.title}>
-            <AppLink
-              href={href}
-              onClick={onNavigate}
-              className="min-w-0 truncate text-label font-medium text-foreground hover:underline"
-            >
-              {routine.title}
-            </AppLink>
-          </TruncatedTooltip>
-          {nextRunLabel && (
-            <span
-              className={cn(
-                "truncate text-micro tabular-nums",
-                routine.status === "paused" ? "text-warning" : "text-muted-foreground",
-              )}
-            >
-              {nextRunLabel}
-            </span>
-          )}
-        </div>
-        {canWrite ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {hasSchedule && (
-              <IconButton
-                variant="ghost"
-                size="icon-xs"
-                className={cn("text-muted-foreground", editingSchedule && "bg-surface-selected text-foreground")}
-                label={tAutopilots(($) => $.dialog.section_schedule)}
-                aria-expanded={editingSchedule}
-                onClick={() => setEditingSchedule((prev) => !prev)}
-              >
-                <Clock className="size-3" />
-              </IconButton>
-            )}
-            <Switch
-              size="sm"
-              checked={active}
-              disabled={updateAutopilot.isPending}
-              aria-label={routine.title}
-              onCheckedChange={(checked) => {
-                void updateAutopilot
-                  .mutateAsync({ id: routine.id, status: checked ? "active" : "paused" })
-                  .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
-              }}
-            />
-          </div>
-        ) : (
-          <span
-            className={cn(
-              "shrink-0 whitespace-nowrap text-micro",
-              routine.status === "paused" ? "text-warning" : "text-muted-foreground",
-            )}
-          >
-            {routine.status === "paused"
-              ? tAutopilots(($) => $.status.paused)
-              : tAutopilots(($) => $.status.active)}
-          </span>
-        )}
-      </div>
-      {canWrite && editingSchedule && (
-        <AgentRoutineScheduleInline
-          wsId={wsId}
-          routineId={routine.id}
-          detailHref={href}
-          onNavigate={onNavigate}
-          onClose={() => setEditingSchedule(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Header entry to the conversation's follow-ups (and Agent routines under Multica 1.0). */
-export function ChatWakeupHeaderButton({
-  sessionId,
-  wakeups,
-  agentId,
-}: {
-  sessionId: string;
-  wakeups: ChatWakeup[];
-  agentId?: string;
-}) {
+/** Header entry to the conversation's wakeups; hidden when it has none. */
+export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: string; wakeups: ChatWakeup[] }) {
   const { t } = useT("chat");
-  const { t: tAutopilots } = useT("autopilots");
-  const shell = useAppShell();
-  const v1Enabled = Boolean(shell?.v1Enabled);
-  const wsId = useWorkspaceId();
-  const wsSlug = useWorkspaceSlug();
-  const wsPaths = wsSlug ? paths.workspace(wsSlug) : null;
   const [open, setOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const fadeStyle = useScrollFade(scrollRef, 16, "vertical");
-  const { data: autopilots = [] } = useQuery({
-    ...autopilotListOptions(wsId),
-    enabled: v1Enabled && !!wsId && !!agentId,
-  });
-  const agentRoutines = useMemo(
-    () =>
-      agentId
-        ? autopilots.filter(
-            (a) => a.status !== "archived" && a.assignee_type === "agent" && a.assignee_id === agentId,
-          )
-        : [],
-    [autopilots, agentId],
-  );
-
-  if (wakeups.length === 0 && (!v1Enabled || agentRoutines.length === 0)) return null;
+  if (wakeups.length === 0) return null;
   const activeCount = wakeups.filter((w) => w.status === "active").length;
-  const activeRoutineCount = agentRoutines.filter((a) => a.status === "active").length;
   const label = t(($) => $.wakeup.panel_title);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -903,57 +654,11 @@ export function ChatWakeupHeaderButton({
         aria-label={label}
         className="flex h-7 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground outline-none transition-colors hover:bg-accent data-[popup-open]:bg-accent focus-visible:ring-1 focus-visible:ring-brand"
       >
-        <AlarmClock
-          aria-hidden
-          className={cn("size-3.5", (activeCount > 0 || activeRoutineCount > 0) && "text-brand")}
-        />
-        {activeCount > 0 && <span className="tabular-nums">{activeCount}</span>}
+        <AlarmClock aria-hidden className={cn("size-3.5", activeCount > 0 && "text-brand")} />
+        {activeCount > 0 && <span>{activeCount}</span>}
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        side="bottom"
-        sideOffset={6}
-        aria-label={label}
-        className="flex max-h-[min(32rem,var(--available-height))] w-80 flex-col gap-0 overflow-hidden p-1"
-      >
-        <div ref={scrollRef} style={fadeStyle} className="min-h-0 flex-1 overflow-y-auto">
-          <WakeupPanel wakeups={wakeups} sessionId={sessionId} />
-          {v1Enabled && agentId && wsPaths && (
-            <div className="mt-1.5 border-t border-surface-border px-2 pt-2.5 pb-1.5">
-              <div className="flex items-center justify-between gap-2 pb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-foreground">
-                  <Zap aria-hidden className="size-3 text-brand" />
-                  <span>{tAutopilots(($) => $.automation.popover.agent_routines)}</span>
-                </span>
-                <AppLink
-                  href={wsPaths.autopilots()}
-                  onClick={() => setOpen(false)}
-                  className="inline-flex items-center gap-0.5 whitespace-nowrap text-micro text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <span>{tAutopilots(($) => $.automation.popover.all_automation)}</span>
-                  <ArrowRight aria-hidden className="size-3" />
-                </AppLink>
-              </div>
-              {agentRoutines.length === 0 ? (
-                <p className="text-pretty text-micro text-muted-foreground">
-                  {tAutopilots(($) => $.automation.popover.agent_routines_empty)}
-                </p>
-              ) : (
-                <div className="flex flex-col gap-0.5">
-                  {agentRoutines.slice(0, 4).map((routine) => (
-                    <AgentRoutinePopoverRow
-                      key={routine.id}
-                      wsId={wsId}
-                      routine={routine}
-                      href={wsPaths.autopilotDetail(routine.id)}
-                      onNavigate={() => setOpen(false)}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+      <PopoverContent align="end" side="bottom" sideOffset={6} aria-label={label} className={PANEL_CLASS}>
+        <WakeupPanel wakeups={wakeups} sessionId={sessionId} />
       </PopoverContent>
     </Popover>
   );

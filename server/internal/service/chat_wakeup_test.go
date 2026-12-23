@@ -529,6 +529,54 @@ func TestChatWakeupLimitsCancelAndArchive(t *testing.T) {
 	}
 }
 
+// Undo is for a person's own cancel, moments ago. Nothing else comes back.
+func TestChatWakeupRestoreOnlyUndoesARecentCancel(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	ctx := context.Background()
+	session := f.source.ChatSessionID
+	cancel := func(by string) db.ChatWakeup {
+		t.Helper()
+		w := f.create(t, ChatWakeupInput{AfterSeconds: 3600})
+		if _, err := f.svc.Cancel(ctx, session, w.ID, by); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+
+	w := cancel("user")
+	other := util.MustParseUUID(f.fx.ChatSession(t, util.UUIDToString(f.source.AgentID)))
+	if _, err := f.svc.Restore(ctx, other, w.ID); !errors.Is(err, ErrChatWakeupNotFound) {
+		t.Fatalf("restore from another conversation: err = %v", err)
+	}
+	got, err := f.svc.Restore(ctx, session, w.ID)
+	if err != nil || got.Status != "active" || got.EndReason.Valid || got.EndedAt.Valid || !got.NextEvalAt.Time.Equal(w.NextEvalAt.Time) {
+		t.Fatalf("restore = %+v, %v", got, err)
+	}
+
+	byAgent := cancel("agent")
+	old := cancel("user")
+	f.fx.Exec(t, "UPDATE chat_wakeup SET ended_at = now() - interval '11 minutes' WHERE id = $1", old.ID)
+	for name, id := range map[string]pgtype.UUID{"agent cancel": byAgent.ID, "old cancel": old.ID} {
+		if _, err := f.svc.Restore(ctx, session, id); !errors.Is(err, ErrChatWakeupEnded) {
+			t.Fatalf("restore %s: err = %v, want ended", name, err)
+		}
+	}
+
+	// The slot a cancel freed can be taken before the undo.
+	last := cancel("user")
+	for i := 1; i < ChatWakeupMaxPerSession; i++ {
+		f.create(t, ChatWakeupInput{AfterSeconds: int64(3600 + i)})
+	}
+	if _, err := f.svc.Restore(ctx, session, last.ID); !errors.Is(err, ErrChatWakeupLimit) {
+		t.Fatalf("restore over the limit: err = %v", err)
+	}
+
+	f.fx.Exec(t, "UPDATE chat_session SET status = 'archived' WHERE id = $1", f.session)
+	if _, err := f.svc.Restore(ctx, session, last.ID); !errors.Is(err, ErrChatWakeupEnded) {
+		t.Fatalf("restore in an archived conversation: err = %v", err)
+	}
+}
+
 func TestChatWakeupAnswersTheSenderNotTheSessionOwner(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	sender := f.fx.User(t, "Group sender", fmt.Sprintf("sender-%d@example.test", time.Now().UnixNano()))

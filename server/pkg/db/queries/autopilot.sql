@@ -1163,6 +1163,16 @@ WHERE s.autopilot_id = $1
   AND s.user_type = 'member'
 ORDER BY s.created_at ASC, s.user_id ASC;
 
+-- name: ListEnabledAutopilotSchedules :many
+-- The schedules behind a page of list rows, so a row can say how often it runs.
+-- Pausing a routine leaves its triggers enabled, so a paused one keeps them.
+-- idx_autopilot_trigger_autopilot supports ANY($1).
+SELECT autopilot_id, cron_expression::text AS cron_expression, COALESCE(timezone, 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule' AND enabled AND cron_expression IS NOT NULL
+ORDER BY autopilot_id, next_run_at ASC NULLS LAST, created_at ASC, id ASC;
+
 -- name: ListAutopilotSubscribersForAutopilots :many
 -- Batch form of ListAutopilotSubscribers for the list endpoint, which must not
 -- issue one query per row. The autopilot_subscriber primary key leads with
