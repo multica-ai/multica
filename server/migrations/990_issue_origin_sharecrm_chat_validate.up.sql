@@ -1,5 +1,5 @@
--- Validate the check migration 984 left behind.
--- 951_issue_origin_sharecrm_chat / 952_issue_origin_sharecrm_chat_validate
+-- Validate the check migration 989 left behind.
+-- 984_issue_origin_sharecrm_chat / 985_issue_origin_sharecrm_chat_validate
 -- are the previous filenames for this pair. They stay recorded and are not
 -- on disk.
 --
@@ -34,7 +34,8 @@
 -- 843_issue_origin_sharecrm_chat, or
 -- 858_issue_origin_sharecrm_chat, or
 -- 951_issue_origin_sharecrm_chat, or
--- 966_issue_origin_sharecrm_chat)
+-- 966_issue_origin_sharecrm_chat, or
+-- 984_issue_origin_sharecrm_chat)
 -- followed by its validate file (including
 -- 733_issue_origin_sharecrm_chat_validate,
 -- 736_issue_origin_sharecrm_chat_validate,
@@ -64,12 +65,13 @@
 -- 844_issue_origin_sharecrm_chat_validate, or
 -- 859_issue_origin_sharecrm_chat_validate, or
 -- 952_issue_origin_sharecrm_chat_validate, or
--- 967_issue_origin_sharecrm_chat_validate), already validated a check that
--- includes sharecrm_chat, 984 did not invalidate it and this statement
+-- 967_issue_origin_sharecrm_chat_validate, or
+-- 985_issue_origin_sharecrm_chat_validate), already validated a check that
+-- includes sharecrm_chat, 989 did not invalidate it and this statement
 -- returns without scanning issue.
--- A database that reaches 984 still NOT VALID (upstream 667/668 never
+-- A database that reaches 989 still NOT VALID (upstream 667/668 never
 -- allowed sharecrm_chat, or a retired widen left the check NOT VALID)
--- scans here under SHARE UPDATE EXCLUSIVE, separate from 984's
+-- scans here under SHARE UPDATE EXCLUSIVE, separate from 989's
 -- ACCESS EXCLUSIVE catalog swap.
 -- 732_comment_idempotency_receipt / 733_comment_idempotency_receipt_key /
 -- 734_comment_idempotency_receipt_created, 735_task_usage_hourly_squad_col
@@ -148,6 +150,10 @@
 -- 858_issue_origin_sharecrm_chat /
 -- 859_issue_origin_sharecrm_chat_validate, or
 -- 951_issue_origin_sharecrm_chat /
--- 952_issue_origin_sharecrm_chat_validate, still runs those upstream files:
+-- 952_issue_origin_sharecrm_chat_validate, or
+-- 966_issue_origin_sharecrm_chat /
+-- 967_issue_origin_sharecrm_chat_validate, or
+-- 984_issue_origin_sharecrm_chat /
+-- 985_issue_origin_sharecrm_chat_validate, still runs those upstream files:
 -- the ledger key is the whole filename, not the numeric prefix.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;
