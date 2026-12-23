@@ -460,7 +460,7 @@ function Book({ kind, subject, suggestion }: Props) {
                       type="button"
                       key={n.id}
                       aria-current={linked === n.id}
-                      className="aria-[current=true]:bg-muted block w-full rounded-md px-2 py-2.5 text-left break-words enabled:hover:bg-muted"
+                      className="aria-[current=true]:bg-muted block w-full rounded-md px-2 py-2 text-left break-words enabled:hover:bg-muted"
                       disabled={!data.editable || !!draft}
                       onClick={() => setDraft(n)}
                     >

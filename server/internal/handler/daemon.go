@@ -4454,12 +4454,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ThreadName = cs.Title
 		if cs.SquadID.Valid {
 			sq, e := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{WorkspaceID: cs.WorkspaceID, ID: cs.SquadID})
-			if e != nil || sq.ArchivedAt.Valid || sq.LeaderID != task.AgentID || resp.Agent == nil {
+			if e != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, e, uuidToString(cs.SquadID))
+			}
+			if sq.ArchivedAt.Valid || sq.LeaderID != task.AgentID || resp.Agent == nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{outcome: "squad_unavailable", status: 409, message: "squad changed"}
+			}
+			roster, e := buildSquadRoster(r.Context(), h.Queries, sq)
+			if e != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, e, uuidToString(cs.SquadID))
 			}
 			resp.SquadID = uuidToString(sq.ID)
 			resp.SquadName = sq.Name
-			resp.Agent.Instructions += "\n\nYou lead " + sq.Name + " in a private squad conversation. Reply here. Delegate authorized work via issues assigned to squad " + resp.SquadID + " using multica issue create --assignee-id " + resp.SquadID + ". Use the roster for handoffs and independent review. Never copy private chat or personal notes into shared work.\n" + sq.Instructions + "\n" + buildSquadRoster(r.Context(), h.Queries, sq)
+			resp.Agent.Instructions += "\n\nYou lead " + sq.Name + " in a private squad conversation. Reply here. Delegate authorized work via issues assigned to squad " + resp.SquadID + " using multica issue create --assignee-id " + resp.SquadID + ". Use the roster for handoffs and independent review. Never copy private chat or personal notes into shared work.\n" + sq.Instructions + "\n" + roster
 		}
 		// Legacy compatibility: agent creation no longer creates intro chats,
 		// but historical is_agent_intro sessions can still be resumed. Such a
