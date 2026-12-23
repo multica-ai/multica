@@ -2,6 +2,7 @@ import { issueBehavesAs, normalizeStatusPatch } from "./status-category";
 import {
   hashKey,
   useMutation,
+  useMutationState,
   useQueryClient,
   type QueryClient,
   type QueryKey,
@@ -1417,6 +1418,29 @@ function collectThreadCommentIds(
   return ids;
 }
 
+/** Prefix of the mutation keys that close a question card: answer and dismiss. */
+const questionRequestKey = ["comment-question"] as const;
+
+function pendingQuestionRequests(commentId: string) {
+  return {
+    mutationKey: questionRequestKey,
+    status: "pending" as const,
+    predicate: ({ state }: { state: { variables: unknown } }) => {
+      const variables = state.variables as string | { commentId: string } | undefined;
+      return (typeof variables === "string" ? variables : variables?.commentId) === commentId;
+    },
+  };
+}
+
+/**
+ * Whether this client is still answering or dismissing a question comment.
+ * Until that settles, the question can look closed and then reopen: the server
+ * withdraws an answer whose agent did not start.
+ */
+export function hasPendingQuestionRequest(qc: QueryClient, commentId: string): boolean {
+  return qc.isMutating(pendingQuestionRequests(commentId)) > 0;
+}
+
 /**
  * Answer an agent question card (MUL-7067). The server answers with the
  * question, now marked answered, and the member's answer comment; both go
@@ -1428,6 +1452,7 @@ export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
+    mutationKey: [...questionRequestKey, "answer"],
     mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
       api.answerCommentQuestion(commentId, answers),
     onSuccess: ({ question, answer }) => {
@@ -1464,6 +1489,7 @@ export function useAnswerCommentQuestion(issueId: string) {
 export function useDismissCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: [...questionRequestKey, "dismiss"],
     mutationFn: (commentId: string) => api.dismissCommentQuestion(commentId),
     onSuccess: (question) => {
       if (!question.id) {
@@ -1483,6 +1509,19 @@ export function useDismissCommentQuestion(issueId: string) {
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
     },
   });
+}
+
+/**
+ * The answer or dismissal in flight for a question comment, or null. Read from
+ * the mutation cache rather than a hook's own `isPending`, so a card that
+ * unmounted and came back still sees the request it sent before.
+ */
+export function usePendingQuestionRequest(commentId: string): "answer" | "dismiss" | null {
+  const pending = useMutationState({
+    filters: pendingQuestionRequests(commentId),
+    select: (mutation) => mutation.options.mutationKey?.[questionRequestKey.length] as "answer" | "dismiss",
+  });
+  return pending[0] ?? null;
 }
 
 export function useResolveComment(issueId: string) {
