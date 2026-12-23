@@ -457,6 +457,103 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     expect(doc.querySelector("section.docx")?.textContent).toBe("FirstSecond");
   });
 
+  it("DocxPreview gives automatic numbers the font of their paragraph style", async () => {
+    const ns = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`;
+    const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const data = buildDocx({
+      body: docxParagraph("Overview", "", `<w:pStyle w:val="H1"/>`),
+      documentRels:
+        `<Relationship Id="rS" Type="${rel}/styles" Target="styles.xml"/>` +
+        `<Relationship Id="rN" Type="${rel}/numbering" Target="numbering.xml"/>`,
+      files: {
+        "word/styles.xml":
+          `<w:styles ${ns}><w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:b/><w:u w:val="single"/></w:rPr></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:basedOn w:val="Base"/>` +
+          `<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:rPr><w:sz w:val="44"/></w:rPr></w:style></w:styles>`,
+        "word/numbering.xml":
+          `<w:numbering ${ns}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>` +
+          `<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>` +
+          `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+      },
+    });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector("p")?.className).toContain("docx-num-1-0");
+    const css = [...doc.querySelectorAll("#docx-styles style")].map((style) => style.textContent).join("\n");
+    const rule = /:where\(p\.docx_h1\)::before \{([^}]*)\}/.exec(css)?.[1];
+    expect(rule).toContain("font-size: 22.00pt");
+    expect(rule).toContain("font-weight: bold");
+    // Only the font carries over; the heading's underline stays off its number.
+    expect(rule).not.toContain("text-decoration");
+  });
+
+  it("DocxPreview fills a right-aligned tab up to its stop with the leader", async () => {
+    const rect = (left: number, width: number) =>
+      ({ left, width, right: left + width, top: 0, bottom: 20, height: 20 }) as DOMRect;
+    // jsdom has no layout: the paragraph is 600px wide, the tab starts at
+    // 100px and the page number after it is 10px wide.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.nodeName === "P" ? rect(0, 600) : rect(100, 16);
+    });
+    const install = () => {
+      const win = (screen.getByTestId("docx-preview") as HTMLIFrameElement)
+        .contentWindow as unknown as typeof globalThis;
+      win.Range.prototype.getClientRects = () => [rect(116, 10)] as unknown as DOMRectList;
+    };
+    document.addEventListener("load", install, true);
+    const tab = `<w:r><w:t>Overview</w:t><w:tab/><w:t>3</w:t></w:r>`;
+    const stops = `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="6000"/></w:tabs>`;
+    render(
+      <DocxPreview
+        data={buildDocx({ body: `<w:p><w:pPr>${stops}</w:pPr>${tab}</w:p><w:p>${tab}</w:p>` })}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+    const doc = await renderedDocxFrame();
+    document.removeEventListener("load", install, true);
+
+    const [listed, plain] = [...doc.querySelectorAll("p")];
+    const filled = listed!.querySelector<HTMLElement>("[data-leader]");
+    // Stop at 6000 twips = 400px, minus the 100px before and 10px after it.
+    expect(filled?.style.width).toBe("290px");
+    expect(filled?.dataset.leader).toBe("dot");
+    expect(listed!.textContent).toBe("Overview\u20033");
+    expect(plain!.querySelector("[data-leader]")).toBeNull();
+  });
+
+  it.each([
+    ["centers", `<w:jc w:val="center"/>`, "-50px"],
+    ["centers a floating", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin"/>`, "-50px"],
+    ["leaves a left-aligned", "", ""],
+  ])("DocxPreview %s table wider than the text over it", async (_, tableProps, marginLeft) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return { width: this.nodeName === "TABLE" ? 650 : 550, height: 20 } as DOMRect;
+    });
+    const table = `<w:tbl><w:tblPr>${tableProps}</w:tblPr><w:tr><w:tc>${docxParagraph("Cell")}</w:tc></w:tr></w:tbl><w:sectPr><w:pgMar w:left="1440" w:right="1440"/></w:sectPr>`;
+    render(
+      <DocxPreview data={buildDocx({ body: table })} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />,
+    );
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector("table")?.style.marginLeft).toBe(marginLeft);
+  });
+
+  it("DocxPreview sizes the frame to cover pages with a fractional height", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 841.7, height: 1170.5 } as DOMRect);
+    render(
+      <DocxPreview
+        data={buildDocx({ body: docxParagraph("One page") })}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+    await renderedDocxFrame();
+    const frame = screen.getByTestId("docx-preview") as HTMLIFrameElement;
+    expect(frame.style.width).toBe("842px");
+    expect(frame.style.height).toBe("1171px");
+  });
+
   it("DocxPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {
     vi.spyOn(zipBudget, "assertZipUnpackBudget").mockRejectedValueOnce(
       new zipBudget.PreviewBudgetExceededError(),

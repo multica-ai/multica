@@ -29,6 +29,8 @@ const FRAME_CSP =
 // to it.
 const FRAME_CSS = `
 html, body { margin: 0; background: transparent; }
+/* The stage scrolls; the frame always shows its pages in full. */
+html { overflow: hidden; }
 #docx-body > .docx-wrapper {
   background: transparent;
   padding: 24px 24px 0;
@@ -37,6 +39,19 @@ html, body { margin: 0; background: transparent; }
 #docx-body > .docx-wrapper > section.docx {
   margin-bottom: 24px;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+table.multica-docx-wide-table :is(p, span) { overflow-wrap: anywhere; }
+.multica-docx-tab { display: inline-block; white-space: pre; line-height: 1; }
+.multica-docx-tab[data-leader] { background: left 0 top 0.8em / 0.4em 0.1em repeat-x; }
+.multica-docx-tab:is([data-leader="dot"], [data-leader="middleDot"]) {
+  background-image: radial-gradient(circle closest-side, currentColor 80%, transparent);
+}
+.multica-docx-tab[data-leader="middleDot"] { background-position-y: 0.5em; }
+.multica-docx-tab[data-leader="hyphen"] {
+  background-image: linear-gradient(to right, currentColor 60%, transparent 60%);
+}
+.multica-docx-tab:is([data-leader="underscore"], [data-leader="heavy"]) {
+  background-image: linear-gradient(currentColor, currentColor);
 }
 `;
 
@@ -66,12 +81,26 @@ interface DocxNode {
   pageBreakBefore?: boolean;
   sectionProps?: { type?: string };
   props?: { type?: string };
+  tabs?: DocxTabStop[];
+}
+
+interface DocxTabStop {
+  position?: string;
+  leader?: string | null;
+  style?: string | null;
 }
 
 interface DocxStyle {
   id?: string;
   name?: string | null;
   basedOn?: string | null;
+  target?: string | null;
+  isDefault?: boolean;
+  // Set by docx-preview while rendering, when `styles` also absorbs the
+  // values of the styles this one is based on.
+  cssName?: string;
+  styles?: { target?: string | null; values?: Record<string, string> }[];
+  paragraphProps?: { tabs?: DocxTabStop[] };
 }
 
 interface DocxRelationship {
@@ -200,6 +229,202 @@ function markHeadingParagraphs(document: ParsedDocx) {
   }
 }
 
+const TAB_CLASS = "multica-docx-tab";
+const TAB_RUN_CLASS_PREFIX = "multica-docx-tab-run-";
+
+/**
+ * docx-preview prints every tab as one em space, so a table of contents loses
+ * its dot leaders and right-aligned page numbers. Give each tab in a paragraph
+ * with its own tab stops a run to itself, classed with the index of those
+ * stops in the returned list, for `layoutTabs` to size once the pages have a
+ * layout. Paragraphs without tab stops keep the em space.
+ */
+function markTabs(document: ParsedDocx): DocxTabStop[][] {
+  const styles = new Map((document.stylesPart?.styles ?? []).map((s) => [s.id, s]));
+  const defaultStyle = [...styles.values()].find((s) => s.isDefault && s.target === "p");
+  const stopsOf = (paragraph: DocxNode): DocxTabStop[] => {
+    const layers = [paragraph.tabs ?? []];
+    const seen = new Set<DocxStyle>();
+    let style = paragraph.styleName ? styles.get(paragraph.styleName) : defaultStyle;
+    while (style && !seen.has(style)) {
+      seen.add(style);
+      layers.push(style.paragraphProps?.tabs ?? []);
+      style = style.basedOn ? styles.get(style.basedOn) : undefined;
+    }
+    // Nearer layers win at a position; a "clear" stop removes an inherited one.
+    const stops = new Map<string, DocxTabStop>();
+    for (const stop of layers.reverse().flat()) {
+      if (stop.position) stops.set(stop.position, stop);
+    }
+    return [...stops.values()]
+      .filter((stop) => stop.style !== "clear" && stop.style !== "bar")
+      .sort((a, b) => parseFloat(a.position!) - parseFloat(b.position!));
+  };
+  const stopLists: DocxTabStop[][] = [];
+  for (const root of rootNodes(document)) {
+    forEachNode(root, (paragraph) => {
+      if (paragraph.type !== "paragraph") return;
+      const stops = stopsOf(paragraph);
+      if (!stops.length) return;
+      const className = `${TAB_RUN_CLASS_PREFIX}${stopLists.length}`;
+      stopLists.push(stops);
+      const isolateTabs = (container: DocxNode) => {
+        container.children = container.children?.flatMap((run) => {
+          if (run.type !== "run") {
+            // Text boxes hold paragraphs of their own, visited separately.
+            if (run.type !== "paragraph") isolateTabs(run);
+            return [run];
+          }
+          if (run.fieldRun || !run.children?.some((child) => child.type === "tab")) return [run];
+          const pieces: DocxNode[] = [];
+          for (const child of run.children) {
+            const last = pieces.at(-1);
+            if (child.type === "tab") {
+              const own = run.className ? `${run.className} ${className}` : className;
+              pieces.push({ ...run, className: own, children: [child] });
+            } else if (last && last.children![0]!.type !== "tab") {
+              last.children!.push(child);
+            } else {
+              pieces.push({ ...run, children: [child] });
+            }
+          }
+          return pieces;
+        });
+      };
+      isolateTabs(paragraph);
+    });
+  }
+  return stopLists;
+}
+
+const PX_PER_PT = 96 / 72;
+
+function layoutTabs(body: HTMLElement, stopLists: DocxTabStop[][]) {
+  const tabsByParagraph = new Map<Element, { tab: HTMLElement; stops: DocxTabStop[] }[]>();
+  for (const run of body.querySelectorAll(`[class*="${TAB_RUN_CLASS_PREFIX}"]`)) {
+    const tab = run.querySelector("span");
+    const paragraph = run.closest("p");
+    const index = new RegExp(`${TAB_RUN_CLASS_PREFIX}(\\d+)`).exec(run.className)?.[1];
+    const stops = stopLists[Number(index)];
+    if (!tab || !paragraph || !stops) continue;
+    const tabs = tabsByParagraph.get(paragraph) ?? [];
+    tabs.push({ tab, stops });
+    tabsByParagraph.set(paragraph, tabs);
+  }
+  const paragraphs = [...tabsByParagraph];
+  const passes = Math.max(0, ...paragraphs.map(([, tabs]) => tabs.length));
+  // A tab's width depends on the tabs before it in its paragraph, not on other
+  // paragraphs: measure the nth tab of all of them, then size them together,
+  // so a long table of contents costs one layout per pass instead of per line.
+  for (let pass = 0; pass < passes; pass++) {
+    const sized: { tab: HTMLElement; width: number; leader?: string | null }[] = [];
+    for (const [paragraph, tabs] of paragraphs) {
+      const current = tabs[pass];
+      if (!current) continue;
+      const { tab, stops } = current;
+      const box = paragraph.getBoundingClientRect();
+      const style = paragraph.ownerDocument.defaultView!.getComputedStyle(paragraph);
+      // Stops are measured from the text margin, not the paragraph's indent.
+      const origin = box.left - (parseFloat(style.marginLeft) || 0);
+      const start = tab.getBoundingClientRect();
+      const stop = stops.find((s) => origin + parseFloat(s.position!) * PX_PER_PT > start.left + 1);
+      if (!stop) continue;
+      let end = origin + parseFloat(stop.position!) * PX_PER_PT;
+      const share =
+        stop.style === "center" ? 0.5 : stop.style === "right" || stop.style === "end" ? 1 : 0;
+      if (share) {
+        const range = paragraph.ownerDocument.createRange();
+        range.setStartAfter(tab);
+        const next = tabs[pass + 1]?.tab;
+        if (next) range.setEndBefore(next);
+        else range.setEnd(paragraph, paragraph.childNodes.length);
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+        // Text already wrapped onto another line has no single width to align.
+        if (rects.some((r) => r.top >= start.bottom)) continue;
+        if (rects.length) {
+          const left = Math.min(...rects.map((r) => r.left));
+          const right = Math.max(...rects.map((r) => r.right));
+          // A stop past the paragraph's edge would push its text to a new line.
+          if (share === 1) end = Math.min(end, box.right);
+          end -= (right - left) * share;
+        }
+      }
+      const width = Math.floor((end - start.left) * 10) / 10;
+      if (width > 0) sized.push({ tab, width, leader: stop.leader });
+    }
+    for (const { tab, width, leader } of sized) {
+      tab.classList.add(TAB_CLASS);
+      tab.style.width = `${width}px`;
+      if (leader && leader !== "none") tab.dataset.leader = leader;
+    }
+  }
+}
+
+const WIDE_TABLE_CLASS = "multica-docx-wide-table";
+
+/**
+ * Keep tables wider than the text where Word puts them. Word breaks long
+ * unspaced strings inside a cell rather than widen its column, and lets a
+ * centered table extend evenly into both margins, where CSS auto margins send
+ * all of the excess to the right and off the page. docx-preview also reduces a
+ * positioned (floating) table to a left float without its position; when it is
+ * too wide to sit beside text, center it as well.
+ */
+function fitWideTables(body: HTMLElement) {
+  const measure = () =>
+    [...body.querySelectorAll<HTMLElement>("article > table")].flatMap((table) => {
+      const available = table.parentElement!.getBoundingClientRect().width;
+      const excess = table.getBoundingClientRect().width - available;
+      return excess > 1 ? [{ table, excess }] : [];
+    });
+  for (const { table } of measure()) table.classList.add(WIDE_TABLE_CLASS);
+  for (const { table, excess } of measure()) {
+    const { style } = table;
+    const centered = style.marginLeft === "auto" && style.marginRight === "auto";
+    if (centered || style.float === "left") {
+      // Never past the page's left edge: the first column matters most.
+      const page = table.closest("section");
+      const margin = page
+        ? parseFloat(page.ownerDocument.defaultView!.getComputedStyle(page).paddingLeft) || 0
+        : 0;
+      style.marginLeft = `${-Math.min(excess / 2, margin)}px`;
+      style.marginRight = "0px";
+    }
+  }
+}
+
+const NUMBER_FONT_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "color"];
+
+/**
+ * An automatic number is the paragraph's `::before`, which docx-preview styles
+ * only with the numbering level's own formatting. In Word the number starts
+ * from the paragraph style's font, so repeat that for it. `:where()` keeps
+ * these rules weaker than the numbering level's.
+ */
+function numberFontCss(document: ParsedDocx): string {
+  const rules: { rank: number; css: string }[] = [];
+  for (const style of document.stylesPart?.styles ?? []) {
+    // The document defaults come first, as an entry with neither id nor target.
+    const isDefaults = !style.id && !style.target;
+    if (!isDefaults && (style.target !== "p" || !style.cssName)) continue;
+    const values = Object.assign(
+      {},
+      ...(style.styles ?? []).filter((s) => s.target === "span").map((s) => s.values),
+    ) as Record<string, string>;
+    const font = NUMBER_FONT_PROPERTIES.filter((name) => values[name]);
+    if (!font.length) continue;
+    // The default style also covers paragraphs that name no style.
+    const rank = isDefaults ? 0 : style.isDefault ? 1 : 2;
+    const selector = rank < 2 ? "p" : `p.${style.cssName}`;
+    const css = `:where(${selector})::before { ${font.map((name) => `${name}: ${values[name]};`).join(" ")} }`;
+    rules.push({ rank, css });
+  }
+  return rules
+    .sort((a, b) => a.rank - b.rank)
+    .map((rule) => rule.css)
+    .join("\n");
+}
+
 function normalizePageBreaks(body: DocxNode | undefined) {
   if (!body?.children) return;
   // Word stores each section's start type at its end. Read backwards so we
@@ -268,10 +493,21 @@ async function renderDocxInto(doc: Document, data: ArrayBuffer, signal: AbortSig
   normalizePageBreaks(parsed.documentPart?.body);
   linkHyperlinkFields(parsed);
   markHeadingParagraphs(parsed);
+  const tabStops = markTabs(parsed);
   const nodes = await renderDocument(parsed, options);
   if (signal.aborted) return;
   styles.replaceChildren(...nodes.filter((node) => node.nodeName === "STYLE"));
   body.replaceChildren(...nodes.filter((node) => node.nodeName !== "STYLE"));
+  const numberFonts = doc.createElement("style");
+  numberFonts.textContent = numberFontCss(parsed);
+  styles.append(numberFonts);
+  // Both measure text, so let the document's embedded fonts load first; asking
+  // for the layout is what starts them.
+  body.getBoundingClientRect();
+  await doc.fonts?.ready;
+  if (signal.aborted) return;
+  fitWideTables(body);
+  layoutTabs(body, tabStops);
 
   for (const anchor of doc.querySelectorAll("a[href]")) {
     const href = anchor.getAttribute("href") ?? "";
@@ -339,11 +575,12 @@ export function DocxPreview({
     if (state.status !== "ready" || !frameDoc) return;
     const wrapper = frameDoc.querySelector<HTMLElement>("#docx-body > .docx-wrapper");
     if (!wrapper) return;
-    const measure = () =>
-      setSize({
-        width: Math.ceil(wrapper.scrollWidth),
-        height: Math.ceil(wrapper.scrollHeight),
-      });
+    // Page sizes are fractional; scrollWidth/scrollHeight round them, which can
+    // leave the frame a pixel short of its last page.
+    const measure = () => {
+      const { width, height } = wrapper.getBoundingClientRect();
+      setSize({ width: Math.ceil(width), height: Math.ceil(height) });
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
