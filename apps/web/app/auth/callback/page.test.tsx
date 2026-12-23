@@ -1024,5 +1024,55 @@ describe("CallbackPage", () => {
       expect(mockPush).toHaveBeenCalledWith(paths.login());
       expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
     });
+
+    // Signing in again has to end where this sign-in was headed, so the way
+    // back to the sign-in page carries what the flow started with.
+    describe.each([
+      {
+        flow: "an invitation link",
+        state: { next: "/invite/abc123" },
+        login: "/login?next=%2Finvite%2Fabc123",
+      },
+      {
+        flow: "a CLI authorization",
+        state: { cliCallback: "http://127.0.0.1:46233/callback", cliState: "abc123" },
+        login: "/login?cli_callback=http%3A%2F%2F127.0.0.1%3A46233%2Fcallback&cli_state=abc123",
+      },
+      {
+        flow: "a Desktop sign-in",
+        state: { platform: "desktop" as const, desktopNonce: "desktop-nonce-999" },
+        login: "/login?platform=desktop&desktop_nonce=desktop-nonce-999",
+      },
+    ])("for $flow", ({ state, login }) => {
+      const challengeExpired = () =>
+        new ApiError("challenge expired", 400, "Bad Request", { code: "two_factor_challenge_expired" });
+
+      beforeEach(async () => {
+        seedOAuthState(state);
+        const { api: mockedApi } = await import("@multica/core/api");
+        // The web flow signs in through the store, the other two hand a token on.
+        mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+        (mockedApi.googleLogin as ReturnType<typeof vi.fn>).mockRejectedValue(twoFactorRequired());
+        mockCompleteTwoFactor.mockRejectedValue(challengeExpired());
+        (mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>).mockRejectedValue(challengeExpired());
+      });
+
+      it("Back returns to the sign-in page of the same flow", async () => {
+        renderCallback();
+        expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+        expect(mockPush).toHaveBeenCalledWith(login);
+      });
+
+      it("a second step that timed out links back to the sign-in page of the same flow", async () => {
+        renderCallback();
+        await enterAuthenticatorCode("654321");
+
+        expect(await screen.findByText("Verification timed out. Sign in again.")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", login);
+        expect(mockPush).not.toHaveBeenCalled();
+      });
+    });
   });
 });

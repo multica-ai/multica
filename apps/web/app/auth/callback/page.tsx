@@ -61,6 +61,27 @@ interface PendingTwoFactor {
     | { kind: "web"; nextUrl: string | null };
 }
 
+/**
+ * The sign-in page as the flow first opened it, so signing in again ends in
+ * the same place: the CLI's callback, the Desktop app waiting on its nonce,
+ * or the page the person was headed to. Everything in `flow` came out of the
+ * OAuth state this page validated before the exchange.
+ */
+function loginUrlFor(flow: PendingTwoFactor["flow"]): string {
+  const params = new URLSearchParams();
+  if (flow.kind === "cli") {
+    params.set("cli_callback", flow.callbackUrl);
+    if (flow.cliState) params.set("cli_state", flow.cliState);
+  } else if (flow.kind === "desktop") {
+    params.set("platform", "desktop");
+    if (flow.nonce) params.set("desktop_nonce", flow.nonce);
+  } else if (flow.nextUrl) {
+    params.set("next", flow.nextUrl);
+  }
+  const query = params.toString();
+  return query ? `${paths.login()}?${query}` : paths.login();
+}
+
 function CallbackContent() {
   const { t } = useT("auth");
   const router = useRouter();
@@ -80,6 +101,8 @@ function CallbackContent() {
   );
   const [cliAuthorizing, setCliAuthorizing] = useState(false);
   const [twoFactor, setTwoFactor] = useState<PendingTwoFactor | null>(null);
+  // Where "Back to sign in" leads once the second step has timed out.
+  const [retryUrl, setRetryUrl] = useState<string | null>(null);
   // Single-use OAuth codes must only be exchanged once even if React StrictMode
   // re-invokes mount effects in development.
   const exchangedCodeRef = useRef<string | null>(null);
@@ -332,11 +355,12 @@ function CallbackContent() {
         onVerify={handleTwoFactorVerify}
         onPasskeyBegin={() => api.beginTwoFactorLoginPasskey(twoFactor.challenge.challenge)}
         onExpired={() => {
+          setRetryUrl(loginUrlFor(twoFactor.flow));
           setTwoFactor(null);
           setError({ kind: "two_factor_expired" });
         }}
         onBack={() => {
-          router.push(paths.login());
+          router.push(loginUrlFor(twoFactor.flow));
         }}
       />
     );
@@ -410,7 +434,10 @@ function CallbackContent() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex justify-center">
-            <a href={paths.login()} className="text-primary underline-offset-4 hover:underline">
+            <a
+              href={retryUrl ?? paths.login()}
+              className="text-primary underline-offset-4 hover:underline"
+            >
               {t(($) => $.web.callback.back_to_login)}
             </a>
           </CardContent>
