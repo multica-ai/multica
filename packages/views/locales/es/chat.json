@@ -402,7 +402,8 @@
       "fired": "Informado",
       "expired": "Plazo alcanzado",
       "cancelled": "Cancelado",
-      "failed": "No se pudo ejecutar"
+      "failed": "No se pudo ejecutar",
+      "silent_dismissed": "Descartado en silencio"
     },
     "report": {
       "waiting": "Esperando para informar",

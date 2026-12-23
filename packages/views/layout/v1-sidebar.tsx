@@ -114,13 +114,12 @@ import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
+  buildV1WaitingEntries,
   combineV1WorkingIssueIds,
-  countV1InboxWorkingBreakdown,
+  countV1InboxWorking,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
+import { useV1NeedsMeIssueIds } from "../inbox/components/use-v1-needs-me-issue-ids";
 import { useV1WaitingIssues } from "../inbox/components/use-v1-waiting-issues";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
@@ -784,12 +783,13 @@ function useV1InboxSidebarCounts({
     ...snoozedInboxOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const activeWorkingIssueIds = useMemo(
-    () =>
-      memberWsId && taskSnapshot
-        ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
-        : new Set<string>(),
+  const { activityByIssueId } = useMemo(
+    () => deriveIssueSurfaceActivity(memberWsId && taskSnapshot ? taskSnapshot : []),
     [memberWsId, taskSnapshot],
+  );
+  const activeWorkingIssueIds = useMemo(
+    () => new Set(activityByIssueId.keys()),
+    [activityByIssueId],
   );
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedIssueList),
@@ -803,79 +803,68 @@ function useV1InboxSidebarCounts({
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
   );
-  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
+  const heldInNeedsMeInboxIssueIds = useV1NeedsMeIssueIds(
     memberWsId,
     rawInboxItems,
+    activityByIssueId,
     !!memberWsId,
   );
-  const { waitingIssueIds: waitingInboxIssueIds } = useV1WaitingIssues(
-    memberWsId,
-    !!memberWsId,
-  );
+  const {
+    waitingByIssueId: waitingInboxByIssueId,
+    waitingIssueIds: waitingInboxIssueIds,
+  } = useV1WaitingIssues(memberWsId, !!memberWsId);
   const inFlightInboxIssueIds = useMemo(
     () => combineV1WorkingIssueIds(activeWorkingIssueIds, waitingInboxIssueIds),
     [activeWorkingIssueIds, waitingInboxIssueIds],
   );
-  const heldInNeedsMeInboxIssueIds = useMemo(
+  // Only what is running or queued counts here: a task waiting to resume moves
+  // to the Inbox's Waiting tab, and the tooltip says how many there are.
+  const inboxWorkingCount = useMemo(
     () =>
-      combineV1NeedsMeHeldIssueIds(
-        actionRequiredInboxIssueIds,
-        rawInboxItems
-          ? collectV1WaitingHeldIssueIds(
-              rawInboxItems,
-              activeWorkingIssueIds,
-              waitingInboxIssueIds,
-            )
-          : undefined,
-      ),
+      countV1InboxWorking({
+        inboxItems: deduplicatedInboxItems,
+        activeIssueIds: activeWorkingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
+        scope: guest ? "mine" : inboxWorkingScope,
+      }),
     [
-      actionRequiredInboxIssueIds,
-      rawInboxItems,
+      deduplicatedInboxItems,
       activeWorkingIssueIds,
-      waitingInboxIssueIds,
-    ],
-  );
-  const inboxWorkingBreakdown = useMemo(() => {
-    if (
-      !memberWsId ||
-      (activeWorkingIssueIds.size === 0 && waitingInboxIssueIds.size === 0)
-    ) {
-      return { total: 0, running: 0, waiting: 0 };
-    }
-    return countV1InboxWorkingBreakdown({
-      inboxItems: deduplicatedInboxItems,
-      activeIssueIds: activeWorkingIssueIds,
-      waitingIssueIds: waitingInboxIssueIds,
       subscribedIssueIds,
       snoozedIssueIds,
-      actionRequiredIssueIds: heldInNeedsMeInboxIssueIds,
-      scope: guest ? "mine" : inboxWorkingScope,
-    });
-  }, [
-    memberWsId,
-    deduplicatedInboxItems,
-    activeWorkingIssueIds,
-    waitingInboxIssueIds,
-    subscribedIssueIds,
-    snoozedIssueIds,
-    heldInNeedsMeInboxIssueIds,
-    guest,
-    inboxWorkingScope,
-  ]);
-  const inboxWorkingCount = inboxWorkingBreakdown.total;
-  const inboxWorkingTooltip = useMemo(() => {
-    const { running, waiting } = inboxWorkingBreakdown;
-    if (running > 0 && waiting > 0) {
-      return t(($) => $.panels.team.running_and_waiting_tasks, {
-        running,
-        waiting,
-      });
-    }
-    if (waiting > 0) {
-      return t(($) => $.panels.team.waiting_tasks, { count: waiting });
-    }
-    return t(($) => $.panels.team.running_tasks, { count: running });
-  }, [inboxWorkingBreakdown, t]);
+      heldInNeedsMeInboxIssueIds,
+      guest,
+      inboxWorkingScope,
+    ],
+  );
+  const inboxWaitingCount = useMemo(
+    () =>
+      buildV1WaitingEntries({
+        waitingByIssueId: waitingInboxByIssueId,
+        inboxItems: deduplicatedInboxItems,
+        activeIssueIds: activeWorkingIssueIds,
+        subscribedIssueIds,
+        snoozedIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
+      }).length,
+    [
+      waitingInboxByIssueId,
+      deduplicatedInboxItems,
+      activeWorkingIssueIds,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      heldInNeedsMeInboxIssueIds,
+    ],
+  );
+  const inboxWorkingTooltip =
+    inboxWaitingCount > 0
+      ? t(($) => $.panels.team.running_and_waiting_tasks, {
+          running: inboxWorkingCount,
+          waiting: inboxWaitingCount,
+        })
+      : t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount });
   const inboxUnread = useMemo(() => {
     if (!rawInboxItems) return inboxUnreadRaw;
     return countV1NeedsMeUnread(
@@ -1747,7 +1736,7 @@ function V1WorkspaceSidebarContent({
               {inboxUnread > 0 ? (
                 <span
                   data-slot="v1-inbox-unread-badge"
-                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-micro font-semibold leading-none tabular-nums text-brand-foreground"
+                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand"
                 >
                   {inboxUnread > 99 ? "99+" : inboxUnread}
                 </span>

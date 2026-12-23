@@ -7,8 +7,9 @@ import { Button } from "@multica/ui/components/ui/button";
 import { PopoverTitle } from "@multica/ui/components/ui/popover";
 import { Progress } from "@multica/ui/components/ui/progress";
 import { cn } from "@multica/ui/lib/utils";
-import { useCancelChatWakeup, useFireChatWakeup } from "@multica/core/chat/mutations";
+import { useFireChatWakeup } from "@multica/core/chat/mutations";
 import type { ChatWakeup } from "@multica/core/types";
+import { useCancelChatFollowup } from "../../autopilots/components/use-cancel-followup";
 import { formatDeadlineClock, WakeupIssueList } from "../../chat/components/chat-wakeups";
 import { wakeupIntervalLabel, WakeupTimingEditor } from "../../chat/components/chat-wakeup-timing-editor";
 import { useLocale, useT } from "../../i18n";
@@ -114,7 +115,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
 }) {
   const { t } = useT("projects");
   const { t: chat } = useT("chat");
-  const cancel = useCancelChatWakeup();
+  const cancel = useCancelChatFollowup();
   const fire = useFireChatWakeup();
   const pending = cancel.isPending || fire.isPending;
   const [editing, setEditing] = useState(false);
@@ -174,7 +175,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
               size="sm"
               className={cn("text-caption font-normal text-muted-foreground", !condition && "-ml-2 mr-auto")}
               disabled={pending}
-              onClick={() => void cancel.mutateAsync(target).catch(() => toast.error(chat(($) => $.wakeup.cancel_failed)))}
+              onClick={() => void cancel.cancel({ ...wakeup, chat_session_id: sessionId })}
             >
               {t(($) => $.wakeup.cancel)}
             </Button>

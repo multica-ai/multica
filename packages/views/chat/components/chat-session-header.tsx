@@ -31,6 +31,7 @@ import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAppShell } from "../../layout/app-shell-context";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { useNavigation } from "../../navigation";
@@ -39,6 +40,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { ChatAutomationButton } from "./chat-automation-button";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
@@ -73,6 +75,7 @@ export function ChatSessionHeader({
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
 
   const isArchived = session.status === "archived";
 
@@ -306,7 +309,11 @@ export function ChatSessionHeader({
         leaf={leaf}
         actions={
           <div className="flex items-center gap-0.5">
-          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          {v1Enabled ? (
+            <ChatAutomationButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
+          ) : (
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={

@@ -214,9 +214,9 @@ interface ChatInputProps {
   slashSkills?: AgentSkillSummary[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
-  /** Chat @ suggestions: current/recent issue/project entries. */
+  /** Current page and recent entries for chat @ suggestions. */
   contextItems?: MentionItem[];
-  /** The issue or project the page behind the composer shows. When set, the
+  /** The issue, project, or doc behind the composer. When set, the
    *  composer offers to send it with the next message (Tab, or the button). */
   pageContext?: MentionItem | null;
   /** Optional project context for the draft or current chat session. */
@@ -885,7 +885,7 @@ export function ChatInput({
         attachmentCount: uniqueActiveIds.length,
       });
       // The page goes ahead of the message as a mention, which is how chat
-      // already hands the agent an issue or project to read.
+      // already hands the agent an issue, project, or doc to read.
       const sent = attachedPage
         ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
@@ -1345,7 +1345,10 @@ export function ChatInput({
               className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-surface-raised pr-1 pl-2 text-caption ring-1 ring-surface-border"
             >
               <Scan aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-medium text-foreground">{attachedPage.label}</span>
+              {/* An issue's label is its short identifier; other pages show a title of any length. */}
+              <span className={cn("font-medium text-foreground", attachedPage.type === "issue" ? "shrink-0" : "min-w-0 truncate")}>
+                {attachedPage.label}
+              </span>
               {attachedPage.type === "issue" && attachedPage.description && (
                 <span className="min-w-0 truncate text-muted-foreground">{attachedPage.description}</span>
               )}

@@ -32,6 +32,10 @@ import { projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
+import {
+  invalidateAutopilotSchedules,
+  parseWorkspaceAutomationSettings,
+} from "../autopilots/automation-settings";
 import { runtimeKeys } from "../runtimes/queries";
 import { labelKeys } from "../labels/queries";
 import { propertyKeys } from "../properties/queries";
@@ -90,8 +94,11 @@ import {
   onInboxIssueStatusChanged,
   onInboxIssueDeleted,
   onInboxListsInvalidate,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
@@ -585,6 +592,13 @@ export function applyWorkspaceUpdatedToCache(
     if (cached && cached.issue_prefix !== next.issue_prefix) {
       qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
     }
+    if (
+      cached &&
+      JSON.stringify(parseWorkspaceAutomationSettings(cached.settings).quietHours) !==
+        JSON.stringify(parseWorkspaceAutomationSettings(next.settings).quietHours)
+    ) {
+      invalidateAutopilotSchedules(qc, next.id);
+    }
     if (cached && list) {
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
@@ -595,6 +609,7 @@ export function applyWorkspaceUpdatedToCache(
     // Do not seed an absent list with one workspace: staleTime is Infinity,
     // so doing so would hide every other membership until a hard refresh.
     qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
+    invalidateAutopilotSchedules(qc, next.id);
   }
   qc.invalidateQueries({ queryKey: workspaceKeys.list() });
 }
@@ -1989,12 +2004,17 @@ export function useRealtimeSync(
       // Any comment update carries these fields (a pin does too), so while our
       // own request is pending they may not last; its outcome decides instead.
       const questionClosed = comment.question_answered_at || comment.question_dismissed;
+      const wsId = getCurrentWsId();
       if (questionClosed && !hasPendingQuestionRequest(qc, comment.id)) {
         useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
+        if (wsId && onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id)) {
+          void refreshInboxFromPrimary(qc, wsId);
+        }
+      } else if (comment.question && !questionClosed && wsId) {
+        onInboxQuestionReopened(qc, wsId, comment.issue_id, comment.id);
       }
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
-      const wsId = getCurrentWsId();
       if (wsId) {
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);

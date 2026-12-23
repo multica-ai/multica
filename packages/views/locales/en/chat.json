@@ -402,7 +402,8 @@
       "fired": "Reported back",
       "expired": "Deadline reached",
       "cancelled": "Cancelled",
-      "failed": "Couldn't run"
+      "failed": "Couldn't run",
+      "silent_dismissed": "Dismissed silently"
     },
     "report": {
       "waiting": "Waiting to report",

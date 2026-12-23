@@ -735,3 +735,118 @@ func TestAgentQuestionAnswerWithSupplementalNote(t *testing.T) {
 		t.Fatalf("rendered answer content missing note suffix %q:\n%s", wantSuffix, answered.Answer.Content)
 	}
 }
+
+// Unarchiving a sibling notification on an issue must not resurrect an
+// already-answered or dismissed agent_question row, while still restoring a
+// still-open agent_question sibling.
+func TestUnarchiveInboxByIssueSkipsClosedAgentQuestions(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	closedQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	openQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dismissQuestion(t, closedQuestion.ID).Want(http.StatusOK)
+
+	closedInboxID := uuidToString(dbid.NewV7())
+	openInboxID := uuidToString(dbid.NewV7())
+	commentInboxID := uuidToString(dbid.NewV7())
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES
+		  ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'closed q', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true),
+		  ($7, $2, 'member', $3, 'agent_question', 'action_required', $4, 'open q', 'body', 'agent', $5, jsonb_build_object('comment_id', $8::text), true),
+		  ($9, $2, 'member', $3, 'new_comment', 'info', $4, 'comment', 'hello', 'agent', $5, '{}'::jsonb, true)
+	`, closedInboxID, testWorkspaceID, testUserID, f.issueID, f.agentID, closedQuestion.ID, openInboxID, openQuestion.ID, commentInboxID)
+
+	req := newRequest(http.MethodPost, "/api/inbox/"+commentInboxID+"/unarchive", nil)
+	testutil.Call(t, testHandler.UnarchiveInboxItem, withURLParam(req, "id", commentInboxID)).Want(http.StatusOK)
+
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND archived`, closedInboxID); n != 1 {
+		t.Fatal("unarchiving a sibling must keep a closed agent_question archived")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, openInboxID); n != 1 {
+		t.Fatal("unarchiving a sibling must still restore an open agent_question")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, commentInboxID); n != 1 {
+		t.Fatal("target notification must be restored")
+	}
+}
+
+// Directly targeting a closed agent_question via POST /api/inbox/{id}/unarchive
+// must keep that closed question archived while still restoring any eligible
+// sibling notifications on the issue (and return 200 with count=0 when it is
+// the only row).
+func TestUnarchiveClosedAgentQuestionDirectly(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	closedQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	openQuestion := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dismissQuestion(t, closedQuestion.ID).Want(http.StatusOK)
+
+	closedInboxID := uuidToString(dbid.NewV7())
+	openInboxID := uuidToString(dbid.NewV7())
+	commentInboxID := uuidToString(dbid.NewV7())
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details, archived)
+		VALUES
+		  ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'closed q', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text), true),
+		  ($7, $2, 'member', $3, 'agent_question', 'action_required', $4, 'open q', 'body', 'agent', $5, jsonb_build_object('comment_id', $8::text), true),
+		  ($9, $2, 'member', $3, 'new_comment', 'info', $4, 'comment', 'hello', 'agent', $5, '{}'::jsonb, true)
+	`, closedInboxID, testWorkspaceID, testUserID, f.issueID, f.agentID, closedQuestion.ID, openInboxID, openQuestion.ID, commentInboxID)
+
+	var resp inboxWriteResponse
+	req := newRequest(http.MethodPost, "/api/inbox/"+closedInboxID+"/unarchive", nil)
+	testutil.Call(t, testHandler.UnarchiveInboxItem, withURLParam(req, "id", closedInboxID)).Want(http.StatusOK).JSON(&resp)
+
+	if !resp.Archived {
+		t.Fatal("response item must remain archived for a closed agent_question")
+	}
+	if resp.Count != 2 {
+		t.Fatalf("count = %d, want 2 restored siblings", resp.Count)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND archived`, closedInboxID); n != 1 {
+		t.Fatal("direct unarchive must keep a closed agent_question archived")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, openInboxID); n != 1 {
+		t.Fatal("direct unarchive on a closed question must still restore an open agent_question sibling")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived`, commentInboxID); n != 1 {
+		t.Fatal("direct unarchive on a closed question must still restore a comment sibling")
+	}
+
+	// Repeating when no archived siblings remain returns 200 with count=0 and
+	// keeps the closed question archived.
+	var soleResp inboxWriteResponse
+	req2 := newRequest(http.MethodPost, "/api/inbox/"+closedInboxID+"/unarchive", nil)
+	testutil.Call(t, testHandler.UnarchiveInboxItem, withURLParam(req2, "id", closedInboxID)).Want(http.StatusOK).JSON(&soleResp)
+	if !soleResp.Archived || soleResp.Count != 0 {
+		t.Fatalf("sole closed question unarchive = (archived=%v, count=%d), want (true, 0)", soleResp.Archived, soleResp.Count)
+	}
+}
+
+// Answering a question must retire its agent_question inbox item before 201
+// returns so an immediate primary read (?fresh=1) observes it archived without
+// racing the async notification listener.
+func TestAnswerCommentQuestionArchivesQuestionInboxBeforeResponse(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+
+	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, actor_type, actor_id, details)
+		VALUES ($1, $2, 'member', $3, 'agent_question', 'action_required', $4, 'question', 'body', 'agent', $5, jsonb_build_object('comment_id', $6::text))
+	`, uuidToString(dbid.NewV7()), testWorkspaceID, testUserID, f.issueID, f.agentID, question.ID)
+
+	answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated)
+
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'agent_question' AND NOT archived`, f.issueID); n != 0 {
+		t.Fatalf("answered question reminder must be archived before 201 returns, %d still open", n)
+	}
+}

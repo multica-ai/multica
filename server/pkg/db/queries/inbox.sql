@@ -310,16 +310,47 @@ RETURNING *;
 -- old notification is not trimmed straight back into the archive. Only the
 -- restored row: its issue's older rows, restored by UnarchiveInboxByIssue,
 -- keep their rank so a busy issue does not outrank the whole inbox.
-UPDATE inbox_item SET archived = false, returned_at = now()
-WHERE id = $1
+--
+-- Shares the closed agent_question guard with UnarchiveInboxByIssue: restoring
+-- an answered, dismissed, or deleted question directly would falsely resurrect
+-- "Waiting for your answer". Returns pgx.ErrNoRows when skipped so the caller
+-- can still restore eligible sibling notifications on the issue.
+UPDATE inbox_item i SET archived = false, returned_at = now()
+WHERE i.id = $1
+  AND NOT (
+    i.type = 'agent_question'
+    AND i.issue_id IS NOT NULL
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = i.workspace_id
+        AND c.issue_id = i.issue_id
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 RETURNING *;
 
 -- name: UnarchiveInboxByIssue :execrows
 -- Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 -- archives every sibling for the same issue, so unarchiving must bring the
--- whole group back. Leaves `read` untouched for the same reason as above.
-UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true;
+-- whole group back, except agent_question rows whose question is already
+-- closed (answered, dismissed, or deleted) — reviving those would falsely
+-- show "Waiting for your answer" and pin the issue in Needs me.
+-- Leaves `read` untouched for the same reason as above.
+UPDATE inbox_item i SET archived = false
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = true
+  AND NOT (
+    i.type = 'agent_question'
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = $1
+        AND c.issue_id = $4
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  );
 
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL

@@ -394,7 +394,8 @@
       "fired": "보고함",
       "expired": "기한 도달",
       "cancelled": "취소됨",
-      "failed": "실행하지 못함"
+      "failed": "실행하지 못함",
+      "silent_dismissed": "조용히 종료됨"
     },
     "report": {
       "waiting": "보고 대기 중",

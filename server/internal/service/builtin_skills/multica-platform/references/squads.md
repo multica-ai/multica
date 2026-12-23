@@ -206,6 +206,12 @@ Each routed handoff is recorded as a `squad_handoff` activity on the issue
 (`kind` dispatch / member / human / leader, the target, `round` when above 1,
 and `reason` when a guard sent it back). These limits are fixed.
 
+When a `direct` squad is a guest (`@`-mentioned into an issue not assigned to
+it), a member's reply to the leader's delegation comment follows the same
+person rule: mentioning a person (and no agent) wakes nobody, and a reply that
+names no next owner goes back to the leader. The limits and the `squad_handoff`
+records do not apply there.
+
 ## Issue assignment behavior
 
 Issues can be assigned to squads with:

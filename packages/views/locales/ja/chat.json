@@ -394,7 +394,8 @@
       "fired": "報告済み",
       "expired": "期限切れ",
       "cancelled": "キャンセル済み",
-      "failed": "実行できませんでした"
+      "failed": "実行できませんでした",
+      "silent_dismissed": "サイレント終了"
     },
     "report": {
       "waiting": "報告待ち",

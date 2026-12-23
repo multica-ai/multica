@@ -1,4 +1,4 @@
-import type { InboxItem } from "../types";
+import type { InboxItem, InboxUnarchiveResult } from "../types";
 import { inboxRowTime } from "./snooze";
 
 function byNewest(a: InboxItem, b: InboxItem): number {
@@ -81,4 +81,13 @@ export function groupInboxItemsByIssue(
 export function sortInboxNewestFirst(items: InboxItem[]): InboxItem[] {
   const now = Date.now();
   return items.sort((a, b) => inboxRowTime(b, now) - inboxRowTime(a, now));
+}
+
+/**
+ * Whether a restore brought anything back. The server accepts one for an
+ * answered or dismissed question but keeps it archived; its issue's other
+ * notifications may still have returned.
+ */
+export function restoredFromArchive({ archived, count }: InboxUnarchiveResult): boolean {
+  return !(archived && count === 0);
 }

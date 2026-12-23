@@ -1779,14 +1779,15 @@ func (q *Queries) LockRuntimeRetirementAgents(ctx context.Context, runtimeID pgt
 
 const lockRuntimeRetirementSessions = `-- name: LockRuntimeRetirementSessions :exec
 SELECT cs.id FROM chat_session cs
-WHERE cs.runtime_id = $1 OR cs.agent_id IN (
+WHERE cs.runtime_id = $1 OR cs.agent_id = ANY(ARRAY(
     SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
-)
+))
 ORDER BY cs.id FOR UPDATE NOWAIT
 `
 
 // Direct chat may hold a session before it locks its agent. Teardown deletes
 // system-agent sessions and the runtime FK detaches other sessions.
+// ANY(ARRAY(...)) for the reason given on LockRuntimeRetirementTasks.
 func (q *Queries) LockRuntimeRetirementSessions(ctx context.Context, runtimeID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockRuntimeRetirementSessions, runtimeID)
 	return err
@@ -1796,9 +1797,9 @@ const lockRuntimeRetirementTasks = `-- name: LockRuntimeRetirementTasks :one
 WITH locked_tasks AS (
     SELECT (t.runtime_id IS DISTINCT FROM $1 AND t.completed_at IS NULL) AS pending_elsewhere
     FROM agent_task_queue t
-    WHERE t.runtime_id = $1 OR t.agent_id IN (
+    WHERE t.runtime_id = $1 OR t.agent_id = ANY(ARRAY(
         SELECT a.id FROM agent a WHERE a.runtime_id = $1 AND a.kind = 'system'
-    )
+    ))
     ORDER BY t.id FOR UPDATE NOWAIT
 )
 SELECT count(*) FILTER (WHERE pending_elsewhere)
@@ -1808,6 +1809,8 @@ FROM locked_tasks
 // Teardown detaches the target's history and deletes its system agents.
 // An unfinished run pinned elsewhere could cascade through its system agent
 // without appearing in GC's runtime-or-user-agent drain count.
+// The agents are an array on purpose: an IN (subquery) under OR cannot become
+// an index condition, so it read all of agent_task_queue (MUL-12029).
 func (q *Queries) LockRuntimeRetirementTasks(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, lockRuntimeRetirementTasks, runtimeID)
 	var count int64

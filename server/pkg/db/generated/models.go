@@ -349,6 +349,7 @@ type Autopilot struct {
 	ProjectID           pgtype.UUID        `json:"project_id"`
 	PauseReason         pgtype.Text        `json:"pause_reason"`
 	TargetChatSessionID pgtype.UUID        `json:"target_chat_session_id"`
+	QuietHours          []byte             `json:"quiet_hours"`
 }
 
 type AutopilotCollaborator struct {
@@ -1396,6 +1397,16 @@ type IssueNotifySweepState struct {
 	AfterPendingSince pgtype.Timestamptz `json:"after_pending_since"`
 	AfterIssueID      pgtype.UUID        `json:"after_issue_id"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+type IssuePendingReport struct {
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	CommentID     pgtype.UUID        `json:"comment_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RequestTaskID pgtype.UUID        `json:"request_task_id"`
+	OwedByTaskID  pgtype.UUID        `json:"owed_by_task_id"`
+	ReplyPosted   bool               `json:"reply_posted"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type IssuePrAutomation struct {

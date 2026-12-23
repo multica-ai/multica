@@ -56,6 +56,7 @@
       "days": "{{count}} j"
     },
     "archived_title": "Archivées",
+    "waiting_title": "En attente",
     "snoozed_title": "Reportés",
     "archived_empty": "Aucune notification archivée",
     "unarchive_tooltip": "Désarchiver",
@@ -201,6 +202,7 @@
     "unarchive_failed": "Échec du désarchivage",
     "archived_load_failed": "Échec du chargement des notifications archivées",
     "load_failed": "Échec du chargement des notifications",
+    "waiting_load_failed": "Échec du chargement des tâches en attente",
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
@@ -232,6 +234,11 @@
     "subtree_one": "Cette tâche et sa {{count}} sous-tâche",
     "subtree_other": "Cette tâche et ses {{count}} sous-tâches",
     "subtree_unknown": "Cette tâche et ses sous-tâches"
+  },
+  "waiting": {
+    "resumes_at": "Reprend {{time}}",
+    "view_empty": "Rien en attente",
+    "view_empty_description": "Quand un agent attend la fusion d'une PR, la fin de la CI ou une heure précise, la tâche patiente ici."
   },
   "snooze": {
     "action": "Reporter",

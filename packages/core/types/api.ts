@@ -254,7 +254,6 @@ export interface ListIssuesParams {
    *  "true"/"false" for checkbox; a plain string is exact equality, an
    *  operator object narrows it). OR within a definition, AND across. */
   properties?: Record<string, PropertyFilterValue[]>;
-  open_only?: boolean;
   /**
    * Restrict the result to issues with at least one of `start_date` /
    * `due_date` set. Used by the Project Gantt view so it doesn't have to
