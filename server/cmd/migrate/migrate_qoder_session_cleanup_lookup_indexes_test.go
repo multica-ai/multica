@@ -54,6 +54,9 @@ func TestQoderSessionCleanupLookupIndexesMigrationAndPlans(t *testing.T) {
 		            ELSE (ARRAY['queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'])[i / 10 % 5 + 1] END,
 		       CASE WHEN i % 50 <> 0 THEN 'sess-' || i END
 		FROM generate_series(1, 40000) AS i`,
+		// session_id has no length limit. This one does not fit in a btree entry.
+		`INSERT INTO agent_task_queue (agent_id, status, session_id)
+		SELECT md5('agent-1')::uuid, 'running', ` + longSessionID("before"),
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("fixture: %v\n%s", err, statement)
@@ -88,23 +91,48 @@ func TestQoderSessionCleanupLookupIndexesMigrationAndPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	activeQuery := readNamedQuery(t, "qoder_session_cleanup.sql", "QoderSessionHasActiveTask :one")
+	// A long session id survives the index build, can still be recorded on a
+	// live task afterwards, and is found by the check.
+	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET session_id = `+longSessionID("after")+`
+		WHERE id = (SELECT id FROM agent_task_queue WHERE status = 'dispatched' LIMIT 1)`); err != nil {
+		t.Fatalf("record a long session id on a live task: %v", err)
+	}
+	for session, want := range map[string]bool{
+		"'sess-20'":             true,
+		"'sess-21'":             false, // completed
+		longSessionID("before"): true,
+		longSessionID("after"):  true,
+		// The index holds only the start of an id; the check compares all of it.
+		longSessionID("before") + " || 'x'": false,
+	} {
+		var active bool
+		if err := pool.QueryRow(ctx, strings.ReplaceAll(activeQuery, "$1", session)).Scan(&active); err != nil {
+			t.Fatalf("check session %s: %v", session, err)
+		}
+		if active != want {
+			t.Errorf("session %s active = %v, want %v", session, active, want)
+		}
+	}
+
 	// Workspace deletion runs this statement inline (deleteWorkspaceDataTimed).
 	const deleteQuery = `DELETE FROM qoder_session_cleanup WHERE workspace_id=$1`
 	resumeQuery := readNamedQuery(t, "qoder_session_cleanup.sql", "ResumeQoderSessionCleanup :exec")
-	activeQuery := readNamedQuery(t, "qoder_session_cleanup.sql", "QoderSessionHasActiveTask :one")
-	for _, statement := range []struct{ name, query, value, index, cond string }{
-		{"workspace delete", deleteQuery, "md5('ws-7')::uuid", workspaceIndex, "Index Cond: (workspace_id = "},
-		{"connection save", resumeQuery, "md5('ws-7')::uuid", workspaceIndex, "(last_error_code = ANY ("},
-		{"active session check", activeQuery, "'sess-20'", sessionIndex, "Index Cond: (session_id = "},
+	for _, statement := range []struct{ name, query, value, index, cond, filter string }{
+		{"workspace delete", deleteQuery, "md5('ws-7')::uuid", workspaceIndex, "Index Cond: (workspace_id = ", ""},
+		{"connection save", resumeQuery, "md5('ws-7')::uuid", workspaceIndex, "(last_error_code = ANY (", ""},
+		{"active session check", activeQuery, "'sess-20'", sessionIndex, `Index Cond: ("left"(session_id, 256) = `, "Filter: (session_id = "},
 	} {
 		for kind, plan := range map[string]string{
 			"bound":   explainPlan(t, ctx, pool, strings.ReplaceAll(statement.query, "$1", statement.value)),
 			"generic": explainGeneric(t, ctx, pool, statement.query),
 		} {
-			// The key must be an index condition: a filter would still read
-			// the other workspaces' rows.
+			// The key must be an index condition: a filter alone would still
+			// read the other workspaces' rows. The session check also filters
+			// the rows its prefix matched by the full id.
+			otherFilter := strings.Contains(strings.ReplaceAll(plan, statement.filter, ""), "Filter:")
 			if !strings.Contains(plan, statement.index) || !strings.Contains(plan, statement.cond) ||
-				strings.Contains(plan, "Filter:") || strings.Contains(plan, "Seq Scan") {
+				otherFilter || strings.Contains(plan, "Seq Scan") {
 				t.Errorf("%s (%s plan) must reach its rows through %s:\n%s", statement.name, kind, statement.index, plan)
 			}
 		}
@@ -119,4 +147,10 @@ func TestQoderSessionCleanupLookupIndexesMigrationAndPlans(t *testing.T) {
 	for _, index := range indexes {
 		assertIndexValidity(t, pool, schema, index, true)
 	}
+}
+
+// longSessionID is an SQL expression for a 3,200-byte text that compression
+// cannot bring under the btree entry limit.
+func longSessionID(seed string) string {
+	return `(SELECT string_agg(md5('` + seed + `-' || n), '' ORDER BY n) FROM generate_series(1, 100) AS n)`
 }
