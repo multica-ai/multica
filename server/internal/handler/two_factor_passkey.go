@@ -422,6 +422,9 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, errPasskeyAlreadyRegistered):
 		writeErrorCode(w, http.StatusConflict, passkeyAlreadyRegisteredCode, "this passkey is already registered")
 		return
+	case errors.Is(err, errTwoFactorSetupChanged):
+		writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
+		return
 	case err != nil:
 		slog.Warn("two-step verification: store passkey failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to add the passkey")
@@ -454,6 +457,10 @@ func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credenti
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
+	turnedOn, err := takeTwoFactor(ctx, qtx, userID)
+	if err != nil {
+		return db.UserPasskey{}, nil, err
+	}
 	rpID := h.Passkeys.Config.RPID
 	existing, err := qtx.ListUserPasskeys(ctx, db.ListUserPasskeysParams{UserID: userID, RpID: rpID})
 	if err != nil {
@@ -475,7 +482,7 @@ func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credenti
 	if err != nil {
 		return db.UserPasskey{}, nil, err
 	}
-	codes, err := turnOnTwoFactor(ctx, qtx, userID)
+	codes, err := firstRecoveryCodes(ctx, qtx, userID, turnedOn)
 	if err != nil {
 		return db.UserPasskey{}, nil, err
 	}
@@ -620,7 +627,8 @@ func (h *Handler) acceptPasskey(ctx context.Context, userID pgtype.UUID, scope p
 
 // recordPasskeyUse is the last check on an answer the library accepted, and
 // stores what the answer changed: the signature counter and when the passkey
-// was last used. It returns false when the answer is refused after all.
+// was last used. It returns false when the answer is refused after all: the
+// counter went backwards, or the passkey is no longer the account's.
 func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, passkeys []storedPasskey, credential *webauthn.Credential) (bool, error) {
 	if credential.Authenticator.CloneWarning {
 		// The signature counter went backwards: two devices may be using a
@@ -637,12 +645,17 @@ func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, pass
 		if err != nil {
 			return false, err
 		}
-		if _, err := h.Queries.RecordUserPasskeyUse(ctx, db.RecordUserPasskeyUseParams{
+		recorded, err := h.Queries.RecordUserPasskeyUse(ctx, db.RecordUserPasskeyUseParams{
 			Credential: raw, ID: passkey.row.ID, UserID: userID,
-		}); err != nil {
+		})
+		if err != nil {
 			return false, err
 		}
-		return true, nil
+		// The passkey was read before its answer was checked. If it has been
+		// removed since, or two-step verification was turned off or reset,
+		// there is no row left to record the use on and the answer counts
+		// for nothing.
+		return recorded == 1, nil
 	}
 	return false, nil
 }
@@ -852,8 +865,10 @@ func (h *Handler) RenamePasskey(w http.ResponseWriter, r *http.Request) {
 
 // RemovePasskey — POST /api/me/two-factor/passkeys/{id}/remove
 //
-// Removes one passkey. The last method cannot be removed this way: that is
-// turning two-step verification off, which also clears the recovery codes.
+// Removes one passkey. The last method that works cannot be removed this way:
+// that is turning two-step verification off, which also clears the recovery
+// codes. An authenticator app this server cannot check codes for does not
+// count as one that works.
 func (h *Handler) RemovePasskey(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
@@ -893,7 +908,7 @@ func (h *Handler) RemovePasskey(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !found:
 			return errTwoFactorMethodGone
-		case len(methods.passkeys) == 1 && !methods.totp:
+		case len(methods.passkeys) == 1 && !methods.totpUsable:
 			return errTwoFactorLastMethod
 		}
 		return nil

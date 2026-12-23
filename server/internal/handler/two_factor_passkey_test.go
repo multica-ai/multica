@@ -822,6 +822,61 @@ func TestPasskeysWithoutTheAuthenticatorKey(t *testing.T) {
 	signInWithPasskey(t, email, passkey).Want(http.StatusOK)
 }
 
+// An authenticator app whose codes this server cannot check stays on the
+// account and in its settings, but it is not a way to pass the second step:
+// sign-in does not offer it, and it does not let the account's last passkey
+// be removed.
+func TestAuthenticatorAppThatCannotBeCheckedIsNotAMethod(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	passkey, registered := enrollPasskey(t, userID, email)
+	var setup TOTPSetupResponse
+	testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+		passkeyProof(t, userID, passkey))).Want(http.StatusOK).JSON(&setup)
+	testutil.Call(t, testHandler.ConfirmTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/confirm",
+		map[string]string{"code": currentTOTP(t, setup.Secret)})).Want(http.StatusOK)
+
+	removePasskey := func(proof any) *testutil.Response {
+		t.Helper()
+		id := registered.Passkey.ID
+		return testutil.Call(t, testHandler.RemovePasskey, testutil.WithURLParams(
+			sessionRequest(userID, http.MethodPost, "/api/me/two-factor/passkeys/"+id+"/remove", proof), "id", id))
+	}
+
+	// The key that seals authenticator secrets goes missing. enableTwoFactor
+	// puts back what was there before the test.
+	testHandler.TwoFactorSecretBox = nil
+
+	status := twoFactorStatusOf(t, userID)
+	if !status.Enabled || !status.TOTPEnabled || status.TOTPAvailable || len(status.Passkeys) != 1 {
+		t.Fatalf("status = %+v, want the authenticator app still set up and reported as unavailable", status)
+	}
+	if methods := signInMethodsOf(t, email); !slices.Equal(methods, []string{twoFactorMethodPasskey, twoFactorMethodRecoveryCode}) {
+		t.Fatalf("methods offered = %v, want no authenticator app", methods)
+	}
+	// The passkey is the only method that works, so it stays.
+	wantTwoFactorError(t, removePasskey(passkeyProof(t, userID, passkey)), http.StatusConflict, twoFactorLastMethodCode)
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_passkey WHERE user_id = $1`, userID); n != 1 {
+		t.Fatalf("passkeys left = %d, want the one that was refused removal", n)
+	}
+	signInWithPasskey(t, email, passkey).Want(http.StatusOK)
+
+	// A code is not a way to confirm a change either.
+	wantTwoFactorError(t, removePasskey(map[string]string{"method": twoFactorMethodTOTP, "code": currentTOTP(t, setup.Secret)}),
+		http.StatusConflict, twoFactorLastMethodCode)
+	wantTwoFactorError(t, testutil.Call(t, testHandler.RegenerateRecoveryCodes, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/recovery-codes",
+		map[string]string{"method": twoFactorMethodTOTP, "code": currentTOTP(t, setup.Secret)})), http.StatusForbidden, twoFactorNotAvailableCode)
+
+	// The app that cannot be used can still be taken off the account.
+	testutil.Call(t, testHandler.RemoveTOTP, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/remove",
+		passkeyProof(t, userID, passkey))).Want(http.StatusOK).JSON(&status)
+	if status.TOTPEnabled || len(status.Passkeys) != 1 || !status.Enabled {
+		t.Fatalf("status after removing the authenticator app = %+v", status)
+	}
+}
+
 func TestPasskeyLimitAndRename(t *testing.T) {
 	enableTwoFactor(t)
 	enablePasskeys(t)

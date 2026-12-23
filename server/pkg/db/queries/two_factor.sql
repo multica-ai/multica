@@ -13,8 +13,11 @@ VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
 
 -- name: LockUserTwoFactor :one
--- Serializes changes to an account's methods, so two removals cannot each see
--- the other's method as the one that remains.
+-- Serializes changes to what an account can pass the second step with:
+-- adding or removing a method, replacing the recovery codes, turning it off.
+-- Each takes this row first, so two removals cannot each see the other's
+-- method as the one that remains and two replacements cannot each leave a
+-- set of recovery codes.
 SELECT * FROM user_two_factor
 WHERE user_id = $1
 FOR UPDATE;

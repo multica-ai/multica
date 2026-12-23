@@ -369,6 +369,56 @@ func TestTwoFactorRecoveryCodeSignsInOnce(t *testing.T) {
 		http.StatusBadRequest, twoFactorInvalidCode)
 }
 
+// A recovery code is spent the moment it is accepted, so that is when the
+// account's owner hears about it: also when the change it was offered for is
+// abandoned or does not go through.
+func TestRecoveryCodeSpentInSettingsIsReported(t *testing.T) {
+	enableTwoFactor(t)
+	enablePasskeys(t)
+	outbox := captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	_, codes := enrollTwoFactor(t, outbox, userID)
+	subjectsSince := func(from int) []string {
+		outbox.mu.Lock()
+		defer outbox.mu.Unlock()
+		subjects := make([]string, 0, len(outbox.sent)-from)
+		for _, msg := range outbox.sent[from:] {
+			subjects = append(subjects, msg.Subject)
+		}
+		return subjects
+	}
+	sent := func() int { return len(subjectsSince(0)) }
+	const used = "A recovery code was used on your Multica account"
+
+	// Starting to add a passkey, and never finishing.
+	before := sent()
+	beginPasskeyRegistration(t, userID, recoveryCodeProof(codes[0])).Want(http.StatusOK)
+	if got := subjectsSince(before); !slices.Equal(got, []string{used}) {
+		t.Fatalf("notices after an abandoned setup = %v, want the recovery code notice", got)
+	}
+	if notice := outbox.last(t); notice.To != email || !strings.Contains(notice.HTML, "You have 9 recovery codes left.") {
+		t.Fatalf("recovery code notice = to %q, want it to report 9 codes left", notice.To)
+	}
+	if status := twoFactorStatusOf(t, userID); status.RecoveryCodesRemaining != auth.RecoveryCodeCount-1 {
+		t.Fatalf("recovery codes remaining = %d, want %d", status.RecoveryCodesRemaining, auth.RecoveryCodeCount-1)
+	}
+
+	// A change that goes through reports both the code and the change.
+	before = sent()
+	testutil.Call(t, testHandler.RegenerateRecoveryCodes,
+		sessionRequest(userID, http.MethodPost, "/api/me/two-factor/recovery-codes", recoveryCodeProof(codes[1]))).Want(http.StatusOK)
+	if got := subjectsSince(before); !slices.Equal(got, []string{used, "Your Multica recovery codes were replaced"}) {
+		t.Fatalf("notices after regenerating with a recovery code = %v", got)
+	}
+
+	// A code that is not accepted spends nothing and reports nothing.
+	before = sent()
+	wantTwoFactorError(t, beginPasskeyRegistration(t, userID, recoveryCodeProof(codes[0])), http.StatusBadRequest, twoFactorInvalidCode)
+	if got := subjectsSince(before); len(got) != 0 {
+		t.Fatalf("notices after a refused recovery code = %v, want none", got)
+	}
+}
+
 func TestTwoFactorChallengeLimits(t *testing.T) {
 	enableTwoFactor(t)
 	outbox := captureAccountEmails(t)
@@ -508,11 +558,21 @@ func TestTwoFactorWithoutSecretKey(t *testing.T) {
 		map[string]string{"email_code": "123456"})), http.StatusForbidden, twoFactorNotAvailableCode)
 
 	// An account that has it on keeps its settings, so a recovery code can
-	// still turn it off; only the authenticator app is reported as gone.
+	// still turn it off. Its authenticator app is still shown as set up, and
+	// reported as something this server cannot check.
 	if status := twoFactorStatusOf(t, userID); !status.Available || !status.Enabled || status.TOTPAvailable || !status.TOTPEnabled {
 		t.Fatalf("status of an enrolled account without a key = %+v, want on with the authenticator app unavailable", status)
 	}
-	completeSignIn(t, startSignIn(t, email), twoFactorMethodTOTP, "123456").Want(http.StatusInternalServerError)
+	// Signing in offers only what works, and a code sent anyway is turned
+	// away as unavailable: it is not a wrong code and does not count as one.
+	if methods := signInMethodsOf(t, email); !slices.Equal(methods, []string{twoFactorMethodRecoveryCode}) {
+		t.Fatalf("methods offered without a key = %v, want only a recovery code", methods)
+	}
+	wantTwoFactorError(t, completeSignIn(t, startSignIn(t, email), twoFactorMethodTOTP, "123456"),
+		http.StatusForbidden, twoFactorNotAvailableCode)
+	if n := dbfx.Count(t, `SELECT consecutive_failures FROM user_two_factor WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("failed attempts counted = %d, want none for a code nothing could check", n)
+	}
 	completeSignIn(t, startSignIn(t, email), twoFactorMethodRecoveryCode, recoveryCodes[0]).Want(http.StatusOK)
 }
 
@@ -702,11 +762,20 @@ func TestTwoFactorRemoveReportsWhetherItWasOn(t *testing.T) {
 	enableTwoFactor(t)
 	outbox := captureAccountEmails(t)
 	ctx := context.Background()
-	userID, _ := newTwoFactorUser(t)
+	userID, email := newTwoFactorUser(t)
 
+	// With it off, all there can be is a setup that was started.
+	testutil.Call(t, testHandler.SendTwoFactorEmailCode, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/email-code", nil)).
+		Want(http.StatusOK)
+	testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+		map[string]string{"email_code": outbox.last(t).Code})).Want(http.StatusOK)
 	if wasOn, err := twofactor.Remove(ctx, testHandler.Queries, parseUUID(userID)); err != nil || wasOn {
 		t.Fatalf("Remove on an account without it = %v, %v; want false", wasOn, err)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_totp WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("authenticator setups left after Remove = %d", n)
+	}
+	dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = $1`, email)
 	enrollTwoFactor(t, outbox, userID)
 	if wasOn, err := twofactor.Remove(ctx, testHandler.Queries, parseUUID(userID)); err != nil || !wasOn {
 		t.Fatalf("Remove on an enrolled account = %v, %v; want true", wasOn, err)

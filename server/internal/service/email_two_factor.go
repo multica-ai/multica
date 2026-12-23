@@ -140,7 +140,7 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "A recovery code was used on your Multica account",
 			title:   "A recovery code was used",
-			body:    "A recovery code was used as the second step for %s. Each recovery code works once.",
+			body:    "A recovery code for %s was used, to sign in or to confirm a change to two-step verification. Each recovery code works once.",
 		},
 		TwoFactorPasskeyAdded: {
 			subject: "A passkey was added to your Multica account",
@@ -203,7 +203,7 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "你的 Multica 账号使用了一个恢复码",
 			title:   "有一个恢复码被使用",
-			body:    "%s 在登录的第二步使用了一个恢复码。每个恢复码只能使用一次。",
+			body:    "%s 的一个恢复码已被使用，用于登录或确认对两步验证的更改。每个恢复码只能使用一次。",
 		},
 		TwoFactorPasskeyAdded: {
 			subject: "你的 Multica 账号添加了一个通行密钥",
@@ -265,7 +265,7 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 		TwoFactorRecoveryCodeUsed: {
 			subject: "你的 Multica 帳號使用了一個復原碼",
 			title:   "有一個復原碼被使用",
-			body:    "%s 在登入的第二步使用了一個復原碼。每個復原碼只能使用一次。",
+			body:    "%s 的一個復原碼已被使用，用於登入或確認對兩步驟驗證的變更。每個復原碼只能使用一次。",
 		},
 		TwoFactorPasskeyAdded: {
 			subject: "你的 Multica 帳號新增了一個通行密鑰",

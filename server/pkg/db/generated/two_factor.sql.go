@@ -520,8 +520,11 @@ WHERE user_id = $1
 FOR UPDATE
 `
 
-// Serializes changes to an account's methods, so two removals cannot each see
-// the other's method as the one that remains.
+// Serializes changes to what an account can pass the second step with:
+// adding or removing a method, replacing the recovery codes, turning it off.
+// Each takes this row first, so two removals cannot each see the other's
+// method as the one that remains and two replacements cannot each leave a
+// set of recovery codes.
 func (q *Queries) LockUserTwoFactor(ctx context.Context, userID pgtype.UUID) (UserTwoFactor, error) {
 	row := q.db.QueryRow(ctx, lockUserTwoFactor, userID)
 	var i UserTwoFactor
