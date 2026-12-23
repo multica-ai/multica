@@ -405,6 +405,7 @@
     "hide_section": "隐藏\"{{section}}\"分组",
     "hide_entry": "从侧栏隐藏\"{{name}}\"",
     "toggle_item_visibility": "切换\"{{name}}\"显示状态",
-    "drag_section_handle": "拖拽调整\"{{section}}\"顺序"
+    "drag_section_handle": "拖拽调整\"{{section}}\"顺序",
+    "save_failed": "保存布局更改失败"
   }
 }

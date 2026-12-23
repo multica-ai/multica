@@ -42,5 +42,6 @@ export { useDashboardGuard } from "./use-dashboard-guard";
 export { AppShellCanvasSkeleton, AppShellSkeleton } from "./workspace-loader";
 export { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 export { GlobalShortcuts } from "./global-shortcuts";
+export { PreferenceSaveFailureToast } from "./preference-save-failure-toast";
 export { NewIssueButton, SearchButton, openCreateIssueForPath } from "./global-actions";
 export { NavigationProgress } from "./navigation-progress";

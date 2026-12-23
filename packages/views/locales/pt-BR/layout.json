@@ -417,6 +417,7 @@
     "hide_section": "Ocultar seção {{section}}",
     "hide_entry": "Ocultar {{name}} da barra lateral",
     "toggle_item_visibility": "Alternar {{name}}",
-    "drag_section_handle": "Reordenar {{section}}"
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "Não foi possível salvar a alteração do layout"
   }
 }

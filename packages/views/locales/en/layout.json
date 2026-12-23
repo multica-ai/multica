@@ -417,6 +417,7 @@
     "hide_section": "Hide {{section}} section",
     "hide_entry": "Hide {{name}} from sidebar",
     "toggle_item_visibility": "Toggle {{name}}",
-    "drag_section_handle": "Reorder {{section}}"
+    "drag_section_handle": "Reorder {{section}}",
+    "save_failed": "Couldn't save the layout change"
   }
 }

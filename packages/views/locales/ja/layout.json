@@ -405,6 +405,7 @@
     "hide_section": "「{{section}}」セクションを隠す",
     "hide_entry": "サイドバーから「{{name}}」を隠す",
     "toggle_item_visibility": "{{name}}の表示を切り替え",
-    "drag_section_handle": "{{section}}を並べ替え"
+    "drag_section_handle": "{{section}}を並べ替え",
+    "save_failed": "レイアウトの変更を保存できませんでした"
   }
 }

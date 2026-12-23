@@ -405,6 +405,7 @@
     "hide_section": "隱藏「{{section}}」分組",
     "hide_entry": "從側欄隱藏「{{name}}」",
     "toggle_item_visibility": "切換「{{name}}」顯示狀態",
-    "drag_section_handle": "拖曳調整「{{section}}」順序"
+    "drag_section_handle": "拖曳調整「{{section}}」順序",
+    "save_failed": "儲存版面變更失敗"
   }
 }

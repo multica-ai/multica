@@ -59,6 +59,8 @@ const queryClient = vi.hoisted(() => {
   };
 });
 vi.mock("@tanstack/react-query", () => ({
+  // A preference save compares the old and new documents with it.
+  hashKey: (key: unknown) => JSON.stringify(key),
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
   useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => undefined) }),

@@ -417,6 +417,7 @@
     "hide_section": "Ocultar sección {{section}}",
     "hide_entry": "Ocultar {{name}} de la barra lateral",
     "toggle_item_visibility": "Mostrar u ocultar {{name}}",
-    "drag_section_handle": "Reordenar {{section}}"
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "No se ha podido guardar el cambio de diseño"
   }
 }

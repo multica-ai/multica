@@ -111,6 +111,7 @@ vi.mock("@multica/views/layout", () => ({
   GlobalShortcuts: () => null,
   KeptRowsRelease: () => null,
   NavigationProgress: () => null,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
   V1DocsTreeColumn: () => null,

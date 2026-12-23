@@ -214,3 +214,49 @@ func TestSidebarProjectsPreferenceIsItsOwnDocument(t *testing.T) {
 		t.Fatalf("another member must not inherit my v1_sidebar settings, got %s", got.Prefs)
 	}
 }
+
+func TestIssueViewPreferenceMergesOnlyChangedKeys(t *testing.T) {
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(),
+			`DELETE FROM issue_view_preference WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	put := func(prefs map[string]any, changed []string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		testHandler.PutIssueViewPreference(w, newRequest("PUT", "/api/issue-view-preferences", map[string]any{
+			"scope_type":   "v1_sidebar",
+			"prefs":        prefs,
+			"changed_keys": changed,
+		}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("put: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var got IssueViewPreferenceResponse
+		json.NewDecoder(w.Body).Decode(&got)
+		var doc map[string]any
+		json.Unmarshal(got.Prefs, &doc)
+		return doc
+	}
+
+	// The first write has nothing to merge with, so all of it is stored.
+	doc := put(map[string]any{"showDocs": false, "issuesCollapsed": false, "projectOrder": []string{"p1"}}, []string{"showDocs"})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != false || doc["projectOrder"] == nil {
+		t.Fatalf("first write must store the whole document, got %v", doc)
+	}
+	// Another tab, still on the document from before that write.
+	doc = put(map[string]any{"showDocs": true, "issuesCollapsed": true, "projectOrder": []string{"p1"}}, []string{"issuesCollapsed"})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != true {
+		t.Fatalf("expected both tabs' changes, got %v", doc)
+	}
+	// A changed key that the new document leaves out is removed.
+	doc = put(map[string]any{"showDocs": true}, []string{"projectOrder"})
+	if _, ok := doc["projectOrder"]; ok || doc["showDocs"] != false {
+		t.Fatalf("expected only projectOrder to go, got %v", doc)
+	}
+	// No changed keys: nothing moves.
+	doc = put(map[string]any{"showDocs": true}, []string{})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != true {
+		t.Fatalf("expected an unchanged document, got %v", doc)
+	}
+}
