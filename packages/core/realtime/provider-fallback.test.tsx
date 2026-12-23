@@ -10,6 +10,7 @@ import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { issueKeys } from "../issues/queries";
 import { workspaceWorkingAgentsKeys } from "../agents/queries";
 import { inboxKeys } from "../inbox/queries";
+import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
   DISCONNECTED_WORKSPACE_REFRESH_MS,
@@ -38,9 +39,10 @@ vi.mock("../permissions/use-current-member", () => ({
   useIsGuest: () => false,
 }));
 
-vi.mock("../search-index/hooks", () => ({
-  useLocalSearchIndexSync: () => {},
-}));
+const searchIndex = vi.hoisted(() => ({ attach: vi.fn(), detach: vi.fn(), prune: vi.fn(), poke: vi.fn() }));
+vi.mock("../search-index/instance", () => ({ getLocalSearchIndex: () => searchIndex }));
+
+const listWorkspaces = vi.fn();
 
 const WS_ID = "ws-fallback-1";
 const WS_SLUG = "acme-fallback";
@@ -75,6 +77,9 @@ describe("WSProvider disconnected workspace fallback polling", () => {
       value: "visible",
     });
     setCurrentWorkspace(WS_SLUG, WS_ID);
+    searchIndex.attach.mockClear();
+    listWorkspaces.mockReset().mockResolvedValue([{ id: WS_ID, slug: WS_SLUG, issue_prefix: "LRO" }]);
+    setApiInstance({ listWorkspaces } as unknown as ApiClient);
   });
 
   afterEach(() => {
@@ -139,6 +144,10 @@ describe("WSProvider disconnected workspace fallback polling", () => {
     expect(workingFn).toHaveBeenCalledTimes(1);
     expect(inboxFn).toHaveBeenCalledTimes(1);
     expect(erroredFn).toHaveBeenCalledTimes(1);
+    expect(searchIndex.attach).toHaveBeenLastCalledWith(expect.objectContaining({ issuePrefix: "LRO" }));
+
+    // Another admin changes the issue prefix; no event can reach this tab.
+    listWorkspaces.mockResolvedValue([{ id: WS_ID, slug: WS_SLUG, issue_prefix: "AIWORK" }]);
 
     // Socket never opens -> fallback poller refreshes after DISCONNECTED_WORKSPACE_REFRESH_MS
     await act(async () => {
@@ -147,6 +156,13 @@ describe("WSProvider disconnected workspace fallback polling", () => {
     expect(issuesFn).toHaveBeenCalledTimes(2);
     expect(workingFn).toHaveBeenCalledTimes(2);
     expect(inboxFn).toHaveBeenCalledTimes(2);
+    expect(listWorkspaces).toHaveBeenCalledTimes(2);
+    // Local search names issues with the new prefix without a reconnect.
+    // React Query notifies observers on a timer of its own after the refetch.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(searchIndex.attach).toHaveBeenLastCalledWith(expect.objectContaining({ issuePrefix: "AIWORK" }));
     // Errored queries are never looped.
     expect(erroredFn).toHaveBeenCalledTimes(1);
 

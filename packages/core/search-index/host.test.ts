@@ -380,6 +380,16 @@ describe("SearchIndexHost", () => {
     tab.send({ type: "get-issue", id: 2, issueId: "issue-42" });
     await settle();
     expect(tab.last("issue-result")?.issue).toMatchObject({ ...renamed, blocked_by: [{ identifier: "AIWORK-1" }] });
+
+    // An issue written after the change arrives with the new prefix and keeps it.
+    server.apply({ kind: "issue", record: { ...issueRecord(43, "Renumbered later"), identifier: "AIWORK-43" } });
+    tab.send({ type: "poke" });
+    await settle();
+    const both = await search("issues", "renumbered");
+    expect(both && "issues" in both ? both.issues.map((i) => i.identifier).sort() : null).toEqual([
+      "AIWORK-42",
+      "AIWORK-43",
+    ]);
   });
 
   it("keeps stored identifiers when the tab does not know the prefix", async () => {
