@@ -188,11 +188,10 @@
     "agent_online": "En ligne",
     "agent_offline": "Hors ligne",
     "choose_lead_agent_title": "Choisir un Lead Agent",
-    "lead_agent_required": "Requis",
-    "lead_chat_private_note": "La discussion vous est privée",
     "create_agent_cta": "Créer un agent",
-    "choose_lead_agent_placeholder": "Choisir un Lead Agent...",
-    "lead_agent_offline_hint": "Hors ligne. Vous pouvez laisser un message."
+    "choose_lead_agent_placeholder": "Plus tard",
+    "lead_agent_offline_hint": "Hors ligne. Vous pouvez laisser un message.",
+    "lead_agent_optional": "Facultatif"
   },
   "create_issue": {
     "sr_dialog": "Nouvelle tâche",

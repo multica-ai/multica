@@ -379,7 +379,6 @@ describe("CreateProjectModal workbench flow", () => {
     expect(mocks.createProject).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Workbench Launch",
-        lead_agent_id: "agent-1",
         workflow_id: "wf-custom",
       }),
     );
@@ -447,9 +446,9 @@ describe("CreateProjectModal workbench flow", () => {
 
     // Multi-agent workspaces require an intentional pick.
     expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
-      "Choose a Lead Agent",
+      "Not now",
     );
-    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
     expect(screen.queryByTestId("create-project-lead-agent-popover")).toBeNull();
 
     // Open inline dropdown: form inputs stay visible (no secondary page).
@@ -484,13 +483,13 @@ describe("CreateProjectModal workbench flow", () => {
     );
   });
 
-  it("auto-preselects the sole active agent even if a stale archived agent id was in draft", async () => {
+  it("keeps the lead optional even for a stale draft with one active agent", async () => {
     const user = userEvent.setup();
     useProjectDraftStore.getState().setDraft({ leadAgentId: "archived-agent-id" });
     renderModal({ agents: [AGENT_1] });
 
     expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
-      "Alpha Lead",
+      "Not now",
     );
     await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
     expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();

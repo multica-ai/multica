@@ -163,11 +163,10 @@
     "agent_online": "En línea",
     "agent_offline": "Sin conexión",
     "choose_lead_agent_title": "Elegir Lead Agent",
-    "lead_agent_required": "Obligatorio",
-    "lead_chat_private_note": "El chat es privado para ti",
     "create_agent_cta": "Crear agente",
-    "choose_lead_agent_placeholder": "Elegir un Lead Agent...",
-    "lead_agent_offline_hint": "Sin conexión. Puedes dejar un mensaje."
+    "choose_lead_agent_placeholder": "Ahora no",
+    "lead_agent_offline_hint": "Sin conexión. Puedes dejar un mensaje.",
+    "lead_agent_optional": "Opcional"
   },
   "create_issue": {
     "sr_dialog": "Nueva tarea",

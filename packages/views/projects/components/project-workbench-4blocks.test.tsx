@@ -192,7 +192,7 @@ describe("Project Workbench 4-block redesign", () => {
     fireEvent.click(screen.getByTestId("activate-project-workbench-btn"));
     expect(screen.getByTestId("adopt-project-workbench-popover")).toBeTruthy();
     expect(screen.getByText('Choose a Lead Agent for "Billing Migration"')).toBeTruthy();
-    expect(screen.getByText("Talk to your team here. Mention the lead to ask for help.")).toBeTruthy();
+    expect(screen.getByText("Mention the lead for help. Private chats stay private.")).toBeTruthy();
 
     // No agent selected yet when 2+ agents exist and no recent pick
     expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(true);

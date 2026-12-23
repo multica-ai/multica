@@ -80,7 +80,7 @@ function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknow
   }
 }
 
-export function ProjectCheckinSection({ project }: { project: Project }) {
+export function ProjectCheckinSection({ project, canRun = true }: { project: Project; canRun?: boolean }) {
   const { t } = useT("projects");
   const { t: tAutopilots } = useT("autopilots");
   const reduceMotion = useReducedMotion();
@@ -96,7 +96,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
   const update = useUpdateProject();
   const enabled = Boolean(project.checkin_enabled);
   const interval = intervalOf(project);
-  const sessionId = project.chat_session_id ?? "";
+  const sessionId = project.channel_checkin ? project.id : project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
   const wsId = useWorkspaceId();
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
@@ -127,6 +127,7 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
     if (disabled || (checked === enabled && seconds === interval)) return;
     void update.mutateAsync({
       id: project.id,
+      expected_lead_agent_id: project.lead_agent_id,
       checkin_enabled: checked,
       checkin_interval_seconds: seconds,
     }).catch(() => toast.error(t(($) => $.wakeup.update_failed)));
@@ -134,9 +135,10 @@ export function ProjectCheckinSection({ project }: { project: Project }) {
 
   return (
     <section className="shrink-0 border-t border-surface-border p-4">
+      <p className="mb-2 text-caption text-muted-foreground">{project.channel_checkin ? t(($) => $.channel.checkin) : t(($) => $.channel.legacyCheckin)}</p>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-balance text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</h3>
-        {!closed && !forbidden && (
+        {canRun && !closed && !forbidden && (
           <Button
             data-testid="project-checkin-run"
             variant="outline"

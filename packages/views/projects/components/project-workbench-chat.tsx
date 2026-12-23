@@ -161,6 +161,7 @@ export function ProjectWorkbenchChat(props: ProjectWorkbenchChatProps) {
 function LegacyProjectChat({
   project,
   sessionId,
+  shared,
   onSwapLeadAgent,
   projectIssueStatusKey,
   swappingLead = false,
@@ -185,9 +186,10 @@ function LegacyProjectChat({
   useSuppressChatFab(visible && present);
 
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const agentId = project.chat_session_agent_id ?? project.lead_agent_id;
   const leadAgent = useMemo(
-    () => agents.find((a) => a.id === project.lead_agent_id) ?? null,
-    [agents, project.lead_agent_id],
+    () => agents.find((a) => a.id === agentId) ?? null,
+    [agents, agentId],
   );
 
   const conversation = useChatConversation({
@@ -197,7 +199,7 @@ function LegacyProjectChat({
     keepMessagesLoaded: true,
     isReadOnly: isArchived,
     noAgent: false,
-    inputNoAgent: !project.lead_agent_id,
+    inputNoAgent: !agentId,
     draftKeyOverride: draftKey,
     editorKeyOverride: draftKey,
     filterQueuedTask: isSpaceUserQueuedTask,
@@ -330,12 +332,12 @@ function LegacyProjectChat({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 @min-[568px]:gap-1">
-          <ProjectWorkbenchLeadPicker
+          {shared ? <span className="text-caption text-muted-foreground">{leadAgent?.name}</span> : <ProjectWorkbenchLeadPicker
             leadAgentId={project.lead_agent_id}
             onSelect={onSwapLeadAgent}
             disabled={swappingLead || isArchived}
             variant="swap"
-          />
+          />}
           {(menu || canCompact) && (
             <DropdownMenu>
               <DropdownMenuTrigger

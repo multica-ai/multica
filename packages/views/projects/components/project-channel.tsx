@@ -11,6 +11,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { ChatSession } from "@multica/core/types";
 import {
+  AlarmClock,
   AlertTriangle,
   ArrowLeft,
   ArrowUp,
@@ -56,6 +57,8 @@ import { ChatConversationBody } from "../../chat/components/chat-conversation-bo
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
 import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { ProjectCheckinSection } from "./project-checkin-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import type { ProjectWorkbenchChatProps } from "./project-workbench-chat";
 import type english from "../../locales/en/projects.json";
@@ -180,17 +183,26 @@ export function ProjectChannel({
   const options = chatSessionsOptions(ws);
   const { data: sessions = [] } = useQuery(options);
   const { data: agents = [] } = useQuery(agentListOptions(ws));
-  const owner = me === project.chat_session_owner_id;
+  const owner = !!me && me === project.chat_session_owner_id;
   const [room, chat] = useState<Private | "legacy" | null>(null);
   const [choosing, pick] = useState<Draft | null>(null);
   const [share, publish] = useState<string | null>(null);
-  const [thread, setThread] = useState("");
+  // Only keep a draft across the in-app Create Agent round trip. Never
+  // put conversation text in a return URL or persistent browser storage.
+  const draftKey = ["project-channel-return", ws, project.id, me];
+  const [resume] = useState(() =>
+    qc.getQueryData<{ thread: string; drafts: Record<string, Draft> }>(draftKey),
+  );
+  useEffect(() => {
+    if (resume) qc.removeQueries({ queryKey: ["project-channel-return", ws, project.id, me] });
+  }, [qc, resume, ws, project.id, me]);
+  const [thread, setThread] = useState(resume?.thread ?? "");
   const [listing, list] = useState(false),
     [find, search] = useState("");
   const [mine, filter] = useState(false),
     [unread, only] = useState(false);
   const [swap, confirmSwap] = useState("");
-  const [drafts, save] = useState<Record<string, Draft>>({});
+  const [drafts, save] = useState<Record<string, Draft>>(resume?.drafts ?? {});
   const feed = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null);
   const positions = useRef(new Map<string, number>());
@@ -580,9 +592,9 @@ export function ProjectChannel({
               <span className="whitespace-pre-wrap">{m.body}</span>
             )}
           </div>
-          {thread ? (
+          {thread || (m.agent && !m.body) ? (
             run(m)
-          ) : m.id === m.root && (last || m.task) ? (
+          ) : m.id === m.root && (last || (!m.agent && m.task)) ? (
             <button
               onClick={() => move(m.id, "end")}
               className={
@@ -603,7 +615,7 @@ export function ProjectChannel({
                     " · " +
                     label(busy.status === "queued" ? "queued" : "working")
                   : last
-                    ? last.name + " · " + last.body
+                    ? last.name + " · " + (last.body.replace(/\[([^\]]+)\]\(mention:\/\/issue\/[^)]+\)/g, "$1") || label("stopped"))
                     : m.executor +
                       " · " +
                       label(m.status === "completed" ? "finished" : "stopped")}
@@ -700,9 +712,9 @@ export function ProjectChannel({
             {root && following(root) ? label("following") : label("follow")}
           </Button>
         ) : (
-          <Button variant="ghost" size="xs" onClick={() => list(!listing)}>
+          <Button variant="ghost" size="xs" aria-label={label("threads")} onClick={() => list(!listing)}>
             <MessagesSquare />
-            {label("threads")}
+            <span className="hidden @min-[540px]:inline">{label("threads")}</span>
             {roots.some(fresh) && (
               <span className="size-1.5 rounded-full bg-brand" />
             )}
@@ -721,11 +733,25 @@ export function ProjectChannel({
           </Button>
         )}
         <div className="flex-1" />
-        {owner && !room && (
-          <div className="hidden @min-[460px]:block">
+        {!room && canCall && (
+          <Popover>
+            <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t(($) => $.wakeup.short_checkin)} />}>
+              <AlarmClock />
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(360px,var(--available-width))] p-0">
+              <ProjectCheckinSection project={project} canRun={project.channel_checkin || owner} />
+            </PopoverContent>
+          </Popover>
+        )}
+        {!room && (
+          <div className="shrink-0">
             <ProjectWorkbenchLeadPicker
               leadAgentId={project.lead_agent_id}
-              onSelect={confirmSwap}
+              variant={project.lead_agent_id ? "swap" : "activate"}
+              projectTitle={project.title}
+              issueCount={project.issue_count}
+              beforeCreateAgent={() => qc.setQueryData(draftKey, { thread, drafts })}
+              onSelect={project.lead_agent_id ? confirmSwap : onSwapLeadAgent}
               disabled={swappingLead || !!project.archived_at}
             />
           </div>
@@ -862,7 +888,7 @@ export function ProjectChannel({
                   {project.title}
                 </h2>
                 <p className="max-w-xs text-center text-label">
-                  {label("intro")}
+                  {label(lead ? "intro" : "humans")}
                 </p>
               </div>
             )}
@@ -987,9 +1013,9 @@ export function ProjectChannel({
                       {lead.name}
                     </span>
                   </Button>
-                ) : (
+                ) : lead ? (
                   <span className="truncate">{label("noCall")}</span>
-                )}
+                ) : null}
                 <div className="flex-1" />
                 {thread ? (
                   <label className={meta}>

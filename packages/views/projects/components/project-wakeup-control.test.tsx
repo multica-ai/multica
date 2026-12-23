@@ -167,6 +167,7 @@ describe("Project wakeups", () => {
     expect(trigger).toHaveAccessibleName("Wakeups · 2 follow-ups · Check-in every 4 hr");
     fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
+      expected_lead_agent_id: "lead",
       checkin_enabled: false,
       checkin_interval_seconds: 14400,
     }));
@@ -179,7 +180,7 @@ describe("Project wakeups", () => {
     mount([timed]);
     fireEvent.click(await screen.findByRole("tab", { name: "30 min" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(projects.wakeup.update_failed));
-    expect(api.updateProject).toHaveBeenCalledWith("project", { checkin_enabled: true, checkin_interval_seconds: 1800 });
+    expect(api.updateProject).toHaveBeenCalledWith("project", { expected_lead_agent_id: "lead", checkin_enabled: true, checkin_interval_seconds: 1800 });
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
   });
 

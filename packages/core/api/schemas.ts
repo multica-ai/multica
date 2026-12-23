@@ -2105,6 +2105,8 @@ export const ProjectSchema = z.object({
   archived_by_id: z.string().nullable().default(null).catch(null),
   lead_agent_id: z.string().nullable().optional().catch(null),
   chat_session_id: z.string().nullable().optional().catch(null),
+  chat_session_agent_id: z.string().nullable().optional().catch(null),
+  channel_checkin: z.boolean().optional().catch(false),
   chat_session_owner_id: z.string().nullable().optional().catch(null),
   description_revision: z.number().optional().catch(0),
   checkin_quiet_hours: z.object({

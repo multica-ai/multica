@@ -30,7 +30,9 @@ vi.mock("../../chat/components/use-chat-conversation", () => ({ useChatConversat
 vi.mock("../../chat/floating-chat-visibility", () => ({ useSuppressChatFab: vi.fn() }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../rich-content", () => ({ RichContent: () => null }));
-vi.mock("./project-workbench-lead-picker", () => ({ ProjectWorkbenchLeadPicker: () => null }));
+vi.mock("./project-workbench-lead-picker", () => ({ ProjectWorkbenchLeadPicker: ({ onSelect }: { onSelect: (id: string) => void }) => (
+  <button onClick={() => onSelect("a")}>Assign Atlas</button>
+) }));
 vi.mock("./project-running-agents-pill", () => ({ ProjectRunningAgentsPill: () => null }));
 
 const feed = { lead: "a", visibility: "workspace", can_call: true, messages: [] };
@@ -40,23 +42,37 @@ async function setup(lead = "a") {
   const read = vi.mocked(api.getProjectChannel).mockResolvedValue({ ...feed, lead });
   const post = vi.mocked(api.postProjectChannel).mockResolvedValue(undefined);
   const client = new QueryClient();
+  const assign = vi.fn();
   render(
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { projects } }}>
-        <ProjectChannel project={{ id: "p", title: "Project" } as Project} sessionId="" legacy={null} onSwapLeadAgent={vi.fn()} />
+        <ProjectChannel project={{ id: "p", title: "Project" } as Project} sessionId="" legacy={null} onSwapLeadAgent={assign} />
       </I18nProvider>
     </QueryClientProvider>,
   );
-  await screen.findByTitle(lead === "a" ? "Atlas" : "Team Lead");
-  const input = screen.getByRole("textbox");
+  if (lead) await screen.findByTitle(lead === "a" ? "Atlas" : "Team Lead");
+  const input = await screen.findByRole("textbox");
   const send = screen.getByRole("button", { name: "Send" });
   const refresh = () => act(async () => {
     await client.invalidateQueries({ queryKey: ["project-channel"] });
   });
-  return { read, post, refresh, input, send };
+  return { read, post, refresh, input, send, assign };
 }
 
 describe("project channel", () => {
+  it("keeps the human draft when assigning the first lead without sending it", async () => {
+    const { input, send, read, refresh, post, assign } = await setup("");
+    fireEvent.change(input, { target: { value: "Bring the latest numbers" } });
+    expect(send).toBeEnabled();
+    fireEvent.click(screen.getByText("Assign Atlas"));
+    expect(assign).toHaveBeenCalledWith("a");
+    read.mockResolvedValue(feed);
+    await refresh();
+    await screen.findByTitle("Atlas");
+    expect(screen.getByRole("textbox")).toHaveValue("Bring the latest numbers");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["@Atlas帮我们核一下", "a"],
     ["@Atlas：按平台拆", "a"],

@@ -1032,7 +1032,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
   });
 
-  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
+  it("opens the shared channel on a legacy project without a bound chat session", async () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
@@ -1045,7 +1045,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.getByTestId("project-workbench-lead-picker-activate")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
   });
 });

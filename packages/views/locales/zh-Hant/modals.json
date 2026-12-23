@@ -187,11 +187,10 @@
     "agent_online": "上線",
     "agent_offline": "離線",
     "choose_lead_agent_title": "選擇 Lead Agent",
-    "lead_agent_required": "必選",
-    "lead_chat_private_note": "對話僅你可見",
     "create_agent_cta": "建立 Agent",
-    "choose_lead_agent_placeholder": "選擇 Lead Agent...",
-    "lead_agent_offline_hint": "目前離線，可以先留言。"
+    "choose_lead_agent_placeholder": "暫不設定",
+    "lead_agent_offline_hint": "目前離線，可以先留言。",
+    "lead_agent_optional": "可選"
   },
   "create_issue": {
     "sr_dialog": "新建任務",
