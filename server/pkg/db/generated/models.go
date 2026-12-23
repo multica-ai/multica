@@ -2545,12 +2545,12 @@ type UserTotp struct {
 
 type UserTwoFactor struct {
 	UserID              pgtype.UUID        `json:"user_id"`
-	PeriodID            pgtype.UUID        `json:"period_id"`
 	EnabledAt           pgtype.Timestamptz `json:"enabled_at"`
 	ConsecutiveFailures int32              `json:"consecutive_failures"`
 	LockedUntil         pgtype.Timestamptz `json:"locked_until"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	PeriodID            pgtype.UUID        `json:"period_id"`
 }
 
 type VcsCommitStatus struct {

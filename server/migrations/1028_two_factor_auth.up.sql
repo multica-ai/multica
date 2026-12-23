@@ -8,14 +8,8 @@
 -- One row per account that has two-step verification on. It also carries the
 -- failed-attempt counter shared by every second-factor method, so guessing
 -- authenticator codes and guessing recovery codes lock the account together.
---
--- period_id tells one stretch of it being on from the next: turning it off
--- deletes the row, and turning it on again makes a new one with a new value.
--- A change that was authorized during one stretch is applied only while that
--- stretch lasts.
 CREATE TABLE IF NOT EXISTS user_two_factor (
     user_id              UUID PRIMARY KEY,
-    period_id            UUID NOT NULL DEFAULT gen_random_uuid(),
     enabled_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     locked_until         TIMESTAMPTZ,

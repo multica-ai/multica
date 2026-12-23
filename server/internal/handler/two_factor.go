@@ -638,10 +638,11 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
 		return
 	}
-	secret, err := h.TwoFactorSecretBox.Open(pending.SecretSealed)
+	secret, err := h.openTOTPSecret(pending)
 	if err != nil {
-		slog.Error("two-step verification: open authenticator secret failed", "user_id", userID, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to confirm setup")
+		// Sealed with a key this server no longer has. A new setup is sealed
+		// with the one it has now.
+		writeErrorCode(w, http.StatusBadRequest, twoFactorSetupExpiredCode, "setup expired; start again")
 		return
 	}
 	step, matched, err := auth.MatchTOTP(string(secret), code, time.Now())
@@ -720,6 +721,10 @@ func (h *Handler) confirmTOTP(ctx context.Context, userID pgtype.UUID, sealed []
 // passes it to lockTwoFactorPeriod when it comes to make the change. On and
 // off alone would not do: an account that was reset and set up again is on in
 // both, with none of the factors the request was checked against.
+//
+// Off is one period however often the account was on in between. What
+// authorizes a change while it is off is a code sent to the account's email,
+// and that proves the same thing before and after.
 type twoFactorPeriod struct {
 	id pgtype.UUID
 }

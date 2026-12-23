@@ -576,6 +576,41 @@ func TestTwoFactorWithoutSecretKey(t *testing.T) {
 	completeSignIn(t, startSignIn(t, email), twoFactorMethodRecoveryCode, recoveryCodes[0]).Want(http.StatusOK)
 }
 
+// A setup whose secret this server cannot open, because the key was replaced
+// while the setup was under way, cannot be finished. It is answered the way a
+// setup that timed out is, and starting again seals a secret with the key in
+// use.
+func TestAuthenticatorSetupSealedWithAnotherKeyStartsAgain(t *testing.T) {
+	enableTwoFactor(t)
+	captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	startSetup := func() TOTPSetupResponse {
+		t.Helper()
+		var setup TOTPSetupResponse
+		testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+			map[string]string{"email_code": storeTwoFactorEmailCode(t, email)})).Want(http.StatusOK).JSON(&setup)
+		return setup
+	}
+	confirm := func(setup TOTPSetupResponse) *testutil.Response {
+		t.Helper()
+		return testutil.Call(t, testHandler.ConfirmTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/confirm",
+			map[string]string{"code": currentTOTP(t, setup.Secret)}))
+	}
+
+	setup := startSetup()
+	enableTwoFactor(t) // another key
+
+	wantTwoFactorError(t, confirm(setup), http.StatusBadRequest, twoFactorSetupExpiredCode)
+	if status := twoFactorStatusOf(t, userID); status.Enabled || status.TOTPEnabled {
+		t.Fatalf("status = %+v, want two-step verification still off", status)
+	}
+
+	confirm(startSetup()).Want(http.StatusOK)
+	if status := twoFactorStatusOf(t, userID); !status.Enabled || !status.TOTPEnabled || !status.TOTPAvailable {
+		t.Fatalf("status after starting again = %+v, want the authenticator app set up", status)
+	}
+}
+
 // Only a signed-in session manages two-step verification: a personal access
 // token or an agent's token must not be able to change the second factor.
 func TestTwoFactorSettingsRequireASession(t *testing.T) {
