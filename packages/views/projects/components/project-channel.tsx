@@ -419,7 +419,7 @@ export function ProjectChannel({
       <div className="mt-2">
         <div className={meta}>
           {running ? (
-            <span className="size-1.5 rounded-full bg-brand motion-safe:animate-pulse" />
+            <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />
           ) : (
             <Check className="size-3" />
           )}
@@ -506,7 +506,7 @@ export function ProjectChannel({
       <article
         data-message={m.id}
         key={m.id}
-        className="group relative flex min-w-0 items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-muted/60"
+        className="group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-2 hover:bg-muted/60"
       >
         {icon(m)}
         <div className="min-w-0 flex-1">
