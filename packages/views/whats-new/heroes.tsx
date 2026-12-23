@@ -768,7 +768,7 @@ function InboxTriageArt() {
   );
 }
 
-/* ── Create with agent: frequent agent and squad chips, ⌥1–⌥3 ──────── */
+/* ── Quick switch: frequent assignee chips in the New issue dialog, ⌥1–⌥3 ── */
 
 const QUICK_SWITCH_ACTORS = [
   { name: SAMPLE.agent, squad: false },
@@ -796,14 +796,10 @@ function QuickSwitchArt() {
   const { t } = useT("modals");
   return (
     <>
-      <Surface className="top-6 left-6 w-[24rem]">
-        <div className="px-4 pt-3 text-caption text-muted-foreground">{t(($) => $.create_issue.agent_breadcrumb)}</div>
-        <div className="px-3 pt-2 pb-3">
-          <TextLine words={[44, 30, 58, 36, 48]} />
-          <TextLine words={[52, 34]} />
-        </div>
-        <div className="flex items-center gap-2 px-4 pb-12 text-caption whitespace-nowrap">
-          <span className="text-muted-foreground">{t(($) => $.create_issue.agent.created_by)}</span>
+      <Surface className="top-8 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="flex items-center gap-2 px-4 pt-2 text-caption whitespace-nowrap">
+          <span className="text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
           <span className="flex items-center gap-0.5">
             {QUICK_SWITCH_ACTORS.map((actor, i) => (
               <ActorChipArt key={actor.name} name={actor.name} squad={actor.squad} selected={i === 1} />
@@ -813,8 +809,12 @@ function QuickSwitchArt() {
             <ChevronDown className="size-3.5" />
           </span>
         </div>
+        <div className="px-3 pt-2 pb-12">
+          <TextLine words={[44, 30, 58, 36, 48]} />
+          <TextLine words={[52, 34]} />
+        </div>
       </Surface>
-      <div className="dark absolute top-[5.1rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
+      <div className="dark absolute top-[2.25rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
         {QUICK_SWITCH_ACTORS[1]!.name}
         <ShortcutKeycaps shortcut={createShortcutChord("2", { alt: true })} decorative />
       </div>
@@ -1322,6 +1322,109 @@ function NaturalDatesArt() {
   );
 }
 
+/* ── New issue: a blank title over a description, and the issue it becomes ── */
+
+const NEW_ISSUE_SAMPLE = { identifier: "MUL-128" };
+
+function CreateIssueArt() {
+  const { t } = useT("modals");
+  return (
+    <>
+      <Surface className="top-5 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="max-w-[21.5rem] truncate px-4 pt-2 text-label font-medium text-muted-foreground">
+          {t(($) => $.create_issue.title_placeholder_auto)}
+        </div>
+        <div className="px-[13px] pt-1 pb-16">
+          <TextLine words={[44, 62, 30, 54, 38]} />
+          <div className="flex items-center">
+            <TextLine words={[58, 36, 48]} />
+            <span className="h-3.5 w-px bg-foreground" />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[7.75rem] left-[5.5rem] flex h-9 w-[16rem] items-center gap-2 px-2.5">
+        <StatusIcon status="todo" className="size-3.5 shrink-0" />
+        <span className="shrink-0 text-label text-muted-foreground">{NEW_ISSUE_SAMPLE.identifier}</span>
+        <span className="h-1.5 w-28 rounded-full bg-foreground/55" />
+        <Sparkles className="ml-auto size-3.5 shrink-0 text-brand" />
+      </Menu>
+    </>
+  );
+}
+
+/* ── Issue tree: a parent, its sub-issues, and the one being viewed ──── */
+
+const TREE_NODE = { width: 104, height: 42 };
+const TREE_ROOT = { identifier: "MUL-12", status: "in_progress", x: 122, y: 10, title: 64 } as const;
+const TREE_CHILDREN = [
+  { identifier: "MUL-13", status: "done", x: 8, y: 78, title: 72 },
+  { identifier: "MUL-14", status: "in_progress", x: 122, y: 78, title: 26, current: true },
+  { identifier: "MUL-15", status: "todo", x: 236, y: 78, title: 68 },
+] as const;
+
+function TreeNodeArt({
+  node,
+}: {
+  node: { identifier: string; status: "todo" | "in_progress" | "done"; x: number; y: number; title: number; current?: boolean };
+}) {
+  const { t } = useT("issues");
+  return (
+    <div
+      className={cn(
+        "absolute rounded-lg bg-surface px-2 pt-1.5 shadow-surface",
+        node.current ? "border-2 border-primary ring-3 ring-primary/10" : "border border-surface-border",
+      )}
+      style={{ left: node.x, top: node.y, ...TREE_NODE }}
+    >
+      <div className="flex items-center gap-1">
+        <StatusIcon status={node.status} className="size-3 shrink-0" />
+        <span className="shrink-0 font-mono text-micro text-muted-foreground">{node.identifier}</span>
+      </div>
+      <div className="flex h-4 items-center gap-1.5">
+        <span
+          className={cn("h-1.5 shrink-0 rounded-full", node.current ? "bg-foreground/70" : "bg-muted-foreground/30")}
+          style={{ width: node.title }}
+        />
+        {node.current && (
+          <span className="ml-auto shrink-0 rounded-xs bg-primary px-1 py-0.5 text-micro leading-none whitespace-nowrap text-primary-foreground">
+            {t(($) => $.detail.task_tree_current_badge)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function IssueTreeArt() {
+  const { t } = useT("issues");
+  const rootX = TREE_ROOT.x + TREE_NODE.width / 2;
+  const rootY = TREE_ROOT.y + TREE_NODE.height;
+  return (
+    <Surface className="top-3 left-4 w-[24rem]">
+      <div className="flex h-8 items-center gap-2 border-b border-surface-border px-3">
+        <span className="text-label font-medium">{t(($) => $.detail.task_tree_title)}</span>
+        <span className="rounded-xs bg-muted px-1.5 font-mono text-micro text-muted-foreground">
+          {TREE_ROOT.identifier}
+        </span>
+      </div>
+      <div className="relative h-36">
+        <svg className="absolute inset-0 size-full text-muted-foreground/50" fill="none" stroke="currentColor">
+          {TREE_CHILDREN.map((child) => {
+            const x = child.x + TREE_NODE.width / 2;
+            const mid = (rootY + child.y) / 2;
+            return <path key={child.identifier} d={`M${rootX} ${rootY}V${mid}H${x}V${child.y}`} />;
+          })}
+        </svg>
+        <TreeNodeArt node={TREE_ROOT} />
+        {TREE_CHILDREN.map((child) => (
+          <TreeNodeArt key={child.identifier} node={child} />
+        ))}
+      </div>
+    </Surface>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1346,3 +1449,5 @@ export const AGENT_QUESTIONS_HERO: WhatsNewHero = { ground: "orange", Art: Agent
 export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTriggerArt };
 export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
+export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
+export const ISSUE_TREE_HERO: WhatsNewHero = { ground: "orange", Art: IssueTreeArt };
