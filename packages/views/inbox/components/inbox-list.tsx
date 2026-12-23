@@ -32,6 +32,13 @@ export interface InboxListLiveMotion {
   arrivals: ReadonlyMap<string, V1RowArrivalMark>;
 }
 
+/** Kept-in-place state for the open row after it leaves the live Inbox list. */
+export interface InboxListKeptRow {
+  itemId: string;
+  label: string;
+  settled: boolean;
+}
+
 // Sizing only (like the board's card estimate): the seed's trailing spacer
 // and Virtuoso's defaultItemHeight share this value so the scroller's height
 // is truthful from the first frame and a restored offset sticks. A row is
@@ -63,6 +70,7 @@ export function InboxList({
   items,
   view,
   selectedKey,
+  keptRow,
   onLoadMore,
   loadingMore = false,
   loadMoreError = false,
@@ -79,6 +87,8 @@ export function InboxList({
   items: InboxItem[];
   view: InboxView;
   selectedKey: string;
+  /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
+  keptRow?: InboxListKeptRow | null;
   onLoadMore?: () => void;
   loadingMore?: boolean;
   loadMoreError?: boolean;
@@ -252,6 +262,8 @@ export function InboxList({
                     item={item}
                     view={view}
                     isSelected={rowKey === selectedKey}
+                    kept={keptRow?.itemId === item.id ? keptRow.label : null}
+                    settled={keptRow?.itemId === item.id && keptRow.settled}
                     onClick={() => selectItem(item)}
                     onAction={() => onAction(item.id)}
                   />
@@ -313,6 +325,8 @@ export function InboxList({
           item={item}
           view={view}
           isSelected={rowKey === selectedKey}
+          kept={keptRow?.itemId === item.id ? keptRow.label : null}
+          settled={keptRow?.itemId === item.id && keptRow.settled}
           onClick={() => selectItem(item)}
           onAction={() => onAction(item.id)}
         />

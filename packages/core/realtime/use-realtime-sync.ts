@@ -90,8 +90,11 @@ import {
   onInboxIssueStatusChanged,
   onInboxIssueDeleted,
   onInboxListsInvalidate,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import {
@@ -1989,12 +1992,17 @@ export function useRealtimeSync(
       // Any comment update carries these fields (a pin does too), so while our
       // own request is pending they may not last; its outcome decides instead.
       const questionClosed = comment.question_answered_at || comment.question_dismissed;
+      const wsId = getCurrentWsId();
       if (questionClosed && !hasPendingQuestionRequest(qc, comment.id)) {
         useQuestionDraftStore.getState().clearCard(questionDraftKey(comment.issue_id, comment.id));
+        if (wsId && onInboxQuestionClosed(qc, wsId, comment.issue_id, comment.id)) {
+          void refreshInboxFromPrimary(qc, wsId);
+        }
+      } else if (comment.question && !questionClosed && wsId) {
+        onInboxQuestionReopened(qc, wsId, comment.issue_id, comment.id);
       }
       invalidateTimeline(comment.issue_id);
       invalidateCommentFiles(comment.issue_id);
-      const wsId = getCurrentWsId();
       if (wsId) {
         invalidateLastActivitySortedIssueLists(qc, wsId);
         scheduleProjectActivityRefresh(wsId);

@@ -188,7 +188,13 @@ vi.mock("@multica/core/inbox/mutations", () => {
     useMarkInboxRead: () => ({ mutate: markReadMutate }),
     useMarkInboxUnread: () => ({ mutate: markUnreadMutate }),
     useArchiveInbox: () => ({ mutate: archiveMutate, mutateAsync: settled(archiveMutate) }),
-    useUnarchiveInbox: () => ({ mutate: unarchiveMutate, mutateAsync: settled(unarchiveMutate) }),
+    useUnarchiveInbox: () => ({
+      mutate: unarchiveMutate,
+      mutateAsync: (id: string) => new Promise((resolve, reject) => unarchiveMutate(id, {
+        onSuccess: (result = { archived: false, count: 1 }) => resolve(result),
+        onError: reject,
+      })),
+    }),
     useSnoozeInbox: mutation,
     useUnsnoozeInbox: mutation,
     cachedInboxSnoozedUntil: () => null,
@@ -1335,6 +1341,24 @@ describe("InboxPage", () => {
 
       expect(unarchiveMutate).toHaveBeenCalledWith("archived-1", expect.anything());
       expect(archiveMutate).not.toHaveBeenCalled();
+    });
+
+    it("keeps the open archived question when E restores nothing", async () => {
+      reset();
+      layout.width = DESKTOP;
+      searchParams = new URLSearchParams("view=archived&issue=issue-x");
+      listData.archived = [
+        item({ id: "a1", issue_id: "issue-x", type: "agent_question", archived: true }),
+        item({ id: "a2", issue_id: "issue-y", archived: true }),
+      ];
+      render(<InboxPage />);
+      replace.mockClear();
+      pressArchiveKey();
+      expect(unarchiveMutate).toHaveBeenCalledWith("a1", expect.anything());
+      await act(async () => {
+        unarchiveMutate.mock.calls.at(-1)![1].onSuccess({ archived: true, count: 0 });
+      });
+      expect(replace).not.toHaveBeenCalled();
     });
 
     it("leaves the selection on the next notification", () => {

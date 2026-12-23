@@ -19,6 +19,7 @@ import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
+import { issueKeys } from "@multica/core/issues/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -78,7 +79,7 @@ import {
   AlarmClock,
   Hourglass,
 } from "@multica/ui/icons";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, TimelineEntry } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -161,6 +162,7 @@ import {
   collectBatchArchiveIds,
   useArchiveInboxBatchWithUndo,
   useArchiveInboxWithUndo,
+  useRestoreArchivedInboxRow,
   useRestoreInbox,
 } from "./use-leave-inbox-row";
 import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
@@ -736,6 +738,7 @@ export function InboxPage() {
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
     if (store.leftRowKeyByWorkspace[wsId] === selectedKey) return;
+    if (store.restoringRow?.wsId === wsId && store.restoringRow.key === selectedKey) return;
     if (store.lastResolvedKeyByWorkspace[wsId] === selectedKey) {
       setSelectedKey("");
       return;
@@ -950,10 +953,6 @@ export function InboxPage() {
     });
   };
 
-  // Both archive and unarchive remove the row from the list it was actioned
-  // from, so both have to move the selection off it first. `list` is whichever
-  // list the row came from — the main one for archive, the archived one for
-  // unarchive.
   // The rows in the order the user sees them: on desktop the Work panel
   // section's, which applies the same filters.
   const listedItems = useMemo(
@@ -1044,6 +1043,15 @@ export function InboxPage() {
     const key = target ? inboxRowKey(target) : id;
     const href = target ? inboxRowHref(wsPaths, target) : undefined;
     const wasSelected = !!target && leavesOpenRow(key);
+    const settledClosedQuestion = (() => {
+      if (settledRow?.item.id !== id || settledRow.reason !== "archived") return false;
+      if (target?.type !== "agent_question" || !target.issue_id) return false;
+      const commentId = target.details?.comment_id;
+      if (!commentId) return false;
+      const entries = queryClient.getQueryData<TimelineEntry[]>(issueKeys.timeline(target.issue_id));
+      const entry = entries?.find((candidate) => candidate.type === "comment" && candidate.id === commentId);
+      return Boolean(entry && (entry.question_answered_at || entry.question_dismissed));
+    })();
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
@@ -1051,6 +1059,7 @@ export function InboxPage() {
           key,
           label: clearedLabelForItem(target),
           href: href!,
+          ...(settledClosedQuestion ? { undoable: false } : {}),
           clearedAt: Date.now(),
         }
       : undefined;
@@ -1060,9 +1069,14 @@ export function InboxPage() {
     archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
+  const restoreArchivedRow = useRestoreArchivedInboxRow({
+    rows: listedItems,
+    openKey: isArchivedView ? selectedKey || null : null,
+    open: setSelectedKey,
+  });
   const handleUnarchive = (id: string) => {
-    advanceSelectionPast(id, listedItems);
-    void restoreInbox(id);
+    const target = listedItems.find((item) => item.id === id);
+    if (target) void restoreArchivedRow(target);
   };
 
   // An issue's bar (`IssueInboxBar`) says when its row left the Inbox on its
@@ -1441,6 +1455,36 @@ export function InboxPage() {
     [wsId, v1WorkingScope, effectiveFilters],
   );
 
+  const pageKeptIssueId =
+    tab === "inbox" && pageList.kept?.reason === "archived"
+      ? (pageList.kept.item.issue_id ?? "")
+      : "";
+  const pageKeptActivity = pageKeptIssueId
+    ? activityByIssueId.get(pageKeptIssueId)
+    : undefined;
+  const pageKeptAgents = useMemo(() => {
+    if (!pageKeptActivity) return null;
+    const tasks =
+      pageKeptActivity.runningTasks.length > 0
+        ? pageKeptActivity.runningTasks
+        : pageKeptActivity.queuedTasks;
+    if (tasks.length === 0) return null;
+    const agentIds = [...new Set(tasks.map((task) => task.agent_id))];
+    return {
+      running: pageKeptActivity.isWorking,
+      agentIds,
+      actors: agentIds.map((id) => ({ type: "agent" as const, id })),
+    };
+  }, [pageKeptActivity]);
+  const pageKeptRow =
+    tab === "inbox" && pageList.kept
+      ? {
+          itemId: pageList.kept.item.id,
+          label: keptText.line(pageList.kept, pageKeptAgents),
+          settled: pageList.kept.reason !== "filtered",
+        }
+      : null;
+
   const list = isSnoozedView ? (
     snoozed.load === "failed" ? (
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -1492,6 +1536,7 @@ export function InboxPage() {
           needsMeItems={v1LiveSplit.needsMe}
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
@@ -1523,6 +1568,7 @@ export function InboxPage() {
           items={visibleItems}
           view={view}
           selectedKey={selectedKey}
+          keptRow={pageKeptRow}
           onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}

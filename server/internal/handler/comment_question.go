@@ -297,6 +297,20 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if started {
 		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
+	// Retire this question's own agent_question reminders before returning 201
+	// so an immediate primary inbox read (`?fresh=1`) never sees the answered
+	// question still active while the async comment listener catches up. The
+	// listener's archiveAnsweredQuestionInbox remains as an idempotent fallback.
+	if archivedQuestionRows, err := h.Queries.ArchiveInboxByIssueTypeAndComment(ctx, db.ArchiveInboxByIssueTypeAndCommentParams{
+		WorkspaceID: result.question.WorkspaceID,
+		IssueID:     result.question.IssueID,
+		Type:        agentQuestionInboxType,
+		CommentID:   uuidToString(result.question.ID),
+	}); err != nil {
+		slog.Warn("answer question: archive question reminders failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(question.ID))...)
+	} else {
+		h.publishArchivedQuestionReminder(result.question, archivedQuestionRows)
+	}
 	if answerSaved != nil {
 		answerSaved(ctx, answer)
 	}

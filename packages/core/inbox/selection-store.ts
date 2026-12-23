@@ -16,6 +16,8 @@ export type LastInboxCleared =
       key: string;
       label: string;
       href: string;
+      /** False for closed agent questions whose archived reminder cannot be undone. */
+      undoable?: boolean;
       clearedAt: number;
     }
   | {
@@ -140,6 +142,17 @@ interface InboxSelectionState {
   releaseRows: (wsId: string, openKeys: readonly string[]) => void;
   /** Forgets the row one list holds, for a list that is going away. */
   dropRow: (wsId: string, list: string) => void;
+  /**
+   * The open Archived row whose restore the server has not answered yet. It
+   * lasts only while that row is what the Archived tab shows: the shell ends it
+   * on any move away, to another workspace or the issue's own page included, so
+   * a late answer never navigates a user who has gone elsewhere.
+   */
+  restoringRow: { wsId: string; key: string } | null;
+  beginRestoringRow: (wsId: string, key: string) => void;
+  endRestoringRow: (wsId: string, key: string) => void;
+  /** Ends the pending restore unless its row is the open Archived one. */
+  releaseRestoringRow: (wsId: string, openArchivedKey: string | null) => void;
   /**
    * The non-notification issue currently open from the Multica 1.0 Inbox
    * `Working` shelf, per workspace. Keeps the detail pane open after its agent
@@ -304,6 +317,16 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       const { [id]: _dropped, ...heldRows } = state.heldRows;
       return { heldRows };
     }),
+  restoringRow: null,
+  beginRestoringRow: (wsId, key) => set({ restoringRow: { wsId, key } }),
+  endRestoringRow: (wsId, key) =>
+    set((state) =>
+      state.restoringRow?.wsId === wsId && state.restoringRow.key === key ? { restoringRow: null } : state),
+  releaseRestoringRow: (wsId, openArchivedKey) =>
+    set((state) =>
+      !state.restoringRow || (state.restoringRow.wsId === wsId && state.restoringRow.key === openArchivedKey)
+        ? state
+        : { restoringRow: null }),
   keptWorkingIssueKeyByWorkspace: {},
   holdWorkingIssue: (wsId, issueId) =>
     set((state) =>

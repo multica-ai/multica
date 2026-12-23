@@ -182,7 +182,12 @@ export function InboxEmptyState({
     return t(($) => $.zero.just_archived_many, { count: entry.count });
   };
 
-  const canUndoCleared = (entry: LastInboxCleared) => entry.kind !== "unsubscribed" || entry.undoable;
+  const canUndoCleared = (entry: LastInboxCleared) =>
+    entry.kind === "unsubscribed"
+      ? entry.undoable
+      : entry.kind === "archived"
+        ? entry.undoable !== false
+        : true;
 
   // Z undoes what the inline undo shows, once its toast is gone.
   const showsUndo = isLive && visibleCount === 0 && !!lastCleared && canUndoCleared(lastCleared);
