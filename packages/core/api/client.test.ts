@@ -1476,7 +1476,7 @@ describe("ApiClient", () => {
     expect(nextCursor).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "https://api.example.test/api/agents/agent-1/tasks?limit=50",
+      "https://api.example.test/api/agents/agent-1/tasks?limit=50&include_result=false",
     );
   });
 

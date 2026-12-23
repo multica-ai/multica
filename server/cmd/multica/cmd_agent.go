@@ -937,6 +937,10 @@ func runAgentTasks(cmd *cobra.Command, args []string) error {
 	}
 	if output == "json" {
 		params.Set("include_usage", "true")
+	} else {
+		// The table prints four columns and never a run's result, so it does
+		// not ask for it. JSON output keeps the full row for scripts.
+		params.Set("include_result", "false")
 	}
 	path := "/api/agents/" + args[0] + "/tasks?" + params.Encode()
 

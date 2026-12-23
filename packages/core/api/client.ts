@@ -3833,7 +3833,13 @@ export class ApiClient {
     agentId: string,
     options: { limit?: number; before?: string; signal?: AbortSignal } = {},
   ): Promise<{ tasks: AgentTask[]; nextCursor: string | null }> {
-    const search = new URLSearchParams({ limit: String(options.limit ?? 50) });
+    // Run history lists runs and never renders a run's `result` (its whole
+    // completion report), so the page leaves it out. A server that predates
+    // the parameter ignores it and still sends the field.
+    const search = new URLSearchParams({
+      limit: String(options.limit ?? 50),
+      include_result: "false",
+    });
     if (options.before) search.set("before", options.before);
     const response = await this.fetchRaw(`/api/agents/${agentId}/tasks?${search}`, {
       signal: options.signal,

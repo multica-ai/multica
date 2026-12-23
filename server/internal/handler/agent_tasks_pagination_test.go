@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -306,5 +307,49 @@ func TestListAgentTasksUsageAndAgentScopeAcrossPages(t *testing.T) {
 	testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
 	if len(tasks) != 1 || tasks[0].ID != otherTask || len(tasks[0].Usage) != 1 || tasks[0].Usage[0].Model != "private-other-model" {
 		t.Fatalf("cross-agent cursor changed ownership scope: %+v", tasks)
+	}
+}
+
+func TestListAgentTasksIncludeResult(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "history result runtime")
+	agentID := dbfx.Agent(t, "history result agent", runtimeID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "status": "completed", "result": `{"output":"final answer"}`,
+	})
+	read := func(query string, wantStatus int) (map[string]any, string) {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks"+query, nil), "id", agentID)
+		response := testutil.Call(t, testHandler.ListAgentTasks, req).Want(wantStatus)
+		if wantStatus != http.StatusOK {
+			return nil, response.Body.String()
+		}
+		var tasks []map[string]any
+		response.JSON(&tasks)
+		if len(tasks) != 1 || tasks[0]["id"] != taskID {
+			t.Fatalf("%q: got %v, want only task %s", query, tasks, taskID)
+		}
+		return tasks[0], ""
+	}
+
+	// A caller that sends no parameter keeps reading the result.
+	for _, query := range []string{"", "?include_result=true"} {
+		task, _ := read(query, http.StatusOK)
+		if result, _ := task["result"].(map[string]any); result["output"] != "final answer" {
+			t.Fatalf("%q: result = %v, want the stored completion report", query, task["result"])
+		}
+	}
+
+	// The key stays, as it does for a run that has not finished; the rest of
+	// the row is unchanged.
+	task, _ := read("?include_result=false", http.StatusOK)
+	if result, present := task["result"]; !present || result != nil {
+		t.Fatalf("include_result=false: result = %v (present=%v), want null", result, present)
+	}
+	if task["status"] != "completed" || task["agent_id"] != agentID {
+		t.Fatalf("include_result=false changed other fields: %v", task)
+	}
+
+	if _, body := read("?include_result=no", http.StatusBadRequest); !strings.Contains(body, "include_result must be true or false") {
+		t.Fatalf("invalid include_result response = %s", body)
 	}
 }

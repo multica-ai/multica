@@ -3316,6 +3316,19 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "include_usage must be true or false")
 		return
 	}
+	// A run's result is its whole completion report, final output included. A
+	// caller that only lists runs can leave it out with include_result=false;
+	// the default keeps it so existing callers read what they always have
+	// (MUL-11987).
+	includeResult := true
+	switch raw := strings.TrimSpace(r.URL.Query().Get("include_result")); raw {
+	case "", "true":
+	case "false":
+		includeResult = false
+	default:
+		writeError(w, http.StatusBadRequest, "include_result must be true or false")
+		return
+	}
 
 	limit := defaultAgentTasksLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -3368,6 +3381,11 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		taskIDs = make([]pgtype.UUID, len(tasks))
 	}
 	for i, t := range tasks {
+		if !includeResult {
+			// t is this iteration's copy: the row the checks below read keeps
+			// its result, and the response is built without decoding it.
+			t.Result = nil
+		}
 		resp[i] = taskToResponse(t, workspaceID)
 		if includeUsage {
 			taskIDs[i] = t.ID

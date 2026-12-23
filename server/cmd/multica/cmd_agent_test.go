@@ -54,6 +54,9 @@ func TestRunAgentTasksRequestsUsageForJSON(t *testing.T) {
 		if got := r.URL.Query().Get("include_usage"); got != "true" {
 			t.Errorf("include_usage = %q, want true for JSON output", got)
 		}
+		if r.URL.Query().Has("include_result") {
+			t.Errorf("include_result = %q, want omitted so JSON output keeps each run's result", r.URL.Query().Get("include_result"))
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode([]map[string]any{{
 			"id":    "task-1",
@@ -116,6 +119,9 @@ func TestRunAgentTasksKeepsTableRequestLightweight(t *testing.T) {
 		}
 		if got := r.URL.Query().Get("include_usage"); got != "" {
 			t.Errorf("include_usage = %q, want omitted for table output", got)
+		}
+		if got := r.URL.Query().Get("include_result"); got != "false" {
+			t.Errorf("include_result = %q, want false for table output", got)
 		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": "task-1", "status": "completed"}})
 	}))
