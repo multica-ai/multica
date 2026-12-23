@@ -1,4 +1,6 @@
-import { createDraftStore } from "../../drafts/create-draft-store";
+import { create } from "zustand";
+import { registerDraftCleanup } from "../../drafts/cleanup-registry";
+import { defaultStorage } from "../../platform/storage";
 
 export type IssueTextField = "title" | "description";
 
@@ -16,36 +18,67 @@ export interface UnsavedIssueText {
   conflict?: boolean;
 }
 
-type UnsavedIssueTexts = Record<string, Partial<Record<IssueTextField, UnsavedIssueText>>>;
+const STORAGE_KEY = "multica_unsaved_issue_text";
+const entryKey = (issueId: string, field: IssueTextField) => `${STORAGE_KEY}:${issueId}:${field}`;
+
+function storedKeys(): string[] {
+  try {
+    return defaultStorage.keys?.().filter((key) => key.startsWith(`${STORAGE_KEY}:`)) ?? [];
+  } catch {
+    // The browser blocks storage. Text is then kept in memory only.
+    return [];
+  }
+}
+
+function readStored(): Record<string, UnsavedIssueText> {
+  const entries: Record<string, UnsavedIssueText> = {};
+  for (const key of storedKeys()) {
+    try {
+      const entry = JSON.parse(defaultStorage.getItem(key) ?? "null") as Partial<UnsavedIssueText> | null;
+      if (typeof entry?.text === "string" && typeof entry.base === "string") entries[key] = entry as UnsavedIssueText;
+    } catch {
+      // Unreadable, so there is no text to offer.
+    }
+  }
+  return entries;
+}
 
 /**
  * Issue text whose save failed, is waiting for a connection, or had not
  * finished when the page closed. It stays on this device until it is saved or
  * the user discards it. A save that goes through never writes here.
+ *
+ * Every title and description has a storage key of its own. Windows share the
+ * storage but not this memory, and closing the app makes them all write at
+ * once, so one key for everything would keep only what the last one knew.
  */
-export const useUnsavedIssueTextStore = createDraftStore<{ entries: UnsavedIssueTexts }>({
-  storageKey: "multica_unsaved_issue_text",
-  emptyData: { entries: {} },
-  hasMeaningful: (data) => Object.keys(data.entries).length > 0,
-  // Issue ids are unique everywhere, and a save can fail after its workspace
-  // was left, when a per-workspace store would file the text under another.
+const useUnsavedIssueTextStore = create<{ entries: Record<string, UnsavedIssueText> }>(() => ({ entries: readStored() }));
+
+registerDraftCleanup({
+  storageKey: STORAGE_KEY,
   workspaceScoped: false,
+  perItem: true,
+  resetInMemory: () => useUnsavedIssueTextStore.setState({ entries: {} }),
 });
 
+export function useUnsavedIssueText(issueId: string, field: IssueTextField): UnsavedIssueText | undefined {
+  return useUnsavedIssueTextStore((s) => s.entries[entryKey(issueId, field)]);
+}
+
 export function getUnsavedIssueText(issueId: string, field: IssueTextField): UnsavedIssueText | undefined {
-  return useUnsavedIssueTextStore.getState().draft.entries[issueId]?.[field];
+  return useUnsavedIssueTextStore.getState().entries[entryKey(issueId, field)];
 }
 
 export function setUnsavedIssueText(issueId: string, field: IssueTextField, value: UnsavedIssueText | null) {
-  const { draft, setDraft } = useUnsavedIssueTextStore.getState();
-  if (!value && !draft.entries[issueId]?.[field]) return;
-  const { [field]: _replaced, ...rest } = draft.entries[issueId] ?? {};
-  const fields = value ? { ...rest, [field]: value } : rest;
-  const { [issueId]: _issue, ...others } = draft.entries;
+  const key = entryKey(issueId, field);
+  const { [key]: current, ...others } = useUnsavedIssueTextStore.getState().entries;
+  if (!value && !current) return;
+  useUnsavedIssueTextStore.setState({ entries: value ? { ...others, [key]: value } : others });
   try {
-    setDraft({ entries: Object.keys(fields).length > 0 ? { ...others, [issueId]: fields } : others });
+    if (value) defaultStorage.setItem(key, JSON.stringify(value));
+    else defaultStorage.removeItem(key);
   } catch {
-    // Browser storage is full. The text is still in memory, so it survives
+    // Browser storage is full or blocked. The text is still in memory, so it survives
     // everything but a reload.
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { onlineManager, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { errorCode } from "../api";
 import { useAuthStore } from "../auth";
@@ -10,7 +10,7 @@ import { issueKeys } from "./queries";
 import {
   getUnsavedIssueText,
   setUnsavedIssueText,
-  useUnsavedIssueTextStore,
+  useUnsavedIssueText,
   type IssueTextField,
   type UnsavedIssueText,
 } from "./stores/unsaved-issue-text-store";
@@ -65,9 +65,9 @@ export interface IssueTextSave {
   /** A write of this field is on its way. */
   saving: boolean;
   /**
-   * The latest edit while its save is on its way. The issue does not show a
-   * new description before that lands, so an issue reopened meanwhile would
-   * otherwise offer the old text to type over.
+   * The latest edit while a save is on its way. The issue shows neither a
+   * new description nor an edit waiting behind another before it lands, so an
+   * issue reopened meanwhile would otherwise offer older text to type over.
    */
   sending: string | undefined;
   /** Saves an edit, one at a time, always ending with the latest. */
@@ -93,7 +93,7 @@ export interface IssueTextSave {
 export function useIssueTextSave(issueId: string, field: IssueTextField, issue: Issue | null | undefined): IssueTextSave {
   const wsId = useWorkspaceId();
   const { mutateAsync } = useUpdateIssue();
-  const stored = useUnsavedIssueTextStore((s) => s.draft.entries[issueId]?.[field]);
+  const stored = useUnsavedIssueText(issueId, field);
   // Selects every pending issue write and narrows below: the result is only
   // recomputed when a mutation changes, not when `issueId` does.
   const writes = useMutationState({
@@ -114,6 +114,7 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   const issueRef = useRef(issue);
   issueRef.current = issue;
   const key = queueKey(issueId, field);
+  const [, showQueued] = useReducer((n: number) => n + 1, 0);
   // From the cache, not the prop: an editor flushes its last edit while the
   // page is already showing another issue.
   const qc = useQueryClient();
@@ -205,9 +206,18 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
 
   const withBase = useCallback(
     (edit: { text: string; base: string; attachmentIds?: string[] }): UnsavedIssueText => {
-      const earlier = getUnsavedIssueText(issueId, field) ?? queues.get(key)?.sending;
+      const queue = queues.get(key);
+      const earlier = getUnsavedIssueText(issueId, field) ?? queue?.next ?? queue?.sending;
       if (earlier) {
-        return { ...earlier, ...edit, base: earlier.base };
+        // The page only knows the files uploaded since it opened. Every stored
+        // file is named after its id, whichever address a text uses for it.
+        const files = earlier.attachmentIds?.filter((id) => edit.text.includes(id)) ?? [];
+        return {
+          ...earlier,
+          ...edit,
+          base: earlier.base,
+          attachmentIds: [...new Set([...files, ...(edit.attachmentIds ?? [])])],
+        };
       }
       const current = serverIssue();
       return {
@@ -232,7 +242,10 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
         start(next);
         return;
       }
-      if (queue) queue.next = next;
+      if (queue) {
+        queue.next = next;
+        showQueued();
+      }
       if (pageClosing || getUnsavedIssueText(issueId, field)) setUnsavedIssueText(issueId, field, next);
     },
     [issueId, field, key, start, withBase, serverIssue],

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue, IssueStatusEntry, TimelineEntry } from "@multica/core/types";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useHandoffExpandStore } from "@multica/core/issues/stores/handoff-expand-store";
-import { useUnsavedIssueTextStore } from "@multica/core/issues/stores/unsaved-issue-text-store";
+import { setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
 import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -709,7 +709,7 @@ beforeEach(() => {
   useHandoffExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
-  useUnsavedIssueTextStore.getState().clearDraft();
+  for (const field of ["title", "description"] as const) setUnsavedIssueText("issue-1", field, null);
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });
 });
 

@@ -20,7 +20,7 @@ export function IssueTitle({ issue, className }: { issue: Issue; className?: str
   const save = useIssueTextSave(issue.id, "title", issue);
   const editorRef = useRef<TitleEditorRef>(null);
   const lazy = useLazyEditor({ editorRef, resetKey: issue.id });
-  const title = save.unsaved?.text ?? issue.title;
+  const title = save.unsaved?.text ?? save.sending ?? issue.title;
 
   return (
     <>

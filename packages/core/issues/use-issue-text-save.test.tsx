@@ -10,7 +10,7 @@ import type { ApiClient } from "../api/client";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import type { Issue, UpdateIssueRequest } from "../types";
 import { issueKeys } from "./queries";
-import { getUnsavedIssueText, setUnsavedIssueText, useUnsavedIssueTextStore } from "./stores/unsaved-issue-text-store";
+import { getUnsavedIssueText, setUnsavedIssueText } from "./stores/unsaved-issue-text-store";
 import { useIssueTextSave } from "./use-issue-text-save";
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -137,7 +137,7 @@ describe("useIssueTextSave", () => {
     await flush();
     expect(result.current.status).toBe("failed");
     expect(result.current.unsaved).toMatchObject({ text: "Two", base: "Saved text", baseRevision: 4 });
-    expect(JSON.parse(window.localStorage.getItem("multica_unsaved_issue_text")!).state.draft.entries["issue-1"].description.text).toBe("Two");
+    expect(JSON.parse(window.localStorage.getItem("multica_unsaved_issue_text:issue-1:description")!).text).toBe("Two");
 
     act(() => result.current.retry());
     await waitFor(() => expect(held).toHaveLength(2));
@@ -382,6 +382,61 @@ describe("useIssueTextSave", () => {
     expect(render().result.current.sending).toBeUndefined();
   });
 
+  it("saves an edit back to the text whose save is still on its way", async () => {
+    const held = holdSaves();
+    const { result } = render("title");
+    act(() => result.current.save({ text: "One", base: "Title" }));
+    act(() => result.current.save({ text: "Two", base: "One" }));
+    expect(result.current.sending).toBe("Two");
+    act(() => result.current.save({ text: "One", base: "Two" }));
+    expect(result.current.sending).toBe("One");
+    await flush();
+    act(() => held[0]!.land());
+    await flush();
+    expect(held.map(({ data }) => data.title)).toEqual(["One", "One"]);
+  });
+
+  describe("files an earlier edit brought in", () => {
+    const image = (id: string) => `![](/api/attachments/${id}/download)`;
+    const cdnImage = (id: string) => `![](https://cdn.example.com/workspaces/ws-1/${id}.png)`;
+    const sent = () => updateIssue.mock.calls.at(-1)![1].attachment_ids;
+
+    it("stay with a restored edit for as long as its text shows them", async () => {
+      const text = `Mine ${image("file-1")} ${cdnImage("file-2")}`;
+      setUnsavedIssueText("issue-1", "description", { text, base: "Saved text", baseRevision: 4, attachmentIds: ["file-1", "file-2"], failed: true });
+      updateIssue.mockRejectedValue(new Error("boom"));
+      const { result } = render();
+      // The page starts over after a reload, so it only knows new uploads.
+      act(() => result.current.save({ text: `${text} more`, base: "Saved text", attachmentIds: [] }));
+      await flush();
+      expect(sent()).toEqual(["file-1", "file-2"]);
+      act(() => result.current.save({ text: `${text} ${image("file-3")}`, base: "Saved text", attachmentIds: ["file-3"] }));
+      await flush();
+      expect(sent()).toEqual(["file-1", "file-2", "file-3"]);
+
+      act(() => result.current.save({ text: `Mine ${cdnImage("file-2")}`, base: "Saved text", attachmentIds: [] }));
+      await flush();
+      expect(sent()).toEqual(["file-2"]);
+      act(() => result.current.save({ text: "Mine", base: "Saved text", attachmentIds: [] }));
+      await flush();
+      expect(sent()).toBeUndefined();
+    });
+
+    it("stay with an edit continued in a reopened issue", async () => {
+      const held = holdSaves();
+      const first = render();
+      act(() => first.result.current.save({ text: "One", base: "Saved text", attachmentIds: [] }));
+      act(() => first.result.current.save({ text: `One ${image("file-1")}`, base: "Saved text", attachmentIds: ["file-1"] }));
+      first.unmount();
+      const again = render();
+      act(() => again.result.current.save({ text: `One ${image("file-1")} more`, base: "Saved text", attachmentIds: [] }));
+      await flush();
+      act(() => held[0]!.land());
+      await flush();
+      expect(held[1]!.data.attachment_ids).toEqual(["file-1"]);
+    });
+  });
+
   it("neither sends nor keeps text in another person's session", async () => {
     const held = holdSaves();
     const { result } = render();
@@ -392,6 +447,6 @@ describe("useIssueTextSave", () => {
     act(() => held[0]!.fail());
     await flush();
     expect(held).toHaveLength(1);
-    expect(useUnsavedIssueTextStore.getState().draft.entries).toEqual({});
+    expect(getUnsavedIssueText("issue-1", "description")).toBeUndefined();
   });
 });

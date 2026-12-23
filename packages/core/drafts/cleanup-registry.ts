@@ -30,6 +30,12 @@ export interface DraftCleanupEntry {
    */
   workspaceScoped: boolean;
   /**
+   * True when every item has a key of its own, `${storageKey}:${item}`, so
+   * that windows writing different items never overwrite each other. All of
+   * them are removed whenever a global key would be.
+   */
+  perItem?: boolean;
+  /**
    * Reset this store's in-memory state to empty. Called on logout so the
    * Zustand singleton cannot surface a previous user's draft after a
    * client-side navigation (no full page reload clears module singletons).
@@ -55,7 +61,11 @@ export function clearRegisteredWorkspaceDrafts(
   slug: string,
 ): void {
   for (const entry of entries.values()) {
-    if (entry.workspaceScoped) {
+    if (entry.perItem) {
+      for (const key of adapter.keys?.() ?? []) {
+        if (key.startsWith(`${entry.storageKey}:`)) adapter.removeItem(key);
+      }
+    } else if (entry.workspaceScoped) {
       adapter.removeItem(`${entry.storageKey}:${slug}`);
     } else {
       adapter.removeItem(entry.storageKey);
@@ -78,21 +88,21 @@ export function resetAllRegisteredDrafts(): void {
 }
 
 /**
- * Persist keys of every registered draft store, split by how they are
- * namespaced. Used to sweep drafts for workspaces whose slugs this process
+ * Persist keys of every registered draft store: `prefixes` have a `:suffix`
+ * per workspace or per item, `global` keys stand alone. Used to sweep drafts for workspaces whose slugs this process
  * never learned — a cold start that is rejected at the identity probe has no
  * workspace list to enumerate.
  */
 export function registeredDraftKeys(): {
-  workspaceScoped: string[];
+  prefixes: string[];
   global: string[];
 } {
-  const workspaceScoped: string[] = [];
+  const prefixes: string[] = [];
   const global: string[] = [];
   for (const entry of entries.values()) {
-    (entry.workspaceScoped ? workspaceScoped : global).push(entry.storageKey);
+    (entry.workspaceScoped || entry.perItem ? prefixes : global).push(entry.storageKey);
   }
-  return { workspaceScoped, global };
+  return { prefixes, global };
 }
 
 /** Test-only: drop all registrations. */

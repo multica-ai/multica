@@ -18,7 +18,7 @@ function setup() {
   const keep = vi.fn();
   const discard = vi.fn();
   const live = (unsent: boolean) => ({ mode: "live", collaboration, unsent, hasUnsentEdits }) as unknown as Live;
-  const hook = renderHook(({ state }) => useLiveDescriptionBackup(state, "Saved", { keep, discard }), {
+  const hook = renderHook(({ state }) => useLiveDescriptionBackup(state, "Saved", { keep, discard }, (text) => (text.includes("two") ? ["file-2"] : [])), {
     initialProps: { state: live(false) as Live | null },
   });
   const type = (text: string) => {
@@ -37,11 +37,11 @@ describe("useLiveDescriptionBackup", () => {
     type("One");
     expect(keep).not.toHaveBeenCalled();
     rerender({ state: live(true) });
-    expect(keep).toHaveBeenLastCalledWith({ text: "One", base: "Saved" });
+    expect(keep).toHaveBeenLastCalledWith({ text: "One", base: "Saved", attachmentIds: [] });
 
     type(" two");
     act(() => vi.advanceTimersByTime(500));
-    expect(keep).toHaveBeenLastCalledWith({ text: "One two", base: "Saved" });
+    expect(keep).toHaveBeenLastCalledWith({ text: "One two", base: "Saved", attachmentIds: ["file-2"] });
 
     session.unsentEdits = false;
     rerender({ state: live(false) });
@@ -60,7 +60,7 @@ describe("useLiveDescriptionBackup", () => {
     rerender({ state: live(true) });
     type(" two");
     unmount();
-    expect(keep).toHaveBeenLastCalledWith({ text: "One two", base: "Saved" });
+    expect(keep).toHaveBeenLastCalledWith({ text: "One two", base: "Saved", attachmentIds: ["file-2"] });
   });
 
   it("copies unsent edits when the page closes, even while connected", () => {
@@ -69,6 +69,6 @@ describe("useLiveDescriptionBackup", () => {
     expect(keep).not.toHaveBeenCalled();
     type("One");
     window.dispatchEvent(new Event("pagehide"));
-    expect(keep).toHaveBeenLastCalledWith({ text: "One", base: "Saved" });
+    expect(keep).toHaveBeenLastCalledWith({ text: "One", base: "Saved", attachmentIds: [] });
   });
 });

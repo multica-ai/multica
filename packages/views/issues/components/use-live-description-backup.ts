@@ -9,14 +9,20 @@ const KEEP_DELAY_MS = 500;
  * it had no connection. The live session sends the text itself once it is
  * back, and only lives in memory, so the copy is what a reload finds. It goes
  * away as soon as the session reports everything sent.
+ *
+ * `filesIn` lists the files uploaded here that a text shows. The live session
+ * links them to the issue itself; a copy that is saved instead has to say.
  */
 export function useLiveDescriptionBackup(
   live: Extract<DocCollabState, { mode: "live" }> | null,
   base: string,
   { keep, discard }: Pick<IssueTextSave, "keep" | "discard">,
+  filesIn: (markdown: string) => string[],
 ) {
   const baseRef = useRef(base);
   baseRef.current = base;
+  const filesInRef = useRef(filesIn);
+  filesInRef.current = filesIn;
   const document = live?.collaboration.document;
   const hasUnsentEdits = live?.hasUnsentEdits;
   const unsent = !!live?.unsent;
@@ -26,7 +32,8 @@ export function useLiveDescriptionBackup(
     if (!document || !hasUnsentEdits) return;
     const store = () => {
       keptFor.current = document;
-      keep({ text: sharedMarkdown(document), base: baseRef.current });
+      const text = sharedMarkdown(document);
+      keep({ text, base: baseRef.current, attachmentIds: filesInRef.current(text) });
     };
     const onPageHide = () => {
       if (hasUnsentEdits()) store();

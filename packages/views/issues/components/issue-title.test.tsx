@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { issueKeys } from "@multica/core/issues/queries";
-import { useUnsavedIssueTextStore } from "@multica/core/issues/stores/unsaved-issue-text-store";
+import { setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import type { Issue, UpdateIssueRequest } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { signInForTest, signOutForTest } from "../../test/session";
@@ -15,14 +15,16 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 const ISSUE = { id: "issue-1", workspace_id: "ws-1", title: "Saved title", description: "", revision: 1, labels: [] } as unknown as Issue;
 const updateIssue = vi.fn<(id: string, data: UpdateIssueRequest) => Promise<Issue>>();
 let server: Issue;
+let page: ReturnType<typeof renderWithI18n>;
+let openPage: () => void;
 
 function Page() {
   const { data } = useQuery<Issue>({ queryKey: issueKeys.detail("ws-1", "issue-1"), queryFn: async () => server, staleTime: Infinity });
   return data ? <IssueTitle issue={data} /> : null;
 }
 
-async function editTitle(text: string) {
-  if (!document.querySelector(".title-editor")) fireEvent.click(screen.getByRole("button", { name: "Saved title" }));
+async function editTitle(text: string, shown = "Saved title") {
+  if (!document.querySelector(".title-editor")) fireEvent.click(screen.getByRole("button", { name: shown }));
   const field = await waitFor(() => {
     const el = document.querySelector<HTMLElement & { editor: { commands: { setContent: (text: string) => void } } }>(".title-editor");
     expect(el).not.toBeNull();
@@ -38,11 +40,12 @@ beforeEach(() => {
   signInForTest({ workspaceId: "ws-1" });
   server = ISSUE;
   updateIssue.mockReset();
-  useUnsavedIssueTextStore.getState().clearDraft();
+  for (const field of ["title", "description"] as const) setUnsavedIssueText("issue-1", field, null);
   setApiInstance({ updateIssue, getIssue: vi.fn(async () => server) } as unknown as ApiClient);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(issueKeys.detail("ws-1", "issue-1"), ISSUE);
-  renderWithI18n(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
+  openPage = () => { page = renderWithI18n(<QueryClientProvider client={client}><Page /></QueryClientProvider>); };
+  openPage();
 });
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -93,6 +96,27 @@ describe("IssueTitle", () => {
     await waitFor(() =>
       expect(updateIssue).toHaveBeenLastCalledWith("issue-1", expect.objectContaining({ title: "My title", title_base: "Their title" })),
     );
+  });
+
+  it("goes on from the latest title when reopened before it is saved", async () => {
+    let landFirst!: (issue: Issue) => void;
+    updateIssue
+      .mockReturnValueOnce(new Promise((resolve) => { landFirst = resolve; }))
+      .mockImplementation(async (_id, data) => ({ ...ISSUE, title: data.title!, revision: 3 }));
+    await editTitle("A");
+    await editTitle("A B");
+    page.unmount();
+
+    openPage();
+    expect(title()).toHaveTextContent("A B");
+    await editTitle("A B C", "A B");
+    await act(async () => landFirst({ ...ISSUE, title: "A", revision: 2 }));
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledTimes(2));
+    expect(updateIssue.mock.calls.map(([, data]) => data)).toEqual([
+      expect.objectContaining({ title: "A", title_base: "Saved title" }),
+      expect.objectContaining({ title: "A B C", title_base: "A" }),
+    ]);
+    await waitFor(() => expect(title()).toHaveTextContent("A B C"));
   });
 
   it("saves nothing for an emptied title", async () => {

@@ -3873,7 +3873,26 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [descLiveReadyFor, setDescLiveReadyFor] = useState<number | null>(null);
   const [descSoloHeld, setDescSoloHeld] = useState(false);
   useEffect(() => setDescSoloHeld(false), [id]);
-  useLiveDescriptionBackup(descLive, issue?.description ?? "", descSave);
+
+  // Bind any pending uploads still referenced in the markdown so they
+  // appear in `issueAttachments` after refresh and the editor's text/code
+  // preview keeps working past reload.
+  //
+  // Match with `contentReferencesAttachment`, NOT `includes(a.url)`: the
+  // editor persists the durable `markdownLink`
+  // (`/api/attachments/<id>/download` / `markdown_url`) into the body,
+  // never the raw storage `a.url`, so that would never match and the
+  // upload would never be linked. After reload it would be absent from
+  // `issueAttachments`, the renderer couldn't resolve it to a
+  // freshly-signed `download_url`, and the persisted auth-gated download
+  // endpoint fails to load as a native <img> on clients whose origin isn't
+  // the API host (Desktop/Electron, mobile webview). This mirrors the
+  // comment/reply/chat composers (MUL-3130 / MUL-3192).
+  const descFilesIn = (markdown: string) =>
+    descPendingAttachmentsRef.current
+      .filter((a) => contentReferencesAttachment(markdown, a))
+      .map((a) => a.id);
+  useLiveDescriptionBackup(descLive, issue?.description ?? "", descSave, descFilesIn);
   // Text a live session is about to send itself, not text whose save failed.
   const descUnsaved = descLive?.unsent ? undefined : descSave.unsaved;
   const descStatus = descLive?.unsent ? "offline" : descSave.status;
@@ -3900,23 +3919,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     saveDescription({
       text: markdown,
       base,
-      // Bind any pending uploads still referenced in the markdown so they
-      // appear in `issueAttachments` after refresh and the editor's text/code
-      // preview keeps working past reload.
-      //
-      // Match with `contentReferencesAttachment`, NOT `includes(a.url)`: the
-      // editor persists the durable `markdownLink`
-      // (`/api/attachments/<id>/download` / `markdown_url`) into the body,
-      // never the raw storage `a.url`, so that would never match and the
-      // upload would never be linked. After reload it would be absent from
-      // `issueAttachments`, the renderer couldn't resolve it to a
-      // freshly-signed `download_url`, and the persisted auth-gated download
-      // endpoint fails to load as a native <img> on clients whose origin isn't
-      // the API host (Desktop/Electron, mobile webview). This mirrors the
-      // comment/reply/chat composers (MUL-3130 / MUL-3192).
-      attachmentIds: descPendingAttachmentsRef.current
-        .filter((a) => contentReferencesAttachment(markdown, a))
-        .map((a) => a.id),
+      attachmentIds: descFilesIn(markdown),
     });
   const discardDescription = () => {
     // Anything typed since the last save goes too.

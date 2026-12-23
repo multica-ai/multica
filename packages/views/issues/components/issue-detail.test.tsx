@@ -27,6 +27,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
 import { useAuthStore } from "@multica/core/auth";
+import { setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
 describe("IssueDetail (shared)", () => {
@@ -953,6 +954,24 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
     expect(screen.queryByDisplayValue("My local description")).not.toBeInTheDocument();
     expect(mockApiObj.updateIssue).toHaveBeenCalledOnce();
+  });
+
+  it("still links the files of a description that failed to save, when it is edited after a reload", async () => {
+    const image = "![](https://api.example.com/api/attachments/file-1/download)";
+    setUnsavedIssueText("issue-1", "description", {
+      text: `Mine ${image}`, base: "Add JWT auth to the backend", attachmentIds: ["file-1"], failed: true,
+    });
+    mockApiObj.updateIssue.mockRejectedValue(new Error("boom"));
+    renderIssueDetail();
+    const editor = await screen.findByDisplayValue(`Mine ${image}`);
+
+    fireEvent.change(editor, { target: { value: `Mine ${image} more` } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1));
+    expect(mockApiObj.updateIssue.mock.calls[0]![1]).toMatchObject({ description: `Mine ${image} more`, attachment_ids: ["file-1"] });
+
+    fireEvent.change(editor, { target: { value: "Mine, without it" } });
+    await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+    expect(mockApiObj.updateIssue.mock.calls[1]![1].attachment_ids).toBeUndefined();
   });
 
   it("serializes description saves and rebases the queued draft on submitted content", async () => {
