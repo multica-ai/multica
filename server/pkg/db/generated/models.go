@@ -1397,6 +1397,16 @@ type IssueNotifySweepState struct {
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
+type IssuePendingReport struct {
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	CommentID     pgtype.UUID        `json:"comment_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RequestTaskID pgtype.UUID        `json:"request_task_id"`
+	OwedByTaskID  pgtype.UUID        `json:"owed_by_task_id"`
+	ReplyPosted   bool               `json:"reply_posted"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type IssuePrAutomation struct {
 	IssueID              pgtype.UUID        `json:"issue_id"`
 	WorkspaceID          pgtype.UUID        `json:"workspace_id"`

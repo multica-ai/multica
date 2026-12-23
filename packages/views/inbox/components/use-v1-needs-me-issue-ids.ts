@@ -7,13 +7,15 @@ import { myPendingAppRequestsOptions } from "@multica/core/connected-apps";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { useIsGuest } from "@multica/core/permissions";
 import type { AppRequest, InboxItem } from "@multica/core/types";
-import { collectV1ActionRequiredIssueIds } from "./v1-inbox-sections";
+import type { IssueActivityState } from "../../issues/surface/activity";
+import { collectV1ActionRequiredIssueIds, collectV1ResultIssueIds } from "./v1-inbox-sections";
 
 const EMPTY_APP_REQUESTS: readonly AppRequest[] = [];
 
 /**
- * Resolves issue IDs that currently hold a live action-required prompt for the
- * viewer in Multica 1.0 Inbox:
+ * Resolves issue IDs that stay in `Needs me` of the Multica 1.0 Inbox even while
+ * an agent runs or waits on them, because they hold something for the viewer:
+ * - Any result they have not handled yet (`collectV1ResultIssueIds`).
  * - Any unarchived, non-snoozed `agent_question` notification (archived
  *   automatically by the server when answered or dismissed).
  * - Any live issue that still has a decidable `pending` request in the caller's
@@ -21,11 +23,10 @@ const EMPTY_APP_REQUESTS: readonly AppRequest[] = [];
  *   expired app requests stop holding an active issue in `Needs me` even when
  *   the user keeps the old inbox notification unarchived.
  */
-export function useV1ActionRequiredIssueIds(
+export function useV1NeedsMeIssueIds(
   wsId: string | undefined,
-  rawInboxItems:
-    | readonly Pick<InboxItem, "issue_id" | "type" | "archived" | "snoozed_until">[]
-    | undefined,
+  rawInboxItems: readonly InboxItem[] | undefined,
+  activityByIssueId: ReadonlyMap<string, IssueActivityState>,
   enabled: boolean,
 ): Set<string> | undefined {
   const safeWsId = wsId ?? "";
@@ -43,8 +44,11 @@ export function useV1ActionRequiredIssueIds(
   return useMemo(
     () =>
       enabled && rawInboxItems
-        ? collectV1ActionRequiredIssueIds(rawInboxItems, { pendingAppRequests })
+        ? new Set([
+            ...collectV1ActionRequiredIssueIds(rawInboxItems, { pendingAppRequests }),
+            ...collectV1ResultIssueIds(rawInboxItems, activityByIssueId),
+          ])
         : undefined,
-    [enabled, rawInboxItems, pendingAppRequests],
+    [enabled, rawInboxItems, activityByIssueId, pendingAppRequests],
   );
 }

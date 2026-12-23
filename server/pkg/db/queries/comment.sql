@@ -817,13 +817,17 @@ WHERE id = @id
   AND workspace_id = @workspace_id
 RETURNING *;
 
--- name: HasAgentCommentedSince :one
+-- name: HasRunCommented :one
+-- Whether the agent left a comment on the issue during a run that began at
+-- @since. A comment names the run that wrote it; the same agent can be answering
+-- another request on this issue meanwhile. One that names no run counts by time.
 SELECT EXISTS (
     SELECT 1 FROM comment
     WHERE issue_id = @issue_id
       AND author_type = 'agent'
       AND author_id = @author_id
       AND created_at >= @since
+      AND (source_task_id = sqlc.arg('task_id')::uuid OR source_task_id IS NULL)
       AND deleted_at IS NULL
 ) AS commented;
 

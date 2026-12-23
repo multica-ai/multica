@@ -115,13 +115,11 @@ import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
   buildV1WaitingEntries,
-  collectV1WaitingHeldIssueIds,
-  combineV1NeedsMeHeldIssueIds,
   combineV1WorkingIssueIds,
   countV1InboxWorking,
   countV1NeedsMeUnread,
 } from "../inbox/components/v1-inbox-sections";
-import { useV1ActionRequiredIssueIds } from "../inbox/components/use-v1-action-required-issue-ids";
+import { useV1NeedsMeIssueIds } from "../inbox/components/use-v1-needs-me-issue-ids";
 import { useV1WaitingIssues } from "../inbox/components/use-v1-waiting-issues";
 import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
@@ -785,12 +783,13 @@ function useV1InboxSidebarCounts({
     ...snoozedInboxOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const activeWorkingIssueIds = useMemo(
-    () =>
-      memberWsId && taskSnapshot
-        ? new Set(deriveIssueSurfaceActivity(taskSnapshot).activityByIssueId.keys())
-        : new Set<string>(),
+  const { activityByIssueId } = useMemo(
+    () => deriveIssueSurfaceActivity(memberWsId && taskSnapshot ? taskSnapshot : []),
     [memberWsId, taskSnapshot],
+  );
+  const activeWorkingIssueIds = useMemo(
+    () => new Set(activityByIssueId.keys()),
+    [activityByIssueId],
   );
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedIssueList),
@@ -804,9 +803,10 @@ function useV1InboxSidebarCounts({
     () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
     [rawInboxItems],
   );
-  const actionRequiredInboxIssueIds = useV1ActionRequiredIssueIds(
+  const heldInNeedsMeInboxIssueIds = useV1NeedsMeIssueIds(
     memberWsId,
     rawInboxItems,
+    activityByIssueId,
     !!memberWsId,
   );
   const {
@@ -817,25 +817,6 @@ function useV1InboxSidebarCounts({
     () => combineV1WorkingIssueIds(activeWorkingIssueIds, waitingInboxIssueIds),
     [activeWorkingIssueIds, waitingInboxIssueIds],
   );
-  const heldInNeedsMeInboxIssueIds = useMemo(
-    () =>
-      combineV1NeedsMeHeldIssueIds(
-        actionRequiredInboxIssueIds,
-        rawInboxItems
-          ? collectV1WaitingHeldIssueIds(
-              rawInboxItems,
-              activeWorkingIssueIds,
-              waitingInboxIssueIds,
-            )
-          : undefined,
-      ),
-    [
-      actionRequiredInboxIssueIds,
-      rawInboxItems,
-      activeWorkingIssueIds,
-      waitingInboxIssueIds,
-    ],
-  );
   // Only what is running or queued counts here: a task waiting to resume moves
   // to the Inbox's Waiting tab, and the tooltip says how many there are.
   const inboxWorkingCount = useMemo(
@@ -845,7 +826,7 @@ function useV1InboxSidebarCounts({
         activeIssueIds: activeWorkingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
-        actionRequiredIssueIds: heldInNeedsMeInboxIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
         scope: guest ? "mine" : inboxWorkingScope,
       }),
     [
@@ -866,7 +847,7 @@ function useV1InboxSidebarCounts({
         activeIssueIds: activeWorkingIssueIds,
         subscribedIssueIds,
         snoozedIssueIds,
-        heldInNeedsMeIssueIds: heldInNeedsMeInboxIssueIds,
+        heldIssueIds: heldInNeedsMeInboxIssueIds,
         scope: guest ? "mine" : inboxWorkingScope,
       }).length,
     [

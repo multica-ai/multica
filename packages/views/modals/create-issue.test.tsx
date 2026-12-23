@@ -2283,11 +2283,13 @@ describe("CreateIssueModal", () => {
           purchaseSeats: false,
           changePlan: false,
           checkPlanChange: false,
+          cancelScheduledPlanChange: false,
           purchaseAutopilotRuns: false,
           startTrial: true,
         },
         autopilotAddon: null,
         planChange: null,
+        scheduledPlanChange: null,
         trial: null,
       });
 

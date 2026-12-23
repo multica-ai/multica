@@ -1803,7 +1803,7 @@ describe("InboxPage", () => {
     searchParams = new URLSearchParams("issue=issue-needs");
     listData.active = [
       item({ id: "inbox-needs", issue_id: "issue-needs", title: "Needs me item", read: false }),
-      item({ id: "inbox-working", issue_id: "issue-working", title: "Unarchived working item", read: true }),
+      item({ id: "inbox-working", issue_id: "issue-working", type: "status_changed", title: "Unarchived working item", read: true }),
     ];
     listData.tasks = [
       {
@@ -1840,9 +1840,9 @@ describe("InboxPage", () => {
     searchParams = new URLSearchParams("issue=issue-b");
     // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
     listData.active = [
-      item({ id: "inbox-a", issue_id: "issue-a", title: "Task A", created_at: "2026-12-22T09:00:00Z" }),
-      item({ id: "inbox-b", issue_id: "issue-b", title: "Task B", created_at: "2026-12-22T08:00:00Z" }),
-      item({ id: "inbox-c", issue_id: "issue-c", title: "Task C", created_at: "2026-12-22T07:00:00Z" }),
+      item({ id: "inbox-a", issue_id: "issue-a", type: "status_changed", title: "Task A", created_at: "2026-12-22T09:00:00Z" }),
+      item({ id: "inbox-b", issue_id: "issue-b", type: "status_changed", title: "Task B", created_at: "2026-12-22T08:00:00Z" }),
+      item({ id: "inbox-c", issue_id: "issue-c", type: "status_changed", title: "Task C", created_at: "2026-12-22T07:00:00Z" }),
     ];
     listData.subscribed = ["issue-sub-only"];
     listData.tasks = [
@@ -2003,7 +2003,7 @@ describe("InboxPage", () => {
       item({
         id: "inbox-working",
         issue_id: "issue-working",
-        type: "new_comment",
+        type: "status_changed",
         title: "Ordinary active issue",
         read: true,
       }),
@@ -2057,7 +2057,37 @@ describe("InboxPage", () => {
     }
   });
 
-  it("keeps an active issue in Needs me when a newer comment arrives after an unanswered question, then returns it to Working once the question is archived", () => {
+  it("keeps an agent's result and an explicit mention in Needs me while another agent runs on the issue", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({ id: "inbox-result", issue_id: "issue-result", type: "new_comment", actor_type: "agent", title: "First answer", read: false }),
+      item({ id: "inbox-mention", issue_id: "issue-mention", type: "mentioned", actor_type: "agent", title: "Please merge", read: false }),
+    ];
+    listData.tasks = ["issue-result", "issue-mention"].map(
+      (issue_id) => ({ id: `task-${issue_id}`, issue_id, agent_id: "agent-2", status: "running" }) as AgentTask,
+    );
+
+    try {
+      const { container } = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+
+      const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
+      expect(needsMePane.textContent).toContain("inbox-result");
+      expect(needsMePane.textContent).toContain("inbox-mention");
+      expect(container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
+      expect(container.querySelector('[data-inbox-tab="inbox"]')?.textContent).toContain("2");
+    } finally {
+      listData.tasks = [];
+    }
+  });
+
+  it("keeps an active issue in Needs me when a newer update arrives after an unanswered question, then returns it to Working once the question is archived", () => {
     reset();
     layout.width = DESKTOP;
     listData.v1Prefs = {
@@ -2069,16 +2099,16 @@ describe("InboxPage", () => {
       issue_id: "issue-question",
       type: "agent_question",
       severity: "action_required",
-      title: "Question with follow-up comment",
+      title: "Question with a later update",
       read: false,
       archived: false,
       created_at: "2026-12-23T10:00:00Z",
     });
-    const newerCommentRow = item({
+    const newerUpdateRow = item({
       id: "inbox-followup",
       issue_id: "issue-question",
-      type: "new_comment",
-      title: "Question with follow-up comment",
+      type: "status_changed",
+      title: "Question with a later update",
       read: false,
       archived: false,
       created_at: "2026-12-23T10:05:00Z",
@@ -2090,14 +2120,14 @@ describe("InboxPage", () => {
         agent_id: "agent-1",
         status: "running",
         started_at: "2026-12-23T09:59:00Z",
-        issue_title: "Question with follow-up comment",
+        issue_title: "Question with a later update",
       } as AgentTask,
     ];
 
     try {
-      // Phase 1: Question + newer comment on the same active issue.
+      // Phase 1: Question + newer update on the same active issue.
       // Grouping collapses the issue to `inbox-followup`, yet it must stay in Needs me with unread=1 and Working=0.
-      listData.active = [questionRow, newerCommentRow];
+      listData.active = [questionRow, newerUpdateRow];
       const first = render(
         <SidebarProvider>
           <AppShellProvider v1Enabled>
@@ -2113,9 +2143,9 @@ describe("InboxPage", () => {
       expect(firstNeedsMeTab.textContent).toContain("1");
       first.unmount();
 
-      // Phase 2: The question is archived while the newer comment & running task remain.
+      // Phase 2: The question is archived while the newer update & running task remain.
       // Now the issue moves back to Working, and Needs me unread drops to 0.
-      listData.active = [{ ...questionRow, archived: true }, newerCommentRow];
+      listData.active = [{ ...questionRow, archived: true }, newerUpdateRow];
       const second = render(
         <SidebarProvider>
           <AppShellProvider v1Enabled>
@@ -2425,6 +2455,32 @@ describe("InboxPage", () => {
         expect.stringContaining("Waiting iss-status"),
       ]);
       expect(tab("inbox")).not.toHaveTextContent("1");
+    });
+
+    it("keeps an agent's result in Needs me while the issue waits, and lists the wait once it is archived", () => {
+      const result = item({ id: "n-result", issue_id: "iss-ci", type: "new_comment", actor_type: "agent", read: false });
+      listData.subscribed = ["iss-ci"];
+      listData.active = [result];
+      listData.waiting = [waitOn("iss-ci")];
+      const view = render(page());
+      const needsMe = () => document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent ?? "";
+      expect(needsMe()).toContain("n-result");
+      expect(tab("inbox")).toHaveTextContent("1");
+      expect(tab("waiting")).not.toHaveTextContent("1");
+
+      // Reading it is not handling it.
+      listData.active = [{ ...result, read: true }];
+      view.rerender(page());
+      expect(needsMe()).toContain("n-result");
+      expect(tab("waiting")).not.toHaveTextContent("1");
+
+      listData.active = [];
+      listData.archived = [{ ...result, read: true, archived: true }];
+      view.rerender(page());
+      expect(needsMe()).not.toContain("n-result");
+      expect(tab("waiting")).toHaveTextContent("1");
+      act(openTab);
+      expect(waitingRows()).toEqual([expect.stringContaining("Waiting iss-ci")]);
     });
 
     it("keeps both counts the same on every tab and under a filter", () => {

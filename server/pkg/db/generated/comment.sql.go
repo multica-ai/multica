@@ -850,25 +850,35 @@ func (q *Queries) GetThreadRoot(ctx context.Context, arg GetThreadRootParams) (C
 	return i, err
 }
 
-const hasAgentCommentedSince = `-- name: HasAgentCommentedSince :one
+const hasRunCommented = `-- name: HasRunCommented :one
 SELECT EXISTS (
     SELECT 1 FROM comment
     WHERE issue_id = $1
       AND author_type = 'agent'
       AND author_id = $2
       AND created_at >= $3
+      AND (source_task_id = $4::uuid OR source_task_id IS NULL)
       AND deleted_at IS NULL
 ) AS commented
 `
 
-type HasAgentCommentedSinceParams struct {
+type HasRunCommentedParams struct {
 	IssueID  pgtype.UUID        `json:"issue_id"`
 	AuthorID pgtype.UUID        `json:"author_id"`
 	Since    pgtype.Timestamptz `json:"since"`
+	TaskID   pgtype.UUID        `json:"task_id"`
 }
 
-func (q *Queries) HasAgentCommentedSince(ctx context.Context, arg HasAgentCommentedSinceParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasAgentCommentedSince, arg.IssueID, arg.AuthorID, arg.Since)
+// Whether the agent left a comment on the issue during a run that began at
+// @since. A comment names the run that wrote it; the same agent can be answering
+// another request on this issue meanwhile. One that names no run counts by time.
+func (q *Queries) HasRunCommented(ctx context.Context, arg HasRunCommentedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRunCommented,
+		arg.IssueID,
+		arg.AuthorID,
+		arg.Since,
+		arg.TaskID,
+	)
 	var commented bool
 	err := row.Scan(&commented)
 	return commented, err

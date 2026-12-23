@@ -141,22 +141,9 @@ func agentQuestionRecipients(ctx context.Context, queries *db.Queries, workspace
 			return []string{util.UUIDToString(parent.AuthorID)}
 		}
 	}
-	var runsAs pgtype.UUID
-	if sourceTaskID != "" {
-		facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
-			OriginTaskID: parseUUID(sourceTaskID), WorkspaceID: ws, ThroughWakeups: true,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("agent question: resolve requester failed", "issue_id", issueID, "task_id", sourceTaskID, "error", err)
-		}
-		if requester, ok := attribution.HumanRequester(attribution.RequesterFacts{
-			Originator:       facts.OriginatorUserID,
-			RootSource:       attribution.Source(facts.RootSource.String),
-			RootMemberWakeup: facts.RootMemberWakeup,
-		}); ok {
-			return []string{util.UUIDToString(requester)}
-		}
-		runsAs = facts.OriginatorUserID
+	requester, runsAs := runRequester(ctx, queries, workspaceID, issueID, optionalUUID(sourceTaskID))
+	if requester != "" {
+		return []string{requester}
 	}
 	issue, err := queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 		ID: parseUUID(issueID), WorkspaceID: ws,
@@ -172,6 +159,29 @@ func agentQuestionRecipients(ctx context.Context, queries *db.Queries, workspace
 		return []string{util.UUIDToString(runsAs)}
 	}
 	return nil
+}
+
+// runRequester resolves the member who asked for a run's work, across agent
+// handoffs and wakeups, and the member the run acts as. An automation's run has
+// no requester: whoever armed the trigger is not waiting for a result.
+func runRequester(ctx context.Context, queries *db.Queries, workspaceID, issueID string, taskID pgtype.UUID) (requester string, runsAs pgtype.UUID) {
+	if !taskID.Valid {
+		return "", pgtype.UUID{}
+	}
+	facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
+		OriginTaskID: taskID, WorkspaceID: parseUUID(workspaceID), ThroughWakeups: true,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("resolve run requester failed", "issue_id", issueID, "task_id", util.UUIDToString(taskID), "error", err)
+	}
+	if member, ok := attribution.HumanRequester(attribution.RequesterFacts{
+		Originator:       facts.OriginatorUserID,
+		RootSource:       attribution.Source(facts.RootSource.String),
+		RootMemberWakeup: facts.RootMemberWakeup,
+	}); ok {
+		requester = util.UUIDToString(member)
+	}
+	return requester, facts.OriginatorUserID
 }
 
 // archiveAnsweredQuestionInbox retires the agent_question items of one

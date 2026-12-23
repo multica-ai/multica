@@ -85,6 +85,23 @@ export function useChangeWorkspacePlan(wsId: string) {
 }
 
 /**
+ * Keeps the current plan past the end of the period. A failure means the
+ * scheduled change may no longer be what this client shows, so the summary is
+ * read again either way.
+ */
+export function useCancelScheduledWorkspacePlanChange(wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.cancelScheduledWorkspacePlanChange(),
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: workspaceSubscriptionKeys.summary(wsId),
+      });
+    },
+  });
+}
+
+/**
  * Starting a trial changes the plan like a plan change does: the summary,
  * everything keyed under it, and the paid features all move to Business.
  * The variable names the surface the trial was started from.
