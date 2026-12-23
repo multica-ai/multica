@@ -1,5 +1,5 @@
 -- Passkeys (MUL-11964): a second factor next to the authenticator codes and
--- recovery codes of 1027, and a way to sign in on their own.
+-- recovery codes of 1028, and a way to sign in on their own.
 --
 -- No foreign keys (repo rule): account deletion removes a user's rows in
 -- application code.

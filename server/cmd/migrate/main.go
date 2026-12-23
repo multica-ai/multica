@@ -170,10 +170,11 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
-	"1034_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
-	"1033_user_passkey_user_idx":                                "idx_user_passkey_user",
-	"1029_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
-	"1028_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1035_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1034_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1030_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1029_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
 	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
 	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
 	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
