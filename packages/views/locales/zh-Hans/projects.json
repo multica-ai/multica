@@ -18,7 +18,7 @@
     "cancel": "取消跟进",
     "adjust": "调整时间",
     "project": "项目巡检",
-    "description": "检查阻塞、待审和停滞任务，只在需要你介入时汇报。",
+    "description": "查看项目任务，有值得说的就给你发简报。",
     "run_now": "立即巡检",
     "running": "巡检中",
     "quiet_hours": "跳过时段",
@@ -39,6 +39,15 @@
     "unavailable": "暂时无法巡检",
     "status_failed": "无法刷新巡检状态",
     "frequency": "巡检频率",
+    "instructions": {
+      "title": "巡检指令",
+      "default": "默认",
+      "custom": "自定义",
+      "unsaved": "未保存",
+      "note": "新建任务和修改项目概览仍会先问你。",
+      "restore": "恢复默认",
+      "save": "保存"
+    },
     "intervals": {
       "1800": "30 分钟",
       "3600": "1 小时",

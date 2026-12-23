@@ -172,6 +172,10 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid note: "+err.Error())
 		return
 	}
+	if len(answers) == 0 && note == "" {
+		writeError(w, http.StatusBadRequest, "answer at least one question or add a note")
+		return
+	}
 	content := agentquestion.RenderAnswer(payload, answers, note)
 	if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(content, "")) {
 		return

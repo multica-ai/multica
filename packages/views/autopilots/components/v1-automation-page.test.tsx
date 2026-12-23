@@ -281,6 +281,27 @@ describe("Routines", () => {
     expect(await row("Hook")).toHaveTextContent("On webhook event");
   });
 
+  it("names the time of a daily project check-in, and its timezone when it is not the viewer's", async () => {
+    const daily = { checkin_interval_seconds: 86400 };
+    vi.mocked(api.listProjects).mockResolvedValue({
+      projects: [
+        project({ ...daily, id: "1", title: "Here", checkin_daily_time: { time: "10:00", timezone: "UTC" } }),
+        project({ ...daily, id: "2", title: "Away", checkin_daily_time: { time: "07:30", timezone: "Pacific/Apia" } }),
+        project({ ...daily, id: "3", title: "Unset" }),
+        project({ id: "4", title: "Interval", checkin_daily_time: { time: "10:00", timezone: "UTC" } }),
+      ],
+      total: 4,
+    });
+    mount();
+
+    expect(await row("Here")).toHaveTextContent("Every day at 10:00");
+    expect(await row("Here")).not.toHaveTextContent("UTC");
+    expect(await row("Away")).toHaveTextContent("Every day at 07:30 · Pacific/Apia");
+    expect(await row("Unset")).toHaveTextContent("Daily");
+    expect(await row("Interval")).toHaveTextContent("Every 4 hr");
+    expect(await row("Interval")).not.toHaveTextContent("10:00");
+  });
+
   it("pauses and runs a routine from its row", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
     mount();
@@ -330,6 +351,14 @@ describe("Routines", () => {
 });
 
 describe("Follow-ups", () => {
+  it("shows guidance without a create action when there are no follow-ups", async () => {
+    mount(FOLLOWUPS);
+
+    const intro = await screen.findByRole("region", { name: "Bring agents back at the right moment" });
+    expect(within(intro).getByRole("link", { name: /Read the docs/ })).toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /^New (follow-up|wakeup|routine)$/ })).toHaveLength(0);
+  });
+
   it("draws chat, project and issue follow-ups as one list, soonest first", async () => {
     vi.mocked(api.listMyChatWakeups).mockResolvedValue([
       chat("Check CI"),
@@ -345,6 +374,7 @@ describe("Follow-ups", () => {
     mount(FOLLOWUPS);
 
     await row("DEV-7 Issue 7");
+    expect(screen.queryByRole("button", { name: /^New (follow-up|wakeup|routine)$/ })).toBeNull();
     const waiting = within(section("Waiting 3"));
     expect(waiting.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "/ws/issues/DEV-7",
@@ -476,7 +506,7 @@ describe("Default rules", () => {
   });
 });
 
-it("opens the create flow that belongs to the tab", async () => {
+it("opens the routine creator from Routines", async () => {
   const user = userEvent.setup();
   vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
   mount();

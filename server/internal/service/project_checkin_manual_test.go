@@ -61,7 +61,7 @@ func (f manualCheckinFixture) load(t *testing.T) db.Project {
 
 func (f manualCheckinFixture) check(t *testing.T, run bool, want string) ProjectCheckinStatus {
 	t.Helper()
-	got, err := f.ProjectCheckin(t.Context(), f.ws, f.project, f.owner, run)
+	got, err := f.ProjectCheckin(t.Context(), f.ws, f.project, f.owner, "", run)
 	if err != nil || got.Status != want {
 		t.Fatalf("run=%t got %+v, %v, want %s", run, got, err, want)
 	}
@@ -96,7 +96,7 @@ func TestProjectCheckinManual_OffPausedSilentAndReport(t *testing.T) {
 		if err := sharedTestPool(t).QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND task_id=$2 AND message_kind='project_checkin'`, f.session, task.ID).Scan(&prompt); err != nil {
 			t.Fatal(err)
 		}
-		for _, token := range []string{"Manual review", "blockers", "pending reviews", "stalled", "unchanged", "checkin-silent", "Do not create issues", "mention://issue/"} {
+		for _, token := range []string{"Manual review", "blocked ones", "waiting for my decision or review", "stalled", "unchanged", "checkin-silent", "Do not create issues", "mention://issue/"} {
 			if !strings.Contains(prompt, token) {
 				t.Errorf("missing %q in %s", token, prompt)
 			}
@@ -157,7 +157,7 @@ func TestProjectCheckinManual_SingleConnection(t *testing.T) {
 	f.Tasks.FeatureFlags = composioMCPAppsTestFlags(true)
 
 	ctx := t.Context()
-	state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true)
+	state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestProjectCheckinManual_ConcurrentStartsAndDueSlot(t *testing.T) {
 			for range cap(done) {
 				go func() {
 					<-start
-					state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true)
+					state, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, "", true)
 					if err == nil && (state.Status != "running" || !state.Manual || state.NextAt == nil || !state.NextAt.Equal(due.Time)) {
 						err = fmt.Errorf("state %+v", state)
 					}
@@ -243,14 +243,14 @@ func TestProjectCheckinManual_BusyOfflineAndFailure(t *testing.T) {
 	p := f.load(t)
 	for _, status := range []string{"running", "queued", "deferred"} {
 		id := f.fx.Task(t, util.UUIDToString(p.LeadAgentID), testutil.Cols{"runtime_id": f.runtime, "chat_session_id": util.UUIDToString(f.session), "status": status})
-		if _, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true); !errors.Is(err, ErrCheckinBusy) {
+		if _, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, "", true); !errors.Is(err, ErrCheckinBusy) {
 			t.Fatalf("status %s: %v", status, err)
 		}
 		f.fx.Exec(t, testutil.DeleteTaskByID, id)
 	}
 	f.fx.Exec(t, `UPDATE project SET description='pending' WHERE id=$1`, f.project)
 	f.fx.Exec(t, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, f.runtime)
-	if _, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, true); !errors.Is(err, ErrCheckinOffline) {
+	if _, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, "", true); !errors.Is(err, ErrCheckinOffline) {
 		t.Fatalf("offline: %v", err)
 	}
 	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, f.session); n != 0 {

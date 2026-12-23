@@ -19,7 +19,7 @@
     "cancel": "Annuler le suivi",
     "adjust": "Modifier l’horaire",
     "project": "Bilan du projet",
-    "description": "Repère les blocages, les décisions en attente et les tâches à l’arrêt. Vous prévient si vous devez intervenir.",
+    "description": "Passe le projet en revue et vous envoie un bilan s’il y a quelque chose à dire.",
     "run_now": "Vérifier",
     "running": "En cours…",
     "quiet_hours": "Plage de repos",
@@ -40,6 +40,15 @@
     "unavailable": "Vérification indisponible",
     "status_failed": "Impossible d’actualiser la vérification.",
     "frequency": "Fréquence des bilans",
+    "instructions": {
+      "title": "Instructions du bilan",
+      "default": "Par défaut",
+      "custom": "Personnalisées",
+      "unsaved": "Non enregistrées",
+      "note": "Il vous demande toujours avant de créer des tâches ou de modifier l’aperçu.",
+      "restore": "Rétablir par défaut",
+      "save": "Enregistrer"
+    },
     "intervals": {
       "1800": "30 min",
       "3600": "1 h",

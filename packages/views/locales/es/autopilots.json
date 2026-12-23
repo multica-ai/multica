@@ -662,7 +662,6 @@
       "no_matches": "No hay rutinas que coincidan"
     },
     "followups": {
-      "new_followup": "Nuevo seguimiento",
       "scopes": {
         "active": "En espera",
         "paused": "Pausados automáticamente",

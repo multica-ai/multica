@@ -2115,6 +2115,10 @@ export const ProjectSchema = z.object({
   }).optional().catch(undefined),
   checkin_enabled: z.boolean().optional().catch(false),
   checkin_interval_seconds: z.number().optional().catch(14400),
+  checkin_daily_time: z.object({
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    timezone: z.string().min(1),
+  }).optional().catch(undefined),
   checkin_paused_reason: z.string().nullable().optional().catch(null),
   checkin_last_checked_at: z.string().nullable().optional().catch(null),
   checkin_last_outcome: z.string().nullable().optional().catch(null),
@@ -2139,6 +2143,8 @@ export const ListProjectsResponseSchema = z.object({
 }).loose();
 
 export const ProjectCheckinStatusSchema = z.object({
+  instructions: z.string().optional().catch(undefined),
+  default_instructions: z.string().optional().catch(undefined),
   quiet: z.boolean().optional().catch(undefined),
   quiet_boundary: z.string().optional().catch(undefined),
   status: z.enum(["idle", "running", "silent", "reported", "failed", "timeout", "offline", "cancelled", "unknown"]).catch("unknown"),

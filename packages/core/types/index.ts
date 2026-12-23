@@ -235,6 +235,7 @@ export type {
   ProjectVisibility,
   ProjectMember,
   ProjectProgress,
+  CheckinDailyTime,
   CheckinQuietHours,
   ProjectCheckinStatus,
   CompactProjectChatResponse,

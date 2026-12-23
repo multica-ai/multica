@@ -662,7 +662,6 @@
       "no_matches": "Aucune routine correspondante"
     },
     "followups": {
-      "new_followup": "Nouveau suivi",
       "scopes": {
         "active": "En attente",
         "paused": "En pause automatique",
