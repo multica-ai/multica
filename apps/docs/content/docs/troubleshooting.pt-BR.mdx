@@ -199,6 +199,21 @@ Para restaurar o acesso:
 Repita isso após cada atualização da CLI. A atualização automática vem ativada por padrão apenas para daemons conectados ao Multica Cloud; inicie o daemon com `--no-auto-update` para que atualizações aconteçam apenas quando você as executar. A CLI empacotada no [Multica Desktop](/desktop-app) é assinada com um Developer ID, portanto suas permissões sobrevivem às atualizações.
 
 </Accordion>
+<Accordion title="O Hermes não encontra um login para um perfil nomeado" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+Se um agente usa um perfil nomeado do Hermes, as execuções dele podem falhar com `No Codex credentials stored`, mesmo que `hermes -p <name>` funcione no seu terminal. Se o agente define o próprio modelo, o erro também pode ser `model_resolution_failed`.
+
+Quando você executa o Hermes diretamente, um perfil nomeado pode usar logins salvos no perfil padrão. O Multica dá a cada execução seu próprio home do Hermes, que usa os logins do próprio perfil nomeado, mas não os que estão salvos apenas no perfil padrão. Isso não vale só para o Codex: outros provedores em que você entrou apenas no perfil padrão também são afetados. As chaves de API no `.env` do próprio perfil nomeado continuam funcionando.
+
+Faça login no perfil nomeado uma vez e inicie uma nova execução:
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Substitua `<name>` e `openai-codex` pelo seu perfil e provedor. Mantenha o `-p <name>`: o comando na mensagem do Hermes não o inclui e, executado como está, não faz login no perfil nomeado.
+
+</Accordion>
 <Accordion title="Execuções do Hermes reinstalam dependências após você usar a CLI do Hermes" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 Se você alternar entre a CLI do Hermes (ou o app desktop do Hermes) e execuções do Hermes no Multica, cada troca pode adicionar de 30 a 60 segundos à inicialização enquanto o Hermes reconstrói seu ambiente compartilhado de dependências Python. Cada reconstrução também deixa uma nova geração de ambiente em disco até o Hermes limpá-la.
