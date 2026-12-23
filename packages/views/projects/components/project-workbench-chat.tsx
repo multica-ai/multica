@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Minimize2, MoreHorizontal, Sparkles } from "@multica/ui/icons";
@@ -177,7 +177,6 @@ function LegacyProjectChat({
   const { t: chat } = useT("chat");
   const titleBar = usePageHeaderTitleBar();
   const headerRef = useRef<HTMLElement>(null);
-  const [focusRequest, setFocusRequest] = useState(0);
 
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
@@ -325,9 +324,7 @@ function LegacyProjectChat({
             key={project.channel_checkin ? project.id : sessionId}
             anchor={headerRef}
             project={project}
-            sessionId={sessionId}
             wakeups={conversation.wakeups}
-            onArrange={conversation.canSend ? () => setFocusRequest((n) => n + 1) : undefined}
           />
         </div>
 
@@ -425,7 +422,6 @@ function LegacyProjectChat({
         }
         kickoffStatusLabels={kickoffStatusLabels}
         statusBannerSlotKey="project-chat-status-banner"
-        extraFocusRequest={focusRequest}
         inputContextItems={contextItems}
         emptyState={
           <div

@@ -1,8 +1,7 @@
 import { createRef } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
-import { useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,20 +87,18 @@ const conditional = rule("Research", {
 const timed = rule("Attachments");
 const failed = rule("Export", { status: "fired", last_task_id: "report", last_task_status: "failed" });
 
-function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
+function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}, props: { me?: string; canRun?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const anchor = createRef<HTMLElement>();
-  const arrange = vi.fn();
   const ui = (rules: ChatWakeup[]) => (
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { autopilots, projects, chat, common, issues, inbox } }}>
         <header ref={anchor}>
           <ProjectWakeupControl
             anchor={anchor}
-            sessionId="session"
             project={{ ...project, ...overrides }}
             wakeups={rules}
-            onArrange={arrange}
+            {...props}
           />
         </header>
       </I18nProvider>
@@ -110,8 +107,11 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   const view = render(ui(wakeups));
   const trigger = screen.getByTestId("project-wakeup-trigger");
   fireEvent.click(trigger);
-  return { client, trigger, arrange, refresh: (rules: ChatWakeup[]) => view.rerender(ui(rules)) };
+  return { client, trigger, refresh: (rules: ChatWakeup[]) => view.rerender(ui(rules)) };
 }
+
+const openSettings = async () => fireEvent.click(await screen.findByRole("button", { name: "Check-in settings" }));
+const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -121,6 +121,7 @@ beforeEach(() => {
 describe("Project wakeups", () => {
   it("opts into one local overnight window without resending the cadence", async () => {
     mount([]);
+    await openSettings();
     fireEvent.click(await screen.findByRole("switch", { name: "Quiet hours" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       expected_lead_agent_id: "lead",
@@ -132,8 +133,9 @@ describe("Project wakeups", () => {
     const hours = { enabled: true, start: "23:00", end: "08:00", timezone: "Asia/Shanghai" };
     api.getProjectCheckin.mockResolvedValue({ status: "idle", next_at: new Date(Date.now() + 3600_000).toISOString(), quiet: true });
     mount([], { checkin_quiet_hours: hours });
-    expect(await screen.findByText("Quiet hours active")).toBeInTheDocument();
+    expect(await screen.findByText(/^In quiet hours · next /)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run now" })).toBeEnabled();
+    await openSettings();
     const start = screen.getByLabelText("Window start hour");
     fireEvent.keyDown(start, { key: "0" });
     fireEvent.keyDown(start, { key: "8" });
@@ -148,25 +150,70 @@ describe("Project wakeups", () => {
     }));
   });
 
-  it("keeps an empty entry and returns to the composer without scheduling anything", async () => {
-    const { trigger, arrange } = mount([], { checkin_enabled: false });
-    expect(trigger).toHaveAccessibleName("Wakeups");
-    fireEvent.click(await screen.findByRole("button", { name: "Arrange in chat" }));
-    expect(arrange).toHaveBeenCalledOnce();
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(api.updateProject).not.toHaveBeenCalled();
+  it("shows only the check-in when nothing is owed", async () => {
+    const { trigger } = mount([], { checkin_enabled: false });
+    expect(trigger).toHaveAccessibleName("Check-in");
+    expect(await screen.findByText("Every 4 hr · Off")).toBeInTheDocument();
+    expect(screen.queryByText("Follow-ups")).toBeNull();
   });
 
-  it("shows only the project cadence when all follow-ups ended, and keeps failed reports retryable", async () => {
-    const { trigger } = mount([failed, rule("Cancelled", { status: "cancelled" })]);
-    expect(trigger).toHaveAccessibleName("Wakeups · Check-in every 4 hr");
-    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  it("drops ended follow-ups but keeps a failed report first and retryable", async () => {
+    const { trigger } = mount([
+      timed,
+      failed,
+      rule("Cancelled", { status: "cancelled" }),
+      rule("Never ran", { status: "failed", end_reason: "dispatch_failed" }),
+      rule("Reported", { status: "fired", last_task_id: "done", last_task_status: "completed" }),
+    ]);
+    expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 2 follow-ups");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(retry.compareDocumentPosition(screen.getByText("Attachments"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const gone of ["Cancelled", "Never ran", "Reported"]) expect(screen.queryByText(gone)).toBeNull();
+    fireEvent.click(retry);
     await waitFor(() => expect(api.retryChatWakeup).toHaveBeenCalledWith("session", "Export"));
   });
 
-  it("does not count issues, ended rules or check-ins and preserves the cadence when turning off", async () => {
-    const { trigger } = mount([conditional, timed, failed]);
-    expect(trigger).toHaveAccessibleName("Wakeups · 2 follow-ups · Check-in every 4 hr");
+  it("shows up to four follow-ups, then three and a page with all of them", async () => {
+    const rules = ["A", "B", "C", "D", "E"].map((id, i) =>
+      rule(id, { expires_at: new Date(Date.now() + (i + 1) * 3_600_000).toISOString() }));
+    const { refresh } = mount(rules);
+    expect(await screen.findByText("C")).toBeInTheDocument();
+    expect(screen.queryByText("D")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "2 more" }));
+    fireEvent.click(screen.getByRole("button", { name: /^E/ }));
+    expect(screen.getByRole("button", { name: "Cancel follow-up" })).toBeInTheDocument();
+    back();
+    expect(screen.getByRole("button", { name: /^E/ })).toHaveFocus();
+    back();
+    expect(screen.getByRole("button", { name: "2 more" })).toHaveFocus();
+    refresh(rules.slice(0, 4));
+    expect(screen.getByText("D")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /more$/ })).toBeNull();
+  });
+
+  it("names who asked in a shared list and lets only them change a follow-up", async () => {
+    const asked = (id: string, by: string, fields: Partial<ChatWakeup> = {}) =>
+      rule(id, { chat_session_id: `room-${id}`, requester_id: by, requester_name: by === "me" ? "Ana" : "Morgan", ...fields });
+    mount([
+      asked("Mine", "me"),
+      asked("Theirs", "peer", { instruction: "" }),
+      asked("Their export", "peer", { status: "fired", last_task_id: "report", last_task_status: "failed" }),
+    ], {}, { me: "me" });
+    expect(await screen.findByText("Asked by you")).toBeInTheDocument();
+    expect(screen.getAllByText("Asked by Morgan")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Theirs/ }));
+    expect(screen.queryByRole("button", { name: "Cancel follow-up" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Adjust timing" })).toBeNull();
+    back();
+    fireEvent.click(screen.getByRole("button", { name: /^Mine/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel follow-up" }));
+    await waitFor(() => expect(api.cancelChatWakeup).toHaveBeenCalledWith("room-Mine", "Mine"));
+  });
+
+  it("does not count issues or check-ins and preserves the cadence when turning off", async () => {
+    const { trigger } = mount([conditional, timed]);
+    expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 2 follow-ups");
     fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       expected_lead_agent_id: "lead",
@@ -180,23 +227,36 @@ describe("Project wakeups", () => {
   it("changes only the project interval and reports a failed save", async () => {
     api.updateProject.mockRejectedValueOnce(new Error("offline"));
     mount([timed]);
+    await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "30 min" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(projects.wakeup.update_failed));
-    expect(api.updateProject).toHaveBeenCalledWith("project", { expected_lead_agent_id: "lead", checkin_enabled: true, checkin_interval_seconds: 1800 });
+    expect(api.updateProject).toHaveBeenCalledWith("project", { expected_lead_agent_id: "lead", checkin_interval_seconds: 1800 });
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
+  });
+
+  it("prepares the schedule while check-ins are off without turning them on or forgetting the pause", async () => {
+    mount([], { checkin_enabled: false, checkin_paused_reason: "idle_paused" });
+    await openSettings();
+    fireEvent.click(await screen.findByRole("tab", { name: "1 hr" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
+      expected_lead_agent_id: "lead", checkin_interval_seconds: 3600,
+    }));
   });
 
   it("follows the current issue progress and returns home when a selected rule ends elsewhere", async () => {
     const { trigger, refresh } = mount([conditional], { checkin_enabled: false });
-    expect(trigger).toHaveAccessibleName("Wakeups · 1 follow-up");
+    expect(trigger).toHaveAccessibleName("1 follow-up");
     fireEvent.click(await screen.findByRole("button", { name: /Research/ }));
     expect(screen.getAllByText(/^(Mockups|Copy)$/).map((node) => node.textContent)).toEqual(["Mockups", "Copy"]);
     refresh([{ ...conditional, progress: { ready: 2, total: 2, items: [] } }]);
     expect(screen.getByRole("progressbar")).toHaveAccessibleName("2/2 ready");
     refresh([{ ...conditional, status: "fired" }]);
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
-    expect(trigger).toHaveAccessibleName("Wakeups");
-    expect(screen.getByRole("button", { name: "Arrange in chat" })).toHaveFocus();
+    expect(trigger).toHaveAccessibleName("Check-in");
+    expect(screen.getByRole("button", { name: "Check-in settings" })).toHaveFocus();
+    refresh([conditional]);
+    expect(screen.getByRole("button", { name: /Research/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
   });
 
   it("fires only the selected condition, including conditions without issue progress", async () => {
@@ -216,7 +276,7 @@ describe("Project wakeups", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
     expect(api.rescheduleChatWakeup).toHaveBeenCalledWith("session", "Attachments", { interval_seconds: 1800 });
     expect(api.updateProject).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Wakeups" }));
+    back();
     expect(screen.getByRole("button", { name: /Attachments/ })).toHaveFocus();
   });
 
@@ -237,12 +297,32 @@ describe("Project wakeups", () => {
 
   it("keeps an idle pause distinct from an active check-in and respects the archive lock", async () => {
     const { trigger } = mount([], { checkin_enabled: false, checkin_paused_reason: "idle_paused", archived_at: "2026-08-12" });
-    expect(trigger).toHaveAccessibleName("Wakeups · Check-in paused");
+    expect(trigger).toHaveAccessibleName("Check-in paused");
     const toggle = await screen.findByRole("switch");
     expect(toggle).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(toggle);
     expect(api.updateProject).not.toHaveBeenCalled();
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByText(projects.wakeup.archived)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check-in settings" })).toBeNull();
+  });
+
+  it("warns on the first screen only while check-ins still go to the private chat", async () => {
+    mount([], { channel_checkin: false }, { canRun: false });
+    expect(await screen.findByText(projects.channel.legacyCheckin)).toBeInTheDocument();
+    // The private result belongs to its owner, and so does running it.
+    expect(screen.queryByTestId("project-checkin-run")).toBeNull();
+    expect(screen.queryByText(projects.wakeup.description)).toBeNull();
+  });
+
+  it("moves the channel's connected-app limit to the instructions page", async () => {
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", instructions: "", default_instructions: "Default text" });
+    mount([], { channel_checkin: true });
+    await screen.findByText(projects.wakeup.description);
+    expect(screen.queryByText(projects.channel.legacyCheckin)).toBeNull();
+    expect(screen.queryByText(projects.channel.checkin)).toBeNull();
+    await openSettings();
+    fireEvent.click(await screen.findByRole("button", { name: /^Check-in instructions/ }));
+    expect(screen.getByText(projects.channel.checkin)).toBeInTheDocument();
   });
 });
 
@@ -251,26 +331,29 @@ describe("Daily check-in time", () => {
 
   it("starts Daily at a clock time, and keeps one that was already chosen", async () => {
     mount([]);
+    await openSettings();
     expect(screen.queryByLabelText("Hour")).toBeNull();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       expected_lead_agent_id: "lead",
-      checkin_enabled: true, checkin_interval_seconds: 86400, checkin_daily_time: { time: "10:00", timezone: here },
+      checkin_interval_seconds: 86400, checkin_daily_time: { time: "10:00", timezone: here },
     }));
   });
 
   it("does not replace a stored time when Daily is picked again", async () => {
     mount([], { checkin_daily_time: { time: "18:30", timezone: "Asia/Tokyo" } });
+    await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       expected_lead_agent_id: "lead",
-      checkin_enabled: true, checkin_interval_seconds: 86400,
+      checkin_interval_seconds: 86400,
     }));
   });
 
   it("shows the current moment of a Daily check-in without a time, and saves only a change", async () => {
     const next = new Date(2099, 0, 1, 14, 7);
     mount([], { checkin_interval_seconds: 86400, checkin_next_at: next.toISOString() });
+    await openSettings();
     const hour = await screen.findByLabelText("Hour");
     expect(hour).toHaveValue("14");
     expect(screen.getByLabelText("Minute")).toHaveValue("07");
@@ -281,7 +364,7 @@ describe("Daily check-in time", () => {
     fireEvent.keyDown(hour, { key: "Enter" });
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
       expected_lead_agent_id: "lead",
-      checkin_enabled: true, checkin_interval_seconds: 86400, checkin_daily_time: { time: "15:07", timezone: here },
+      checkin_interval_seconds: 86400, checkin_daily_time: { time: "15:07", timezone: here },
     }));
   });
 });
@@ -291,6 +374,7 @@ describe("Check-in instructions", () => {
   const row = () => screen.findByRole("button", { name: /^Check-in instructions/ });
   const field = () => screen.getByRole("textbox", { name: "Check-in instructions" });
   const open = async (current: string) => {
+    if (!screen.queryByRole("tab", { name: "Daily" })) await openSettings();
     await waitFor(async () => expect(await row()).toHaveAccessibleName(`Check-in instructions${current}`));
     fireEvent.click(await row());
   };
@@ -354,6 +438,7 @@ describe("Check-in instructions", () => {
   it("is not offered by a server that cannot store it", async () => {
     mount([]);
     await waitFor(() => expect(screen.getByTestId("project-checkin-run")).toBeEnabled());
+    await openSettings();
     expect(screen.queryByRole("button", { name: /^Check-in instructions/ })).toBeNull();
   });
 });
@@ -382,7 +467,6 @@ describe("Manual project check-ins", () => {
     await screen.findByText(/Manual .*No report needed/);
     expect(screen.getByRole("switch")).not.toBeChecked();
     expect(screen.getByText(projects.wakeup.idle)).toBeInTheDocument();
-    expect(screen.queryByRole("tab")).toBeNull();
     expect(api.runProjectCheckin).toHaveBeenCalledTimes(1);
   });
 
@@ -409,7 +493,7 @@ describe("Manual project check-ins", () => {
 
   it.each([
     ["chat_busy", projects.wakeup.busy],
-    ["lead_offline", projects.wakeup.outcomes.skipped_offline],
+    ["lead_offline", projects.wakeup.offline],
   ])("explains %s and retries only on request", async (code, message) => {
     api.runProjectCheckin.mockRejectedValueOnce(new ApiError(code, 409, "Conflict", { code }));
     mount([]);
@@ -428,7 +512,7 @@ describe("Manual project check-ins", () => {
 
   it.each([
     ["chat_busy", projects.wakeup.busy],
-    ["lead_offline", projects.wakeup.outcomes.skipped_offline],
+    ["lead_offline", projects.wakeup.offline],
   ])("replaces %s with a later check-in without reopening the panel", async (code, message) => {
     if (code === "lead_offline") {
       api.getProjectCheckin.mockResolvedValue({ ...started, status: "silent", at: "2026-01-01T00:00:00Z" });
@@ -464,22 +548,35 @@ describe("Manual project check-ins", () => {
     expect(api.runProjectCheckin).not.toHaveBeenCalled();
   });
 
-  it("keeps the brief at its natural height with reduced motion", async ({ onTestFinished }) => {
-    const { reduceMotion } = useAppearanceStore.getState();
-    onTestFinished(() => { useAppearanceStore.setState({ reduceMotion }); });
-    useAppearanceStore.setState({ reduceMotion: true });
+  it("keeps an open brief when the next check-in starts", async () => {
     api.getProjectCheckin.mockResolvedValue({ ...started, status: "reported", message_id: "reply", brief: "Check permissions." });
-    mount([]);
+    const { client } = mount([]);
     fireEvent.click(await screen.findByText("View brief"));
-    const content = (await screen.findByText("Check permissions.")).closest('[data-slot="collapsible-content"]');
-    expect(content).toHaveClass("h-auto", "transition-none");
+    expect(await screen.findByText("Check permissions.")).toBeInTheDocument();
+    api.getProjectCheckin.mockResolvedValue(started);
+    await act(() => client.invalidateQueries());
+    expect(screen.getByText("Check permissions.")).toBeInTheDocument();
+    back();
+    expect(await screen.findByText("Running...")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["skipped_offline", projects.wakeup.offline, "Retry"],
+    ["skipped_no_change", /^Last .* · No changes$/, "Run now"],
+  ])("reports a scheduled check-in that was %s", async (outcome, text, action) => {
+    api.getProjectCheckin.mockResolvedValue({ ...started, manual: false, status: "silent" });
+    mount([], { checkin_last_outcome: outcome, checkin_last_checked_at: new Date().toISOString() });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getByTestId("project-checkin-run")).toHaveTextContent(action);
   });
 
   it("hides the action after loss of permission", async () => {
     api.getProjectCheckin.mockRejectedValue(new ApiError("Forbidden", 403, "Forbidden"));
     mount([]);
-    await screen.findByText(projects.wakeup.unavailable);
+    await screen.findByText("Every 4 hr · You can’t change this");
     expect(screen.queryByTestId("project-checkin-run")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check-in settings" })).toBeNull();
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true");
     expect(api.runProjectCheckin).not.toHaveBeenCalled();
   });
 });

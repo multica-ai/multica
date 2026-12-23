@@ -1,14 +1,10 @@
 {
   "wakeup": {
-    "title": "Réveils",
     "followups_one": "{{count}} suivi",
     "followups_other": "{{count}} suivis",
     "short_checkin": "Bilan",
     "cadence": "Bilan toutes les {{interval}}",
     "daily_checkin": "Bilan quotidien",
-    "conversation": "Suivis de cette conversation",
-    "empty": "Aucun suivi. Essayez « Préviens-moi à la réception des trois rapports ».",
-    "arrange": "Demander dans le chat",
     "check_at": "Vérifier à {{time}}",
     "every": "Toutes les {{interval}}",
     "conditional": "Suivi conditionnel",
@@ -20,12 +16,23 @@
     "adjust": "Modifier l’horaire",
     "project": "Bilan du projet",
     "description": "Passe le projet en revue et vous envoie un bilan s’il y a quelque chose à dire.",
+    "settings": "Réglages du bilan",
+    "back": "Retour",
+    "off": "Désactivé",
+    "archived": "Projet archivé. Plus de bilans.",
+    "closed": "Projet clos. Plus de bilans.",
+    "no_permission": "Vous ne pouvez pas modifier ce réglage",
+    "offline": "Responsable hors ligne. Le bilan n’a pas eu lieu.",
+    "failed_reason": "Échec du bilan : {{reason}}",
+    "brief_title": "Bilan · {{time}}",
+    "more": "{{number}} de plus",
+    "by_you": "Demandé par vous",
+    "by": "Demandé par {{name}}",
     "run_now": "Vérifier",
     "running": "En cours…",
     "quiet_hours": "Plage de repos",
-    "quiet_active": "En pause",
+    "quiet_active": "Heures calmes en cours",
     "quiet_equal": "Choisissez deux heures différentes.",
-    "local_time": "Heure locale {{time}}",
     "overnight": "–",
     "automatic": "Vérifications automatiques",
     "manual": "Manuelle à {{time}}",
@@ -56,7 +63,6 @@
       "86400": "Par jour"
     },
     "last": "Dernier à {{time}}",
-    "next_checkin": "Prochain bilan à {{time}}",
     "scheduled": "Planifié",
     "outcomes": {
       "skipped_no_change": "Aucun changement",
@@ -411,7 +417,7 @@
     "humans": "Discutez du projet avec votre équipe.",
     "assign": "Mentionnez le responsable. Les échanges privés restent privés.",
     "checkin": "Bilans dans le canal principal, sans applications connectées.",
-    "legacyCheckin": "Toute modification transfère les prochains bilans privés au canal principal, sans applications connectées."
+    "legacyCheckin": "Les bilans arrivent dans l’ancienne discussion privée. Toute modification les transfère au canal principal, sans applications connectées."
   },
   "workbench": {
     "issues_search_placeholder": "Rechercher un identifiant ou un titre...",

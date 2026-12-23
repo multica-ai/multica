@@ -1,14 +1,10 @@
 {
   "wakeup": {
-    "title": "Ativações",
     "followups_one": "{{count}} acompanhamento",
     "followups_other": "{{count}} acompanhamentos",
     "short_checkin": "Verificação",
     "cadence": "Verificação a cada {{interval}}",
     "daily_checkin": "Verificação diária",
-    "conversation": "Acompanhamentos desta conversa",
-    "empty": "Nenhum acompanhamento. Experimente dizer “Avise quando os três relatórios chegarem”.",
-    "arrange": "Pedir na conversa",
     "check_at": "Verificar às {{time}}",
     "every": "A cada {{interval}}",
     "conditional": "Acompanhamento condicional",
@@ -20,12 +16,23 @@
     "adjust": "Ajustar horário",
     "project": "Verificação do projeto",
     "description": "Analisa o projeto e envia um resumo quando há algo a dizer.",
+    "settings": "Configurações da verificação",
+    "back": "Voltar",
+    "off": "Desativada",
+    "archived": "Projeto arquivado. Sem novas verificações.",
+    "closed": "Projeto encerrado. Sem novas verificações.",
+    "no_permission": "Você não pode alterar isto",
+    "offline": "Responsável offline. A verificação não foi feita.",
+    "failed_reason": "A verificação falhou: {{reason}}",
+    "brief_title": "Resumo · {{time}}",
+    "more": "Mais {{number}}",
+    "by_you": "Pedido por você",
+    "by": "Pedido por {{name}}",
     "run_now": "Verificar agora",
     "running": "Verificando…",
     "quiet_hours": "Horário de descanso",
-    "quiet_active": "Em pausa",
+    "quiet_active": "Em horário de silêncio",
     "quiet_equal": "Escolha horários de início e fim diferentes.",
-    "local_time": "Hora local {{time}}",
     "overnight": "–",
     "automatic": "Verificações automáticas",
     "manual": "Manual às {{time}}",
@@ -56,7 +63,6 @@
       "86400": "Diária"
     },
     "last": "Última às {{time}}",
-    "next_checkin": "Próxima às {{time}}",
     "scheduled": "Agendada",
     "outcomes": {
       "skipped_no_change": "Sem alterações",
@@ -411,7 +417,7 @@
     "humans": "Discuta o projeto com a equipe.",
     "assign": "Mencione o líder. As conversas privadas continuam privadas.",
     "checkin": "Relatórios no canal principal sem apps conectados.",
-    "legacyCheckin": "Alterações movem os próximos relatórios privados para o canal principal sem apps conectados."
+    "legacyCheckin": "As verificações vão para o chat privado anterior. Qualquer alteração as move para o canal principal, sem apps conectados."
   },
   "workbench": {
     "issues_search_placeholder": "Buscar identificador ou título...",

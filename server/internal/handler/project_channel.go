@@ -98,33 +98,74 @@ SELECT f.*,r.following,r.seen_at FROM feed f
 LEFT JOIN project_channel_reader r ON r.workspace_id=$1 AND r.project_id=$2 AND r.user_id=$3 AND r.root_id=f.root_id
 ORDER BY f.created_at,f.id`
 
-func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
+// channelProject admits a human member who can see the project.
+func (h *Handler) channelProject(w http.ResponseWriter, r *http.Request) (project db.Project, m db.Member, ok bool) {
 	ctx := r.Context()
 	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return
+		return project, m, false
 	}
 	user, ok := requireUserID(w, r)
 	if !ok {
-		return
+		return project, m, false
 	}
-	m, ok := ctxMember(ctx)
+	m, ok = ctxMember(ctx)
 	if !ok || projectaccess.IsGuestRole(m.Role) || user != uuidToString(m.UserID) || ctxWorkspaceID(ctx) != uuidToString(m.WorkspaceID) {
 		writeError(w, 403, "membership required")
-		return
+		return project, m, false
 	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "project id")
 	if !ok {
-		return
+		return project, m, false
 	}
-	ws := uuidToString(m.WorkspaceID)
 	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: id, WorkspaceID: m.WorkspaceID})
 	if err != nil {
 		writeError(w, 404, "project not found")
+		return project, m, false
+	}
+	return project, m, h.requireProjectVisible(w, r, uuidToString(m.WorkspaceID), id, 404, "project not found")
+}
+
+// ListProjectChannelWakeups lists what the lead still owes the main channel.
+// Every member sees what is awaited and who asked; the prompt, the agent's
+// notes and the raw condition stay with the person who asked.
+func (h *Handler) ListProjectChannelWakeups(w http.ResponseWriter, r *http.Request) {
+	project, m, ok := h.channelProject(w, r)
+	if !ok {
 		return
 	}
-	if !h.requireProjectVisible(w, r, ws, id, 404, "project not found") {
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(m.WorkspaceID))
+	if !ok {
 		return
 	}
+	rows, err := h.Queries.ListProjectChannelWakeups(r.Context(), db.ListProjectChannelWakeupsParams{WorkspaceID: m.WorkspaceID, ProjectID: project.ID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list channel wakeups")
+		return
+	}
+	progress := h.wakeupProgressReader(r, hidden)
+	resp := make([]ChatWakeupResponse, 0, len(rows))
+	for _, row := range rows {
+		item := chatWakeupToResponse(row.ChatWakeup)
+		item.LastTaskStatus = row.LastTaskStatus
+		item.RequesterID = uuidToString(row.ChatWakeup.RequesterID)
+		item.RequesterName = row.RequesterName
+		item.Progress = progress(row.ChatWakeup)
+		if row.ChatWakeup.RequesterID != m.UserID {
+			item.Instruction, item.Condition, item.LastCheckNote, item.LastError = "", nil, nil, nil
+		}
+		resp = append(resp, item)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) ProjectChannel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	project, m, ok := h.channelProject(w, r)
+	if !ok {
+		return
+	}
+	id, user, ws := project.ID, uuidToString(m.UserID), uuidToString(m.WorkspaceID)
+	var err error
 	canCall := false
 	var agent db.Agent
 	if project.LeadAgentID.Valid && !project.ArchivedAt.Valid {

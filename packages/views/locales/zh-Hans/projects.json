@@ -1,13 +1,9 @@
 {
   "wakeup": {
-    "title": "唤醒规则",
     "followups_other": "{{count}} 条跟进",
     "short_checkin": "巡检",
     "cadence": "每 {{interval}}巡检",
     "daily_checkin": "每天巡检",
-    "conversation": "本次对话的跟进",
-    "empty": "暂无跟进。试试说\"等三份调研交齐了告诉我\"。",
-    "arrange": "在对话中安排",
     "check_at": "{{time}} 再查",
     "every": "每 {{interval}}",
     "conditional": "条件跟进",
@@ -19,12 +15,23 @@
     "adjust": "调整时间",
     "project": "项目巡检",
     "description": "查看项目任务，有值得说的就给你发简报。",
+    "settings": "巡检设置",
+    "back": "返回",
+    "off": "已关闭",
+    "archived": "项目已归档，不再巡检",
+    "closed": "项目已结束，不再巡检",
+    "no_permission": "你没有权限修改",
+    "offline": "主管离线，这次没有巡检",
+    "failed_reason": "巡检失败：{{reason}}",
+    "brief_title": "{{time}} 的简报",
+    "more": "还有 {{number}} 条",
+    "by_you": "你发起",
+    "by": "{{name}} 发起",
     "run_now": "立即巡检",
     "running": "巡检中",
     "quiet_hours": "跳过时段",
-    "quiet_active": "跳过中",
+    "quiet_active": "免打扰中",
     "quiet_equal": "开始和结束时间不能相同",
-    "local_time": "本地 {{time}}",
     "overnight": "至次日",
     "automatic": "定期巡检",
     "manual": "手动 {{time}}",
@@ -55,17 +62,16 @@
       "86400": "每天"
     },
     "last": "上次 {{time}}",
-    "next_checkin": "下次巡检 {{time}}",
     "scheduled": "已安排",
     "outcomes": {
       "skipped_no_change": "无变化",
       "checked_in_silent": "无需汇报",
       "triggered": "已发简报",
-      "skipped_offline": "负责人离线",
+      "skipped_offline": "主管离线",
       "paused_idle": "已暂停"
     },
     "paused": "巡检已暂停",
-    "idle": "项目近期无活动，巡检已暂停。发送消息后恢复。",
+    "idle": "近期无活动，已暂停 · 发条消息就恢复",
     "update_failed": "无法更新项目巡检设置"
   },
   "page": {
@@ -404,7 +410,7 @@
     "humans": "和团队一起讨论项目进展。",
     "assign": "有权限的成员可以点名主管，私聊内容仍保密。",
     "checkin": "巡检将发到主频道，无法使用已连接的应用。",
-    "legacyCheckin": "修改设置后，后续巡检从私聊转到主频道，无法使用已连接的应用。"
+    "legacyCheckin": "现在发到原来的私聊。改动后转到主频道，不能用已连接的应用。"
   },
   "workbench": {
     "issues_search_placeholder": "搜索编号或标题...",

@@ -1,13 +1,9 @@
 {
   "wakeup": {
-    "title": "喚醒規則",
     "followups_other": "{{count}} 項追蹤",
     "short_checkin": "巡檢",
     "cadence": "每 {{interval}}巡檢",
     "daily_checkin": "每天巡檢",
-    "conversation": "本次對話的追蹤事項",
-    "empty": "尚無追蹤事項。試著說「等三份研究報告交齊了告訴我」。",
-    "arrange": "在對話中安排",
     "check_at": "{{time}} 再查",
     "every": "每 {{interval}}",
     "conditional": "條件追蹤",
@@ -19,12 +15,23 @@
     "adjust": "調整時間",
     "project": "專案巡檢",
     "description": "查看專案任務，有值得說的就給你發簡報。",
+    "settings": "巡檢設定",
+    "back": "返回",
+    "off": "已關閉",
+    "archived": "專案已封存，不再巡檢",
+    "closed": "專案已結束，不再巡檢",
+    "no_permission": "你沒有權限修改",
+    "offline": "主管離線，這次沒有巡檢",
+    "failed_reason": "巡檢失敗：{{reason}}",
+    "brief_title": "{{time}} 的簡報",
+    "more": "還有 {{number}} 項",
+    "by_you": "你發起",
+    "by": "{{name}} 發起",
     "run_now": "立即巡檢",
     "running": "巡檢中",
     "quiet_hours": "略過時段",
-    "quiet_active": "略過中",
+    "quiet_active": "勿擾中",
     "quiet_equal": "開始和結束時間不能相同",
-    "local_time": "本地 {{time}}",
     "overnight": "至次日",
     "automatic": "定期巡檢",
     "manual": "手動 {{time}}",
@@ -55,17 +62,16 @@
       "86400": "每天"
     },
     "last": "上次 {{time}}",
-    "next_checkin": "下次巡檢 {{time}}",
     "scheduled": "已安排",
     "outcomes": {
       "skipped_no_change": "無變化",
       "checked_in_silent": "無需回報",
       "triggered": "已傳送摘要",
-      "skipped_offline": "負責人離線",
+      "skipped_offline": "主管離線",
       "paused_idle": "已暫停"
     },
     "paused": "巡檢已暫停",
-    "idle": "專案近期沒有活動，巡檢已暫停。傳送訊息後恢復。",
+    "idle": "近期沒有活動，已暫停 · 傳送訊息就恢復",
     "update_failed": "無法更新專案巡檢設定"
   },
   "page": {
@@ -404,7 +410,7 @@
     "humans": "和團隊一起討論專案進度。",
     "assign": "有權限的成員可點名主管，私聊仍保密。",
     "checkin": "巡檢將發到主頻道，無法使用已連接的應用程式。",
-    "legacyCheckin": "修改設定後，後續巡檢從私聊轉到主頻道，無法使用已連接的應用程式。"
+    "legacyCheckin": "現在發到原來的私聊。改動後轉到主頻道，不能使用已連接的應用程式。"
   },
   "workbench": {
     "issues_search_placeholder": "搜尋編號或標題...",

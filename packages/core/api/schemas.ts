@@ -3147,6 +3147,8 @@ const ChatWakeupSchema: z.ZodType<ChatWakeup> = z.object({
   id: z.string().min(1),
   chat_session_id: z.string().min(1),
   chat_session_title: z.string().optional().catch(undefined),
+  requester_id: z.string().optional().catch(undefined),
+  requester_name: z.string().optional().catch(undefined),
   agent_id: z.string().default(""),
   title: z.string().default(""),
   instruction: z.string().default(""),

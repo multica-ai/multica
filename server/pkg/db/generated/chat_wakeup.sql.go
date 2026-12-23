@@ -877,6 +877,95 @@ func (q *Queries) ListDueChatWakeups(ctx context.Context, rowLimit int32) ([]Lis
 	return items, nil
 }
 
+const listProjectChannelWakeups = `-- name: ListProjectChannelWakeups :many
+SELECT
+    w.id, w.workspace_id, w.chat_session_id, w.agent_id, w.requester_id, w.source_task_id, w.source_message_id, w.title, w.instruction, w.kind, w.condition, w.condition_state, w.interval_seconds, w.fire_at, w.next_eval_at, w.expires_at, w.status, w.end_reason, w.ended_at, w.check_count, w.last_check_note, w.last_checked_at, w.last_checkin_task_id, w.last_task_id, w.last_fired_at, w.last_error, w.created_at, w.updated_at,
+    COALESCE(t.status, '')::text AS last_task_status,
+    COALESCE(u.name, '')::text AS requester_name
+FROM chat_session AS s
+JOIN chat_wakeup AS w ON w.chat_session_id = s.id
+LEFT JOIN "user" AS u ON u.id = w.requester_id
+LEFT JOIN LATERAL (
+    SELECT status FROM agent_task_queue
+    WHERE chat_session_id = w.chat_session_id
+      AND (id = w.last_task_id OR chat_input_task_id = w.last_task_id)
+    ORDER BY created_at DESC
+    LIMIT 1
+) AS t ON w.last_task_id IS NOT NULL
+WHERE s.workspace_id = $1
+  AND s.project_id = $2
+  AND s.is_project_channel
+  AND s.status = 'active'
+  AND (w.status = 'active'
+       OR (w.status IN ('fired', 'expired') AND w.ended_at > now() - interval '7 days' AND t.status <> 'completed'))
+ORDER BY (w.status = 'active'), w.expires_at
+LIMIT 100
+`
+
+type ListProjectChannelWakeupsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+type ListProjectChannelWakeupsRow struct {
+	ChatWakeup     ChatWakeup `json:"chat_wakeup"`
+	LastTaskStatus string     `json:"last_task_status"`
+	RequesterName  string     `json:"requester_name"`
+}
+
+// What the lead still owes a project's main channel, across its discussions:
+// recent reports that were not delivered, then active wakeups by deadline.
+func (q *Queries) ListProjectChannelWakeups(ctx context.Context, arg ListProjectChannelWakeupsParams) ([]ListProjectChannelWakeupsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectChannelWakeups, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectChannelWakeupsRow{}
+	for rows.Next() {
+		var i ListProjectChannelWakeupsRow
+		if err := rows.Scan(
+			&i.ChatWakeup.ID,
+			&i.ChatWakeup.WorkspaceID,
+			&i.ChatWakeup.ChatSessionID,
+			&i.ChatWakeup.AgentID,
+			&i.ChatWakeup.RequesterID,
+			&i.ChatWakeup.SourceTaskID,
+			&i.ChatWakeup.SourceMessageID,
+			&i.ChatWakeup.Title,
+			&i.ChatWakeup.Instruction,
+			&i.ChatWakeup.Kind,
+			&i.ChatWakeup.Condition,
+			&i.ChatWakeup.ConditionState,
+			&i.ChatWakeup.IntervalSeconds,
+			&i.ChatWakeup.FireAt,
+			&i.ChatWakeup.NextEvalAt,
+			&i.ChatWakeup.ExpiresAt,
+			&i.ChatWakeup.Status,
+			&i.ChatWakeup.EndReason,
+			&i.ChatWakeup.EndedAt,
+			&i.ChatWakeup.CheckCount,
+			&i.ChatWakeup.LastCheckNote,
+			&i.ChatWakeup.LastCheckedAt,
+			&i.ChatWakeup.LastCheckinTaskID,
+			&i.ChatWakeup.LastTaskID,
+			&i.ChatWakeup.LastFiredAt,
+			&i.ChatWakeup.LastError,
+			&i.ChatWakeup.CreatedAt,
+			&i.ChatWakeup.UpdatedAt,
+			&i.LastTaskStatus,
+			&i.RequesterName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveChatWakeupsForSession = `-- name: LockActiveChatWakeupsForSession :many
 SELECT id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at FROM chat_wakeup
 WHERE chat_session_id = $1 AND status = 'active'

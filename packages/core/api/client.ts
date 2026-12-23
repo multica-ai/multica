@@ -5615,6 +5615,20 @@ export class ApiClient {
     return parseWithFallback<typeof ProjectChannelSchema._output>(raw, ProjectChannelSchema, { messages: [], can_call: false, lead: null, visibility: "" }, { endpoint: "GET /api/projects/:id/channel" });
   }
 
+  /** What the lead still owes the main channel; empty on an older server. */
+  async listProjectChannelWakeups(id: string): Promise<ChatWakeup[]> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>(`/api/projects/${id}/channel/wakeups`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
+    return parseWithFallback(raw, ChatWakeupListSchema, EMPTY_CHAT_WAKEUP_LIST, {
+      endpoint: "GET /api/projects/:id/channel/wakeups",
+    });
+  }
+
   async postProjectChannel(id: string, data: {
     request?: string; root?: string; reply?: string; lead?: string; body?: string;
     excerpt?: string; broadcast?: boolean; follow?: boolean; read?: boolean;

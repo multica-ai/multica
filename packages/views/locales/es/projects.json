@@ -1,14 +1,10 @@
 {
   "wakeup": {
-    "title": "Activaciones",
     "followups_one": "{{count}} seguimiento",
     "followups_other": "{{count}} seguimientos",
     "short_checkin": "Revisión",
     "cadence": "Revisión cada {{interval}}",
     "daily_checkin": "Revisión diaria",
-    "conversation": "Seguimientos de este chat",
-    "empty": "Aún no hay seguimientos. Prueba a decir «Avísame cuando lleguen los tres informes».",
-    "arrange": "Pedir en el chat",
     "check_at": "Revisar a las {{time}}",
     "every": "Cada {{interval}}",
     "conditional": "Seguimiento condicional",
@@ -20,12 +16,23 @@
     "adjust": "Ajustar horario",
     "project": "Revisión del proyecto",
     "description": "Revisa el proyecto y te envía un informe cuando hay algo que contar.",
+    "settings": "Ajustes de la revisión",
+    "back": "Atrás",
+    "off": "Desactivada",
+    "archived": "Proyecto archivado. Ya no hay revisiones.",
+    "closed": "Proyecto cerrado. Ya no hay revisiones.",
+    "no_permission": "No tienes permiso para cambiarlo",
+    "offline": "Responsable sin conexión. La revisión no se hizo.",
+    "failed_reason": "La revisión falló: {{reason}}",
+    "brief_title": "Informe · {{time}}",
+    "more": "{{number}} más",
+    "by_you": "Pedido por ti",
+    "by": "Pedido por {{name}}",
     "run_now": "Revisar ahora",
     "running": "Revisando…",
     "quiet_hours": "Horas de descanso",
-    "quiet_active": "En descanso",
+    "quiet_active": "En horas de silencio",
     "quiet_equal": "Elige horas de inicio y fin distintas.",
-    "local_time": "Hora local {{time}}",
     "overnight": "–",
     "automatic": "Revisiones automáticas",
     "manual": "Manual {{time}}",
@@ -56,7 +63,6 @@
       "86400": "Diaria"
     },
     "last": "Última {{time}}",
-    "next_checkin": "Próxima revisión {{time}}",
     "scheduled": "Programada",
     "outcomes": {
       "skipped_no_change": "Sin cambios",
@@ -411,7 +417,7 @@
     "humans": "Habla del proyecto con tu equipo.",
     "assign": "Menciona al líder. Los chats privados siguen siendo privados.",
     "checkin": "Informes en el canal principal sin aplicaciones conectadas.",
-    "legacyCheckin": "Los cambios llevan los próximos informes privados al canal principal sin aplicaciones conectadas."
+    "legacyCheckin": "Las revisiones van al chat privado anterior. Cualquier cambio las pasa al canal principal, sin aplicaciones conectadas."
   },
   "workbench": {
     "issues_search_placeholder": "Buscar identificador o título...",

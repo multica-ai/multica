@@ -26,6 +26,21 @@ describe("project API response boundaries", () => {
     expect(await read()).toEqual(empty);
   });
 
+  it("lists channel follow-ups, drops malformed ones and tolerates an older server", async () => {
+    const wakeup = { id: "w", chat_session_id: "room", kind: "at", status: "active", title: "Ship", requester_id: "u", requester_name: "Lee" };
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json([wakeup, { ...wakeup, id: "x", requester_name: 42 }, { ...wakeup, kind: "future" }]))
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(Response.json({ error: "not found" }, { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new ApiClient("https://api.example.test");
+    const rows = await client.listProjectChannelWakeups("project");
+    expect(fetcher.mock.calls[0]?.[0]).toBe("https://api.example.test/api/projects/project/channel/wakeups");
+    expect(rows.map((w) => [w.id, w.requester_name])).toEqual([["w", "Lee"], ["x", undefined]]);
+    expect(await client.listProjectChannelWakeups("project")).toEqual([]);
+    expect(await client.listProjectChannelWakeups("project")).toEqual([]);
+  });
+
   it.each(["getProjectCheckin", "runProjectCheckin"] as const)("parses %s without inventing a successful result", async (name) => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true, instructions: "", default_instructions: "Default" }))

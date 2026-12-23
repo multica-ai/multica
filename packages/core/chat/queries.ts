@@ -67,6 +67,9 @@ export const chatKeys = {
   wakeups: (sessionId: string) => [...chatKeys.wakeupsAll(), sessionId] as const,
   /** The caller's wakeups across their conversations in this workspace. */
   myWakeups: (wsId: string) => [...chatKeys.all(wsId), "my-wakeups"] as const,
+  // Under myWakeups, so whatever refreshes that list refreshes this one too.
+  channelWakeups: (wsId: string, projectId: string) =>
+    [...chatKeys.myWakeups(wsId), "channel", projectId] as const,
   /** Aggregate of in-flight chat tasks for the current user — FAB reads this. */
   pendingTasks: (wsId: string) => [...chatKeys.all(wsId), "pending-tasks"] as const,
   /** Per-user pinned agents for the quick-agent bar. */
@@ -377,6 +380,20 @@ export function myChatWakeupsOptions(wsId: string) {
     queryFn: () => api.listMyChatWakeups(),
     enabled: !!wsId,
     staleTime: Infinity,
+  });
+}
+
+/**
+ * What the lead still owes a project's main channel, whoever asked. The change
+ * event only reaches the person who opened the discussion, so this also polls.
+ */
+export function channelWakeupsOptions(wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: chatKeys.channelWakeups(wsId, projectId),
+    queryFn: () => api.listProjectChannelWakeups(projectId),
+    enabled: !!wsId && !!projectId,
+    staleTime: 0,
+    refetchInterval: 30_000,
   });
 }
 

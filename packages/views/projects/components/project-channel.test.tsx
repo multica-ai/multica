@@ -2,14 +2,14 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api, ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Project } from "@multica/core/types";
+import type { ChatWakeup, Project } from "@multica/core/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import projects from "../../locales/en/projects.json";
 import { ProjectChannel } from "./project-channel";
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
-  api: { getProjectChannel: vi.fn(), postProjectChannel: vi.fn() },
+  api: { getProjectChannel: vi.fn(), postProjectChannel: vi.fn(), listProjectChannelWakeups: vi.fn(), getProjectCheckin: vi.fn() },
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/auth", () => ({
@@ -17,6 +17,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 vi.mock("@multica/core/chat/queries", () => ({
   chatSessionsOptions: () => ({ queryKey: ["sessions"], queryFn: async () => [] }),
+  channelWakeupsOptions: () => ({ queryKey: ["wakeups"], queryFn: () => api.listProjectChannelWakeups("p") }),
 }));
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: () => ({
@@ -74,6 +75,17 @@ describe("project channel", () => {
     await refresh();
     fireEvent.click(await screen.findByRole("button", { name: /1 reply/i }));
     expect(await screen.findByText("Any blockers?")).toBeVisible();
+  });
+
+  it("shows what a private lead owes to members who cannot call it", async () => {
+    vi.mocked(api.listProjectChannelWakeups).mockResolvedValue([
+      { id: "w", status: "active", kind: "at", title: "Ship", requester_id: "peer", requester_name: "Lee", expires_at: "2026-12-24T01:00:00Z" } as ChatWakeup,
+    ]);
+    const { read, refresh } = await setup("");
+    expect(screen.queryByTestId("project-wakeup-trigger")).toBeNull();
+    read.mockResolvedValue({ ...feed, lead: "hidden", can_call: false });
+    await refresh();
+    await waitFor(() => expect(screen.getByTestId("project-wakeup-trigger")).toHaveAccessibleName("1 follow-up"));
   });
 
   it("keeps the human draft when assigning the first lead without sending it", async () => {

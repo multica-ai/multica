@@ -18,36 +18,39 @@ import (
 
 // ChatWakeupResponse is one chat wakeup as clients and the CLI see it.
 type ChatWakeupResponse struct {
-	ID               string          `json:"id"`
-	ChatSessionID    string          `json:"chat_session_id"`
-	ChatSessionTitle string          `json:"chat_session_title,omitempty"`
-	ProjectID        *string         `json:"project_id,omitempty"`
-	ProjectTitle     string          `json:"project_title,omitempty"`
-	IsProjectMain    bool            `json:"is_project_main,omitempty"`
-	AgentID          string          `json:"agent_id"`
-	Title            string          `json:"title"`
-	Instruction      string          `json:"instruction"`
-	Kind             string                      `json:"kind"`
-	Condition        json.RawMessage             `json:"condition,omitempty"`
-	Progress         *service.ChatWakeupProgress `json:"progress,omitempty"`
-	IntervalSeconds  *int64                      `json:"interval_seconds"`
-	FireAt           *string         `json:"fire_at"`
-	NextEvalAt       string          `json:"next_eval_at"`
-	ExpiresAt        string          `json:"expires_at"`
-	Status           string          `json:"status"`
-	EndReason        *string         `json:"end_reason"`
-	EndedAt          *string         `json:"ended_at"`
-	CheckCount       int32           `json:"check_count"`
-	LastCheckNote    *string         `json:"last_check_note"`
-	LastCheckedAt    *string         `json:"last_checked_at"`
-	LastTaskID       *string         `json:"last_task_id"`
-	LastTaskStatus   string          `json:"last_task_status,omitempty"`
-	LastFiredAt      *string         `json:"last_fired_at"`
-	LastError        *string         `json:"last_error"`
-	SourceMessageID  *string         `json:"source_message_id"`
-	SourceTaskID     *string         `json:"source_task_id"`
-	CreatedAt        string          `json:"created_at"`
-	UpdatedAt        string          `json:"updated_at"`
+	ID               string  `json:"id"`
+	ChatSessionID    string  `json:"chat_session_id"`
+	ChatSessionTitle string  `json:"chat_session_title,omitempty"`
+	ProjectID        *string `json:"project_id,omitempty"`
+	ProjectTitle     string  `json:"project_title,omitempty"`
+	IsProjectMain    bool    `json:"is_project_main,omitempty"`
+	AgentID          string  `json:"agent_id"`
+	// Only on a project's main channel, where several people ask.
+	RequesterID     string                      `json:"requester_id,omitempty"`
+	RequesterName   string                      `json:"requester_name,omitempty"`
+	Title           string                      `json:"title"`
+	Instruction     string                      `json:"instruction"`
+	Kind            string                      `json:"kind"`
+	Condition       json.RawMessage             `json:"condition,omitempty"`
+	Progress        *service.ChatWakeupProgress `json:"progress,omitempty"`
+	IntervalSeconds *int64                      `json:"interval_seconds"`
+	FireAt          *string                     `json:"fire_at"`
+	NextEvalAt      string                      `json:"next_eval_at"`
+	ExpiresAt       string                      `json:"expires_at"`
+	Status          string                      `json:"status"`
+	EndReason       *string                     `json:"end_reason"`
+	EndedAt         *string                     `json:"ended_at"`
+	CheckCount      int32                       `json:"check_count"`
+	LastCheckNote   *string                     `json:"last_check_note"`
+	LastCheckedAt   *string                     `json:"last_checked_at"`
+	LastTaskID      *string                     `json:"last_task_id"`
+	LastTaskStatus  string                      `json:"last_task_status,omitempty"`
+	LastFiredAt     *string                     `json:"last_fired_at"`
+	LastError       *string                     `json:"last_error"`
+	SourceMessageID *string                     `json:"source_message_id"`
+	SourceTaskID    *string                     `json:"source_task_id"`
+	CreatedAt       string                      `json:"created_at"`
+	UpdatedAt       string                      `json:"updated_at"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -147,11 +150,10 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 	if !ok {
 		return
 	}
-	viewerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
-	agentOwners := make(map[pgtype.UUID]pgtype.UUID)
+	progress := h.wakeupProgressReader(r, viewerHidden)
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
-		item := chatWakeupToResponse(db.ChatWakeup{
+		wakeup := db.ChatWakeup{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, ChatSessionID: row.ChatSessionID, AgentID: row.AgentID,
 			RequesterID: row.RequesterID, SourceTaskID: row.SourceTaskID, SourceMessageID: row.SourceMessageID,
 			Title: row.Title, Instruction: row.Instruction, Kind: row.Kind, Condition: row.Condition,
@@ -160,30 +162,46 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 			EndedAt: row.EndedAt, CheckCount: row.CheckCount, LastCheckNote: row.LastCheckNote,
 			LastCheckedAt: row.LastCheckedAt, LastCheckinTaskID: row.LastCheckinTaskID, LastTaskID: row.LastTaskID,
 			LastFiredAt: row.LastFiredAt, LastError: row.LastError, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-		})
-		item.LastTaskStatus = row.LastTaskStatus
-		if row.Status == "active" && row.Kind == "condition" && len(row.Condition) > 0 {
-			ownerID, cached := agentOwners[row.AgentID]
-			if !cached {
-				if ag, agErr := h.Queries.GetAgent(r.Context(), row.AgentID); agErr == nil {
-					ownerID = ag.OwnerID
-				}
-				agentOwners[row.AgentID] = ownerID
-			}
-			principals := []pgtype.UUID{row.RequesterID, ownerID}
-			if viewerUUID.Valid && r.Header.Get("X-Actor-Source") != "task_token" {
-				principals = append(principals, viewerUUID)
-			}
-			if progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), row.WorkspaceID, row.Condition, principals...); err == nil && progress != nil {
-				// Also respect caller-resolved hidden projects (covers agent runs via task tokens).
-				if viewerHidden.Empty() || h.wakeupProgressVisibleTo(r.Context(), row.WorkspaceID, row.Condition, viewerHidden) {
-					item.Progress = progress
-				}
-			}
 		}
+		item := chatWakeupToResponse(wakeup)
+		item.LastTaskStatus = row.LastTaskStatus
+		item.Progress = progress(wakeup)
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// wakeupProgressReader reads the live progress of active conditions. It stays
+// nil unless the requester, the agent's owner and the viewer may all see every
+// watched issue.
+func (h *Handler) wakeupProgressReader(r *http.Request, viewerHidden projectaccess.Hidden) func(db.ChatWakeup) *service.ChatWakeupProgress {
+	viewerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
+	agentOwners := make(map[pgtype.UUID]pgtype.UUID)
+	return func(w db.ChatWakeup) *service.ChatWakeupProgress {
+		if w.Status != "active" || w.Kind != "condition" || len(w.Condition) == 0 {
+			return nil
+		}
+		ownerID, cached := agentOwners[w.AgentID]
+		if !cached {
+			if ag, err := h.Queries.GetAgent(r.Context(), w.AgentID); err == nil {
+				ownerID = ag.OwnerID
+			}
+			agentOwners[w.AgentID] = ownerID
+		}
+		principals := []pgtype.UUID{w.RequesterID, ownerID}
+		if viewerUUID.Valid && r.Header.Get("X-Actor-Source") != "task_token" {
+			principals = append(principals, viewerUUID)
+		}
+		progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), w.WorkspaceID, w.Condition, principals...)
+		if err != nil || progress == nil {
+			return nil
+		}
+		// Also respect caller-resolved hidden projects (covers agent runs via task tokens).
+		if !viewerHidden.Empty() && !h.wakeupProgressVisibleTo(r.Context(), w.WorkspaceID, w.Condition, viewerHidden) {
+			return nil
+		}
+		return progress
+	}
 }
 
 func (h *Handler) wakeupProgressVisibleTo(ctx context.Context, workspaceID pgtype.UUID, rawCondition []byte, hidden projectaccess.Hidden) bool {

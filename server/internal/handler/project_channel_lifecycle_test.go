@@ -334,3 +334,80 @@ func TestProjectChannelNewLeadContext(t *testing.T) {
 		t.Fatalf("missing speakers in %q", resp.Task.ChatMessage)
 	}
 }
+
+// Every member sees what the lead owes the channel. What the asker told the
+// agent, and progress on issues the viewer cannot open, stay hidden.
+func TestListProjectChannelWakeups(t *testing.T) {
+	f := newChannelFixture(t, "workspace")
+	f.post(t, testUserID, channelInput{Body: "First topic", Lead: parseUUID(f.agent)})
+	f.post(t, f.peer, channelInput{Body: "Second topic", Lead: parseUUID(f.agent)})
+	rooms := map[string]string{}
+	for _, m := range f.feed(t, testUserID) {
+		var room string
+		if err := testPool.QueryRow(t.Context(), "SELECT session_id FROM project_channel_post WHERE id=$1", m.ID).Scan(&room); err != nil {
+			t.Fatal(err)
+		}
+		rooms[uuidToString(m.Author)] = room
+		cleanupCreatedProject(t, f.p.ID, &room)
+	}
+	list := func(user string) map[string]ChatWakeupResponse {
+		t.Helper()
+		var rows []ChatWakeupResponse
+		testutil.Call(t, f.h.ListProjectChannelWakeups, f.as(t, user, nil)).Want(200).JSON(&rows)
+		byID := map[string]ChatWakeupResponse{}
+		for _, row := range rows {
+			byID[row.ID] = row
+		}
+		return byID
+	}
+
+	secret := dbfx.Insert(t, "project", testutil.Cols{"workspace_id": testWorkspaceID, "title": "Secret", "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(project_id,workspace_id,user_id) VALUES($1,$2,$3)", secret, testWorkspaceID, testUserID)
+	issue := createTestIssue(t, "Secret issue", "todo", "none")
+	dbfx.Exec(t, "UPDATE issue SET project_id=$1 WHERE id=$2", secret, issue)
+	t.Cleanup(func() { dbfx.Exec(t, "UPDATE issue SET project_id=NULL WHERE id=$1", issue) })
+
+	// Asked by the owner inside the discussion the peer opened.
+	mine := seedChatWakeup(t, rooms[f.peer], f.agent, testUserID)
+	dbfx.Exec(t, `UPDATE chat_wakeup SET kind='condition', fire_at=NULL, last_check_note='Internal', condition=$2 WHERE id=$1`,
+		mine, fmt.Sprintf(`{"type":"issue","issue_id":%q,"identifier":"SECRET-1"}`, issue))
+	theirs := seedChatWakeup(t, rooms[testUserID], f.agent, f.peer)
+	ended := seedChatWakeup(t, rooms[testUserID], f.agent, f.peer)
+	dbfx.Exec(t, "UPDATE chat_wakeup SET status='cancelled', ended_at=now() WHERE id=$1", ended)
+	private := seedChatWakeup(t, *f.p.ChatSessionID, f.agent, testUserID)
+
+	owner, peer := list(testUserID), list(f.peer)
+	if len(owner) != 2 || len(peer) != 2 || owner[private].ID != "" || owner[ended].ID != "" {
+		t.Fatalf("want the two open channel wakeups, got owner %+v peer %+v", owner, peer)
+	}
+	if w := owner[mine]; w.Instruction == "" || w.Condition == nil || w.Progress == nil || w.LastCheckNote == nil || w.RequesterID != testUserID {
+		t.Fatalf("the asker lost their own details: %+v", w)
+	}
+	if w := peer[mine]; w.Title == "" || w.RequesterID != testUserID || w.RequesterName == "" ||
+		w.Instruction != "" || w.Condition != nil || w.Progress != nil || w.LastCheckNote != nil {
+		t.Fatalf("a teammate saw private details: %+v", w)
+	}
+	if w := owner[theirs]; w.RequesterName != "Teammate" || w.Instruction != "" {
+		t.Fatalf("bad teammate row: %+v", w)
+	}
+
+	// A report stays until it is delivered.
+	task := f.feed(t, testUserID)[0].Task
+	dbfx.Exec(t, "UPDATE chat_wakeup SET status='fired', ended_at=now(), last_task_id=$2 WHERE id=$1", theirs, task)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='failed' WHERE id=$1", task)
+	if w := list(f.peer)[theirs]; w.LastTaskStatus != "failed" {
+		t.Fatalf("a failed report must stay listed: %+v", w)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", task)
+	if w := list(f.peer)[theirs]; w.ID != "" {
+		t.Fatalf("a delivered report must leave the list: %+v", w)
+	}
+
+	off, _ := newWorkbenchHandler(t, false)
+	testutil.Call(t, off.ListProjectChannelWakeups, f.as(t, testUserID, nil)).Want(403)
+	dbfx.Exec(t, "UPDATE project SET visibility='private' WHERE id=$1", f.p.ID)
+	dbfx.Exec(t, "DELETE FROM project_member WHERE project_id=$1 AND user_id=$2", f.p.ID, f.peer)
+	testutil.Call(t, f.h.ListProjectChannelWakeups, f.as(t, f.peer, nil)).Want(404)
+	dbfx.Exec(t, "UPDATE member SET role='guest' WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, f.peer)
+	testutil.Call(t, f.h.ListProjectChannelWakeups, f.as(t, f.peer, nil)).Want(403)
+}

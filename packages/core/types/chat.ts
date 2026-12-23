@@ -402,6 +402,9 @@ export interface ChatWakeup {
   project_id?: string | null;
   project_title?: string;
   is_project_main?: boolean;
+  /** Only on a project's main channel, where several people ask. */
+  requester_id?: string;
+  requester_name?: string;
   agent_id: string;
   title: string;
   instruction: string;

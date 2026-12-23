@@ -1,14 +1,10 @@
 {
   "wakeup": {
-    "title": "Wakeups",
     "followups_one": "{{count}} follow-up",
     "followups_other": "{{count}} follow-ups",
     "short_checkin": "Check-in",
     "cadence": "Check-in every {{interval}}",
     "daily_checkin": "Daily check-in",
-    "conversation": "Follow-ups in this chat",
-    "empty": "No follow-ups yet. Try “Let me know when all three reports are in.”",
-    "arrange": "Arrange in chat",
     "check_at": "Check at {{time}}",
     "every": "Every {{interval}}",
     "conditional": "Conditional follow-up",
@@ -20,12 +16,23 @@
     "adjust": "Adjust timing",
     "project": "Project check-in",
     "description": "Reviews the project and sends you a brief when there is something to say.",
+    "settings": "Check-in settings",
+    "back": "Back",
+    "off": "Off",
+    "archived": "Project archived. No more check-ins.",
+    "closed": "Project closed. No more check-ins.",
+    "no_permission": "You can’t change this",
+    "offline": "Lead offline. This check-in didn’t run.",
+    "failed_reason": "Check-in failed: {{reason}}",
+    "brief_title": "Brief · {{time}}",
+    "more": "{{number}} more",
+    "by_you": "Asked by you",
+    "by": "Asked by {{name}}",
     "run_now": "Run now",
     "running": "Running...",
     "quiet_hours": "Quiet hours",
-    "quiet_active": "Quiet hours active",
+    "quiet_active": "In quiet hours",
     "quiet_equal": "Choose different start and end times.",
-    "local_time": "Local {{time}}",
     "overnight": "–",
     "automatic": "Automatic check-ins",
     "manual": "Manual {{time}}",
@@ -56,7 +63,6 @@
       "86400": "Daily"
     },
     "last": "Last {{time}}",
-    "next_checkin": "Next check-in {{time}}",
     "scheduled": "Scheduled",
     "outcomes": {
       "skipped_no_change": "No changes",
@@ -411,7 +417,7 @@
     "humans": "Discuss this project with your team.",
     "assign": "Mention the lead for help. Private chats stay private.",
     "checkin": "Check-ins post to Main without connected apps.",
-    "legacyCheckin": "Changing these settings moves future check-ins from private chat to Main, without connected apps."
+    "legacyCheckin": "Check-ins go to the earlier private chat. Any change moves them to Main, without connected apps."
   },
   "workbench": {
     "issues_search_placeholder": "Search identifier or title...",

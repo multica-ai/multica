@@ -6,12 +6,11 @@ import { shortcutMatchesEvent, useShortcut } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { api, ApiError } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
-import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { channelWakeupsOptions, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { ChatSession } from "@multica/core/types";
 import {
-  AlarmClock,
   AlertTriangle,
   ArrowLeft,
   ArrowUp,
@@ -57,9 +56,7 @@ import { ChatConversationBody } from "../../chat/components/chat-conversation-bo
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
 import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ProjectRunningAgentsPill } from "./project-running-agents-pill";
-import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
-import { CheckinInstructionsPage } from "./project-checkin-instructions";
-import { ProjectCheckinSection } from "./project-checkin-control";
+import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import type { ProjectWorkbenchChatProps } from "./project-workbench-chat";
 import type english from "../../locales/en/projects.json";
@@ -165,39 +162,6 @@ function PrivateChat({
   );
 }
 
-function ChannelCheckin({ project, owner }: Pick<ProjectWorkbenchChatProps, "project"> & { owner: boolean }) {
-  const { t } = useT("projects");
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<string>();
-  return (
-    <Popover onOpenChange={(open) => { if (!open) setEditing(false); }}>
-      <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label={t(($) => $.wakeup.short_checkin)} />}>
-        <AlarmClock />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[var(--available-height)] w-[min(360px,var(--available-width))] overflow-y-auto p-0">
-        {editing ? (
-          <CheckinInstructionsPage
-            projectId={project.id}
-            leadId={project.lead_agent_id}
-            sessionId={project.channel_checkin ? project.id : project.chat_session_id ?? ""}
-            startFresh={!project.channel_checkin}
-            draft={draft}
-            onDraftChange={setDraft}
-            onBack={() => setEditing(false)}
-          />
-        ) : (
-          <ProjectCheckinSection
-            project={project}
-            canRun={project.channel_checkin || owner}
-            instructionsDraft={draft}
-            onEditInstructions={() => setEditing(true)}
-          />
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 export function ProjectChannel({
   project,
   legacy,
@@ -260,6 +224,11 @@ export function ProjectChannel({
     gcTime: 0,
   });
   useSuppressChatFab(visible);
+  // Only after the channel itself has opened, so it stops with lost access.
+  const { data: wakeups = [] } = useQuery({
+    ...channelWakeupsOptions(ws, project.id),
+    enabled: visible && !room && !!channel.data?.visibility,
+  });
   const messages = channel.data?.messages ?? [];
   const lead = agents.find((a) => a.id === channel.data?.lead);
   const canCall = !!lead && channel.data?.can_call;
@@ -764,17 +733,24 @@ export function ProjectChannel({
           <Button
             size="xs"
             variant="ghost"
-            className="text-muted-foreground"
+            className="min-w-0 shrink text-muted-foreground"
             onClick={() => pick({ body: "" })}
           >
             <Lock />
-            {label("private")}
+            <span className="truncate">{label("private")}</span>
             <ChevronDown />
           </Button>
         )}
         <div className="flex-1" />
-        {!room && canCall && (
-          <ChannelCheckin key={project.channel_checkin ? project.id : project.chat_session_id} project={project} owner={owner} />
+        {/* A private lead is missing from some members' agent list, but they still see what it owes. */}
+        {!room && channel.data?.lead && (
+          <ProjectWakeupControl
+            key={project.channel_checkin ? project.id : project.chat_session_id}
+            project={project}
+            wakeups={wakeups}
+            me={me}
+            canRun={project.channel_checkin || owner}
+          />
         )}
         {!room && (
           <div className="shrink-0">

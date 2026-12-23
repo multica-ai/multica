@@ -6,16 +6,16 @@ import { useUpdateProjectCheckinInstructions } from "@multica/core/projects/muta
 import { projectCheckinOptions } from "@multica/core/projects/queries";
 import type { ProjectCheckinStatus } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
-import { PopoverTitle } from "@multica/ui/components/ui/popover";
 import { Textarea } from "@multica/ui/components/ui/textarea";
-import { ChevronLeft, ChevronRight } from "@multica/ui/icons";
+import { ChevronRight } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
+import { PanelPage } from "./project-panel-page";
 
 /** Mirrors ProjectCheckinInstructionsMax on the server. */
 const MAX_LENGTH = 4000;
 
-/** Names the page in the wakeup panel, so focus returns to its row. */
+/** Names the page in the project card, so focus returns to its row. */
 export const INSTRUCTIONS_PAGE = "instructions";
 
 type Instructions = Pick<ProjectCheckinStatus, "instructions" | "default_instructions">;
@@ -61,8 +61,10 @@ export function CheckinInstructionsRow({ saved, draft, onOpen }: {
   );
 }
 
-export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, onDraftChange, onBack, startFresh }: {
+export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, onDraftChange, onBack, startFresh, inChannel }: {
   startFresh?: boolean;
+  /** Check-ins post to the main channel, or will once these are saved. */
+  inChannel?: boolean;
   projectId: string;
   leadId: string | null | undefined;
   sessionId: string;
@@ -85,15 +87,8 @@ export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, o
   const unsaved = isUnsaved(draft, saved);
 
   return (
-    <>
-      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border px-3">
-        <Button size="xs" variant="ghost" className="-ml-2 gap-1 px-1.5 font-normal text-muted-foreground" onClick={onBack}>
-          <ChevronLeft aria-hidden className="size-3.5" />
-          {t(($) => $.wakeup.title)}
-        </Button>
-        <PopoverTitle className="text-right text-caption font-normal text-muted-foreground">{title}</PopoverTitle>
-      </div>
-      <section className="p-4">
+    <PanelPage title={title} onBack={onBack}>
+      <section className="p-3.5">
         <Textarea
           aria-label={title}
           // Only used where the field cannot size itself to its content.
@@ -108,6 +103,11 @@ export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, o
         <p className="mt-2 text-pretty text-caption leading-relaxed text-muted-foreground">
           {t(($) => $.wakeup.instructions.note)}
         </p>
+        {inChannel && (
+          <p className="text-pretty text-caption leading-relaxed text-muted-foreground">
+            {t(($) => $.channel.checkin)}
+          </p>
+        )}
         <div className="mt-3 flex items-center justify-between gap-2">
           <Button
             variant="ghost"
@@ -136,6 +136,6 @@ export function CheckinInstructionsPage({ projectId, leadId, sessionId, draft, o
           </Button>
         </div>
       </section>
-    </>
+    </PanelPage>
   );
 }
