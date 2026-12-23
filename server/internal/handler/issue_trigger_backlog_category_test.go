@@ -41,8 +41,8 @@ func TestBacklogToCustomUnstartedStatusTriggers(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Leaving the built-in backlog promotes the issue, even within unstarted.

@@ -331,7 +331,7 @@ func TestSourceContextRetryTransfersSingleAttachAuthority(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM attachment WHERE source_context_id = $1`, contextID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTasksWhere(`parent_task_id = $1 OR id = $1`), parentID)
 	})
 
 	child, err := q.CreateRetryTask(ctx, db.CreateRetryTaskParams{NewTaskID: dbid.NewV7(), ID: parentID})
@@ -432,8 +432,8 @@ func TestFailTaskDoesNotRetryAfterSourceContextAttached(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM inbox_item WHERE details->>'task_id' = $1`, util.UUIDToString(parentID))
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, targetIssueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTasksWhere(`parent_task_id = $1 OR id = $1`), parentID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, targetIssueID)
 	})
 
 	svc := NewTaskService(q, pool, nil, events.New())
@@ -513,7 +513,7 @@ func TestManualSourceContextRetryReusesPendingContextExactlyOnce(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM attachment WHERE source_context_id = $1`, contextID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE rerun_of_task_id = $1 OR id = $1`, parentID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTasksWhere(`rerun_of_task_id = $1 OR id = $1`), parentID)
 	})
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
@@ -802,7 +802,7 @@ func TestCleanupAbandonedSourceContextsHonorsRetentionAndRetriesObjectDeletion(t
 		}
 		_, _ = pool.Exec(context.Background(), `DELETE FROM attachment WHERE source_context_id = ANY($1::uuid[])`, contextIDs)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = ANY($1::uuid[])`, contextIDs)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = ANY($1::uuid[])`, taskIDs)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTasksWhere(`id = ANY($1::uuid[])`), taskIDs)
 	})
 
 	store := &sourceContextObjectStoreFake{fail: true}
@@ -894,7 +894,7 @@ func TestCleanupAbandonedSourceContextsRemovesExpiredContextWithoutAttachments(t
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 
 	svc := &TaskService{Queries: q, TxStarter: pool, SourceContextStorage: &sourceContextObjectStoreFake{}}

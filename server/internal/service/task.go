@@ -1083,7 +1083,8 @@ func (s *TaskService) captureTaskCancelled(ctx context.Context, task db.AgentTas
 	// needs to call back; eagerly deleting the token closes the
 	// window where a compromised process could keep authenticating
 	// against the API until the 24h expiry. Failure is non-fatal — the
-	// expiry / FK cascade are the durable guards. MUL-2600.
+	// expiry and the task's eventual delete (DeleteTaskBatch) are the durable
+	// guards. MUL-2600.
 	if err := s.Queries.DeleteTaskTokensByTask(ctx, task.ID); err != nil {
 		slog.Warn("cancel task: failed to revoke task tokens",
 			"task_id", util.UUIDToString(task.ID), "error", err)
@@ -4072,7 +4073,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		// sweep sees our row, or we wait and find no session left to restore
 		// into. Locking the session BEFORE the task claim also fixes the global
 		// lock order (chat_session -> agent_task_queue) that keeps this from
-		// deadlocking against the deleters' cascade.
+		// deadlocking against the deleters' task cleanup.
 		_, err := qtx.LockChatSessionForTask(ctx, taskID)
 		sessionGone := errors.Is(err, pgx.ErrNoRows)
 		if err != nil && !sessionGone {

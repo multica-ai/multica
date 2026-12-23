@@ -26,6 +26,7 @@ import {
   useCreateWorkspaceSubscriptionCheckout,
   useCreateWorkspaceSubscriptionPortal,
   usePreviewWorkspacePlanChange,
+  useCancelScheduledWorkspacePlanChange,
   useReconcileWorkspaceSubscriptionSeats,
   usePreviewWorkspaceSeatPurchase,
   usePurchaseWorkspaceSeats,
@@ -186,6 +187,11 @@ function createIdempotencyKey(prefix: string, wsId: string): string {
   return `${prefix}-${wsId}-${suffix}`.slice(0, 255);
 }
 
+interface PlanChangeMessage {
+  title: string;
+  description: string;
+}
+
 function formatDate(value: string | null, locale: string): string | null {
   if (!value) return null;
   const date = new Date(value);
@@ -279,7 +285,7 @@ function BillingTabContent() {
     useState(0);
   const [planChangeError, setPlanChangeError] = useState<string | null>(null);
   const [planChangeQuoteChanged, setPlanChangeQuoteChanged] = useState(false);
-  const [planChangeMessage, setPlanChangeMessage] = useState<string | null>(
+  const [planChangeMessage, setPlanChangeMessage] = useState<PlanChangeMessage | null>(
     null,
   );
   const [seatPurchaseOpen, setSeatPurchaseOpen] = useState(false);
@@ -570,13 +576,14 @@ function BillingTabContent() {
   const pricesQuery = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
     // Also read for the add-on pack price shown on the Buy button, for active
-    // Pro/Business managers who may save by switching to Scale, and lazily
-    // when Compare plans is open.
+    // Pro/Business managers who may save by switching to Scale, for the renewal
+    // amount of a scheduled plan change, and lazily when Compare plans is open.
     enabled:
       wsId.length > 0 &&
       (canUpgrade ||
         summaryQuery.data?.availableActions.purchaseAutopilotRuns === true ||
         canCheckScaleSavings ||
+        summaryQuery.data?.scheduledPlanChange != null ||
         comparePlansOpen),
   });
   const checkoutMutation = useCreateWorkspaceSubscriptionCheckout(wsId);
@@ -586,6 +593,7 @@ function BillingTabContent() {
   const previewPlanChangeMutation = usePreviewWorkspacePlanChange();
   const changePlanMutation = useChangeWorkspacePlan(wsId);
   const checkPlanChangeMutation = useReconcileWorkspaceSubscriptionSeats(wsId);
+  const cancelScheduledPlanMutation = useCancelScheduledWorkspacePlanChange(wsId);
   const previewSeatPurchase = previewSeatPurchaseMutation.mutateAsync;
   const previewPlanChange = previewPlanChangeMutation.mutateAsync;
 
@@ -1162,6 +1170,7 @@ function BillingTabContent() {
         acceptedProrationAmount: preview.prorationAmount,
         currency: preview.currency,
         idempotencyKey: key,
+        effectiveAt: preview.effectiveAt,
       });
       if (!response || response.plan !== preview.targetPlan) {
         setPlanChangeError(t(($) => $.workspace.plan_change.unreadable));
@@ -1172,10 +1181,22 @@ function BillingTabContent() {
       setPlanChangeTarget(null);
       setPlanChangePreview(null);
       setPlanChangeQuoteChanged(false);
+      const startsOn = formatDate(response.effectiveAt, locale);
       setPlanChangeMessage(
-        t(($) => $.workspace.plan_change.success_description, {
-          plan: planLabel(response.plan),
-        }),
+        startsOn
+          ? {
+              title: t(($) => $.workspace.plan_change.scheduled_title),
+              description: t(($) => $.workspace.plan_change.scheduled_description, {
+                plan: planLabel(response.plan),
+                date: startsOn,
+              }),
+            }
+          : {
+              title: t(($) => $.workspace.plan_change.success_title),
+              description: t(($) => $.workspace.plan_change.success_description, {
+                plan: planLabel(response.plan),
+              }),
+            },
       );
       await summaryQuery.refetch();
     } catch (error) {
@@ -1238,6 +1259,23 @@ function BillingTabContent() {
       await checkPlanChangeMutation.mutateAsync();
     } catch (error) {
       reportActionError(error, t(($) => $.workspace.plan_change.check_failed));
+    }
+    await summaryQuery.refetch();
+  };
+
+  const handleKeepCurrentPlan = async (currentPlan: string) => {
+    setActionError(null);
+    setPlanChangeMessage(null);
+    try {
+      await cancelScheduledPlanMutation.mutateAsync();
+      setPlanChangeMessage({
+        title: t(($) => $.workspace.plan_change.kept_title),
+        description: t(($) => $.workspace.plan_change.kept_description, {
+          plan: planLabel(currentPlan),
+        }),
+      });
+    } catch (error) {
+      reportActionError(error, t(($) => $.workspace.plan_change.keep_failed));
     }
     await summaryQuery.refetch();
   };
@@ -1506,7 +1544,8 @@ function BillingTabContent() {
     checkoutMutation.isPending ||
     portalMutation.isPending ||
     purchaseSeatsMutation.isPending ||
-    changePlanMutation.isPending;
+    changePlanMutation.isPending ||
+    cancelScheduledPlanMutation.isPending;
   // Checkout applies the discount exactly when Cloud sends it; the end check
   // only hides it once a cached price list outlives the window.
   const launchDiscount =
@@ -1527,6 +1566,11 @@ function BillingTabContent() {
       : 0;
   const compareMemberCount = billedSeats ?? actualSeats;
   const planChangeHold = summaryQuery.data?.planChange ?? null;
+  const scheduledPlanChange = summaryQuery.data?.scheduledPlanChange ?? null;
+  const scheduledPlanDate = formatDate(
+    scheduledPlanChange?.effectiveAt ?? null,
+    locale,
+  );
   const planChangeIsUpgrade =
     planChangeTarget !== null &&
     isPlanUpgrade(entitlements.plan, planChangeTarget);
@@ -1539,6 +1583,14 @@ function BillingTabContent() {
     !isFlatRatePlan(planChangeTarget);
   const planChangeBillingDescription = (() => {
     if (planChangePreview) {
+      const startsOn = formatDate(planChangePreview.effectiveAt, locale);
+      if (startsOn) {
+        return t(($) => $.workspace.plan_change.period_end_description, {
+          current: planLabel(planChangePreview.currentPlan),
+          plan: planLabel(planChangePreview.targetPlan),
+          date: startsOn,
+        });
+      }
       if (planChangePreview.invoiceNow && planChangePreview.prorationAmount > 0) {
         return t(($) => $.workspace.plan_change.upgrade_description);
       }
@@ -1553,9 +1605,8 @@ function BillingTabContent() {
     if (entitlements.plan === "pro" && planChangeTarget === "business") {
       return t(($) => $.workspace.plan_change.upgrade_description);
     }
-    if (entitlements.plan === "business" && planChangeTarget === "pro") {
-      return t(($) => $.workspace.plan_change.credit_description);
-    }
+    // Only the quote says whether a lower plan waits for the period to end.
+    if (!planChangeIsUpgrade) return null;
     return t(($) => $.workspace.plan_change.immediate_description);
   })();
   const planChangeFeatureNotes: string[] = [];
@@ -1565,11 +1616,22 @@ function BillingTabContent() {
     );
   }
   if (planChangeFromScale) {
-    planChangeFeatureNotes.push(
-      planChangeTarget === "business"
-        ? t(($) => $.workspace.plan_change.scale_to_business_note)
-        : t(($) => $.workspace.plan_change.per_seat_resumes),
-    );
+    if (planChangePreview?.effectiveAt) {
+      if (planChangeTarget === "business") {
+        planChangeFeatureNotes.push(
+          t(($) => $.workspace.plan_change.business_features_stay),
+        );
+      }
+      planChangeFeatureNotes.push(
+        t(($) => $.workspace.plan_change.per_seat_at_renewal),
+      );
+    } else if (planChangePreview) {
+      planChangeFeatureNotes.push(
+        planChangeTarget === "business"
+          ? t(($) => $.workspace.plan_change.scale_to_business_note)
+          : t(($) => $.workspace.plan_change.per_seat_resumes),
+      );
+    }
     if (pendingSeatInvitations) {
       planChangeFeatureNotes.push(
         t(($) => $.workspace.confirm.pending, {
@@ -1879,10 +1941,8 @@ function BillingTabContent() {
       {planChangeMessage ? (
         <Alert>
           <CheckCircle2 />
-          <AlertTitle>
-            {t(($) => $.workspace.plan_change.success_title)}
-          </AlertTitle>
-          <AlertDescription>{planChangeMessage}</AlertDescription>
+          <AlertTitle>{planChangeMessage.title}</AlertTitle>
+          <AlertDescription>{planChangeMessage.description}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -1991,6 +2051,12 @@ function BillingTabContent() {
           summaryQuery.data?.availableActions.checkPlanChange === true
         }
         checkPlanChangePending={checkPlanChangeMutation.isPending}
+        scheduledPlanChange={scheduledPlanChange}
+        scheduledPlanDate={scheduledPlanDate}
+        canKeepCurrentPlan={
+          summaryQuery.data?.availableActions.cancelScheduledPlanChange === true
+        }
+        keepCurrentPlanPending={cancelScheduledPlanMutation.isPending}
         isMutating={isMutating}
         onChoosePlan={canUpgrade ? scrollToUpgrade : undefined}
         onOpenComparePlans={() => {
@@ -2000,6 +2066,7 @@ function BillingTabContent() {
         onOpenPortal={() => void handlePortal()}
         onOpenPlanChange={(target) => handlePlanChangeOpenChange(true, target)}
         onCheckPlanChange={() => void handleCheckPlanChange()}
+        onKeepCurrentPlan={() => void handleKeepCurrentPlan(entitlements.plan)}
         onOpenSeatPurchase={() => handleSeatPurchaseOpenChange(true)}
         planLabel={planLabel}
       />
@@ -2066,6 +2133,8 @@ function BillingTabContent() {
         currentPlan={entitlements.plan}
         availablePlanChange={availablePlanChange}
         availablePlanChangeTargets={availablePlanChangeTargets}
+        scheduledPlan={scheduledPlanChange?.targetPlan ?? null}
+        scheduledPlanDate={scheduledPlanDate}
         memberCount={compareMemberCount}
         pendingInvitationCount={comparePendingInvitations}
         interval={compareInterval}
@@ -2255,7 +2324,9 @@ function BillingTabContent() {
                     })}
             </DialogTitle>
             <DialogDescription>
-              <span>{planChangeBillingDescription}</span>
+              {planChangeBillingDescription ? (
+                <span>{planChangeBillingDescription}</span>
+              ) : null}
               {planChangeFeatureNotes.map((note) => (
                 <span key={note} className="mt-1.5 block">
                   {note}
@@ -2347,22 +2418,24 @@ function BillingTabContent() {
                     )}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-4 text-body">
-                  <span className="text-muted-foreground">
-                    {planChangePreview.prorationAmount < 0
-                      ? t(($) => $.workspace.plan_change.credit)
-                      : planChangePreview.invoiceNow
-                        ? t(($) => $.workspace.plan_change.charge_today)
-                        : t(($) => $.workspace.plan_change.next_invoice_adjustment)}
-                  </span>
-                  <span className="font-medium tabular-nums">
-                    <StripeAmountFlow
-                      amount={Math.abs(planChangePreview.prorationAmount)}
-                      currency={planChangePreview.currency}
-                      locale={locale}
-                    />
-                  </span>
-                </div>
+                {!planChangePreview.effectiveAt ? (
+                  <div className="flex items-center justify-between gap-4 text-body">
+                    <span className="text-muted-foreground">
+                      {planChangePreview.prorationAmount < 0
+                        ? t(($) => $.workspace.plan_change.credit)
+                        : planChangePreview.invoiceNow
+                          ? t(($) => $.workspace.plan_change.charge_today)
+                          : t(($) => $.workspace.plan_change.next_invoice_adjustment)}
+                    </span>
+                    <span className="font-medium tabular-nums">
+                      <StripeAmountFlow
+                        amount={Math.abs(planChangePreview.prorationAmount)}
+                        currency={planChangePreview.currency}
+                        locale={locale}
+                      />
+                    </span>
+                  </div>
+                ) : null}
                 <div className="flex items-center justify-between gap-4 text-body">
                   <span className="text-muted-foreground">
                     {t(($) => $.workspace.plan_change.next_invoice)}
@@ -2381,6 +2454,7 @@ function BillingTabContent() {
               </div>
             ) : null}
             {planChangePreview &&
+            !planChangePreview.effectiveAt &&
             (autopilotAddon?.purchasedRuns ?? 0) > 0 &&
             planChangePreview.autopilotRunsLimitAfter !== null &&
             (!planChangeIsUpgrade ||

@@ -337,7 +337,7 @@ func TestCreateAutopilot_StampsTheOrderingHuman(t *testing.T) {
 			"issue_title_template": title,
 		})).Want(http.StatusCreated).JSON(&ap)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_rule_version WHERE autopilot_id = $1`, ap.ID)
-	dbfx.Cleanup(t, `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+	dbfx.Cleanup(t, testutil.DeleteAutopilotByID, ap.ID)
 
 	var createdBy string
 	dbfx.QueryRow(t, `SELECT created_by_id FROM autopilot WHERE id = $1`, ap.ID).Scan(&createdBy)

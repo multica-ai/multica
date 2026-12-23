@@ -40,7 +40,8 @@
       "check_status": "상태 확인",
       "billing_and_invoices": "청구 및 인보이스",
       "compare_plans": "요금제 비교",
-      "compare_all_plans": "모든 플랜 비교"
+      "compare_all_plans": "모든 플랜 비교",
+      "keep_plan": "{{plan}} 유지"
     },
     "errors": {
       "action_title": "결제 작업 실패",
@@ -101,6 +102,9 @@
       "title_with_seats": "구독 및 좌석",
       "renews_on": "{{date}} 갱신",
       "ends_on": "{{date}} 종료",
+      "scheduled_change": "{{date}}에 {{plan}}(으)로 변경",
+      "scheduled_change_description": "그때까지 {{current}} 요금제가 유지됩니다. 다음 갱신부터 {{plan}} 요금이 청구됩니다.",
+      "scheduled_change_renewal": "갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산됩니다. 현재 기준: {{renewal}}.",
       "dashboard_history_meta": "분석 기록 {{days}}일",
       "unlimited_members": "멤버 수 무제한, 고정 요금",
       "scale_savings_title": "Scale로 비용 절감",
@@ -278,6 +282,11 @@
       "error_title": "요금제를 변경할 수 없음",
       "success_title": "요금제가 변경됨",
       "success_description": "이제 이 워크스페이스는 {{plan}} 요금제를 사용합니다.",
+      "scheduled_title": "요금제 변경이 예약됨",
+      "scheduled_description": "이 워크스페이스는 {{date}}에 {{plan}} 요금제로 변경됩니다.",
+      "kept_title": "예약된 변경이 취소됨",
+      "kept_description": "이 워크스페이스는 {{plan}} 요금제를 계속 사용합니다.",
+      "keep_failed": "예약된 변경을 취소하지 못했습니다. 다시 시도하세요.",
       "unresolved": "이전 요금제 변경을 확인할 수 없습니다. 요금제를 변경하기 전에 지원팀에 문의하세요.",
       "check_failed": "요금제 변경을 확인할 수 없습니다. 다시 시도하세요.",
       "addon_downgrade_notice": "변경 후 이번 달 한도는 추가 구매분을 포함해 {{limit}}회가 됩니다. 이번 달에 {{used}}회를 사용했습니다.",
@@ -285,10 +294,13 @@
       "unlimited_members": "멤버 수 무제한",
       "immediate_description": "즉시 적용됩니다.",
       "credit_description": "즉시 적용됩니다. 미사용 차액은 다음 청구서에 크레딧으로 반영됩니다.",
+      "period_end_description": "{{date}}까지 {{current}} 요금제가 유지되고, 다음 갱신부터 {{plan}} 요금이 청구됩니다. 현재 기간에 대한 환불이나 차감은 없습니다.",
       "next_invoice_charge_description": "즉시 적용됩니다. 남은 결제 기간의 차액은 다음 청구서에 합산됩니다.",
       "business_features_retained": "이미 구성한 Business 설정은 계속 작동하며 제거도 가능하지만, 새로 추가하려면 Business가 필요합니다.",
       "per_seat_resumes": "현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
       "scale_to_business_note": "모든 Business 기능은 그대로 유지되며 현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
+      "business_features_stay": "모든 Business 기능은 그대로 유지됩니다.",
+      "per_seat_at_renewal": "그 이후에는 좌석당 요금이 적용됩니다. 갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산되므로, 그 전에 인원을 추가하면 금액이 올라갑니다.",
       "scale_flat_note": "모든 Business 기능이 포함되며 멤버 수 무제한 고정 요금이 적용됩니다.",
       "next_invoice_adjustment": "다음 청구서에 합산"
     },
@@ -315,7 +327,8 @@
       "title": "요금제 비교",
       "description": "모든 요금제에서 에이전트와 런타임은 무제한이며 좌석을 차지하지 않습니다.",
       "current_badge": "현재 요금제",
-      "active_plan": "사용 중"
+      "active_plan": "사용 중",
+      "scheduled": "{{date}} 시작"
     }
   },
   "return_page": {

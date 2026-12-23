@@ -45,7 +45,7 @@ func TestCommentDeliveryObligationRejectsStaleRoutedSource(t *testing.T) {
 			newAgent := dbfx.Agent(t, "stale source new recipient", runtimeID)
 			issueID := dbfx.Issue(t, "stale source admission")
 			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 			barrier := &commentAdmissionBarrierDB{Pool: testPool, entered: make(chan struct{}), release: make(chan struct{})}
 			h := New(db.New(barrier), testPool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
 			recorder := httptest.NewRecorder()
@@ -116,7 +116,7 @@ func TestCommentDeliveryObligationAdmissionWaitingOnEditUsesFreshSource(t *testi
 	other := dbfx.Comment(t, issueID, "Old-head input", testutil.Cols{"parent_id": root})
 	dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": other, "status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA}})
 	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 	var accepted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/api/issues/"+issueID+"/comments", map[string]any{"content": "[@Target](mention://agent/" + agentID + ") Accepted before editing", "parent_id": root}), "id", issueID)).Want(201).JSON(&accepted)
 	source := commentDeliverySourceForTest(t, parseUUID(accepted.ID))

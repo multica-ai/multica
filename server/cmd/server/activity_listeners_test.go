@@ -769,7 +769,7 @@ func TestActivityLeftoverDuplicatePointer(t *testing.T) {
 		return duplicateID, originalID
 	}
 	const reopenedByOldServer = `UPDATE issue SET status = 'todo' WHERE id = $1`
-	const deletedByOldServer = `DELETE FROM issue WHERE id = $1`
+	deletedByOldServer := testutil.DeleteIssueByID
 	wantActions := func(t *testing.T, issueID string, want ...string) {
 		t.Helper()
 		if got := activityActions(t, queries, issueID); strings.Join(got, ",") != strings.Join(want, ",") {

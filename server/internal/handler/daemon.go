@@ -1340,7 +1340,7 @@ var errRuntimeMergeUnauthorized = errors.New("runtime merge refused: caller does
 // target workspace is being torn down. Its verdict is separate from its row
 // count for exactly this reason: "0 tasks reassigned" is also what a legacy runtime
 // with no history looks like, and treating a fenced refusal as success would take
-// us straight to DeleteAgentRuntime below — where agent_task_queue's
+// us straight to DeleteAgentRuntime below — where agent_task_queue's dropped
 // ON DELETE CASCADE used to delete the history this merge is supposed to carry
 // forward (MUL-5999 review). service.DeleteAgentRuntime now refuses a runtime
 // that a task still names (MUL-11575), so that mistake fails the merge instead.
@@ -1373,7 +1373,8 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	// against the OLD runtime slipped through after the task scan — writers hold
 	// only FOR KEY SHARE on the workspace, and so did this merge, and two KEY SHARE
 	// locks do not conflict — and DeleteAgentRuntime below then removed that
-	// brand-new task through ON DELETE CASCADE (today it would refuse instead).
+	// brand-new task through the ON DELETE CASCADE since dropped (today it would
+	// refuse instead).
 	runtimeIDs := []pgtype.UUID{oldRuntimeID, newRuntimeID}
 	if err := qtx.LockWorkspaceForRuntimeMerge(ctx, runtimeIDs); err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
@@ -3143,14 +3144,11 @@ type claimBuildFailure struct {
 //     omitted claims within its response budget; the singular endpoint
 //     retains stale-dispatch recovery, as for chat-input reads (MUL-4351).
 //   - The row is GONE (ErrNoRows). Cancel: the task can never run, and
-//     preserving it would spin in the reclaim loop forever. Legacy FKs
-//     currently keep every one of these states from arising —
-//     agent_task_queue.issue_id ON DELETE CASCADE,
-//     agent_task_queue.chat_session_id ON DELETE SET NULL, and
-//     autopilot_run.autopilot_id ON DELETE CASCADE feeding
-//     agent_task_queue.autopilot_run_id ON DELETE SET NULL — so this branch is
-//     defensive. It is what protects the claim path when those FKs are dropped
-//     for the repo's no-FK rule.
+//     preserving it would spin in the reclaim loop forever. The delete paths
+//     keep every one of these states from arising — DeleteIssue deletes the
+//     issue's tasks, chat-session and autopilot deletes detach theirs — and no
+//     foreign key backs them (MUL-11577), so this branch is what protects the
+//     claim path from a row one of them missed.
 func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
 	if errors.Is(err, pgx.ErrNoRows) {
 		slog.Error("task claim: source row is missing; cancelling task",
@@ -3587,8 +3585,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// The current schema cascades agent deletion to task rows, so a
-			// durable orphan task cannot normally reach this branch. It remains a
+			// Every agent delete deletes the agent's tasks first, so a durable
+			// orphan task cannot normally reach this branch. It remains a
 			// fail-closed guard for a deletion racing response assembly or for
 			// externally corrupted data; settlement may report that the task row
 			// already disappeared, but no claim payload is dispatched either way.
@@ -6043,10 +6041,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 
 	// Best-effort revoke of any agent task token minted at claim time.
 	// The token would naturally expire at the 24h watermark and is also
-	// cascaded on agent_task deletion, but eagerly deleting it on
+	// deleted with the task (DeleteTaskBatch), but eagerly deleting it on
 	// completion shrinks the window where a compromised agent process
 	// can keep making API calls after its task finishes. Failure here is
-	// non-fatal; the expiry / cascade are the durable guards.
+	// non-fatal; the expiry and the task delete are the durable guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
@@ -6784,7 +6782,8 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-
-	// terminal window. The 24h expiry / cascade are the durable guards.
+	// terminal window. The 24h expiry and the task delete are the durable
+	// guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}

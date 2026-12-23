@@ -189,11 +189,13 @@ describe("billing subscription state", () => {
         purchaseSeats: false,
         changePlan: false,
         checkPlanChange: false,
+        cancelScheduledPlanChange: false,
         purchaseAutopilotRuns: false,
         startTrial: false,
       },
       autopilotAddon: null,
       planChange: null,
+      scheduledPlanChange: null,
       trial: null,
     } satisfies WorkspaceSubscriptionSummary;
 
@@ -234,11 +236,13 @@ describe("resolvePlanChangeTarget", () => {
       purchaseSeats: true,
       changePlan,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: null,
   });
 
@@ -246,6 +250,15 @@ describe("resolvePlanChangeTarget", () => {
     expect(resolvePlanChangeTarget(summary("pro", true))).toBe("business");
     expect(resolvePlanChangeTarget(summary("business", true))).toBe("pro");
     expect(resolvePlanChangeTarget(summary("pro", false))).toBeNull();
+  });
+
+  it("does not offer the plan already scheduled for the next period", () => {
+    const scheduled = (plan: string) => ({
+      ...summary(plan, true),
+      scheduledPlanChange: { targetPlan: "pro", effectiveAt: "2030-02-01T00:00:00Z", seats: null },
+    });
+    expect(resolvePlanChangeTarget(scheduled("business"))).toBeNull();
+    expect(resolvePlanChangeTargets(scheduled("scale"), null)).toEqual(["business"]);
   });
 
   it("offers no switch for Free, an unknown plan, or a missing summary", () => {

@@ -57,7 +57,7 @@ func newCleanupFixture(t *testing.T) cleanupFixture {
 	workspaceID := memberLimitWorkspace(t, 0)
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE workspace_id = $1`, workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE workspace_id = $1`, workspaceID)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM issue_status WHERE workspace_id = $1`, workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM storage_cleanup_preview WHERE workspace_id = $1`, workspaceID)
 	dbfx.Cleanup(t, `DELETE FROM storage_cleanup_preview_attachment WHERE workspace_id = $1`, workspaceID)

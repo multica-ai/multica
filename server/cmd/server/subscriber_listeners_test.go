@@ -57,7 +57,7 @@ func createTestUser(t *testing.T, email string) string {
 
 func cleanupTestIssue(t *testing.T, issueID string) {
 	t.Helper()
-	testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 }
 
 func cleanupTestUser(t *testing.T, email string) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -51,7 +52,7 @@ func TestCompleteTask_ContextExhaustionFromOlderDaemonIsRecordedAsFailed(t *test
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("setup: create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	var taskID string
 	if err := testPool.QueryRow(ctx, `
@@ -61,7 +62,7 @@ func TestCompleteTask_ContextExhaustionFromOlderDaemonIsRecordedAsFailed(t *test
 	`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 		t.Fatalf("setup: create task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	// Exactly what an older daemon posts: a successful completion whose output
 	// is the provider's notice, carrying the saturated session id.
@@ -176,7 +177,7 @@ func TestCompleteTask_RealAnswerStillCompletes(t *testing.T) {
 			`, testWorkspaceID, testUserID, tc.number).Scan(&issueID); err != nil {
 				t.Fatalf("setup: create issue: %v", err)
 			}
-			t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+			t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 			var taskID string
 			if err := testPool.QueryRow(ctx, `
@@ -186,7 +187,7 @@ func TestCompleteTask_RealAnswerStillCompletes(t *testing.T) {
 			`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 				t.Fatalf("setup: create task: %v", err)
 			}
-			t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+			t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 			w := httptest.NewRecorder()
 			req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/complete",

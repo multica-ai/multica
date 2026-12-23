@@ -22,7 +22,7 @@ func storageLimitWorkspace(t *testing.T, usedBytes int64) (workspaceID, attachme
 	t.Helper()
 	workspaceID = memberLimitWorkspace(t, 0)
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE workspace_id = $1`, workspaceID)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
 	attachmentID = dbfx.Insert(t, "attachment", testutil.Cols{
 		"workspace_id": workspaceID, "uploader_type": "member", "uploader_id": testUserID,
 		"filename": "existing.bin", "url": "https://cdn.example.com/workspaces/" + workspaceID + "/existing.bin",
@@ -247,7 +247,7 @@ func TestStorageUsageDropsWhenAnIssueIsDeleted(t *testing.T) {
 	if got := getStorageUsage(t, workspaceID); got.UsedBytes == nil || *got.UsedBytes != 900 {
 		t.Fatalf("before delete = %+v, want 900", got)
 	}
-	fx.Exec(t, `DELETE FROM issue WHERE id = $1`, issueID)
+	fx.Exec(t, testutil.DeleteIssueByID, issueID)
 	if got := getStorageUsage(t, workspaceID); got.UsedBytes == nil || *got.UsedBytes != 100 {
 		t.Fatalf("after delete = %+v, want 100", got)
 	}

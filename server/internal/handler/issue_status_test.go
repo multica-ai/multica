@@ -266,7 +266,7 @@ func TestIssueWriteAcceptsCustomStatusAndRejectsUnknown(t *testing.T) {
 			t.Errorf("issue.status = %q, want the custom key stored verbatim", created.Status)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID))
+			testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(created.ID))
 		})
 	})
 
@@ -485,7 +485,7 @@ func TestIssueWriteStoresCanonicalStatusKey(t *testing.T) {
 			}
 			json.Unmarshal(rec.Body.Bytes(), &created)
 			t.Cleanup(func() {
-				testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID))
+				testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(created.ID))
 			})
 			if created.Status != "human_review_c" {
 				t.Errorf("stored status = %q, want the canonical key %q", created.Status, "human_review_c")
@@ -546,7 +546,7 @@ func TestCustomTerminalStatusCountsAsTerminalInSQL(t *testing.T) {
 		}
 		json.Unmarshal(rec.Body.Bytes(), &created)
 		id := parseUUID(created.ID)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, id) })
 		return id
 	}
 
@@ -834,7 +834,7 @@ func TestArchiveRejectsAfterACommittedWrite(t *testing.T) {
 			ID string `json:"id"`
 		}
 		json.Unmarshal(rec.Body.Bytes(), &created)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID)) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(created.ID)) })
 
 		if code := archiveStatusVia(t, entry); code != http.StatusConflict {
 			t.Fatalf("archive after a committed write = %d, want 409", code)
@@ -879,7 +879,7 @@ func TestArchiveRejectsAfterACommittedWrite(t *testing.T) {
 			if code != http.StatusCreated {
 				t.Fatalf("write after the lock released = %d, want 201", code)
 			}
-			testPool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1 AND status = 'race_block'`,
+			testPool.Exec(ctx, testutil.DeleteIssuesWhere(`workspace_id = $1 AND status = 'race_block'`),
 				parseUUID(testWorkspaceID))
 		case <-time.After(10 * time.Second):
 			t.Fatal("write never completed after the archive lock released")
@@ -1065,7 +1065,7 @@ func mustCreateIssue(t *testing.T, title, status string) pgtype.UUID {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &created)
 	id := parseUUID(created.ID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, id) })
 	return id
 }
 
@@ -1279,7 +1279,7 @@ func TestCreateEventCarriesCustomStatusCategory(t *testing.T) {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &created)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID))
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(created.ID))
 	})
 	if created.StatusCategory != issuestatus.InProgress {
 		t.Errorf("HTTP response status_category = %q, want in_progress (wire)", created.StatusCategory)
@@ -1688,7 +1688,7 @@ func TestIssueResponseCarriesCustomStatusName(t *testing.T) {
 			"title": "custom status name", "status": "in_review_8",
 		})).Want(http.StatusCreated).JSON(&custom)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(custom.ID))
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(custom.ID))
 	})
 	if custom.StatusName != "客户确认" {
 		t.Errorf("status_name = %q, want %q", custom.StatusName, "客户确认")
@@ -1705,7 +1705,7 @@ func TestIssueResponseCarriesCustomStatusName(t *testing.T) {
 			"title": "built-in status name", "status": issuestatus.Todo,
 		})).Want(http.StatusCreated).JSON(&builtIn)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(builtIn.ID))
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(builtIn.ID))
 	})
 	if builtIn.StatusName != "" {
 		t.Errorf("built-in status_name = %q, want it empty", builtIn.StatusName)
@@ -1939,7 +1939,7 @@ func TestCustomStatusPayloadsAgreeAcrossRenderings(t *testing.T) {
 			"title": "payload parity", "status": "in_review_7",
 		})).Want(http.StatusCreated).JSON(&fromHTTP)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, parseUUID(fromHTTP.ID))
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, parseUUID(fromHTTP.ID))
 	})
 
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(fromHTTP.ID))

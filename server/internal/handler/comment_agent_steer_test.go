@@ -25,7 +25,7 @@ func newAgentSteerFixture(t *testing.T) agentSteerFixture {
 	t.Helper()
 	f := newSupplementFixture(t, "claude", "running", true)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	callerAgent, callerTask := runningAgentCaller(t, f, "Steer caller")
 	return agentSteerFixture{supplementFixture: f, callerAgent: callerAgent, callerTask: callerTask}
 }

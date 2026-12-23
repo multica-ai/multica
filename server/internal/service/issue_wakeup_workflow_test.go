@@ -67,7 +67,7 @@ func TestRetryKeepsWorkflowHandoffBrief(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", child.ID)
+		f.Cleanup(t, testutil.DeleteTaskByID, child.ID)
 		f.Exec(t, "UPDATE agent_task_queue SET status='cancelled' WHERE id=$1", child.ID)
 		return child
 	}

@@ -83,7 +83,7 @@ func TestIssueRequesterAttributionAndCreatedSurfaces(t *testing.T) {
 					t.Fatal(err)
 				}
 				id = uuidToString(result.Issue.ID)
-				dbfx.Cleanup(t, "DELETE FROM issue WHERE id=$1", id)
+				dbfx.Cleanup(t, testutil.DeleteIssueByID, id)
 			}
 			issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
 			if err != nil {
@@ -187,7 +187,7 @@ func TestIssueRequesterAttributionAndCreatedSurfaces(t *testing.T) {
 
 			if tc.want && !tc.direct {
 				// The snapshot survives losing its provenance row.
-				dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE id=$1", origin)
+				dbfx.Exec(t, testutil.DeleteTaskByID, origin)
 				stored, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
 				if err != nil || uuidToString(stored.RequesterUserID) != testUserID {
 					t.Fatalf("lost snapshot: %v", err)

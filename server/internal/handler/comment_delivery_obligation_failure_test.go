@@ -55,7 +55,7 @@ func TestCommentDeliveryObligationStorageFailureDoesNotDispatch(t *testing.T) {
 			commentID := dbfx.Comment(t, issueID, "Requires a durable admission")
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 			})
 			q := db.New(commentDeliveryFailingDB{Pool: testPool, admission: mode == "admission"})
 			h := New(q, testPool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
@@ -203,7 +203,7 @@ func TestCommentDeliveryObligationFreshHeadReadFailureDoesNotEnqueue(t *testing.
 			issueID := dbfx.Issue(t, "fresh head failure issue", testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agentID})
 			commentID := dbfx.Comment(t, issueID, "Review the current head")
 			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 			q := db.New(commentDeliveryFailingDB{Pool: testPool, head: true})
 			h := New(q, testPool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
 			issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))

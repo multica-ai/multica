@@ -792,6 +792,51 @@ func TestCloudWorkspacePlanChangeForwardsOnlyConfirmedQuote(t *testing.T) {
 	}
 }
 
+func TestCloudWorkspacePeriodEndPlanChange(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{StatusCode: http.StatusOK, Body: []byte(`{"plan":"pro"}`)}}
+	useCloudProxy(t, proxy)
+
+	w := httptest.NewRecorder()
+	testHandler.PreviewCloudWorkspaceSubscriptionPlanChange(w, withCloudSubscriptionWorkspace(newRequest(http.MethodPost,
+		"/api/cloud-subscriptions/plan-changes/preview", map[string]any{"plan": "pro", "accept_period_end": true}), "owner"))
+	if w.Code != http.StatusOK || string(proxy.req.Body) != `{"plan":"pro","accept_period_end":true}` {
+		t.Fatalf("preview: status=%d upstream=%s", w.Code, proxy.req.Body)
+	}
+
+	w = httptest.NewRecorder()
+	testHandler.ChangeCloudWorkspaceSubscriptionPlan(w, withCloudSubscriptionWorkspace(newRequest(http.MethodPost,
+		"/api/cloud-subscriptions/plan-changes", map[string]any{
+			"plan": "pro", "expected_subscription_version": 7, "quoted_at": "2026-11-18T08:00:00Z",
+			"accepted_proration_amount": 0, "currency": "usd", "idempotency_key": "key",
+			"effective_at": "2026-12-01T00:00:00Z",
+		}), "owner"))
+	var body map[string]any
+	if err := json.Unmarshal(proxy.req.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || body["effective_at"] != "2026-12-01T00:00:00Z" {
+		t.Fatalf("change: status=%d upstream=%v", w.Code, body)
+	}
+
+	proxy.resp = &cloudclient.Response{StatusCode: http.StatusNoContent}
+	w = httptest.NewRecorder()
+	testHandler.CancelCloudWorkspaceScheduledPlanChange(w, withCloudSubscriptionWorkspace(newRequest(http.MethodDelete,
+		"/api/cloud-subscriptions/plan-changes/scheduled", nil), "admin"))
+	if w.Code != http.StatusNoContent || w.Body.Len() != 0 || proxy.req.Method != http.MethodDelete ||
+		proxy.req.Path != "/api/v1/subscriptions/"+testWorkspaceID+"/plan-changes/scheduled" {
+		t.Fatalf("cancel: status=%d %s %s body=%s", w.Code, proxy.req.Method, proxy.req.Path, w.Body.String())
+	}
+
+	proxy.called = false
+	w = httptest.NewRecorder()
+	testHandler.CancelCloudWorkspaceScheduledPlanChange(w, withCloudSubscriptionWorkspace(newRequest(http.MethodDelete,
+		"/api/cloud-subscriptions/plan-changes/scheduled", nil), "member"))
+	if w.Code != http.StatusForbidden || proxy.called {
+		t.Fatalf("member cancel: status=%d upstream called=%v", w.Code, proxy.called)
+	}
+}
+
 func TestCloudWorkspacePlanChangeRejectsInvalidRequests(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
 	valid := func() map[string]any {
