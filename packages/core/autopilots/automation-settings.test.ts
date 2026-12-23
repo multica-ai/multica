@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { applyWorkspaceUpdatedToCache } from "../realtime/use-realtime-sync";
+import type { Workspace } from "../types";
+import { workspaceKeys } from "../workspace/queries";
+import { autopilotKeys } from "./queries";
 import {
   AUTOMATION_CHECKIN_DEDUPE_INBOX_KEY,
   AUTOMATION_QUIET_HOURS_KEY,
@@ -60,5 +65,48 @@ describe("resolveEffectiveQuietHours", () => {
       hours: disabled,
       inherited: false,
     });
+  });
+});
+
+describe("applyWorkspaceUpdatedToCache automation quiet hours sync", () => {
+  const baseWs: Workspace = {
+    id: "ws-1",
+    name: "Acme",
+    slug: "acme",
+    description: null,
+    context: null,
+    settings: {},
+    repos: [],
+    issue_prefix: "ACM",
+    avatar_url: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+
+  it("invalidates autopilot list and detail queries when automation_quiet_hours changes", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.list(), [baseWs]);
+    const spy = vi.spyOn(qc, "invalidateQueries");
+
+    // Unrelated workspace rename should not invalidate autopilot schedules.
+    applyWorkspaceUpdatedToCache(qc, { workspace: { ...baseWs, name: "Acme 2" } });
+    expect(spy).not.toHaveBeenCalled();
+
+    // Changing automation_quiet_hours invalidates both list and detail caches.
+    applyWorkspaceUpdatedToCache(qc, {
+      workspace: {
+        ...baseWs,
+        settings: {
+          [AUTOMATION_QUIET_HOURS_KEY]: {
+            enabled: true,
+            start: "23:00",
+            end: "08:00",
+            timezone: "Asia/Shanghai",
+          },
+        },
+      },
+    });
+    expect(spy).toHaveBeenCalledWith({ queryKey: autopilotKeys.list("ws-1") });
+    expect(spy).toHaveBeenCalledWith({ queryKey: [...autopilotKeys.all("ws-1"), "detail"] });
   });
 });

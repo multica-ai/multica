@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { CheckinQuietHours, Workspace } from "../types";
 import { workspaceKeys } from "../workspace/queries";
+import { autopilotKeys } from "./queries";
 
 export const AUTOMATION_QUIET_HOURS_KEY = "automation_quiet_hours";
 export const AUTOMATION_SILENT_ON_SELF_HANDLED_KEY = "automation_silent_on_self_handled";
@@ -82,6 +83,16 @@ export function resolveEffectiveQuietHours(
   return { hours: null, inherited: false };
 }
 
+/**
+ * Invalidates the workspace's autopilot list and detail queries after a
+ * workspace-level quiet-hours change so inherited routines immediately display
+ * their recomputed `next_run_at` without requiring a page reload.
+ */
+export function invalidateAutopilotSchedules(qc: QueryClient, wsId: string): void {
+  void qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
+  void qc.invalidateQueries({ queryKey: [...autopilotKeys.all(wsId), "detail"] });
+}
+
 export function useUpdateWorkspaceAutomationSettings(workspace: Workspace | null | undefined) {
   const qc = useQueryClient();
   return useMutation({
@@ -108,6 +119,7 @@ export function useUpdateWorkspaceAutomationSettings(workspace: Workspace | null
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
+      invalidateAutopilotSchedules(qc, updated.id);
     },
   });
 }

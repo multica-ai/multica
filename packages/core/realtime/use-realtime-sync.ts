@@ -32,6 +32,10 @@ import { projectKeys } from "../projects/queries";
 import { projectResourceKeys } from "../projects/resource-queries";
 import { pinKeys } from "../pins/queries";
 import { autopilotKeys } from "../autopilots/queries";
+import {
+  invalidateAutopilotSchedules,
+  parseWorkspaceAutomationSettings,
+} from "../autopilots/automation-settings";
 import { runtimeKeys } from "../runtimes/queries";
 import { labelKeys } from "../labels/queries";
 import { propertyKeys } from "../properties/queries";
@@ -585,6 +589,13 @@ export function applyWorkspaceUpdatedToCache(
     if (cached && cached.issue_prefix !== next.issue_prefix) {
       qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
     }
+    if (
+      cached &&
+      JSON.stringify(parseWorkspaceAutomationSettings(cached.settings).quietHours) !==
+        JSON.stringify(parseWorkspaceAutomationSettings(next.settings).quietHours)
+    ) {
+      invalidateAutopilotSchedules(qc, next.id);
+    }
     if (cached && list) {
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
@@ -595,6 +606,7 @@ export function applyWorkspaceUpdatedToCache(
     // Do not seed an absent list with one workspace: staleTime is Infinity,
     // so doing so would hide every other membership until a hard refresh.
     qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
+    invalidateAutopilotSchedules(qc, next.id);
   }
   qc.invalidateQueries({ queryKey: workspaceKeys.list() });
 }
