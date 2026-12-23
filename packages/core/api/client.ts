@@ -1866,7 +1866,6 @@ export class ApiClient {
     if (params?.properties && Object.keys(params.properties).length > 0) {
       search.set("properties", JSON.stringify(params.properties));
     }
-    if (params?.open_only) search.set("open_only", "true");
     if (params?.scheduled) search.set("scheduled", "true");
     if (params?.date_field) search.set("date_field", params.date_field);
     if (params?.date_start) search.set("date_start", params.date_start);
