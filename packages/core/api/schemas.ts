@@ -2009,8 +2009,15 @@ export const IssueSchema = z.object({
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
 }).loose();
 
+// A list row carries no description text: GET /api/issues sends the key with
+// null. A server that drops the key must not fail the row either, since one
+// failed row sends the whole page to EMPTY_LIST_ISSUES_RESPONSE.
+const IssueListRowSchema = IssueSchema.extend({
+  description: z.string().nullable().default(null),
+}).loose();
+
 export const ListIssuesResponseSchema = z.object({
-  issues: z.array(IssueSchema).default([]),
+  issues: z.array(IssueListRowSchema).default([]),
   total: z.number().default(0),
 }).loose();
 

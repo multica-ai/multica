@@ -615,6 +615,13 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueListFields are the --fields values `issue list` accepts:
+// validIssueFields without description, which the list does not return
+// (`issue get` does).
+var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), func(f string) bool {
+	return f == "description"
+})
+
 // validIssueDetailFields are the top-level keys `multica issue get --fields`
 // accepts: the issue-list fields plus the detail-only sections GetIssue can
 // populate. `run_outcome` is intentionally absent: only the update response
@@ -728,7 +735,7 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter (and skips reading description when omitted), and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with `issue get`). Valid fields: "+strings.Join(validIssueListFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
@@ -937,6 +944,12 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if offset < 0 {
 		return fmt.Errorf("--offset must be zero or greater")
 	}
+	// Also before any request: the filters below resolve names over the API,
+	// and a failure there would hide what is wrong with --fields.
+	fields, err := parseIssueListFieldsFlag(cmd)
+	if err != nil {
+		return err
+	}
 
 	params := url.Values{}
 	params.Set("workspace_id", client.WorkspaceID)
@@ -1055,10 +1068,6 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		params.Set("direction", d)
 	}
 
-	fields, err := parseIssueFieldsFlag(cmd)
-	if err != nil {
-		return err
-	}
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter
 		// below still runs for older servers, but on a current server the
@@ -4434,9 +4443,9 @@ func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {
 	return actors.actor(aType, aID)
 }
 
-// parseIssueFieldsFlag validates --fields against validIssueFields; nil
-// means the flag was not given.
-func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
+// parseIssueFieldsFlag validates --fields against valid, the fields the
+// command's endpoint returns; nil means the flag was not given.
+func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
 	v, _ := cmd.Flags().GetString("fields")
 	if v == "" {
 		return nil, nil
@@ -4444,12 +4453,25 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 	var fields []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		if !slices.Contains(validIssueFields, f) {
-			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueFields, ", "))
+		if !slices.Contains(valid, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(valid, ", "))
 		}
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// parseIssueListFieldsFlag validates --fields for `issue list`. description
+// is a real issue field that only the list does not return, so it is refused
+// with a pointer to `issue get` rather than as an unknown value.
+func parseIssueListFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	for _, f := range strings.Split(v, ",") {
+		if strings.TrimSpace(f) == "description" {
+			return nil, fmt.Errorf("--fields cannot include description: issue list does not return it; read one issue's with `multica issue get <id> --fields description`")
+		}
+	}
+	return parseIssueFieldsFlag(cmd, validIssueListFields)
 }
 
 // checkResolvePropertiesFields rejects --resolve-properties combined with a
