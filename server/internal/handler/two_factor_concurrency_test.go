@@ -18,12 +18,34 @@ import (
 // forces its interleaving: a transaction of the test's own holds something of
 // the account under test, the requests are started and park behind it, and
 // only then is it released.
+//
+// Every parked request keeps a pooled connection for as long as it waits, and
+// the pool is as small as four. So what the test itself needs meanwhile, the
+// holder and the look at who is waiting, runs on connections outside the
+// pool: taken from it, they would wait for a connection that only their own
+// progress can free.
+
+// ownConn opens a connection outside the pool the handlers share, closed when
+// the test ends.
+func ownConn(t *testing.T) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.ConnectConfig(context.Background(), testPool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatalf("open a connection outside the pool: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
 
 // lockHolder is a transaction that holds a lock of the test's account while
 // requests queue behind it.
 type lockHolder struct {
 	pid int
 	tx  pgx.Tx
+	// watch is where waitUntilParked looks from. It is not the holder's own
+	// connection: inside a transaction pg_stat_activity is read once and
+	// stays as it was.
+	watch *pgx.Conn
 }
 
 // hold opens a transaction that stays open and runs take in it, and returns
@@ -31,12 +53,13 @@ type lockHolder struct {
 func hold(t *testing.T, take func(ctx context.Context, tx pgx.Tx) error) lockHolder {
 	t.Helper()
 	ctx := context.Background()
-	tx, err := testPool.Begin(ctx)
+	watch := ownConn(t)
+	tx, err := ownConn(t).Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin holder: %v", err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	holder := lockHolder{tx: tx}
+	holder := lockHolder{tx: tx, watch: watch}
 	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holder.pid); err != nil {
 		t.Fatalf("read holder pid: %v", err)
 	}
@@ -92,7 +115,7 @@ func (p *parkedRequests) waitUntilParked(t *testing.T, holder lockHolder, n int,
 			t.Fatalf("%d request(s) finished without waiting for what the test holds", done)
 		}
 		var parked int
-		if err := testPool.QueryRow(t.Context(), `
+		if err := holder.watch.QueryRow(t.Context(), `
 			WITH RECURSIVE waiting(pid) AS (
 				SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))
 				UNION
