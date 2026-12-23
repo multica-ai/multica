@@ -286,7 +286,7 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
 
     const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
     expect(baseCss).toContain("@supports (corner-shape: superellipse(1.5))");
-    expect(baseCss).toContain(":not(.rounded-full)");
+    expect(baseCss).toContain(':not([class*="rounded-full"])');
     expect(baseCss).not.toContain("calc(var(--radius) * 1.25)");
   });
 });

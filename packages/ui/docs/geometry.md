@@ -31,8 +31,8 @@ Container padding, section gaps, and card insets stick to the 4px rhythm: `4px` 
 
 ## 4. Progressive Continuous Corners (Squircle)
 
-Rectangular product surfaces apply `corner-shape: superellipse(1.5)` inside `@supports (corner-shape: superellipse(1.5))` in `packages/ui/styles/base.css`.
+All rectangular rounded product surfaces (Web + Desktop) apply `corner-shape: superellipse(1.5)` inside `@supports (corner-shape: superellipse(1.5))` in `packages/ui/styles/base.css`.
 
 - Matches Multica's custom squircle icon geometry and macOS window curvature without overly boxy `squircle` (`n=2`) compression.
 - Renders natively in Chromium 139+ (including Multica Desktop) with zero JS/SVG overhead, and falls back seamlessly to standard `border-radius` on browsers without `corner-shape`.
-- Explicitly excludes `.rounded-full` so avatars and circular buttons remain true circles.
+- Explicitly excludes `.rounded-full`, `.rounded-avatar`, and `.rounded-label` so avatars, pills, status dots, and circular send buttons remain true circles.
