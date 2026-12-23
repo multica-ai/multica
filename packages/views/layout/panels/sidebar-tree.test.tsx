@@ -3,13 +3,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { setApiInstance } from "@multica/core/api";
+import type { ApiClient } from "@multica/core/api/client";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { SidebarIssuesRequest } from "@multica/core/issues/sidebar-list";
 import { issueUnreadOptions } from "@multica/core/issues/unread";
-import type { AgentTask, Issue, IssueUnread } from "@multica/core/types";
+import { workspaceWaitingSummariesOptions, workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
+import type { AgentTask, Issue, IssueUnread, IssueWaitingSummaryRow, IssueWakeupSummaryRow } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { PanelBody } from "../panel-nav";
 import { SidebarIssueList, TreeRow } from "./sidebar-tree";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -60,6 +64,9 @@ vi.mock("../../navigation", () => ({
   ),
 }));
 vi.mock("../../issues/components/status-icon", () => ({ StatusIcon: () => <span /> }));
+vi.mock("../../common/use-viewing-timezone", () => ({
+  useViewingTimezone: () => "UTC",
+}));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Lambda" }),
 }));
@@ -87,12 +94,16 @@ function renderList({
   params = PARAMS,
   tasks = [],
   unread = [],
+  wakeups = [],
+  waiting,
   onCollapse = vi.fn(),
 }: {
   total?: number;
   params?: SidebarIssuesRequest | null;
   tasks?: Partial<AgentTask>[];
   unread?: IssueUnread[];
+  wakeups?: Partial<IssueWakeupSummaryRow>[];
+  waiting?: Partial<IssueWaitingSummaryRow>[] | null;
   onCollapse?: () => void;
 } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
@@ -102,6 +113,13 @@ function renderList({
   }
   qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, tasks as AgentTask[]);
   qc.setQueryData(issueUnreadOptions("ws-1").queryKey, unread);
+  qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, wakeups as IssueWakeupSummaryRow[]);
+  if (waiting !== undefined) {
+    qc.setQueryData(
+      workspaceWaitingSummariesOptions("ws-1").queryKey,
+      waiting as IssueWaitingSummaryRow[] | null,
+    );
+  }
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <IssueContextMenuProvider variant="sidebar">
@@ -149,9 +167,136 @@ describe("SidebarIssueList", () => {
     expect(rows()).toHaveLength(15);
     fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
     expect(rows()).toHaveLength(18);
+    expect(screen.getByRole("button", { name: "Show less" }).parentElement).toHaveAttribute(
+      "data-slot",
+      "panel-sticky-collapse",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(rows()).toHaveLength(5);
+  });
+
+  it("pulls scroll back into view when Show less collapses a scrolled list inside PanelBody", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const all = issues(18);
+    for (const limit of [5, 15, 25]) {
+      qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, limit), { issues: all.slice(0, limit), total: 18 });
+    }
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <PanelBody>
+            <SidebarIssueList
+              id="list"
+              wsId="ws-1"
+              source={SOURCE}
+              params={PARAMS}
+              activeIssueId="issue-2"
+              onCollapse={vi.fn()}
+            />
+          </PanelBody>
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+
+    const scroller = container.firstElementChild as HTMLElement;
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    const showLess = screen.getByRole("button", { name: "Show less" });
+    expect(showLess.parentElement!.tagName).toBe("LI");
+    expect(showLess.parentElement!.className).toContain("-ml-[9px]");
+
+    scroller.scrollTop = 600;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 240, width: 240, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    Object.defineProperty(list, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: -400, bottom: -250, height: 150, left: 0, right: 240, width: 240, x: 0, y: -400, toJSON: () => ({}) }),
+    });
+
+    fireEvent.click(showLess);
+    expect(rows()).toHaveLength(5);
+    // nextTop = 600 + (-250 - 300) + 16 = 66
+    expect(scroller.scrollTop).toBe(66);
+  });
+
+  it("waits for a cold first page before pulling scroll back on Show less", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const all = issues(18);
+    for (const limit of [5, 15, 25]) {
+      qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, limit), { issues: all.slice(0, limit), total: 18 });
+    }
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+    let resolveFirstPage!: () => void;
+    const firstPage = new Promise<void>((resolve) => {
+      resolveFirstPage = resolve;
+    });
+    setApiInstance({
+      listIssueTableRows: vi.fn(async () => {
+        await firstPage;
+        return { total: 18, rows: all.slice(0, 5).map((issue) => ({ issue })), next_cursor: null };
+      }),
+    } as unknown as ApiClient);
+
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <PanelBody>
+            <SidebarIssueList
+              id="list"
+              wsId="ws-1"
+              source={SOURCE}
+              params={PARAMS}
+              activeIssueId="issue-2"
+              onCollapse={vi.fn()}
+            />
+          </PanelBody>
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+    // The first page was dropped from the cache while the list sat expanded.
+    qc.removeQueries({ queryKey: issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), exact: true });
+
+    const scroller = container.firstElementChild as HTMLElement;
+    const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
+    scroller.scrollTop = 600;
+    Object.defineProperty(scroller, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 240, width: 240, x: 0, y: 0, toJSON: () => ({}) }),
+    });
+    // While the expanded rows linger as placeholder data, the list still runs
+    // far past the panel; measuring now would scroll toward its old end.
+    let listRect = { top: -400, bottom: 500 };
+    Object.defineProperty(list, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ ...listRect, height: listRect.bottom - listRect.top, left: 0, right: 240, width: 240, x: 0, y: listRect.top, toJSON: () => ({}) }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(rows()).toHaveLength(18);
+    expect(scroller.scrollTop).toBe(600);
+
+    listRect = { top: -400, bottom: -250 };
+    await act(async () => {
+      resolveFirstPage();
+    });
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    // nextTop = 600 + (-250 - 300) + 16 = 66
+    expect(scroller.scrollTop).toBe(66);
+    expect(screen.getByRole("button", { name: "Load more 13" })).toBeInTheDocument();
   });
 
   it("offers neither control when everything fits", () => {
@@ -180,6 +325,396 @@ describe("SidebarIssueList", () => {
     expect(queued.querySelector(".shimmer-text")).toBeNull();
     expect(screen.getByRole("link", { name: "Issue 2" }).querySelector("[data-testid=agents]")).toBeNull();
   });
+
+  it("shows a waiting badge instead of the unread dot during an active one-shot wakeup", () => {
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    renderList({
+      total: 3,
+      unread: [
+        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+        { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
+      ],
+      wakeups: [
+        {
+          id: "w-1",
+          issue_id: "issue-1",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "event",
+          mode: "once",
+          event_types: [],
+          expires_at: future,
+          condition: { type: "pull_request", event: "checks_finished" },
+          active_count: 1,
+          event_count: 1,
+        },
+        {
+          id: "w-3",
+          issue_id: "issue-3",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "event",
+          mode: "continuous",
+          event_types: ["comment.created"],
+          expires_at: future,
+          active_count: 1,
+          event_count: 1,
+        },
+      ],
+    });
+
+    // issue-1 has an unexpired one-shot wakeup: shows waiting badge, hides unread dot & bright title.
+    const waitingRow = screen.getByRole("link", { name: /Issue 1/ });
+    expect(waitingRow.querySelector(".bg-brand")).toBeNull();
+    expect(waitingRow.querySelector("span.text-foreground")).toBeNull();
+    expect(waitingRow.querySelector("[role=img]")).not.toBeNull();
+
+    // issue-3 only has a continuous listener wakeup: keeps normal unread dot.
+    const unreadRow = screen.getByRole("link", { name: /Issue 3/ });
+    expect(unreadRow.querySelector(".bg-brand")).not.toBeNull();
+  });
+
+  it("clears the waiting badge automatically when its wakeup expires", () => {
+    vi.useFakeTimers();
+    try {
+      const expiresSoon = new Date(Date.now() + 5_000).toISOString();
+      const past = new Date(Date.now() - 60 * 1000).toISOString();
+      renderList({
+        total: 1,
+        unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+        wakeups: [
+          {
+            id: "w-exp",
+            issue_id: "issue-1",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "event",
+            mode: "once",
+            event_types: [],
+            expires_at: expiresSoon,
+            condition: { type: "pull_request", event: "checks_finished" },
+            active_count: 1,
+            event_count: 1,
+          },
+        ],
+      });
+
+      const row = screen.getByRole("link", { name: /Issue 1/ });
+      expect(row.querySelector(".bg-brand")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(5_100);
+      });
+      expect(row.querySelector(".bg-brand")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats one-shot at wakeups and enabled agent condition wakeups (even past 24h) as waiting", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const soon = new Date(now + 5_000).toISOString();
+      const freshCreatedAt = new Date(now - 60 * 60 * 1000).toISOString();
+      const agedCreatedAt = new Date(now - 25 * 60 * 60 * 1000).toISOString();
+      const past = new Date(now - 60 * 1000).toISOString();
+      renderList({
+        total: 4,
+        unread: [
+          { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+          { issue_id: "issue-2", outcome: "completed", agent_id: "a1", task_id: "t2", created_at: past, comment_id: null },
+          { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
+          { issue_id: "issue-4", outcome: "completed", agent_id: "a1", task_id: "t4", created_at: past, comment_id: null },
+        ],
+        wakeups: [
+          {
+            id: "w-at",
+            issue_id: "issue-1",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "at",
+            mode: "once",
+            event_types: [],
+            next_fire_at: soon,
+            expires_at: null,
+            active_count: 1,
+            event_count: 0,
+          },
+          {
+            id: "w-agent-cond-fresh",
+            issue_id: "issue-3",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "event",
+            mode: "once",
+            event_types: [],
+            expires_at: null,
+            condition: { type: "pull_request", event: "checks_finished" },
+            created_by_agent: true,
+            created_at: freshCreatedAt,
+            active_count: 1,
+            event_count: 1,
+          },
+          {
+            id: "w-agent-cond-aged",
+            issue_id: "issue-4",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "event",
+            mode: "once",
+            event_types: [],
+            expires_at: null,
+            condition: { type: "pull_request", event: "checks_finished" },
+            created_by_agent: true,
+            created_at: agedCreatedAt,
+            active_count: 1,
+            event_count: 1,
+          },
+        ],
+      });
+
+      const atRow = screen.getByRole("link", { name: /Issue 1/ });
+      expect(atRow.querySelector(".bg-brand")).toBeNull();
+      expect(atRow.querySelector("[role=img]")).not.toBeNull();
+
+      const freshCondRow = screen.getByRole("link", { name: /Issue 3/ });
+      expect(freshCondRow.querySelector(".bg-brand")).toBeNull();
+      expect(freshCondRow.querySelector("[role=img]")).not.toBeNull();
+
+      // Enabled deadline-less agent condition wakeup past 24h stays waiting (no artificial 24h cutoff).
+      const agedCondRow = screen.getByRole("link", { name: /Issue 4/ });
+      expect(agedCondRow.querySelector(".bg-brand")).toBeNull();
+      expect(agedCondRow.querySelector("[role=img]")).not.toBeNull();
+
+      // Once the kind="at" next_fire_at passes, its waiting badge clears automatically.
+      act(() => {
+        vi.advanceTimersByTime(5_100);
+      });
+      expect(atRow.querySelector(".bg-brand")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads dedicated waiting summaries for 4th+ continuation wakeups, child_done, and blockers_done", () => {
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    renderList({
+      total: 4,
+      unread: [
+        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+        { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
+        { issue_id: "issue-4", outcome: "completed", agent_id: "a1", task_id: "t4", created_at: past, comment_id: null },
+      ],
+      // Top-3 preview cache has zero rows for these issues (e.g. parent/blocked system rules or 4th+ wakeup).
+      wakeups: [],
+      waiting: [
+        {
+          id: "w-4th",
+          issue_id: "issue-1",
+          waiting_source: "self",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "event",
+          mode: "once",
+          event_types: [],
+          expires_at: null,
+          condition: { type: "pull_request", event: "checks_finished" },
+          created_by_agent: true,
+        },
+        {
+          id: "w-child",
+          issue_id: "issue-3",
+          waiting_source: "child_done",
+          agent_id: "",
+          agent_name: "",
+          kind: "event",
+          mode: "continuous",
+          event_types: ["issue.status_changed"],
+          expires_at: null,
+          condition: { type: "children_done" },
+        },
+        {
+          id: "w-blocker",
+          issue_id: "issue-4",
+          waiting_source: "blockers_done",
+          agent_id: "",
+          agent_name: "",
+          kind: "event",
+          mode: "continuous",
+          event_types: ["issue.status_changed"],
+          expires_at: null,
+          condition: null,
+        },
+      ],
+    });
+
+    const fourthRow = screen.getByRole("link", { name: /Issue 1/ });
+    expect(fourthRow.querySelector(".bg-brand")).toBeNull();
+    expect(fourthRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for CI");
+
+    const parentRow = screen.getByRole("link", { name: /Issue 3/ });
+    expect(parentRow.querySelector(".bg-brand")).toBeNull();
+    expect(parentRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for sub-issues");
+
+    const blockedRow = screen.getByRole("link", { name: /Issue 4/ });
+    expect(blockedRow.querySelector(".bg-brand")).toBeNull();
+    expect(blockedRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for blockers");
+  });
+
+  it("keeps waiting across overlapping one-shot continuations until waiting_until expires", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const past = new Date(now - 60_000).toISOString();
+      const soon = new Date(now + 5_000).toISOString();
+      const later = new Date(now + 60_000).toISOString();
+      renderList({
+        total: 2,
+        unread: [
+          { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+          { issue_id: "issue-2", outcome: "completed", agent_id: "a1", task_id: "t2", created_at: past, comment_id: null },
+        ],
+        wakeups: [],
+        waiting: [
+          {
+            id: "w-soon",
+            issue_id: "issue-1",
+            waiting_source: "self",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "at",
+            mode: "once",
+            event_types: [],
+            next_fire_at: soon,
+            expires_at: null,
+            waiting_until: later,
+          },
+          {
+            id: "w-unbounded",
+            issue_id: "issue-2",
+            waiting_source: "self",
+            agent_id: "a1",
+            agent_name: "Agent A",
+            kind: "at",
+            mode: "once",
+            event_types: [],
+            next_fire_at: soon,
+            expires_at: null,
+            waiting_until: null,
+          },
+        ],
+      });
+
+      const boundedRow = screen.getByRole("link", { name: /Issue 1/ });
+      const unboundedRow = screen.getByRole("link", { name: /Issue 2/ });
+      expect(boundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
+
+      // Passing the first wakeup's next_fire_at must NOT drop either badge.
+      act(() => {
+        vi.advanceTimersByTime(5_100);
+      });
+      expect(boundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(boundedRow.querySelector("[role=img]")).not.toBeNull();
+      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(unboundedRow.querySelector("[role=img]")).not.toBeNull();
+
+      // Once waiting_until passes, the bounded issue clears while the unbounded one stays waiting.
+      act(() => {
+        vi.advanceTimersByTime(55_000);
+      });
+      expect(boundedRow.querySelector(".bg-brand")).not.toBeNull();
+      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(unboundedRow.querySelector("[role=img]")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  for (const dedicated of [false, true]) {
+    it(`keeps waiting when an overlapping preview wakeup outlives a partial waiting row (dedicated=${dedicated})`, () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        const past = new Date(now - 60_000).toISOString();
+        const soon = new Date(now + 5_000).toISOString();
+        const later = new Date(now + 3_600_000).toISOString();
+        const wakeups = [soon, later].map((next_fire_at, i) => ({
+          id: `w${i}`,
+          issue_id: "issue-1",
+          agent_id: "a1",
+          agent_name: "Agent A",
+          kind: "at" as const,
+          mode: "once" as const,
+          event_types: [],
+          next_fire_at,
+          active_count: 2,
+          event_count: 0,
+        }));
+        renderList({
+          total: 1,
+          unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+          wakeups,
+          waiting: dedicated ? [{ ...wakeups[0], waiting_source: "self" }] : null,
+        });
+        const row = screen.getByRole("link", { name: /Issue 1/ });
+        expect(row.querySelector("[role=img]")).not.toBeNull();
+        expect(row.querySelector(".bg-brand")).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(5_100);
+        });
+        expect(row.querySelector(".bg-brand")).toBeNull();
+        expect(row.querySelector("[role=img] svg")).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  for (const dedicated of [false, true]) {
+    it(`refreshes the waiting label away from the expired first continuation (dedicated=${dedicated})`, () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        const past = new Date(now - 60_000).toISOString();
+        const soon = new Date(now + 5_000).toISOString();
+        const later = new Date(now + 3_600_000).toISOString();
+        const wakeups = [soon, later].map((next_fire_at, i) => ({
+          id: `w${i}`,
+          issue_id: "issue-1",
+          agent_id: `a${i}`,
+          agent_name: i === 0 ? "First agent" : "Second agent",
+          kind: "at" as const,
+          mode: "once" as const,
+          event_types: [],
+          next_fire_at,
+          active_count: 2,
+          event_count: 0,
+        }));
+        renderList({
+          total: 1,
+          unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
+          wakeups,
+          waiting: dedicated ? [{ ...wakeups[0], waiting_source: "self", waiting_until: later }] : null,
+        });
+        const row = screen.getByRole("link", { name: /Issue 1/ });
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("First agent");
+        expect(row.querySelector(".bg-brand")).toBeNull();
+
+        act(() => {
+          vi.advanceTimersByTime(5_100);
+        });
+        expect(row.querySelector(".bg-brand")).toBeNull();
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).not.toContain("First agent");
+        expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("Second agent");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
 
   it("collapses the row from the keyboard", () => {
     const { onCollapse } = renderList();

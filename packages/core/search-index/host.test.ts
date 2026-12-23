@@ -89,7 +89,7 @@ describe("SearchIndexHost", () => {
   it("syncs through an attached tab and answers its searches", async () => {
     const server = new FakeServer();
     server.apply({ kind: "issue", record: issueRecord(1, "Hosted issue") });
-    const { connect } = setup(server);
+    const { connect, stores } = setup(server);
     const tab = connect();
 
     expect(tab.received[0]).toEqual({ type: "hello" });
@@ -104,6 +104,22 @@ describe("SearchIndexHost", () => {
     const result = tab.last("search-result");
     expect(result?.id).toBe(7);
     expect(result?.result && "issues" in result.result ? result.result.issues.map((i) => i.id) : null).toEqual(["issue-1"]);
+
+    // Lite search answers straight from worker RAM without reading the store.
+    const store = stores.get("user:ws")!;
+    const getIssuesSpy = vi.spyOn(store, "getIssues");
+    const getCommentsSpy = vi.spyOn(store, "getComments");
+    tab.send({ type: "search", id: 8, kind: "issues-lite", params: { q: "hosted" } });
+    await settle();
+    const lite = tab.last("search-result");
+    expect(lite?.id).toBe(8);
+    expect(lite?.result).toEqual({
+      issues: [
+        expect.objectContaining({ id: "issue-1", identifier: "MUL-1", title: "Hosted issue" }),
+      ],
+    });
+    expect(getIssuesSpy).not.toHaveBeenCalled();
+    expect(getCommentsSpy).not.toHaveBeenCalled();
   });
 
   it("asks another tab when the one it asked goes silent", async () => {
@@ -263,5 +279,128 @@ describe("SearchIndexHost", () => {
     await settle();
 
     expect([...stores.keys()].sort()).toEqual(["user:joined-just-now", "user:ws"]);
+  });
+
+  it("answers issues-lite from RAM with zero store reads and hydrates a single full issue via get-issue", async () => {
+    const server = new FakeServer();
+    server.apply({
+      kind: "issue",
+      record: {
+        ...issueRecord(42, "Picker target"),
+        project_id: "proj-7",
+        parent_issue_id: "parent-3",
+        assignee_type: "agent",
+        assignee_id: "agent-9",
+      },
+    });
+    const { connect, stores } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target });
+    await settle();
+
+    const store = stores.get("user:ws")!;
+    const getIssuesSpy = vi.spyOn(store, "getIssues");
+
+    // Repeated typing via issues-lite reads zero records from the store.
+    for (const [id, q] of [
+      [101, "p"],
+      [102, "pi"],
+      [103, "pick"],
+    ] as const) {
+      tab.send({ type: "search", id, kind: "issues-lite", params: { q, include_closed: true } });
+    }
+    await settle();
+    expect(getIssuesSpy).toHaveBeenCalledTimes(0);
+    expect(tab.last("search-result")).toMatchObject({
+      id: 103,
+      result: {
+        issues: [
+          expect.objectContaining({
+            id: "issue-42",
+            project_id: "proj-7",
+            parent_issue_id: "parent-3",
+          }),
+        ],
+      },
+    });
+
+    // Selecting the item fetches just that single full record on demand.
+    tab.send({ type: "get-issue", id: 200, issueId: "issue-42" });
+    await settle();
+    expect(getIssuesSpy).toHaveBeenCalledTimes(1);
+    expect(getIssuesSpy).toHaveBeenCalledWith(["issue-42"]);
+    expect(tab.last("issue-result")).toMatchObject({
+      id: 200,
+      issue: expect.objectContaining({
+        id: "issue-42",
+        assignee_type: "agent",
+        assignee_id: "agent-9",
+      }),
+    });
+  });
+
+  it("names issues with the tab's current workspace prefix, not the one they were stored with", async () => {
+    const server = new FakeServer();
+    const original = { id: "issue-1", identifier: "LRO-1", title: "Original", status: "todo" as const };
+    server.apply({
+      kind: "issue",
+      record: {
+        ...issueRecord(42, "Renumbered target"),
+        identifier: "LRO-42",
+        duplicate_of: original,
+        blocked_by: [{ ...original, via: "manual", closed: false }],
+      },
+    });
+    const { connect, stores } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "LRO" } });
+    await settle();
+    // A prefix change rewrites no issue, so catch-up never resends this record.
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "AIWORK" } });
+    await settle();
+    expect(stores.get("user:ws")!.issues.get("issue-42")?.identifier).toBe("LRO-42");
+
+    const renamed = {
+      id: "issue-42",
+      identifier: "AIWORK-42",
+      duplicate_of: { ...original, identifier: "AIWORK-1" },
+    };
+    const search = async (kind: "issues" | "issues-lite", q: string) => {
+      tab.send({ type: "search", id: 1, kind, params: { q } });
+      await settle();
+      return tab.last("search-result")?.result;
+    };
+    expect(await search("issues", "renumbered")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues", "AIWORK-42")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues-lite", "renumbered")).toMatchObject({ issues: [renamed] });
+    // Pickers also match part of an identifier: the new prefix finds it, the old one does not.
+    expect(await search("issues-lite", "aiwork-4")).toMatchObject({ issues: [renamed] });
+    expect(await search("issues-lite", "lro-4")).toEqual({ issues: [] });
+
+    tab.send({ type: "get-issue", id: 2, issueId: "issue-42" });
+    await settle();
+    expect(tab.last("issue-result")?.issue).toMatchObject({ ...renamed, blocked_by: [{ identifier: "AIWORK-1" }] });
+
+    // An issue written after the change arrives with the new prefix and keeps it.
+    server.apply({ kind: "issue", record: { ...issueRecord(43, "Renumbered later"), identifier: "AIWORK-43" } });
+    tab.send({ type: "poke" });
+    await settle();
+    const both = await search("issues", "renumbered");
+    expect(both && "issues" in both ? both.issues.map((i) => i.identifier).sort() : null).toEqual([
+      "AIWORK-42",
+      "AIWORK-43",
+    ]);
+  });
+
+  it("keeps stored identifiers when the tab does not know the prefix", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(7, "Unprefixed workspace") });
+    const { connect } = setup(server);
+    const tab = connect();
+    tab.send({ type: "attach", target: { ...target, issuePrefix: "" } });
+    await settle();
+    tab.send({ type: "search", id: 1, kind: "issues-lite", params: { q: "mul-7" } });
+    await settle();
+    expect(tab.last("search-result")?.result).toMatchObject({ issues: [{ identifier: "MUL-7" }] });
   });
 });

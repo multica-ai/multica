@@ -19,7 +19,7 @@ A Multica theme is a folder with a `manifest.json` and a `theme.css`, plus any f
 
 ### Start from a copy
 
-In **Settings → Appearance**, pick the theme closest to what you want, then choose **Make your own → Import theme → Duplicate "…" as a new theme**. The copy gets its own id (`pop-copy`, `pop-copy-2`, …), the original's options, and a `theme.css` with one declaration per line. Unchanged, it looks exactly like the original.
+In **Settings → Appearance**, pick the theme closest to what you want, then choose **Make your own → Import theme → Duplicate "…" as a new theme**. The copy gets its own id (`default-copy`, `default-copy-2`, …), the original's options, and a `theme.css` with one declaration per line. Unchanged, it looks exactly like the original.
 
 </Step>
 <Step>
@@ -72,7 +72,7 @@ The folder can be at the top of a `.zip` or be its only folder. Files other than
 | Field | Rules |
 |---|---|
 | `apiVersion` | Must be `1`. |
-| `id` | 1–40 characters of `a-z`, `0-9`, and `-`. The built-in ids (`default`, `pop`, `github`, `blueprint`, `notion`) are reserved. Importing a theme with an installed id replaces it. |
+| `id` | 1–40 characters of `a-z`, `0-9`, and `-`. The built-in id (`default`) is reserved. Importing a theme with an installed id replaces it. |
 | `name` | Required, at most 40 characters. |
 | `author`, `version`, `description` | Optional; shown when installing. The theme store requires `version`. |
 | `options` | Up to 24; see [Options](#options). |
@@ -211,7 +211,7 @@ pnpm theme:check paper.zip --json       # a zip, as JSON for CI
 pnpm theme:preview path/to/paper --out preview   # preview/light.png and preview/dark.png
 ```
 
-`theme:check` reports manifest errors, blocked CSS, non-public variables, generic font families, and contrast in both modes, each with its line in `theme.css`, and exits with status 1 on an error. Warnings, such as a color it can't resolve, don't fail it.
+`theme:check` reports manifest errors, blocked CSS, non-public variables, generic font families, and contrast in both modes, each with its line in `theme.css`, and exits with status 1 on an error. Warnings, such as a color it can't resolve or an `--accent` too close to `--popover` to show the selected row in pickers, don't fail it.
 
 `theme:preview` renders the screenshots the theme store shows: an issue list next to an open issue, built from the app's own styles, with the theme at its option defaults.
 

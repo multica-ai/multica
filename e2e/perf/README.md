@@ -51,6 +51,23 @@ asserts that all 1,000 revealed rows stay mounted while the new renderer keeps
 fewer than 50. JSON attachments report the observed row counts and cursors;
 these are rendering checks, not backend or network-throughput benchmarks.
 
+## Switching between chats
+
+`chat-switch.spec.ts` opens the top ten of fourteen synthetic chats, one of them
+long, on the Chat page (by click and by keyboard), on a phone and in the floating
+window, with 80 ms of added latency on every API response. For each switch it
+samples painted frames and reports the time until the newest message is on
+screen, frames that showed a skeleton, how far that message moved afterwards and
+the longest task. The Chat page run also reports the chat requests made after
+load, the most in flight at once, and the heap before and after. A last scenario
+reconnects the socket and finishes a turn in a chat that isn't open, and checks
+that neither requests anything for an unopened chat until it is opened.
+
+A skeleton, a shift or an extra request fails the run; the timings are samples,
+not thresholds. Run it like the other scenarios, against a build with
+`NEXT_PUBLIC_API_URL=''`. Set `CHAT_SWITCH_BASELINE=1` to measure an older build
+without those assertions.
+
 ## What it runs against
 
 The real Next.js production build, the real page, the real shell and CSS, the
@@ -308,6 +325,23 @@ checkout's `apps/desktop/out`); `PERF_REPEATS`, `PERF_WARMUP` and
 `PERF_CPU_THROTTLE` work as in the core-path benchmark. `PERF_TRACE_DIR`
 writes a Chrome trace and CPU profile of the last round's last tab cycle.
 The renderer bundle is not minified, so profiles carry real function names.
+
+For a network comparison run both builds together twice, once with
+`PERF_LATENCY_MS=0` and once with `PERF_LATENCY_MS=150`. CDP applies the
+delay to renderer traffic before loading the benchmark workspace, including
+prefetch. The API is real. Bandwidth is unlimited. Each round reports median
+API header time. Each issue open also reports the timeline request start
+and end relative to navigation when observed in Resource Timing. A null
+entry alone cannot distinguish a warm cache from an unfinished request.
+
+Inbox and the long tab restore require the specific target comment to be
+visible, including opacity. Older reports accepting any body use a different
+endpoint. Use `PERF_TAB_PAIR=1` for just the issue list and the long issue.
+`PERF_DWELL_MS` sets the post-visibility observation window (default 1000).
+Keep it identical across builds. `PERF_SCREENSHOT_DIR` optionally captures
+the settled long-issue Inbox landing in the first measured round.
+The final renderer JS heap sample follows a forced GC after the last timed
+interaction in each round. Use the resource scenarios below for RSS growth.
 
 ## Core paths on Desktop, idle CPU and memory growth
 

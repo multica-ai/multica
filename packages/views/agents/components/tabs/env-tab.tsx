@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { ClipboardEvent } from "react";
 import {
   Eye,
-  EyeOff,
   List,
   Loader2,
   Lock,
@@ -13,6 +12,7 @@ import {
   Trash2,
   WrapText,
 } from "@multica/ui/icons";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { api } from "@multica/core/api";
 import type { Agent } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -354,7 +354,7 @@ export function EnvTab({
             className="shrink-0"
           >
             {revealing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Eye className="h-3.5 w-3.5" />
             )}
@@ -477,11 +477,7 @@ export function EnvTab({
                         : t(($) => $.tab_body.env.show_value_aria)
                     }
                   >
-                    {entry.visible ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
+                    <VisibilityToggleIcon visible={entry.visible} className="size-3.5" />
                   </button>
                 </TooltipHint>
               </div>
@@ -515,7 +511,7 @@ export function EnvTab({
           size="sm"
         >
           {saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
             <Save className="h-3.5 w-3.5" />
           )}

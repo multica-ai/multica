@@ -191,3 +191,64 @@ describe("a created or updated date in a saved view", () => {
     expect(liveStateFor(broken).getState().dateFilter).toBeNull();
   });
 });
+
+describe("assignee type in a saved view (scope_variant)", () => {
+  it("reports unmodified when assigneeTypeFilter matches scope_variant and modified when it diverges", () => {
+    const view = { query: {}, display: {}, scope_variant: "agents" };
+    const store = liveStateFor(view);
+    store.getState().setAssigneeTypeFilter("agents");
+
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(false);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual([]);
+
+    store.getState().setAssigneeTypeFilter("members");
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["assigneeType"]);
+
+    store.getState().setAssigneeTypeFilter("all");
+    expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(view, store.getState())]).toEqual(["assigneeType"]);
+  });
+
+  it("reports setting assigneeTypeFilter on a variant-free view as modified, and ignores my-view variants", () => {
+    const workspaceView = { query: {}, display: {}, scope_variant: null };
+    const store = liveStateFor(workspaceView);
+    expect(isIssueViewModified(workspaceView, store.getState()).filters).toBe(false);
+
+    store.getState().setAssigneeTypeFilter("agents");
+    expect(isIssueViewModified(workspaceView, store.getState()).filters).toBe(true);
+    expect([...modifiedFilterDimensions(workspaceView, store.getState())]).toEqual(["assigneeType"]);
+
+    // My-issues views carry a relation variant ("assigned"), never an assignee type.
+    const myView = { query: {}, display: {}, scope_variant: "assigned" };
+    const myStore = liveStateFor(myView);
+    expect(isIssueViewModified(myView, myStore.getState()).filters).toBe(false);
+  });
+});
+
+describe("listGrouping in a saved view", () => {
+  it("round-trips ungrouped list views and detects display edits cleanly", () => {
+    const view = {
+      query: {},
+      display: { viewMode: "list", listGrouping: "none", sortBy: "updated_at", sortDirection: "desc" },
+    };
+    const store = liveStateFor(view);
+    expect(store.getState().listGrouping).toBe("none");
+    expect(issueViewDefinitionFromState(store.getState()).display).toMatchObject({
+      viewMode: "list",
+      listGrouping: "none",
+    });
+    expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: false });
+    expect(isIssueViewUndefined({ ...view, scope_variant: null })).toBe(false);
+
+    store.getState().setListGrouping("status");
+    expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: true });
+  });
+
+  it("treats legacy saved views without listGrouping as status-grouped and unmodified", () => {
+    const legacy = { query: { statusFilters: ["todo"] }, display: { viewMode: "list" } };
+    const store = liveStateFor(legacy);
+    expect(store.getState().listGrouping).toBe("status");
+    expect(isIssueViewModified(legacy, store.getState())).toEqual({ filters: false, display: false });
+  });
+});

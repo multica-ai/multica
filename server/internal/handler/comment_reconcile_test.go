@@ -495,7 +495,7 @@ func handlerWorkspaceMember(t *testing.T, slug string) string {
 		testWorkspaceID, userID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, userID)
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID
 }

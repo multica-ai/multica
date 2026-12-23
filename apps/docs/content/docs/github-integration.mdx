@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Once GitHub is connected, Multica automatically links pull requests based on issue identifiers. Issue detail shows PR state, change size, CI results, and merge conflicts in place.
 
-The GitHub integration only reads the repositories authorized at install time; it never pushes commits, comments, or status checks.
+In **Runtime host Git identity** (compatibility) mode, the GitHub App only reads the repositories authorized at install time while agents use the host runtime's own Git and `gh` credentials. When **Managed Bot identity** is enabled, the GitHub App issues short-lived, repository-scoped tokens on demand through Multica's `gh` proxy to push branches, open pull requests, update `.github/workflows/` CI files (when **Workflows: Read and write** is granted), and comment on or close GitHub issues (when **Issues: Read and write** is granted). For account/repository administration actions or repositories outside the connected GitHub App scope, Managed Bot mode automatically falls back to local `gh` **only** on a confirmed personal local runtime triggered directly by the runtime owner — cloud, cross-user, ownerless, and unattended autopilot runs are blocked from borrowing host credentials.
 
 Self-hosted Multica can also connect self-hosted Forgejo, Gitea, or GitLab instances in parallel, with the same PR auto-linking, merge-driven status changes, and CI display. The entry point is **Settings → Code**; see [Self-hosted Git hosting](/vcs-integration). Multica Cloud does not offer this entry point.
 
@@ -34,9 +34,9 @@ Return to Multica after the installation completes.
 </Step>
 </Steps>
 
-Use **Add account or organization** in the GitHub row or the **Add repository** menu to connect another installation without disconnecting an existing one. Each connection lists its account and who connected it; the repository picker lets you switch between accounts. **Pause GitHub features** applies to all connections in the workspace.
+Use **Add account or organization** in the GitHub row or the **Add repository** menu to connect another installation without disconnecting an existing one. If the GitHub App is already installed on your account or organization (or connected to another workspace) and GitHub's install page doesn't redirect back, open the GitHub row's **⋯** menu and choose **Connect existing installation** — Multica verifies installation control via GitHub OAuth, binds immediately when one unbound installation matches, or lets you pick which installation to connect. Each connection lists its account and who connected it; when an older installation is missing recommended permissions (such as **Workflows**), that row displays a **Permissions update needed** notice with a one-click **Update permissions** button while continuing to work with graceful degradation. **Pause GitHub features** applies to all connections in the workspace and also stops local `gh` PR sync and polling.
 
-If GitHub returns no user authorization, Multica cannot verify a new connection, even if the App is already installed or connected to another workspace. Retry connecting and complete authorization; if this repeats, ask your Multica operator to check the App’s user authorization settings. Changing repository access alone may not complete a new connection.
+When GitHub returns to Multica from an already-installed App without an OAuth `code`, Multica automatically redirects through GitHub user authorization to verify installation control and complete binding. If verification still fails, retry connecting or ask your Multica operator to check the App's user authorization settings.
 
 The connection status shows on the same page. Regular members can view the status but can't connect, disconnect, or change the switches.
 
@@ -46,17 +46,22 @@ The **GitHub connection** decides which repositories Multica receives PR events 
 
 ## Feature switches
 
-The **Pull requests & issues** section of **Settings → Code** has these settings. **Pause GitHub features** in the GitHub row's **⋯** menu stops the three switches below without disconnecting the GitHub App.
+The **Pull requests & issues** section of **Settings → Code** has these settings. **Pause GitHub features** in the GitHub row's **⋯** menu pauses PR syncing and both kinds of automatic commit credit without disconnecting the GitHub App.
 
 | Switch | Effect |
 |---|---|
 | PR sidebar | Shows linked pull requests in issue detail. |
-| Co-authored-by | Adds `Co-authored-by: multica-agent <github@multica.ai>` to commits created by agents. |
+| Agent Git identity | Choose **Managed Bot identity (`multica[bot]`)** (default for new workspaces: agents author commits, push and open PRs via the GitHub App across local and cloud runtimes, and attribute the triggerer via `Co-authored-by`) or **Runtime host Git identity** (compatibility default for existing workspaces). |
+| Co-authored-by | Appends `Co-authored-by: multica-agent <github@multica.ai>` to commits in non-managed repositories (host compatibility mode, unconnected repos, or self-hosted Git). Connected GitHub repos in Managed Bot mode attribute the human triggerer from **Settings → Profile** independently (omitted when the run has no human originator or their Git identity is missing). |
 | Auto-link PRs | Links a PR to the issue whose identifier is in its branch name or title, or follows a closing keyword in its body. |
 | After PRs merge, move the issue to | What merging every PR linked to an issue does: move it to a status (`Done` by default) or leave it alone. See [When merged PRs move an issue](#when-merged-prs-move-an-issue). |
 | PR card → CI & mergeability | For each linked PR, Multica fetches a GitHub API snapshot as the App and shows its CI status and mergeability on the card. See [View PRs on an issue](#view-prs-on-an-issue). |
 
 **After PRs merge, move the issue to** applies to every code host, including [self-hosted Git hosting](/vcs-integration).
+
+In **Managed Bot identity** mode, `multica repo checkout` uses a repository-scoped GitHub App token to clone and refresh the cache for a `https://github.com` repository added to the workspace or the task's project, if the app has access to it. This works for private repositories without a separate GitHub login on the runtime host. After a rename, update the repository URL in Multica: these authenticated requests do not follow redirects.
+
+To receive `Co-authored-by` attribution in **Managed Bot identity** mode, each member sets up their personal **Git identity** under **Settings → Profile**: click **Connect GitHub** to sync your GitHub username and noreply email automatically (so agent commits count toward your contributions), or click **Configure** to enter a manual commit name and email (for GitLab, self-hosted Git, or unlinked accounts). Multica never falls back to your Multica login email.
 
 ## Link a PR to an issue
 
@@ -94,7 +99,9 @@ Once linked, PRs appear in the **Pull requests** block of issue detail. Each ent
 - CI status: all passed (with a count), some failed (naming the failing checks), or some in progress; PRs with no checks configured don't show this item, and "no checks" is never treated as passing;
 - mergeability: mergeable (only when GitHub reports a clean merge state), conflicting, blocked, or behind.
 
-CI status and mergeability come from snapshots Multica pulls from the GitHub API, and the two are independent; merged or closed PRs no longer show either. When GitHub is temporarily unavailable, the card keeps the last snapshot and marks it stale.
+CI status and mergeability come from snapshots Multica pulls from the GitHub API, and the two are independent; merged or closed PRs no longer show either. When GitHub is temporarily unavailable, the card keeps the last snapshot and marks it stale. Multica refreshes snapshots only for PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks: webhooks, CI events, and the periodic refresh skip other PRs, so the installation's GitHub API quota is spent only on PRs that Multica uses.
+
+For repositories without a connected GitHub App (for example external open-source repos, or workspaces that have not installed the App), members can still paste any public GitHub PR URL from the sidebar **Add …** row, and agents using local `gh` on an owner-bound local runtime sync PR state, CI checks, and mergeability automatically. Each member's local daemon periodically polls **only** the open local-`gh` PRs that member themselves linked or synced (never another member's PRs), and connected GitHub App webhooks always take precedence if an App is installed later. Pausing GitHub features in **Settings → Code → GitHub → ⋯ → Pause GitHub features** turns off local PR sync and polling as well.
 
 Under the list, one line says what happens next: for example *Moves to Done when #19 merges*, or which PR closed without merging. When a single PR is waiting to merge, its row says it instead: *On merge → Done*. There's no line when the workspace leaves status alone or the issue already has the target status.
 
@@ -155,17 +162,20 @@ Repository permissions:
 | Permission | Level |
 |---|---|
 | Metadata | Read-only |
-| Pull requests | Read-only |
-| Checks | Read-only; used to show CI status |
-| Commit statuses | Read-only; used to aggregate legacy-status CI |
-| Actions | Optional, read-only; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit |
+| Contents | Read and write (required for **Managed Bot identity**; not required for read-only PR linking and CI snapshots) |
+| Pull requests | Read and write (required for **Managed Bot identity**; Read-only suffices for PR linking and CI snapshots) |
+| Issues | Optional. Read and write lets agents using **Managed Bot identity** comment on and close GitHub issues. Agent tokens include it only when the installation grants it. |
+| Checks | Read-only; used to show CI status. Also passed on to **Managed Bot identity** agent tokens so agents can read check runs |
+| Commit statuses | Read-only; used to aggregate legacy-status CI. Also passed on to **Managed Bot identity** agent tokens |
+| Actions | Optional, read-only or read and write; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
+| Workflows | Recommended, Read and write; lets **Managed Bot identity** agents create or update `.github/workflows/` CI files. Included in agent tokens automatically once granted by the installation |
 
 Subscribe to these events:
 
 - **Pull request**;
 - **Check suite**, **Check run**, and **Status**, which trigger CI and mergeability refreshes.
 
-PR snapshots use the Pull requests, Checks, and Commit statuses REST APIs. Contents access is not required. With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes.
+PR snapshots alone use the Pull requests, Checks, and Commit statuses REST APIs and do not require Contents access; **Managed Bot identity** requires Contents and Pull requests write (with Issues write optional). With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
 
 <Callout type="warning">
 This is the **Webhook secret**, not the OAuth Client secret. If the two sides have different webhook secrets, GitHub deliveries return `401 invalid signature`.

@@ -1,0 +1,129 @@
+---
+title: Plans and billing
+description: How seats, the Business trial, plan changes, and usage limits work on Multica Cloud.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+<Callout type="info">
+This page applies to **Multica Cloud** only. Self-hosted instances have no plans, billing, or usage limits.
+</Callout>
+
+Every workspace is on one plan: Free, Pro, Business, or Scale. Prices and each plan's limits are on the [pricing page](https://multica.ai/pricing); this page covers how billing behaves. Everything here is per workspace: each workspace has its own plan, seats, and usage.
+
+## Who manages billing [#who-manages-billing]
+
+Billing lives in **Settings → Billing**. Members can see the workspace's plan and usage there; guests cannot open it. Only `owner` and `admin` can start a trial, subscribe, change the plan, add seats, or buy extra autopilot runs.
+
+**Billing & invoices** opens a separate billing portal for payment methods, invoices, and cancellation. Changing the plan and adding seats are done in Multica, not in the portal.
+
+## Seats [#seats]
+
+Pro and Business are billed per seat, and a seat is a person:
+
+- Each member with the `owner`, `admin`, or `member` role takes a seat, and so does each pending `admin` or `member` invitation until it is accepted or expires.
+- Agents, runtimes, squads, and skills never take a seat.
+- [Guests](/members-roles#guests) on Business don't take a seat.
+
+Scale is billed per workspace instead: one flat price, with no seats to buy and no limit on members. The rest of this section applies to Pro and Business only.
+
+Your first Pro or Business subscription buys a seat for every member and pending invitation. To add more, click **Add seats** in **Settings → Billing**, or **Manage seats** in **Settings → Members**. Multica shows the prorated charge for the rest of the current period first, and charges your card only after you confirm.
+
+When someone leaves, their seat stays free for someone else until the renewal. The renewal then bills only the seats in use, counting members and pending invitations, never more than you paid for in the period that ends. Seats that were not renewed also take their share of the per-seat allowances (autopilot runs, app calls, and file storage) with them. Removing a member mid-period is not refunded.
+
+## Business trial [#business-trial]
+
+Each workspace can try Business for 14 days, once, without a card:
+
+- A new workspace starts the trial automatically when it is created.
+- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**. An `owner` or `admin` can also start it where a Free limit stops them: **Start trial and invite** when the member limit blocks an invitation, or **Try free for 14 days** when the storage limit refuses an upload.
+
+If the trial offer is no longer available, your invitation stays unsent. For a blocked upload, you can retry in place if the editor still has the file and the updated storage limit allows it.
+
+Subscribing to Pro, Business, or Scale ends the trial right away, and it does not come back if you cancel later. When a trial ends without a subscription, the workspace moves to Free:
+
+- Nothing is deleted.
+- Business features you set up during the trial keep working, and you can still remove them, but you can't add more. See [Business features](#business-features).
+- Free limits apply from then on, including the member limit. Usage during the trial counts toward the rest of that month.
+- Guests with pending invitations can only join once the workspace has Business or Scale. Contact the person who invited you.
+
+## Upgrade, downgrade, and cancel [#plan-changes]
+
+- **First subscription**: autopilot runs and app calls start counting again from the moment you pay, for the rest of that UTC month. This happens once per workspace; later plan changes, added seats, or subscribing again after cancelling don't reset usage.
+- **Annual billing**: new annual Pro, Business, and Scale subscriptions get a first-year launch discount until the date on the [pricing page](https://multica.ai/pricing).
+- **Upgrade** from Pro to Business: takes effect immediately, and the prorated difference is charged right away.
+- **Downgrade** from Business to Pro: takes effect immediately, and the unused difference is credited toward your next invoice. Business features follow the [rules below](#business-features).
+- **Switching to or from Scale**: takes effect immediately. The Scale price doesn't depend on team size, so the prorated difference is either charged right away or credited toward your next invoice. When you move from Scale to Pro or Business, you pay for a seat for every member and pending invitation again.
+- **Cancel** in the billing portal: the plan stays active until the end of the period you paid for, then the workspace moves to Free.
+
+Refunds follow the policy in the [pricing FAQ](https://multica.ai/pricing).
+
+## Usage limits [#usage-limits]
+
+Limits only stop new additions. Nothing you already have is removed or hidden when you reach one. If a limit starts to apply partway through a month, usage already recorded that month still counts.
+
+### Members [#members]
+
+- **Free**: once members and pending invitations reach the Free limit, no more invitations can be sent and share links can't be used to join. A pending invitation can still be accepted unless the workspace already has as many members as the Free limit allows; then it stays pending until a spot opens up or it expires.
+- **Pro and Business**: members are limited to the seats you have bought. A pending invitation already holds its seat, so it can always be accepted. When every seat is taken, new invitations stop, and `owner` and `admin` are offered to buy a seat and send the invitation in one step.
+- **Scale**: there is no member limit.
+
+Existing members always stay.
+
+### Autopilot runs [#autopilot-runs]
+
+- Counted per workspace and reset at the start of each UTC calendar month. On Pro and Business the monthly allowance grows with seats; on Scale it is fixed for the whole workspace.
+- Counted: runs an autopilot starts on a schedule or webhook, and **Run now** used by an agent on someone's behalf.
+- Not counted: **Run now** clicked by a member, and anything you start yourself by assigning an issue, chatting, or mentioning an agent.
+- Over the limit, each scheduled run is skipped and recorded as `quota_exceeded`. The autopilot is not paused, so its schedules run again once runs are available. A webhook delivery returns HTTP 200 with status `ignored` and `reason_code` `quota_exceeded`, and no run is created. `owner` and `admin` get an inbox notification.
+- With an active Pro, Business, or Scale subscription (not during a trial), `owner` and `admin` can buy 1,000 extra runs from **Settings → Billing**. Extra runs count only in the UTC month you buy them and don't carry over.
+
+### App calls [#app-calls]
+
+- Calls agents make in connected apps are counted per workspace and reset at the start of each UTC calendar month. On Pro and Business the allowance grows with seats; on Scale it is fixed for the whole workspace.
+- A call counts when the agent makes it, even if the app then fails it.
+- Over the limit, the agent's app calls are rejected. If subscribing for the first time, upgrading, or adding seats leaves calls available, they work again right away; otherwise they resume when the count resets next month. The first time a call is rejected at that limit, `owner` and `admin` get an inbox notification.
+
+### File storage [#file-storage]
+
+- Attachments count toward a storage limit that does not reset. On Pro and Business it grows with seats; on Scale it is fixed for the whole workspace.
+- Over the limit, uploading new files is blocked. Existing attachments can still be viewed and downloaded.
+- There is no extra storage to buy; add seats or upgrade instead.
+- When an upload is blocked, the editor compares the file and current usage with the storage available after upgrading. If Pro is too small, it shows the plans side by side. For upgrades started here, check the projected storage before confirming. After cleanup, use **Upload again** if the editor still has the file and there is enough space.
+
+### Analytics history [#analytics-history]
+
+The time ranges on the [Analytics](/analytics) page depend on the plan: Free offers `1d`, `7d`, and `30d`; Pro adds `90d`; Business and Scale add `180d` and `365d`.
+
+### Guests [#guests]
+
+Guests are available on Business and Scale, with up to 50 per workspace. Pending guest invitations count toward the 50 too. Adding seats does not raise this limit.
+
+## Business features [#business-features]
+
+These features are available on Business and Scale, and during the Business trial:
+
+- [Private projects](/projects#private-projects)
+- [Guests](/members-roles#guests)
+- [Agent Access for specific people](/agents#permissions-and-access)
+- [Runtime sharing with specific members](/daemon-runtimes#private-and-public-runtimes)
+- Team app accounts
+- [Comment secret scanning](/comments#post-comments-and-replies)
+
+When the workspace's plan does not include them, for example after a trial ends or a downgrade:
+
+- What is already set up keeps working.
+- You can still remove it: take people off a list, make a project or runtime visible to the whole workspace, or delete it.
+- You can't add to it: create a new private project, add people to a list, invite a guest, or share more projects with a guest.
+
+Comment secret scanning is the exception: scanning new and edited comments, including automatic redaction, pauses until the workspace is back on Business or Scale. Existing findings can still be redacted or dismissed.
+
+## Delete a workspace with a subscription [#delete-workspace]
+
+A workspace can't be deleted while its subscription will still renew. Cancel it in **Settings → Billing** first; a subscription already set to cancel, or a trial, doesn't block deletion. See [Workspaces](/workspaces#delete-a-workspace).
+
+## Next steps [#next-steps]
+
+- [Members and roles](/members-roles) — invite members and guests.
+- [Autopilots](/autopilots) — schedules and webhooks that use autopilot runs.
+- [Delete your account](/delete-account) — what to do with subscriptions before deleting your account.

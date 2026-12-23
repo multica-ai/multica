@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "Plano desconhecido"
+      "unknown": "Plano desconhecido",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "Inativa",
@@ -36,7 +37,10 @@
       "add_seats": "Adicionar assentos",
       "cancel": "Cancelar",
       "continue_to_stripe": "Continuar para o Stripe",
-      "check_status": "Verificar status"
+      "check_status": "Verificar status",
+      "billing_and_invoices": "Cobrança e faturas",
+      "compare_plans": "Comparar planos",
+      "compare_all_plans": "Comparar todos os planos"
     },
     "errors": {
       "action_title": "Falha na ação de faturamento",
@@ -94,7 +98,14 @@
       "plan_change_confirming": "Mudando para {{plan}}. Aguardando a confirmação do Stripe; assentos e plano não podem ser alterados até lá.",
       "plan_change_unresolved": "Não foi possível confirmar a mudança para {{plan}}. Entre em contato com o suporte para resolver; assentos e plano não podem ser alterados até lá.",
       "plan_change_state_confirming": "Confirmando",
-      "plan_change_state_unresolved": "Requer suporte"
+      "plan_change_state_unresolved": "Requer suporte",
+      "title_with_seats": "Assinatura e assentos",
+      "renews_on": "Renova em {{date}}",
+      "ends_on": "Termina em {{date}}",
+      "dashboard_history_meta": "Histórico de análises: {{days}} dias",
+      "unlimited_members": "Membros ilimitados, preço fixo",
+      "scale_savings_title": "Economize com o Scale",
+      "scale_savings_description": "Para {{members}}, o Scale custa {{scalePrice}} fixos em vez de {{currentPrice}} no {{plan}}, com membros ilimitados."
     },
     "upgrade": {
       "title": "Fazer upgrade",
@@ -106,25 +117,47 @@
       "unit_price_year_monthly": "{{price}} por assento humano / mês, cobrado anualmente",
       "unit_price_year": "{{price}} por assento humano / ano",
       "launch_discount_badge": "{{percent}}% de desconto",
-      "launch_discount_first_year": "{{percent}}% de desconto no primeiro ano ao assinar o plano anual antes de {{date}}",
-      "launch_discount_yearly": "{{percent}}% de desconto ao assinar o plano anual antes de {{date}}",
+      "launch_discount_first_year": "{{discount}} no primeiro ano ao assinar o plano anual antes de {{date}}",
+      "launch_discount_yearly": "{{discount}} ao assinar o plano anual antes de {{date}}",
       "price_at_checkout": "Os membros humanos ativos e os convites pendentes são contabilizados no checkout. O Stripe mostra o valor final por assento e o total antes de você pagar.",
       "recommended": "Recomendado",
       "features": {
         "pro_members": "Membros ilimitados",
         "pro_autopilots": "1.000 execuções de automação por membro por mês",
+        "pro_app_calls": "500 chamadas de aplicativos por membro por mês",
         "pro_storage": "10 GB de armazenamento de anexos por membro",
         "pro_dashboard": "90 dias de histórico de análises",
         "business_everything": "Tudo o que está incluído no Pro",
         "business_access": "Projetos privados e acesso por membro",
+        "business_guests": "Até 50 convidados grátis",
         "business_apps": "Contas de aplicativos da equipe",
-        "business_autopilots": "3.000 execuções de automação por membro por mês"
-      }
+        "business_autopilots": "3.000 execuções de automação por membro por mês",
+        "business_app_calls": "1.500 chamadas de aplicativos por membro por mês",
+        "business_storage": "100 GB de armazenamento de anexos por membro",
+        "business_dashboard": "365 dias de histórico de análises",
+        "business_secret_scanning": "Detecção de segredos em comentários",
+        "scale_everything": "Tudo do Business",
+        "scale_members": "Membros ilimitados, preço fixo",
+        "scale_autopilots": "{{limit}} execuções de autopilot / mês (compartilhadas)",
+        "scale_app_calls": "{{limit}} chamadas de apps / mês (compartilhadas)",
+        "scale_storage": "{{size}} de armazenamento de anexos (compartilhado)",
+        "scale_dashboard": "{{days}} dias de histórico de análises",
+        "scale_autopilots_fallback": "Franquia mensal compartilhada de execuções de autopilot",
+        "scale_app_calls_fallback": "Franquia mensal compartilhada de chamadas de apps",
+        "scale_storage_fallback": "Armazenamento compartilhado de anexos do workspace"
+      },
+      "flat_price_month": "{{price}} / mês",
+      "flat_price_year_monthly": "{{price}} / mês, cobrado anualmente",
+      "flat_price_year": "{{price}} / ano",
+      "total_for_members": "{{members}} · {{price}} / mês no total",
+      "total_for_members_year": "{{members}} · {{price}} / ano no total",
+      "members_with_pending": "{{members}} + {{pending}}",
+      "flat_members_note": "Membros ilimitados, preço fixo"
     },
     "management": {
       "title": "Gerenciamento da assinatura",
       "description": "Formas de pagamento, faturas e cancelamento.",
-      "portal": "Portal de faturamento do Stripe",
+      "portal": "Cobrança e faturas",
       "portal_unavailable": "Nenhum Portal de faturamento do Stripe está disponível para este espaço de trabalho."
     },
     "limits": {
@@ -160,7 +193,10 @@
       "addon_buy": "Comprar · {{price}} / {{runs}} execuções",
       "addon_buy_fallback": "Comprar mais execuções",
       "dashboard_history": "Histórico de análises",
-      "dashboard_history_days": "Últimos {{days}} dias"
+      "dashboard_history_days": "Últimos {{days}} dias",
+      "app_calls_by_member_toggle": "Por membro ({{count}})",
+      "app_calls_total": "{{total}} no total",
+      "addon_buy_compact": "Comprar · {{price}}"
     },
     "seats": {
       "title": "Assentos",
@@ -187,7 +223,11 @@
       "members_over_capacity_description": "Este espaço de trabalho tem {{actual}} membros, mas apenas {{purchased}} assentos comprados. Adicione assentos suficientes ou remova membros antes de enviar mais convites.",
       "occupancy_over_capacity_description": "Este espaço de trabalho ocupa {{occupied}} de {{purchased}} assentos comprados ({{members}} membros e {{reserved}} convites pendentes). Adicione assentos, remova um membro ou revogue um convite pendente antes de convidar outra pessoa.",
       "updated": "Compra de assentos enviada",
-      "available_help": "Como os assentos disponíveis são calculados"
+      "available_help": "Como os assentos disponíveis são calculados",
+      "agents_free": "Agentes não ocupam assentos.",
+      "occupied_summary": "{{occupied}} / {{purchased}} usados",
+      "pending_short": "{{count}} pendentes",
+      "available_short": "{{count}} disponíveis"
     },
     "seat_purchase": {
       "title": "Adicionar assentos",
@@ -224,7 +264,7 @@
     },
     "plan_change": {
       "upgrade_description": "Entra em vigor imediatamente. A diferença proporcional ao restante deste período de faturamento é cobrada agora.",
-      "downgrade_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na sua próxima fatura. As configurações do Business que você já definiu continuam funcionando, mas ficam somente leitura.",
+      "downgrade_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na sua próxima fatura. As configurações do Business que você já definiu continuam funcionando; você ainda pode remover itens, mas adicionar exige o Business.",
       "seats": "Assentos",
       "charge_today": "Cobrado hoje",
       "credit": "Crédito na próxima fatura",
@@ -246,14 +286,27 @@
       "unresolved": "Não foi possível confirmar a alteração de plano anterior. Entre em contato com o suporte antes de alterar o plano.",
       "check_failed": "Não foi possível verificar a alteração de plano. Tente novamente.",
       "addon_downgrade_notice": "O limite deste mês passa a ser de {{limit}} execuções após a mudança, incluindo as execuções compradas. {{used}} execuções foram usadas este mês.",
-      "addon_downgrade_notice_limit_only": "O limite deste mês passa a ser de {{limit}} execuções após a mudança, incluindo as execuções compradas."
+      "addon_downgrade_notice_limit_only": "O limite deste mês passa a ser de {{limit}} execuções após a mudança, incluindo as execuções compradas.",
+      "unlimited_members": "Membros ilimitados",
+      "immediate_description": "Entra em vigor imediatamente.",
+      "credit_description": "Entra em vigor imediatamente. A diferença não utilizada é creditada na próxima fatura.",
+      "next_invoice_charge_description": "Entra em vigor imediatamente. A diferença pelo restante deste ciclo será adicionada à próxima fatura.",
+      "business_features_retained": "As configurações do Business já aplicadas continuam funcionando; você ainda pode remover, mas adicionar requer Business.",
+      "per_seat_resumes": "A cobrança volta a ser por assento com base nos membros atuais e convites pendentes.",
+      "scale_to_business_note": "Todos os recursos do Business continuam ativos e a cobrança volta a ser por assento com base nos membros atuais e convites pendentes.",
+      "scale_flat_note": "Inclui todos os recursos do Business com membros ilimitados e preço fixo.",
+      "next_invoice_adjustment": "Adicionado à próxima fatura"
     },
     "confirm": {
       "title": "Continuar para o Stripe Checkout?",
       "description": "Plano: {{plan}}. Ciclo de faturamento: {{interval}}. Assentos: {{count}}. O Stripe fará uma nova contagem de assentos e mostrará o valor final antes do pagamento.",
       "description_members": "Plano: {{plan}}. Ciclo de faturamento: {{interval}}. Membros humanos atuais: {{count}}. O Stripe fará uma nova contagem de assentos e mostrará o valor final antes do pagamento.",
       "pending": "Convites pendentes também ocupam um assento pago ({{pending}} agora).",
-      "held_invite": "Um assento pago adicional está incluído para o convite enviado a {{email}}. Assim que o pagamento for confirmado, envie o convite em Faturamento."
+      "held_invite": "Um assento pago adicional está incluído para o convite enviado a {{email}}. Assim que o pagamento for confirmado, envie o convite em Faturamento.",
+      "description_scale": "Plano: {{plan}}. Ciclo de cobrança: {{interval}}. Preço fixo para o workspace com membros ilimitados, sem cobrança por assento.",
+      "estimated_total": "Total estimado para {{members}}: {{price}}.",
+      "scale_cheaper_hint": "Para {{members}}, o Scale sai mais barato ({{scalePrice}} fixos vs. {{planPrice}}).",
+      "held_invite_scale": "Assim que o pagamento for confirmado, envie o convite para {{email}} em Cobrança."
     },
     "held_invite": {
       "title": "O espaço de trabalho agora está no plano {{plan}}",
@@ -262,6 +315,12 @@
       "role_member": "membro",
       "send": "Enviar convite",
       "discard": "Descartar"
+    },
+    "compare": {
+      "title": "Comparar planos",
+      "description": "Agentes e runtimes são ilimitados em todos os planos e nunca ocupam um assento.",
+      "current_badge": "Plano atual",
+      "active_plan": "Plano atual"
     }
   },
   "return_page": {
@@ -274,7 +333,7 @@
     "go_to_app": "Ir para o Multica"
   },
   "paid_feature": {
-    "read_only": "Somente leitura. Faça upgrade para editar.",
+    "read_only": "Você ainda pode remover, mas adicionar exige upgrade.",
     "unavailable": "Não incluído no plano deste espaço de trabalho.",
     "view_plans": "Ver planos",
     "locked_error": "Isto não está incluído no plano do espaço de trabalho. As configurações existentes continuam funcionando; faça upgrade para adicionar mais.",
@@ -291,6 +350,10 @@
       "runtime_member_sharing": {
         "title": "Compartilhar um runtime com membros específicos é um recurso do Business",
         "description": "\"Privado\" e \"Público\" continuam disponíveis em todos os planos."
+      },
+      "skill_access_members": {
+        "title": "Limitar quem pode ver uma skill é um recurso do Business",
+        "description": "\"Todos\" continua disponível em todos os planos."
       }
     }
   },
@@ -330,13 +393,18 @@
       "description": "{{workspace}} agora está no plano Free. Nada foi excluído.",
       "description_without_name": "Este espaço de trabalho agora está no plano Free. Nada foi excluído.",
       "kept": "Os membros, projetos e configurações que você já tem permanecem como estão.",
-      "private_projects": "Os projetos privados continuam privados. Suas listas de acesso ficam somente leitura até você fazer upgrade.",
+      "private_projects": "Os projetos privados continuam privados. Você ainda pode remover pessoas ou torná-los públicos; adicionar pessoas exige upgrade.",
       "autopilot": "As automações têm {{limit}} execuções por mês; {{used}} foram usadas este mês.",
       "autopilot_paused": "As automações têm {{limit}} execuções por mês e {{used}} foram usadas este mês, por isso estão pausadas até {{date}}.",
       "keep_free": "Continuar no Free",
       "upgrade": "Fazer upgrade para Business",
       "member_title": "Este espaço de trabalho agora está no plano Free",
-      "member_description": "As configurações existentes continuam funcionando. Peça a um administrador do espaço de trabalho se precisar de mais recursos."
+      "member_description": "As configurações existentes continuam funcionando. Peça a um administrador do espaço de trabalho se precisar de mais recursos.",
+      "upgrade_to": "Fazer upgrade para {{plan}}",
+      "scale_recommended_title": "Recomendado para {{members}}: Scale · {{scalePrice}}",
+      "scale_recommended_body": "Mantenha todos os {{members}} com todos os recursos do Business por um preço fixo — mais barato que o Business ({{businessPrice}}).",
+      "team_prices_summary": "Para {{members}}: Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "Para {{members}}: Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Teste do Business",
@@ -353,33 +421,32 @@
     },
     "features": {
       "title": "Recursos do Business no seu teste",
-      "description": "Quando o teste terminar, nada será excluído nem desativado — as configurações existentes continuam ativas em modo somente leitura, mas você não poderá adicionar novas.",
+      "description": "Quando o teste terminar, nada será excluído nem desativado — as configurações existentes continuam funcionando e ainda podem ser removidas, mas você não poderá adicionar novas.",
       "private_projects": {
         "name": "Projetos privados",
-        "after": "Continuam privados após o teste. Suas listas de acesso ficam somente leitura."
+        "after": "Continuam privados após o teste. Você pode remover pessoas, mas não adicioná-las."
       },
       "guests": {
         "name": "Convidados",
-        "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Pro ou Business."
-      }
+        "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Business."
+      },
+      "toggle": "O que acontece após o teste?"
     }
   },
   "launch": {
-    "eyebrow": "Multica Pro · Business",
-    "headline": "Pague por membro. Agentes e runtimes ilimitados.",
-    "intro": "O Multica Cloud agora tem três planos: Free, Pro e Business. Agentes, runtimes e as execuções que você inicia são ilimitados em todos os planos.",
-    "trial_title_one": "{{workspace}} pode testar o Business grátis por {{count}} dia",
-    "trial_title_other": "{{workspace}} pode testar o Business grátis por {{count}} dias",
-    "trial_title_without_name_one": "Este espaço de trabalho pode testar o Business grátis por {{count}} dia",
-    "trial_title_without_name_other": "Este espaço de trabalho pode testar o Business grátis por {{count}} dias",
-    "trial_body": "Sem cartão. Projetos privados, acesso por membro e contas de apps da equipe funcionam desde o primeiro dia.",
-    "unchanged_title": "Nada muda hoje",
-    "unchanged_body": "Por enquanto, os limites só são contados, nunca aplicados.",
+    "eyebrow": "Free · Pro · Business",
+    "headline": "Conheça os planos do Multica",
+    "subtitle": "Seu espaço de trabalho está no Free; agentes e runtimes continuam ilimitados.",
+    "trial_title_one": "Teste o Business grátis por {{count}} dia",
+    "trial_title_other": "Teste o Business grátis por {{count}} dias",
+    "trial_body": "Sem cartão. Inclui projetos privados e acesso por membro.",
+    "unchanged_title": "Nenhum limite aplicado ainda",
+    "unchanged_body": "Este espaço de trabalho funciona como antes.",
     "enforced_title": "Os limites do Free se aplicam",
-    "enforced_body": "Ao passar de um limite do Free que está sendo aplicado, não é possível adicionar mais até o espaço de trabalho fazer upgrade.",
-    "discount_title_first_year": "Oferta de lançamento: {{percent}}% de desconto no primeiro ano",
-    "discount_title_yearly": "Oferta de lançamento: {{percent}}% de desconto",
-    "discount_body": "Assine o Pro ou o Business no plano anual antes de {{date}}.",
+    "enforced_body": "Ao passar de um limite, faça upgrade para adicionar mais.",
+    "discount_title_first_year": "{{discount}} no primeiro ano",
+    "discount_title_yearly": "{{discount}}",
+    "discount_body": "Nos planos anuais, antes de {{date}}.",
     "view_plans": "Ver planos",
     "later": "Mais tarde",
     "start": "Testar o Business",
@@ -397,8 +464,33 @@
     "copy_title": "A subtarefa não foi criada: não foi possível copiar os anexos de origem",
     "admin_body": "O armazenamento de anexos está cheio ({{used}} / {{limit}}). Os anexos existentes não foram afetados.",
     "admin_body_no_figures": "O armazenamento de anexos está cheio. Os anexos existentes não foram afetados.",
-    "member_body": "O armazenamento de anexos está cheio. Peça a um administrador para fazer upgrade do plano ou exclua anexos de que você não precisa mais.",
-    "dismiss": "Dispensar"
+    "business_seats": "Cada assento pago acrescenta {{storage}}. Assentos que ninguém usa não são renovados, então esse espaço extra termina na renovação.",
+    "member_body": "O armazenamento de anexos está cheio. Peça mais espaço a um administrador.",
+    "trial_body_one": "Teste o Business grátis por {{count}} dia para ter mais armazenamento, sem cartão.",
+    "trial_body_other": "Teste o Business grátis por {{count}} dias para ter mais armazenamento, sem cartão.",
+    "start_trial_one": "Testar grátis por {{count}} dia",
+    "start_trial_other": "Testar grátis por {{count}} dias",
+    "trial_started_title": "Seu teste do Business começou",
+    "compare": "Você já usa {{used}}. Este envio requer mais {{size}}. Os arquivos existentes serão mantidos.",
+    "fits": "Espaço suficiente",
+    "short": "Faltam {{size}}",
+    "cleaned": "Você liberou {{freed}}. Há {{available}} disponíveis. O arquivo {{filename}} ({{size}}) ainda não foi enviado.",
+    "unverified": "Não foi possível verificar o espaço. Feche a janela e confira o plano.",
+    "after_upgrade": "Espaço após o upgrade",
+    "used": "{{size}} usados",
+    "available": "{{size}} disponíveis",
+    "confirm_fit": "Espaço para {{filename}} ({{size}}) após o upgrade",
+    "insufficient": "Ainda faltam {{size}}. Feche a janela para ver outras opções.",
+    "checkout_note": "Confirme os assentos e o valor final no Stripe antes de pagar. Tente novamente após a ativação do upgrade.",
+    "space_available": "Há espaço suficiente para este arquivo",
+    "trial_started_retry_body": "{{filename}} ainda não foi enviado. Você já pode enviá-lo de novo.",
+    "trial_started_body": "Adicione o arquivo de novo para enviá-lo.",
+    "trial_started_copy_body": "Crie a subtarefa de novo para copiar os anexos.",
+    "retry": "Enviar de novo",
+    "dismiss": "Dispensar",
+    "flat_plan": "Membros ilimitados",
+    "business_seats_or_scale": "Cada assento pago adiciona {{storage}} (assentos sem uso não são renovados), ou mude para o Scale para ter {{scaleStorage}} compartilhados.",
+    "business_seats_or_scale_priced": "Cada assento pago adiciona {{storage}} ({{seatPrice}}), ou mude para o Scale para ter {{scaleStorage}} compartilhados ({{scalePrice}})."
   },
   "autopilot_addon": {
     "title": "Comprar mais execuções de automação",
@@ -421,5 +513,27 @@
     "not_paid_description": "Nada foi cobrado e nenhuma execução foi adicionada.",
     "cancel_title": "Pagamento cancelado",
     "cancel_description": "Nada foi cobrado."
+  },
+  "storage_cleanup": {
+    "action": "Liberar espaço",
+    "title": "Liberar armazenamento de anexos",
+    "description": "Exclua anexos antigos de tarefas concluídas ou fechadas para liberar espaço.",
+    "description_usage": "Você está usando {{used}} de {{limit}}. Exclua anexos antigos de tarefas concluídas ou fechadas para liberar espaço.",
+    "options_label": "Excluir anexos enviados antes de",
+    "option_days": "Há {{days}} dias",
+    "estimate_label": "Espaço a liberar",
+    "attachments_count_one": "{{count}} anexo",
+    "attachments_count_other": "{{count}} anexos",
+    "issues_count_one": "de {{count}} tarefa concluída ou fechada",
+    "issues_count_other": "de {{count}} tarefas concluídas ou fechadas",
+    "empty": "Nada para excluir neste período.",
+    "unavailable": "Não foi possível calcular quanto espaço será liberado.",
+    "kept": "Tarefas em aberto, documentos, avatares e arquivos do chat são mantidos. Anexos excluídos não podem ser recuperados.",
+    "cancel": "Cancelar",
+    "confirm": "Liberar {{size}}",
+    "confirm_fallback": "Liberar espaço",
+    "success": "{{size}} liberados",
+    "partial": "{{size}} liberados. Ainda restam alguns anexos; execute a limpeza de novo para liberar o resto.",
+    "error": "Não foi possível liberar espaço. Tente novamente."
   }
 }

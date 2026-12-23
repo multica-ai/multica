@@ -593,7 +593,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	var activities []wakeupActivity
-	if !existingID.Valid {
+	if !existingID.Valid || enable != nil {
 		actorType, actorID := "member", member
 		if source.Valid {
 			var agentID pgtype.UUID
@@ -601,11 +601,15 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 				actorType, actorID = "agent", agentID
 			}
 		}
-		created, e := recordWakeupActivity(ctx, q, out, wakeupActivityCreated, actorType, actorID, nil)
+		action := wakeupActivityCreated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		act, e := recordWakeupActivity(ctx, q, out, action, actorType, actorID, nil)
 		if e != nil {
 			return out, e
 		}
-		activities = append(activities, created)
+		activities = append(activities, act)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
@@ -708,16 +712,18 @@ const (
 	// the other is drained.
 	wakeupTickInputBudget = wakeupTickBudget / 2
 	wakeupTickMaxRules    = 1500
+	// Bounds one batch's scan-order write (see touchVisited).
+	wakeupTouchTimeout = 500 * time.Millisecond
 	// A pending input the scheduler could act on that is older than this is
 	// logged as a warning. Inputs a run holds are reported separately.
 	wakeupPendingWarnAge = 2 * time.Minute
 )
 
 // tickLimits are a pass's limits; zero fields take the defaults above. Tests
-// shrink them, and beforeDispatch lets a test make a dispatch slow.
+// change them, and beforeDispatch lets a test make a dispatch slow.
 type tickLimits struct {
-	budget, inputBudget time.Duration
-	beforeDispatch      func(db.IssueWakeup)
+	budget, inputBudget, touchTimeout time.Duration
+	beforeDispatch                    func(db.IssueWakeup)
 }
 
 // tick dispatches ready wakeups; nil workspaceIDs means every workspace.
@@ -737,6 +743,9 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	if lim.inputBudget <= 0 {
 		lim.inputBudget = wakeupTickInputBudget
 	}
+	if lim.touchTimeout <= 0 {
+		lim.touchTimeout = wakeupTouchTimeout
+	}
 	start := time.Now()
 	// Receipts are operational evidence, not the run history. Match the existing
 	// event telemetry's seven-day retention; never expire unprocessed inputs.
@@ -750,7 +759,23 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	// claimed holds every rule visited or queued in this pass. Never nil:
 	// "id = ANY(NULL)" is NULL and would exclude every rule.
 	claimed := []pgtype.UUID{}
+	isClaimed := map[pgtype.UUID]bool{}
+	claim := func(rows []db.IssueWakeup) {
+		for _, w := range rows {
+			claimed = append(claimed, w.ID)
+			isClaimed[w.ID] = true
+		}
+	}
+	// visited holds the rules dispatched since the last scan-order write. The
+	// deferred call writes the last batch however the pass ends.
+	var visited []pgtype.UUID
+	defer func() { s.touchVisited(ctx, visited, start, lim.touchTimeout) }()
 	var inputQ, dueQ []db.IssueWakeup
+	// dueList holds the due lane's rules for the whole pass, oldest first. It
+	// is read once, on first use: scanning again for every batch repeated the
+	// whole due scan several times per pass (MUL-11136).
+	var dueList []db.IssueWakeup
+	dueRead := false
 	inputDrained, dueDrained := false, false
 	var inputSpent time.Duration
 	inputs, due := 0, 0
@@ -777,32 +802,40 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			}
 			inputDrained = len(rows) < limit
 			inputQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(rows)
 			room -= len(rows)
 		}
 		if len(dueQ) == 0 && !dueDrained && room > 0 {
+			if !dueRead {
+				// The due scan only nominates rules, so it may lag primary.
+				// Dispatch locks each rule on primary and decides from that
+				// row, as it already must for a rule that changes between the
+				// scan and its turn in the pass: one already advanced is no
+				// longer due and does not fire again. A rule created, changed
+				// or newly due after the scan waits for the next pass, so it is
+				// late by the replication lag or by at most one pass.
+				rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
+					func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
+						return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, RowLimit: wakeupTickMaxRules})
+					})
+				if err != nil {
+					return errors.Join(append(errs, err)...)
+				}
+				dueList, dueRead = rows, true
+			}
+			// Rules leave the list a batch at a time, as when each batch was
+			// its own scan: until its batch comes up, a due rule that also has
+			// inputs can still be taken by the input lane, and is then skipped
+			// here. A full list that runs out has filled the rule cap.
 			limit := min(wakeupTickBatch-len(inputQ), room)
-			// The due scan only nominates rules, so it may lag primary.
-			// Dispatch locks each rule on primary and decides from that row,
-			// as it already must for a rule that changes between the scan and
-			// its turn in the batch: one already advanced is no longer due and
-			// does not fire again. A rule created or changed after the
-			// replica's position waits for a pass that reads it, so it is late
-			// by the replication lag.
-			rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
-				func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
-					return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, SkipIds: claimed, RowLimit: int32(limit)})
-				})
-			if err != nil {
-				return errors.Join(append(errs, err)...)
+			for len(dueQ) < limit && len(dueList) > 0 {
+				if w := dueList[0]; !isClaimed[w.ID] {
+					dueQ = append(dueQ, w)
+				}
+				dueList = dueList[1:]
 			}
-			dueDrained = len(rows) < limit
-			dueQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(dueQ)
+			dueDrained = len(dueList) == 0
 		}
 		// Due work is left while the lane has queued rules or can still fetch.
 		dueLeft := len(dueQ) > 0 || (!dueDrained && wakeupTickMaxRules > len(claimed))
@@ -827,6 +860,10 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			lim.beforeDispatch(w)
 		}
 		errs = append(errs, s.dispatchFromTick(ctx, w)...)
+		if visited = append(visited, w.ID); len(visited) >= wakeupTickBatch {
+			s.touchVisited(ctx, visited, start, lim.touchTimeout)
+			visited = visited[:0]
+		}
 		if fromInput {
 			inputs++
 			inputSpent += time.Since(began)
@@ -861,18 +898,27 @@ func (s *IssueWakeupService) dispatchFromTick(ctx context.Context, w db.IssueWak
 		_ = s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}})
 		cancel()
 	}
-	// Move the rule to the back of its lane so one noisy issue cannot
-	// monopolize the batches. Only scan order depends on this write: dispatch
-	// already committed the rule's outcome, and an unfinished rule stays a
-	// candidate either way. A pass now visits many more rules than one batch,
-	// so under load this bounded write can time out without anything being
-	// wrong; that is logged, not reported as a failed pass.
-	outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	if touchErr := s.Tasks.Queries.TouchWakeupDispatch(outcomeCtx, w.ID); touchErr != nil && ctx.Err() == nil {
-		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "wakeup_id", util.UUIDToString(w.ID), "error", touchErr)
-	}
-	cancel()
 	return errs
+}
+
+// touchVisited moves the rules a pass visited to the back of their lanes so
+// one noisy issue cannot monopolize the batches. Dispatch usually did that
+// with the rule's outcome, so this writes only the rules it left untouched
+// since passStart, a batch per statement instead of a commit per rule
+// (MUL-11907). A rule is visited once per pass, so only the next pass reads
+// this order. Nothing else depends on the write: every outcome is already
+// committed, and an unfinished rule stays a candidate either way. Under load
+// it can time out without anything being wrong; that is logged, not reported
+// as a failed pass. It outlives a cancelled pass so that one keeps its order.
+func (s *IssueWakeupService) touchVisited(ctx context.Context, ids []pgtype.UUID, passStart time.Time, timeout time.Duration) {
+	if len(ids) == 0 {
+		return
+	}
+	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := s.Tasks.Queries.TouchWakeupDispatches(touchCtx, db.TouchWakeupDispatchesParams{Ids: ids, PassStartedAt: pgtype.Timestamptz{Time: passStart, Valid: true}}); err != nil {
+		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "rules", len(ids), "error", err)
+	}
 }
 
 // logTick reports one global pass: how many rules each lane visited, how long
@@ -1483,6 +1529,7 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if out.SystemRule.Valid || (out.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
 		return db.IssueWakeup{}, ErrWakeupForbidden
 	}
+	wasEnabled := out.Enabled
 	_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1", id)
 	if err != nil {
 		return out, err
@@ -1498,9 +1545,17 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if err != nil {
 		return out, err
 	}
+	var disabledAct wakeupActivity
+	if wasEnabled {
+		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, "member", member, nil)
+		if err != nil {
+			return out, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
+	s.publishWakeupActivities(disabledAct)
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}

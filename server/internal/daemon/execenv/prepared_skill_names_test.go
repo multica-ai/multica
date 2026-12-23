@@ -86,7 +86,7 @@ func TestPreparationHelperReturnsAllocatedSkillNames(t *testing.T) {
 			}
 			for _, kind := range []TaskContextForEnv{
 				{IssueID: task.IssueID}, {ChatSessionID: "chat"},
-				{AutopilotRunID: "autopilot"}, {QuickCreatePrompt: "create"},
+				{AutopilotRunID: "autopilot"},
 			} {
 				kind.AgentSkills = prepared.AgentSkills
 				brief := buildMetaSkillContent(params.Provider, kind)

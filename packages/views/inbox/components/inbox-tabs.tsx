@@ -1,11 +1,12 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { animate, motion, useMotionValue, type AnimationPlaybackControls, type MotionValue } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { AlarmClock, Archive, Inbox } from "@multica/ui/icons";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT, UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import type { InboxTab } from "./inbox-view";
@@ -38,6 +39,7 @@ export function InboxTabs({
   snoozed,
   expanded,
   size = "section",
+  inboxLabel,
   className,
 }: {
   tab: InboxTab;
@@ -51,10 +53,13 @@ export function InboxTabs({
   expanded?: boolean;
   /** `section` for the Work panel's header, `page` for a page header. */
   size?: "section" | "page";
+  /** Optional override for the primary Inbox tab label (e.g. "Needs me" in Multica 1.0). */
+  inboxLabel?: string;
   className?: string;
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
+  const pageIndicatorId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const section = size === "section";
   // The tab folding back into its icon keeps shrinking with the others until
@@ -62,7 +67,7 @@ export function InboxTabs({
   const [folding, setFolding] = useState<InboxTab | null>(null);
   const highlight = useTabSwitchMotion(listRef, tab, section, reduceMotion ? 0 : UI_MOTION_DURATION.standard, setFolding);
   const labels: Record<InboxTab, string> = {
-    inbox: t(($) => $.page.title),
+    inbox: inboxLabel ?? t(($) => $.page.title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   };
@@ -110,15 +115,23 @@ export function InboxTabs({
             onPointerEnter={onPrefetch && !active ? () => onPrefetch(id) : undefined}
             onFocus={onPrefetch && !active ? () => onPrefetch(id) : undefined}
             className={cn(
-              "flex items-center rounded-md outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-              section ? "relative h-5 px-1" : "h-7 gap-1 px-2",
+              "relative flex items-center rounded-md outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+              section ? "h-5 px-1" : "h-7 gap-1 px-2",
               // The open tab gives up width before the icons do; a label
               // still too long for the panel (Spanish, French) truncates.
               active || id === folding ? "min-w-0" : "shrink-0",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-              active && !section && "bg-surface-selected",
             )}
           >
+            {!section && active && (
+              <motion.span
+                layoutId={pageIndicatorId}
+                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                aria-hidden="true"
+                data-slot="inbox-tab-indicator"
+                className="pointer-events-none absolute inset-0 rounded-md bg-surface-selected"
+              />
+            )}
             {section ? (
               // A closed tab's name is folded to nothing rather than hidden,
               // so it still names the tab; a switch animates both parts.
@@ -134,8 +147,10 @@ export function InboxTabs({
               </>
             ) : (
               <>
-                <span className="truncate">{labels[id]}</span>
-                {count > 0 && <span className={countClass}>{count}</span>}
+                <span className="relative z-10 truncate">{labels[id]}</span>
+                {count > 0 && (
+                  <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className={cn("relative z-10", countClass)} />
+                )}
               </>
             )}
           </button>

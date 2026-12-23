@@ -19,7 +19,7 @@ Um trabalho que cabe em uma única tarefa não precisa de projeto. Projetos faze
 | **Prioridade** | `urgent` (Urgente), `high` (Alta), `medium` (Média), `low` (Baixa) ou `none` (Nenhuma). |
 | **Líder** | Um membro ou um agente — quem coordena o projeto. |
 | **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
-| **Datas de início e entrega** | Período planejado do projeto. |
+| **Datas de início e entrega** | Período planejado do projeto. Na web e no Desktop, escolha o dia no calendário ou digite `in 2 weeks` acima dele, confira a prévia e pressione `Enter`. |
 | **Tarefas e progresso** | O trabalho contido no projeto e quanto dele já foi concluído. |
 | **Recursos** | Repositórios do GitHub vinculados ou diretórios locais em computadores específicos. |
 | **Fluxo de trabalho** | As etapas que as tarefas seguem e quem assume em cada etapa. |
@@ -40,7 +40,7 @@ Abrir um projeto exibe três abas:
 
 A última aba aberta é lembrada por projeto neste dispositivo; projetos ainda sem tarefas abrem em **Visão geral**.
 
-A barra lateral direita fica disponível em todas as abas: **Propriedades**, **Progresso** (contagem de concluídas em relação às tarefas no escopo, barra segmentada de concluídas e em andamento, gráfico de progresso semanal e previsão de conclusão baseada no ritmo das últimas 4 semanas assim que houver histórico suficiente), **Detalhamento** (alterne entre **Responsável** e **Etiqueta**; selecionar uma linha abre **Tarefas** filtrada por aquele recorte) e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**.
+A barra lateral direita fica disponível em todas as abas: **Propriedades** e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**. Para filtrar por responsável ou etiqueta, use diretamente os filtros da aba **Tarefas**.
 
 ## Projetos e tarefas
 
@@ -52,7 +52,7 @@ O progresso do projeto é calculado automaticamente a partir das tarefas vincula
 progress = issues in the done category ÷ (all issues in the project − issues in the closed category)
 ```
 
-Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total; o projeto exibe quantas foram canceladas ao lado do progresso. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Um projeto sem tarefas no escopo mostra 0%.
+Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Quando um projeto não tem tarefas no escopo, a lista de projetos omite o progresso.
 
 O status do projeto e o status das tarefas são independentes: concluir todas as tarefas não altera o projeto para `completed`, e mudar o status do projeto não altera suas tarefas em lote.
 
@@ -82,6 +82,10 @@ O líder pode ser um membro ou um agente; um membro que seja líder também pode
 ## Projetos privados [#private-projects]
 
 O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
+
+<Callout type="info">
+**Multica Cloud**: projetos privados exigem o plano Business ou Scale. Sem um deles, os projetos privados existentes continuam funcionando e você pode remover membros ou mudar o acesso desses projetos para **Todo o espaço de trabalho**, mas não pode tornar um projeto privado nem adicionar membros à lista dele. Veja [Planos e faturamento](/billing#business-features).
+</Callout>
 
 ### Quem pode ver um projeto privado
 
@@ -124,13 +128,13 @@ Clique em **Entrar** e confirme para se adicionar à lista de membros. Você pas
 
 ## Pastas [#folders]
 
-Pastas agrupam projetos relacionados — como tudo o que pertence a um lançamento ou a uma equipe — para manter enxuta a seção Projetos na barra lateral. Proprietários, administradores e membros compartilham as mesmas pastas e podem criar, renomear ou excluir uma pasta e mover projetos para dentro e para fora dela. Um projeto fica em no máximo uma pasta, e pastas não podem ser aninhadas. Uma pasta apenas organiza projetos; ela não muda quem pode vê-los.
+Pastas agrupam projetos relacionados — como tudo o que pertence a um lançamento ou a uma equipe — para manter enxuta a seção Projetos na barra lateral. Proprietários, administradores e membros compartilham as mesmas pastas e podem criar, renomear ou excluir uma pasta e mover projetos para dentro e para fora dela. Um projeto fica em no máximo uma pasta, e uma pasta pode conter subpastas em quantos níveis forem necessários. Uma pasta apenas organiza projetos; ela não muda quem pode vê-los.
 
-- **Criar uma pasta**: clique em **+** na seção Projetos da barra lateral e escolha **Nova pasta**, ou escolha **Mover para pasta → Nova pasta…** no menu de um projeto para criar a pasta já com aquele projeto dentro.
-- **Mover um projeto**: escolha **Mover para pasta** no menu do projeto, ou arraste o projeto para cima de uma pasta na barra lateral, ou para fora dela. Ao criar um projeto, escolha a pasta dele na caixa de criação; o botão **+** na linha de uma pasta cria um projeto dentro dela.
-- **Renomear ou excluir uma pasta**: clique com o botão direito sobre ela na barra lateral. Excluir uma pasta devolve seus projetos ao nível principal; nada mais muda.
+- **Criar uma pasta**: clique em **+** na seção Projetos da barra lateral e escolha **Nova pasta**, ou escolha **Mover para pasta → Nova pasta…** no menu de um projeto para criar a pasta já com aquele projeto dentro. Para criar uma subpasta, clique em **+** na linha de uma pasta, ou clique com o botão direito na pasta, e escolha **Nova subpasta**.
+- **Mover um projeto**: escolha **Mover para pasta** no menu do projeto, ou arraste o projeto para cima de uma pasta na barra lateral, ou para fora dela. Ao criar um projeto, escolha a pasta dele na caixa de criação; o botão **+** na linha de uma pasta, seguido de **Novo projeto**, cria um projeto dentro dela.
+- **Renomear, mover ou excluir uma pasta**: clique com o botão direito sobre ela na barra lateral. **Mover para pasta** coloca a pasta, com tudo o que ela contém, dentro de outra pasta ou de volta no nível principal. Excluir uma pasta faz seus projetos e subpastas subirem um nível; nada mais muda.
 
-Quais pastas estão abertas na sua barra lateral e a ordem de pastas e projetos são preferências pessoais e não afetam outros membros. Os filtros da seção Projetos se aplicam dentro das pastas: uma pasta cujos projetos foram todos filtrados fica oculta, enquanto uma pasta vazia continua visível para você preenchê-la. Em **Todos os projetos**, agrupe por **Pasta** para ver juntos os projetos de cada pasta; no quadro, arrastar um projeto para outra coluna move o projeto para aquela pasta.
+Quais pastas estão abertas na sua barra lateral e a ordem de pastas e projetos são preferências pessoais e não afetam outros membros. Os filtros da seção Projetos se aplicam dentro das pastas: uma pasta cujos projetos foram todos filtrados fica oculta, enquanto uma pasta vazia continua visível para você preenchê-la. Em **Todos os projetos**, agrupe por **Pasta** para ver juntos os projetos de cada pasta, com as subpastas identificadas pelo caminho completo; no quadro, arrastar um projeto para outra coluna move o projeto para aquela pasta.
 
 ## Fixar na barra lateral
 

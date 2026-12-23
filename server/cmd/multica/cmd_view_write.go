@@ -40,6 +40,7 @@ var (
 	viewVisibilities      = []string{"private", "workspace"}
 	viewModes             = []string{"board", "list", "table", "gantt", "swimlane"}
 	viewGroupings         = []string{"status", "assignee", "project"}
+	viewListGroupings     = []string{"status", "none"}
 	viewTableGroupings    = []string{"none", "status", "assignee", "project"}
 	viewSwimlaneGroupings = []string{"parent", "project", "assignee"}
 	viewGanttZooms        = []string{"day", "week", "month"}
@@ -74,7 +75,7 @@ var viewFlatFilterFlags = []string{
 var viewFilterFlags = append(slices.Clone(viewFlatFilterFlags), "agent-running", "agent-idle", "unread", "created", "updated")
 
 var viewDisplayFlags = []string{
-	"view-mode", "grouping", "table-grouping", "swimlane-grouping", "gantt-zoom",
+	"view-mode", "grouping", "list-grouping", "table-grouping", "swimlane-grouping", "gantt-zoom",
 	"sort", "direction", "show-sub-issues",
 }
 
@@ -198,6 +199,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 
 	f.String("view-mode", "", "Layout: "+strings.Join(viewModes, ", "))
 	f.String("grouping", "", "Board columns: status, assignee, project, or property:<name> for a select property")
+	f.String("list-grouping", "", "List groups: status, none")
 	f.String("table-grouping", "", "Table groups: none, status, assignee, project, or property:<name> for a select or checkbox property")
 	f.String("swimlane-grouping", "", "Swimlanes: "+strings.Join(viewSwimlaneGroupings, ", "))
 	f.String("gantt-zoom", "", "Gantt zoom: "+strings.Join(viewGanttZooms, ", "))
@@ -711,6 +713,7 @@ func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {
 	}{
 		{"view-mode", "viewMode", viewModes, nil},
 		{"grouping", "grouping", viewGroupings, []string{"select"}},
+		{"list-grouping", "listGrouping", viewListGroupings, nil},
 		{"table-grouping", "tableGrouping", viewTableGroupings, []string{"select", "checkbox"}},
 		{"swimlane-grouping", "swimlaneGrouping", viewSwimlaneGroupings, nil},
 		{"gantt-zoom", "ganttZoom", viewGanttZooms, nil},
@@ -775,13 +778,23 @@ func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {
 
 	// Manual order is one shared position sequence per status column, so the
 	// client only honours it under status grouping.
-	if anyFlagChanged(cmd, []string{"sort", "grouping"}) {
+	if anyFlagChanged(cmd, []string{"sort", "grouping", "list-grouping", "view-mode"}) {
 		grouping, ok := display["grouping"].(string)
 		if !ok {
 			grouping = "status"
 		}
-		if sortBy, _ := display["sortBy"].(string); sortBy == "position" && grouping != "status" {
-			return fmt.Errorf("--sort position (manual order) needs status grouping, but the view groups by %s", grouping)
+		viewMode, _ := display["viewMode"].(string)
+		listGrouping, ok := display["listGrouping"].(string)
+		if !ok {
+			listGrouping = "status"
+		}
+		if sortBy, _ := display["sortBy"].(string); sortBy == "position" {
+			if grouping != "status" {
+				return fmt.Errorf("--sort position (manual order) needs status grouping, but the view groups by %s", grouping)
+			}
+			if viewMode == "list" && listGrouping != "status" {
+				return fmt.Errorf("--sort position (manual order) needs status grouping, but the list view uses %s grouping", listGrouping)
+			}
 		}
 	}
 	return nil

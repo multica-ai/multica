@@ -14,7 +14,7 @@ import { PanelResizeHandle } from "./panel-resize-handle";
 import { AutopilotsPanel } from "./panels/autopilots-panel";
 import { GuestWorkPanel } from "./panels/guest-work-panel";
 import { ChatPeek } from "./panels/list-space-peeks";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS } from "./rail-styles";
+import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
 import { TeamPanel } from "./panels/team-panel";
 import { KeptRowsRelease, WorkPanel } from "./panels/work-panel";
 
@@ -66,6 +66,7 @@ function SpacePanelPeek({
   return (
     <motion.aside
       data-slot="space-panel-peek"
+      inert={!isPresent}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       initial={reduceMotion ? false : { opacity: 0, x: -8 }}
@@ -131,6 +132,7 @@ export function SpacePanel() {
           inert={!open}
           className={cn(
             "relative hidden shrink-0 justify-end overflow-hidden md:flex",
+            PANEL_SURFACE_CLASS,
             NAV_COLUMN_MOTION_CLASS,
             open ? "w-(--sidebar-width)" : "w-0",
           )}

@@ -369,6 +369,26 @@ describe("filterIssues", () => {
     expect(result).toHaveLength(4);
   });
 
+  // --- Assignee type filter ---
+  it("filters by assigneeTypeFilter (members vs agents including squads)", () => {
+    const typedIssues = [
+      makeIssue({ id: "m1", assignee_type: "member", assignee_id: "u1" }),
+      makeIssue({ id: "a1", assignee_type: "agent", assignee_id: "ag1" }),
+      makeIssue({ id: "s1", assignee_type: "squad", assignee_id: "sq1" }),
+      makeIssue({ id: "u0", assignee_type: null, assignee_id: null }),
+    ];
+
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "members" }).map((i) => i.id),
+    ).toEqual(["m1"]);
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "agents" }).map((i) => i.id),
+    ).toEqual(["a1", "s1"]);
+    expect(
+      filterIssues(typedIssues, { ...NO_FILTER, assigneeTypeFilter: "all" }).map((i) => i.id),
+    ).toEqual(["m1", "a1", "s1", "u0"]);
+  });
+
   it("applies workingOnly from activity context without treating queued issues as working", () => {
     const result = applyIssueFilters(
       issues,
@@ -730,9 +750,10 @@ describe("relation filters", () => {
     expect(ids({ relationFilters: ["created"], negatedFilters: ["relation"] })).toEqual(["2", "3"]);
   });
 
-  it("keeps finished issues out of the blocked filter", () => {
+  it("includes waiting backlog issues but excludes finished issues from the blocked filter", () => {
     const blocked = [
       makeIssue({ id: "waiting", status: "todo", blocked_count: 1 }),
+      makeIssue({ id: "backlog", status: "backlog", blocked_count: 1 }),
       makeIssue({ id: "done", status: "done", blocked_count: 1 }),
       makeIssue({ id: "cancelled", status: "cancelled", blocked_count: 2 }),
       makeIssue({ id: "custom-done", status: "shipped", status_category: "done", blocked_count: 1 }),
@@ -740,7 +761,7 @@ describe("relation filters", () => {
     ];
     expect(
       filterIssues(blocked, { ...NO_FILTER, relationContext, relationFilters: ["blocked"] }).map((i) => i.id),
-    ).toEqual(["waiting"]);
+    ).toEqual(["waiting", "backlog"]);
   });
 
   it("is a no-op until the viewer is known", () => {

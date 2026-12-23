@@ -36,7 +36,7 @@ func TestBuildPromptDocCommentNamesDiscussionAndReplyCommand(t *testing.T) {
 	// Rules that hold for every turn live once in the brief
 	// (writeWorkflowDocComment, Output); the per-turn prompt carries only what
 	// changes per turn.
-	for _, stable := range []string{"doc's history", "left to people", "progress updates"} {
+	for _, stable := range []string{"doc's history", "left to people", "progress updates", "multica doc edit", "multica doc update"} {
 		if strings.Contains(prompt, stable) {
 			t.Fatalf("doc prompt repeats the brief's stable rule %q:\n%s", stable, prompt)
 		}
@@ -45,5 +45,15 @@ func TestBuildPromptDocCommentNamesDiscussionAndReplyCommand(t *testing.T) {
 	task.DocCommentContent = ""
 	if prompt := BuildPrompt(task, "claude"); !strings.Contains(prompt, "has been deleted") {
 		t.Fatalf("prompt for a deleted trigger should say so:\n%s", prompt)
+	}
+
+	task.DocThreadQuote = ""
+	task.DocCommentContent = "Expand section 3 with pricing tiers."
+	docLevelPrompt := BuildPrompt(task, "claude")
+	if !strings.Contains(docLevelPrompt, "document-level discussion") {
+		t.Fatalf("prompt for a document-level discussion should state its scope:\n%s", docLevelPrompt)
+	}
+	if strings.Contains(docLevelPrompt, "about this text in the doc") {
+		t.Fatalf("document-level prompt must not claim a text anchor:\n%s", docLevelPrompt)
 	}
 }

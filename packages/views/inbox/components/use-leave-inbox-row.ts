@@ -1,19 +1,19 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { undoArchiveInboxBatch, useArchiveInbox, useUnarchiveInbox } from "@multica/core/inbox/mutations";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
-import { inboxKeys } from "@multica/core/inbox/queries";
+import { deduplicateInboxItems, inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { getInboxDisplayTitle, inboxRowHref } from "./inbox-display";
-import { toastInboxUndo } from "./inbox-undo-toast";
+import { beginInboxUndoAction, isLatestInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
 
 /** Short label for the Inbox Zero undo line: issue identifier when present, else title. */
 export function clearedLabelForItem(item: InboxItem): string {
@@ -67,22 +67,222 @@ export function useLeaveInboxRow() {
 const errorMessage = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : fallback;
 
+const inFlightInboxUndos = new Set<string>();
+
+/**
+ * Deduplicate concurrent Undo executions for the same notification across the
+ * transient toast and the Inbox Zero inline button so double-clicks or a second
+ * `Z` press while an undo is in flight never fires duplicate API calls.
+ */
+export function runInboxUndoOnce(token: string, work: () => Promise<void>): Promise<void> {
+  if (inFlightInboxUndos.has(token)) return Promise.resolve();
+  inFlightInboxUndos.add(token);
+  return work().finally(() => {
+    inFlightInboxUndos.delete(token);
+  });
+}
+
+function hasLiveInboxRow(qc: QueryClient, wsId: string, key: string): boolean {
+  const items = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+  if (!items) return false;
+  return deduplicateInboxItems(items).some((item) => inboxRowKey(item) === key);
+}
+
+function waitForInboxQueryToSettle(
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  startDataUpdates: number,
+  startErrorUpdates: number,
+): Promise<"updated" | "errored" | "idle"> {
+  const check = (): "updated" | "errored" | "idle" | null => {
+    const query = qc.getQueryCache().find({ queryKey, exact: true });
+    if (!query) return "idle";
+    if (query.state.fetchStatus === "fetching") return null;
+    if (query.state.dataUpdateCount > startDataUpdates) return "updated";
+    if (query.state.errorUpdateCount > startErrorUpdates) return "errored";
+    return "idle";
+  };
+
+  const immediate = check();
+  if (immediate !== null) return Promise.resolve(immediate);
+
+  return new Promise((resolve) => {
+    const unsubscribe = qc.getQueryCache().subscribe(() => {
+      const result = check();
+      if (result === null) return;
+      unsubscribe();
+      resolve(result);
+    });
+    const afterSub = check();
+    if (afterSub !== null) {
+      unsubscribe();
+      resolve(afterSub);
+    }
+  });
+}
+
+/**
+ * Wait for the live Inbox list cache to reflect a server-side restore before
+ * navigating back to the restored row: `InboxPage` drops or redirects a
+ * `?issue=` selection it cannot find in the list cache.
+ *
+ * Handles both:
+ * 1. An in-flight refresh cancelled and replaced by a concurrent
+ *    `onInboxListsInvalidate` (such as the undo's own `inbox:unarchived` WS
+ *    event), where the initial `invalidateQueries` promise resolves early while
+ *    the replacement fetch is still in flight;
+ * 2. Leaving `/inbox` while disabled (`enabled: false`) observers stay mounted,
+ *    where `getObserversCount() > 0` yet `isActive()` is false so `invalidateQueries`
+ *    and `refetchQueries` both skip the query as disabled (`fetchQuery` fetches it).
+ *
+ * Returns `true` only when it is safe to navigate back (the refreshed live list
+ * actually contains `targetKey`, or an isolated test cache has no `queryFn`).
+ */
+export async function refreshInboxListForReturn(
+  qc: QueryClient,
+  wsId: string,
+  targetKey?: string | null,
+): Promise<boolean> {
+  const queryKey = inboxKeys.list(wsId);
+  const existing = qc.getQueryCache().find({ queryKey, exact: true });
+  if (!existing?.options.queryFn) {
+    await qc.cancelQueries({ queryKey });
+    await qc.invalidateQueries({ queryKey });
+    return true;
+  }
+
+  await qc.cancelQueries({ queryKey });
+  const afterCancel = qc.getQueryCache().find({ queryKey, exact: true });
+  const startDataUpdates = afterCancel?.state.dataUpdateCount ?? existing.state.dataUpdateCount;
+  const startErrorUpdates = afterCancel?.state.errorUpdateCount ?? existing.state.errorUpdateCount;
+
+  const triggerRefresh = async (cancelFirst: boolean) => {
+    if (cancelFirst) await qc.cancelQueries({ queryKey });
+    const current = qc.getQueryCache().find({ queryKey, exact: true });
+    if (current && !current.isActive()) {
+      try {
+        await qc.fetchQuery({ ...inboxListOptions(wsId), staleTime: 0 });
+      } catch {
+        // A concurrent `cancelQueries` rejects `fetchQuery` with CancelledError
+        // without incrementing `errorUpdateCount`; real failures increment it
+        // and are handled by `waitForInboxQueryToSettle` below.
+      }
+      return;
+    }
+    await qc.invalidateQueries({ queryKey });
+  };
+
+  await triggerRefresh(false);
+
+  const MAX_RETRIES = 3;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    let outcome = await waitForInboxQueryToSettle(qc, queryKey, startDataUpdates, startErrorUpdates);
+    if (outcome === "idle") {
+      // `onInboxListsInvalidate` awaits `cancelQueries` before calling
+      // `invalidateQueries`, leaving a brief microtask gap before the
+      // replacement fetch begins.
+      await Promise.resolve();
+      await Promise.resolve();
+      outcome = await waitForInboxQueryToSettle(qc, queryKey, startDataUpdates, startErrorUpdates);
+    }
+    if (outcome === "updated") {
+      return targetKey ? hasLiveInboxRow(qc, wsId, targetKey) : true;
+    }
+    if (outcome === "errored") {
+      return false;
+    }
+    if (attempt < MAX_RETRIES) {
+      await triggerRefresh(true);
+    }
+  }
+  return targetKey ? hasLiveInboxRow(qc, wsId, targetKey) : false;
+}
+
+export interface InboxUndoReturnTarget {
+  /** Row key (`issue_id ?? id`) of the notification being restored. */
+  key: string | null;
+  /** Route to re-open/focus when the undone action had left this open row. */
+  returnHref?: string;
+  /** Navigation `push` captured before the caller unmounted. */
+  push?: (path: string) => void;
+  /**
+   * Undo turn claimed via `beginInboxUndoAction()`. When provided, skips
+   * navigating back if the user started a newer Inbox action while this undo
+   * was still in flight.
+   */
+  turn?: number;
+  /** Refresh `inboxKeys.list(wsId)` before navigating back (default true). */
+  refreshList?: boolean;
+  /** Clear `lastCleared` when `kind === "batch_archived"` instead of matching `key`. */
+  clearBatchCleared?: boolean;
+}
+
+/**
+ * Finish an Inbox undo after the server restore succeeds:
+ * 1. Wait for the live Inbox list cache to contain the restored row (when
+ *    navigating back);
+ * 2. Return the row and clear matching `lastCleared` state in the selection store;
+ * 3. Record the `"prev"` directional transition and navigate back to `returnHref`
+ *    so the restored notification is focused again.
+ */
+export async function completeInboxUndoReturn(
+  qc: QueryClient,
+  wsId: string,
+  {
+    key,
+    returnHref,
+    push,
+    turn,
+    refreshList = true,
+    clearBatchCleared = false,
+  }: InboxUndoReturnTarget,
+): Promise<void> {
+  const shouldNavigate = Boolean(returnHref && push && (turn === undefined || isLatestInboxUndoAction(turn)));
+  let canNavigate = shouldNavigate;
+  if (refreshList && shouldNavigate) {
+    try {
+      canNavigate = await refreshInboxListForReturn(qc, wsId, key);
+    } catch {
+      canNavigate = false;
+    }
+  }
+  const store = useInboxSelectionStore.getState();
+  if (key) store.returnRow(wsId, key);
+  if (clearBatchCleared) {
+    if (store.lastClearedByWorkspace[wsId]?.kind === "batch_archived") {
+      store.clearLastCleared(wsId);
+    }
+  } else if (key) {
+    store.clearLastCleared(wsId, key);
+  }
+  if (canNavigate && returnHref && push && (turn === undefined || isLatestInboxUndoAction(turn))) {
+    if (key) store.recordTransition(wsId, key, "prev");
+    push(returnHref);
+  }
+}
+
 /**
  * Archive a notification and confirm it with a toast that can undo it, the
  * same on every surface. `key` is its row's, which the archive may have left
  * (`useLeaveInboxRow`): undoing or failing returns it, so a row the user
- * stayed on can be kept in place again. The toasts follow the request's
- * promise rather than per-call mutation callbacks, which React Query drops
- * once the calling component unmounts, as it does when archiving opens the
- * next issue.
+ * stayed on can be kept in place again, and undoing an open row refocuses it
+ * once it is back in the Inbox list. The toasts follow the request's promise
+ * rather than per-call mutation callbacks, which React Query drops once the
+ * calling component unmounts, as it does when archiving opens the next issue.
  */
 export function useArchiveInboxWithUndo() {
   const { t } = useT("inbox");
+  const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const { push } = useNavigation();
+  const pushRef = useRef(push);
+  pushRef.current = push;
   const { mutateAsync: archiveAsync } = useArchiveInbox();
   const restore = useRestoreInbox();
   return useCallback(
-    (id: string, key: string) => {
+    (id: string, key: string, options?: { returnHref?: string }) => {
+      const turn = beginInboxUndoAction();
+      const returnHref = options?.returnHref;
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
         store.returnRow(wsId, key);
@@ -92,9 +292,18 @@ export function useArchiveInboxWithUndo() {
         () =>
           toastInboxUndo(t(($) => $.toasts.archived), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
-              returnRow();
-              void restore(id, { quiet: true });
+              void runInboxUndoOnce(`${wsId}:archived:${id}`, async () => {
+                const restored = await restore(id, { quiet: true });
+                if (!restored) return;
+                await completeInboxUndoReturn(qc, wsId, {
+                  key,
+                  returnHref,
+                  push: pushRef.current,
+                  turn,
+                });
+              });
             },
           }),
         (err: unknown) => {
@@ -103,7 +312,7 @@ export function useArchiveInboxWithUndo() {
         },
       );
     },
-    [wsId, archiveAsync, restore, t],
+    [qc, wsId, archiveAsync, restore, t],
   );
 }
 
@@ -112,20 +321,26 @@ export function useArchiveInboxWithUndo() {
  * names the notifications the batch takes, read from the Inbox as it is when
  * the batch starts, since the server reports only how many it took. `openKey`
  * is the open row's, which the batch may have left; undoing or failing
- * returns it.
+ * returns it, and undoing refocuses it when `returnHref` was provided.
  */
 export function useArchiveInboxBatchWithUndo() {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
+  const { push } = useNavigation();
+  const pushRef = useRef(push);
+  pushRef.current = push;
   return useCallback(
     (
       archive: () => Promise<{ count: number }>,
       archives: (item: InboxItem) => boolean,
       failed: string,
       openKey: string | null,
+      options?: { returnHref?: string },
     ) => {
+      const turn = beginInboxUndoAction();
       const takenIds = collectBatchArchiveIds(qc, wsId, archives);
+      const returnHref = openKey ? options?.returnHref : undefined;
       const returnRow = () => {
         const store = useInboxSelectionStore.getState();
         if (openKey) store.returnRow(wsId, openKey);
@@ -138,11 +353,23 @@ export function useArchiveInboxBatchWithUndo() {
           if (count === 0) return;
           toastInboxUndo(t(($) => $.toasts.archived_many, { count }), {
             label: t(($) => $.toasts.undo),
+            turn,
             undo: () => {
-              returnRow();
-              undoArchiveInboxBatch(qc, wsId, takenIds).catch((err: unknown) =>
-                toast.error(errorMessage(err, t(($) => $.errors.unarchive_failed))),
-              );
+              void runInboxUndoOnce(`${wsId}:batch_archived:${takenIds.join(",")}`, async () => {
+                try {
+                  await undoArchiveInboxBatch(qc, wsId, takenIds);
+                } catch (err: unknown) {
+                  toast.error(errorMessage(err, t(($) => $.errors.unarchive_failed)));
+                  return;
+                }
+                await completeInboxUndoReturn(qc, wsId, {
+                  key: openKey,
+                  returnHref,
+                  push: pushRef.current,
+                  turn,
+                  clearBatchCleared: true,
+                });
+              });
             },
           });
         },

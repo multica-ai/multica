@@ -55,6 +55,12 @@ export interface GitHubInstallation {
    * Optional because older backends and minimum-visibility deployments may
    * omit it; the UI renders the "connected by" line only when present. */
   connected_by?: string;
+  /** Canonical GitHub App permission names missing or below the recommended
+   * level for the workspace's active Git identity mode. Omitted when complete. */
+  missing_permissions?: string[];
+  /** Direct GitHub settings URL to review/approve missing permissions.
+   * Admin-only and omitted when `missing_permissions` is empty. */
+  permissions_url?: string;
 }
 
 /** Why a PR is on an issue: linked by hand, or matched in its title / branch.
@@ -89,10 +95,23 @@ export interface PRAutoComplete {
   target_status?: string;
 }
 
+/** Why PRs cannot link to the workspace's issues: no GitHub App or Git host
+ * is connected, or GitHub auto-linking is off in workspace settings. Unknown
+ * future reasons are kept as strings. */
+export type PRAutoLinkReason = "no_integration" | "disabled" | "local_gh_only" | (string & {});
+
+export interface PRAutoLink {
+  active: boolean;
+  /** Set only when `active` is false. */
+  reason?: PRAutoLinkReason;
+}
+
 export interface IssuePullRequestsResponse {
   pull_requests: GitHubPullRequest[];
   /** Absent on older backends. */
   auto_complete: PRAutoComplete | null;
+  /** Absent on older backends. */
+  auto_link?: PRAutoLink | null;
 }
 
 export interface GitHubPullRequest {

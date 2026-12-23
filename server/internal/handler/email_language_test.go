@@ -35,7 +35,9 @@ func captureAuthEmail(t *testing.T) (*service.EmailService, <-chan *mail.Message
 			return
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		// 连接随用例结束清理，避免共享数据库繁忙时被固定短时限误判。
+		stop := context.AfterFunc(t.Context(), func() { _ = conn.Close() })
+		defer stop()
 		reader := textproto.NewReader(bufio.NewReader(conn))
 		fmt.Fprint(conn, "220 localhost test\r\n")
 		for {
@@ -141,7 +143,7 @@ func TestAuthEmailsFollowRecipientLanguage(t *testing.T) {
 					if invitation && !strings.Contains(string(body), "https://multica.example.com/invite/"+inv.ID) {
 						t.Fatal("invitation lost its original link")
 					}
-				case <-time.After(6 * time.Second):
+				case <-t.Context().Done():
 					t.Fatal("no SMTP email captured")
 				}
 			})

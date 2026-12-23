@@ -15,7 +15,7 @@ import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { RESOURCES } from "../../locales";
+import { getTestResources } from "../../test/i18n";
 import enBilling from "../../locales/en/billing.json";
 import {
   NavigationProvider,
@@ -306,7 +306,7 @@ function renderPage(search = "") {
     getShareableUrl: (path) => `https://app.test${path}`,
   };
   const view = render(
-    <I18nProvider locale="en" resources={RESOURCES}>
+    <I18nProvider locale="en" resources={getTestResources("en")}>
       <NavigationProvider value={navigation}>
         <QueryClientProvider client={queryClient}>
           <AgentDetailPage agentId="agent-1" />
@@ -597,11 +597,12 @@ describe("AgentDetailPage layout", () => {
     );
   });
 
-  it("assigns work through the quick-create modal", async () => {
+  it("assigns work through the unified create-issue modal", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Assign work" }));
-    expect(mockModalOpen).toHaveBeenCalledWith("quick-create-issue", {
-      agent_id: "agent-1",
+    expect(mockModalOpen).toHaveBeenCalledWith("create-issue", {
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 

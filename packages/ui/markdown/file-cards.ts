@@ -1,3 +1,6 @@
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import type { Nodes } from 'mdast'
+
 /**
  * File card preprocessing for markdown content.
  *
@@ -95,6 +98,28 @@ export function isFileCardUrl(url: string, cdnDomain: string): boolean {
   }
 }
 
+// Keep 1-3 spaces of list continuation indent; 4+ spaces stay flush so they aren't parsed as indented code.
+const LIST_INDENT_RE = /^( {1,3})(?=\S)/
+
+function findFencedCodeRanges(markdown: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = []
+  const pending: Nodes[] = [fromMarkdown(markdown)]
+  while (pending.length > 0) {
+    const node = pending.pop()!
+    if (node.type === 'code') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      // Only skip fenced blocks; 4-space indented file cards still convert.
+      if (start !== undefined && end !== undefined && /^ {0,3}(?:`{3}|~{3})/.test(markdown.slice(start))) {
+        ranges.push({ start, end })
+      }
+    } else if ('children' in node) {
+      for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!)
+    }
+  }
+  return ranges
+}
+
 /**
  * Preprocess markdown to convert file-card syntax into HTML divs.
  *
@@ -105,25 +130,48 @@ export function isFileCardUrl(url: string, cdnDomain: string): boolean {
  * @param cdnDomain CDN hostname for legacy link detection (e.g. "multica-static.copilothub.ai")
  */
 export function preprocessFileCards(markdown: string, cdnDomain: string): string {
-  return markdown
-    .split('\n')
-    .map((line) => {
-      const trimmed = line.trim()
+  if (!markdown || (!markdown.includes('!file[') && !markdown.includes('](http'))) {
+    return markdown
+  }
 
-      // New syntax: !file[name](url) — always a file card, no hostname check needed.
-      const newMatch = trimmed.match(NEW_FILE_CARD_RE)
-      if (newMatch) {
-        const filename = newMatch[1]!.replace(/\\([[\]\\()])/g, '$1')
-        return toFileCardHtml(filename, newMatch[2]!)
-      }
+  const lines = markdown.split('\n')
+  let fencedRanges: Array<{ start: number; end: number }> | null = null
+  let rangeIdx = 0
+  let offset = 0
+  let changed = false
 
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const lineStart = offset
+    offset += line.length + 1
+    const trimmed = line.trim()
+
+    let html: string | null = null
+    // New syntax: !file[name](url) — always a file card, no hostname check needed.
+    const newMatch = trimmed.match(NEW_FILE_CARD_RE)
+    if (newMatch) {
+      html = toFileCardHtml(newMatch[1]!.replace(/\\([[\]\\()])/g, '$1'), newMatch[2]!)
+    } else {
       // Legacy: [name](cdnUrl) on its own line — CDN hostname matching.
       const match = trimmed.match(FILE_LINK_LINE)
-      if (!match) return line
-      const filename = match[1]!
-      const url = match[2]!
-      if (!isFileCardUrl(url, cdnDomain)) return line
-      return toFileCardHtml(filename, url)
-    })
-    .join('\n')
+      if (match && isFileCardUrl(match[2]!, cdnDomain)) html = toFileCardHtml(match[1]!, match[2]!)
+    }
+    if (!html) continue
+
+    fencedRanges ??= /`{3}|~{3}/.test(markdown) ? findFencedCodeRanges(markdown) : []
+    while (rangeIdx < fencedRanges.length && lineStart >= fencedRanges[rangeIdx]!.end) rangeIdx++
+    if (rangeIdx < fencedRanges.length && lineStart >= fencedRanges[rangeIdx]!.start) continue
+
+    const indent = LIST_INDENT_RE.exec(line)?.[1] ?? ''
+    // Separate indented cards from preceding text so ordered-list parsing treats
+    // the div as a block node, and close the CommonMark type-6 HTML block before
+    // a non-blank following line.
+    const prevLine = lines[i - 1]
+    const leading = indent && prevLine?.trim() && !prevLine.endsWith('\n') ? '\n' : ''
+    const trailing = lines[i + 1]?.trim() ? '\n' : ''
+    lines[i] = `${leading}${indent}${html}${trailing}`
+    changed = true
+  }
+
+  return changed ? lines.join('\n') : markdown
 }

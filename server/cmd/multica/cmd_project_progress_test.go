@@ -115,6 +115,7 @@ func TestProjectOverviewTable(t *testing.T) {
 		"project": map[string]any{
 			"title": "Mobile 2.0", "status": "in_progress", "due_date": "2026-12-18",
 			"description": "Rebuild the mobile app.", "lead_type": "agent", "lead_id": "xyz",
+			"lead_agent_id": "xyz", "checkin_enabled": true, "checkin_interval_seconds": float64(3600),
 		},
 		"progress":  decodeSampleProgress(t),
 		"resources": []any{map[string]any{"id": "r1"}},
@@ -134,7 +135,8 @@ func TestProjectOverviewTable(t *testing.T) {
 		got[row[0]] = row[1]
 	}
 	want := map[string]string{
-		"TITLE": "Mobile 2.0", "LEAD": "agent:CodeBot", "DUE": "2026-12-18",
+		"TITLE": "Mobile 2.0", "LEAD": "agent:CodeBot", "LEAD AGENT": "CodeBot", "CHECK-IN": "every 1h",
+		"DUE": "2026-12-18",
 		"PROGRESS": "5/11 (45%)", "FORECAST": "2026-12-13 (1.25/week)", "RESOURCES": "1",
 		"WORKING": "CodeBot (2)", "DESCRIPTION": "Rebuild the mobile app.",
 	}

@@ -55,7 +55,7 @@ export const WORKFLOW_TAIL_STATUSES = ["blocked", "done", "cancelled"] as const;
 export const WORKFLOW_OPTIONAL_STATUSES = ["backlog", "blocked"] as const;
 const FIXED_STATUSES = new Set<string>([...WORKFLOW_HEAD_STATUSES, ...WORKFLOW_TAIL_STATUSES]);
 const OPTIONAL_STATUSES = new Set<string>(WORKFLOW_OPTIONAL_STATUSES);
-const NO_HANDOFF_STATUSES = new Set(["backlog", "done", "cancelled"]);
+const TERMINAL_NO_HANDOFF_STATUSES = new Set(["done", "cancelled"]);
 
 /** Whether a status has a fixed place when a workflow lists it. */
 export function isFixedWorkflowStatus(statusKey: string): boolean {
@@ -67,14 +67,30 @@ export function isOptionalWorkflowStatus(statusKey: string): boolean {
   return OPTIONAL_STATUSES.has(statusKey);
 }
 
-/** Whether a column can have a handler: parking and closing columns cannot. */
-export function statusAcceptsHandoff(statusKey: string): boolean {
-  return !NO_HANDOFF_STATUSES.has(statusKey);
+/**
+ * Whether a column can have a workflow handoff handler: closing/done columns
+ * and parked statuses cannot (MUL-11419). When `isParked` is omitted, falls
+ * back to legacy `backlog`.
+ */
+export function statusAcceptsHandoff(
+  statusKey: string,
+  options?: { isParked?: (key: string) => boolean; categoryOf?: (key: string) => string },
+): boolean {
+  if (TERMINAL_NO_HANDOFF_STATUSES.has(statusKey)) return false;
+  const category = options?.categoryOf?.(statusKey);
+  if (category === "done" || category === "closed") return false;
+  const parked = options?.isParked ? options.isParked(statusKey) : statusKey === "backlog";
+  return !parked;
 }
 
 /** The columns between the fixed head and tail, in order. */
 export function workflowMiddleKeys(workflow: Pick<IssueWorkflow, "steps">): string[] {
   return workflow.steps.map((s) => s.status_key).filter((k) => !FIXED_STATUSES.has(k));
+}
+
+/** Whether a step leaves where the issue goes next to its agent's reading of the instructions. */
+export function routesByInstructions(step: Pick<IssueWorkflowStep, "handler" | "route_by_instructions">): boolean {
+  return !!step.route_by_instructions && (step.handler.type === "agent" || step.handler.type === "squad");
 }
 
 /**
@@ -83,6 +99,7 @@ export function workflowMiddleKeys(workflow: Pick<IssueWorkflow, "steps">): stri
  * end. With `categoryOf`, it matches the agent's brief for custom statuses
  * too: a closed column such as Won't Fix is never where finished work goes,
  * and a done or closed column routes only where its author chose (MUL-9913).
+ * A step that routes by its instructions names none (MUL-11131).
  */
 export function workflowNextStatus(
   workflow: Pick<IssueWorkflow, "steps">,
@@ -91,8 +108,9 @@ export function workflowNextStatus(
 ): string {
   const index = workflow.steps.findIndex((s) => s.status_key === statusKey);
   if (index < 0) return "";
-  const own = workflow.steps[index]?.next_status_key;
-  if (own) return own;
+  const step = workflow.steps[index]!;
+  if (step.next_status_key) return step.next_status_key;
+  if (routesByInstructions(step)) return "";
   const category = categoryOf?.(statusKey);
   if (category === "done" || category === "closed") return "";
   for (const s of workflow.steps.slice(index + 1)) {

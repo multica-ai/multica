@@ -11,12 +11,11 @@ import type { Project } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { useProjectTabStore } from "@multica/core/projects/tab-store";
-import { getIssueSurfaceViewStore, useIssuesScopeStore } from "@multica/core/issues/stores";
 import { ProjectDetail } from "./project-detail";
 
 const mocks = vi.hoisted(() => ({
   role: "admin",
-  isMobile: false,
+  isMobile: false as boolean | undefined,
   defaultLayout: undefined as Record<string, number> | undefined,
   copyText: vi.fn(),
   copyTextAndHtml: vi.fn(),
@@ -56,6 +55,44 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryFn: async () => [{ user_id: "user-1", name: "User One", role: mocks.role }],
   }),
   agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => [] }),
+  workspaceListOptions: () => ({
+    queryKey: ["workspaces"],
+    queryFn: async () => [],
+  }),
+}));
+
+vi.mock("./project-workbench", () => ({
+  ProjectWorkbench: ({
+    project,
+    isMobile,
+    initialRightTab,
+    initialCompactRightOpen,
+    menu,
+  }: {
+    project: Project;
+    isMobile?: boolean;
+    initialRightTab?: string;
+    initialCompactRightOpen?: boolean;
+    menu?: React.ReactNode;
+  }) => (
+    <div
+      data-testid="project-workbench"
+      data-project-id={project.id}
+      data-is-mobile={isMobile ? "true" : "false"}
+      data-initial-right-tab={initialRightTab ?? ""}
+      data-initial-compact-right-open={initialCompactRightOpen ? "true" : "false"}
+    >
+      {menu}
+    </div>
+  ),
+}));
+
+vi.mock("./project-workbench-lead-picker", () => ({
+  ProjectWorkbenchLeadPicker: ({ variant }: { variant: string }) => (
+    <button type="button" data-testid={`project-workbench-lead-picker-${variant}`}>
+      Activate Lead Agent
+    </button>
+  ),
 }));
 
 vi.mock("@multica/core/hooks", () => ({
@@ -102,7 +139,9 @@ vi.mock("react-resizable-panels", () => ({
 }));
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
-  useIsMobile: () => mocks.isMobile,
+  useIsMobile: () => mocks.isMobile === true,
+  useIsCompact: () => mocks.isMobile === true,
+  useMobileBreakpoint: () => mocks.isMobile,
 }));
 
 vi.mock("@multica/ui/components/common/emoji-picker", () => ({
@@ -111,12 +150,12 @@ vi.mock("@multica/ui/components/common/emoji-picker", () => ({
 
 vi.mock("@multica/ui/components/ui/resizable", () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
+    <div data-testid="project-resizable-panel-group">{children}</div>
   ),
   ResizablePanel: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  ResizableHandle: () => null,
+  ResizableHandle: () => <div data-testid="project-resizable-handle" />,
 }));
 
 vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
@@ -150,16 +189,52 @@ vi.mock("@multica/ui/components/ui/tooltip", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/sheet", () => ({
-  Sheet: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  Sheet: ({
+    children,
+    open = false,
+  }: {
+    children: React.ReactNode;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }) => (
+    <div data-testid="project-mobile-sidebar-sheet" data-open={open ? "true" : "false"}>
+      {open ? children : null}
+    </div>
+  ),
   SheetContent: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
 }));
 
 vi.mock("../../editor", () => ({
-  TitleEditor: ({ defaultValue }: { defaultValue: string }) => (
-    <div>{defaultValue}</div>
-  ),
+  TitleEditor: ({
+    defaultValue,
+    onChange,
+    onBlur,
+  }: {
+    defaultValue: string;
+    onChange?: (value: string) => void;
+    onBlur?: (value: string) => void;
+  }) => {
+    const [value, setValue] = React.useState(defaultValue);
+    const inputRef = React.useRef<HTMLInputElement>(null);
+    // Like the real editor: accept an external value unless the user is typing.
+    React.useEffect(() => {
+      if (document.activeElement !== inputRef.current) setValue(defaultValue);
+    }, [defaultValue]);
+    return (
+      <input
+        ref={inputRef}
+        aria-label="Project title"
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          onChange?.(event.target.value);
+        }}
+        onBlur={() => onBlur?.(value)}
+      />
+    );
+  },
   ContentEditor: ({ flushPendingOnUnmount }: { flushPendingOnUnmount?: boolean }) => (
     <div
       data-testid="project-description"
@@ -184,13 +259,8 @@ vi.mock("./project-resources-section", () => ({
 }));
 
 vi.mock("./project-insights", () => ({
-  ProjectInsights: ({ onFilter, onShowActivity, readOnly }: {
-    onFilter: (filter: unknown) => void;
-    onShowActivity: () => void;
-    readOnly?: boolean;
-  }) => (
-    <div data-testid="project-insights" data-read-only={String(!!readOnly)}>
-      <button type="button" onClick={() => onFilter({ kind: "label", id: "label-1" })}>Filter by Design</button>
+  ProjectInsights: ({ onShowActivity }: { onShowActivity: () => void }) => (
+    <div data-testid="project-insights">
       <button type="button" onClick={onShowActivity}>View all activity</button>
     </div>
   ),
@@ -282,7 +352,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function renderProjectDetail(search = "") {
+function projectDetailTree(search = "") {
   qc.setQueryData(["members"], [{ user_id: "user-1", name: "User One", role: mocks.role }]);
   const adapter: NavigationAdapter = {
     push: mocks.push,
@@ -294,13 +364,17 @@ function renderProjectDetail(search = "") {
     getShareableUrl: mocks.getShareableUrl,
   };
 
-  return renderWithI18n(
+  return (
     <QueryClientProvider client={qc}>
       <NavigationProvider value={adapter}>
         <ProjectDetail projectId={PROJECT.id} />
       </NavigationProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderProjectDetail(search = "") {
+  return renderWithI18n(projectDetailTree(search));
 }
 
 beforeEach(() => {
@@ -382,19 +456,6 @@ describe("ProjectDetail tabs", () => {
     renderProjectDetail();
     await userEvent.click(screen.getByRole("button", { name: "View all activity" }));
     expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
-  });
-
-  it("opens the Issues tab filtered to a breakdown row", async () => {
-    const store = getIssueSurfaceViewStore("project:project-1");
-    store.setState({ statusFilters: ["todo"] });
-    useIssuesScopeStore.getState().setScope("project:project-1", "members");
-    renderProjectDetail();
-    await userEvent.click(screen.getByRole("button", { name: "Filter by Design" }));
-    expect(store.getState().labelFilters).toEqual(["label-1"]);
-    expect(store.getState().statusFilters).toEqual([]);
-    expect(useIssuesScopeStore.getState().scopes["project:project-1"]).toBe("all");
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=issues");
-    store.getState().clearFilters();
   });
 
   it("shows the issue views for ?tab=issues and remembers that choice", () => {
@@ -479,12 +540,11 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "true");
   });
 
-  it("locks the properties and passes read-only to the insights", () => {
+  it("locks the properties for guests", () => {
     renderProjectDetail();
     const properties = screen.getByTestId("project-properties");
     expect(within(properties).getByRole("button", { name: "No lead" }).closest("[inert]")).not.toBeNull();
     expect(within(properties).getByText("Guests can view this project, but cannot change its properties.")).toBeInTheDocument();
-    expect(screen.getByTestId("project-insights")).toHaveAttribute("data-read-only", "true");
   });
 
   it("does not ask for the members of a private project it was shared", async () => {
@@ -735,5 +795,259 @@ describe("ProjectDetail loading skeleton", () => {
 
     expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
     expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
+  });
+
+  it("keeps the CSS-hidden desktop sidebar placeholder until the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    const sidebar = screen.getByTestId("project-detail-skeleton-sidebar");
+    expect(sidebar.className).toContain("hidden");
+    expect(sidebar.className).toContain("md:block");
+  });
+});
+
+describe("ProjectDetail mobile layout", () => {
+  it("renders a plain container instead of ResizablePanelGroup", () => {
+    mocks.isMobile = true;
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-handle")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-page").className).toContain("min-w-0");
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-sidebar-sheet")).toHaveAttribute("data-open", "false");
+  });
+
+  it("opens the properties sidebar in a sheet", async () => {
+    mocks.isMobile = true;
+    renderProjectDetail();
+
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
+
+    const sheet = screen.getByTestId("project-mobile-sidebar-sheet");
+    expect(sheet).toHaveAttribute("data-open", "true");
+    expect(within(sheet).getByTestId("project-properties")).toBeInTheDocument();
+    expect(within(sheet).getByTestId("project-insights")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+  });
+
+  it("keeps the desktop resizable layout above the mobile breakpoint", () => {
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-resizable-panel-group")).toBeInTheDocument();
+    expect(screen.getByTestId("project-resizable-handle")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-sidebar-sheet")).not.toBeInTheDocument();
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+  });
+
+  it("does not mount the desktop resizable group until the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    expect(screen.getByTestId("project-layout-pending")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-handle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-page")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-mobile-sidebar-sheet")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+  });
+
+  it("keeps an unsaved overview title when crossing the mobile breakpoint", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    expect(input).toHaveValue("Launch Plan");
+    await user.clear(input);
+    await user.type(input, "Draft title");
+    expect(input).toHaveValue("Draft title");
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+
+    expect(screen.getByTestId("project-mobile-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-resizable-panel-group")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Draft title");
+
+    mocks.isMobile = false;
+    view.rerender(projectDetailTree());
+
+    expect(screen.getByTestId("project-resizable-panel-group")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Draft title");
+  });
+
+  it("does not light the sidebar toggle before the breakpoint is known", () => {
+    mocks.isMobile = undefined;
+    renderProjectDetail();
+
+    expect(screen.getByRole("button", { name: "Toggle right sidebar" })).toHaveClass("text-muted-foreground");
+  });
+
+  it("follows an external rename after the title loses focus, in place and across the breakpoint", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    await user.click(input);
+    act(() => input.blur());
+
+    act(() => {
+      qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, title: "Renamed elsewhere" });
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Renamed elsewhere"),
+    );
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Renamed elsewhere");
+  });
+
+  it("restores the saved title after the title is cleared and loses focus", async () => {
+    const user = userEvent.setup();
+    const view = renderProjectDetail();
+
+    const input = screen.getByRole("textbox", { name: "Project title" });
+    await user.clear(input);
+    act(() => input.blur());
+
+    mocks.isMobile = true;
+    view.rerender(projectDetailTree());
+    expect(screen.getByRole("textbox", { name: "Project title" })).toHaveValue("Launch Plan");
+  });
+});
+
+describe("ProjectDetail shared project with private Lead chat", () => {
+  it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-owner",
+    });
+
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
+  });
+
+  it("renders ProjectWorkbench in mobile mode on narrow viewports for the chat owner", async () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail();
+
+    const workbench = await screen.findByTestId("project-workbench");
+    expect(workbench).toHaveAttribute("data-is-mobile", "true");
+    expect(workbench).toHaveAttribute("data-initial-compact-right-open", "false");
+
+    // Workbench menu retains access to Activity.
+    const activityItem = screen.getByRole("button", { name: "Activity" });
+    await userEvent.click(activityItem);
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
+  });
+
+  it("preserves ?tab=activity direct link for workbench owners on mobile, returns to chat, and opens selected right-pane tab on Overview/Issues click", async () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    const view = renderProjectDetail("?tab=activity");
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-activity-page")).toBeInTheDocument();
+
+    // Clicking Overview navigates to ?tab=overview, which opens workbench directly on the Overview right pane.
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=overview");
+
+    view.rerender(projectDetailTree("?tab=overview"));
+    const overviewWb = await screen.findByTestId("project-workbench");
+    expect(overviewWb).toHaveAttribute("data-initial-right-tab", "overview");
+    expect(overviewWb).toHaveAttribute("data-initial-compact-right-open", "true");
+
+    // Clicking Back to Chat clears ?tab so normal entry defaults to Chat.
+    view.rerender(projectDetailTree("?tab=activity"));
+    const backToChat = screen.getByTestId("project-activity-back-to-chat");
+    await userEvent.click(backToChat);
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1");
+
+    view.rerender(projectDetailTree(""));
+    const chatWb = await screen.findByTestId("project-workbench");
+    expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
+  });
+
+  it("keeps standard shared project view on mobile for a non-owner member", () => {
+    mocks.isMobile = true;
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-owner",
+    });
+
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-mobile-page")).toBeInTheDocument();
+  });
+
+  it("renders ProjectWorkbench for the chat owner when the workspace flag is enabled", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail();
+
+    expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
+  });
+
+  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: null,
+      chat_session_id: null,
+      chat_session_owner_id: null,
+    });
+
+    renderProjectDetail();
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-workbench-lead-picker-activate")).toBeInTheDocument();
   });
 });

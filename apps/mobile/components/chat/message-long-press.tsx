@@ -3,8 +3,7 @@
  * (drives a native iOS ActionSheetIOS) and `isPressed` (drives the
  * caller's highlight ring while the sheet is on screen).
  *
- * iOS-native first per apps/mobile/CLAUDE.md §UI components → waterfall
- * step 1: `ActionSheetIOS.showActionSheetWithOptions`. Zero custom
+ * Uses native `ActionSheetIOS.showActionSheetWithOptions`: zero custom
  * layout, zero animation, zero overflow math, zero new deps.
  *
  * Item set (v1, conditional):
@@ -12,8 +11,7 @@
  *
  * Mirrors `useCommentLongPress` in `components/issue/comment-context-
  * menu.tsx` — kept as a sibling rather than a shared primitive because
- * we have only 2 callers (chat + comments). Below the "3 callers + no
- * native alternative" threshold in apps/mobile/CLAUDE.md.
+ * we have only 2 callers (chat + comments), below the 3-caller threshold for shared primitives.
  */
 import { useCallback, useState } from "react";
 import { ActionSheetIOS } from "react-native";

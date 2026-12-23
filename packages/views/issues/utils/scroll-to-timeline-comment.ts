@@ -76,13 +76,17 @@ export function revealTimelineList(
 
 /** Reveal a nested anchor before aligning it against measured reply content. */
 export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, offset, onMounted, onComplete, onUserCancel,
+  container, virtualizer, index, commentId, selector, align = "center", offset, onMounted, onComplete, onUserCancel,
 }: {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
   index: number;
   commentId: string;
-  /** Comment top relative to the viewport; omitted to center comments that fit. */
+  /** Optional anchor selector inside `container` (defaults to `#comment-${commentId}`). */
+  selector?: string;
+  /** Vertical placement when `offset` is omitted: center fitting targets or pin below sticky headers. */
+  align?: "center" | "start";
+  /** Target top relative to the viewport; omitted to use `align`. */
   offset?: number;
   onMounted?: () => void;
   onComplete?: () => void;
@@ -118,15 +122,27 @@ export function scrollToTimelineComment({
     const e = el.getBoundingClientRect();
     const thread = el.closest<HTMLElement>("[data-item-index]") ?? el.parentElement?.closest<HTMLElement>('[id^="comment-"]');
     const stickyBar = thread?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-    const headerHeight = stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0;
+    const stickyHeader = el
+      .closest<HTMLElement>("[data-comment-block]")
+      ?.querySelector<HTMLElement>("[data-comment-sticky-header]");
+    const stickyBarHeight = stickyBar && !el.contains(stickyBar)
+      ? stickyBar.offsetHeight || stickyBar.getBoundingClientRect().height
+      : 0;
+    const stickyHeaderHeight = stickyHeader && !el.contains(stickyHeader)
+      ? stickyHeader.offsetHeight || stickyHeader.getBoundingClientRect().height
+      : 0;
+    const headerHeight = Math.max(stickyBarHeight, stickyHeaderHeight);
     // Keep a tall comment's beginning visible below its enclosing sticky bar.
     // Centering its full height would put its header above the viewport.
-    const centeredOffset = Math.max(16 + headerHeight, (container.clientHeight - e.height) / 2);
-    const viewportOffset = reveal || offset === undefined ? centeredOffset : offset;
+    const topOffset = 16 + headerHeight;
+    const centeredOffset = Math.max(topOffset, (container.clientHeight - e.height) / 2);
+    const viewportOffset = reveal || offset === undefined
+      ? (align === "start" ? topOffset : centeredOffset)
+      : offset;
     const target = Math.max(0, container.scrollTop + e.top - c.top - viewportOffset);
     const row = virtualizer ? el.closest<HTMLElement>("[data-item-index]") : null;
     if (row) {
-      // Redirect the list's pending size corrections to the nested reply.
+      // Redirect the list's pending size corrections to the nested target.
       virtualizer?.scrollToIndex({
         index, align: "start", offset: e.top - row.getBoundingClientRect().top - viewportOffset,
       });
@@ -136,7 +152,8 @@ export function scrollToTimelineComment({
     container.scrollTop = target;
     return target;
   };
-  const findAnchor = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
+  const findAnchor = () =>
+    container.querySelector<HTMLElement>(selector ?? `[id="comment-${commentId}"]`);
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();
@@ -170,14 +187,19 @@ export function scrollToTimelineComment({
       last = target;
       rafId = requestAnimationFrame(align);
     };
-    rafId = requestAnimationFrame(align);
+    // Already in the landing frame. Align before making the row visible,
+    // then keep the same bounded loop for late measurements and images.
+    align();
   };
   const queueLanding = () => {
     if (cancelled) return;
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(land);
   };
-  virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
+  const existingAnchor = selector ? findAnchor() : null;
+  if (!existingAnchor || existingAnchor.dataset.virtualThreadMounted === "false") {
+    virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
+  }
   // Reply bodies can resize the thread before Virtuoso calls done.
   queueLanding();
   return stop;

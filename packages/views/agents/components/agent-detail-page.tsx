@@ -81,6 +81,7 @@ import {
   ObjectIdentity,
   ObjectPage,
 } from "../../layout/object-page";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { usePaidFeatureErrorMessage } from "../../billing";
@@ -483,7 +484,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     }
     useModalStore
       .getState()
-      .open("quick-create-issue", { agent_id: agent.id });
+      .open("create-issue", { assignee_type: "agent", assignee_id: agent.id });
   };
   const handleCopy = (text: string, toastText: string) => {
     void copyText(text).then((ok) => {
@@ -539,6 +540,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             {t(($) => $.detail.settings)}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          <V1AgentSidebarMenuItem entry={{ kind: "agent", agent }} />
           <DropdownMenuItem
             onClick={() =>
               handleCopy(
@@ -680,7 +682,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="space-y-4">
             <ObjectIdentity
               media={<AgentMark agent={agent} presence={presence} />}
@@ -900,7 +902,7 @@ function Notice({
 
 function DetailLoadingSkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-full" />
         <div className="flex-1 space-y-2">

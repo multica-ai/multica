@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Issue } from "@multica/core/types";
-import { RESOURCES } from "../locales";
+import { getTestResources } from "../test/i18n";
 import { issueTargetFromContexts, useIssueTargetWriter } from "./issue-target";
 import type { IssueTarget } from "./types";
 
@@ -52,7 +52,7 @@ function renderWriter(target: IssueTarget) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <I18nProvider locale="en" resources={{ en: RESOURCES.en }}>
+      <I18nProvider locale="en" resources={getTestResources("en")}>
         {children}
       </I18nProvider>
     </QueryClientProvider>
@@ -118,5 +118,39 @@ describe("useIssueTargetWriter", () => {
       expect.objectContaining({ issueIds: ["issue-1"], assigneeType: "agent", assigneeId: "agent-1" }),
     );
     expect(mockUpdateIssue).not.toHaveBeenCalled();
+  });
+
+  it("uses assign-parked mode for a single-selected parked issue in batch mode", () => {
+    const parked = { ...issue, status: "backlog" } as Issue;
+    const { result } = renderWriter({ kind: "batch", issues: [parked], clearSelection: () => {} });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).toHaveBeenCalledWith(
+      "issue-run-confirm",
+      expect.objectContaining({
+        issueIds: ["issue-1"],
+        mode: "assign-parked",
+        status: "backlog",
+        assigneeType: "agent",
+        assigneeId: "agent-1",
+      }),
+    );
+  });
+
+  it("applies directly without confirming when assigning on a terminal issue", async () => {
+    mockUpdateIssue.mockResolvedValue({ ...issue, status: "done" });
+    const terminal = { ...issue, status: "done" } as Issue;
+    const { result } = renderWriter({ kind: "single", issue: terminal });
+
+    result.current.assign("agent", "agent-1");
+
+    expect(mockOpenModal).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mockUpdateIssue).toHaveBeenCalledWith("issue-1", {
+        assignee_type: "agent",
+        assignee_id: "agent-1",
+      }),
+    );
   });
 });

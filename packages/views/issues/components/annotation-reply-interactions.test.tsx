@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
@@ -65,9 +65,9 @@ function selectText(container: HTMLElement, id = "child") {
   act(() => { window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range); });
   fireEvent.pointerUp(source);
 }
-async function open(container: HTMLElement, text = "Please revise") {
+async function open(container: HTMLElement, text = "Please revise", action = "Add to reply") {
   selectText(container);
-  fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+  fireEvent.click(await screen.findByRole("button", { name: action }));
   const input = await screen.findByRole("textbox", { name: "Comment" });
   await type(input, text);
   return input;
@@ -91,6 +91,11 @@ beforeEach(() => {
   Range.prototype.getClientRects = function () { return [this.getBoundingClientRect()] as unknown as DOMRectList; };
 });
 afterEach(() => { vi.restoreAllMocks(); useShortcutStore.getState().resetAll(); configureShortcutPlatform(null); });
+// @tiptap/react defers editor.destroy() behind a 1 ms setTimeout on unmount
+// (EditorInstanceManager.scheduleDestroy). Drain it before jsdom tears down
+// `window`, otherwise Editor.destroy() throws an unhandled ReferenceError after
+// the last test passes.
+afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
 
 describe("annotation draft submission through the real composer", () => {
   it.each([false, true])("sends all saved annotations and body through the existing composer (description: %s)", async (description) => {
@@ -101,7 +106,8 @@ describe("annotation draft submission through the real composer", () => {
     store.addAnnotation(draftKey, first); store.addAnnotation(draftKey, second);
     const onSubmit = vi.fn<Submit>(async () => "published");
     const view = renderWithI18n(<Fixture onSubmit={onSubmit} description={description} />);
-    const input = await open(view.container, "[@Agent](mention://agent/11111111-1111-1111-1111-111111111111) Please revise");
+    const action = description ? "Add to comment" : "Add to reply";
+    const input = await open(view.container, "[@Agent](mention://agent/11111111-1111-1111-1111-111111111111) Please revise", action);
     const pending = { ...saved("new", "Child text"), sourceCommentId: "child", sourceActorName: "Child", note: input.textContent! };
     const expected = composeAnnotatedReply("Overall draft", [first, second, { ...pending, note: "[@Agent](mention://agent/11111111-1111-1111-1111-111111111111) Please revise" }]);
     await waitFor(() => expect(preview).toHaveBeenCalledWith("issue", expected, description ? undefined : "root", undefined));
@@ -111,7 +117,7 @@ describe("annotation draft submission through the real composer", () => {
     await waitFor(() => expect(useCommentDraftStore.getState().drafts[draftKey]).toBeUndefined());
     expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument();
     // Acceptance must also release the selection dismissal/submission lock.
-    const next = await open(view.container, "A second note");
+    const next = await open(view.container, "A second note", action);
     fireEvent.click(popup(next).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
   });
@@ -123,7 +129,7 @@ describe("annotation draft submission through the real composer", () => {
     }));
     const view = renderWithI18n(<Fixture onSubmit={onSubmit} description={description} />);
     selectText(view.container);
-    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.click(await screen.findByRole("button", { name: description ? "Add to comment" : "Add to reply" }));
     const input = await screen.findByRole("textbox", { name: "Comment" });
     // Type and send immediately before the 100ms ContentEditor debounce fires.
     await act(async () => {

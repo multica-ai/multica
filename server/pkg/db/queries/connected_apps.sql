@@ -50,18 +50,6 @@ WHERE id = $1 AND workspace_id = $2;
 UPDATE user_composio_connection SET last_used_at = now()
 WHERE id = $1 AND user_id = $2;
 
--- name: SetComposioConnectionStatusByAccount :exec
--- Webhook path: Composio names only the connected account. Applies to either
--- kind of row; revoked rows stay revoked.
-WITH personal AS (
-    UPDATE user_composio_connection
-    SET status = sqlc.arg('status')::text, updated_at = now()
-    WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked'
-)
-UPDATE workspace_composio_connection
-SET status = sqlc.arg('status')::text, updated_at = now()
-WHERE connected_account_id = sqlc.arg('connected_account_id')::text AND status <> 'revoked';
-
 -- name: ListUserComposioConnectionsAnyStatus :many
 -- A member's personal accounts in one workspace for the app list: active and
 -- expired.
@@ -178,6 +166,20 @@ RETURNING *;
 UPDATE app_action_request
 SET status = 'cancelled', updated_at = now()
 WHERE workspace_id = $1 AND approver_user_id = $2 AND status = 'pending'
+RETURNING *;
+
+-- name: CancelPendingAppActionRequestsForIssue :many
+-- Deleting an issue withdraws what its runs are still waiting on.
+UPDATE app_action_request
+SET status = 'cancelled', updated_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND status = 'pending'
+RETURNING *;
+
+-- name: CancelPendingAppActionRequestsForChatSession :many
+-- Deleting a chat withdraws what its runs are still waiting on.
+UPDATE app_action_request
+SET status = 'cancelled', updated_at = now()
+WHERE workspace_id = $1 AND chat_session_id = $2 AND status = 'pending'
 RETURNING *;
 
 -- name: ListPendingAppActionRequestsForApprover :many
@@ -301,6 +303,12 @@ RETURNING *;
 -- name: ListAppToolClassOverrides :many
 SELECT * FROM app_tool_class_override
 WHERE workspace_id = $1 AND toolkit_slug = $2;
+
+-- name: ListAppToolClassOverridesForRun :many
+-- Every tool classification override applicable to a run's apps in one query.
+SELECT * FROM app_tool_class_override
+WHERE workspace_id = $1
+  AND toolkit_slug = ANY(sqlc.arg('toolkit_slugs')::text[]);
 
 -- name: GetAppToolClassOverride :one
 SELECT action_class FROM app_tool_class_override

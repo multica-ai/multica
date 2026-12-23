@@ -1,5 +1,18 @@
-import type { SearchIssuesResponse, SearchProjectsResponse } from "../types";
-import type { IssueSearchParams } from "./engine";
+import type { SearchIndexIssue, SearchIssuesResponse, SearchProjectsResponse } from "../types";
+import type {
+  IssueSearchParams,
+  SearchIssuesLiteResponse,
+  SearchProjectsLiteResponse,
+} from "./engine";
+
+export type SearchKind = "issues" | "projects" | "issues-lite" | "projects-lite";
+
+export type SearchResultPayload =
+  | SearchIssuesResponse
+  | SearchProjectsResponse
+  | SearchIssuesLiteResponse
+  | SearchProjectsLiteResponse
+  | null;
 
 /** Messages between a tab and the search index worker (MUL-7754). */
 
@@ -8,6 +21,8 @@ export interface IndexTarget {
   workspaceId: string;
   /** Sent with every request the tab makes on the worker's behalf. */
   workspaceSlug: string;
+  /** The workspace's current issue prefix; search results are named with it. */
+  issuePrefix?: string;
 }
 
 export function indexTargetKey(target: Pick<IndexTarget, "userId" | "workspaceId">): string {
@@ -23,9 +38,10 @@ export type TabMessage =
   | { type: "close" }
   | { type: "poke" }
   | { type: "ping" }
-  | { type: "search"; id: number; kind: "issues" | "projects"; params: IssueSearchParams }
+  | { type: "search"; id: number; kind: SearchKind; params: IssueSearchParams }
+  | { type: "get-issue"; id: number; issueId: string }
   | { type: "fetch-result"; id: number; ok: true; data: unknown }
-  | { type: "fetch-result"; id: number; ok: false; status?: number; message: string }
+  | { type: "fetch-result"; id: number; ok: false; status?: number; code?: string; message: string }
   | { type: "wipe"; id: number }
   /** Access to the workspace ended (deleted, removed, left): destroy its copies. */
   | { type: "forget"; workspaceId: string }
@@ -42,5 +58,6 @@ export type WorkerMessage =
       workspaceSlug: string;
       params: { afterNumber?: number; cursor?: string; limit?: number };
     }
-  | { type: "search-result"; id: number; result: SearchIssuesResponse | SearchProjectsResponse | null }
+  | { type: "search-result"; id: number; result: SearchResultPayload }
+  | { type: "issue-result"; id: number; issue: SearchIndexIssue | null }
   | { type: "wiped"; id: number };

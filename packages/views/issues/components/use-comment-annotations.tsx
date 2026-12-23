@@ -18,7 +18,25 @@ import type { ContentEditorRef } from "../../editor/content-editor";
 type CapturedSelection = NonNullable<ReturnType<typeof captureCommentSelection>>;
 type SourceAnchor = { id: string; range: Range; root: HTMLElement };
 
-export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, editable = false, markerZIndex }: {
+function sameRange(a: Range, b: Range): boolean {
+  return a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset;
+}
+
+function nodeTouchesTrackedSource(node: Node, trackedIds: ReadonlySet<string>): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node instanceof HTMLElement && node.dataset.commentContent && trackedIds.has(node.dataset.commentContent)) {
+    return true;
+  }
+  for (const el of node.querySelectorAll<HTMLElement>("[data-comment-content]")) {
+    if (el.dataset.commentContent && trackedIds.has(el.dataset.commentContent)) return true;
+  }
+  return false;
+}
+
+export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onAdded, onOpen, onRevealCollapsed, editable = false, markerZIndex }: {
   issueId?: string;
   draftKey: CommentDraftKey;
   sources: { id: string; name: string; revision?: number }[];
@@ -27,6 +45,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   /** Editable descriptions use their existing toolbar to call addSelection. */
   editable?: boolean;
   onOpen?: () => void;
+  /** Called before scrolling to an annotation inside a folded comment body. */
+  onRevealCollapsed?: (sourceCommentId: string) => void;
   /** Markers must stack above a floating host such as the chat window. */
   markerZIndex?: number;
 }) {
@@ -81,6 +101,8 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
   sourcesRef.current = sources;
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
+  const onRevealCollapsedRef = useRef(onRevealCollapsed);
+  onRevealCollapsedRef.current = onRevealCollapsed;
   const onAddedRef = useRef(onAdded);
   onAddedRef.current = onAdded;
   const anchorKey = annotations.map((a) => a.id).join(",");
@@ -105,13 +127,37 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const captured = captureCommentSelection(cardRef.current, window.getSelection(), editable);
     return captured && sourcesRef.current.some((source) => source.id === captured.sourceCommentId) ? captured : null;
   }, [enabled, editable]);
-  const capture = () => {
+  const capture = (target?: Element) => {
     const captured = readSelection();
-    if (captured) {
-      dismissedRef.current = true;
-      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-      setSelection(captured); setEditor(null); setError(false);
-    }
+    if (!captured) return;
+    // A drag through the last character can end on the padding around the source.
+    if (target && !captured.root.contains(target) && !target.contains(captured.root)) return;
+    dismissedRef.current = true;
+    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+    setSelection(captured); setEditor(null); setError(false);
+  };
+
+  // A native text selection can finish outside the card. Listen only for
+  // that gesture and let the card handle releases inside it as usual.
+  const selectionDrag = useRef<AbortController | null>(null);
+  useEffect(() => () => selectionDrag.current?.abort(), [card, draftKey, editable, enabled]);
+  const trackSelectionDrag = (event: React.PointerEvent) => {
+    if (editable || !enabled || event.button !== 0 || !(event.target instanceof Element) ||
+      event.target.closest("button, [contenteditable=true]")) return;
+    const source = event.target.closest("[data-comment-content]");
+    const { currentTarget, pointerId } = event;
+    if (!source || source.closest("[data-annotation-thread]") !== currentTarget) return;
+    selectionDrag.current?.abort();
+    const controller = new AbortController();
+    selectionDrag.current = controller;
+    const finish = (end: PointerEvent) => {
+      if (end.pointerId !== pointerId) return;
+      controller.abort();
+      selectionDrag.current = null;
+      if (end.type === "pointerup" && !end.composedPath().includes(currentTarget)) capture(source);
+    };
+    window.addEventListener("pointerup", finish, { capture: true, signal: controller.signal });
+    window.addEventListener("pointercancel", finish, { capture: true, signal: controller.signal });
   };
 
   // Reset local popup state when switching targets or disabling, without
@@ -191,7 +237,14 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
         const range = root && annotationRange(root, a, editable);
         return root && range ? [{ id: a.id, range, root }] : [];
       });
-      setAnchors((current) => !current.length && !next.length ? current : next);
+      setAnchors((current) => {
+        if (!current.length && !next.length) return current;
+        if (current.length === next.length && current.every((item, i) =>
+          item.id === next[i]!.id && item.root === next[i]!.root && sameRange(item.range, next[i]!.range))) {
+          return current;
+        }
+        return next;
+      });
       // Restore an in-progress note that survived Virtuoso scroll-out or tab
       // switch without stealing focus or scrolling the page.
       if (!editingRef.current && !selectionRef.current) {
@@ -215,15 +268,17 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
       // Keep the note editor attached to its saved quote, never a detached Range.
       setSelection((current) => {
         if (!current) return current;
+        const reuseIfSame = (root: HTMLElement, range: Range) =>
+          current.root === root && sameRange(current.range, range) ? current : { ...current, root, range };
         const saved = annotationsRef.current.find((a) => a.sourceCommentId === current.sourceCommentId &&
           a.start === current.start && a.quote === current.quote);
         const anchor = saved && next.find((a) => a.id === saved.id);
-        if (anchor) return { ...current, root: anchor.root, range: anchor.range };
+        if (anchor) return reuseIfSame(anchor.root, anchor.range);
         const pending = editingRef.current;
         if (!saved && pending?.sourceCommentId === current.sourceCommentId) {
           const root = findAnnotationSource(card, pending.sourceCommentId);
           const range = root && annotationRange(root, pending, editable);
-          return root && range ? { ...current, root, range } : current;
+          return root && range ? reuseIfSame(root, range) : current;
         }
         if (saved) return editingRef.current?.id === saved.id ? current : null;
         return current.root.isConnected && current.range.startContainer.isConnected ? current : null;
@@ -232,12 +287,22 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     };
     update();
     const observer = new MutationObserver((records) => {
-      // Reply typing must not re-index a long source comment.
+      // Ignore unrelated sibling messages/comments arriving in the feed (e.g. a
+      // new agent answer landing while the reader is quoting an earlier turn)
+      // so we neither re-index nor churn the open quotation popup.
+      const trackedIds = new Set<string>();
+      for (const a of annotationsRef.current) trackedIds.add(a.sourceCommentId);
+      if (editingRef.current) trackedIds.add(editingRef.current.sourceCommentId);
+      if (selectionRef.current) trackedIds.add(selectionRef.current.sourceCommentId);
+      const pending = useCommentDraftStore.getState().getPendingAnnotation(draftKey);
+      if (pending) trackedIds.add(pending.annotation.sourceCommentId);
+      if (trackedIds.size === 0) return;
       if (records.some((record) => {
         const target = record.target instanceof Element ? record.target : record.target.parentElement;
-        return target?.closest("[data-comment-content]") ||
-          [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element &&
-            (node.matches("[data-comment-content]") || node.querySelector("[data-comment-content]")));
+        const source = target?.closest<HTMLElement>("[data-comment-content]");
+        if (source?.dataset.commentContent && trackedIds.has(source.dataset.commentContent)) return true;
+        return [...record.addedNodes, ...record.removedNodes].some((node) =>
+          nodeTouchesTrackedSource(node, trackedIds));
       })) update();
     });
     observer.observe(card, { childList: true, subtree: true, characterData: true });
@@ -260,15 +325,26 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     const root = cardRef.current && annotation && findAnnotationSource(cardRef.current, annotation.sourceCommentId);
     const range = root && annotation && annotationRange(root, annotation, editable);
     if (!root || !range || !annotation) return false;
-    if (scrollToSource) {
-      const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-      element?.scrollIntoView({ block: "center", behavior: "instant" });
+    const openTarget = () => {
+      if (scrollToSource) {
+        const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+        element?.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+      onOpenRef.current?.();
+      dismissedRef.current = false;
+      useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
+      pendingFocusId.current = id;
+      setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    };
+    // If the quote lives inside a folded long comment body, expand that body
+    // first so we never scroll into an overflow-hidden clipped region.
+    const collapsedBody = root.closest<HTMLElement>("[data-comment-body-collapsed]");
+    if (collapsedBody && onRevealCollapsedRef.current) {
+      onRevealCollapsedRef.current(annotation.sourceCommentId);
+      requestAnimationFrame(openTarget);
+      return true;
     }
-    onOpenRef.current?.();
-    dismissedRef.current = false;
-    useCommentDraftStore.getState().clearPendingAnnotation(draftKey);
-    pendingFocusId.current = id;
-    setSelection({ ...annotation, range, root }); setEditor({ annotation, existing: true }); setError(false);
+    openTarget();
     return true;
   };
 
@@ -358,10 +434,10 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
                 close(true);
               } : undefined} /> : <Button ref={actionRef} variant="ghost" size="sm"
                 onMouseDown={(event) => event.preventDefault()} onClick={() => add(selection)}>
-                <MessageSquarePlus />{t(($) => editable ? $.reply.annotations.add_comment : $.reply.annotations.add)}
+                <MessageSquarePlus />{t(($) => draftKey.startsWith("new:") ? $.reply.annotations.add_comment : $.reply.annotations.add)}
               </Button>}
           </div>
-          {error && <p role="alert" className="mt-1 max-w-72 rounded-lg bg-popover p-2 text-caption text-destructive shadow-[var(--menu-shadow)]">
+          {error && <p role="alert" className="mt-1 max-w-72 rounded-lg bg-popover p-2 text-caption text-destructive shadow-menu">
             {selection.quote.length > MAX_ANNOTATION_QUOTE_LENGTH
               ? t(($) => $.reply.annotations.quote_limit, { count: MAX_ANNOTATION_QUOTE_LENGTH })
               : t(($) => $.reply.annotations.count_limit, { count: MAX_REPLY_ANNOTATIONS })}
@@ -375,13 +451,15 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     cardRef: setCardRef,
     editAnnotation,
     addSelection,
+    isQuoting: Boolean(selection || editing),
     activeSourceCommentId: editing?.sourceCommentId ?? pendingSourceCommentId,
     composer: editing ? { pending: editing, render: renderComposer } : undefined,
     captureProps: {
       "data-annotation-thread": draftKey,
+      onPointerDown: trackSelectionDrag,
       onPointerUp: (event: React.PointerEvent) => {
-        if (!editable && event.target instanceof Element && event.target.closest("[data-comment-content]") &&
-          !event.target.closest("button, [contenteditable=true]")) capture();
+        if (!editable && event.target instanceof Element &&
+          !event.target.closest("button, [contenteditable=true]")) capture(event.target);
       },
       onKeyUp: (event: React.KeyboardEvent) => {
         if (!editable && event.shiftKey && event.key.startsWith("Arrow")) capture();

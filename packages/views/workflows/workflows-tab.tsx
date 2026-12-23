@@ -63,6 +63,7 @@ const NEW_WORKFLOW = "new";
  */
 export function WorkflowsTab() {
   const { t } = useT("issues");
+  const { t: settingsT } = useT("settings");
   const navigation = useNavigation();
   const wsId = useWorkspaceId();
   const { workflows, isLoaded } = useIssueWorkflows(wsId);
@@ -134,7 +135,7 @@ export function WorkflowsTab() {
 
   return (
     <SettingsTab
-      title={t(($) => $.workflows.settings.title)}
+      title={settingsT(($) => $.page.tabs.workflows)}
       actions={
         canCreate && (
           <DropdownMenu>

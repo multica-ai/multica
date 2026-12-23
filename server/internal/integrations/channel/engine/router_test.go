@@ -2032,18 +2032,55 @@ func TestRouter_GroupChatKeepsInstallerAsCreatorAndSenderAsInitiator(t *testing.
 func TestRouter_ChatTaskPreparationFailureDoesNotStartSession(t *testing.T) {
 	h := newHarness(t)
 	h.media.noMedia = true
-	h.tasks.prepareErr = service.ErrChatTaskAgentNoRuntime
+	h.tasks.prepareErr = errors.New("database unavailable")
 	msg := p2pMessage(t)
 	msg.Text = "/new prepare outside transaction"
 	err := h.router.Handle(context.Background(), msg)
-	if !errors.Is(err, service.ErrChatTaskAgentNoRuntime) {
-		t.Fatalf("Handle error=%v, want no-runtime rejection", err)
+	if !errors.Is(err, h.tasks.prepareErr) {
+		t.Fatalf("Handle error=%v, want the preparation failure", err)
 	}
 	if !h.tasks.wasPrepared() || h.tasks.wasCalled() {
 		t.Fatalf("prepared=%v enqueue=%v", h.tasks.wasPrepared(), h.tasks.wasCalled())
 	}
 	if h.binder.startCalls != 0 {
 		t.Fatalf("StartSession calls=%d, want 0", h.binder.startCalls)
+	}
+}
+
+// An agent that cannot run is a state the sender is told about. Returned as an
+// error, it makes the adapter redeliver the same message over and over, and on
+// Telegram nothing behind that message is handled.
+func TestRouter_ChatStartWithUnavailableAgentKeepsTheMessageAndSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want Outcome
+	}{
+		{service.ErrChatTaskAgentNoRuntime, OutcomeAgentOffline},
+		{service.ErrChatTaskAgentArchived, OutcomeAgentArchived},
+	} {
+		t.Run(string(tt.want), func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.prepareErr, h.tasks.err = tt.err, tt.err
+			msg := p2pMessage(t)
+			msg.Text = "/new plan the launch"
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage || h.binder.lastStart.Message.Text != "plan the launch" {
+				t.Fatalf("StartSession calls=%d params=%+v, want the message kept in one new Chat", h.binder.startCalls, h.binder.lastStart)
+			}
+			if !waitFor(time.Second, func() bool {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == tt.want {
+						return true
+					}
+				}
+				return false
+			}) {
+				t.Fatalf("replies = %+v, want %s", h.replier.calls(), tt.want)
+			}
+		})
 	}
 }
 
@@ -2458,5 +2495,46 @@ func TestRouter_MediaDeadlineStartsBeforeAppend(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("resolver did not run")
+	}
+}
+
+func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		resolve func(context.Context, channel.InboundMessage) channel.InboundMessage
+		body    string
+		want    bool
+	}{
+		{
+			name: "changed text without refs",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				msg.Text += " (not attached)"
+				return msg
+			},
+			body: "hello (not attached)",
+			want: true,
+		},
+		{
+			name: "unchanged text",
+			resolve: func(_ context.Context, msg channel.InboundMessage) channel.InboundMessage {
+				return msg
+			},
+			body: "hello",
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.resolve = tc.resolve
+			if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.binder.boundMedia().Body == tc.body }) {
+				t.Fatalf("bound body = %q, want %q", h.binder.boundMedia().Body, tc.body)
+			}
+			if got := h.binder.boundMedia().PersistBody; got != tc.want {
+				t.Fatalf("PersistBody = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

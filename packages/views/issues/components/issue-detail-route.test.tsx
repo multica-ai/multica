@@ -197,28 +197,33 @@ describe("IssueDetailRoute with an identifier that names no issue", () => {
     );
 
     await waitFor(() => expect(getIssue).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
 
-    rerender(
-      <QueryClientProvider client={qc}>
-        <NavigationProvider
-          value={{
-            push,
-            replace,
-            back: vi.fn(),
-            pathname: "/acme/issues/ZZZ-134",
-            searchParams: new URLSearchParams(),
-            hash: "",
-            getShareableUrl: (p: string) => `https://app.multica.com${p}`,
-          }}
-        >
-          <IssueDetailRoute routeId="ZZZ-134" />
-        </NavigationProvider>
-      </QueryClientProvider>,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+      rerender(
+        <QueryClientProvider client={qc}>
+          <NavigationProvider
+            value={{
+              push,
+              replace,
+              back: vi.fn(),
+              pathname: "/acme/issues/ZZZ-134",
+              searchParams: new URLSearchParams(),
+              hash: "",
+              getShareableUrl: (p: string) => `https://app.multica.com${p}`,
+            }}
+          >
+            <IssueDetailRoute routeId="ZZZ-134" />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // A failed resolve must never rewrite the URL.
     expect(replace).not.toHaveBeenCalled();
@@ -269,6 +274,25 @@ describe("IssueDetailSkeleton embedded layouts", () => {
     localStorage.setItem(storageKey, JSON.stringify({ content: 80, sidebar: 20 }));
     const view = render(wrapper({ children: <IssueDetailSkeleton sidebar={false} /> }));
     expect(view.container.querySelector(".w-80.border-l")).toBeNull();
+    view.unmount();
+    localStorage.removeItem(storageKey);
+  });
+
+  it("applies the persisted right-sidebar percentage clamped to panel bounds and renders card-shaped timeline skeleton", () => {
+    const storageKey = "react-resizable-panels:multica_issue_detail_layout";
+    localStorage.setItem(storageKey, JSON.stringify({ content: 65, sidebar: 35 }));
+    const view = render(wrapper({ children: <IssueDetailSkeleton /> }));
+    const sidebar = view.container.querySelector<HTMLElement>(
+      '[data-slot="issue-detail-skeleton-sidebar"]',
+    );
+    expect(sidebar).not.toBeNull();
+    expect(sidebar?.style.width).toBe("35%");
+    expect(sidebar?.style.minWidth).toBe("260px");
+    expect(sidebar?.style.maxWidth).toBe("420px");
+    const timeline = view.container.querySelector('[data-slot="timeline-skeleton"]');
+    expect(timeline).not.toBeNull();
+    expect(timeline?.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(timeline?.querySelector(".size-6.rounded-full")).not.toBeNull();
     view.unmount();
     localStorage.removeItem(storageKey);
   });

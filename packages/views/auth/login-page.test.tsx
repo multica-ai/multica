@@ -82,6 +82,8 @@ vi.mock("@multica/core/types", () => ({}));
 // Import after mocks
 // ---------------------------------------------------------------------------
 
+import { configStore } from "@multica/core/config";
+import { externalNavigation } from "./cli-callback";
 import { LoginPage, validateCliCallback } from "./login-page";
 import { consumeGoogleOAuthState } from "./google-oauth-state";
 
@@ -100,6 +102,7 @@ function getOTPInput() {
 
 describe("LoginPage", () => {
   const onSuccess = vi.fn();
+  let mockNavigateExternal: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -110,15 +113,13 @@ describe("LoginPage", () => {
     mockApiGetMe.mockRejectedValue(new Error("unauthorized"));
     localStorage.clear();
     sessionStorage.clear();
-    // Reset window.location for tests that change it
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "http://localhost:3000" },
-    });
+    mockNavigateExternal = vi.spyOn(externalNavigation, "assign").mockImplementation(() => {});
   });
 
   afterEach(() => {
+    mockNavigateExternal.mockRestore();
     vi.useRealTimers();
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "unknown" });
   });
 
   // -------------------------------------------------------------------------
@@ -159,6 +160,29 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue/i }),
     ).toBeInTheDocument();
   });
+
+  it("links the Terms of Service and Privacy Policy on the hosted service", () => {
+    configStore.getState().setDaemonConfig({ daemonSetupTarget: "cloud" });
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+
+    expect(screen.getByText(/by continuing, you agree to the/i)).toBeInTheDocument();
+    const terms = screen.getByRole("link", { name: "Terms of Service" });
+    expect(terms).toHaveAttribute("href", "https://multica.ai/terms");
+    expect(terms).toHaveAttribute("target", "_blank");
+    const privacy = screen.getByRole("link", { name: "Privacy Policy" });
+    expect(privacy).toHaveAttribute("href", "https://multica.ai/privacy");
+    expect(privacy).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["self_host", "unknown"] as const)(
+    "shows no Terms consent when the server is %s",
+    (daemonSetupTarget) => {
+      configStore.getState().setDaemonConfig({ daemonSetupTarget });
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      expect(screen.queryByText(/by continuing, you agree to the/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Terms of Service" })).not.toBeInTheDocument();
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Email validation
@@ -443,7 +467,8 @@ describe("LoginPage", () => {
       screen.getByRole("button", { name: /continue with google/i }),
     );
 
-    const redirectUrl = new URL(window.location.href);
+    expect(mockNavigateExternal).toHaveBeenCalledTimes(1);
+    const redirectUrl = new URL(mockNavigateExternal.mock.calls[0]![0] as string);
     expect(redirectUrl.origin).toBe("https://accounts.google.com");
     const stateParam = redirectUrl.searchParams.get("state");
     expect(stateParam).toMatch(/^[0-9a-f]{48}$/);
@@ -558,8 +583,10 @@ describe("LoginPage", () => {
     await user.click(screen.getByRole("button", { name: /^authorize$/i }));
 
     expect(onTokenObtained).toHaveBeenCalled();
-    expect(window.location.href).toContain(
-      "http://localhost:9876/callback?token=existing-jwt&state=abc",
+    expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+      expect.stringContaining(
+        "http://localhost:9876/callback?token=existing-jwt&state=abc",
+      ),
     );
   });
 
@@ -650,8 +677,10 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(mockApiIssueCliToken).toHaveBeenCalled();
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=fresh-jwt&state=abc",
+        ),
       );
     });
   });
@@ -698,7 +727,7 @@ describe("LoginPage", () => {
     });
 
     // Must NOT redirect before the user clicks Authorize.
-    expect(window.location.href).toBe("http://localhost:3000");
+    expect(mockNavigateExternal).not.toHaveBeenCalled();
     expect(screen.getByText(/cli@example.com/)).toBeInTheDocument();
     expect(screen.getByTestId("cli-callback-host")).toHaveTextContent(
       "localhost:9876",
@@ -708,8 +737,10 @@ describe("LoginPage", () => {
 
     await waitFor(() => {
       expect(onTokenObtained).toHaveBeenCalled();
-      expect(window.location.href).toContain(
-        "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+      expect(mockNavigateExternal).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          "http://localhost:9876/callback?token=new-jwt-token&state=xyz",
+        ),
       );
     });
 
@@ -792,6 +823,46 @@ describe("LoginPage", () => {
     expect(
       screen.getByText(/sign in to multica/i),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the card mounted across steps and marks OTP slots invalid with shake before clearing", async () => {
+    mockSendCode.mockResolvedValueOnce(undefined);
+    mockVerifyCode.mockRejectedValueOnce(new Error("Invalid code"));
+
+    const { container } = renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const card = container.querySelector("[data-slot='login-card']");
+    expect(card).not.toBeNull();
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+    });
+    // Same outer Card instance persists so AnimatedHeight can morph smoothly.
+    expect(container.querySelector("[data-slot='login-card']")).toBe(card);
+    expect(screen.getByRole("button", { name: /resend in/i })).toHaveClass("tabular-nums");
+
+    await user.type(getOTPInput(), "000000");
+
+    await waitFor(() => {
+      expect(screen.getByText("Invalid code")).toBeInTheDocument();
+    });
+    const group = container.querySelector("[data-slot='input-otp-group']");
+    expect(group).toHaveAttribute("data-invalid", "true");
+    expect(group).toHaveAttribute("data-shaking", "true");
+    const slots = container.querySelectorAll("[data-slot='input-otp-slot']");
+    expect(slots).toHaveLength(6);
+    for (const slot of slots) {
+      expect(slot).toHaveAttribute("aria-invalid", "true");
+    }
+
+    // After the shake delay, the rejected digits clear so the user can retype.
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(getOTPInput()).toHaveValue("");
   });
 
 });

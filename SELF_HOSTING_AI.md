@@ -4,9 +4,10 @@ This document is designed for AI agents to execute. Follow these steps exactly t
 
 ## Prerequisites
 
-- Docker and Docker Compose installed
-- Homebrew installed (for CLI)
-- At least one AI agent CLI on PATH: `claude` or `codex`
+- Git, curl, OpenSSL, Docker, and Docker Compose v2 or later on macOS or Linux
+- At least one [supported AI coding tool](https://multica.ai/docs/install-agent-runtime) on `PATH` and signed in, such as `claude` or `codex`
+
+Run setup in a local terminal outside Multica-managed agent runs. The installer can download the CLI from GitHub Releases without Homebrew. The manual steps below use Make and Homebrew.
 
 ## Install
 
@@ -36,8 +37,8 @@ multica setup self-host
 ```
 
 The `multica setup self-host` command will:
-1. Configure CLI to connect to localhost:8080 / localhost:3000
-2. Open a browser for login — use the emailed code, or the generated code printed in backend logs when Resend is unset
+1. Check the backend and save the [resolved addresses](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md#setup). With no URL overrides or saved addresses, these are `http://localhost:8080` and `http://localhost:3000`.
+2. Open a browser for login. Use the emailed code when SMTP or Resend is configured. Otherwise, read the generated code from the backend logs.
 3. Discover workspaces automatically
 4. Start the daemon in the background
 
@@ -55,10 +56,12 @@ Should show `running` with detected agents.
 # Stop the daemon
 multica daemon stop
 
-# Stop all Docker services
-cd multica
-make selfhost-stop
+# Stop the Compose stack created by the installer
+cd "${MULTICA_INSTALL_DIR:-$HOME/.multica/server}" &&
+  docker compose -f docker-compose.selfhost.yml down
 ```
+
+For the manual setup, run `make selfhost-stop` from the cloned repository instead.
 
 ## Custom Ports
 

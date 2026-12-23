@@ -35,6 +35,10 @@ type outboundQueries interface {
 // control and issue acknowledgements that rely on Slack mrkdwn entities.
 type replySender interface {
 	SendWithMetadata(ctx context.Context, out channel.OutboundMessage, metadata slack.SlackMetadata) (channel.SendResult, error)
+	// SendEphemeral posts a reply only userID can see (chat.postEphemeral),
+	// threaded into out.ThreadID when set. Used for replies that must not be
+	// visible to the rest of a channel, such as the account binding link.
+	SendEphemeral(ctx context.Context, out channel.OutboundMessage, userID string) error
 }
 
 // markdownReplySender posts one agent reply using Block Kit markdown blocks,

@@ -10,11 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
+import { useIsGuest } from "@multica/core/permissions";
+import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useModalStore } from "@multica/core/modals";
-import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
@@ -47,10 +49,13 @@ import {
   useInboxFilterStore,
   type InboxAgentFilter,
 } from "@multica/core/inbox/filter-store";
-import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 
 import { IssueDetail, issueHighlightMementoKey, type IssueDetailInboxHost } from "../../issues/components/issue-detail";
-import { IssueInboxBar } from "../../issues/actions/issue-inbox-actions";
+import {
+  IssueInboxBar,
+  IssueInboxGuestMoreMenu,
+  IssueInboxMoreMenuItems,
+} from "../../issues/actions/issue-inbox-actions";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { IssuePeekHost } from "../../issues/components/issue-peek";
@@ -82,14 +87,20 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
+import { useAppShell } from "../../layout/app-shell-context";
+import { ListColumn } from "../../layout/list-column";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../../platform/window-title-bar";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
 import { useTimeAgo } from "./inbox-list-item";
@@ -97,10 +108,27 @@ import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
+import {
+  resolveInboxIssueStatus,
+  useInboxMarkDoneEligible,
+  useMarkDoneArchive,
+} from "./use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
-import { InboxArchivedBar, InboxBarVisibility } from "./inbox-bar";
+import {
+  buildV1WorkingEntries,
+  countV1NeedsMeUnread,
+  nextV1InboxRow,
+  nextV1WorkingInboxRow,
+  orderV1WorkingInboxItems,
+  partitionV1InboxItems,
+} from "./v1-inbox-sections";
+import {
+  V1InboxSplitList,
+  useV1WorkspaceOthersDisclosure,
+} from "./v1-inbox-split-list";
+import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
 import { useTypeLabels } from "./inbox-detail-label";
@@ -114,9 +142,10 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
-import { InboxSettledMoreMenu } from "./inbox-more-menu";
 import { inboxListLoad, useFilteredInboxRows } from "./use-filtered-inbox-rows";
 import { useKeptOpenInboxRow } from "./use-kept-open-inbox-row";
 import { useAutoArchiveCause } from "./use-auto-archive-cause";
@@ -141,6 +170,7 @@ export function InboxPage() {
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
+  const { t: tIssues } = useT("issues");
   const showAutopilotQuotaRecoveryPrompt = useLimitRecoveryPrompt(
     "autopilot_quota",
   );
@@ -173,7 +203,19 @@ export function InboxPage() {
   }
 
   const wsId = useWorkspaceId();
+  const isGuest = useIsGuest(wsId);
   const isCompact = useIsCompact();
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const v1PrefsWsId = v1Enabled ? wsId : "";
+  const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
+  const v1SidebarActions = useV1SidebarActions(v1PrefsWsId);
+  const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
+  const usesPageList = isCompact || v1Enabled;
+  const outerTitleBar = useWindowTitleBar();
+  const detailTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
   const isArchivedView = tab === "archived";
   // The Snoozed tab lists issues, not notifications: what it opens is the
   // issue, with the bar that says when it comes back.
@@ -204,7 +246,23 @@ export function InboxPage() {
   const loadNextArchivedPage = useCallback(() => { void fetchNextArchivedPage(); }, [fetchNextArchivedPage]);
   const archivedLoading = archiveQuery.isLoading;
   const archivedError = archiveQuery.isError && !archiveQuery.data;
-  const snoozed = useSnoozedInboxRows(wsId, isSnoozedView || isCompact);
+  const snoozed = useSnoozedInboxRows(wsId, isSnoozedView || usesPageList);
+  const snoozedIssueIds = useMemo(
+    () => new Set(snoozed.rows.map((row) => row.issue_id)),
+    [snoozed.rows],
+  );
+  const subscribedQuery = useQuery({
+    ...subscribedIssueIdsOptions(wsId),
+    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+  });
+  const subscribedIssueIds = useMemo(
+    () => new Set(subscribedQuery.data ?? []),
+    [subscribedQuery.data],
+  );
+  const agentTaskSnapshotQuery = useQuery({
+    ...agentTaskSnapshotOptions(wsId),
+    enabled: v1Enabled && !isGuest && tab === "inbox" && !!wsId,
+  });
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
   // empty pages.
@@ -272,11 +330,12 @@ export function InboxPage() {
   // the filters itself. The page only opens the notification the URL names,
   // so changing a filter in the sidebar (even on another tab) never closes the
   // open detail.
-  const opensAnyLiveRow = !isCompact && tab === "inbox";
-  const opensAnyArchivedRow = !isCompact && isArchivedView;
+  const opensAnyLiveRow = !usesPageList && tab === "inbox";
+  const opensAnyArchivedRow = !usesPageList && isArchivedView;
   // The open notification stays in place when something other than an Inbox
-  // action takes it out of the live list (`keepOpenInboxRow`). On desktop
-  // that list is the Work panel section's; a phone keeps it in the page's own.
+  // action takes it out of the live list (`keepOpenInboxRow`). On V0 desktop
+  // that list is the Work panel section's; compact widths and Multica 1.0
+  // keep it in the page's own list column.
   const sectionList = useFilteredInboxRows(wsId, selectedKey || null, opensAnyLiveRow);
   const pageList = useKeptOpenInboxRow(
     wsId,
@@ -285,7 +344,7 @@ export function InboxPage() {
     activeRows,
     selectedKey || null,
     effectiveFilters,
-    isCompact && tab === "inbox",
+    usesPageList && tab === "inbox",
   );
   // Leaving the page leaves its open row and releases any manual-unread guard,
   // so reopening the same notification later marks it read again.
@@ -337,11 +396,57 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
+  const v1LiveSplit = useMemo(
+    () =>
+      v1Enabled && tab === "inbox"
+        ? partitionV1InboxItems(visibleItems, activeIssueIds)
+        : null,
+    [v1Enabled, tab, visibleItems, activeIssueIds],
+  );
+  const includeSubscribedWorking =
+    !hasActiveFilters ||
+    (inboxFilterCount(effectiveFilters) === 1 && effectiveFilters.agent === "running");
+  const v1WorkingEntries = useMemo(
+    () =>
+      v1LiveSplit
+        ? buildV1WorkingEntries({
+            workingInboxItems: v1LiveSplit.working,
+            activityByIssueId,
+            subscribedIssueIds,
+            snoozedIssueIds,
+            includeSubscribedActive: !isGuest && includeSubscribedWorking,
+            scope: v1WorkingScope,
+          })
+        : [],
+    [
+      v1LiveSplit,
+      activityByIssueId,
+      subscribedIssueIds,
+      snoozedIssueIds,
+      isGuest,
+      includeSubscribedWorking,
+      v1WorkingScope,
+    ],
+  );
+  const v1WorkingIssueKeySet = useMemo(
+    () =>
+      new Set(
+        v1WorkingEntries
+          .filter((entry) => entry.kind === "issue")
+          .map((entry) => entry.issueId),
+      ),
+    [v1WorkingEntries],
+  );
 
   // Inbox zero: the bleeding m rises once, at the moment the last notification
   // leaves; opening an already-empty inbox shows it at rest. Archived and
   // filtered views are not inbox zero, so they never arm it.
-  const inboxZeroCount = tab !== "inbox" || hasActiveFilters || liveFailed ? -1 : visibleItems.length;
+  const inboxZeroCount =
+    tab !== "inbox" || hasActiveFilters || liveFailed
+      ? -1
+      : v1LiveSplit
+        ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+        : visibleItems.length;
   const [prevInboxZeroCount, setPrevInboxZeroCount] = useState(inboxZeroCount);
   const [inboxZeroRises, setInboxZeroRises] = useState(false);
   if (inboxZeroCount !== prevInboxZeroCount) {
@@ -372,12 +477,22 @@ export function InboxPage() {
   // the shell's progress bar covers the swap on both platforms.
   useReportNavigating(detailSwapping);
 
+  const selectedIsV1WorkingIssue = v1WorkingIssueKeySet.has(selectedKey);
+  const v1WorkingLoading =
+    v1Enabled &&
+    !isGuest &&
+    tab === "inbox" &&
+    includeSubscribedWorking &&
+    (v1Prefs.loading || subscribedQuery.isLoading || agentTaskSnapshotQuery.isLoading);
+
   // Keep recognition across page mounts and query-cache eviction. A remembered
   // selection that disappears stays in Inbox; an unknown shared link still
   // falls back to the issue page.
   useEffect(() => {
-    if (selected) useInboxSelectionStore.getState().rememberResolvedKey(wsId, selectedKey);
-  }, [wsId, selected, selectedKey]);
+    if (selected || selectedIsV1WorkingIssue) {
+      useInboxSelectionStore.getState().rememberResolvedKey(wsId, selectedKey);
+    }
+  }, [wsId, selected, selectedIsV1WorkingIssue, selectedKey]);
 
   // Both the tab and the selection live in the URL, so every write carries
   // the tab: a bare `?issue=` would silently drop the user out of it on the
@@ -444,9 +559,10 @@ export function InboxPage() {
   // too — clear the selection and stay on /inbox instead.
   useEffect(() => {
     if (isSnoozedView) return;
-    if (viewLoading || viewError || lookupLoading || lookupError) return;
+    if (viewLoading || viewError || lookupLoading || lookupError || v1WorkingLoading) return;
     if (!selectedKey) return;
     if (selected) return;
+    if (selectedIsV1WorkingIssue) return;
     if (selectionFilteredOut) return;
     const store = useInboxSelectionStore.getState();
     // An Inbox action that took the open row opens what comes next itself.
@@ -462,8 +578,10 @@ export function InboxPage() {
     viewError,
     lookupLoading,
     lookupError,
+    v1WorkingLoading,
     selectedKey,
     selected,
+    selectedIsV1WorkingIssue,
     selectionFilteredOut,
     replace,
     wsPaths,
@@ -473,6 +591,13 @@ export function InboxPage() {
   ]);
 
   const unreadCount = useInboxUnreadCount(wsId);
+  const v1NeedsMeUnread = useMemo(
+    () =>
+      v1Enabled && inboxQuery.data !== undefined
+        ? countV1NeedsMeUnread(items, activeIssueIds)
+        : unreadCount,
+    [v1Enabled, inboxQuery.data, items, activeIssueIds, unreadCount],
+  );
 
   const markReadMutation = useMarkInboxRead();
   const [archiveAllConfirmOpen, setArchiveAllConfirmOpen] = useState(false);
@@ -487,7 +612,6 @@ export function InboxPage() {
   const archiveBatchWithUndo = useArchiveInboxBatchWithUndo();
   const restoreInbox = useRestoreInbox();
   const keptText = useKeptInboxRowText(wsId);
-  const barVisible = useInboxBarStore((s) => s.visible);
   const { categoryOf } = useIssueStatuses(wsId);
   const markAllReadMutation = useMarkAllInboxRead();
   const archiveAllMutation = useArchiveAllInbox();
@@ -659,12 +783,23 @@ export function InboxPage() {
   // unarchive.
   // The rows in the order the user sees them: on desktop the Work panel
   // section's, which applies the same filters.
-  const listedItems = opensAnyLiveRow ? sectionList.rows : selectionItems;
+  const listedItems = useMemo(
+    () =>
+      opensAnyLiveRow
+        ? sectionList.rows
+        : v1LiveSplit
+          ? [
+              ...v1LiveSplit.needsMe,
+              ...orderV1WorkingInboxItems(v1LiveSplit.working, activityByIssueId),
+            ]
+          : selectionItems,
+    [opensAnyLiveRow, sectionList.rows, v1LiveSplit, activityByIssueId, selectionItems],
+  );
   // Warm the next two rows around the active selection on Archived & compact
   // lists so unarchive/archive auto-advance renders from cache without flashing.
   useInboxIssuePrefetch(
     wsId,
-    isArchivedView || isCompact ? listedItems : [],
+    isArchivedView || usesPageList ? listedItems : [],
     (item) => inboxRowHref(wsPaths, item),
     selectedKey || null,
   );
@@ -673,13 +808,23 @@ export function InboxPage() {
   const recordTransition = useInboxSelectionStore((s) => s.recordTransition);
   // Moving the selection off a row (an Inbox action on it) lets it go rather
   // than keep it in place.
+  const nextSelectionRow = (
+    list: readonly InboxItem[],
+    key: string,
+    leaving?: (item: InboxItem) => boolean,
+  ): InboxItem | null => {
+    if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
+    return effectiveFilters.agent === "running"
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving)
+      : nextV1InboxRow(list, key, activeIssueIds, leaving);
+  };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
     const wasSelected = !!target && inboxRowKey(target) === selectedKey;
     if (!wasSelected) return;
     leaveRow(wsId, selectedKey);
     // Only clear the selection when nothing else is left.
-    const next = nextInboxRow(list, selectedKey);
+    const next = nextSelectionRow(list, selectedKey);
     if (!next && cleared) recordLastCleared(wsId, cleared);
     const nextKey = next ? inboxRowKey(next) : "";
     recordTransition(wsId, nextKey, "next");
@@ -693,17 +838,21 @@ export function InboxPage() {
   ) => {
     const open = listedItems.find((i) => inboxRowKey(i) === selectedKey);
     const takesOpen = !!open && archives(open);
+    const openHref = takesOpen && open ? inboxRowHref(wsPaths, open) : undefined;
     const takenIds = takesOpen ? collectBatchArchiveIds(queryClient, wsId, archives) : [];
-    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null);
+    void archiveBatchWithUndo(archive, archives, failed, takesOpen ? selectedKey : null, {
+      returnHref: openHref,
+    });
     if (!takesOpen) return;
     leaveRow(wsId, selectedKey);
-    const next = nextInboxRow(listedItems, selectedKey, archives);
+    const next = nextSelectionRow(listedItems, selectedKey, archives);
     if (!next && takenIds.length > 0) {
       recordLastCleared(wsId, {
         kind: "batch_archived",
         count: takenIds.length,
         itemIds: takenIds,
         key: selectedKey,
+        href: openHref,
         clearedAt: Date.now(),
       });
     }
@@ -713,20 +862,23 @@ export function InboxPage() {
   // Toasts live in these shared handlers so every archive surface confirms alike.
   const handleArchive = (id: string) => {
     const target = listedItems.find((i) => i.id === id);
+    const key = target ? inboxRowKey(target) : id;
+    const href = target ? inboxRowHref(wsPaths, target) : undefined;
+    const wasSelected = !!target && key === selectedKey;
     const cleared: LastInboxCleared | undefined = target
       ? {
           kind: "archived",
           itemId: target.id,
-          key: inboxRowKey(target),
+          key,
           label: clearedLabelForItem(target),
-          href: inboxRowHref(wsPaths, target),
+          href: href!,
           clearedAt: Date.now(),
         }
       : undefined;
     advanceSelectionPast(id, listedItems, cleared);
     // Archived already: moving on is all that is left.
     if (settledRow?.item.id === id) return;
-    archiveWithUndo(id, target ? inboxRowKey(target) : id);
+    archiveWithUndo(id, key, { returnHref: wasSelected ? href : undefined });
   };
 
   const handleUnarchive = (id: string) => {
@@ -739,22 +891,58 @@ export function InboxPage() {
   const settledNotice = settledRow && !settledRow.item.issue_id ? settledRow : null;
   const { cause: settledCause } = useAutoArchiveCause(settledNotice);
 
+  const canMarkDone = useInboxMarkDoneEligible(wsId);
+  const markDoneArchive = useMarkDoneArchive();
+  const handleMarkDoneArchive = (id: string) => {
+    const item = listedItems.find((i) => i.id === id);
+    if (!item?.issue_id || !canMarkDone(item)) return;
+    const prevStatus = resolveInboxIssueStatus(queryClient, wsId, item);
+    if (!prevStatus) return;
+    const label = clearedLabelForItem(item);
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
+    const actionId = markDoneArchive({
+      id: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      returnHref: wasSelected ? href : undefined,
+    });
+    advanceSelectionPast(id, listedItems, {
+      kind: "done_archived",
+      actionId,
+      itemId: item.id,
+      issueId: item.issue_id,
+      prevStatus,
+      key,
+      label,
+      href,
+      clearedAt: Date.now(),
+    });
+  };
+
   const unsubscribable = useInboxUnsubscribable(wsId);
   const unsubscribeArchive = useUnsubscribeArchive();
   const handleUnsubscribeArchive = (id: string, scope: InboxUnsubscribeScope = "issue") => {
     const item = listedItems.find((i) => i.id === id);
     if (!item?.issue_id) return;
+    const key = inboxRowKey(item);
+    const href = inboxRowHref(wsPaths, item);
+    const wasSelected = key === selectedKey;
     advanceSelectionPast(id, listedItems, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
-      key: inboxRowKey(item),
+      key,
       label: clearedLabelForItem(item),
-      href: inboxRowHref(wsPaths, item),
+      href,
       undoable: scope === "issue",
       clearedAt: Date.now(),
     });
-    unsubscribeArchive({ id, issueId: item.issue_id }, scope);
+    unsubscribeArchive(
+      { id, issueId: item.issue_id, returnHref: wasSelected ? href : undefined },
+      scope,
+    );
   };
 
   // An open issue's E belongs to its bar (`IssueInboxBar`).
@@ -773,15 +961,52 @@ export function InboxPage() {
       : null,
   );
 
+  const v1WorkspaceEntryKeys = useMemo(
+    () =>
+      v1WorkingEntries
+        .filter((entry) => entry.kind === "issue" && entry.scope === "workspace")
+        .map((entry) => entry.key),
+    [v1WorkingEntries],
+  );
+  const v1WorkspaceOthers = useV1WorkspaceOthersDisclosure({
+    persistedCollapsed: v1Prefs.inboxWorkingOthersCollapsed,
+    selectedKey,
+    workspaceEntryKeys: v1WorkspaceEntryKeys,
+    isHydrating: v1WorkingLoading,
+    onCollapsedChange: v1SidebarActions.setInboxWorkingOthersCollapsed,
+  });
+
   // J / K step through the current tab's rows without archiving or touching
   // the mouse. Uses the same row order the sidebar/list displays.
   const navigationTargets = useMemo((): readonly { key: string; issueId: string | null }[] => {
     if (isSnoozedView) {
       return snoozed.rows.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
-    const source = isArchivedView ? (isCompact ? visibleItems : archivedItems) : listedItems;
+    if (v1LiveSplit) {
+      const visibleWorkingEntries = v1WorkspaceOthers.open
+        ? v1WorkingEntries
+        : v1WorkingEntries.filter(
+            (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
+          );
+      return [
+        ...v1LiveSplit.needsMe.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id })),
+        ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
+      ];
+    }
+    const source = isArchivedView ? (usesPageList ? visibleItems : archivedItems) : listedItems;
     return source.map((item) => ({ key: inboxRowKey(item), issueId: item.issue_id }));
-  }, [isSnoozedView, snoozed.rows, isArchivedView, isCompact, visibleItems, archivedItems, listedItems]);
+  }, [
+    isSnoozedView,
+    snoozed.rows,
+    v1LiveSplit,
+    v1WorkingEntries,
+    v1WorkspaceOthers.open,
+    isArchivedView,
+    usesPageList,
+    visibleItems,
+    archivedItems,
+    listedItems,
+  ]);
 
   const stepSelection = (direction: "next" | "prev") => {
     if (navigationTargets.length === 0) return;
@@ -799,7 +1024,8 @@ export function InboxPage() {
       writeViewState(issueHighlightMementoKey(target.issueId), undefined);
       useInboxSelectionStore.getState().requestLanding(target.issueId);
     }
-    recordTransition(wsId, target.key, direction);
+    // J/K rapid keyboard stepping stays instant (motion.md); reserve directional
+    // enter transitions for auto-advance after archive/snooze and undo.
     setSelectedKey(target.key);
   };
 
@@ -832,6 +1058,7 @@ export function InboxPage() {
   // the selection and toasts exactly like the row actions do.
   const commandBarHandlersRef = useRef({
     handleArchive,
+    handleMarkDoneArchive,
     handleMarkUnread,
     handleMarkAllRead,
     handleArchiveAllRead,
@@ -839,23 +1066,28 @@ export function InboxPage() {
   useEffect(() => {
     commandBarHandlersRef.current = {
       handleArchive,
+      handleMarkDoneArchive,
       handleMarkUnread,
       handleMarkAllRead,
       handleArchiveAllRead,
     };
   });
   const commandBarItem = isArchivedView ? null : selected;
+  const commandBarCanMarkDone = !!commandBarItem && !settledRow && canMarkDone(commandBarItem);
   useRegisterCommandBarContext(
     useMemo(
       () => ({
         kind: "inbox",
         item: commandBarItem,
         archive: (id: string) => commandBarHandlersRef.current.handleArchive(id),
+        markDone: commandBarCanMarkDone
+          ? (id: string) => commandBarHandlersRef.current.handleMarkDoneArchive(id)
+          : undefined,
         markUnread: (id: string) => commandBarHandlersRef.current.handleMarkUnread(id),
         markAllRead: () => commandBarHandlersRef.current.handleMarkAllRead(),
         archiveAllRead: () => commandBarHandlersRef.current.handleArchiveAllRead(),
       }),
-      [commandBarItem],
+      [commandBarItem, commandBarCanMarkDone],
     ),
   );
 
@@ -872,7 +1104,7 @@ export function InboxPage() {
   // -- Shared sub-components --------------------------------------------------
 
   const tabLabel = {
-    inbox: t(($) => $.page.title),
+    inbox: v1Enabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   }[tab];
@@ -886,9 +1118,10 @@ export function InboxPage() {
           tab={tab}
           onSelect={setTab}
           onPrefetch={prefetchTab}
-          unread={unreadCount}
+          unread={v1Enabled ? v1NeedsMeUnread : unreadCount}
           snoozed={snoozed.rows.length}
-          size="page"
+          size={isCompact ? "page" : "section"}
+          inboxLabel={v1Enabled ? t(($) => $.list.needs_me_title) : undefined}
           className="text-body font-medium"
         />
       }
@@ -938,6 +1171,38 @@ export function InboxPage() {
             <ListChecks className="h-4 w-4" />
             {t(($) => $.menu.archive_completed)}
           </DropdownMenuItem>
+          {v1Enabled && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>
+                  {t(($) => $.list.working_settings_title)}
+                </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  data-slot="v1-inbox-menu-working-compact"
+                  checked={v1Prefs.inboxWorkingCompact}
+                  onCheckedChange={(checked) =>
+                    v1SidebarActions.setInboxWorkingCompact(Boolean(checked))
+                  }
+                >
+                  {t(($) => $.list.working_compact_label)}
+                </DropdownMenuCheckboxItem>
+                {!isGuest && (
+                  <DropdownMenuCheckboxItem
+                    data-slot="v1-inbox-menu-working-workspace"
+                    checked={v1WorkingScope === "workspace"}
+                    onCheckedChange={(checked) =>
+                      v1SidebarActions.setInboxWorkingScope(
+                        checked ? "workspace" : "mine",
+                      )
+                    }
+                  >
+                    {t(($) => $.list.working_workspace_label)}
+                  </DropdownMenuCheckboxItem>
+                )}
+              </DropdownMenuGroup>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       )}
@@ -952,6 +1217,11 @@ export function InboxPage() {
       retrying={inboxQuery.isFetching}
       onRetry={() => void inboxQuery.refetch()}
     />
+  );
+
+  const v1MotionScopeKey = useMemo(
+    () => `${wsId}:${v1WorkingScope}:${JSON.stringify(effectiveFilters)}`,
+    [wsId, v1WorkingScope, effectiveFilters],
   );
 
   const list = isSnoozedView ? (
@@ -987,37 +1257,73 @@ export function InboxPage() {
         onMarkRead: handleMarkRead,
         onMarkUnread: handleMarkUnread,
         onAction: isArchivedView ? handleUnarchive : handleArchive,
+        onMarkDone: handleMarkDoneArchive,
+        canMarkDone,
         onDelete: (id) => setDeleteTarget(selectionItems.find((item) => item.id === id) ?? null),
         onUnsubscribeArchive: handleUnsubscribeArchive,
         canUnsubscribe: unsubscribable,
       }}
     >
-      <InboxList
-        items={visibleItems}
-        view={view}
-        selectedKey={selectedKey}
-        onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
-        loadingMore={archiveQuery.isFetchingNextPage}
-        loadMoreError={archiveQuery.isFetchNextPageError}
-        onSelect={handleSelect}
-        onAction={isArchivedView ? handleUnarchive : handleArchive}
-        emptyLabel={
-          hasActiveFilters && visibleItems.length === 0
-            ? t(($) => $.filters.empty)
-            : undefined
-        }
-        emptyAction={
-          hasActiveFilters && visibleItems.length === 0 ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => clearFilters(wsId)}
-            >
-              {t(($) => $.filters.clear)}
-            </Button>
-          ) : undefined
-        }
-      />
+      {v1LiveSplit ? (
+        <V1InboxSplitList
+          wsId={wsId}
+          needsMeItems={v1LiveSplit.needsMe}
+          workingEntries={v1WorkingEntries}
+          selectedKey={selectedKey}
+          onSelect={handleSelect}
+          onSelectIssue={openFromList}
+          onAction={handleArchive}
+          workingOnlyFilter={effectiveFilters.agent === "running"}
+          isHydrating={v1WorkingLoading}
+          isGuest={isGuest}
+          motionScopeKey={v1MotionScopeKey}
+          workspaceOthersOpen={v1WorkspaceOthers.open}
+          onWorkspaceOthersOpenChange={v1WorkspaceOthers.onOpenChange}
+          emptyLabel={
+            hasActiveFilters && visibleItems.length === 0
+              ? t(($) => $.filters.empty)
+              : undefined
+          }
+          emptyAction={
+            hasActiveFilters && visibleItems.length === 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => clearFilters(wsId)}
+              >
+                {t(($) => $.filters.clear)}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <InboxList
+          items={visibleItems}
+          view={view}
+          selectedKey={selectedKey}
+          onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
+          loadingMore={archiveQuery.isFetchingNextPage}
+          loadMoreError={archiveQuery.isFetchNextPageError}
+          onSelect={handleSelect}
+          onAction={isArchivedView ? handleUnarchive : handleArchive}
+          emptyLabel={
+            hasActiveFilters && visibleItems.length === 0
+              ? t(($) => $.filters.empty)
+              : undefined
+          }
+          emptyAction={
+            hasActiveFilters && visibleItems.length === 0 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => clearFilters(wsId)}
+              >
+                {t(($) => $.filters.clear)}
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {activeDeleteTarget && (
         <InboxDeleteDialog
           key={activeDeleteTarget.id}
@@ -1064,6 +1370,22 @@ export function InboxPage() {
     </>
   );
 
+  // A notification without an issue that left the Inbox on its own: say so
+  // in the header, with the way back and the way on. An issue's header group
+  // does this for an issue's notification.
+  const keptStatus = settledNotice ? keptText.status(settledNotice, settledCause) : null;
+  const keptNotice =
+    settledNotice && keptStatus && detailItem && inboxRowKey(detailItem) === settledNotice.key ? (
+      <InboxKeptActions
+        label={keptStatus.label}
+        hint={keptStatus.hint}
+        undoLabel={keptStatus.undo}
+        onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
+        next={nextSelectionRow(listedItems, settledNotice.key)}
+        onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
+      />
+    ) : null;
+
   // Compact widths only: the detail fills the screen there, and its leading
   // slot is the nav trigger, as on every other page. The nav sheet holds the
   // Work panel's Inbox section with the open row lit, so that is the way to
@@ -1072,48 +1394,46 @@ export function InboxPage() {
   // own header; the states drawn here (a notification with no issue, and a
   // crashed detail) need this one or they strand the reader with no nav.
   const compactHeader = isCompact ? (
-    <PageHeader>
-      <h1 className="truncate text-body font-semibold">{tabLabel}</h1>
+    <PageHeader className="@container/issue-header">
+      <h1 className="min-w-0 flex-1 truncate text-body font-semibold">{tabLabel}</h1>
+      {keptNotice}
     </PageHeader>
   ) : null;
 
-  // A notification without an issue that left the Inbox on its own: say so
-  // in a group floating over it, with the way back and the way on. An issue's
-  // group does this for an issue's notification.
-  const keptStatus = settledNotice ? keptText.status(settledNotice, settledCause) : null;
-  const keptNotice =
-    settledNotice && keptStatus && detailItem && inboxRowKey(detailItem) === settledNotice.key ? (
-      <div className="@container/inbox-bar pointer-events-none absolute inset-x-0 bottom-6 z-10 flex justify-center px-6 max-md:above-chat-launcher">
-        <InboxBarVisibility hidden={!barVisible}>
-          <InboxKeptActions
-            label={keptStatus.label}
-            hint={keptStatus.hint}
-            undoLabel={keptStatus.undo}
-            onUndo={() => void restoreInbox(settledNotice.item.id, { quiet: true })}
-            next={nextInboxRow(listedItems, settledNotice.key)}
-            onNext={() => advanceSelectionPast(settledNotice.item.id, listedItems)}
-          />
-        </InboxBarVisibility>
-      </div>
-    ) : null;
-
-  // The issue the detail shows: the open notification's, or on the Snoozed
-  // tab the snoozed issue itself.
-  const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
+  // The issue the detail shows: the open notification's, a subscribed active
+  // issue selected from the V1 Working shelf, or on the Snoozed tab the
+  // snoozed issue itself.
+  const detailIssueId =
+    isSnoozedView || (detailKey && v1WorkingIssueKeySet.has(detailKey))
+      ? detailKey || null
+      : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
-    barHidden: !barVisible,
-    bar: (issueActions) => (
-      <InboxBarVisibility hidden={!barVisible}>
-        {isArchivedView && detailItem ? (
-          <InboxArchivedBar
-            onRestore={() => handleUnarchive(detailItem.id)}
-            more={<InboxSettledMoreMenu issueId={issueId} />}
-          />
-        ) : (
-          <IssueInboxBar issueId={issueId} issueActions={issueActions} movingOn={detailSwapping} isSnoozedView={isSnoozedView} />
-        )}
-      </InboxBarVisibility>
+    bar: (controls) =>
+      isArchivedView && detailItem ? (
+        <InboxArchivedBar onRestore={() => handleUnarchive(detailItem.id)} />
+      ) : (
+        <IssueInboxBar
+          issueId={issueId}
+          movingOn={detailSwapping}
+          isSnoozedView={isSnoozedView}
+          onOpenMoreMenu={controls?.openMoreMenu}
+          registerUnsubscribeShortcut={!controls?.guest}
+        />
+      ),
+    menuItems: () => (
+      <IssueInboxMoreMenuItems
+        issueId={issueId}
+        isSnoozedView={isSnoozedView}
+        isArchivedView={isArchivedView}
+      />
+    ),
+    guestMoreMenu: () => (
+      <IssueInboxGuestMoreMenu
+        issueId={issueId}
+        isSnoozedView={isSnoozedView}
+        isArchivedView={isArchivedView}
+      />
     ),
   });
 
@@ -1136,8 +1456,12 @@ export function InboxPage() {
         </div>
       ) : undefined}
     >
-      {/* Shift+Click on an issue mention peeks it over the detail pane. */}
-      <IssuePeekHost key={detailIssueId}>
+      {/* Shift+Click on an issue mention docks it beside the detail pane. */}
+      <IssuePeekHost
+        key={detailIssueId}
+        scopeLabel={tIssues(($) => $.peek.issue_scope)}
+        highlightStepMention
+      >
         <IssueDetail
           key={detailIssueId}
           issueId={detailIssueId}
@@ -1161,7 +1485,7 @@ export function InboxPage() {
           readsInbox={false}
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
-          leadingAction={isCompact ? <CollapsedNavTrigger /> : undefined}
+          leadingAction={isCompact ? <CollapsedNavTrigger /> : v1Enabled ? false : undefined}
           inbox={inboxHost(detailIssueId)}
           onDelete={() => {
             // Issue deletion CASCADE-deletes the inbox item server-side, and the
@@ -1175,12 +1499,21 @@ export function InboxPage() {
     </ErrorBoundary>
   ) : detailItem ? (
     <>
-    {keptNotice}
-    <div key={detailItem.id} className="animate-inbox-enter-fade p-6">
+    {!isCompact && (
+      <PageHeader leading={v1Enabled ? false : undefined} className="@container/issue-header">
+        <h1 className="min-w-0 flex-1 truncate text-body font-semibold">
+          {typeLabels[detailItem.type]}
+        </h1>
+        {keptNotice}
+      </PageHeader>
+    )}
+    <div key={detailItem.id} className="animate-inbox-enter-fade min-h-0 flex-1 overflow-y-auto p-6">
       <h2 className="text-title font-semibold">
         {isQuotaNotice(detailItem.type)
           ? typeLabels[detailItem.type]
-          : getInboxDisplayTitle(detailItem)}
+          : detailItem.type === "quick_create_failed"
+            ? t(($) => $.detail.quick_create_failed_title)
+            : getInboxDisplayTitle(detailItem)}
       </h2>
       <p className="mt-1 text-body text-muted-foreground">
         {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
@@ -1192,6 +1525,8 @@ export function InboxPage() {
         />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
+      ) : detailItem.type === "quick_create_failed" ? (
+        <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
         <div className="mt-4 text-body leading-relaxed text-foreground">
           {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
@@ -1269,23 +1604,22 @@ export function InboxPage() {
               {t(($) => $.detail.retry_with_context)}
             </Button>
           )}
+        {/* A failure carrying a source context retries in
+            place above; every other failure is resubmitted through the dialog. */}
+        {detailItem.type === "quick_create_failed" &&
+          !(detailItem.details?.source_context_id && detailItem.details?.task_id) && (
+          <QuickCreateResubmitButton item={detailItem} />
+        )}
         {isQuickCreateOutcome(detailItem.type) && (
           <Button
             size="sm"
+            variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
             onClick={() => {
-              // Seed the legacy advanced form with the original prompt so the
-              // user can recover their input in the full editor instead of
-              // retyping. The agent picker hint becomes the assignee
-              // candidate (still editable).
-              const prompt = detailItem.details?.original_prompt ?? "";
-              const agentId = detailItem.details?.agent_id;
-              useIssueDraftStore.getState().setManual({
-                description: prompt,
-                ...(agentId
-                  ? { assigneeType: "agent" as const, assigneeId: agentId }
-                  : {}),
-              });
-              useModalStore.getState().open("create-issue");
+              // Open the full form in an isolated draft seeded with the
+              // original request (prompt, agent or squad, project, parent,
+              // priority, due date, attachments) so recovery neither loses
+              // those fields nor overwrites an unsent draft (#12639).
+              void openQuickCreateFullForm(detailItem, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
             }}
           >
             {t(($) => $.detail.edit_advanced)}
@@ -1436,7 +1770,7 @@ export function InboxPage() {
 
   const emptyDetail = (
     <>
-      <PageHeader>
+      <PageHeader leading={v1Enabled ? false : undefined}>
         <h1 className="text-body font-semibold">{tabLabel}</h1>
       </PageHeader>
       {liveFailed ? (
@@ -1445,7 +1779,13 @@ export function InboxPage() {
         <InboxEmptyState
           wsId={wsId}
           tab={tab}
-          visibleCount={isSnoozedView ? snoozed.rows.length : visibleItems.length}
+          visibleCount={
+            isSnoozedView
+              ? snoozed.rows.length
+              : v1LiveSplit
+                ? v1LiveSplit.needsMe.length + v1WorkingEntries.length
+                : visibleItems.length
+          }
           totalActiveCount={items.length}
           hasActiveFilters={hasActiveFilters}
           inboxZeroRises={inboxZeroRises}
@@ -1456,13 +1796,63 @@ export function InboxPage() {
     </>
   );
 
-  if (viewLoading) {
-    return (
+  const listLoadingSkeleton = (
+    <div className="flex flex-1 flex-col min-h-0">
+      <div className="flex h-12 shrink-0 items-center pl-5 pr-2.5">
+        <Skeleton className="h-5 w-16" />
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+            <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-3 w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const detailLoadingSkeleton = (
+    <div
+      data-slot="inbox-detail-skeleton"
+      className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <PageHeader leading={v1Enabled ? false : undefined}>
+        <Skeleton className="h-4 w-24" />
+      </PageHeader>
       <div className="min-w-0 flex-1 p-6">
         <Skeleton className="h-6 w-48" />
         <Skeleton className="mt-4 h-4 w-32" />
       </div>
+    </div>
+  );
+
+  if (v1Enabled) {
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-1" data-slot="v1-inbox-split">
+        <ListColumn width="list" onToggle={null}>
+          {viewLoading ? listLoadingSkeleton : listPanel}
+        </ListColumn>
+        <WindowTitleBarProvider value={detailTitleBar}>
+          <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {viewLoading ? detailLoadingSkeleton : (detailContent ?? emptyDetail)}
+          </div>
+        </WindowTitleBarProvider>
+        <InboxArchiveAllDialog
+          open={archiveAllConfirmOpen}
+          count={items.length}
+          onClose={() => setArchiveAllConfirmOpen(false)}
+          onConfirm={handleArchiveAll}
+        />
+      </div>
     );
+  }
+
+  if (viewLoading) {
+    return detailLoadingSkeleton;
   }
 
   return (
