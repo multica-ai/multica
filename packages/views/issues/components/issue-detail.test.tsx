@@ -22,7 +22,7 @@ import { useIssuePeekActions } from "../surface/peek-context";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Attachment, Issue } from "@multica/core/types";
+import type { Attachment, Issue, Label } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api/client";
@@ -589,14 +589,12 @@ describe("IssueDetail (shared)", () => {
     expect(contentEditorMounts.count).toBe(mountsBeforeSwitch + 1);
   });
 
-  it("renders the issue title leaf as a link to the issue detail page", async () => {
+  it("renders the identifier in the header as a link to the issue detail page", async () => {
     renderIssueDetail();
 
-    // The breadcrumb leaf is the whole "identifier + title" string wrapped in a
-    // single link to the issue's own detail route (used to open the full page
-    // from the inline Inbox pane). A bare issue has no ancestor crumbs.
-    const leaf = await screen.findByText("TES-1 Implement authentication");
-    expect(leaf.closest("a")).toHaveAttribute("href", "/test/issues/TES-1");
+    // The title is right below, so the header names only the identifier.
+    const leaf = await screen.findByRole("link", { name: "TES-1" });
+    expect(leaf).toHaveAttribute("href", "/test/issues/TES-1");
   });
 
   it("omits the project breadcrumb segment when the issue has no project_id", async () => {
@@ -604,7 +602,7 @@ describe("IssueDetail (shared)", () => {
     renderIssueDetail();
 
     // Leaf renders once loaded; a bare issue has no ancestor crumbs at all.
-    await screen.findByText("TES-1 Implement authentication");
+    await screen.findByRole("link", { name: "TES-1" });
 
     // Project is never fetched and no project crumb appears.
     expect(mockApiObj.getProject).not.toHaveBeenCalled();
@@ -648,7 +646,7 @@ describe("IssueDetail (shared)", () => {
     // Core rows — always rendered regardless of whether the issue has a value.
     expect(screen.getByText("Status")).toBeInTheDocument();
     expect(screen.getByText("Assignee")).toBeInTheDocument();
-    // Project is optional: the fixture has none, so its row waits in Add property.
+    // Project is optional: the fixture has none, so its row waits in the add menu.
     expect(screen.queryByTestId("project-picker")).not.toBeInTheDocument();
     // priority="high" + due_date are set in the fixture, so both optional rows show.
     expect(screen.getByText("Priority")).toBeInTheDocument();
@@ -656,12 +654,8 @@ describe("IssueDetail (shared)", () => {
     // No labels are attached in the fixture — the Labels optional row
     // must stay hidden by default.
     expect(screen.queryByText("Labels")).not.toBeInTheDocument();
-    // Parent issue lives in its own section and only renders when the
-    // issue actually has a parent — the fixture has none.
-    expect(screen.queryByText("Parent issue")).not.toBeInTheDocument();
-    // The "+ Add property" affordance is always offered while any
-    // optional field is still hidden.
-    expect(screen.getByRole("button", { name: "Add property" })).toBeInTheDocument();
+    // Offered while there is anything left to add.
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
   it("hides every optional property row when none are set", async () => {
@@ -683,9 +677,26 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByText("Due date")).not.toBeInTheDocument();
     expect(screen.queryByText("Labels")).not.toBeInTheDocument();
     expect(screen.queryByTestId("project-picker")).not.toBeInTheDocument();
-    // No parent → no standalone Parent issue section either.
-    expect(screen.queryByText("Parent issue")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add property" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
+  });
+
+  it("shows labels from the issue and holds custom property rows while their queries load", async () => {
+    const label = { id: "l-1", workspace_id: "ws-1", name: "Needs design", color: "#8b5cf6" } as Label;
+    mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, labels: [label], properties: { "p-1": "3.8.0" } });
+    mockApiObj.listLabelsForIssue.mockReturnValue(new Promise(() => {}));
+    let answer!: (value: unknown) => void;
+    mockApiObj.listProperties.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { container } = renderIssueDetail();
+
+    const sidebar = () => container.querySelector<HTMLElement>('[data-issue-sidebar-section="properties"]')!;
+    await waitFor(() => expect(within(sidebar()).getByText("Needs design")).toBeInTheDocument());
+    const rows = () => within(sidebar()).getByText("Status").closest(".grid")!.childElementCount;
+    const before = rows();
+    await act(async () => {
+      answer({ properties: [{ id: "p-1", workspace_id: "ws-1", name: "Release", type: "text", config: {}, position: 0, archived: false }], total: 1 });
+    });
+    expect(await within(sidebar()).findByText("Release")).toBeInTheDocument();
+    expect(rows()).toBe(before);
   });
 
   it("shows the Project row once the issue has a project, and offers it otherwise", async () => {
@@ -697,27 +708,26 @@ describe("IssueDetail (shared)", () => {
 
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
-    expect(await screen.findByRole("button", { name: "Project" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("menuitem", { name: "Project" })).toBeInTheDocument();
   });
 
   it("keeps the Properties header free of add and settings buttons", async () => {
     renderIssueDetail();
     const disclosure = await screen.findByRole("button", { name: "Properties" });
     const header = disclosure.parentElement!;
-    expect(within(header).queryByRole("button", { name: "Add property" })).not.toBeInTheDocument();
+    expect(within(header).queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Properties options" })).not.toBeInTheDocument();
-    // Folding the section hides the inline Add property row with the rest of the grid.
+    // Folding the section hides the add row with the rest of the grid.
     fireEvent.click(disclosure);
-    expect(screen.queryByRole("button", { name: "Add property" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   });
 
-  it("adds an optional field from the inline Add property row and closes the popover", async () => {
+  it("adds an optional field from the add row and closes its menu", async () => {
     renderIssueDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Add property" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start date" }));
-    // The popover closes (its other options are gone) and the new row is rendered.
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Labels" })).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Start date" }));
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Labels" })).not.toBeInTheDocument());
     expect(screen.getAllByText("Start date")[0]).toBeVisible();
   });
 
@@ -837,12 +847,15 @@ describe("IssueDetail (shared)", () => {
   });
 
   it("reveals the header's clipped identifier and title on hover", async () => {
-    renderIssueDetail();
+    const { container } = renderIssueDetail();
     await screen.findByText("Implement authentication");
+    const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
 
-    const link = screen.getByRole("link", { name: `${mockIssue.identifier} ${mockIssue.title}` });
+    const link = await screen.findByRole("link", { name: /TES-1\s*Implement authentication/ });
     // jsdom never lays out the header: model the clip the actions leave the leaf.
-    const leaf = link.firstElementChild as HTMLElement;
+    const leaf = link.lastElementChild as HTMLElement;
     leaf.style.overflowX = "hidden";
     Object.defineProperties(leaf, {
       scrollWidth: { configurable: true, value: 320 },
@@ -912,8 +925,10 @@ describe("IssueDetail (shared)", () => {
       screen.queryByRole("button", { name: "Use the latest version" }),
     ).not.toBeInTheDocument();
     expect(screen.getByDisplayValue("My local description")).toBeVisible();
+    expect(await screen.findByTestId("issue-description-unsaved")).toHaveTextContent("Description not saved");
 
     // The save gate reopened: the next edit still reaches the server.
+    mockApiObj.updateIssue.mockResolvedValueOnce({ ...mockIssue, description: "My next description" });
     fireEvent.change(editor, { target: { value: "My next description" } });
     await waitFor(() =>
       expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith(
@@ -921,6 +936,23 @@ describe("IssueDetail (shared)", () => {
         expect.objectContaining({ description: "My next description" }),
       ),
     );
+    await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
+  });
+
+  it("shows a description that failed to save again on the next visit, until it is discarded", async () => {
+    mockApiObj.updateIssue.mockRejectedValueOnce(new Error("raw server text"));
+    const { unmount } = renderIssueDetail();
+    fireEvent.change(await screen.findByDisplayValue("Add JWT auth to the backend"), { target: { value: "My local description" } });
+    await screen.findByTestId("issue-description-unsaved");
+    expect(document.body).not.toHaveTextContent("raw server text");
+    unmount();
+
+    renderIssueDetail();
+    expect(await screen.findByDisplayValue("My local description")).toBeVisible();
+    fireEvent.click(within(screen.getByTestId("issue-description-unsaved")).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.queryByTestId("issue-description-unsaved")).not.toBeInTheDocument());
+    expect(screen.queryByDisplayValue("My local description")).not.toBeInTheDocument();
+    expect(mockApiObj.updateIssue).toHaveBeenCalledOnce();
   });
 
   it("serializes description saves and rebases the queued draft on submitted content", async () => {
@@ -1183,8 +1215,6 @@ describe("IssueDetail (shared)", () => {
         screen.queryByText("The title was changed concurrently. Compare both versions."),
       ).not.toBeInTheDocument(),
     );
-    // TitleEditor takes its text at mount, so the remount is what puts the
-    // server title back — see titleResetToken.
     expect(await screen.findByDisplayValue("Implement authentication")).toBeVisible();
     // Taking the server version is local-only: the server already holds it.
     expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(callsBeforeDiscard);

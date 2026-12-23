@@ -162,6 +162,7 @@
   "revision": {
     "conflict": "任務或評論已發生變化。已重新整理到最新版本，請比較後重新儲存。",
     "compare_title": "標題存在併發修改，請比較兩個版本。",
+    "compare_description": "描述存在併發修改，請比較兩個版本。",
     "compare_comment": "評論存在併發修改，請比較兩個版本。",
     "server_version": "服務端最新版本",
     "local_version": "你的本地版本",
@@ -584,7 +585,6 @@
     "prop_due_date": "截止日期",
     "prop_project": "專案",
     "prop_labels": "標籤",
-    "add_property_action": "新增欄位",
     "activity_section": "動態",
     "subscribe": "訂閱",
     "unsubscribe": "取消訂閱",
@@ -641,25 +641,21 @@
     "pull_requests_empty_title": "暫無關聯 PR。",
     "guest_readonly_note": "訪客可以查看和評論，不能修改任務屬性。",
     "open_issue_page": "在任務頁開啟",
-    "add_row": {
-      "wakeups": "新增喚醒",
-      "pull_requests": "新增 Pull Request",
-      "environments": "新增環境",
-      "relations": "新增關係",
-      "pair": "新增{{first}}或{{second}}",
-      "many": "新增...",
-      "noun": {
-        "wakeups": "喚醒",
-        "pull_requests": "Pull Request",
-        "environments": "環境",
-        "relations": "關係"
-      },
-      "menu": {
-        "wakeups": "喚醒",
-        "pull_requests": "Pull Request",
-        "environments": "環境",
-        "relations": "關係"
-      }
+    "add": {
+      "action": "新增",
+      "linked": "關聯內容",
+      "custom": "自訂屬性",
+      "wakeups": "喚醒",
+      "pull_requests": "Pull Request",
+      "environments": "環境",
+      "relations": "關係"
+    },
+    "unsaved": {
+      "description": "描述未儲存，修改仍保留在這台裝置上",
+      "title": "標題未儲存",
+      "offline": "已離線，連線後自動儲存",
+      "discard_description": "捨棄修改",
+      "discard_title": "恢復原標題"
     },
     "footer": {
       "created": "{{creator}} 建立於 {{date}}",

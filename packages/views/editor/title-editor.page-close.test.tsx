@@ -22,7 +22,7 @@ describe("TitleEditor when the page closes", () => {
       window.dispatchEvent(new Event("pagehide"));
     });
     expect(onBlur).toHaveBeenCalledTimes(1);
-    expect(onBlur).toHaveBeenCalledWith("A title");
+    expect(onBlur).toHaveBeenCalledWith("A title", "A title");
 
     // Closing a window does blur the page; that must not save a second time.
     act(() => field.blur());

@@ -165,6 +165,7 @@
   "revision": {
     "conflict": "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
     "compare_title": "The title was changed concurrently. Compare both versions.",
+    "compare_description": "The description was changed concurrently. Compare both versions.",
     "compare_comment": "The comment was changed concurrently. Compare both versions.",
     "server_version": "Latest server version",
     "local_version": "Your local version",
@@ -594,7 +595,6 @@
     "prop_due_date": "Due date",
     "prop_project": "Project",
     "prop_labels": "Labels",
-    "add_property_action": "Add property",
     "activity_section": "Activity",
     "subscribe": "Subscribe",
     "unsubscribe": "Unsubscribe",
@@ -652,25 +652,21 @@
     "pull_requests_empty_title": "No linked pull requests.",
     "guest_readonly_note": "Guests can view and comment, but cannot change issue properties.",
     "open_issue_page": "Open issue page",
-    "add_row": {
-      "wakeups": "Add wakeup",
-      "pull_requests": "Add pull request",
-      "environments": "Add environment",
-      "relations": "Add relation",
-      "pair": "Add {{first}} or {{second}}",
-      "many": "Add...",
-      "noun": {
-        "wakeups": "wakeup",
-        "pull_requests": "pull request",
-        "environments": "environment",
-        "relations": "relation"
-      },
-      "menu": {
-        "wakeups": "Wakeup",
-        "pull_requests": "Pull request",
-        "environments": "Environment",
-        "relations": "Relations"
-      }
+    "add": {
+      "action": "Add",
+      "linked": "Linked content",
+      "custom": "Custom properties",
+      "wakeups": "Wakeup",
+      "pull_requests": "Pull request",
+      "environments": "Environment",
+      "relations": "Relations"
+    },
+    "unsaved": {
+      "description": "Description not saved. Your changes are still on this device.",
+      "title": "Title not saved",
+      "offline": "You're offline. Changes save when you reconnect.",
+      "discard_description": "Discard changes",
+      "discard_title": "Restore original title"
     },
     "footer": {
       "created": "Created by {{creator}} · {{date}}",

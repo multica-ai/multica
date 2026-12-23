@@ -54,7 +54,6 @@ export function useIssueSidebarSectionLabels(): Record<IssueSidebarSection, stri
     quick_actions: t(($) => $.detail.section_quick_actions),
     wakeups: t(($) => $.wakeups.title),
     plugins: t(($) => $.plugins.panels),
-    parent: t(($) => $.detail.section_parent_issue),
     relations: t(($) => $.relations.title),
     pull_requests: t(($) => $.detail.section_pull_requests),
     environments: t(($) => $.environments.section_title),
@@ -77,13 +76,16 @@ const SECTION_DIVIDER =
 export function IssueSidebarSections({
   sections,
   available,
-  addRow,
+  loading,
   footer,
 }: {
   sections: Record<IssueSidebarSection, ReactNode>;
   available: readonly IssueSidebarSection[];
-  /** Offers sections that are empty on this issue; rendered after the last section. */
-  addRow?: ReactNode;
+  /**
+   * Sections still waiting for their first answer. They and everything below
+   * them stay out of sight until then, so nothing on screen is pushed down.
+   */
+  loading?: Partial<Record<IssueSidebarSection, boolean>>;
   footer?: ReactNode;
 }) {
   const { t } = useT("issues");
@@ -92,6 +94,8 @@ export function IssueSidebarSections({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const visible = order.filter((id) => available.includes(id) && !hidden.includes(id));
+  const firstLoading = visible.findIndex((id) => loading?.[id]);
+  const revealed = firstLoading === -1 ? visible.length : firstLoading;
   const hiddenCount = available.filter((id) => hidden.includes(id)).length;
   const getEmptySections = () =>
     new Set(
@@ -118,13 +122,21 @@ export function IssueSidebarSections({
       />
       {/* The first header to render shares its row with the settings button. */}
       <IssueSidebarStack className="[&>:nth-child(1_of_:not(:empty))>*>[data-slot=issue-sidebar-section-header]]:pr-[38px]">
-        {visible.map((id) => (
-          <div key={id} data-issue-sidebar-section={id} className={cn("empty:hidden", SECTION_DIVIDER)}>
+        {visible.map((id, index) => (
+          <div
+            key={id}
+            data-issue-sidebar-section={id}
+            className={cn(
+              "empty:hidden",
+              // Out of the flow but laid out: mounted, so it loads, and at its
+              // real width, so its content can be measured.
+              index < revealed ? SECTION_DIVIDER : "invisible absolute inset-x-0 h-0 overflow-hidden",
+            )}
+          >
             {sections[id]}
           </div>
         ))}
-        {addRow}
-        {hiddenCount > 0 && (
+        {revealed === visible.length && hiddenCount > 0 && (
           <div className="px-2">
             <IssueSidebarSettings
               available={available}
@@ -145,7 +157,7 @@ export function IssueSidebarSections({
             />
           </div>
         )}
-        {footer}
+        {revealed === visible.length && footer}
       </IssueSidebarStack>
     </div>
   );

@@ -162,6 +162,7 @@
   "revision": {
     "conflict": "태스크 또는 댓글이 변경되었습니다. 최신 버전으로 새로 고쳤으니 비교한 후 다시 저장하세요.",
     "compare_title": "제목이 동시에 변경되었습니다. 두 버전을 비교하세요.",
+    "compare_description": "설명이 동시에 변경되었습니다. 두 버전을 비교하세요.",
     "compare_comment": "댓글이 동시에 변경되었습니다. 두 버전을 비교하세요.",
     "server_version": "서버의 최신 버전",
     "local_version": "내 로컬 버전",
@@ -584,7 +585,6 @@
     "prop_due_date": "마감일",
     "prop_project": "프로젝트",
     "prop_labels": "라벨",
-    "add_property_action": "속성 추가",
     "activity_section": "활동",
     "subscribe": "구독",
     "unsubscribe": "구독 해제",
@@ -641,25 +641,21 @@
     "pull_requests_empty_title": "연결된 PR이 없습니다.",
     "guest_readonly_note": "게스트는 보고 댓글을 남길 수 있지만 작업 속성은 바꿀 수 없습니다.",
     "open_issue_page": "태스크 페이지에서 열기",
-    "add_row": {
-      "wakeups": "깨우기 추가",
-      "pull_requests": "Pull request 추가",
-      "environments": "환경 추가",
-      "relations": "관계 추가",
-      "pair": "{{first}} 또는 {{second}} 추가",
-      "many": "추가...",
-      "noun": {
-        "wakeups": "깨우기",
-        "pull_requests": "Pull request",
-        "environments": "환경",
-        "relations": "관계"
-      },
-      "menu": {
-        "wakeups": "깨우기",
-        "pull_requests": "Pull request",
-        "environments": "환경",
-        "relations": "관계"
-      }
+    "add": {
+      "action": "추가",
+      "linked": "연결된 콘텐츠",
+      "custom": "사용자 지정 속성",
+      "wakeups": "깨우기",
+      "pull_requests": "Pull request",
+      "environments": "환경",
+      "relations": "관계"
+    },
+    "unsaved": {
+      "description": "설명을 저장하지 못했습니다. 변경 내용은 이 기기에 남아 있습니다.",
+      "title": "제목을 저장하지 못했습니다",
+      "offline": "오프라인입니다. 다시 연결되면 자동으로 저장됩니다.",
+      "discard_description": "변경 내용 버리기",
+      "discard_title": "원래 제목으로 되돌리기"
     },
     "footer": {
       "created": "{{creator}} 님이 {{date}}에 생성",

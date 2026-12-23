@@ -164,6 +164,7 @@
   "revision": {
     "conflict": "Задача или комментарий были изменены. Загружена последняя версия; сравните её перед повторным сохранением.",
     "compare_title": "Заголовок был изменён параллельно. Сравните обе версии.",
+    "compare_description": "Описание было изменено параллельно. Сравните обе версии.",
     "compare_comment": "Комментарий был изменён параллельно. Сравните обе версии.",
     "server_version": "Последняя версия на сервере",
     "local_version": "Ваша локальная версия",
@@ -608,7 +609,6 @@
     "prop_due_date": "Срок выполнения",
     "prop_project": "Проект",
     "prop_labels": "Метки",
-    "add_property_action": "Добавить свойство",
     "activity_section": "Активность",
     "subscribe": "Подписаться",
     "unsubscribe": "Отписаться",
@@ -673,25 +673,21 @@
     "load_retry": "Повторить",
     "guest_readonly_note": "Гости могут просматривать и комментировать, но не могут менять свойства задачи.",
     "open_issue_page": "Открыть страницу задачи",
-    "add_row": {
-      "wakeups": "Добавить будильник",
-      "pull_requests": "Добавить pull request",
-      "environments": "Добавить окружение",
-      "relations": "Добавить связь",
-      "pair": "Добавить {{first}} или {{second}}",
-      "many": "Добавить...",
-      "noun": {
-        "wakeups": "будильник",
-        "pull_requests": "pull request",
-        "environments": "окружение",
-        "relations": "связь"
-      },
-      "menu": {
-        "wakeups": "Будильник",
-        "pull_requests": "Pull request",
-        "environments": "Окружение",
-        "relations": "Связи"
-      }
+    "add": {
+      "action": "Добавить",
+      "linked": "Связанное",
+      "custom": "Пользовательские свойства",
+      "wakeups": "Будильник",
+      "pull_requests": "Pull request",
+      "environments": "Окружение",
+      "relations": "Связи"
+    },
+    "unsaved": {
+      "description": "Описание не сохранено. Изменения остались на этом устройстве.",
+      "title": "Заголовок не сохранён",
+      "offline": "Нет подключения. Изменения сохранятся, когда связь восстановится.",
+      "discard_description": "Отменить изменения",
+      "discard_title": "Вернуть прежний заголовок"
     },
     "footer": {
       "created": "Автор: {{creator}} · {{date}}",

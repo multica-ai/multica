@@ -155,6 +155,7 @@
   "revision": {
     "conflict": "La tarea o el comentario cambiaron. Se actualizó a la última versión; compárala antes de guardar de nuevo.",
     "compare_title": "El título se cambió al mismo tiempo. Compara ambas versiones.",
+    "compare_description": "La descripción se cambió al mismo tiempo. Compara ambas versiones.",
     "compare_comment": "El comentario se cambió al mismo tiempo. Compara ambas versiones.",
     "server_version": "Última versión del servidor",
     "local_version": "Tu versión local",
@@ -558,7 +559,6 @@
     "prop_due_date": "Fecha de entrega",
     "prop_project": "Proyecto",
     "prop_labels": "Etiquetas",
-    "add_property_action": "Añadir propiedad",
     "activity_section": "Actividad",
     "subscribe": "Suscribirse",
     "unsubscribe": "Darse de baja",
@@ -630,25 +630,21 @@
     "not_found_title": "Tarea no encontrada",
     "guest_readonly_note": "Los invitados pueden ver y comentar, pero no cambiar las propiedades de la tarea.",
     "open_issue_page": "Abrir la página de la tarea",
-    "add_row": {
-      "wakeups": "Añadir activación",
-      "pull_requests": "Añadir pull request",
-      "environments": "Añadir entorno",
-      "relations": "Añadir relación",
-      "pair": "Añadir {{first}} o {{second}}",
-      "many": "Añadir...",
-      "noun": {
-        "wakeups": "activación",
-        "pull_requests": "pull request",
-        "environments": "entorno",
-        "relations": "relación"
-      },
-      "menu": {
-        "wakeups": "Activación",
-        "pull_requests": "Pull request",
-        "environments": "Entorno",
-        "relations": "Relaciones"
-      }
+    "add": {
+      "action": "Añadir",
+      "linked": "Contenido vinculado",
+      "custom": "Propiedades personalizadas",
+      "wakeups": "Activación",
+      "pull_requests": "Pull request",
+      "environments": "Entorno",
+      "relations": "Relaciones"
+    },
+    "unsaved": {
+      "description": "No se guardó la descripción. Tus cambios siguen en este dispositivo.",
+      "title": "No se guardó el título",
+      "offline": "Sin conexión. Los cambios se guardarán al reconectarte.",
+      "discard_description": "Descartar cambios",
+      "discard_title": "Restaurar el título original"
     },
     "footer": {
       "created": "Creada por {{creator}} · {{date}}",

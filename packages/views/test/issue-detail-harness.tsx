@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue, IssueStatusEntry, TimelineEntry } from "@multica/core/types";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useHandoffExpandStore } from "@multica/core/issues/stores/handoff-expand-store";
+import { useUnsavedIssueTextStore } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
 import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -251,6 +252,8 @@ vi.mock("../editor", async () => ({
         dirtyRef.current = false;
         setEditorValue(markdown);
       },
+      // Every change here reaches the host at once, so none is ever pending.
+      flushPendingUpdate: () => null,
       focus: () => {},
       focusAtCoords: () => {},
       // The top-level composer blurs after a posted comment (afterAccepted).
@@ -289,6 +292,10 @@ vi.mock("../editor", async () => ({
       onReady?.();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    useEffect(() => {
+      valueRef.current = defaultValue || "";
+      setValue(defaultValue || "");
+    }, [defaultValue]);
     useImperativeHandle(ref, () => ({
       getText: () => valueRef.current,
       focus: () => {},
@@ -302,7 +309,7 @@ vi.mock("../editor", async () => ({
           setValue(e.target.value);
           onChange?.(e.target.value);
         }}
-        onBlur={() => onBlur?.(valueRef.current)}
+        onBlur={() => onBlur?.(valueRef.current, defaultValue || "")}
         placeholder={placeholder}
         data-testid="title-editor"
       />
@@ -350,6 +357,7 @@ export interface IssueDetailMockApi {
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
   listProperties: Mock;
+  listLabelsForIssue: Mock;
   listIssues: Mock;
   uploadFile: Mock;
   listIssueReactions: Mock;
@@ -395,6 +403,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   // The sub-issues header chip reads this narrowed to the parent issue.
   getWorkspaceWorkingAgents: vi.fn().mockResolvedValue([]),
   listProperties: vi.fn().mockResolvedValue({ properties: [], total: 0 }),
+  listLabelsForIssue: vi.fn().mockResolvedValue({ labels: [] }),
   listIssues: vi.fn().mockResolvedValue({ issues: [], total: 0 }),
   uploadFile: vi.fn(),
   listIssueReactions: vi.fn().mockResolvedValue([]),
@@ -700,6 +709,7 @@ beforeEach(() => {
   useHandoffExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
+  useUnsavedIssueTextStore.getState().clearDraft();
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });
 });
 
@@ -921,6 +931,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);
   mockApiObj.getWorkspaceWorkingAgents.mockResolvedValue([]);
   mockApiObj.listProperties.mockResolvedValue({ properties: [], total: 0 });
+  mockApiObj.listLabelsForIssue.mockResolvedValue({ labels: [] });
   mockApiObj.listIssues.mockResolvedValue({ issues: [], total: 0 });
   mockApiObj.listTasksByIssue.mockResolvedValue([]);
   mockApiObj.listTaskMessages.mockResolvedValue([]);
