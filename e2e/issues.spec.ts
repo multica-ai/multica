@@ -174,6 +174,55 @@ test.describe("Issues", () => {
     await expect(create).toBeInViewport();
   });
 
+  test("narrow assignee row reveals a fourth pick without squeezing the quick picks", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const names = ["Lambda", "Emacs", "Deploy-Boy", "Reviewer"];
+    await page.route((url) => url.pathname === "/api/agents", (route) =>
+      route.fulfill({
+        json: names.map((name, index) => ({
+          id: `agent-${index}`,
+          name,
+          runtime_id: "runtime",
+          visibility: "workspace",
+          status: "idle",
+          permission_mode: "public_to",
+          invocation_targets: [{ target_type: "workspace" }],
+        })),
+      }),
+    );
+    await reloadAppPage(page);
+    await page.keyboard.press("c");
+    const dialog = page.getByRole("dialog");
+    const group = dialog.getByRole("group", { name: "Frequently assigned" });
+    const picker = dialog.getByRole("button", { name: "All members, agents, and squads" });
+    await expect(group.getByText("Deploy-Boy")).toBeVisible();
+    await picker.click();
+    await page.locator("button[data-picker-item]").getByText("Reviewer").click();
+
+    const selected = group.getByRole("button", { pressed: true });
+    await expect(selected).toContainText("Reviewer");
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    for (const name of names) {
+      const label = group.getByText(name, { exact: true });
+      expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBe(0);
+    }
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    const arrow = await picker.boundingBox();
+    const row = await group.boundingBox();
+    expect(arrow!.y).toBeCloseTo(row!.y, 0);
+
+    await page.keyboard.press("Alt+1");
+    await expect(selected).toContainText("Lambda");
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    // Switching between two visible chips should leave the third chip in place.
+    const neighbor = group.getByText("Deploy-Boy");
+    const before = await neighbor.boundingBox();
+    await group.getByText("Emacs").click();
+    await expect(selected).toContainText("Emacs");
+    expect(await neighbor.boundingBox()).toEqual(before);
+    expect(await picker.boundingBox()).toEqual(arrow);
+  });
+
   test("can create a new issue from description alone with auto-title", async ({ page }) => {
     const newIssueButton = page.getByRole("button", { name: "New Issue" }).first();
     await expect(newIssueButton).toBeVisible();
