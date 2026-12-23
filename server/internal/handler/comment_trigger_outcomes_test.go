@@ -493,6 +493,7 @@ func TestCreateComment_NoAgentRouteWhenAssignedAgentIsNotReached(t *testing.T) {
 		name    string
 		setup   func(t *testing.T, author, other string) (cols testutil.Cols, content string)
 		reply   string // author of the replied-to comment: "", "other" or "member"
+		ask     bool   // the comment is a question card, which waits for a person
 		noRoute bool
 	}{
 		{name: "issue assigned to another agent", noRoute: true, setup: func(_ *testing.T, _, other string) (testutil.Cols, string) {
@@ -500,6 +501,9 @@ func TestCreateComment_NoAgentRouteWhenAssignedAgentIsNotReached(t *testing.T) {
 		}},
 		{name: "person mentioned but the assignee is not", noRoute: true, setup: func(_ *testing.T, _, other string) (testutil.Cols, string) {
 			return testutil.Cols{"assignee_type": "agent", "assignee_id": other}, handoffMention("member", "Owner", testUserID) + " rejected"
+		}},
+		{name: "question card", ask: true, setup: func(_ *testing.T, _, other string) (testutil.Cols, string) {
+			return testutil.Cols{"assignee_type": "agent", "assignee_id": other}, "I need a decision."
 		}},
 		{name: "assignee mentioned", setup: func(_ *testing.T, _, other string) (testutil.Cols, string) {
 			return testutil.Cols{"assignee_type": "agent", "assignee_id": other}, agentMention("Assignee", other) + " please fix"
@@ -534,10 +538,13 @@ func TestCreateComment_NoAgentRouteWhenAssignedAgentIsNotReached(t *testing.T) {
 			if cols["assignee_type"] == "squad" {
 				taskCols["issue_id"], taskCols["is_leader_task"], taskCols["squad_id"] = issue, true, cols["assignee_id"]
 			}
+			body := map[string]any{"content": content}
+			if tc.ask {
+				taskCols["issue_id"], body["question"] = issue, exportQuestionBody("")["question"]
+			}
 			task := dbfx.Task(t, author, taskCols)
 			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
 			dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issue)
-			body := map[string]any{"content": content}
 			switch tc.reply {
 			case "other":
 				body["parent_id"] = dbfx.Comment(t, issue, "Looks fine to me.", testutil.Cols{"author_type": "agent", "author_id": other})
