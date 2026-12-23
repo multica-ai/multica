@@ -486,7 +486,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const isProjectChatOwner =
     !project.chat_session_owner_id ||
     (Boolean(userId) && project.chat_session_owner_id === userId);
-  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+  const canUseProjectChat = Boolean(project.chat_session_id);
 
   const canOpenWorkbench =
     workbenchEnabled &&

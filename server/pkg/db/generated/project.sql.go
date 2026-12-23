@@ -195,7 +195,11 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) er
 }
 
 const detachProjectReferences = `-- name: DetachProjectReferences :exec
-WITH detached_issues AS (
+WITH removed_channel_posts AS (
+    DELETE FROM project_channel_post WHERE project_id = $1 AND workspace_id = $2
+), removed_channel_readers AS (
+    DELETE FROM project_channel_reader WHERE project_id = $1 AND workspace_id = $2
+), detached_issues AS (
     UPDATE issue SET project_id = NULL
     WHERE issue.project_id = $1 AND issue.workspace_id = $2
 ), detached_autopilots AS (

@@ -1262,6 +1262,9 @@ func (s *TaskService) taskAnalyticsContext(ctx context.Context, task db.AgentTas
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil {
 			tc.WorkspaceID = util.UUIDToString(cs.WorkspaceID)
 			tc.UserID = util.UUIDToString(cs.CreatorID)
+			if cs.IsProjectChannel {
+				tc.UserID = util.UUIDToString(task.InitiatorUserID)
+			}
 		}
 	}
 	if task.AutopilotRunID.Valid {
@@ -9118,9 +9121,13 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if task.ChatSessionID.Valid {
 		cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
 		if err == nil {
+			owner := cs.CreatorID
+			if cs.IsProjectChannel {
+				owner = task.InitiatorUserID
+			}
 			return TaskScope{
 				WorkspaceID:        util.UUIDToString(cs.WorkspaceID),
-				ChatSessionOwnerID: util.UUIDToString(cs.CreatorID),
+				ChatSessionOwnerID: util.UUIDToString(owner),
 			}, nil
 		}
 		note(err)

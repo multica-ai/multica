@@ -36,7 +36,10 @@ import { ProjectWakeupControl } from "./project-wakeup-control";
 import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { cn } from "@multica/ui/lib/utils";
 
-interface ProjectWorkbenchChatProps {
+import { ProjectChannel } from "./project-channel";
+
+export interface ProjectWorkbenchChatProps {
+  shared?: boolean;
   project: Project;
   sessionId: string;
   onSwapLeadAgent: (agentId: string) => void;
@@ -150,7 +153,12 @@ function ProjectConversationHeader({
  * its own Space header, origin header, system-turn queue filter, and isolated
  * per-project draft slot.
  */
-export function ProjectWorkbenchChat({
+export function ProjectWorkbenchChat(props: ProjectWorkbenchChatProps) {
+  if (props.shared) return <ProjectChannel {...props} legacy={<LegacyProjectChat {...props} />} />;
+  return <LegacyProjectChat {...props} />;
+}
+
+function LegacyProjectChat({
   project,
   sessionId,
   onSwapLeadAgent,

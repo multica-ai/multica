@@ -4510,7 +4510,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
-		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		forceFresh := cs.IsProjectChannel || task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
 			// by the SAME agent and runtime as the claiming task. Guarding on
@@ -4739,6 +4739,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, currentTurnMessages)
+		if cs.IsProjectChannel {
+			// A quoted skill name is discussion context, not a user invocation.
+			resp.ChatSkillMessage = new(string)
+			prompt, err := h.projectDiscussionPrompt(r.Context(), chatProjectID, cs, *task, resp.ChatMessage)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, err, "project discussion", uuidToString(cs.ID))
+			}
+			resp.ChatMessage = prompt
+		}
 		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
 			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
 			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{

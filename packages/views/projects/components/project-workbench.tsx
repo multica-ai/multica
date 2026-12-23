@@ -798,6 +798,7 @@ export function ProjectWorkbench({
   const chatLayer = (
     <div inert={expanded || (compact && showRight)} className={cn("h-full", single && "absolute inset-0")}>
       <ProjectWorkbenchChat
+        shared
         project={project}
         sessionId={sessionId}
         onSwapLeadAgent={handleSwapLeadAgent}

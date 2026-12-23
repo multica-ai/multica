@@ -232,7 +232,7 @@ export function ProjectWorkbenchLeadPicker({
 
             <div className="flex items-center gap-1.5 text-caption text-muted-foreground">
               <Lock className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-              <span>{t(($) => $.workbench.adopt_private_note)}</span>
+              <span>{t(($) => $.channel.intro)}</span>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">

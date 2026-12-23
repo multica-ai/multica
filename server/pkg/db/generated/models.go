@@ -700,6 +700,7 @@ type ChatSession struct {
 	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
+	IsProjectChannel        bool               `json:"is_project_channel"`
 }
 
 type ChatSessionAgentState struct {
@@ -2019,6 +2020,32 @@ type Project struct {
 	CheckinLastOverviewHash  pgtype.Text        `json:"checkin_last_overview_hash"`
 	CheckinLastResourcesHash pgtype.Text        `json:"checkin_last_resources_hash"`
 	CheckinQuietHours        []byte             `json:"checkin_quiet_hours"`
+}
+
+type ProjectChannelPost struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	ID          pgtype.UUID        `json:"id"`
+	AuthorID    pgtype.UUID        `json:"author_id"`
+	RequestID   pgtype.UUID        `json:"request_id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	ReplyID     pgtype.UUID        `json:"reply_id"`
+	Body        string             `json:"body"`
+	Excerpt     string             `json:"excerpt"`
+	Broadcast   bool               `json:"broadcast"`
+	SessionID   pgtype.UUID        `json:"session_id"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	LeadID      pgtype.UUID        `json:"lead_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ProjectChannelReader struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	RootID      pgtype.UUID        `json:"root_id"`
+	Following   pgtype.Bool        `json:"following"`
+	SeenAt      pgtype.Timestamptz `json:"seen_at"`
 }
 
 type ProjectFolder struct {
