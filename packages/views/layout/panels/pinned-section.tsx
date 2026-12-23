@@ -49,9 +49,7 @@ import {
 } from "./sidebar-settings";
 import {
   ISSUE_ROW_LINK_CLASS,
-  IssueAgentBadge,
-  IssueUnreadDot,
-  IssueWaitingBadge,
+  IssueRowSignals,
   PrivateProjectLock,
   SIDEBAR_SHIMMER_CLASS,
   SidebarIssueStatus,
@@ -408,7 +406,7 @@ function PinRow({
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
-  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents && !unread ? pin.item_id : "");
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -449,12 +447,8 @@ function PinRow({
         running={!!agents?.running}
         unread={!!unread}
         trailing={
-          unread ? (
-            <IssueUnreadDot unread={unread} />
-          ) : agents ? (
-            <IssueAgentBadge agents={agents} />
-          ) : (
-            waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+          (agents || waitingWakeup || unread) && (
+            <IssueRowSignals wsId={wsId} agents={agents} waitingWakeup={waitingWakeup} unread={unread} />
           )
         }
         issue={issue}

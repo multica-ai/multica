@@ -1,6 +1,6 @@
 import { cloneElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { setApiInstance } from "@multica/core/api";
@@ -335,11 +335,13 @@ describe("SidebarIssueList", () => {
     });
     const row = screen.getByRole("link", { name: /^Issue 1/ });
     expect(row.querySelector(".bg-brand")).not.toBeNull();
-    // The title still says that something is running.
+    // The row still says who is running.
+    expect(row.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(row).toHaveTextContent("Working");
     expect(row.querySelector(".shimmer-text")).not.toBeNull();
   });
 
-  it("shows the unread dot in place of the waiting badge", () => {
+  it("shows the unread dot next to the waiting badge", () => {
     const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const past = new Date(Date.now() - 60 * 1000).toISOString();
     renderList({
@@ -381,14 +383,17 @@ describe("SidebarIssueList", () => {
     const waitingRow = screen.getByRole("link", { name: /Issue 1/ });
     expect(waitingRow.querySelector(".bg-brand")).toBeNull();
     expect(waitingRow.querySelector("span.text-foreground")).toBeNull();
-    expect(waitingRow.querySelector("[role=img]")).not.toBeNull();
+    const waitLabel = waitingRow.querySelector("[role=img]")?.getAttribute("aria-label");
+    expect(waitLabel).toBeTruthy();
     const resultRow = screen.getByRole("link", { name: /Issue 2/ });
+    expect(within(resultRow).getByRole("img", { name: waitLabel! })).toBeInTheDocument();
     expect(resultRow.querySelector(".bg-brand")).not.toBeNull();
     expect(resultRow.querySelector("span.text-foreground")).not.toBeNull();
 
     // issue-3 only has a continuous listener wakeup: keeps normal unread dot.
     const unreadRow = screen.getByRole("link", { name: /Issue 3/ });
     expect(unreadRow.querySelector(".bg-brand")).not.toBeNull();
+    expect(within(unreadRow).queryByRole("img", { name: waitLabel! })).toBeNull();
   });
 
   it("clears the waiting badge automatically when its wakeup expires", () => {
