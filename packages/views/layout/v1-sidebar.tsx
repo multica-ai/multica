@@ -42,7 +42,6 @@ import {
   Layers,
   Link2,
   ListTodo,
-  Loader2,
   Lock,
   MessageSquare,
   Monitor,
@@ -1684,10 +1683,9 @@ function V1WorkspaceSidebarContent({
                     data-slot="v1-inbox-working-badge"
                     className="inline-flex shrink-0 items-center gap-1 text-micro font-normal tabular-nums text-muted-foreground"
                   >
-                    <Loader2
+                    <span
                       aria-hidden="true"
-                      className="size-3 shrink-0 text-faint-foreground"
-                      strokeWidth={2.2}
+                      className="size-1.5 rounded-full bg-faint-foreground"
                     />
                     {inboxWorkingCount}
                   </span>
