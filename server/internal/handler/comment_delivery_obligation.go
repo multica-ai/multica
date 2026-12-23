@@ -238,6 +238,7 @@ func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 
 func commentDeliveryInputMatches(obligation db.CommentDeliveryObligation, comment db.Comment) bool {
 	return comment.IssueID == obligation.IssueID && comment.Revision >= obligation.CommentRevision && comment.Content == obligation.CommentContent &&
+		comment.FreshSession == obligation.FreshSession &&
 		!comment.DeletedAt.Valid && !isNoteComment(comment.Content) && !slices.Contains(comment.SuppressedAgentIds, obligation.AgentID)
 }
 

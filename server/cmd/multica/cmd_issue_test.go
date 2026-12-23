@@ -565,6 +565,7 @@ func newIssueCommentAddTestCmd() *cobra.Command {
 	cmd.Flags().String("parent", "", "")
 	cmd.Flags().StringSlice("steer", nil, "")
 	cmd.Flags().Bool("steer-active", false, "")
+	cmd.Flags().Bool("fresh", false, "")
 	cmd.Flags().String("idempotency-key", "", "")
 	cmd.Flags().String("output", "json", "")
 	return cmd
@@ -823,6 +824,59 @@ func TestRunIssueCommentAddUploadsAttachmentWithoutIssueID(t *testing.T) {
 	attachmentIDs, ok := commentBody["attachment_ids"].([]any)
 	if !ok || len(attachmentIDs) != 1 || attachmentIDs[0] != "attachment-1" {
 		t.Fatalf("comment attachment_ids = %#v, want [attachment-1]", commentBody["attachment_ids"])
+	}
+}
+
+func TestRunIssueCommentAddFreshSession(t *testing.T) {
+	const issueID = "11111111-1111-4111-8111-111111111111"
+	var posted map[string]any
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/"+issueID:
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": issueID, "identifier": "TST-1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/comments":
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Fatalf("decode comment body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "comment-1"})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	cmd := newIssueCommentAddTestCmd()
+	_ = cmd.Flags().Set("content", "Start a fresh session")
+	_ = cmd.Flags().Set("fresh", "true")
+	if err := cmd.Flags().Set("output", "table"); err != nil {
+		t.Fatal(err)
+	}
+	stderr := captureStderr(t)
+	if err := runIssueCommentAdd(cmd, []string{issueID}); err != nil {
+		stderr.restore()
+		t.Fatalf("runIssueCommentAdd: %v", err)
+	}
+	stderr.restore()
+	if posted["fresh_session"] != true {
+		t.Fatalf("comment body fresh_session = %#v, want true", posted["fresh_session"])
+	}
+
+	before := requests
+	conflict := newIssueCommentAddTestCmd()
+	_ = conflict.Flags().Set("content", "Start a fresh session")
+	_ = conflict.Flags().Set("fresh", "true")
+	_ = conflict.Flags().Set("steer-active", "true")
+	if err := runIssueCommentAdd(conflict, []string{issueID}); err == nil || !strings.Contains(err.Error(), "--fresh cannot be combined") {
+		t.Fatalf("fresh+steer error = %v, want conflict", err)
+	}
+	if requests != before {
+		t.Fatalf("fresh+steer made %d requests, want none", requests-before)
 	}
 }
 

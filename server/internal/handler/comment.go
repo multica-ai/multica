@@ -87,10 +87,13 @@ type CommentResponse struct {
 	// ActorSource records an unforgeable server-stamped write origin (e.g.
 	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
 	// external client name at write time (e.g. "Claude Code", "Codex").
-	ActorSource      *string              `json:"actor_source,omitempty"`
-	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
-	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments      []AttachmentResponse `json:"attachments"`
+	ActorSource      *string `json:"actor_source,omitempty"`
+	ActorSourceLabel *string `json:"actor_source_label,omitempty"`
+	// FreshSession marks an explicit request for tasks triggered by this
+	// comment to start a new agent session instead of resuming the prior one.
+	FreshSession bool                 `json:"fresh_session,omitempty"`
+	Reactions    []ReactionResponse   `json:"reactions"`
+	Attachments  []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -184,6 +187,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),
 		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
+		FreshSession:            c.FreshSession,
 		Reactions:               reactions,
 		Attachments:             attachments,
 	}
@@ -902,6 +906,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					Revision:         r.Revision,
 					DeletedAt:        r.DeletedAt,
 					ReplyActions:     r.ReplyActions,
+					FreshSession:     r.FreshSession,
 				}
 				if !r.ParentID.Valid {
 					root := c
@@ -1003,6 +1008,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
 				ReplyActions:     r.ReplyActions,
+				FreshSession:     r.FreshSession,
 			}
 			if !r.ParentID.Valid {
 				root := c
@@ -1098,6 +1104,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				Revision:         r.Revision,
 				DeletedAt:        r.DeletedAt,
 				ReplyActions:     r.ReplyActions,
+				FreshSession:     r.FreshSession,
 			})
 		}
 
@@ -1158,7 +1165,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-					DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
+					DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions, FreshSession: r.FreshSession,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
 					ReplyCount:        int(r.ReplyCount),
@@ -1207,7 +1214,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
 				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-				DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions,
+				DeletedAt: r.DeletedAt, ReplyActions: r.ReplyActions, FreshSession: r.FreshSession,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
 				ReplyCount:        int(r.ReplyCount),
@@ -1629,6 +1636,11 @@ type CreateCommentRequest struct {
 	// Steer adds the comment to the current running turn of every recipient
 	// that has no turn in SteerTaskIDs, with the same fallback.
 	Steer bool `json:"steer"`
+	// FreshSession starts every task triggered by this comment in a new agent
+	// session instead of resuming the previous one. It cannot be combined with
+	// Steer/SteerTaskIDs, which deliver into an existing turn instead of
+	// starting a new one.
+	FreshSession bool `json:"fresh_session"`
 	// Question makes the comment an agent question card (MUL-7067). Only an
 	// agent posting from its task token may set it.
 	Question *agentquestion.Payload `json:"question,omitempty"`
@@ -1936,6 +1948,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if req.FreshSession && (req.Steer || len(steerTaskIDs) > 0) {
+		writeError(w, http.StatusBadRequest, "fresh_session cannot be combined with steering")
+		return
+	}
 	// Determine author identity: agent (via X-Agent-ID header) or member.
 	authorType, authorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	if questionJSON != nil && authorType != "agent" {
@@ -2122,6 +2138,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		SuppressedAgentIds: suppressAgentIDs,
 		Question:           scanned.Question,
 		ReplyActions:       replyActionsJSON,
+		FreshSession:       req.FreshSession,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -2865,6 +2882,7 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewTriggerSummary:       h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, newTriggerCommentID),
 		NewRuntimeMcpOverlay:    overlay,
 		NewRuntimeConnectedApps: connectedApps,
+		NewFreshSession:         obligation.FreshSession,
 		HeadSha:                 headSha,
 	}
 	var row db.AgentTaskQueue

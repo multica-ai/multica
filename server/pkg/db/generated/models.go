@@ -839,6 +839,7 @@ type Comment struct {
 	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
 	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
 	ReplyActions            []byte             `json:"reply_actions"`
+	FreshSession            bool               `json:"fresh_session"`
 }
 
 type CommentDeliveryObligation struct {
@@ -856,6 +857,7 @@ type CommentDeliveryObligation struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	NextAttemptAt    pgtype.Timestamptz `json:"next_attempt_at"`
 	LeaseUntil       pgtype.Timestamptz `json:"lease_until"`
+	FreshSession     bool               `json:"fresh_session"`
 }
 
 type CommentIdempotencyReceipt struct {
