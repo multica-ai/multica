@@ -212,7 +212,8 @@
     },
     "retry_fresh_context": "Tentar novamente em novo contexto",
     "project_fresh_context_guidance": "Esta conversa excedeu o limite de contexto do modelo. Tente novamente ou envie uma nova mensagem para continuar em uma nova sessão mantendo o contexto do projeto.",
-    "in_place_fresh_context_guidance": "Esta conversa excedeu o limite de contexto do modelo. Tente novamente ou envie uma nova mensagem para continuar em uma nova sessão."
+    "in_place_fresh_context_guidance": "Esta conversa excedeu o limite de contexto do modelo. Tente novamente ou envie uma nova mensagem para continuar em uma nova sessão.",
+    "context_compacted_notice": "Contexto anterior organizado"
   },
   "session_history": {
     "untitled": "Sem título",

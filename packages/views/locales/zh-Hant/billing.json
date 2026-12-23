@@ -135,6 +135,7 @@
         "business_storage": "每人 100 GB 附件儲存",
         "business_dashboard": "365 天分析歷史記錄",
         "business_secret_scanning": "留言敏感資訊掃描",
+        "business_support": "優先電子郵件支援",
         "scale_everything": "Business 的全部功能",
         "scale_members": "成員不限，不數人頭",
         "scale_autopilots": "每月 {{limit}} 次自動化執行（全員共享）",

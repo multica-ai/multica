@@ -410,6 +410,12 @@
     "restore_split_tooltip": "Lead Agent 채팅과의 분할 보기로 돌아가기",
     "running_agents_pill_other": "태스크 {{count}}개 실행 중",
     "running_agents_title": "이 프로젝트에서 실행 중",
-    "running_agents_agents_other": "에이전트 {{count}}개"
+    "running_agents_agents_other": "에이전트 {{count}}개",
+    "compact_context_action": "컨텍스트 정리",
+    "compact_context_running": "컨텍스트 정리 중...",
+    "compact_context_done": "이전 컨텍스트를 정리했습니다. 다음 답장부터 새 세션에서 이어갑니다.",
+    "compact_context_already": "컨텍스트가 이미 최신 상태입니다.",
+    "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
+    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요."
   }
 }

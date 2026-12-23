@@ -240,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` は最近動きのあった N 件のスレッドを、すべての返信付きで返します。返信が多いと出力は長くなります。
 - 解決済みのスレッドは既定で最初のコメントと結論に折りたたまれます。全文が必要なら `--full` を付けます。
 
-一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。
+一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。一覧にタスクの説明は含まれません。各行の `description` は `null` で、ここでは `--fields` にも指定できません。タスクの説明は `multica issue get` で取得してください。
 
 最終更新日時でタスクを絞り込むには、RFC3339 形式の `--updated-since` と `--updated-until` を両方指定します。サーバーは、現在の `updated_at` が `since` 以上、`until` 未満のタスクを返します：`[since, until)`。既存のフィルター、並べ替え、ページネーションと組み合わせて使えます。ページ間で同じ期間を指定してください。ページネーションはスナップショットを提供しないため、同時に更新が行われると結果が変わる場合があります。
 

@@ -159,13 +159,14 @@ func (s *TaskService) finalizeChatWakeupEnqueue(ctx context.Context, task db.Age
 // is persisted as a hidden message_kind='wakeup' row so the UI stays clean and
 // the agent may exit silently via check-in when there is nothing actionable.
 type AutomatedChatTurnParams struct {
-	ChatSessionID  pgtype.UUID
-	RequesterID    pgtype.UUID
-	Content        string
-	MessageKind    string
-	TaskContext    []byte
-	AutopilotRunID pgtype.UUID
-	Priority       int32
+	ChatSessionID     pgtype.UUID
+	RequesterID       pgtype.UUID
+	Content           string
+	MessageKind       string
+	TaskContext       []byte
+	AutopilotRunID    pgtype.UUID
+	Priority          int32
+	ForceFreshSession bool
 }
 
 // EnqueueAutomatedChatTurnTx enqueues an automated turn into a chat session
@@ -215,6 +216,7 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 		InitiatorUserID:      requesterID,
 		OriginatorUserID:     requesterID,
 		AccountableUserID:    prepared.accountableUser,
+		ForceFreshSession:    pgtype.Bool{Bool: params.ForceFreshSession, Valid: params.ForceFreshSession},
 		RuntimeMcpOverlay:    prepared.runtimeOverlay.Overlay,
 		RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps,
 		OriginatorSource:     prepared.attrSource,

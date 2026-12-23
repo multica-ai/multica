@@ -1,4 +1,6 @@
 
+import type { ChatMessage } from "./chat";
+
 export type ProjectStatus = "planned" | "in_progress" | "paused" | "completed" | "cancelled";
 
 export type ProjectPriority = "urgent" | "high" | "medium" | "low" | "none";
@@ -158,6 +160,13 @@ export interface Project {
   checkin_last_outcome?: string | null;
   checkin_last_note?: string | null;
   checkin_next_at?: string | null;
+}
+
+export interface CompactProjectChatResponse {
+  compacted: boolean;
+  already_compact: boolean;
+  summary_updated: boolean;
+  notice_message?: ChatMessage | null;
 }
 
 export interface ArchiveProjectResponse extends Project {

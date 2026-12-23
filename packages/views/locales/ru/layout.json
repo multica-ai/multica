@@ -364,7 +364,6 @@
     "browse_agents": "Все агенты ({{count}})",
     "no_sidebar_projects": "На панели пока нет проектов",
     "browse_projects": "Все проекты ({{count}})",
-    "issues_working_summary": "Задачи · в работе: {{count}}",
     "customize_sidebar": "Настроить боковую панель...",
     "customize_sidebar_title": "Настройка боковой панели",
     "reset_sidebar_layout": "Сбросить",

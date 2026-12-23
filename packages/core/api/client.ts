@@ -166,6 +166,7 @@ import type {
   Project,
   ArchiveProjectResponse,
   ProjectCheckinStatus,
+  CompactProjectChatResponse,
   ProjectActivityPage,
   CreateProjectRequest,
   UpdateProjectRequest,
@@ -467,6 +468,7 @@ import {
   ProjectSchema,
   ArchiveProjectResponseSchema,
   ProjectCheckinStatusSchema,
+  CompactProjectChatResponseSchema,
   ProjectActivityPageSchema,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
@@ -2495,10 +2497,11 @@ export class ApiClient {
   async answerCommentQuestion(
     commentId: string,
     answers: AgentQuestionAnswerItem[],
+    note?: string,
   ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
     const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
       method: "POST",
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify({ answers, ...(note ? { note } : {}) }),
     });
     return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
       endpoint: "POST /api/comments/:id/question-answer",
@@ -5586,6 +5589,12 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin/run`, { method: "POST" });
     return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
       { status: "unknown", manual: false, overdue: false }, { endpoint: "POST /api/projects/:id/checkin/run" });
+  }
+
+  async compactProjectChat(id: string): Promise<CompactProjectChatResponse> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/chat/compact`, { method: "POST" });
+    return parseWithFallback<CompactProjectChatResponse>(raw, CompactProjectChatResponseSchema,
+      { compacted: false, already_compact: false, summary_updated: false }, { endpoint: "POST /api/projects/:id/chat/compact" });
   }
 
   async listProjectActivity(

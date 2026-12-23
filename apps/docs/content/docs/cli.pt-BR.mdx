@@ -240,7 +240,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
-Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos. Uma listagem não inclui descrições: o campo `description` de cada linha é `null`, e `--fields` não o aceita ali. Leia a descrição de uma tarefa com `multica issue get`.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
 

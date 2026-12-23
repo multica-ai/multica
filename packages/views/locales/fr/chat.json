@@ -212,7 +212,8 @@
     },
     "retry_fresh_context": "Réessayer dans un contexte neuf",
     "project_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session en conservant le contexte du projet.",
-    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session."
+    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session.",
+    "context_compacted_notice": "Contexte antérieur organisé"
   },
   "session_history": {
     "untitled": "Sans titre",

@@ -136,18 +136,19 @@ describe("BillingTab", () => {
     expect(screen.getByText("Analytics history: 30 days")).toBeInTheDocument();
   });
 
-  it("shows server prices and keeps the selected interval in sync", async () => {
+  it("shows server prices on Yearly first and keeps the selected interval in sync", async () => {
     const user = userEvent.setup();
     renderWithI18n(<BillingTab />);
 
     expect(screen.getByRole("heading", { name: "Billing" })).toBeInTheDocument();
     expect(screen.getByText(byTextContent("5 / 7"))).toBeInTheDocument();
     expect(screen.getByText("3 completed · 2 in progress")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByText(byTextContent("$15.00 per human seat / month")),
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(byTextContent("$30.00 per human seat / month")),
+      screen.getByText(byTextContent("$24.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(mocks.useQuery).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -155,13 +156,13 @@ describe("BillingTab", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Yearly" }));
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
 
     expect(
-      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(byTextContent("$24.00 per human seat / month, billed yearly")),
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Retry" }),
@@ -197,7 +198,7 @@ describe("BillingTab", () => {
     }
   });
 
-  it("shows the launch discount on the yearly plans only while it lasts", async () => {
+  it("opens on the launch discount and shows it on the yearly plans only while it lasts", async () => {
     const user = userEvent.setup();
     const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
     mocks.prices = {
@@ -217,14 +218,22 @@ describe("BillingTab", () => {
 
     const yearly = screen.getByRole("button", { name: /Yearly/ });
     expect(yearly).toHaveTextContent("20% off");
-    expect(screen.queryByText(note)).not.toBeInTheDocument();
-    await user.click(yearly);
     expect(screen.getAllByText(note)).toHaveLength(2);
     expect(
       screen.getByText(byTextContent("$9.60$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(
       screen.getByText(byTextContent("$19.20$24.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+
+    // Monthly plans are not discounted; the toggle keeps pointing at Yearly.
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
+    expect(yearly).toHaveTextContent("20% off");
+    expect(
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
     ).toBeInTheDocument();
     unmount();
 
@@ -352,7 +361,7 @@ describe("BillingTab", () => {
     renderWithI18n(<BillingTab />);
 
     expect(
-      screen.getByText(byTextContent("$15.00 per human seat / month")),
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Estimated monthly total/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
@@ -404,7 +413,7 @@ describe("BillingTab", () => {
       idempotencyKey: string;
     };
     expect(request.plan).toBe("pro");
-    expect(request.interval).toBe("month");
+    expect(request.interval).toBe("year");
     expect(request.idempotencyKey).toMatch(/^workspace-checkout-workspace-1-/);
     expect(Object.keys(request).sort()).toEqual([
       "idempotencyKey",
@@ -600,7 +609,7 @@ describe("BillingTab", () => {
 
       const confirm = await screen.findByRole("alertdialog");
       expect(confirm).toHaveTextContent("Plan: Pro");
-      expect(confirm).toHaveTextContent("Billing interval: Monthly.");
+      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
       expect(confirm).toHaveTextContent("invitation to sarah@acme.dev");
       expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
     });

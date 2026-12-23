@@ -204,7 +204,8 @@
     },
     "retry_fresh_context": "새 컨텍스트로 다시 시도",
     "project_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 프로젝트 컨텍스트를 유지한 채 새 모델 세션으로 계속할 수 있습니다.",
-    "in_place_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 새 모델 세션으로 계속할 수 있습니다."
+    "in_place_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 새 모델 세션으로 계속할 수 있습니다.",
+    "context_compacted_notice": "이전 컨텍스트를 정리했습니다"
   },
   "session_history": {
     "untitled": "제목 없음",

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   listChatWakeups: vi.fn(),
   listChatMessagesPage: vi.fn(),
   cancelTaskById: vi.fn(),
+  compactProjectChat: vi.fn(),
   messageListProps: { last: null as Record<string, unknown> | null },
   imageReplyAgent: { last: null as string | null },
   editorProps: {
@@ -49,6 +50,13 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "ws-1" }));
 vi.mock("@multica/core/api", () => ({
+  ApiError: class ApiError extends Error {
+    code?: string;
+    constructor(message: string, code?: string) {
+      super(message);
+      this.code = code;
+    }
+  },
   api: {
     getIssue: mocks.getIssue,
     sendChatMessage: (...args: unknown[]) => mocks.sendChatMessage(...args),
@@ -58,6 +66,7 @@ vi.mock("@multica/core/api", () => ({
     listChatWakeups: (...args: unknown[]) => mocks.listChatWakeups(...args),
     listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
     cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
+    compactProjectChat: (...args: unknown[]) => mocks.compactProjectChat(...args),
   },
   dispatchReasonCode: () => undefined,
 }));
@@ -567,5 +576,54 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
     const header = screen.getByTestId("project-workbench-chat").querySelector("header");
     expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
+  });
+
+  it("MUL-11913: triggers manual Organize context from the header menu and appends the divider notice", async () => {
+    const qc = makeQueryClient();
+    mocks.compactProjectChat.mockResolvedValue({
+      compacted: true,
+      already_compact: false,
+      summary_updated: true,
+      notice_message: {
+        id: "notice-compact-1",
+        chat_session_id: SESSION_ID,
+        role: "assistant",
+        content: "Earlier context organized",
+        task_id: null,
+        message_kind: "project_notice",
+        created_at: "2026-12-22T22:00:00Z",
+      },
+    });
+    qc.setQueryData(chatKeys.messages(SESSION_ID), []);
+
+    renderWorkbenchChat(qc);
+
+    fireEvent.click(screen.getByRole("button", { name: projects.page.row_menu }));
+    const action = await screen.findByTestId("project-chat-compact-action");
+    expect(action).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(action);
+
+    await waitFor(() => {
+      expect(mocks.compactProjectChat).toHaveBeenCalledWith("proj-wb-1");
+    });
+    expect(qc.getQueryData<Array<{ id: string }>>(chatKeys.messages(SESSION_ID))?.map((m) => m.id)).toContain(
+      "notice-compact-1",
+    );
+  });
+
+  it("MUL-11913: disables Organize context while a turn is running", async () => {
+    const qc = makeQueryClient();
+    const pending: ChatPendingTask = {
+      task_id: "11111111-1111-4111-8111-111111111111",
+      status: "running",
+    };
+    mocks.getPendingChatTask.mockResolvedValue(pending);
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
+
+    renderWorkbenchChat(qc);
+
+    fireEvent.click(screen.getByRole("button", { name: projects.page.row_menu }));
+    const action = await screen.findByTestId("project-chat-compact-action");
+    expect(action).toHaveAttribute("aria-disabled", "true");
   });
 });

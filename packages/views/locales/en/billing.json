@@ -136,6 +136,7 @@
         "business_storage": "100 GB of attachment storage per member",
         "business_dashboard": "365 days of analytics history",
         "business_secret_scanning": "Comment secret scanning",
+        "business_support": "Priority email support",
         "scale_everything": "Everything in Business",
         "scale_members": "Unlimited members, flat price",
         "scale_autopilots": "{{limit}} autopilot runs / month (shared)",

@@ -124,6 +124,7 @@ import {
   orderV1WorkingInboxItems,
   partitionV1InboxItems,
 } from "./v1-inbox-sections";
+import { useV1ActionRequiredIssueIds } from "./use-v1-action-required-issue-ids";
 import {
   V1InboxSplitList,
   useV1WorkspaceOthersDisclosure,
@@ -396,13 +397,26 @@ export function InboxPage() {
   ]);
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
+  const v1ActionRequiredIssueIds = useV1ActionRequiredIssueIds(
+    wsId,
+    activeRows,
+    v1Enabled,
+  );
   const v1LiveSplit = useMemo(
     () =>
       v1Enabled && tab === "inbox"
-        ? partitionV1InboxItems(visibleItems, activeIssueIds)
+        ? partitionV1InboxItems(visibleItems, activeIssueIds, v1ActionRequiredIssueIds)
         : null,
-    [v1Enabled, tab, visibleItems, activeIssueIds],
+    [v1Enabled, tab, visibleItems, activeIssueIds, v1ActionRequiredIssueIds],
   );
+  const v1NeedsMeIssueIds = useMemo(() => {
+    if (!v1LiveSplit) return undefined;
+    const ids = new Set<string>();
+    for (const item of v1LiveSplit.needsMe) {
+      if (item.issue_id) ids.add(item.issue_id);
+    }
+    return ids;
+  }, [v1LiveSplit]);
   const includeSubscribedWorking =
     !hasActiveFilters ||
     (inboxFilterCount(effectiveFilters) === 1 && effectiveFilters.agent === "running");
@@ -414,6 +428,7 @@ export function InboxPage() {
             activityByIssueId,
             subscribedIssueIds,
             snoozedIssueIds,
+            excludedIssueIds: v1NeedsMeIssueIds,
             includeSubscribedActive: !isGuest && includeSubscribedWorking,
             scope: v1WorkingScope,
           })
@@ -423,6 +438,7 @@ export function InboxPage() {
       activityByIssueId,
       subscribedIssueIds,
       snoozedIssueIds,
+      v1NeedsMeIssueIds,
       isGuest,
       includeSubscribedWorking,
       v1WorkingScope,
@@ -594,9 +610,9 @@ export function InboxPage() {
   const v1NeedsMeUnread = useMemo(
     () =>
       v1Enabled && inboxQuery.data !== undefined
-        ? countV1NeedsMeUnread(items, activeIssueIds)
+        ? countV1NeedsMeUnread(items, activeIssueIds, v1ActionRequiredIssueIds)
         : unreadCount,
-    [v1Enabled, inboxQuery.data, items, activeIssueIds, unreadCount],
+    [v1Enabled, inboxQuery.data, items, activeIssueIds, v1ActionRequiredIssueIds, unreadCount],
   );
 
   const markReadMutation = useMarkInboxRead();
@@ -815,8 +831,8 @@ export function InboxPage() {
   ): InboxItem | null => {
     if (!v1LiveSplit) return nextInboxRow(list, key, leaving);
     return effectiveFilters.agent === "running"
-      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving)
-      : nextV1InboxRow(list, key, activeIssueIds, leaving);
+      ? nextV1WorkingInboxRow(list, key, activityByIssueId, leaving, v1ActionRequiredIssueIds)
+      : nextV1InboxRow(list, key, activeIssueIds, leaving, v1ActionRequiredIssueIds);
   };
   const advanceSelectionPast = (id: string, list: InboxItem[], cleared?: LastInboxCleared) => {
     const target = list.find((i) => i.id === id);
